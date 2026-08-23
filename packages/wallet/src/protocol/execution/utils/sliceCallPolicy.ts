@@ -67,11 +67,9 @@ type SmartAccountCallClassification =
 const acceptedProductsModuleFunctions = [
   "addProduct",
   "buy",
-  "buyWithAuthorization",
   "editProduct",
   "editProductMetadata",
   "pay",
-  "payWithAuthorization",
   "removeProduct",
   "setProductType",
   "setStoreConfig"
