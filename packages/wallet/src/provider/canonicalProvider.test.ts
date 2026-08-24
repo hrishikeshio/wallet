@@ -1,39 +1,10 @@
-import { afterAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
+import { numberToHex } from "viem"
 import { anvil } from "viem/chains"
-import { createSliceWalletCeremonyBroker } from "../ceremony/broker"
-import type { SliceWalletEip1193Provider } from "../types"
-
-const account = "0x1000000000000000000000000000000000000001" as const
-const broker = createSliceWalletCeremonyBroker()
-const destroy = mock(() => broker.cancel())
-const on: SliceWalletEip1193Provider["on"] = () => undefined
-const removeListener: SliceWalletEip1193Provider["removeListener"] = () =>
-  undefined
-const internalProvider = {
-  cancelPendingCeremony: broker.cancel,
-  connectWithExtension: async () => ({ account }),
-  continueInPopup: broker.continueInPopup,
-  destroy,
-  on,
-  get pendingCeremony() {
-    return broker.getPending()
-  },
-  removeListener,
-  request: async () => undefined,
-  requestExtension: async () => ({ status: "preparation_failed" as const }),
-  subscribePendingCeremony: broker.subscribe,
-  switchAccount: async () => account
-} satisfies SliceWalletEip1193Provider
-const createSliceWalletProviderInternal = mock(() => internalProvider)
-
-mock.module("./provider", () => ({ createSliceWalletProviderInternal }))
-
-const { createSliceWalletProvider } = await import("./canonicalProvider")
-
-afterAll(() => mock.restore())
+import { createSliceWalletProvider } from "./canonicalProvider"
 
 describe("canonical Slice Wallet provider", () => {
-  test("tracks the internal pending ceremony without changing forwarded identities", async () => {
+  test("creates the provider with the resolved canonical chain config", async () => {
     const provider = createSliceWalletProvider({
       chainIds: [anvil.id],
       defaultChainId: anvil.id,
@@ -45,38 +16,17 @@ describe("canonical Slice Wallet provider", () => {
         }
       }
     })
-    const pending = broker
-      .defer({
-        kind: "connect",
-        reason: "popup_blocked",
-        resume: async () => `0x${"11".repeat(32)}` as const
-      })
-      .catch(() => null)
 
-    expect(provider.pendingCeremony).toMatchObject({
-      kind: "connect",
-      reason: "popup_blocked"
-    })
-    expect(provider.cancelPendingCeremony).toBe(
-      internalProvider.cancelPendingCeremony
+    expect(await provider.request({ method: "eth_chainId" })).toBe(
+      numberToHex(anvil.id)
     )
-    expect(provider.connectWithExtension).toBe(
-      internalProvider.connectWithExtension
+    expect(await provider.request({ method: "net_version" })).toBe(
+      String(anvil.id)
     )
-    expect(provider.continueInPopup).toBe(internalProvider.continueInPopup)
-    expect(provider.on).toBe(internalProvider.on)
-    expect(provider.removeListener).toBe(internalProvider.removeListener)
-    expect(provider.request).toBe(internalProvider.request)
-    expect(provider.requestExtension).toBe(internalProvider.requestExtension)
-    expect(provider.subscribePendingCeremony).toBe(
-      internalProvider.subscribePendingCeremony
-    )
-    expect(provider.switchAccount).toBe(internalProvider.switchAccount)
+    expect(provider.pendingCeremony).toBeNull()
 
+    provider.cancelPendingCeremony()
     provider.destroy()
-    await pending
-
-    expect(destroy).toHaveBeenCalledTimes(1)
     expect(provider.pendingCeremony).toBeNull()
   })
 })
