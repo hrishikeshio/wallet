@@ -238,6 +238,53 @@ const coSignDomain = keccak256(stringToHex("Slice Wallet Checkout Co-sign v1"))
 const sessionRequestDomain = keccak256(
   stringToHex("Slice Wallet Execution Session Request v1")
 )
+const checkoutContextRequestDomain = keccak256(
+  stringToHex("Slice Wallet Checkout Context Request v1")
+)
+
+export const hashSliceWalletCheckoutContextRequest = ({
+  appOrigin,
+  ceremonyNonce,
+  challenge,
+  delegationId,
+  expiresAt,
+  session
+}: {
+  appOrigin: string
+  ceremonyNonce: Hex
+  challenge: Hex
+  delegationId: string
+  expiresAt: number
+  session: SliceWalletFrameSession
+}) =>
+  keccak256(
+    encodeAbiParameters(
+      [
+        { name: "domain", type: "bytes32" },
+        { name: "origin", type: "string" },
+        { name: "account", type: "address" },
+        { name: "chainId", type: "uint256" },
+        { name: "delegationId", type: "string" },
+        { name: "signerId", type: "address" },
+        { name: "permissionId", type: "bytes4" },
+        { name: "challenge", type: "bytes32" },
+        { name: "expiresAt", type: "uint48" },
+        { name: "ceremonyNonce", type: "bytes32" }
+      ],
+      [
+        checkoutContextRequestDomain,
+        new URL(appOrigin).origin,
+        session.account,
+        BigInt(session.chainId),
+        delegationId,
+        session.signerId,
+        session.permissionId,
+        challenge,
+        expiresAt,
+        ceremonyNonce
+      ]
+    )
+  )
 
 export const hashSliceWalletSessionRequest = ({
   action,

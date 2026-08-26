@@ -25,9 +25,17 @@ export type SliceWalletCheckoutCeremonyAuthorization = {
   remainingUsdMicros: string
 }
 
+export type SliceWalletCheckoutCeremonyContextProof = {
+  challenge: Hex
+  delegationId: string
+  expiresAt: number
+  proofSignature: Hex
+}
+
 export type SliceWalletCheckoutCeremonyRequest = {
   account: Address
   authorization: SliceWalletCheckoutCeremonyAuthorization
+  contextProof?: SliceWalletCheckoutCeremonyContextProof
   chainId: number
   nonce: Hex
   type: "slice-wallet:checkout-request"

@@ -155,6 +155,29 @@ describe("signer-frame protocol parser", () => {
     ).toThrow("unknown field")
   })
 
+  it("binds checkout-context proofs to a ceremony nonce", () => {
+    const contextRequest = {
+      id: "checkout-context",
+      method: "signCheckoutContextRequest",
+      params: {
+        ceremonyNonce: `0x${"33".repeat(32)}`,
+        challenge: `0x${"44".repeat(32)}`,
+        delegationId: "delegation-1",
+        expiresAt: 220,
+        session: { account, chainId: 8453, grantKind: "checkout" }
+      },
+      version: 1
+    } as const satisfies SliceWalletProtocolValue
+
+    expect(parseSliceWalletFrameRequest(contextRequest)).toEqual(contextRequest)
+    expect(() =>
+      parseSliceWalletFrameRequest({
+        ...contextRequest,
+        params: { ...contextRequest.params, ceremonyNonce: "0x12" }
+      })
+    ).toThrow("Ceremony nonce")
+  })
+
   it("rejects grant scopes that can alter the signed message grammar", () => {
     expect(() =>
       parseSliceWalletFrameRequest({

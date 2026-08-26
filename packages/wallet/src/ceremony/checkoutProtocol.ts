@@ -56,16 +56,20 @@ export const parseSliceWalletCheckoutCeremonyRequest = (
   value: SliceWalletProtocolValue
 ): SliceWalletCheckoutCeremonyRequest => {
   const input = record(value, "Checkout request")
-  assertKeys(input, [
-    "account",
-    "authorization",
-    "chainId",
-    "nonce",
-    "type",
-    "userOperation",
-    "userOperationHash",
-    "version"
-  ])
+  assertKeys(
+    input,
+    [
+      "account",
+      "authorization",
+      "chainId",
+      "nonce",
+      "type",
+      "userOperation",
+      "userOperationHash",
+      "version"
+    ],
+    ["contextProof"]
+  )
   if (
     input.type !== "slice-wallet:checkout-request" ||
     input.version !== 1 ||
@@ -95,6 +99,35 @@ export const parseSliceWalletCheckoutCeremonyRequest = (
   ) {
     throw new Error("Checkout authorization is invalid.")
   }
+  let contextProof: SliceWalletCheckoutCeremonyRequest["contextProof"]
+  if (input.contextProof !== undefined) {
+    const proof = record(input.contextProof, "Checkout context proof")
+    assertKeys(proof, [
+      "challenge",
+      "delegationId",
+      "expiresAt",
+      "proofSignature"
+    ])
+    if (
+      typeof proof.delegationId !== "string" ||
+      proof.delegationId.length === 0 ||
+      proof.delegationId.length > 200 ||
+      typeof proof.expiresAt !== "number" ||
+      !Number.isSafeInteger(proof.expiresAt) ||
+      proof.expiresAt <= 0
+    ) {
+      throw new Error("Checkout context proof is invalid.")
+    }
+    contextProof = {
+      challenge: hexValue(proof.challenge, "Checkout context challenge", 32),
+      delegationId: proof.delegationId,
+      expiresAt: proof.expiresAt,
+      proofSignature: hexValue(
+        proof.proofSignature,
+        "Checkout context signature"
+      )
+    }
+  }
   return {
     account: input.account as Address,
     authorization: {
@@ -109,6 +142,7 @@ export const parseSliceWalletCheckoutCeremonyRequest = (
         "Remaining checkout allowance"
       )
     },
+    ...(contextProof === undefined ? {} : { contextProof }),
     chainId: input.chainId,
     nonce: hexValue(input.nonce, "Checkout nonce", 32),
     type: input.type,

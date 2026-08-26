@@ -35,6 +35,7 @@ import {
 import {
   formatSliceWalletExecutionGrantMessage,
   hashSliceWalletAppPermissionRegistrationFields,
+  hashSliceWalletCheckoutContextRequest,
   hashSliceWalletCoSignRequest,
   hashSliceWalletSessionRequest,
   hashSliceWalletWeightedP256Proposal
@@ -558,6 +559,31 @@ export const attachSliceWalletSignerFrame = ({
         signature,
         userOperationHash
       }
+    }
+    if (request.method === "signCheckoutContextRequest") {
+      if (stored.session.grantKind !== "checkout") {
+        throw new Error("Only checkout sessions may request checkout context.")
+      }
+      if (
+        request.params.expiresAt <= now() ||
+        request.params.expiresAt > now() + 300
+      ) {
+        throw new Error("Checkout context request expiration is invalid.")
+      }
+      return signSliceWalletP256({
+        cryptoImpl,
+        key: stored.privateKey,
+        message: hexToBytes(
+          hashSliceWalletCheckoutContextRequest({
+            appOrigin: parentOrigin,
+            ceremonyNonce: request.params.ceremonyNonce,
+            challenge: request.params.challenge,
+            delegationId: request.params.delegationId,
+            expiresAt: request.params.expiresAt,
+            session: stored.session
+          })
+        )
+      })
     }
     if (request.method === "signSessionRequest") {
       if (

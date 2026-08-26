@@ -13,7 +13,8 @@ export * from "./registry"
 export * from "./rootValidator"
 export {
   getSliceWalletSimulationSignature,
-  getSliceWalletSimulationValidatorAddresses
+  getSliceWalletSimulationValidatorAddresses,
+  isSliceWalletSimulationSignature
 } from "./simulationExecution"
 export type {
   CreateSliceWalletKernelAccountParameters,

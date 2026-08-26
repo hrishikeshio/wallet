@@ -55,20 +55,42 @@ export const getSliceWalletSimulationValidatorAddresses = (nonce: bigint) => {
   ] as const
 }
 
-export const getSliceWalletSimulationSignature = (nonce: bigint): Hex => {
+export const getSliceWalletSimulationSignature = (
+  nonce: bigint,
+  permissionPolicyCount = maximumInstalledPermissionPolicies
+): Hex => {
   if (isKernelRootValidationNonce(nonce)) return "0x"
   getSliceWalletSimulationValidatorAddresses(nonce)
-  // Kernel decodes one signature slot per installed policy followed by its
-  // signer slot. Current wallet policy composition is bounded to four policy
-  // modules; empty policy signatures keep those modules authoritative while
-  // the overridden signer accepts the dummy signer payload.
+  if (
+    !Number.isSafeInteger(permissionPolicyCount) ||
+    permissionPolicyCount < 1 ||
+    permissionPolicyCount > maximumInstalledPermissionPolicies
+  ) {
+    throw new Error("Wallet simulation permission policy count is invalid.")
+  }
   return encodeKernelPermissionSignature({
     policySignatures: Array.from(
-      { length: maximumInstalledPermissionPolicies },
+      { length: permissionPolicyCount },
       () => "0x" as const
     ),
     signerSignature: weightedP256DummySignature
   })
+}
+
+export const isSliceWalletSimulationSignature = (
+  nonce: bigint,
+  signature: Hex
+) => {
+  if (isKernelRootValidationNonce(nonce)) return signature === "0x"
+  getSliceWalletSimulationValidatorAddresses(nonce)
+  return Array.from(
+    { length: maximumInstalledPermissionPolicies },
+    (_, index) => index + 1
+  ).some(
+    (policyCount) =>
+      getSliceWalletSimulationSignature(nonce, policyCount).toLowerCase() ===
+      signature.toLowerCase()
+  )
 }
 
 const transactionIntrinsicGas = (data: Hex) => {
@@ -80,7 +102,8 @@ const transactionIntrinsicGas = (data: Hex) => {
 }
 
 export const getSliceWalletSimulationPlan = (
-  userOperation: SliceWalletUnsignedUserOperation
+  userOperation: SliceWalletUnsignedUserOperation,
+  { permissionPolicyCount }: { permissionPolicyCount?: number } = {}
 ) => {
   if (
     (userOperation.factory === undefined) !==
@@ -88,7 +111,10 @@ export const getSliceWalletSimulationPlan = (
   ) {
     throw new Error("Wallet simulation requires complete factory fields.")
   }
-  const signature = getSliceWalletSimulationSignature(userOperation.nonce)
+  const signature = getSliceWalletSimulationSignature(
+    userOperation.nonce,
+    permissionPolicyCount
+  )
   const validatorAddresses = getSliceWalletSimulationValidatorAddresses(
     userOperation.nonce
   )

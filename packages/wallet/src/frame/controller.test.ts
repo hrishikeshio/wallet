@@ -13,6 +13,7 @@ import {
 import {
   hashSliceWalletAppPermissionRegistrationFields,
   hashSliceWalletAppPermissionRequestFields,
+  hashSliceWalletCheckoutContextRequest,
   hashSliceWalletSessionRequest
 } from "../protocol/server"
 import type {
@@ -754,7 +755,7 @@ describe("isolated signer-frame controller", () => {
     detach()
   })
 
-  test("signs a structured status proof with the committed checkout key", async () => {
+  test("signs structured status and ceremony-bound context proofs with the committed checkout key", async () => {
     const parent = new MessageChannel()
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
@@ -824,6 +825,59 @@ describe("isolated signer-frame controller", () => {
       id: "status",
       result: expect.stringMatching(/^0x[0-9a-f]{128}$/)
     })
+    const stored = [...store.records.values()][0]
+    if (stored === undefined) throw new Error("Missing committed session.")
+    const contextSigned = receive(connection.port1)
+    connection.port1.postMessage({
+      id: "checkout-context",
+      method: "signCheckoutContextRequest",
+      params: {
+        ceremonyNonce: `0x${"55".repeat(32)}`,
+        challenge: nonce,
+        delegationId: "delegation-1",
+        expiresAt: 200,
+        session: { account, chainId: 8453, grantKind: "checkout" }
+      },
+      version: 1
+    } satisfies SliceWalletProtocolValue)
+    const contextResponse = await contextSigned
+    if (
+      contextResponse === null ||
+      !("result" in contextResponse) ||
+      typeof contextResponse.result !== "string"
+    ) {
+      throw new Error("Missing checkout context signature.")
+    }
+    const signature = contextResponse.result as Hex
+    const contextMessage = ({ ceremonyNonce }: { ceremonyNonce: Hex }) =>
+      hexToBytes(
+        hashSliceWalletCheckoutContextRequest({
+          appOrigin: "https://app.example",
+          ceremonyNonce,
+          challenge: nonce,
+          delegationId: "delegation-1",
+          expiresAt: 200,
+          session: stored.session
+        })
+      )
+    expect(
+      await verifySliceWalletP256({
+        message: contextMessage({
+          ceremonyNonce: `0x${"55".repeat(32)}`
+        }),
+        publicKey: stored.session.publicKey,
+        signature
+      })
+    ).toBe(true)
+    expect(
+      await verifySliceWalletP256({
+        message: contextMessage({
+          ceremonyNonce: `0x${"56".repeat(32)}`
+        }),
+        publicKey: stored.session.publicKey,
+        signature
+      })
+    ).toBe(false)
     detach()
   })
 

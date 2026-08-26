@@ -1,6 +1,7 @@
 import {
   type Address,
   type Hex,
+  hexToBytes,
   isAddress,
   isAddressEqual,
   isHex,
@@ -78,6 +79,14 @@ const hexValue = (value: SliceWalletProtocolValue, label: string) => {
   const parsed = stringValue(value, label)
   if (!isHex(parsed, { strict: true })) throw new Error(`${label} must be hex.`)
   return parsed as Hex
+}
+
+const bytes32Value = (value: SliceWalletProtocolValue, label: string) => {
+  const parsed = hexValue(value, label)
+  if (hexToBytes(parsed).length !== 32) {
+    throw new Error(`${label} must be 32 bytes.`)
+  }
+  return parsed
 }
 
 const grantKindValue = (value: SliceWalletProtocolValue): WalletGrantKind => {
@@ -348,6 +357,27 @@ export const parseSliceWalletFrameRequest = (
         sender: addressValue(params.sender, "Checkout sender"),
         session: parseSessionKey(params.session),
         validUntil: integerValue(params.validUntil, "Checkout validity")
+      },
+      version: 1
+    }
+  }
+  if (method === "signCheckoutContextRequest") {
+    assertKeys(params, [
+      "ceremonyNonce",
+      "challenge",
+      "delegationId",
+      "expiresAt",
+      "session"
+    ])
+    return {
+      id,
+      method,
+      params: {
+        ceremonyNonce: bytes32Value(params.ceremonyNonce, "Ceremony nonce"),
+        challenge: bytes32Value(params.challenge, "Session challenge"),
+        delegationId: stringValue(params.delegationId, "Delegation id"),
+        expiresAt: integerValue(params.expiresAt, "Request expiration"),
+        session: parseSessionKey(params.session)
       },
       version: 1
     }

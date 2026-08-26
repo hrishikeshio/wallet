@@ -22,6 +22,11 @@ describe("Slice checkout ceremony client", () => {
       | null = null
     const popups: Array<WindowProxy & { readonly closed: boolean }> = []
     const terminalTimers: Array<() => void> = []
+    const requests: Array<{
+      contextProof?: { delegationId: string }
+      nonce: Hex
+      userOperationHash: Hex
+    }> = []
     const open = mock(() => {
       let closed = false
       const popup = Object.assign(Object.create(null) as WindowProxy, {
@@ -40,6 +45,7 @@ describe("Slice checkout ceremony client", () => {
           port.addEventListener(
             "message",
             (event: MessageEvent<{ nonce: Hex; userOperationHash: Hex }>) => {
+              requests.push(event.data)
               port.postMessage({
                 nonce: event.data.nonce,
                 type: "slice-wallet:checkout-approved",
@@ -93,12 +99,19 @@ describe("Slice checkout ceremony client", () => {
         remainingUsdMicros: "7500000"
       },
       chainId: 8453,
+      createContextProof: async () => ({
+        challenge: `0x${"33".repeat(32)}`,
+        delegationId: "delegation-1",
+        expiresAt: 2_000_000_000,
+        proofSignature: "0x1234"
+      }),
       idOrigin: "https://id.slice.so",
       mode: "popup",
       window
     })
 
     await client.authorize(userOperation("0x1234"))
+    expect(requests[0]?.contextProof?.delegationId).toBe("delegation-1")
     await client.authorize(userOperation("0x1234", 3n))
     expect(open).toHaveBeenCalledTimes(1)
 

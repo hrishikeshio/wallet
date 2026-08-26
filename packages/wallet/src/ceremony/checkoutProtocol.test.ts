@@ -30,6 +30,12 @@ describe("checkout ceremony protocol", () => {
           expiresAt: 2_000_000_000,
           remainingUsdMicros: "7500000"
         },
+        contextProof: {
+          challenge: `0x${"33".repeat(32)}`,
+          delegationId: "delegation-1",
+          expiresAt: 2_000_000_000,
+          proofSignature: "0x1234"
+        },
         chainId: 8453,
         nonce,
         type: "slice-wallet:checkout-request",
@@ -40,6 +46,7 @@ describe("checkout ceremony protocol", () => {
     ).toMatchObject({
       account,
       chainId: 8453,
+      contextProof: { delegationId: "delegation-1" },
       nonce,
       userOperationHash: operationHash
     })

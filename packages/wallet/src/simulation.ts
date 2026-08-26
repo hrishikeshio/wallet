@@ -18,7 +18,8 @@ import {
 
 export {
   getSliceWalletSimulationSignature,
-  getSliceWalletSimulationValidatorAddresses
+  getSliceWalletSimulationValidatorAddresses,
+  isSliceWalletSimulationSignature
 } from "./simulationExecution"
 
 import {
@@ -250,6 +251,7 @@ const runSimulation = async ({
   baseline,
   blockTag,
   fetchImpl,
+  permissionPolicyCount,
   rpcUrl,
   signal,
   snapshot,
@@ -259,12 +261,15 @@ const runSimulation = async ({
   baseline?: Pick<SnapshotPlan, "call" | "parse">
   blockTag: Hex
   fetchImpl: typeof fetch
+  permissionPolicyCount?: number
   rpcUrl: string
   signal?: AbortSignal
   snapshot?: Pick<SnapshotPlan, "call" | "parse">
   userOperation: SliceWalletUnsignedUserOperation
 }) => {
-  const plan = getSliceWalletSimulationPlan(userOperation)
+  const plan = getSliceWalletSimulationPlan(userOperation, {
+    permissionPolicyCount
+  })
   const { transactions } = plan
   const calls = transactions.map(({ call }) => call)
   // All calls execute sequentially inside ONE simulated block: they share the
@@ -438,11 +443,13 @@ const runSimulation = async ({
  */
 export const simulateSliceWalletRootUserOperation = async ({
   fetch: fetchImpl = fetch,
+  permissionPolicyCount,
   rpcUrl,
   signal,
   userOperation
 }: {
   fetch?: typeof fetch
+  permissionPolicyCount?: number
   rpcUrl: string
   signal?: AbortSignal
   userOperation: SliceWalletUnsignedUserOperation
@@ -460,6 +467,7 @@ export const simulateSliceWalletRootUserOperation = async ({
     baseFeePerGas: head.baseFeePerGas,
     blockTag,
     fetchImpl,
+    permissionPolicyCount,
     rpcUrl,
     signal,
     userOperation
@@ -521,6 +529,7 @@ export const simulateSliceWalletRootUserOperation = async ({
     }),
     blockTag,
     fetchImpl,
+    permissionPolicyCount,
     rpcUrl,
     signal,
     snapshot: getSliceWalletSimulationSnapshotPlan(snapshotPlanArgs),

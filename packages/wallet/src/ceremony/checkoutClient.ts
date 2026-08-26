@@ -4,6 +4,7 @@ import { type SliceWalletProtocolValue, sliceKernelConfig } from "../protocol"
 import type {
   SliceWalletCeremonyMode,
   SliceWalletCheckoutCeremonyAuthorization,
+  SliceWalletCheckoutCeremonyContextProof,
   SliceWalletCheckoutCeremonyRequest,
   SliceWalletUnsignedUserOperation
 } from "../types"
@@ -39,6 +40,7 @@ export const createSliceWalletCheckoutCeremonyClient = ({
   account,
   authorization,
   chainId,
+  createContextProof,
   document,
   idOrigin,
   mode = "auto",
@@ -47,6 +49,9 @@ export const createSliceWalletCheckoutCeremonyClient = ({
   account: `0x${string}`
   authorization: SliceWalletCheckoutCeremonyAuthorization
   chainId: number
+  createContextProof?: (
+    ceremonyNonce: Hex
+  ) => Promise<SliceWalletCheckoutCeremonyContextProof>
   document?: Document
   idOrigin: string
   mode?: SliceWalletCeremonyMode
@@ -102,6 +107,14 @@ export const createSliceWalletCheckoutCeremonyClient = ({
       popupName: "slice-wallet-checkout",
       window
     })
+    let contextProof: SliceWalletCheckoutCeremonyContextProof | undefined
+    try {
+      contextProof = await createContextProof?.(nonce)
+    } catch (error) {
+      channel.port.close()
+      channel.surface.close()
+      throw error
+    }
     const session = {
       approved: false,
       nonce,
@@ -115,6 +128,7 @@ export const createSliceWalletCheckoutCeremonyClient = ({
     channel.port.postMessage({
       account,
       authorization,
+      ...(contextProof === undefined ? {} : { contextProof }),
       chainId,
       nonce,
       type: "slice-wallet:checkout-request",
@@ -193,7 +207,7 @@ export const createSliceWalletCheckoutCeremonyClient = ({
       session.terminal = true
       window.setTimeout(
         () => closeSession(session),
-        status === "confirmed" ? 1_200 : 2_000
+        status === "confirmed" ? 8_000 : 2_000
       )
     }
   }

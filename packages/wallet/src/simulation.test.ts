@@ -364,6 +364,7 @@ describe("exact wallet call simulation", () => {
 
     const result = await simulateSliceWalletRootUserOperation({
       fetch: fetchImpl,
+      permissionPolicyCount: 3,
       rpcUrl: "https://id.slice.so/v1/rpc/8453",
       userOperation: { ...userOperation, nonce: permissionNonce }
     })
@@ -380,7 +381,7 @@ describe("exact wallet call simulation", () => {
     expect(decoded.functionName).toBe("handleOps")
     if (decoded.functionName !== "handleOps") return
     expect(decoded.args[0][0]?.signature).toBe(
-      getSliceWalletSimulationSignature(permissionNonce)
+      getSliceWalletSimulationSignature(permissionNonce, 3)
     )
     expect(discovery?.stateOverrides).toEqual({
       [sliceWalletKernelAddresses.webAuthnSignerV004]: {
