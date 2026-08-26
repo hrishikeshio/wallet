@@ -69,6 +69,8 @@ describe("getSliceUserOperationCheckoutSpendIntent", () => {
     expect(getSliceUserOperationCheckoutSpendIntent(callData, base.id)).toEqual(
       {
         approvals: [{ amount: 20n, currency: token }],
+        buyer,
+        functionName: "buy",
         nativeValue: 11n,
         payments: [
           {

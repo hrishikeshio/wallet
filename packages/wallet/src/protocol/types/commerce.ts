@@ -28,6 +28,8 @@ export type SliceCheckoutPurchase = {
 }
 export type SliceCheckoutSpendIntent = {
   approvals: SliceCheckoutApproval[]
+  buyer: Address
+  functionName: "buy" | "pay"
   nativeValue: bigint
   payments: SliceCheckoutPayment[]
   purchases: SliceCheckoutPurchase[]

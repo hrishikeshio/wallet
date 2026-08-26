@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { productsModuleAbi } from "@slicekit/abi"
 import { getProductsModuleAddress } from "@slicekit/abi/deployments"
 import { type Address, encodeFunctionData, maxUint256, zeroAddress } from "viem"
-import { base } from "viem/chains"
+import { anvil, base } from "viem/chains"
 import {
   assertSliceCheckoutCalls,
   buildSliceCheckoutAllowanceEnvelope,
@@ -67,6 +67,8 @@ describe("checkout allowance envelope", () => {
 
     expect(calls).toHaveLength(3)
     expect(getSliceCheckoutSpendIntent(calls, base.id, buyer)).toMatchObject({
+      buyer,
+      functionName: "pay",
       approvals: [
         { amount: 8n, currency: tokenA },
         { amount: 5n, currency: tokenB }
@@ -74,6 +76,77 @@ describe("checkout allowance envelope", () => {
     })
     expect(() => assertSliceCheckoutCalls(calls, policy)).not.toThrow()
   })
+
+  for (const chainId of [base.id, anvil.id]) {
+    it(`recognizes canonical buy and pay calls on chain ${chainId}`, () => {
+      const productsModuleAddress = getProductsModuleAddress(chainId)
+      const buy = {
+        data: encodeFunctionData({
+          abi: productsModuleAbi,
+          functionName: "buy",
+          args: [
+            buyer,
+            [
+              {
+                currency: zeroAddress,
+                data: { actionData: [], pricingData: [] },
+                products: [{ productId: 7, quantity: 2, variantId: 3 }],
+                slicerId: 9n
+              }
+            ],
+            [],
+            zeroAddress,
+            zeroAddress,
+            []
+          ]
+        }),
+        to: productsModuleAddress,
+        value: 10n
+      } as const
+      const pay = {
+        data: encodeFunctionData({
+          abi: productsModuleAbi,
+          functionName: "pay",
+          args: [
+            buyer,
+            [
+              {
+                amount: 10n,
+                currency: zeroAddress,
+                data: [],
+                recipient,
+                slicerId: 9n
+              }
+            ],
+            []
+          ]
+        }),
+        to: productsModuleAddress,
+        value: 10n
+      } as const
+
+      expect(getSliceCheckoutSpendIntent([buy], chainId, buyer)).toMatchObject({
+        buyer,
+        functionName: "buy",
+        nativeValue: 10n
+      })
+      expect(getSliceCheckoutSpendIntent([pay], chainId, buyer)).toMatchObject({
+        buyer,
+        functionName: "pay",
+        nativeValue: 10n
+      })
+      expect(
+        getSliceCheckoutSpendIntent([{ ...buy, to: recipient }], chainId, buyer)
+      ).toBeNull()
+      expect(
+        getSliceCheckoutSpendIntent(
+          [{ ...buy, data: "0x1234" }],
+          chainId,
+          buyer
+        )
+      ).toBeNull()
+    })
+  }
 
   it("rejects missing, reordered, or duplicate approvals", () => {
     const calls = buildSliceCheckoutAllowanceEnvelope({

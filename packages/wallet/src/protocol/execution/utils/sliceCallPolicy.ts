@@ -422,16 +422,11 @@ export const getSliceCheckoutSpendIntentFromCalls = (
   expectedBuyer?: Address
 ): SliceCheckoutSpendIntent | null => {
   const productsModuleAddress = getProductsModuleAddress(chainId)
-  const intent: SliceCheckoutSpendIntent = {
-    approvals: [],
-    nativeValue: 0n,
-    payments: [],
-    purchases: []
-  }
   if (calls.length === 0) return null
   const checkoutCall = calls[calls.length - 1]
   if (!isAddressEqual(checkoutCall.target, productsModuleAddress)) return null
 
+  const approvals: SliceCheckoutSpendIntent["approvals"] = []
   let previousToken: Address | undefined
   for (let index = 0; index < calls.length - 1; index += 1) {
     const approvalCall = calls[index]
@@ -453,7 +448,7 @@ export const getSliceCheckoutSpendIntentFromCalls = (
         return null
       }
       previousToken = token
-      intent.approvals.push({ amount, currency: token })
+      approvals.push({ amount, currency: token })
     } catch {
       return null
     }
@@ -472,7 +467,6 @@ export const getSliceCheckoutSpendIntentFromCalls = (
     return null
   }
 
-  intent.nativeValue = checkoutCall.value
   const [buyer, paymentParams] =
     decoded.functionName === "buy"
       ? [decoded.args[0], decoded.args[2]]
@@ -485,6 +479,15 @@ export const getSliceCheckoutSpendIntentFromCalls = (
     (decoded.functionName === "pay" && paymentParams.length === 0)
   ) {
     return null
+  }
+
+  const intent: SliceCheckoutSpendIntent = {
+    approvals,
+    buyer,
+    functionName: decoded.functionName,
+    nativeValue: checkoutCall.value,
+    payments: [],
+    purchases: []
   }
 
   const usedCurrencies = new Set<string>()

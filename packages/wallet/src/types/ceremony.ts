@@ -9,6 +9,7 @@ import type {
   SliceWalletRootSignatureRequest
 } from "./account"
 import type { SliceWalletCeremonyExtensionInput } from "./ceremonyExtension"
+import type { SliceWalletUnsignedUserOperation } from "./frame"
 import type {
   SliceWalletCeremonyBroker,
   SliceWalletPopupRequiredReason
@@ -16,6 +17,41 @@ import type {
 import type { SliceWalletRegistryCredential } from "./registry"
 
 export type SliceWalletCeremonyMode = "auto" | "iframe" | "popup"
+
+export type SliceWalletCheckoutCeremonyAuthorization = {
+  allowanceUsdMicros: string
+  budgetPeriodSec?: number
+  expiresAt: number
+  remainingUsdMicros: string
+}
+
+export type SliceWalletCheckoutCeremonyRequest = {
+  account: Address
+  authorization: SliceWalletCheckoutCeremonyAuthorization
+  chainId: number
+  nonce: Hex
+  type: "slice-wallet:checkout-request"
+  userOperation: SliceWalletUnsignedUserOperation
+  userOperationHash: Hex
+  version: 1
+}
+
+export type SliceWalletCheckoutCeremonyApprovedMessage = {
+  nonce: Hex
+  type: "slice-wallet:checkout-approved"
+  userOperationHash: Hex
+  version: 1
+}
+
+export type SliceWalletCheckoutCeremonyStatusMessage = {
+  message?: string
+  nonce: Hex
+  status: "signing" | "co_signing" | "submitting" | "confirmed" | "failed"
+  transactionHash?: Hex
+  type: "slice-wallet:checkout-status"
+  userOperationHash: Hex
+  version: 1
+}
 
 export type SliceWalletCeremonyReadyMessage = {
   type: "slice-wallet:ceremony-ready"
