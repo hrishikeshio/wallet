@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { productsModuleAbi } from "@slicekit/abi"
-import { getProductsModuleAddress } from "@slicekit/abi/deployments"
+import {
+  getProductsModuleAddress,
+  supportedSliceCheckoutChainIds
+} from "@slicekit/abi/deployments"
 import { type Address, encodeFunctionData, maxUint256, zeroAddress } from "viem"
-import { anvil, base } from "viem/chains"
+import { base } from "viem/chains"
 import {
   assertSliceCheckoutCalls,
   buildSliceCheckoutAllowanceEnvelope,
@@ -77,7 +80,7 @@ describe("checkout allowance envelope", () => {
     expect(() => assertSliceCheckoutCalls(calls, policy)).not.toThrow()
   })
 
-  for (const chainId of [base.id, anvil.id]) {
+  for (const chainId of supportedSliceCheckoutChainIds) {
     it(`recognizes canonical buy and pay calls on chain ${chainId}`, () => {
       const productsModuleAddress = getProductsModuleAddress(chainId)
       const buy = {
@@ -227,5 +230,35 @@ describe("checkout allowance envelope", () => {
       })
     }
     expect(getSliceCheckoutSpendIntent([emptyPay], base.id, buyer)).toBeNull()
+  })
+
+  it("reuses one checkout policy across different Slice merchants", () => {
+    for (const slicerId of [9n, 10n]) {
+      const merchantCall = {
+        ...checkoutCall,
+        data: encodeFunctionData({
+          abi: productsModuleAbi,
+          args: [
+            buyer,
+            [
+              {
+                amount: 1n,
+                currency: zeroAddress,
+                data: [],
+                recipient,
+                slicerId
+              }
+            ],
+            []
+          ],
+          functionName: "pay"
+        }),
+        value: 1n
+      } as const
+
+      expect(() =>
+        assertSliceCheckoutCalls([merchantCall], policy)
+      ).not.toThrow()
+    }
   })
 })

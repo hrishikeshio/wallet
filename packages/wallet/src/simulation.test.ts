@@ -25,7 +25,11 @@ import {
   sliceWalletSimulationStaticCallProxy,
   sliceWalletSimulationValidatorCode
 } from "./protocol/constants"
-import { simulateSliceWalletRootUserOperation } from "./simulation"
+import { getKernelPermissionNonceKey } from "./protocol/kernel"
+import {
+  getSliceWalletSimulationSignature,
+  simulateSliceWalletRootUserOperation
+} from "./simulation"
 
 const account = "0x1000000000000000000000000000000000000001"
 const recipient = "0x2000000000000000000000000000000000000002"
@@ -319,6 +323,78 @@ const respondToSimulation = async (
 }
 
 describe("exact wallet call simulation", () => {
+  it("simulates an installed checkout-permission operation with signer stubs", async () => {
+    const bodies: SimulationRequest[] = []
+    const permissionNonce =
+      getKernelPermissionNonceKey({ permissionId: "0x12345678" }) << 64n
+    const fetchImpl = Object.assign(
+      mock(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as SimulationRequest
+        bodies.push(body)
+        if (body.method === "eth_getBlockByNumber") {
+          return headBlockResponse(256n)
+        }
+        return respondToSimulation(
+          body,
+          [],
+          [
+            () =>
+              aggregate3Result(
+                walletSnapshot({
+                  allowance: null,
+                  deposit: 10n,
+                  native: 100n,
+                  tokenReads: []
+                })
+              ),
+            () =>
+              aggregate3Result(
+                walletSnapshot({
+                  allowance: null,
+                  deposit: 10n,
+                  native: 97n,
+                  tokenReads: []
+                })
+              )
+          ]
+        )
+      }),
+      { preconnect: fetch.preconnect }
+    )
+
+    const result = await simulateSliceWalletRootUserOperation({
+      fetch: fetchImpl,
+      rpcUrl: "https://id.slice.so/v1/rpc/8453",
+      userOperation: { ...userOperation, nonce: permissionNonce }
+    })
+
+    expect(result.account).toBe(account)
+    const discovery = bodies[1]?.params[0].blockStateCalls[0]
+    const execution = discovery?.calls[0]
+    if (execution?.data === undefined)
+      throw new Error("Missing execution call.")
+    const decoded = decodeFunctionData({
+      abi: sliceWalletEntryPoint.abi,
+      data: execution.data
+    })
+    expect(decoded.functionName).toBe("handleOps")
+    if (decoded.functionName !== "handleOps") return
+    expect(decoded.args[0][0]?.signature).toBe(
+      getSliceWalletSimulationSignature(permissionNonce)
+    )
+    expect(discovery?.stateOverrides).toEqual({
+      [sliceWalletKernelAddresses.webAuthnSignerV004]: {
+        code: sliceWalletSimulationValidatorCode
+      },
+      [sliceWalletKernelAddresses.weightedP256Signer]: {
+        code: sliceWalletSimulationValidatorCode
+      },
+      [sliceWalletSimulationStaticCallProxy]: {
+        code: sliceWalletSimulationStaticCallCode
+      }
+    })
+  })
+
   it("derives exact wallet deltas from one pinned-height atomic replay", async () => {
     const bodies: SimulationRequest[] = []
     const fetchImpl = Object.assign(

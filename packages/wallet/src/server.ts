@@ -11,6 +11,10 @@ export * from "./protocol/server"
 export { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 export * from "./registry"
 export * from "./rootValidator"
+export {
+  getSliceWalletSimulationSignature,
+  getSliceWalletSimulationValidatorAddresses
+} from "./simulationExecution"
 export type {
   CreateSliceWalletKernelAccountParameters,
   SliceWalletPublicClient

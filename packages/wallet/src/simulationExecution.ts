@@ -6,6 +6,7 @@ import {
   toHex
 } from "viem"
 import { toPackedUserOperation } from "viem/account-abstraction"
+import { weightedP256DummySignature } from "./permissionSigners"
 import {
   sliceWalletEntryPoint,
   sliceWalletKernelAddresses,
@@ -14,7 +15,16 @@ import {
   sliceWalletSimulationStaticCallProxy,
   sliceWalletSimulationValidatorCode
 } from "./protocol/constants"
+import {
+  getKernelNonceValidation,
+  isKernelRootValidationNonce
+} from "./protocol/execution/utils/sliceUserOperationPolicy"
 import type { SliceWalletProtocolValue } from "./protocol/index"
+import {
+  encodeKernelPermissionSignature,
+  kernelValidationMode,
+  kernelValidationType
+} from "./protocol/kernel"
 import type { SliceWalletUnsignedUserOperation } from "./types"
 
 type ProtocolRecord = { readonly [key: string]: SliceWalletProtocolValue }
@@ -26,6 +36,40 @@ type SimulatedLog = {
 }
 
 const maximumSimulationTransactionGas = 50_000_000n
+const maximumInstalledPermissionPolicies = 4
+
+export const getSliceWalletSimulationValidatorAddresses = (nonce: bigint) => {
+  if (isKernelRootValidationNonce(nonce)) {
+    return [sliceWalletKernelAddresses.webAuthnRootValidator] as const
+  }
+  const { validationMode, validationType } = getKernelNonceValidation(nonce)
+  if (
+    validationMode !== kernelValidationMode.normal ||
+    validationType !== kernelValidationType.permission
+  ) {
+    throw new Error("Wallet simulation does not support this validation mode.")
+  }
+  return [
+    sliceWalletKernelAddresses.weightedP256Signer,
+    sliceWalletKernelAddresses.webAuthnSignerV004
+  ] as const
+}
+
+export const getSliceWalletSimulationSignature = (nonce: bigint): Hex => {
+  if (isKernelRootValidationNonce(nonce)) return "0x"
+  getSliceWalletSimulationValidatorAddresses(nonce)
+  // Kernel decodes one signature slot per installed policy followed by its
+  // signer slot. Current wallet policy composition is bounded to four policy
+  // modules; empty policy signatures keep those modules authoritative while
+  // the overridden signer accepts the dummy signer payload.
+  return encodeKernelPermissionSignature({
+    policySignatures: Array.from(
+      { length: maximumInstalledPermissionPolicies },
+      () => "0x" as const
+    ),
+    signerSignature: weightedP256DummySignature
+  })
+}
 
 const transactionIntrinsicGas = (data: Hex) => {
   let gas = 21_000n
@@ -44,23 +88,30 @@ export const getSliceWalletSimulationPlan = (
   ) {
     throw new Error("Wallet simulation requires complete factory fields.")
   }
+  const signature = getSliceWalletSimulationSignature(userOperation.nonce)
+  const validatorAddresses = getSliceWalletSimulationValidatorAddresses(
+    userOperation.nonce
+  )
   const data = encodeFunctionData({
     abi: sliceWalletEntryPoint.abi,
     args: [
-      [toPackedUserOperation({ ...userOperation, signature: "0x" })],
+      [toPackedUserOperation({ ...userOperation, signature })],
       sliceWalletSimulationCaller
     ],
     functionName: "handleOps"
   })
   const intrinsicGas = transactionIntrinsicGas(data)
   return {
-    // Both injected overrides are required: the validator stub lets the
-    // unsigned operation pass Kernel validation, and the static-call
-    // forwarder makes snapshot reads state-mutating-proof.
+    // The validation module selected by the nonce is stubbed only in the
+    // simulation input. The prepared operation and its authorization hash are
+    // never changed. Snapshot reads use a separate static-call forwarder.
     stateOverrides: {
-      [sliceWalletKernelAddresses.webAuthnRootValidator]: {
-        code: sliceWalletSimulationValidatorCode
-      },
+      ...Object.fromEntries(
+        validatorAddresses.map((address) => [
+          address,
+          { code: sliceWalletSimulationValidatorCode }
+        ])
+      ),
       [sliceWalletSimulationStaticCallProxy]: {
         code: sliceWalletSimulationStaticCallCode
       }

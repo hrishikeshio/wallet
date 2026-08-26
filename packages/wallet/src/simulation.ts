@@ -15,6 +15,12 @@ import {
   getSliceWalletSimulationPlan,
   getSliceWalletUserOperationSimulationResult
 } from "./simulationExecution"
+
+export {
+  getSliceWalletSimulationSignature,
+  getSliceWalletSimulationValidatorAddresses
+} from "./simulationExecution"
+
 import {
   getSliceWalletSimulationErc20Asset,
   getSliceWalletSimulationSnapshotPlan,
