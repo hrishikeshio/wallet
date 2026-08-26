@@ -27,9 +27,13 @@ export const createSliceSlicerAddressResolver = ({
 }): SliceSlicerAddressResolver => {
   return async (address: Address) => {
     if (policyBaseUrl === undefined) return false
+    const baseUrl = new URL(policyBaseUrl)
+    baseUrl.hash = ""
+    baseUrl.search = ""
+    if (!baseUrl.pathname.endsWith("/")) baseUrl.pathname += "/"
     const url = new URL(
-      `/slicers/validate-address/${encodeURIComponent(address)}`,
-      policyBaseUrl
+      `slicers/validate-address/${encodeURIComponent(address)}`,
+      baseUrl
     ).toString()
     let response: Response
     try {

@@ -54,12 +54,12 @@ describe("Slice user-operation transport", () => {
     )
     const resolve = createSliceSlicerAddressResolver({
       fetchSlicer,
-      policyBaseUrl: "https://api.slice.so"
+      policyBaseUrl: "https://api.slice.so/v1"
     })
 
     expect(await resolve(sender)).toBe(true)
     expect(fetchSlicer).toHaveBeenCalledWith(
-      `https://api.slice.so/slicers/validate-address/${sender}`,
+      `https://api.slice.so/v1/slicers/validate-address/${sender}`,
       { method: "GET" }
     )
     expect(

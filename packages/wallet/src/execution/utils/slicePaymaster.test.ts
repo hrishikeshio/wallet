@@ -83,7 +83,7 @@ type TestUserOperationQuantityFields = Partial<
 >
 
 const paymasterUrl = "https://paymaster.example/rpc"
-const policyBaseUrl = "https://api.slice.so"
+const policyBaseUrl = "https://api.slice.so/v1"
 const sender = "0x0000000000000000000000000000000000000001"
 const arbitraryTokenAddress = "0x0000000000000000000000000000000000001234"
 const cdpEip7702ProxyAddress =
@@ -171,7 +171,7 @@ const createSlicerValidationFetch = ({
     const url = new URL(inputUrl)
     expect(url.origin).toBe("https://api.slice.so")
     expect(url.pathname.toLowerCase()).toBe(
-      `/slicers/validate-address/${address.toLowerCase()}`
+      `/v1/slicers/validate-address/${address.toLowerCase()}`
     )
     expect(init?.method).toBe("GET")
 

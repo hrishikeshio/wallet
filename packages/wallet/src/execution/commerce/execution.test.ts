@@ -75,7 +75,11 @@ describe("Slice checkout execution client", () => {
     await expect(client.getConfiguration(31337)).resolves.toEqual({
       coSignerAddress: coSigner
     })
-    expect(new URL(requestUrl).searchParams.get("chainId")).toBe("31337")
+    const url = new URL(requestUrl)
+    expect(url.pathname).toBe(
+      "/v1/wallet-delegations/execution/p256/configuration"
+    )
+    expect(url.searchParams.get("chainId")).toBe("31337")
   })
 
   it("serializes only ceremony-authorized grant fields", async () => {
