@@ -44,22 +44,6 @@ export type SliceWalletCheckoutCoSignerClient = {
   ) => Promise<SliceWalletCheckoutCoSignChallenge>
 }
 
-export type SliceWalletCheckoutCeremonyClient = {
-  authorize: (
-    userOperation: SliceWalletUnsignedUserOperation,
-    simulationSignature?: Hex
-  ) => Promise<void>
-  close: () => void
-  update: (
-    status: "signing" | "co_signing" | "submitting" | "confirmed" | "failed",
-    details?: {
-      message?: string
-      transactionHash?: Hex
-      userOperationHash?: Hex
-    }
-  ) => void
-}
-
 type SliceWalletPermissionAccountCommonParameters = {
   address: Address
   accountIndex: bigint
@@ -80,7 +64,6 @@ export type CreateSliceWalletPermissionAccountParameters =
   SliceWalletPermissionAccountCommonParameters &
     (
       | {
-          checkoutCeremony?: SliceWalletCheckoutCeremonyClient
           checkoutCoSigner: SliceWalletCheckoutCoSignerClient
           delegationId: string
           mode: "checkout"

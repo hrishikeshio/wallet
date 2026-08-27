@@ -18,13 +18,11 @@ import type {
   SliceWalletFrameSession,
   SliceWalletFrameSessionKey
 } from "./protocol/index"
-import { getKernelNonceValidation } from "./protocol/index"
 import {
   encodeKernelEnableSignature,
   encodeKernelPermissionSignature,
   getKernelPermissionInstallState,
   getKernelPermissionInstalls,
-  kernelValidationMode,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import {
@@ -32,7 +30,6 @@ import {
   toWalletPermissionPolicies
 } from "./protocol/policy"
 import { createSliceWalletRootValidator } from "./rootValidator"
-import { getSliceWalletSimulationSignature } from "./simulationExecution"
 import type { SliceWalletUnsignedUserOperation } from "./types/frame"
 import type { CreateSliceWalletPermissionAccountParameters } from "./types/permission"
 
@@ -256,73 +253,49 @@ export const createSliceWalletPermissionAccount = async (
       return wrapSignature(result.signature)
     }
 
-    try {
-      const simulationSignature =
-        parameters.checkoutCeremony !== undefined &&
-        getKernelNonceValidation(operation.nonce).validationMode ===
-          kernelValidationMode.enable
-          ? getSliceWalletSimulationSignature(
-              operation.nonce,
-              permission.policies.length,
-              operation.signature
-            )
-          : undefined
-      await parameters.checkoutCeremony?.authorize(
-        unsigned,
-        simulationSignature
-      )
-      parameters.checkoutCeremony?.update("signing")
-      const challenge = await parameters.checkoutCoSigner.createChallenge(
-        parameters.delegationId
-      )
-      parameters.checkoutCeremony?.update("co_signing")
-      const result = getFrameSignatureResult(
-        await frameClient.request({
-          method: "signCoSignRequest",
-          params: {
-            ...challenge,
-            delegationId: parameters.delegationId,
-            session: frameSessionKey,
-            userOperation: unsigned
-          }
-        })
-      )
-      if (!("proofSignature" in result) || !("userOperationHash" in result)) {
-        throw new Error(
-          "Slice wallet signer returned an incomplete co-sign proof."
-        )
-      }
-      const coSigned = await parameters.checkoutCoSigner.coSign({
-        ...challenge,
-        delegationId: parameters.delegationId,
-        proofSignature: result.proofSignature,
-        userOperation: unsigned
+    const challenge = await parameters.checkoutCoSigner.createChallenge(
+      parameters.delegationId
+    )
+    const result = getFrameSignatureResult(
+      await frameClient.request({
+        method: "signCoSignRequest",
+        params: {
+          ...challenge,
+          delegationId: parameters.delegationId,
+          session: frameSessionKey,
+          userOperation: unsigned
+        }
       })
-      if (
-        coSigned.proposalHash.toLowerCase() !==
-          result.proposalHash.toLowerCase() ||
-        coSigned.userOperationHash.toLowerCase() !==
-          result.userOperationHash.toLowerCase() ||
-        coSigned.validUntil !== challenge.validUntil
-      ) {
-        throw new Error(
-          "Slice co-signer response does not match the signed operation."
-        )
-      }
-      return wrapSignature(
-        concat([
-          result.signature,
-          coSigned.coSignature,
-          `0x${coSigned.validUntil.toString(16).padStart(12, "0")}` as Hex
-        ])
+    )
+    if (!("proofSignature" in result) || !("userOperationHash" in result)) {
+      throw new Error(
+        "Slice wallet signer returned an incomplete co-sign proof."
       )
-    } catch (error) {
-      parameters.checkoutCeremony?.update("failed", {
-        message:
-          error instanceof Error ? error.message : "Checkout signing failed."
-      })
-      throw error
     }
+    const coSigned = await parameters.checkoutCoSigner.coSign({
+      ...challenge,
+      delegationId: parameters.delegationId,
+      proofSignature: result.proofSignature,
+      userOperation: unsigned
+    })
+    if (
+      coSigned.proposalHash.toLowerCase() !==
+        result.proposalHash.toLowerCase() ||
+      coSigned.userOperationHash.toLowerCase() !==
+        result.userOperationHash.toLowerCase() ||
+      coSigned.validUntil !== challenge.validUntil
+    ) {
+      throw new Error(
+        "Slice co-signer response does not match the signed operation."
+      )
+    }
+    return wrapSignature(
+      concat([
+        result.signature,
+        coSigned.coSignature,
+        `0x${coSigned.validUntil.toString(16).padStart(12, "0")}` as Hex
+      ])
+    )
   }
 
   return { ...account, getStubSignature, signUserOperation }

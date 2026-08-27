@@ -19,7 +19,6 @@ import {
   getKernelPermissionNonceKey,
   kernelAccountAbi
 } from "./protocol/kernel"
-import { isSliceWalletSimulationSignature } from "./simulation"
 import type { SliceWalletSignerFrameClient } from "./types"
 
 const signer = "0x1111111111111111111111111111111111111111" as const
@@ -140,38 +139,53 @@ describe("Kernel v4 permission lifecycle", () => {
     expect(decoded.args).toEqual([0n, 1n])
   })
 
-  test("canonicalizes the real checkout proposal stub for enable-mode simulation", async () => {
-    let simulationSignature: Hex | undefined
+  test("co-signs checkout operations without opening a user ceremony", async () => {
+    const proposalHash = `0x${"66".repeat(32)}` as Hex
+    const userOperationHash = `0x${"67".repeat(32)}` as Hex
+    const frameMethods: string[] = []
     const frameClient = {
       destroy: () => undefined,
       request: mock(async (request) => {
+        frameMethods.push(request.method)
         if (request.method === "signCheckoutProposal") {
           return {
-            proposalHash: `0x${"66".repeat(32)}` as Hex,
+            proposalHash,
             signature: `0x${"77".repeat(64)}` as Hex
+          }
+        }
+        if (request.method === "signCoSignRequest") {
+          return {
+            proofSignature: `0x${"88".repeat(64)}` as Hex,
+            proposalHash,
+            signature: `0x${"99".repeat(64)}` as Hex,
+            userOperationHash
           }
         }
         throw new Error(`Unexpected frame request: ${request.method}`)
       })
     } satisfies SliceWalletSignerFrameClient
+    const createChallenge = mock(async () => ({
+      challenge: `0x${"aa".repeat(32)}` as Hex,
+      challengeExpiresAt: 1_999_999_980,
+      challengeIssuedAt: 1_999_999_900,
+      validUntil: 1_999_999_970,
+      windowEndExclusive: 2_000_000_000,
+      windowId: "lifetime",
+      windowStart: 0
+    }))
+    const coSign = mock(async () => ({
+      coSignature: `0x${"bb".repeat(64)}` as Hex,
+      proposalHash,
+      remainingUsdMicros: "90000000",
+      userOperationHash,
+      validUntil: 1_999_999_970
+    }))
     const accountClient = await createSliceWalletPermissionAccount({
       accountIndex: 0n,
       address: account,
-      checkoutCeremony: {
-        authorize: async (_userOperation, signature) => {
-          simulationSignature = signature
-          throw new Error("Stop after checkout ceremony authorization.")
-        },
-        close: () => undefined,
-        update: () => undefined
-      },
       checkoutCoSigner: {
-        coSign: async () => {
-          throw new Error("Checkout co-signing should not be reached.")
-        },
-        createChallenge: async () => {
-          throw new Error("Checkout challenge creation should not be reached.")
-        }
+        coSign,
+        createChallenge
       },
       client: undeployedClient,
       credential: {
@@ -202,19 +216,24 @@ describe("Kernel v4 permission lifecycle", () => {
     } satisfies UserOperation<"0.9">
     const preparedSignature = await accountClient.getStubSignature(operation)
 
-    await expect(
-      accountClient.signUserOperation({
-        ...operation,
-        chainId: base.id,
-        signature: preparedSignature
+    const signed = await accountClient.signUserOperation({
+      ...operation,
+      chainId: base.id,
+      signature: preparedSignature
+    })
+
+    expect(frameMethods).toEqual(["signCheckoutProposal", "signCoSignRequest"])
+    expect(createChallenge).toHaveBeenCalledWith("delegation-1")
+    expect(coSign).toHaveBeenCalledWith(
+      expect.objectContaining({
+        delegationId: "delegation-1",
+        proofSignature: `0x${"88".repeat(64)}`,
+        userOperation: expect.objectContaining({
+          callData: operation.callData,
+          sender: account
+        })
       })
-    ).rejects.toThrow("Stop after checkout ceremony authorization.")
-    if (simulationSignature === undefined) {
-      throw new Error("Checkout simulation signature was not captured.")
-    }
-    expect(simulationSignature).not.toBe(preparedSignature)
-    expect(isSliceWalletSimulationSignature(nonce, simulationSignature)).toBe(
-      true
     )
+    expect(signed).toMatch(/^0x[0-9a-f]+$/)
   })
 })

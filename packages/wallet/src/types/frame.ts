@@ -179,18 +179,6 @@ export type SliceWalletFrameRequest =
     }
   | {
       id: string
-      method: "signCheckoutContextRequest"
-      params: {
-        ceremonyNonce: Hex
-        challenge: Hex
-        delegationId: string
-        expiresAt: number
-        session: SliceWalletFrameSessionKey
-      }
-      version: 1
-    }
-  | {
-      id: string
       method: "signGrantProof"
       params: {
         expiresAt: number
