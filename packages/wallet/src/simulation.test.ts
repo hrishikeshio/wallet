@@ -104,6 +104,35 @@ const preparedEnableSimulationSignature = encodeKernelEnableSignature({
     2
   )
 })
+const preparedExecutionEnableSignature = encodeKernelEnableSignature({
+  enableSignature: "0x1234",
+  installNonce: 0n,
+  packages: [
+    {
+      internalData: simulationPermissionId,
+      module: sliceWalletKernelAddresses.callPolicyV005,
+      moduleData: simulationPermissionModuleData,
+      moduleType: kernelModuleType.policy
+    },
+    {
+      internalData: simulationPermissionId,
+      module: sliceWalletKernelAddresses.timestampPolicy,
+      moduleData: simulationPermissionModuleData,
+      moduleType: kernelModuleType.policy
+    },
+    {
+      internalData: concat([
+        simulationPermissionId,
+        zeroAddress,
+        kernelPermissionExecuteSelector
+      ]),
+      module: sliceWalletKernelAddresses.weightedP256Signer,
+      moduleData: simulationPermissionModuleData,
+      moduleType: kernelModuleType.signer
+    }
+  ],
+  userOperationSignature: "0xabcd"
+})
 
 const transactionIntrinsicGas = (data: Hex) =>
   toBytes(data).reduce((gas, byte) => gas + (byte === 0 ? 4n : 16n), 21_000n)
@@ -377,6 +406,12 @@ describe("exact wallet call simulation", () => {
     expect(
       isSliceWalletSimulationSignature(
         enablePermissionNonce,
+        preparedExecutionEnableSignature
+      )
+    ).toBe(false)
+    expect(
+      isSliceWalletSimulationSignature(
+        enablePermissionNonce,
         preparedEnableSimulationSignature
       )
     ).toBe(true)
@@ -384,7 +419,7 @@ describe("exact wallet call simulation", () => {
       getSliceWalletSimulationSignature(
         enablePermissionNonce,
         2,
-        preparedEnableSimulationSignature
+        preparedExecutionEnableSignature
       )
     ).toBe(preparedEnableSimulationSignature)
     expect(() =>

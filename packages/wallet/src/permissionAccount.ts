@@ -18,11 +18,13 @@ import type {
   SliceWalletFrameSession,
   SliceWalletFrameSessionKey
 } from "./protocol/index"
+import { getKernelNonceValidation } from "./protocol/index"
 import {
   encodeKernelEnableSignature,
   encodeKernelPermissionSignature,
   getKernelPermissionInstallState,
   getKernelPermissionInstalls,
+  kernelValidationMode,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import {
@@ -30,6 +32,7 @@ import {
   toWalletPermissionPolicies
 } from "./protocol/policy"
 import { createSliceWalletRootValidator } from "./rootValidator"
+import { getSliceWalletSimulationSignature } from "./simulationExecution"
 import type { SliceWalletUnsignedUserOperation } from "./types/frame"
 import type { CreateSliceWalletPermissionAccountParameters } from "./types/permission"
 
@@ -254,9 +257,19 @@ export const createSliceWalletPermissionAccount = async (
     }
 
     try {
+      const simulationSignature =
+        parameters.checkoutCeremony !== undefined &&
+        getKernelNonceValidation(operation.nonce).validationMode ===
+          kernelValidationMode.enable
+          ? getSliceWalletSimulationSignature(
+              operation.nonce,
+              permission.policies.length,
+              operation.signature
+            )
+          : undefined
       await parameters.checkoutCeremony?.authorize(
         unsigned,
-        operation.signature
+        simulationSignature
       )
       parameters.checkoutCeremony?.update("signing")
       const challenge = await parameters.checkoutCoSigner.createChallenge(

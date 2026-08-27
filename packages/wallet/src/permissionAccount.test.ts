@@ -1,14 +1,26 @@
-import { describe, expect, test } from "bun:test"
-import { createPublicClient, custom, decodeFunctionData } from "viem"
+import { describe, expect, mock, test } from "bun:test"
+import { createPublicClient, custom, decodeFunctionData, type Hex } from "viem"
+import type { UserOperation } from "viem/account-abstraction"
 import { base } from "viem/chains"
-import { isSliceWalletPermissionInstalled } from "./permissionAccount"
+import {
+  createSliceWalletPermissionAccount,
+  isSliceWalletPermissionInstalled
+} from "./permissionAccount"
 import {
   buildSliceWalletPermissionInstallCalls,
   buildSliceWalletPermissionRevocationCalls,
   createNativeTransferCallRule,
+  createSliceCheckoutPolicyDescriptor,
+  getSliceWalletP256SignerId,
+  getWalletPermissionId,
   type SliceWalletFrameSession
 } from "./protocol/index"
-import { kernelAccountAbi } from "./protocol/kernel"
+import {
+  getKernelPermissionNonceKey,
+  kernelAccountAbi
+} from "./protocol/kernel"
+import { isSliceWalletSimulationSignature } from "./simulation"
+import type { SliceWalletSignerFrameClient } from "./types"
 
 const signer = "0x1111111111111111111111111111111111111111" as const
 const account = "0x2222222222222222222222222222222222222222" as const
@@ -43,6 +55,29 @@ const undeployedClient = createPublicClient({
     }
   })
 })
+
+const checkoutPublicKey = `0x04${"55".repeat(64)}` as Hex
+const checkoutSignerId = getSliceWalletP256SignerId(checkoutPublicKey)
+const checkoutPolicy = createSliceCheckoutPolicyDescriptor({
+  account,
+  chainId: base.id,
+  expiresAt: 2_000_000_000,
+  startsAt: 1_999_996_400
+})
+const checkoutSession = {
+  account,
+  chainId: base.id,
+  checkout: {
+    allowanceUsdMicros: "100000000",
+    coSignerAddress: signer
+  },
+  expiresAt: checkoutPolicy.validUntil,
+  grantKind: "checkout",
+  permissionId: getWalletPermissionId(checkoutPolicy, checkoutSignerId),
+  policy: checkoutPolicy,
+  publicKey: checkoutPublicKey,
+  signerId: checkoutSignerId
+} satisfies SliceWalletFrameSession
 
 describe("Kernel v4 permission lifecycle", () => {
   test("matches configured permission identity", () => {
@@ -103,5 +138,83 @@ describe("Kernel v4 permission lifecycle", () => {
     })
     expect(decoded.functionName).toBe("setNonce")
     expect(decoded.args).toEqual([0n, 1n])
+  })
+
+  test("canonicalizes the real checkout proposal stub for enable-mode simulation", async () => {
+    let simulationSignature: Hex | undefined
+    const frameClient = {
+      destroy: () => undefined,
+      request: mock(async (request) => {
+        if (request.method === "signCheckoutProposal") {
+          return {
+            proposalHash: `0x${"66".repeat(32)}` as Hex,
+            signature: `0x${"77".repeat(64)}` as Hex
+          }
+        }
+        throw new Error(`Unexpected frame request: ${request.method}`)
+      })
+    } satisfies SliceWalletSignerFrameClient
+    const accountClient = await createSliceWalletPermissionAccount({
+      accountIndex: 0n,
+      address: account,
+      checkoutCeremony: {
+        authorize: async (_userOperation, signature) => {
+          simulationSignature = signature
+          throw new Error("Stop after checkout ceremony authorization.")
+        },
+        close: () => undefined,
+        update: () => undefined
+      },
+      checkoutCoSigner: {
+        coSign: async () => {
+          throw new Error("Checkout co-signing should not be reached.")
+        },
+        createChallenge: async () => {
+          throw new Error("Checkout challenge creation should not be reached.")
+        }
+      },
+      client: undeployedClient,
+      credential: {
+        credentialIdHash: `0x${"88".repeat(32)}`,
+        publicKey: `0x04${"99".repeat(64)}`
+      },
+      delegationId: "delegation-1",
+      enableSignature: "0x1234",
+      frameClient,
+      mode: "checkout",
+      session: checkoutSession
+    })
+    const nonce =
+      getKernelPermissionNonceKey({
+        enable: true,
+        permissionId: checkoutSession.permissionId
+      }) << 64n
+    const operation = {
+      callData: "0x1234",
+      callGasLimit: 100_000n,
+      maxFeePerGas: 2_000_000_000n,
+      maxPriorityFeePerGas: 1_000_000_000n,
+      nonce,
+      preVerificationGas: 30_000n,
+      sender: account,
+      signature: "0x",
+      verificationGasLimit: 200_000n
+    } satisfies UserOperation<"0.9">
+    const preparedSignature = await accountClient.getStubSignature(operation)
+
+    await expect(
+      accountClient.signUserOperation({
+        ...operation,
+        chainId: base.id,
+        signature: preparedSignature
+      })
+    ).rejects.toThrow("Stop after checkout ceremony authorization.")
+    if (simulationSignature === undefined) {
+      throw new Error("Checkout simulation signature was not captured.")
+    }
+    expect(simulationSignature).not.toBe(preparedSignature)
+    expect(isSliceWalletSimulationSignature(nonce, simulationSignature)).toBe(
+      true
+    )
   })
 })
