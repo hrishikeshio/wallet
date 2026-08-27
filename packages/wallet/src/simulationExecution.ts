@@ -25,7 +25,7 @@ import {
   kernelValidationMode,
   kernelValidationType
 } from "./protocol/kernel"
-import type { SliceWalletUnsignedUserOperation } from "./types"
+import type { SliceWalletUnsignedUserOperation } from "./types/frame"
 
 type ProtocolRecord = { readonly [key: string]: SliceWalletProtocolValue }
 
