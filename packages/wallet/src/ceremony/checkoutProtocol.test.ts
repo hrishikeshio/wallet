@@ -38,6 +38,7 @@ describe("checkout ceremony protocol", () => {
         },
         chainId: 8453,
         nonce,
+        simulationSignature: "0x1234",
         type: "slice-wallet:checkout-request",
         userOperation,
         userOperationHash: operationHash,
@@ -48,6 +49,7 @@ describe("checkout ceremony protocol", () => {
       chainId: 8453,
       contextProof: { delegationId: "delegation-1" },
       nonce,
+      simulationSignature: "0x1234",
       userOperationHash: operationHash
     })
   })

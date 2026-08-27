@@ -45,7 +45,10 @@ export type SliceWalletCheckoutCoSignerClient = {
 }
 
 export type SliceWalletCheckoutCeremonyClient = {
-  authorize: (userOperation: SliceWalletUnsignedUserOperation) => Promise<void>
+  authorize: (
+    userOperation: SliceWalletUnsignedUserOperation,
+    simulationSignature?: Hex
+  ) => Promise<void>
   close: () => void
   update: (
     status: "signing" | "co_signing" | "submitting" | "confirmed" | "failed",

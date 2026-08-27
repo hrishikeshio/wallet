@@ -25,9 +25,15 @@ import {
   sliceWalletSimulationStaticCallProxy,
   sliceWalletSimulationValidatorCode
 } from "./protocol/constants"
-import { getKernelPermissionNonceKey } from "./protocol/kernel"
+import {
+  encodeKernelEnableSignature,
+  getKernelPermissionNonceKey,
+  kernelModuleType,
+  kernelPermissionExecuteSelector
+} from "./protocol/kernel"
 import {
   getSliceWalletSimulationSignature,
+  isSliceWalletSimulationSignature,
   simulateSliceWalletRootUserOperation
 } from "./simulation"
 
@@ -54,6 +60,50 @@ const userOperationEventTopic = keccak256(
     "UserOperationEvent(bytes32,address,address,uint256,bool,uint256,uint256)"
   )
 )
+const simulationPermissionId = "0x12345678" as const
+const normalPermissionNonce =
+  getKernelPermissionNonceKey({ permissionId: simulationPermissionId }) << 64n
+const enablePermissionNonce =
+  getKernelPermissionNonceKey({
+    enable: true,
+    permissionId: simulationPermissionId
+  }) << 64n
+const simulationPermissionModuleData = concat([
+  padHex(simulationPermissionId, { dir: "right", size: 32 }),
+  "0x1234"
+])
+const preparedEnableSimulationSignature = encodeKernelEnableSignature({
+  enableSignature: "0x1234",
+  installNonce: 0n,
+  packages: [
+    {
+      internalData: simulationPermissionId,
+      module: sliceWalletKernelAddresses.callPolicyV005,
+      moduleData: simulationPermissionModuleData,
+      moduleType: kernelModuleType.policy
+    },
+    {
+      internalData: simulationPermissionId,
+      module: sliceWalletKernelAddresses.timestampPolicy,
+      moduleData: simulationPermissionModuleData,
+      moduleType: kernelModuleType.policy
+    },
+    {
+      internalData: concat([
+        simulationPermissionId,
+        zeroAddress,
+        kernelPermissionExecuteSelector
+      ]),
+      module: sliceWalletKernelAddresses.weightedP256Signer,
+      moduleData: simulationPermissionModuleData,
+      moduleType: kernelModuleType.signer
+    }
+  ],
+  userOperationSignature: getSliceWalletSimulationSignature(
+    normalPermissionNonce,
+    2
+  )
+})
 
 const transactionIntrinsicGas = (data: Hex) =>
   toBytes(data).reduce((gas, byte) => gas + (byte === 0 ? 4n : 16n), 21_000n)
@@ -323,6 +373,25 @@ const respondToSimulation = async (
 }
 
 describe("exact wallet call simulation", () => {
+  it("accepts only a bounded checkout enable signature for enable-mode simulation", () => {
+    expect(
+      isSliceWalletSimulationSignature(
+        enablePermissionNonce,
+        preparedEnableSimulationSignature
+      )
+    ).toBe(true)
+    expect(
+      getSliceWalletSimulationSignature(
+        enablePermissionNonce,
+        2,
+        preparedEnableSimulationSignature
+      )
+    ).toBe(preparedEnableSimulationSignature)
+    expect(() =>
+      getSliceWalletSimulationSignature(enablePermissionNonce, 2)
+    ).toThrow("prepared signature")
+  })
+
   it("simulates an installed checkout-permission operation with signer stubs", async () => {
     const bodies: SimulationRequest[] = []
     const permissionNonce =

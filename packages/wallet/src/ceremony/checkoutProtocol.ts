@@ -68,7 +68,7 @@ export const parseSliceWalletCheckoutCeremonyRequest = (
       "userOperationHash",
       "version"
     ],
-    ["contextProof"]
+    ["contextProof", "simulationSignature"]
   )
   if (
     input.type !== "slice-wallet:checkout-request" ||
@@ -145,6 +145,14 @@ export const parseSliceWalletCheckoutCeremonyRequest = (
     ...(contextProof === undefined ? {} : { contextProof }),
     chainId: input.chainId,
     nonce: hexValue(input.nonce, "Checkout nonce", 32),
+    ...(input.simulationSignature === undefined
+      ? {}
+      : {
+          simulationSignature: hexValue(
+            input.simulationSignature,
+            "Checkout simulation signature"
+          )
+        }),
     type: input.type,
     userOperation: parseSliceWalletUnsignedUserOperation(input.userOperation),
     userOperationHash: hexValue(

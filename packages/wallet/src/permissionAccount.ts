@@ -254,7 +254,10 @@ export const createSliceWalletPermissionAccount = async (
     }
 
     try {
-      await parameters.checkoutCeremony?.authorize(unsigned)
+      await parameters.checkoutCeremony?.authorize(
+        unsigned,
+        operation.signature
+      )
       parameters.checkoutCeremony?.update("signing")
       const challenge = await parameters.checkoutCoSigner.createChallenge(
         parameters.delegationId

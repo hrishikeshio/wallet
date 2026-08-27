@@ -38,6 +38,7 @@ export type SliceWalletCheckoutCeremonyRequest = {
   contextProof?: SliceWalletCheckoutCeremonyContextProof
   chainId: number
   nonce: Hex
+  simulationSignature?: Hex
   type: "slice-wallet:checkout-request"
   userOperation: SliceWalletUnsignedUserOperation
   userOperationHash: Hex

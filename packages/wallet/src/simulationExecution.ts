@@ -1,8 +1,13 @@
 import {
   type Address,
+  concat,
+  decodeAbiParameters,
   decodeEventLog,
   encodeFunctionData,
   type Hex,
+  isAddressEqual,
+  pad,
+  size,
   toHex
 } from "viem"
 import { toPackedUserOperation } from "viem/account-abstraction"
@@ -22,6 +27,10 @@ import {
 import type { SliceWalletProtocolValue } from "./protocol/index"
 import {
   encodeKernelPermissionSignature,
+  getKernelPermissionNonceKey,
+  kernelInstallAbiParameter,
+  kernelModuleType,
+  kernelPermissionExecuteSelector,
   kernelValidationMode,
   kernelValidationType
 } from "./protocol/kernel"
@@ -44,7 +53,8 @@ export const getSliceWalletSimulationValidatorAddresses = (nonce: bigint) => {
   }
   const { validationMode, validationType } = getKernelNonceValidation(nonce)
   if (
-    validationMode !== kernelValidationMode.normal ||
+    (validationMode !== kernelValidationMode.normal &&
+      validationMode !== kernelValidationMode.enable) ||
     validationType !== kernelValidationType.permission
   ) {
     throw new Error("Wallet simulation does not support this validation mode.")
@@ -55,12 +65,107 @@ export const getSliceWalletSimulationValidatorAddresses = (nonce: bigint) => {
   ] as const
 }
 
+const isSliceWalletEnableSimulationSignature = (
+  nonce: bigint,
+  signature: Hex
+) => {
+  const { permissionId, validationMode, validationType } =
+    getKernelNonceValidation(nonce)
+  if (
+    validationMode !== kernelValidationMode.enable ||
+    validationType !== kernelValidationType.permission ||
+    permissionId === undefined
+  ) {
+    return false
+  }
+  try {
+    const [, packages, enableSignature, userOperationSignature] =
+      decodeAbiParameters(
+        [
+          { name: "nonce", type: "uint256" },
+          kernelInstallAbiParameter,
+          { name: "enableSignature", type: "bytes" },
+          { name: "userOpSignature", type: "bytes" }
+        ],
+        signature
+      )
+    const policyPackages = packages.slice(0, -1)
+    const signerPackage = packages.at(-1)
+    const expectedPolicyModules = [
+      sliceWalletKernelAddresses.callPolicyV005,
+      sliceWalletKernelAddresses.timestampPolicy,
+      ...(policyPackages.length === 3
+        ? [sliceWalletKernelAddresses.rateLimitPolicy]
+        : [])
+    ]
+    const permissionModulePrefix = pad(permissionId, {
+      dir: "right",
+      size: 32
+    })
+    if (
+      (policyPackages.length !== 2 && policyPackages.length !== 3) ||
+      signerPackage === undefined ||
+      size(enableSignature) === 0 ||
+      size(enableSignature) > 4_096 ||
+      signerPackage.moduleType !== kernelModuleType.signer ||
+      !isAddressEqual(
+        signerPackage.module,
+        sliceWalletKernelAddresses.weightedP256Signer
+      ) ||
+      signerPackage.internalData.toLowerCase() !==
+        concat([
+          permissionId,
+          "0x0000000000000000000000000000000000000000",
+          kernelPermissionExecuteSelector
+        ]).toLowerCase() ||
+      signerPackage.moduleData
+        .slice(0, permissionModulePrefix.length)
+        .toLowerCase() !== permissionModulePrefix.toLowerCase() ||
+      policyPackages.some(
+        (install, index) =>
+          install.moduleType !== kernelModuleType.policy ||
+          install.internalData.toLowerCase() !== permissionId.toLowerCase() ||
+          expectedPolicyModules[index] === undefined ||
+          !isAddressEqual(install.module, expectedPolicyModules[index]) ||
+          install.moduleData
+            .slice(0, permissionModulePrefix.length)
+            .toLowerCase() !== permissionModulePrefix.toLowerCase()
+      )
+    ) {
+      return false
+    }
+    const normalNonce = getKernelPermissionNonceKey({ permissionId }) << 64n
+    return (
+      userOperationSignature.toLowerCase() ===
+      getSliceWalletSimulationSignature(
+        normalNonce,
+        policyPackages.length
+      ).toLowerCase()
+    )
+  } catch {
+    return false
+  }
+}
+
 export const getSliceWalletSimulationSignature = (
   nonce: bigint,
-  permissionPolicyCount = maximumInstalledPermissionPolicies
+  permissionPolicyCount = maximumInstalledPermissionPolicies,
+  preparedSignature?: Hex
 ): Hex => {
   if (isKernelRootValidationNonce(nonce)) return "0x"
   getSliceWalletSimulationValidatorAddresses(nonce)
+  const { validationMode } = getKernelNonceValidation(nonce)
+  if (validationMode === kernelValidationMode.enable) {
+    if (
+      preparedSignature === undefined ||
+      !isSliceWalletEnableSimulationSignature(nonce, preparedSignature)
+    ) {
+      throw new Error(
+        "Wallet enable-mode simulation requires its prepared signature."
+      )
+    }
+    return preparedSignature
+  }
   if (
     !Number.isSafeInteger(permissionPolicyCount) ||
     permissionPolicyCount < 1 ||
@@ -83,6 +188,12 @@ export const isSliceWalletSimulationSignature = (
 ) => {
   if (isKernelRootValidationNonce(nonce)) return signature === "0x"
   getSliceWalletSimulationValidatorAddresses(nonce)
+  if (
+    getKernelNonceValidation(nonce).validationMode ===
+    kernelValidationMode.enable
+  ) {
+    return isSliceWalletEnableSimulationSignature(nonce, signature)
+  }
   return Array.from(
     { length: maximumInstalledPermissionPolicies },
     (_, index) => index + 1
@@ -103,7 +214,10 @@ const transactionIntrinsicGas = (data: Hex) => {
 
 export const getSliceWalletSimulationPlan = (
   userOperation: SliceWalletUnsignedUserOperation,
-  { permissionPolicyCount }: { permissionPolicyCount?: number } = {}
+  {
+    permissionPolicyCount,
+    userOperationSignature
+  }: { permissionPolicyCount?: number; userOperationSignature?: Hex } = {}
 ) => {
   if (
     (userOperation.factory === undefined) !==
@@ -113,7 +227,8 @@ export const getSliceWalletSimulationPlan = (
   }
   const signature = getSliceWalletSimulationSignature(
     userOperation.nonce,
-    permissionPolicyCount
+    permissionPolicyCount,
+    userOperationSignature
   )
   const validatorAddresses = getSliceWalletSimulationValidatorAddresses(
     userOperation.nonce

@@ -255,7 +255,8 @@ const runSimulation = async ({
   rpcUrl,
   signal,
   snapshot,
-  userOperation
+  userOperation,
+  userOperationSignature
 }: {
   baseFeePerGas: bigint
   baseline?: Pick<SnapshotPlan, "call" | "parse">
@@ -266,9 +267,11 @@ const runSimulation = async ({
   signal?: AbortSignal
   snapshot?: Pick<SnapshotPlan, "call" | "parse">
   userOperation: SliceWalletUnsignedUserOperation
+  userOperationSignature?: Hex
 }) => {
   const plan = getSliceWalletSimulationPlan(userOperation, {
-    permissionPolicyCount
+    permissionPolicyCount,
+    ...(userOperationSignature === undefined ? {} : { userOperationSignature })
   })
   const { transactions } = plan
   const calls = transactions.map(({ call }) => call)
@@ -446,13 +449,15 @@ export const simulateSliceWalletRootUserOperation = async ({
   permissionPolicyCount,
   rpcUrl,
   signal,
-  userOperation
+  userOperation,
+  userOperationSignature
 }: {
   fetch?: typeof fetch
   permissionPolicyCount?: number
   rpcUrl: string
   signal?: AbortSignal
   userOperation: SliceWalletUnsignedUserOperation
+  userOperationSignature?: Hex
 }): Promise<SliceWalletExactCallSimulation> => {
   const calls = decodeSliceWalletRootUserOperationCalls({
     account: userOperation.sender,
@@ -470,7 +475,8 @@ export const simulateSliceWalletRootUserOperation = async ({
     permissionPolicyCount,
     rpcUrl,
     signal,
-    userOperation
+    userOperation,
+    ...(userOperationSignature === undefined ? {} : { userOperationSignature })
   })
   const hints = collectSliceWalletSimulationAssetChanges(
     discovery.logs,
@@ -533,7 +539,8 @@ export const simulateSliceWalletRootUserOperation = async ({
     rpcUrl,
     signal,
     snapshot: getSliceWalletSimulationSnapshotPlan(snapshotPlanArgs),
-    userOperation
+    userOperation,
+    ...(userOperationSignature === undefined ? {} : { userOperationSignature })
   })
   // Providers may report the first simulated block as the tagged number or its
   // successor; either way the shared base state is the tagged height.

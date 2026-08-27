@@ -78,7 +78,10 @@ export const createSliceWalletCheckoutCeremonyClient = ({
 
   const close = () => closeSession()
 
-  const authorize = async (userOperation: SliceWalletUnsignedUserOperation) => {
+  const authorize = async (
+    userOperation: SliceWalletUnsignedUserOperation,
+    simulationSignature?: Hex
+  ) => {
     const userOperationHash = getUserOperationHash({
       chainId,
       entryPointAddress: sliceKernelConfig.entryPoint,
@@ -131,6 +134,7 @@ export const createSliceWalletCheckoutCeremonyClient = ({
       ...(contextProof === undefined ? {} : { contextProof }),
       chainId,
       nonce,
+      ...(simulationSignature === undefined ? {} : { simulationSignature }),
       type: "slice-wallet:checkout-request",
       userOperation,
       userOperationHash,

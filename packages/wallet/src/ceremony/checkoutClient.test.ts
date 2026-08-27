@@ -25,6 +25,7 @@ describe("Slice checkout ceremony client", () => {
     const requests: Array<{
       contextProof?: { delegationId: string }
       nonce: Hex
+      simulationSignature?: Hex
       userOperationHash: Hex
     }> = []
     const open = mock(() => {
@@ -110,8 +111,9 @@ describe("Slice checkout ceremony client", () => {
       window
     })
 
-    await client.authorize(userOperation("0x1234"))
+    await client.authorize(userOperation("0x1234"), "0xabcd")
     expect(requests[0]?.contextProof?.delegationId).toBe("delegation-1")
+    expect(requests[0]).toMatchObject({ simulationSignature: "0xabcd" })
     await client.authorize(userOperation("0x1234", 3n))
     expect(open).toHaveBeenCalledTimes(1)
 
