@@ -399,6 +399,35 @@ describe("wallet ceremony protocol parser", () => {
       account,
       request: { purpose: "user_operation" }
     })
+    expect(
+      parseSliceWalletCeremonyRootSignRequest({
+        ...request,
+        extensionRoute: {
+          channel: "chromium-extension",
+          id: "operation-1",
+          origin: "https://shop.example",
+          version: 1
+        }
+      })
+    ).toMatchObject({
+      extensionRoute: {
+        channel: "chromium-extension",
+        id: "operation-1",
+        origin: "https://shop.example",
+        version: 1
+      }
+    })
+    expect(() =>
+      parseSliceWalletCeremonyRootSignRequest({
+        ...request,
+        extensionRoute: {
+          channel: "chromium-extension",
+          id: "operation-1",
+          origin: "http://shop.example",
+          version: 1
+        }
+      })
+    ).toThrow("Root extension route is invalid")
     expect(() =>
       parseSliceWalletCeremonyRootSignRequest({
         ...request,

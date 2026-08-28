@@ -3,7 +3,10 @@ import type {
   SerializedWalletPolicyDescriptor,
   WalletCall
 } from "../protocol/index"
-import type { SliceWalletCeremonyMode } from "./ceremony"
+import type {
+  CreateSliceWalletCeremonyRootSignerParameters,
+  SliceWalletCeremonyMode
+} from "./ceremony"
 import type {
   SliceWalletParameters,
   SliceWalletPermissionGrant,
@@ -25,8 +28,11 @@ export type SliceWalletProviderConfig = {
   fetch?: typeof fetch
   grantPermissions?: SliceWalletParameters["grantPermissions"]
   idOrigin: string
+  origin?: string
+  prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]
   requireAdmittedChain?: boolean
   storage?: Storage
+  signerFrameUrl?: string
   window?: Window
 }
 

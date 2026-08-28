@@ -307,6 +307,7 @@ export const createSliceWalletProviderInternal = (
   const runtime = createRuntime(config)
   const listeners = new Map<ProviderEvent, Set<ProviderEventListener>>()
   const getOrigin = () => {
+    if (config.origin !== undefined) return config.origin
     const href = config.window?.location.href ?? globalThis.location?.href
     if (href === undefined) {
       throw new SliceWalletProviderRpcError(

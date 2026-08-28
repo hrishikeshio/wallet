@@ -254,6 +254,47 @@ describe("isolated signer-frame controller", () => {
     detach()
   })
 
+  test("allows only an opted-in extension frame to scope storage to the application origin", async () => {
+    const appOrigin = "https://shop.example"
+    const connect = async (allowParentAppOrigin: boolean) => {
+      const parent = new MessageChannel()
+      const window = new MockMessageWindow(parent.port1)
+      const detach = attachSliceWalletSignerFrame({
+        allowParentAppOrigin,
+        decodeScopedCalls: () => [],
+        selfOrigin: "chrome-extension://jdcifdpmfidcblbghgolnhdilgkccfeo",
+        sessionStore: new MemorySessionStore(),
+        validateCheckoutCalls: () => {},
+        window
+      })
+      const connection = new MessageChannel()
+      const response = receive(connection.port1, 25)
+      window.dispatch({
+        data: {
+          appOrigin,
+          id: "connect-extension",
+          method: "connect",
+          version: 1
+        },
+        origin: "chrome-extension://jdcifdpmfidcblbghgolnhdilgkccfeo",
+        ports: [connection.port2],
+        source: parent.port1
+      })
+      const result = await response
+      detach()
+      return result
+    }
+
+    expect(await connect(false)).toMatchObject({
+      error: { code: "invalid_request" },
+      id: "connect-extension"
+    })
+    await expect(connect(true)).resolves.toMatchObject({
+      id: "connect-extension",
+      result: null
+    })
+  })
+
   test("rejects a non-canonical checkout policy at the frame boundary", async () => {
     const parent = new MessageChannel()
     const window = new MockMessageWindow(parent.port1)

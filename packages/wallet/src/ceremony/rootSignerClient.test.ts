@@ -59,6 +59,11 @@ describe("root signer ceremony continuation", () => {
       }
     } as const satisfies SliceWalletRootSignatureRequest
     let receivedRequest: SliceWalletRootSignatureRequest | undefined
+    let receivedRoute:
+      | ReturnType<
+          typeof parseSliceWalletCeremonyRootSignRequest
+        >["extensionRoute"]
+      | undefined
     let onMessage:
       | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
       | null = null
@@ -88,6 +93,7 @@ describe("root signer ceremony continuation", () => {
               event.data
             )
             receivedRequest = rootRequest.request
+            receivedRoute = rootRequest.extensionRoute
             port.postMessage({
               hash: expectedHash,
               nonce: rootRequest.nonce,
@@ -138,10 +144,20 @@ describe("root signer ceremony continuation", () => {
       ceremonyBroker: broker,
       chainId: 8453,
       idOrigin: "https://id.slice.so",
+      prepareRequest: async ({ expectedHash: preparedHash }) => {
+        expect(preparedHash).toBe(expectedHash)
+        return {
+          channel: "chromium-extension",
+          id: "operation-1",
+          origin: "https://shop.example",
+          version: 1
+        }
+      },
       window
     })
 
     const original = rootSigner(expectedHash, "user_operation", request)
+    await Promise.resolve()
     await Promise.resolve()
     expect(broker.getPending()).toMatchObject({
       kind: "root_sign",
@@ -150,5 +166,11 @@ describe("root signer ceremony continuation", () => {
     await expect(broker.continueInPopup()).resolves.toBe(signature)
     await expect(original).resolves.toBe(signature)
     expect(receivedRequest).toEqual(request)
+    expect(receivedRoute).toEqual({
+      channel: "chromium-extension",
+      id: "operation-1",
+      origin: "https://shop.example",
+      version: 1
+    })
   })
 })

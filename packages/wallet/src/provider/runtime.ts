@@ -615,6 +615,9 @@ const createSliceWalletChainRuntime = (
       idOrigin,
       index: BigInt(credential.accountIndex),
       ...(initConfig === undefined ? {} : { initConfig }),
+      ...(config.prepareRootRequest === undefined
+        ? {}
+        : { prepareRootRequest: config.prepareRootRequest }),
       window: browserWindow
     })
   }
@@ -770,8 +773,9 @@ const createSliceWalletChainRuntime = (
     const generation = config.getAccountGeneration()
     let pending!: Promise<SliceWalletSignerFrameClient>
     pending = (dependencies.acquireFrame ?? acquireSliceWalletSignerFrame)({
+      ...(config.origin === undefined ? {} : { appOrigin: config.origin }),
       document: browserDocument,
-      frameUrl: new URL("/frame", idOrigin).href,
+      frameUrl: config.signerFrameUrl ?? new URL("/frame", idOrigin).href,
       window: browserWindow
     }).catch((error) => {
       if (

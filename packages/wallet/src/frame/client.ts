@@ -49,11 +49,13 @@ const sharedSignerFrames =
 sharedSignerFrameGlobal[sharedSignerFramesSymbol] = sharedSignerFrames
 
 export const connectSliceWalletSignerFrame = async ({
+  appOrigin,
   document,
   frameUrl,
   timeoutMs = 15_000,
   window
 }: {
+  appOrigin?: string
   document: Document
   frameUrl: string
   timeoutMs?: number
@@ -194,7 +196,12 @@ export const connectSliceWalletSignerFrame = async ({
       }
     })
 
-  await send({ id: window.crypto.randomUUID(), method: "connect", version: 1 })
+  await send({
+    ...(appOrigin === undefined ? {} : { appOrigin }),
+    id: window.crypto.randomUUID(),
+    method: "connect",
+    version: 1
+  })
 
   return {
     destroy: () => {
@@ -220,39 +227,43 @@ export const connectSliceWalletSignerFrame = async ({
  * the same document. Each caller owns a lease and must destroy it on teardown.
  */
 export const acquireSliceWalletSignerFrame = async ({
+  appOrigin,
   document,
   frameUrl,
   timeoutMs,
   window
 }: {
+  appOrigin?: string
   document: Document
   frameUrl: string
   timeoutMs?: number
   window: Window
 }): Promise<SliceWalletSignerFrameClient> => {
   const normalizedFrameUrl = new URL(frameUrl).href
+  const frameIdentity = `${normalizedFrameUrl}#app-origin=${appOrigin ?? "parent"}`
   let documentFrames = sharedSignerFrames.get(document)
   if (documentFrames === undefined) {
     documentFrames = new Map()
     sharedSignerFrames.set(document, documentFrames)
   }
-  let shared = documentFrames.get(normalizedFrameUrl)
+  let shared = documentFrames.get(frameIdentity)
   if (shared === undefined) {
     let created!: SharedSignerFrame
     const client = connectSliceWalletSignerFrame({
+      ...(appOrigin === undefined ? {} : { appOrigin }),
       document,
       frameUrl: normalizedFrameUrl,
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
       window
     }).catch((error) => {
-      if (documentFrames.get(normalizedFrameUrl) === created) {
-        documentFrames.delete(normalizedFrameUrl)
+      if (documentFrames.get(frameIdentity) === created) {
+        documentFrames.delete(frameIdentity)
       }
       throw error
     })
     created = { client, references: 0 }
     shared = created
-    documentFrames.set(normalizedFrameUrl, shared)
+    documentFrames.set(frameIdentity, shared)
   }
 
   const leased = shared
@@ -272,9 +283,9 @@ export const acquireSliceWalletSignerFrame = async ({
       leased.references -= 1
       if (
         leased.references === 0 &&
-        documentFrames.get(normalizedFrameUrl) === leased
+        documentFrames.get(frameIdentity) === leased
       ) {
-        documentFrames.delete(normalizedFrameUrl)
+        documentFrames.delete(frameIdentity)
         client.destroy()
       }
     },

@@ -557,17 +557,46 @@ export const parseSliceWalletCeremonyRootSignRequest = (
   value: SliceWalletProtocolValue
 ): SliceWalletCeremonyRootSignRequest => {
   const input = record(value, "Root signature request")
-  assertKeys(input, [
-    "account",
-    "chainId",
-    "nonce",
-    "request",
-    "type",
-    "version"
-  ])
+  assertKeys(
+    input,
+    ["account", "chainId", "nonce", "request", "type", "version"],
+    ["extensionRoute"]
+  )
   if (input.type !== "slice-wallet:root-sign-request" || input.version !== 1) {
     throw new Error("Root signature request is invalid.")
   }
+  const extensionRoute = (() => {
+    if (input.extensionRoute === undefined) return undefined
+    const route = record(input.extensionRoute, "Root extension route")
+    assertKeys(route, ["channel", "id", "origin", "version"])
+    let routeOrigin: string
+    try {
+      routeOrigin = originValue(route.origin, "Root extension route origin")
+    } catch {
+      throw new Error("Root extension route is invalid.")
+    }
+    const routeUrl = new URL(routeOrigin)
+    const loopback =
+      routeUrl.protocol === "http:" &&
+      (routeUrl.hostname === "localhost" || routeUrl.hostname === "127.0.0.1")
+    if (
+      route.channel !== "chromium-extension" ||
+      route.version !== 1 ||
+      (routeUrl.protocol !== "https:" && !loopback) ||
+      typeof route.id !== "string" ||
+      route.id.length === 0 ||
+      route.id.length > 128 ||
+      !/^[A-Za-z0-9._:-]+$/.test(route.id)
+    ) {
+      throw new Error("Root extension route is invalid.")
+    }
+    return {
+      channel: "chromium-extension" as const,
+      id: route.id,
+      origin: routeOrigin,
+      version: 1 as const
+    }
+  })()
   const request = record(input.request, "Root signature payload")
   if (request.purpose === "message") {
     assertKeys(request, ["message", "messageFormat", "purpose"])
@@ -581,6 +610,7 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     return {
       account: addressValue(input.account, "Root account"),
       chainId: integerValue(input.chainId, "Root chain id"),
+      ...(extensionRoute === undefined ? {} : { extensionRoute }),
       nonce: hexValue(input.nonce, "Ceremony nonce", 32),
       request: {
         message,
@@ -690,6 +720,7 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     return {
       account: addressValue(input.account, "Root account"),
       chainId: integerValue(input.chainId, "Root chain id"),
+      ...(extensionRoute === undefined ? {} : { extensionRoute }),
       nonce: hexValue(input.nonce, "Ceremony nonce", 32),
       request: {
         purpose: "typed_data",
@@ -712,6 +743,7 @@ export const parseSliceWalletCeremonyRootSignRequest = (
   return {
     account: addressValue(input.account, "Root account"),
     chainId: integerValue(input.chainId, "Root chain id"),
+    ...(extensionRoute === undefined ? {} : { extensionRoute }),
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     request: {
       purpose: "user_operation",

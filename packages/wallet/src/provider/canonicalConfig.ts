@@ -9,6 +9,7 @@ import type { SliceWalletProviderConfig } from "../types/providerInternal"
 import { invalidProviderRequest } from "./errors"
 
 const sliceIdOrigin = "https://id.slice.so"
+const sliceIdStagingOrigin = "https://staging.id.slice.so"
 const defaultSliceWalletChainId = 8453
 
 const isLoopbackOrigin = (value: string) => {
@@ -119,9 +120,13 @@ export const resolveCanonicalSliceWalletConfig = (
 
   const transports = parameters.transports ?? {}
   const idOrigin = parameters.idOrigin ?? sliceIdOrigin
-  if (idOrigin !== sliceIdOrigin && !isLoopbackOrigin(idOrigin)) {
+  if (
+    idOrigin !== sliceIdOrigin &&
+    idOrigin !== sliceIdStagingOrigin &&
+    !isLoopbackOrigin(idOrigin)
+  ) {
     throw invalidProviderRequest(
-      "Slice Wallet idOrigin must use id.slice.so or a loopback development origin."
+      "Slice Wallet idOrigin must use an official Slice ID or loopback development origin."
     )
   }
   if (

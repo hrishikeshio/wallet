@@ -65,9 +65,10 @@ const isConnectRequest = (
     return false
   const input = value as { readonly [key: string]: SliceWalletProtocolValue }
   return (
-    Object.keys(input).length === 3 &&
+    Object.keys(input).length === (input.appOrigin === undefined ? 3 : 4) &&
     typeof input.id === "string" &&
     input.method === "connect" &&
+    (input.appOrigin === undefined || typeof input.appOrigin === "string") &&
     input.version === 1
   )
 }
@@ -271,6 +272,7 @@ const successResponse = (
 ): SliceWalletFrameResponse => ({ id, result, version: 1 })
 
 export const attachSliceWalletSignerFrame = ({
+  allowParentAppOrigin = false,
   consumeAuthorization,
   cryptoImpl = crypto,
   decodeScopedCalls,
@@ -283,7 +285,17 @@ export const attachSliceWalletSignerFrame = ({
   validateCheckoutCalls,
   window
 }: SliceWalletSignerFrameControllerOptions) => {
-  const normalizedSelfOrigin = new URL(selfOrigin).origin
+  const normalizeFrameOrigin = (value: string) => {
+    const url = new URL(value)
+    if (
+      url.protocol === "chrome-extension:" &&
+      /^[a-p]{32}$/.test(url.hostname)
+    ) {
+      return `chrome-extension://${url.hostname}`
+    }
+    return url.origin
+  }
+  const normalizedSelfOrigin = normalizeFrameOrigin(selfOrigin)
   let parentOrigin: string | null = null
   let parentPort: MessagePort | null = null
 
@@ -666,8 +678,12 @@ export const attachSliceWalletSignerFrame = ({
       const candidatePort = event.ports[0]
       let normalizedParentOrigin: string
       try {
-        normalizedParentOrigin = new URL(event.origin).origin
-        if (normalizedParentOrigin === "null") {
+        normalizedParentOrigin = normalizeFrameOrigin(event.origin)
+        if (
+          normalizedParentOrigin === "null" ||
+          (normalizedParentOrigin.startsWith("chrome-extension://") &&
+            !allowParentAppOrigin)
+        ) {
           throw new Error("Wallet frame requires a tuple parent origin.")
         }
       } catch {
@@ -680,6 +696,33 @@ export const attachSliceWalletSignerFrame = ({
         )
         candidatePort.close()
         return
+      }
+      if (event.data.appOrigin !== undefined) {
+        try {
+          const appOrigin = new URL(event.data.appOrigin)
+          const loopback =
+            appOrigin.protocol === "http:" &&
+            (appOrigin.hostname === "localhost" ||
+              appOrigin.hostname === "127.0.0.1")
+          if (
+            !allowParentAppOrigin ||
+            appOrigin.origin !== event.data.appOrigin ||
+            (appOrigin.protocol !== "https:" && !loopback)
+          ) {
+            throw new Error("Wallet frame application origin is invalid.")
+          }
+          normalizedParentOrigin = appOrigin.origin
+        } catch {
+          candidatePort.start()
+          candidatePort.postMessage(
+            errorResponse(
+              event.data.id,
+              new Error("Wallet frame application origin is invalid.")
+            )
+          )
+          candidatePort.close()
+          return
+        }
       }
       parentOrigin = normalizedParentOrigin
       parentPort = candidatePort

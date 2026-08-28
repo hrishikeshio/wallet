@@ -35,7 +35,9 @@ describe("canonical Slice Wallet config", () => {
       resolveCanonicalSliceWalletConfig({
         idOrigin: "https://evil.example"
       } as SliceWalletParameters)
-    ).toThrow("idOrigin must use id.slice.so")
+    ).toThrow(
+      "idOrigin must use an official Slice ID or loopback development origin"
+    )
   })
 
   test("rejects configured production chains that are not admitted", () => {

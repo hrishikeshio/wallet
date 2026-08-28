@@ -1,5 +1,7 @@
 export { createSliceWalletAccountBundler } from "./accountBundler"
 export * from "./canonicalProvider"
+export { createSliceWalletProviderForEnvironment } from "./environment"
 export * from "./errors"
 export * from "./protocol"
+export { forwardSliceWalletRpc } from "./rpc"
 export { readStoredSliceWalletAccount } from "./storage"

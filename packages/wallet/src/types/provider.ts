@@ -1,6 +1,9 @@
 import type { Address, Hex } from "viem"
 import type { SliceWalletProtocolValue } from "../protocol/index"
-import type { SliceWalletCeremonyMode } from "./ceremony"
+import type {
+  CreateSliceWalletCeremonyRootSignerParameters,
+  SliceWalletCeremonyMode
+} from "./ceremony"
 import type {
   SliceWalletCeremonyExtensionInput,
   SliceWalletExtensionConnectResult
@@ -81,6 +84,15 @@ export type SliceWalletParameters = {
   }
   idOrigin?: string
   transports?: Readonly<Record<number, SliceWalletTransportOverrides>>
+}
+
+export type SliceWalletProviderEnvironment = {
+  document: Document
+  origin: string
+  prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]
+  signerFrameUrl: string
+  storage: Storage
+  window: Window
 }
 
 export type SliceWalletGenericPermissionData =

@@ -63,6 +63,7 @@ export type SliceWalletMessageWindow = {
 }
 
 export type SliceWalletSignerFrameControllerOptions = {
+  allowParentAppOrigin?: boolean
   consumeAuthorization?: (
     key: SliceWalletFrameSessionKey
   ) => Promise<SliceWalletPermissionAuthorization | null>
@@ -85,6 +86,7 @@ export type SliceWalletSignerFrameControllerOptions = {
 }
 
 export type SliceWalletFrameConnectRequest = {
+  appOrigin?: string
   id: string
   method: "connect"
   version: 1

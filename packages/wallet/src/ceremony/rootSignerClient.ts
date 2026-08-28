@@ -28,6 +28,7 @@ export const createSliceWalletCeremonyRootSigner =
     chainId,
     document,
     idOrigin,
+    prepareRequest,
     timeoutMs = 5 * 60_000,
     window
   }: CreateSliceWalletCeremonyRootSignerParameters): SliceWalletRootSigner =>
@@ -45,9 +46,15 @@ export const createSliceWalletCeremonyRootSigner =
         "Root user operation sender does not match the wallet account."
       )
     }
+    const extensionRoute = await prepareRequest?.({
+      expectedHash,
+      purpose,
+      request
+    })
     const message = {
       account,
       chainId,
+      ...(extensionRoute == null ? {} : { extensionRoute }),
       nonce: createSliceWalletCeremonyNonce(window),
       request,
       type: "slice-wallet:root-sign-request",
@@ -79,7 +86,7 @@ export const createSliceWalletCeremonyRootSigner =
         nonce: message.nonce,
         path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}`,
         popupName: "slice-wallet-root-sign",
-        revealOnReady: true,
+        revealOnReady: extensionRoute === undefined,
         window
       })
       port.postMessage(message)
