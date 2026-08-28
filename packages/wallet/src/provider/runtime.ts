@@ -64,7 +64,6 @@ import {
 import type {
   SliceWalletCeremonyBroker,
   SliceWalletCeremonyExtensionInput,
-  SliceWalletCheckoutReview,
   SliceWalletConnectedAccount,
   SliceWalletGenericPermission,
   SliceWalletPendingCeremony,
@@ -485,7 +484,6 @@ type SliceWalletChainRuntimeConfig = Omit<
   SliceWalletProviderChainConfig & {
     ceremonyBroker: SliceWalletCeremonyBroker
     getAccountGeneration: () => number
-    getCheckoutReview: () => SliceWalletCheckoutReview | null
   }
 
 const getBrowserDependencies = (
@@ -614,7 +612,6 @@ const createSliceWalletChainRuntime = (
       },
       document: browserDocument,
       factoryVersion: credential.factoryVersion,
-      getCheckoutReview: config.getCheckoutReview,
       idOrigin,
       index: BigInt(credential.accountIndex),
       ...(initConfig === undefined ? {} : { initConfig }),
@@ -2210,7 +2207,6 @@ export const createSliceWalletProviderRuntime = (
       }))
   const ceremonyBroker = createSliceWalletCeremonyBroker()
   let accountGeneration = 0
-  let checkoutReview: SliceWalletCheckoutReview | null = null
   const chainConfigs = new Map(
     config.chains.map((chainConfig) => [chainConfig.chain.id, chainConfig])
   )
@@ -2239,8 +2235,7 @@ export const createSliceWalletProviderRuntime = (
         ...config,
         ...chainConfig,
         ceremonyBroker,
-        getAccountGeneration: () => accountGeneration,
-        getCheckoutReview: () => checkoutReview
+        getAccountGeneration: () => accountGeneration
       })
       runtimes.set(chainId, runtime)
     }
@@ -2394,20 +2389,6 @@ export const createSliceWalletProviderRuntime = (
       getChainRuntime().connectWithExtension(extension),
     requestExtension: (extension: SliceWalletCeremonyExtensionInput) =>
       getChainRuntime().requestExtension(extension),
-    runWithCheckoutReview: async <Result>(
-      review: SliceWalletCheckoutReview,
-      operation: () => Promise<Result>
-    ) => {
-      if (checkoutReview !== null) {
-        throw new Error("A checkout review is already pending.")
-      }
-      checkoutReview = review
-      try {
-        return await operation()
-      } finally {
-        if (checkoutReview === review) checkoutReview = null
-      }
-    },
     continueInPopup: () => ceremonyBroker.continueInPopup(),
     cancelPendingCeremony: () => ceremonyBroker.cancel(),
     createGrant: (

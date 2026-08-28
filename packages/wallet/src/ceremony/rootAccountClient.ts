@@ -15,7 +15,6 @@ export const createSliceWalletCeremonyKernelAccount = async ({
   credential,
   document,
   factoryVersion,
-  getCheckoutReview,
   idOrigin,
   index,
   initConfig,
@@ -40,7 +39,6 @@ export const createSliceWalletCeremonyKernelAccount = async ({
     ceremonyMode,
     chainId,
     document,
-    getCheckoutReview,
     idOrigin,
     window
   })

@@ -28,7 +28,6 @@ import type {
   SliceWalletCeremonyRevealMessage,
   SliceWalletCeremonyRootResponse,
   SliceWalletCeremonyRootSignRequest,
-  SliceWalletCheckoutReview,
   SliceWalletRootSignatureRequest
 } from "../types"
 
@@ -108,7 +107,7 @@ const nonNegativeIntegerValue = (
   return parsed
 }
 
-const positiveIntegerValue = (
+const _positiveIntegerValue = (
   value: SliceWalletProtocolValue,
   label: string
 ) => {
@@ -117,7 +116,7 @@ const positiveIntegerValue = (
   return parsed
 }
 
-const nonNegativeDecimalString = (
+const _nonNegativeDecimalString = (
   value: SliceWalletProtocolValue,
   label: string
 ) => {
@@ -554,146 +553,23 @@ export const parseSliceWalletCeremonyAccountResponse = (
   return response
 }
 
-const checkoutReviewName = (value: SliceWalletProtocolValue, label: string) => {
-  const parsed = stringValue(value, label)
-  if (parsed.length === 0 || parsed.length > 500 || parsed.trim() !== parsed) {
-    throw new Error(`${label} is invalid.`)
-  }
-  return parsed
-}
-
-const checkoutReviewArray = (
-  value: SliceWalletProtocolValue,
-  label: string,
-  maximumLength: number
-) => {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error(`${label} must be a non-empty array.`)
-  }
-  if (value.length > maximumLength) {
-    throw new Error(`${label} has too many entries.`)
-  }
-  return value
-}
-
-const parseSliceWalletCheckoutReview = (
-  value: SliceWalletProtocolValue
-): SliceWalletCheckoutReview => {
-  const input = record(value, "Checkout review")
-  assertKeys(input, [
-    "capturedAt",
-    "fiatTotal",
-    "items",
-    "merchant",
-    "totals",
-    "version"
-  ])
-  if (input.version !== 1) throw new Error("Checkout review is invalid.")
-  const fiatTotal = record(input.fiatTotal, "Checkout review fiat total")
-  assertKeys(fiatTotal, ["currency", "value"])
-  if (fiatTotal.currency !== "USD") {
-    throw new Error("Checkout review fiat currency is invalid.")
-  }
-  const merchant = record(input.merchant, "Checkout review merchant")
-  assertKeys(merchant, ["name", "slicerId"])
-  const items = checkoutReviewArray(
-    input.items,
-    "Checkout review items",
-    50
-  ).map((value) => {
-    const item = record(value, "Checkout review item")
-    assertKeys(item, [
-      "amount",
-      "currency",
-      "name",
-      "productId",
-      "quantity",
-      "slicerId",
-      "variantId"
-    ])
-    return {
-      amount: nonNegativeIntegerString(
-        item.amount,
-        "Checkout review item amount"
-      ),
-      currency: addressValue(item.currency, "Checkout review item currency"),
-      name: checkoutReviewName(item.name, "Checkout review item name"),
-      productId: positiveIntegerValue(
-        item.productId,
-        "Checkout review product id"
-      ),
-      quantity: positiveIntegerValue(item.quantity, "Checkout review quantity"),
-      slicerId: nonNegativeIntegerValue(
-        item.slicerId,
-        "Checkout review merchant id"
-      ),
-      variantId: nonNegativeIntegerValue(
-        item.variantId,
-        "Checkout review variant id"
-      )
-    }
-  })
-  const totals = checkoutReviewArray(
-    input.totals,
-    "Checkout review totals",
-    20
-  ).map((value) => {
-    const total = record(value, "Checkout review total")
-    assertKeys(total, ["amount", "currency"])
-    return {
-      amount: nonNegativeIntegerString(
-        total.amount,
-        "Checkout review total amount"
-      ),
-      currency: addressValue(total.currency, "Checkout review total currency")
-    }
-  })
-  return {
-    capturedAt: positiveIntegerValue(
-      input.capturedAt,
-      "Checkout review capture time"
-    ),
-    fiatTotal: {
-      currency: "USD",
-      value: nonNegativeDecimalString(
-        fiatTotal.value,
-        "Checkout review fiat total"
-      )
-    },
-    items,
-    merchant: {
-      name: checkoutReviewName(merchant.name, "Checkout review merchant name"),
-      slicerId: nonNegativeIntegerValue(
-        merchant.slicerId,
-        "Checkout review merchant id"
-      )
-    },
-    totals,
-    version: 1
-  }
-}
-
 export const parseSliceWalletCeremonyRootSignRequest = (
   value: SliceWalletProtocolValue
 ): SliceWalletCeremonyRootSignRequest => {
   const input = record(value, "Root signature request")
-  assertKeys(
-    input,
-    ["account", "chainId", "nonce", "request", "type", "version"],
-    ["checkoutReview"]
-  )
+  assertKeys(input, [
+    "account",
+    "chainId",
+    "nonce",
+    "request",
+    "type",
+    "version"
+  ])
   if (input.type !== "slice-wallet:root-sign-request" || input.version !== 1) {
     throw new Error("Root signature request is invalid.")
   }
-  const checkoutReview =
-    input.checkoutReview === undefined
-      ? undefined
-      : parseSliceWalletCheckoutReview(input.checkoutReview)
   const request = record(input.request, "Root signature payload")
   if (request.purpose === "message") {
-    if (checkoutReview !== undefined) {
-      throw new Error("Checkout review requires a user operation.")
-    }
     assertKeys(request, ["message", "messageFormat", "purpose"])
     if (request.messageFormat !== "hex" && request.messageFormat !== "text") {
       throw new Error("Root message format is invalid.")
@@ -705,7 +581,6 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     return {
       account: addressValue(input.account, "Root account"),
       chainId: integerValue(input.chainId, "Root chain id"),
-      ...(checkoutReview === undefined ? {} : { checkoutReview }),
       nonce: hexValue(input.nonce, "Ceremony nonce", 32),
       request: {
         message,
@@ -717,9 +592,6 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     }
   }
   if (request.purpose === "typed_data") {
-    if (checkoutReview !== undefined) {
-      throw new Error("Checkout review requires a user operation.")
-    }
     assertKeys(request, ["purpose", "source", "typedData"])
     const source = record(request.source, "Root typed-data source")
     let parsedSource: NonNullable<
@@ -818,7 +690,6 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     return {
       account: addressValue(input.account, "Root account"),
       chainId: integerValue(input.chainId, "Root chain id"),
-      ...(checkoutReview === undefined ? {} : { checkoutReview }),
       nonce: hexValue(input.nonce, "Ceremony nonce", 32),
       request: {
         purpose: "typed_data",
@@ -841,7 +712,6 @@ export const parseSliceWalletCeremonyRootSignRequest = (
   return {
     account: addressValue(input.account, "Root account"),
     chainId: integerValue(input.chainId, "Root chain id"),
-    ...(checkoutReview === undefined ? {} : { checkoutReview }),
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     request: {
       purpose: "user_operation",

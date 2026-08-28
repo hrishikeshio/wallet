@@ -1,10 +1,7 @@
 import { describe, expect, mock, test } from "bun:test"
 import { type Address, numberToHex } from "viem"
 import { base, optimism } from "viem/chains"
-import type {
-  SliceWalletCheckoutReview,
-  SliceWalletProviderValue
-} from "../types"
+import type { SliceWalletProviderValue } from "../types"
 import type { SliceWalletProviderConfig } from "../types/providerInternal"
 import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
 import { SliceWalletProviderRpcError } from "./errors"
@@ -14,24 +11,6 @@ const account: Address = "0x0000000000000000000000000000000000000001"
 const permissionId = "0x12345678" as const
 const userOperationHash = `0x${"ab".repeat(32)}` as const
 const transactionHash = `0x${"cd".repeat(32)}` as const
-const checkoutReview = {
-  capturedAt: 123,
-  fiatTotal: { currency: "USD", value: "3.5" },
-  items: [
-    {
-      amount: "25",
-      currency: account,
-      name: "Product",
-      productId: 7,
-      quantity: 2,
-      slicerId: 0,
-      variantId: 3
-    }
-  ],
-  merchant: { name: "Store", slicerId: 0 },
-  totals: [{ amount: "25", currency: account }],
-  version: 1
-} satisfies SliceWalletCheckoutReview
 
 type ProviderDependencies = NonNullable<
   Parameters<typeof createSliceWalletProviderInternal>[1]
@@ -111,12 +90,6 @@ const createRuntime = () => {
     id: requestedId ?? "generated-id",
     userOperationHash
   }))
-  const checkoutReviewScopes: SliceWalletCheckoutReview[] = []
-  const runWithCheckoutReview: ProviderRuntime["runWithCheckoutReview"] =
-    async (review, operation) => {
-      checkoutReviewScopes.push(review)
-      return operation()
-    }
   const runtime = {
     get chainId() {
       return chainId
@@ -145,7 +118,6 @@ const createRuntime = () => {
     revokeGrant,
     revokePermissions,
     requestExtension,
-    runWithCheckoutReview,
     subscribePendingCeremony: mock(() => () => undefined),
     rotateGrant,
     sendCalls,
@@ -165,7 +137,6 @@ const createRuntime = () => {
   } satisfies ProviderRuntime
 
   return {
-    checkoutReviewScopes,
     createGrant,
     disconnect,
     getGrants,
@@ -173,7 +144,6 @@ const createRuntime = () => {
     revokePermissions,
     requestExtension,
     rotateGrant,
-    runWithCheckoutReview,
     sendCalls,
     runtime
   }
@@ -209,17 +179,6 @@ const expectRpcError = async (
 }
 
 describe("Slice Wallet provider dispatch", () => {
-  test("delegates checkout review scopes to the provider runtime", async () => {
-    const { checkoutReviewScopes, provider } = createProvider()
-    const operation = mock(async () => "completed")
-
-    await expect(
-      provider.runWithCheckoutReview(checkoutReview, operation)
-    ).resolves.toBe("completed")
-    expect(checkoutReviewScopes).toEqual([checkoutReview])
-    expect(operation).toHaveBeenCalledTimes(1)
-  })
-
   test("preserves EIP-1193 user rejection errors", async () => {
     const { provider, runtime } = createProvider()
     const rejection = new SliceWalletUserRejectedRequestError()
