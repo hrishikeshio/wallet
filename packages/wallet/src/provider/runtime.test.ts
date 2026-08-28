@@ -23,6 +23,7 @@ import {
 import { parseSliceWalletUncompressedPublicKey } from "../rootValidator"
 import type {
   SliceWalletCeremonyBroker,
+  SliceWalletCheckoutReview,
   SliceWalletGenericPermission,
   SliceWalletRegistryCredential
 } from "../types"
@@ -92,6 +93,24 @@ const userOperationHash = getUserOperationHash({
     installationUserOperation
   )
 })
+const checkoutReview = {
+  capturedAt: 123,
+  fiatTotal: { currency: "USD", value: "3.5" },
+  items: [
+    {
+      amount: "25",
+      currency: account,
+      name: "Product",
+      productId: 7,
+      quantity: 2,
+      slicerId: 0,
+      variantId: 3
+    }
+  ],
+  merchant: { name: "Store", slicerId: 0 },
+  totals: [{ amount: "25", currency: account }],
+  version: 1
+} satisfies SliceWalletCheckoutReview
 const credentialIdHash = `0x${"22".repeat(32)}` as const
 const rootPublicKey = `0x04${"33".repeat(64)}` as const
 const storedAccount = (
@@ -1445,6 +1464,10 @@ const createRuntimeFixture = (
 ) => {
   const brokerByChain = new Map<number, SliceWalletCeremonyBroker>()
   const callsByChain = new Map<number, Set<string>>()
+  const checkoutReviewByChain = new Map<
+    number,
+    () => SliceWalletCheckoutReview | null
+  >()
   const lockAccountByChain = new Map<number, ReturnType<typeof mock>>()
   const sendCallsByChain = new Map<number, ReturnType<typeof mock>>()
   const revokeGrantByChain = new Map<number, ReturnType<typeof mock>>()
@@ -1453,6 +1476,10 @@ const createRuntimeFixture = (
   const createChainRuntime: ChainRuntimeFactory = (chainConfig) => {
     creation += 1
     brokerByChain.set(chainConfig.chain.id, chainConfig.ceremonyBroker)
+    checkoutReviewByChain.set(
+      chainConfig.chain.id,
+      chainConfig.getCheckoutReview
+    )
     const calls = new Set<string>()
     callsByChain.set(chainConfig.chain.id, calls)
     const sendCalls = mock(async (_calls, requestedId?: string) => ({
@@ -1503,6 +1530,7 @@ const createRuntimeFixture = (
   return {
     brokerByChain,
     callsByChain,
+    checkoutReviewByChain,
     createChainRuntime,
     lockAccountByChain,
     revokeGrantByChain,
@@ -1512,6 +1540,36 @@ const createRuntimeFixture = (
 }
 
 describe("multichain provider runtime routing", () => {
+  test("scopes checkout review data to the connector runtime operation", async () => {
+    const fixture = createRuntimeFixture()
+    const runtime = createSliceWalletProviderRuntime(config, fixture)
+    runtime.getChainRuntime(base.id)
+    const getCheckoutReview = fixture.checkoutReviewByChain.get(base.id)
+    if (getCheckoutReview === undefined) {
+      throw new Error("Missing checkout review getter.")
+    }
+
+    expect(getCheckoutReview()).toBeNull()
+    await expect(
+      runtime.runWithCheckoutReview(checkoutReview, async () => {
+        expect(getCheckoutReview()).toBe(checkoutReview)
+        await expect(
+          runtime.runWithCheckoutReview(checkoutReview, async () => undefined)
+        ).rejects.toThrow("already pending")
+        return "completed"
+      })
+    ).resolves.toBe("completed")
+    expect(getCheckoutReview()).toBeNull()
+
+    const failure = new Error("checkout failed")
+    await expect(
+      runtime.runWithCheckoutReview(checkoutReview, async () => {
+        throw failure
+      })
+    ).rejects.toBe(failure)
+    expect(getCheckoutReview()).toBeNull()
+  })
+
   test("forwards the configured ceremony surface to account connection", async () => {
     const stopped = new Error("stop after capturing account ceremony input")
     const connectAccount = mock(async () => {

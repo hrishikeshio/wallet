@@ -394,6 +394,9 @@ export const createSliceWalletProviderInternal = (
   const subscribePendingCeremony: SliceWalletEip1193Provider["subscribePendingCeremony"] =
     (listener) => runtime.subscribePendingCeremony(listener)
 
+  const runWithCheckoutReview: SliceWalletEip1193Provider["runWithCheckoutReview"] =
+    (review, operation) => runtime.runWithCheckoutReview(review, operation)
+
   const request = async ({
     method,
     params
@@ -680,6 +683,7 @@ export const createSliceWalletProviderInternal = (
     },
     request,
     requestExtension,
+    runWithCheckoutReview,
     subscribePendingCeremony,
     switchAccount
   }

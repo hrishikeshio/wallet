@@ -1,6 +1,9 @@
 import type { Address, Hex } from "viem"
 import type { SliceWalletProtocolValue } from "../protocol/index"
-import type { SliceWalletCeremonyMode } from "./ceremony"
+import type {
+  SliceWalletCeremonyMode,
+  SliceWalletCheckoutReview
+} from "./ceremony"
 import type {
   SliceWalletCeremonyExtensionInput,
   SliceWalletExtensionConnectResult
@@ -61,6 +64,10 @@ export type SliceWalletEip1193Provider = {
   requestExtension: (
     extension: SliceWalletCeremonyExtensionInput
   ) => Promise<SliceWalletProtocolValue>
+  runWithCheckoutReview: <Result>(
+    review: SliceWalletCheckoutReview,
+    operation: () => Promise<Result>
+  ) => Promise<Result>
   subscribePendingCeremony: (
     listener: (pending: SliceWalletPendingCeremony | null) => void
   ) => () => void
