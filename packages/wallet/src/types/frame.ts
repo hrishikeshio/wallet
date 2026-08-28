@@ -16,6 +16,24 @@ export type SliceWalletStoredSession = {
   session: SliceWalletFrameSession
 }
 
+export type SliceWalletStoredGrantMetadata = {
+  account: Address
+  appOrigin: string
+  chainId: number
+  expiresAt: number
+  grantKind: WalletGrantKind
+  permissionId: Hex
+  persistenceGranted: boolean
+  recordedAt: number
+  signerId: Address
+}
+
+export type SliceWalletSessionState =
+  | { status: "corrupt"; metadata?: SliceWalletStoredGrantMetadata }
+  | { status: "evicted"; metadata: SliceWalletStoredGrantMetadata }
+  | { status: "missing"; metadata?: never }
+  | { status: "available"; record: SliceWalletStoredSession }
+
 export type SliceWalletSessionStore = {
   commitPending: (
     appOrigin: string,
@@ -34,6 +52,10 @@ export type SliceWalletSessionStore = {
     appOrigin: string,
     key: SliceWalletFrameSessionKey
   ) => Promise<SliceWalletStoredSession | null>
+  getState: (
+    appOrigin: string,
+    key: SliceWalletFrameSessionKey
+  ) => Promise<SliceWalletSessionState>
   isAccountUnlocked: (appOrigin: string, account: Address) => Promise<boolean>
   putPending: (record: SliceWalletStoredSession) => Promise<void>
   setAccountUnlocked: (

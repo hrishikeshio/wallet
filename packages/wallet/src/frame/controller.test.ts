@@ -96,6 +96,16 @@ class MemorySessionStore implements SliceWalletSessionStore {
     return this.pending.get(this.key(origin, session)) ?? null
   }
 
+  async getState(
+    origin: string,
+    session: Parameters<MemorySessionStore["key"]>[1]
+  ) {
+    const record = await this.get(origin, session)
+    return record === null
+      ? ({ status: "missing" } as const)
+      : ({ record, status: "available" } as const)
+  }
+
   async isAccountUnlocked(origin: string, accountAddress: Address) {
     return this.unlockedAccounts.has(
       `${new URL(origin).origin}:${accountAddress.toLowerCase()}`

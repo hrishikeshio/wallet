@@ -32,6 +32,9 @@ const forwardedRpcMethods = new Set([
   "web3_clientVersion"
 ])
 
+export const isSliceWalletForwardedRpcMethod = (method: string) =>
+  forwardedRpcMethods.has(method)
+
 export const forwardSliceWalletRpc = async ({
   fetch,
   method,
@@ -43,7 +46,9 @@ export const forwardSliceWalletRpc = async ({
   params: SliceWalletProviderValue | undefined
   rpcUrl: string
 }) => {
-  if (!forwardedRpcMethods.has(method)) return { handled: false as const }
+  if (!isSliceWalletForwardedRpcMethod(method)) {
+    return { handled: false as const }
+  }
   const response = await fetch(rpcUrl, {
     body: JSON.stringify(
       { id: 1, jsonrpc: "2.0", method, params: params ?? [] },

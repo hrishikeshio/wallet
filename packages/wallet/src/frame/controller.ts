@@ -303,8 +303,21 @@ export const attachSliceWalletSignerFrame = ({
     key: SliceWalletFrameSessionKey
   ): Promise<SliceWalletStoredSession> => {
     if (parentOrigin === null) throw new Error("Wallet frame is not connected.")
-    const stored = await sessionStore.get(parentOrigin, key)
-    if (stored === null) throw new Error("Wallet session is unavailable.")
+    const state = await sessionStore.getState(parentOrigin, key)
+    if (state.status === "evicted") {
+      throw new Error(
+        "The execution key was evicted. Revoke its installed permission before re-granting."
+      )
+    }
+    if (state.status === "corrupt") {
+      throw new Error(
+        "The execution key is corrupt. Revoke its installed permission before re-granting."
+      )
+    }
+    if (state.status === "missing") {
+      throw new Error("Wallet session is unavailable.")
+    }
+    const stored = state.record
     const session = parseSliceWalletFrameSession(stored.session)
     if (session.expiresAt <= now())
       throw new Error("Wallet session has expired.")
@@ -353,6 +366,15 @@ export const attachSliceWalletSignerFrame = ({
         requestedPolicy.validUntil - now() > maximumBrowserGenericGrantTtlSec
       ) {
         throw new Error("Generic wallet policy exceeds the maximum lifetime.")
+      }
+      const existing = await sessionStore.getState(
+        parentOrigin,
+        requestedPolicy
+      )
+      if (existing.status === "evicted" || existing.status === "corrupt") {
+        throw new Error(
+          "An installed wallet permission has no valid execution key. Revoke it before creating a replacement."
+        )
       }
       const keyPair = await generateSliceWalletP256KeyPair(cryptoImpl)
       const policy = requestedPolicy

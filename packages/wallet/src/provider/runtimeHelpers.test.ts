@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import type { Address, Hex } from "viem"
 import { createSliceWalletCallTracker } from "./callTracker"
 import { SliceWalletProviderRpcError } from "./errors"
-import { forwardSliceWalletRpc } from "./rpc"
+import { forwardSliceWalletRpc, isSliceWalletForwardedRpcMethod } from "./rpc"
 
 const hash = `0x${"11".repeat(32)}` as Hex
 const blockHash = `0x${"22".repeat(32)}` as Hex
@@ -12,6 +12,12 @@ const mockFetch = (response: () => Response): typeof fetch =>
   Object.assign(async () => response(), { preconnect: fetch.preconnect })
 
 describe("portable provider runtime helpers", () => {
+  it("keeps signing and extension methods out of public RPC forwarding", () => {
+    expect(isSliceWalletForwardedRpcMethod("eth_call")).toBe(true)
+    expect(isSliceWalletForwardedRpcMethod("personal_sign")).toBe(false)
+    expect(isSliceWalletForwardedRpcMethod("slice_idConnect")).toBe(false)
+  })
+
   it("preserves a valid null RPC result without treating the method as unsupported", async () => {
     const forwarded = await forwardSliceWalletRpc({
       fetch: mockFetch(() =>

@@ -3,6 +3,7 @@ import { IDBDatabase as FakeIDBDatabase, IDBFactory } from "fake-indexeddb"
 import type { Address } from "viem"
 import { generateSliceWalletP256KeyPair } from "../p256"
 import type { SliceWalletFrameSession } from "../protocol/index"
+import { getWalletPermissionId } from "../protocol/index"
 import {
   createSliceWalletIndexedDbSessionStore,
   createSliceWalletMemorySessionStore
@@ -149,36 +150,37 @@ describe("signer-frame session store", () => {
   it("reads legacy management records and collects expired IndexedDB sessions", async () => {
     const indexedDb = new IDBFactory()
     const keyPair = await generateSliceWalletP256KeyPair()
+    const legacyPolicy = {
+      account,
+      chainId: 8453,
+      grantKind: "management",
+      calls: [
+        {
+          parameterRules: [
+            {
+              condition: "equal",
+              offset: 0,
+              params: [
+                "0x0000000000000000000000000000000000000000000000000000000000000000"
+              ]
+            }
+          ],
+          selector: "0x00000000",
+          target: account,
+          valueLimit: 0n
+        }
+      ],
+      validAfter: 100,
+      validUntil: 4_000_000_000,
+      version: 1
+    } as const
     const legacySession = {
       account,
       chainId: 8453,
       expiresAt: 4_000_000_000,
       grantKind: "management",
-      permissionId: "0x01020304",
-      policy: {
-        account,
-        calls: [
-          {
-            parameterRules: [
-              {
-                condition: "equal",
-                offset: 0,
-                params: [
-                  "0x0000000000000000000000000000000000000000000000000000000000000000"
-                ]
-              }
-            ],
-            selector: "0x00000000",
-            target: account,
-            valueLimit: 0n
-          }
-        ],
-        chainId: 8453,
-        grantKind: "management",
-        validAfter: 100,
-        validUntil: 4_000_000_000,
-        version: 1
-      },
+      permissionId: getWalletPermissionId(legacyPolicy, keyPair.signerId),
+      policy: legacyPolicy,
       publicKey: keyPair.publicKeyHex,
       signerId: keyPair.signerId
     } as const
@@ -271,6 +273,99 @@ describe("signer-frame session store", () => {
     } finally {
       transactionSpy.mockRestore()
     }
+  })
+
+  it("distinguishes an evicted key from an ordinary missing grant", async () => {
+    const indexedDb = new IDBFactory()
+    const keyPair = await generateSliceWalletP256KeyPair()
+    const policy = {
+      account,
+      calls: [
+        {
+          parameterRules: [],
+          selector: "0x00000000",
+          target: account,
+          valueLimit: 0n
+        }
+      ],
+      chainId: 8453,
+      grantKind: "management",
+      validAfter: 100,
+      validUntil: 4_000_000_000,
+      version: 1
+    } as const
+    const session = {
+      account,
+      chainId: 8453,
+      expiresAt: policy.validUntil,
+      grantKind: "management",
+      permissionId: getWalletPermissionId(policy, keyPair.signerId),
+      policy,
+      publicKey: keyPair.publicKeyHex,
+      signerId: keyPair.signerId
+    } as const satisfies SliceWalletFrameSession
+    const store = createSliceWalletIndexedDbSessionStore(indexedDb, {
+      persistenceGranted: false
+    })
+    await store.putPending({
+      appOrigin: "https://shop.example",
+      privateKey: keyPair.privateKey,
+      session
+    })
+    await store.commitPending("https://shop.example", session)
+
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDb.open("slice-wallet-signer", 2)
+      request.addEventListener("success", () => {
+        const transaction = request.result.transaction("sessions", "readwrite")
+        transaction
+          .objectStore("sessions")
+          .delete(
+            `https://shop.example:${account.toLowerCase()}:8453:management`
+          )
+        transaction.addEventListener("complete", () => {
+          request.result.close()
+          resolve()
+        })
+        transaction.addEventListener("error", () => reject(transaction.error))
+      })
+      request.addEventListener("error", () => reject(request.error))
+    })
+
+    await expect(
+      store.getState("https://shop.example", session)
+    ).resolves.toMatchObject({
+      metadata: {
+        permissionId: session.permissionId,
+        persistenceGranted: false,
+        signerId: session.signerId
+      },
+      status: "evicted"
+    })
+    await expect(
+      store.getState("https://other.example", session)
+    ).resolves.toEqual({ status: "missing" })
+
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDb.open("slice-wallet-signer", 2)
+      request.addEventListener("success", () => {
+        const transaction = request.result.transaction("sessions", "readwrite")
+        transaction.objectStore("sessions").put({
+          id: `https://shop.example:${account.toLowerCase()}:8453:management`,
+          recordType: "session",
+          schemaVersion: 2
+        })
+        transaction.addEventListener("complete", () => {
+          request.result.close()
+          resolve()
+        })
+        transaction.addEventListener("error", () => reject(transaction.error))
+      })
+      request.addEventListener("error", () => reject(request.error))
+    })
+    await expect(
+      store.getState("https://shop.example", session)
+    ).resolves.toMatchObject({ status: "corrupt" })
   })
 
   it("persists connection state by app origin until explicit lock", async () => {
