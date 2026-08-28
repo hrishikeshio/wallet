@@ -45,6 +45,19 @@ export const createSliceWalletCeremonyRootSigner =
     }
     const checkoutReview =
       request.purpose === "user_operation" ? getCheckoutReview?.() : null
+    if (request.purpose === "user_operation") {
+      console.info("[slice-checkout-review]", {
+        phase: "root-request",
+        reason:
+          checkoutReview === null || checkoutReview === undefined
+            ? "review_not_attached"
+            : "review_attached",
+        status:
+          checkoutReview === null || checkoutReview === undefined
+            ? "missing"
+            : "attached"
+      })
+    }
     const message = {
       account,
       chainId,
