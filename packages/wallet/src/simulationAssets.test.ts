@@ -16,6 +16,8 @@ const erc20 = "0x3000000000000000000000000000000000000003"
 const erc721 = "0x4000000000000000000000000000000000000004"
 const erc1155 = "0x5000000000000000000000000000000000000005"
 const operator = "0x6000000000000000000000000000000000000006"
+const nativeTransferEmitter =
+  "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" as const
 
 const topic = (signature: string) => keccak256(stringToHex(signature))
 const addressTopic = (address: Address) => padHex(address, { size: 32 })
@@ -24,6 +26,24 @@ describe("simulation asset discovery", () => {
   test("keeps fungible and NFT transfers in their correct asset models", () => {
     const changes = collectSliceWalletSimulationAssetChanges(
       [
+        {
+          address: nativeTransferEmitter,
+          data: toHex(10n, { size: 32 }),
+          topics: [
+            topic("Transfer(address,address,uint256)"),
+            addressTopic(account),
+            addressTopic(counterparty)
+          ]
+        },
+        {
+          address: nativeTransferEmitter,
+          data: toHex(5n, { size: 32 }),
+          topics: [
+            topic("Transfer(address,address,uint256)"),
+            addressTopic(counterparty),
+            addressTopic(account)
+          ]
+        },
         {
           address: erc20,
           data: toHex(25n, { size: 32 }),
@@ -61,6 +81,10 @@ describe("simulation asset discovery", () => {
     )
 
     expect([...changes.tokens.values()]).toEqual([erc20])
+    expect(changes.outgoingTransfers).toEqual([
+      { amount: 25n, currency: erc20, recipient: counterparty },
+      { amount: 10n, currency: null, recipient: counterparty }
+    ])
     expect(changes.nftTransfers).toEqual([
       {
         amount: "1",
@@ -81,6 +105,35 @@ describe("simulation asset discovery", () => {
         tokenId: "7"
       }
     ])
+  })
+
+  test("aggregates and bounds wallet-originated fungible transfers", () => {
+    const transferLogs = Array.from({ length: 66 }, (_, index) => {
+      const recipient = toHex(BigInt(index + 1), { size: 20 }) as Address
+      return {
+        address: nativeTransferEmitter,
+        data: toHex(index === 0 ? 2n : 1n, { size: 32 }),
+        topics: [
+          topic("Transfer(address,address,uint256)"),
+          addressTopic(account),
+          addressTopic(
+            index === 1 ? (toHex(1n, { size: 20 }) as Address) : recipient
+          )
+        ]
+      }
+    })
+    const changes = collectSliceWalletSimulationAssetChanges(
+      transferLogs,
+      account
+    )
+
+    expect(changes.outgoingTransfers).toHaveLength(64)
+    expect(changes.outgoingTransfers[0]).toEqual({
+      amount: 3n,
+      currency: null,
+      recipient: toHex(1n, { size: 20 })
+    })
+    expect(changes.outgoingTransfersOmitted).toBe(1)
   })
 
   test("decodes bounded ERC-1155 batches and wallet self-transfers", () => {

@@ -20,6 +20,13 @@ export type SliceWalletBalanceDelta = {
   amount: string
 }
 
+export type SliceWalletOutgoingTransfer = {
+  /** Positive gross amount emitted by native tracing or an ERC-20 Transfer log. */
+  amount: string
+  asset: { type: "native" } | { address: Address; type: "erc20" }
+  recipient: Address
+}
+
 export type SliceWalletAllowanceDelta = {
   asset: Extract<SliceWalletSimulationAsset, { type: "erc20" }>
   /** Signed base-unit delta. */
@@ -83,6 +90,10 @@ export type SliceWalletExactCallSimulation = {
   nftTransfers: readonly SliceWalletNftTransfer[]
   /** Collectible transfers beyond the bounded display set. */
   nftTransfersOmitted: number
+  /** Wallet-originated execution transfers, excluding EntryPoint gas funding. */
+  outgoingTransfers: readonly SliceWalletOutgoingTransfer[]
+  /** Outgoing transfers beyond the bounded observation set. */
+  outgoingTransfersOmitted: number
   /** Token-like log emitters whose state could not be measured safely. */
   unresolvedAssetChanges: readonly SliceWalletUnresolvedAssetChange[]
 }

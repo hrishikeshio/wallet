@@ -324,6 +324,7 @@ const walletSnapshot = ({
 ]
 
 const assetDiscoveryLogs = (options?: { excludeToken?: boolean }): object[] => [
+  log(nativeEmitter, transferTopic, account, sliceWalletEntryPoint.address, 3n),
   log(nativeEmitter, transferTopic, account, recipient, 10n),
   ...(options?.excludeToken === true
     ? []
@@ -606,6 +607,24 @@ describe("exact wallet call simulation", () => {
         }
       ],
       nftTransfersOmitted: 0,
+      outgoingTransfers: [
+        {
+          amount: "100",
+          asset: { address: token, type: "erc20" },
+          recipient
+        },
+        {
+          amount: "1",
+          asset: { address: untrackedToken, type: "erc20" },
+          recipient
+        },
+        {
+          amount: "10",
+          asset: { type: "native" },
+          recipient
+        }
+      ],
+      outgoingTransfersOmitted: 0,
       unresolvedAssetChanges: [{ address: untrackedToken, kind: "balance" }]
     })
     expect(bodies).toHaveLength(3)

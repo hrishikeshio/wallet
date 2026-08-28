@@ -28,6 +28,7 @@ const nativeTransferEmitter = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
 /** Display bound so log-heavy transactions cannot flood the confirmation frame. */
 const maximumNftTransfers = 64
+const maximumOutgoingTransfers = 64
 
 const topicAddress = (value: Hex): Address | null => {
   if (
@@ -99,6 +100,11 @@ export const collectSliceWalletSimulationAssetChanges = (
   >()
   const nftTransfers: SliceWalletNftTransfer[] = []
   let nftTransfersOmitted = 0
+  const outgoingTransfers = new Map<
+    string,
+    { amount: bigint; currency: Address | null; recipient: Address }
+  >()
+  let outgoingTransfersOmitted = 0
   const tokens = new Map<string, Address>()
   const recordTransfer = (transfer: SliceWalletNftTransfer | null) => {
     if (transfer === null) return
@@ -115,6 +121,25 @@ export const collectSliceWalletSimulationAssetChanges = (
       const to = topicAddress(log.topics[2] as Hex)
       const amount = word(log.data)
       if (from === null || to === null || amount === null) continue
+      if (
+        amount > 0n &&
+        from.toLowerCase() === normalizedAccount &&
+        to.toLowerCase() !== normalizedAccount
+      ) {
+        const currency =
+          log.address.toLowerCase() === nativeTransferEmitter
+            ? null
+            : log.address
+        const key = `${currency?.toLowerCase() ?? "native"}:${to.toLowerCase()}`
+        const existing = outgoingTransfers.get(key)
+        if (existing !== undefined) {
+          existing.amount += amount
+        } else if (outgoingTransfers.size < maximumOutgoingTransfers) {
+          outgoingTransfers.set(key, { amount, currency, recipient: to })
+        } else {
+          outgoingTransfersOmitted += 1
+        }
+      }
       if (
         log.address.toLowerCase() !== nativeTransferEmitter &&
         (from.toLowerCase() === normalizedAccount ||
@@ -249,5 +274,22 @@ export const collectSliceWalletSimulationAssetChanges = (
     approvals.set(key, { spender, token: log.address })
     tokens.set(log.address.toLowerCase(), log.address)
   }
-  return { approvals, nftApprovals, nftTransfers, nftTransfersOmitted, tokens }
+  return {
+    approvals,
+    nftApprovals,
+    nftTransfers,
+    nftTransfersOmitted,
+    outgoingTransfers: [...outgoingTransfers.values()].sort((left, right) => {
+      const leftCurrency = left.currency?.toLowerCase() ?? "native"
+      const rightCurrency = right.currency?.toLowerCase() ?? "native"
+      return (
+        leftCurrency.localeCompare(rightCurrency) ||
+        left.recipient
+          .toLowerCase()
+          .localeCompare(right.recipient.toLowerCase())
+      )
+    }),
+    outgoingTransfersOmitted,
+    tokens
+  }
 }

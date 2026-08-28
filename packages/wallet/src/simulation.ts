@@ -9,6 +9,7 @@ import {
 } from "viem"
 import { getSliceWalletUserOperationDeclaredGasCeiling } from "./executionSafety"
 import { decodeSliceWalletRootUserOperationCalls } from "./protocol/calls"
+import { sliceWalletEntryPoint } from "./protocol/constants"
 import type { SliceWalletProtocolValue } from "./protocol/index"
 import { collectSliceWalletSimulationAssetChanges } from "./simulationAssets"
 import {
@@ -662,6 +663,22 @@ export const simulateSliceWalletRootUserOperation = async ({
     ),
     nftTransfers: replayHints.nftTransfers,
     nftTransfersOmitted: replayHints.nftTransfersOmitted,
+    outgoingTransfers: replayHints.outgoingTransfers
+      .filter(
+        ({ currency, recipient }) =>
+          currency !== null ||
+          recipient.toLowerCase() !==
+            sliceWalletEntryPoint.address.toLowerCase()
+      )
+      .map(({ amount, currency, recipient }) => ({
+        amount: amount.toString(),
+        asset:
+          currency === null
+            ? ({ type: "native" } as const)
+            : ({ address: currency, type: "erc20" } as const),
+        recipient
+      })),
+    outgoingTransfersOmitted: replayHints.outgoingTransfersOmitted,
     unresolvedAssetChanges: [...unresolvedAssetChanges.values()].sort(
       (left, right) =>
         left.address.toLowerCase().localeCompare(right.address.toLowerCase()) ||
