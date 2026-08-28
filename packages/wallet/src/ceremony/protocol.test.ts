@@ -376,11 +376,52 @@ describe("wallet ceremony protocol parser", () => {
       account,
       request: { purpose: "user_operation" }
     })
+    expect(
+      parseSliceWalletCeremonyRootSignRequest({
+        ...request,
+        checkoutReview: {
+          capturedAt: 123,
+          fiatTotal: { currency: "USD", value: "3.5" },
+          items: [
+            {
+              amount: "25",
+              currency: account,
+              name: "Product",
+              productId: 7,
+              quantity: 2,
+              slicerId: 0,
+              variantId: 3
+            }
+          ],
+          merchant: { name: "Store", slicerId: 0 },
+          totals: [{ amount: "25", currency: account }],
+          version: 1
+        }
+      })
+    ).toMatchObject({
+      checkoutReview: {
+        merchant: { name: "Store", slicerId: 0 },
+        version: 1
+      }
+    })
     expect(() =>
       parseSliceWalletCeremonyRootSignRequest({
         ...request,
         hash: nonce
       })
     ).toThrow("unknown field")
+    expect(() =>
+      parseSliceWalletCeremonyRootSignRequest({
+        ...request,
+        checkoutReview: {
+          capturedAt: 123,
+          fiatTotal: { currency: "USD", value: "3.5" },
+          items: [],
+          merchant: { name: "Store", slicerId: 0 },
+          totals: [{ amount: "25", currency: account }],
+          version: 1
+        }
+      })
+    ).toThrow("non-empty array")
   })
 })

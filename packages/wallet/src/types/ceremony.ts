@@ -94,9 +94,36 @@ export type SliceWalletConnectedAccount = SliceWalletRegistryCredential & {
   extension?: SliceWalletProtocolValue
 }
 
+export type SliceWalletCheckoutReview = {
+  capturedAt: number
+  fiatTotal: {
+    currency: "USD"
+    value: string
+  }
+  items: readonly {
+    amount: string
+    currency: Address
+    name: string
+    productId: number
+    quantity: number
+    slicerId: number
+    variantId: number
+  }[]
+  merchant: {
+    name: string
+    slicerId: number
+  }
+  totals: readonly {
+    amount: string
+    currency: Address
+  }[]
+  version: 1
+}
+
 export type SliceWalletCeremonyRootSignRequest = {
   account: Address
   chainId: number
+  checkoutReview?: SliceWalletCheckoutReview
   nonce: Hex
   request: SliceWalletRootSignatureRequest
   type: "slice-wallet:root-sign-request"
@@ -178,6 +205,7 @@ export type CreateSliceWalletCeremonyRootSignerParameters = {
   ceremonyBroker?: SliceWalletCeremonyBroker
   chainId: number
   document?: Document
+  getCheckoutReview?: () => SliceWalletCheckoutReview | null
   idOrigin: string
   timeoutMs?: number
   window: Window
@@ -190,6 +218,7 @@ export type CreateSliceWalletCeremonyKernelAccountParameters = Omit<
   ceremonyBroker?: SliceWalletCeremonyBroker
   ceremonyMode?: SliceWalletCeremonyMode
   document?: Document
+  getCheckoutReview?: () => SliceWalletCheckoutReview | null
   idOrigin: string
   window: Window
 }

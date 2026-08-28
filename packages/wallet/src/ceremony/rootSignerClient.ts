@@ -24,6 +24,7 @@ export const createSliceWalletCeremonyRootSigner =
     ceremonyMode = "popup",
     chainId,
     document,
+    getCheckoutReview,
     idOrigin,
     timeoutMs = 5 * 60_000,
     window
@@ -42,9 +43,14 @@ export const createSliceWalletCeremonyRootSigner =
         "Root user operation sender does not match the wallet account."
       )
     }
+    const checkoutReview =
+      request.purpose === "user_operation" ? getCheckoutReview?.() : null
     const message = {
       account,
       chainId,
+      ...(checkoutReview === null || checkoutReview === undefined
+        ? {}
+        : { checkoutReview }),
       nonce: createSliceWalletCeremonyNonce(window),
       request,
       type: "slice-wallet:root-sign-request",

@@ -1,7 +1,10 @@
 import { describe, expect, it, mock } from "bun:test"
 import type { Address, Hex } from "viem"
 import type { SliceWalletProtocolValue } from "../protocol/index"
-import type { SliceWalletRootSignatureRequest } from "../types"
+import type {
+  SliceWalletCheckoutReview,
+  SliceWalletRootSignatureRequest
+} from "../types"
 import { createSliceWalletCeremonyBroker } from "./broker"
 import { parseSliceWalletCeremonyRootSignRequest } from "./protocol"
 import { createSliceWalletCeremonyRootSigner } from "./rootSignerClient"
@@ -58,7 +61,26 @@ describe("root signer ceremony continuation", () => {
         verificationGasLimit: 5n
       }
     } as const satisfies SliceWalletRootSignatureRequest
+    const checkoutReview = {
+      capturedAt: 123,
+      fiatTotal: { currency: "USD", value: "3.5" },
+      items: [
+        {
+          amount: "25",
+          currency: account,
+          name: "Product",
+          productId: 7,
+          quantity: 2,
+          slicerId: 0,
+          variantId: 3
+        }
+      ],
+      merchant: { name: "Store", slicerId: 0 },
+      totals: [{ amount: "25", currency: account }],
+      version: 1
+    } satisfies SliceWalletCheckoutReview
     let receivedRequest: SliceWalletRootSignatureRequest | undefined
+    let receivedReview: SliceWalletCheckoutReview | undefined
     let onMessage:
       | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
       | null = null
@@ -88,6 +110,7 @@ describe("root signer ceremony continuation", () => {
               event.data
             )
             receivedRequest = rootRequest.request
+            receivedReview = rootRequest.checkoutReview
             port.postMessage({
               hash: expectedHash,
               nonce: rootRequest.nonce,
@@ -137,6 +160,7 @@ describe("root signer ceremony continuation", () => {
       account,
       ceremonyBroker: broker,
       chainId: 8453,
+      getCheckoutReview: () => checkoutReview,
       idOrigin: "https://id.slice.so",
       window
     })
@@ -150,5 +174,6 @@ describe("root signer ceremony continuation", () => {
     await expect(broker.continueInPopup()).resolves.toBe(signature)
     await expect(original).resolves.toBe(signature)
     expect(receivedRequest).toEqual(request)
+    expect(receivedReview).toEqual(checkoutReview)
   })
 })
