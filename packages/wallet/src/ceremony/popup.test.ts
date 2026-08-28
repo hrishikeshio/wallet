@@ -70,6 +70,47 @@ describe("waitForSliceWalletCeremonyMessage", () => {
     channel.port2.close()
   })
 
+  it("consumes an intermediate reveal without closing the ceremony", async () => {
+    const channel = new MessageChannel()
+    const { close, surface } = createSurface()
+    const finalResponse = {
+      type: "slice-wallet:complete",
+      version: 1
+    } satisfies SliceWalletProtocolValue
+    channel.port1.start()
+
+    const result = waitForSliceWalletCeremonyMessage({
+      handleIntermediateMessage: (value) => {
+        if (
+          typeof value !== "object" ||
+          value === null ||
+          !("type" in value) ||
+          value.type !== "slice-wallet:reveal"
+        ) {
+          return false
+        }
+        surface.reveal()
+        return true
+      },
+      parse: (value) => value,
+      port: channel.port1,
+      surface,
+      timeoutMs: 5_000
+    })
+    channel.port2.postMessage({
+      type: "slice-wallet:reveal",
+      version: 1
+    })
+    await Bun.sleep(0)
+    expect(surface.reveal).toHaveBeenCalledTimes(1)
+    expect(close).not.toHaveBeenCalled()
+
+    channel.port2.postMessage(finalResponse)
+    await expect(result).resolves.toEqual(finalResponse)
+    expect(close).toHaveBeenCalledTimes(1)
+    channel.port2.close()
+  })
+
   it("waits without a deadline when timeoutMs is omitted", async () => {
     const channel = new MessageChannel()
     const { surface } = createSurface()

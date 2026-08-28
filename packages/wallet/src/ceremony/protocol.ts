@@ -25,6 +25,7 @@ import type {
   SliceWalletCeremonyExtensionRequestMessage,
   SliceWalletCeremonyReadyMessage,
   SliceWalletCeremonyResponse,
+  SliceWalletCeremonyRevealMessage,
   SliceWalletCeremonyRootResponse,
   SliceWalletCeremonyRootSignRequest,
   SliceWalletCheckoutReview,
@@ -401,6 +402,21 @@ export const parseSliceWalletCeremonyConnectMessage = (
   return {
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     type: "slice-wallet:ceremony-connect",
+    version: 1
+  }
+}
+
+export const parseSliceWalletCeremonyRevealMessage = (
+  value: SliceWalletProtocolValue
+): SliceWalletCeremonyRevealMessage => {
+  const input = record(value, "Ceremony reveal message")
+  assertKeys(input, ["nonce", "type", "version"])
+  if (input.type !== "slice-wallet:ceremony-reveal" || input.version !== 1) {
+    throw new Error("Ceremony reveal message is invalid.")
+  }
+  return {
+    nonce: hexValue(input.nonce, "Ceremony nonce", 32),
+    type: "slice-wallet:ceremony-reveal",
     version: 1
   }
 }

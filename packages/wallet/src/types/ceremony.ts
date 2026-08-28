@@ -28,6 +28,12 @@ export type SliceWalletCeremonyConnectMessage = {
   version: 1
 }
 
+export type SliceWalletCeremonyRevealMessage = {
+  nonce: Hex
+  type: "slice-wallet:ceremony-reveal"
+  version: 1
+}
+
 export type SliceWalletCeremonyAuthorizationMessage = {
   authorization: SliceWalletPermissionAuthorization
   nonce: Hex

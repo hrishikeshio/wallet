@@ -146,8 +146,9 @@ const createIframeSurface = ({
   Object.assign(root.style, {
     height: "100dvh",
     inset: "0",
-    pointerEvents: "auto",
+    pointerEvents: "none",
     position: "fixed",
+    visibility: "hidden",
     width: "100vw",
     zIndex: "2147483647"
   })
@@ -204,6 +205,8 @@ const createIframeSurface = ({
     postMessage: (message, targetOrigin, transfer) =>
       source.postMessage(message, targetOrigin, transfer),
     reveal: () => {
+      root.style.pointerEvents = "auto"
+      root.style.visibility = "visible"
       iframe.style.visibility = "visible"
     },
     source
@@ -219,6 +222,7 @@ export const openSliceWalletCeremonyChannel = ({
   path,
   popupName = "slice-wallet-ceremony",
   readyTimeoutMs = 10_000,
+  revealOnReady = true,
   window
 }: {
   brokerAvailable?: boolean
@@ -229,6 +233,7 @@ export const openSliceWalletCeremonyChannel = ({
   path: string
   popupName?: string
   readyTimeoutMs?: number
+  revealOnReady?: boolean
   window: Window
 }) => {
   const origin = new URL(idOrigin).origin
@@ -299,7 +304,7 @@ export const openSliceWalletCeremonyChannel = ({
         origin,
         [channel.port2]
       )
-      surface.reveal()
+      if (revealOnReady) surface.reveal()
       resolve({ port: channel.port1, surface })
     }
     window.addEventListener("message", onReady)
@@ -307,11 +312,13 @@ export const openSliceWalletCeremonyChannel = ({
 }
 
 export const waitForSliceWalletCeremonyMessage = <Result>({
+  handleIntermediateMessage,
   parse,
   port,
   surface,
   timeoutMs
 }: {
+  handleIntermediateMessage?: (value: SliceWalletProtocolValue) => boolean
   parse: (value: SliceWalletProtocolValue) => Result
   port: MessagePort
   surface: SliceWalletCeremonySurface
@@ -340,12 +347,17 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
       reject(new SliceWalletUserRejectedRequestError())
     }, ceremonyClosedPollIntervalMs)
     const onMessage = (event: MessageEvent<SliceWalletProtocolValue>) => {
-      cleanup()
-      port.close()
-      surface.close()
       try {
-        resolve(parse(event.data))
+        if (handleIntermediateMessage?.(event.data) === true) return
+        const result = parse(event.data)
+        cleanup()
+        port.close()
+        surface.close()
+        resolve(result)
       } catch (error) {
+        cleanup()
+        port.close()
+        surface.close()
         reject(
           error instanceof Error
             ? error
@@ -353,5 +365,5 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
         )
       }
     }
-    port.addEventListener("message", onMessage, { once: true })
+    port.addEventListener("message", onMessage)
   })

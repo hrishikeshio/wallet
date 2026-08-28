@@ -15,7 +15,10 @@ import {
   resolveSliceWalletCeremonyMode,
   waitForSliceWalletCeremonyMessage
 } from "./popup"
-import { parseSliceWalletCeremonyRootResponse } from "./protocol"
+import {
+  parseSliceWalletCeremonyRevealMessage,
+  parseSliceWalletCeremonyRootResponse
+} from "./protocol"
 
 export const createSliceWalletCeremonyRootSigner =
   ({
@@ -95,10 +98,24 @@ export const createSliceWalletCeremonyRootSigner =
         nonce: message.nonce,
         path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}`,
         popupName: "slice-wallet-root-sign",
+        revealOnReady: checkoutReview === null || checkoutReview === undefined,
         window
       })
       port.postMessage(message)
       const response = await waitForSliceWalletCeremonyMessage({
+        handleIntermediateMessage: (value) => {
+          let reveal: ReturnType<typeof parseSliceWalletCeremonyRevealMessage>
+          try {
+            reveal = parseSliceWalletCeremonyRevealMessage(value)
+          } catch {
+            return false
+          }
+          if (reveal.nonce !== message.nonce) {
+            throw new Error("Slice Wallet reveal nonce does not match.")
+          }
+          surface.reveal()
+          return true
+        },
         parse: parseSliceWalletCeremonyRootResponse,
         port,
         surface,

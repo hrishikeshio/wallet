@@ -12,6 +12,7 @@ import {
   parseSliceWalletCeremonyAccountResponse,
   parseSliceWalletCeremonyExtensionRequestMessage,
   parseSliceWalletCeremonyResponse,
+  parseSliceWalletCeremonyRevealMessage,
   parseSliceWalletCeremonyRootSignRequest,
   parseSliceWalletPermissionAuthorization
 } from "./protocol"
@@ -89,6 +90,28 @@ const managementAuthorization = {
 } as const satisfies SliceWalletProtocolValue
 
 describe("wallet ceremony protocol parser", () => {
+  it("strictly parses requests to reveal a deferred ceremony", () => {
+    expect(
+      parseSliceWalletCeremonyRevealMessage({
+        nonce,
+        type: "slice-wallet:ceremony-reveal",
+        version: 1
+      })
+    ).toEqual({
+      nonce,
+      type: "slice-wallet:ceremony-reveal",
+      version: 1
+    })
+    expect(() =>
+      parseSliceWalletCeremonyRevealMessage({
+        nonce,
+        reason: "untrusted",
+        type: "slice-wallet:ceremony-reveal",
+        version: 1
+      })
+    ).toThrow("unknown field")
+  })
+
   const extensionMessage = () =>
     ({
       account,
