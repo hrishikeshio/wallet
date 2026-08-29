@@ -174,4 +174,128 @@ describe("root signer ceremony continuation", () => {
       version: 1
     })
   })
+
+  it("reveals the iframe immediately when extension preparation returns null", async () => {
+    let onMessage:
+      | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
+      | null = null
+    let receivedRoute: ReturnType<
+      typeof parseSliceWalletCeremonyRootSignRequest
+    >["extensionRoute"]
+    const source = Object.assign(Object.create(null) as WindowProxy, {
+      postMessage: (
+        _message: SliceWalletProtocolValue,
+        _targetOrigin: string,
+        transfer: Transferable[]
+      ) => {
+        const port = transfer[0]
+        if (!(port instanceof MessagePort)) {
+          throw new Error("The root ceremony message port is missing.")
+        }
+        port.addEventListener(
+          "message",
+          (event: MessageEvent<SliceWalletProtocolValue>) => {
+            const rootRequest = parseSliceWalletCeremonyRootSignRequest(
+              event.data
+            )
+            receivedRoute = rootRequest.extensionRoute
+            port.postMessage({
+              hash: expectedHash,
+              nonce: rootRequest.nonce,
+              signature,
+              type: "slice-wallet:root-signature",
+              version: 1
+            })
+          },
+          { once: true }
+        )
+        port.start()
+      }
+    })
+    const iframe = Object.assign(Object.create(null) as HTMLIFrameElement, {
+      allow: "",
+      contentWindow: source,
+      referrerPolicy: "",
+      sandbox: { add: () => undefined },
+      src: "",
+      style: {},
+      title: ""
+    })
+    const dialog = Object.assign(Object.create(null) as HTMLDivElement, {
+      appendChild: mock(() => iframe),
+      dataset: {},
+      remove: mock(() => undefined),
+      setAttribute: mock(() => undefined),
+      style: {}
+    })
+    const document = Object.assign(Object.create(null) as Document, {
+      body: { appendChild: mock(() => dialog) },
+      createElement: ((tagName: string) =>
+        tagName === "iframe" ? iframe : dialog) as Document["createElement"]
+    })
+    const window = Object.assign(Object.create(null) as Window, {
+      addEventListener: ((type: string, listener: EventListener) => {
+        if (type === "message") {
+          onMessage = listener as (
+            event: MessageEvent<SliceWalletProtocolValue>
+          ) => void
+        }
+      }) as Window["addEventListener"],
+      crypto: globalThis.crypto,
+      isSecureContext: true,
+      location: {
+        hostname: "shop.slice.so",
+        origin: "https://shop.slice.so",
+        protocol: "https:"
+      },
+      navigator: {
+        userActivation: { isActive: true },
+        userAgent: "Mozilla/5.0 Chrome/140.0 Safari/537.36"
+      },
+      open: mock(() => null),
+      removeEventListener: mock(() => undefined)
+    })
+    const rootSigner = createSliceWalletCeremonyRootSigner({
+      account,
+      ceremonyBroker: createSliceWalletCeremonyBroker(),
+      ceremonyMode: "iframe",
+      chainId: 8453,
+      document,
+      idOrigin: "https://id.slice.so",
+      prepareRequest: async () => null,
+      window
+    })
+    const request = {
+      purpose: "user_operation",
+      userOperation: {
+        callData: "0x1234",
+        callGasLimit: 1n,
+        maxFeePerGas: 2n,
+        maxPriorityFeePerGas: 1n,
+        nonce: 3n,
+        preVerificationGas: 4n,
+        sender: account,
+        verificationGasLimit: 5n
+      }
+    } as const satisfies SliceWalletRootSignatureRequest
+
+    const result = rootSigner(expectedHash, "user_operation", request)
+    queueMicrotask(() =>
+      onMessage?.(
+        Object.assign(
+          Object.create(null) as MessageEvent<SliceWalletProtocolValue>,
+          {
+            data: { type: "slice-wallet:ceremony-ready", version: 1 },
+            origin: "https://id.slice.so",
+            source
+          }
+        )
+      )
+    )
+
+    await expect(result).resolves.toBe(signature)
+    expect(receivedRoute).toBeUndefined()
+    expect(dialog.style.visibility).toBe("visible")
+    expect(iframe.style.visibility).toBe("visible")
+  })
 })

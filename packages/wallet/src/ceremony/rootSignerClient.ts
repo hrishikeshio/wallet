@@ -87,7 +87,7 @@ export const createSliceWalletCeremonyRootSigner =
         nonce: message.nonce,
         path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}`,
         popupName: "slice-wallet-root-sign",
-        revealOnReady: extensionRoute === undefined,
+        revealOnReady: extensionRoute == null,
         window
       })
       port.postMessage(message)
