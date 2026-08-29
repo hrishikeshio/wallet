@@ -86,6 +86,10 @@ export type SliceWalletParameters = {
   transports?: Readonly<Record<number, SliceWalletTransportOverrides>>
 }
 
+export type SliceWalletProviderIntegrations = {
+  prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]
+}
+
 export type SliceWalletProviderEnvironment = {
   document: Document
   origin: string

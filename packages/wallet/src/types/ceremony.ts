@@ -194,6 +194,7 @@ export type CreateSliceWalletCeremonyRootSignerParameters = {
   document?: Document
   idOrigin: string
   prepareRequest?: (input: {
+    chainId: number
     expectedHash: Hex
     purpose: SliceWalletRootSignatureRequest["purpose"]
     request: SliceWalletRootSignatureRequest

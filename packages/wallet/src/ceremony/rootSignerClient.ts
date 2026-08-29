@@ -47,6 +47,7 @@ export const createSliceWalletCeremonyRootSigner =
       )
     }
     const extensionRoute = await prepareRequest?.({
+      chainId,
       expectedHash,
       purpose,
       request

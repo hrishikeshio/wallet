@@ -144,7 +144,8 @@ describe("root signer ceremony continuation", () => {
       ceremonyBroker: broker,
       chainId: 8453,
       idOrigin: "https://id.slice.so",
-      prepareRequest: async ({ expectedHash: preparedHash }) => {
+      prepareRequest: async ({ chainId, expectedHash: preparedHash }) => {
+        expect(chainId).toBe(8453)
         expect(preparedHash).toBe(expectedHash)
         return {
           channel: "chromium-extension",
