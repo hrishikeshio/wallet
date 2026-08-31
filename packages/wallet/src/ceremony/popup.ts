@@ -4,7 +4,10 @@ import {
   sliceWalletDialogCeremonyRoutes
 } from "../ceremonyRoutes"
 import type { SliceWalletProtocolValue } from "../protocol/index"
-import type { SliceWalletCeremonyMode } from "../types"
+import type {
+  SliceWalletCeremonyInlineMount,
+  SliceWalletCeremonyMode
+} from "../types"
 import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
 import { SliceWalletUserGestureRequiredError } from "./broker"
 import { parseSliceWalletCeremonyReadyMessage } from "./protocol"
@@ -155,6 +158,7 @@ const createIframeSurface = ({
 
   const iframe = document.createElement("iframe")
   iframe.allow = [
+    ...(url.pathname === "/dialog/connect" ? [`payment ${origin}`] : []),
     `publickey-credentials-create ${origin}`,
     `publickey-credentials-get ${origin}`
   ].join("; ")
@@ -213,10 +217,84 @@ const createIframeSurface = ({
   }
 }
 
+const createInlineIframeSurface = ({
+  document,
+  mount,
+  origin,
+  url
+}: {
+  document: Document
+  mount: SliceWalletCeremonyInlineMount
+  origin: string
+  url: URL
+}): SliceWalletCeremonySurface => {
+  const root = document.createElement("div")
+  root.dataset.sliceWalletCheckoutFrame = ""
+  if (mount.className !== undefined) root.className = mount.className
+
+  const iframe = document.createElement("iframe")
+  iframe.allow = [
+    `payment ${origin}`,
+    `publickey-credentials-get ${origin}`
+  ].join("; ")
+  iframe.referrerPolicy = "no-referrer"
+  iframe.sandbox.add(
+    "allow-forms",
+    "allow-popups",
+    "allow-popups-to-escape-sandbox",
+    "allow-same-origin",
+    "allow-scripts"
+  )
+  iframe.src = url.href
+  iframe.title = "Secure Slice checkout"
+  Object.assign(iframe.style, {
+    border: "0",
+    display: "block",
+    height: "100%",
+    visibility: "hidden",
+    width: "100%"
+  })
+  Object.assign(root.style, {
+    height: `${mount.height ?? 720}px`,
+    maxHeight: "100dvh",
+    minWidth: "320px",
+    width: "100%"
+  })
+  root.appendChild(iframe)
+  mount.container
+    .querySelector(":scope > [data-slice-wallet-checkout-frame]")
+    ?.remove()
+  mount.container.appendChild(root)
+
+  const source = iframe.contentWindow
+  if (source === null) {
+    root.remove()
+    throw new Error("Slice checkout frame is unavailable.")
+  }
+  let closed = false
+  return {
+    close: () => {
+      if (closed) return
+      closed = true
+      root.remove()
+    },
+    get closed() {
+      return closed || !root.isConnected
+    },
+    postMessage: (message, targetOrigin, transfer) =>
+      source.postMessage(message, targetOrigin, transfer),
+    reveal: () => {
+      iframe.style.visibility = "visible"
+    },
+    source
+  }
+}
+
 export const openSliceWalletCeremonyChannel = ({
   brokerAvailable = false,
   document,
   idOrigin,
+  inlineMount,
   mode = "popup",
   nonce,
   path,
@@ -228,6 +306,7 @@ export const openSliceWalletCeremonyChannel = ({
   brokerAvailable?: boolean
   document?: Document
   idOrigin: string
+  inlineMount?: SliceWalletCeremonyInlineMount
   mode?: SliceWalletCeremonyMode
   nonce: Hex
   path: string
@@ -237,13 +316,16 @@ export const openSliceWalletCeremonyChannel = ({
   window: Window
 }) => {
   const origin = new URL(idOrigin).origin
-  const resolvedMode = resolveSliceWalletCeremonyMode({
-    brokerAvailable,
-    document,
-    mode,
-    path,
-    window
-  })
+  const resolvedMode =
+    inlineMount === undefined
+      ? resolveSliceWalletCeremonyMode({
+          brokerAvailable,
+          document,
+          mode,
+          path,
+          window
+        })
+      : "iframe"
   const url = new URL(path, origin)
   if (resolvedMode === "iframe" && getCeremonyRoute(url.href) !== undefined) {
     url.pathname = url.pathname.replace(/^\/ceremony\//, "/dialog/")
@@ -251,13 +333,26 @@ export const openSliceWalletCeremonyChannel = ({
   url.searchParams.delete("nonce")
   const fragmentParameters = new URLSearchParams(url.hash.slice(1))
   fragmentParameters.set("nonce", nonce)
+  for (const [name, value] of Object.entries(
+    inlineMount?.fragmentParameters ?? {}
+  )) {
+    if (name.startsWith("appearance.")) fragmentParameters.set(name, value)
+  }
   url.hash = fragmentParameters.toString()
   let surface: SliceWalletCeremonySurface
   if (resolvedMode === "iframe") {
     if (document === undefined) {
       throw new Error("Slice Wallet dialog requires a document.")
     }
-    surface = createIframeSurface({ document, origin, url, window })
+    surface =
+      inlineMount === undefined
+        ? createIframeSurface({ document, origin, url, window })
+        : createInlineIframeSurface({
+            document,
+            mount: inlineMount,
+            origin,
+            url
+          })
   } else {
     surface = createPopupSurface({ name: popupName, url, window })
   }

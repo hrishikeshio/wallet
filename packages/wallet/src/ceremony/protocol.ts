@@ -560,7 +560,7 @@ export const parseSliceWalletCeremonyRootSignRequest = (
   assertKeys(
     input,
     ["account", "chainId", "nonce", "request", "type", "version"],
-    ["extensionRoute"]
+    ["extensionRoute", "surface"]
   )
   if (input.type !== "slice-wallet:root-sign-request" || input.version !== 1) {
     throw new Error("Root signature request is invalid.")
@@ -597,6 +597,13 @@ export const parseSliceWalletCeremonyRootSignRequest = (
       version: 1 as const
     }
   })()
+  const surface = (() => {
+    if (input.surface === undefined) return undefined
+    if (input.surface !== "checkout_frame") {
+      throw new Error("Root signature surface is invalid.")
+    }
+    return input.surface
+  })()
   const request = record(input.request, "Root signature payload")
   if (request.purpose === "message") {
     assertKeys(request, ["message", "messageFormat", "purpose"])
@@ -617,6 +624,7 @@ export const parseSliceWalletCeremonyRootSignRequest = (
         messageFormat: request.messageFormat,
         purpose: "message"
       },
+      ...(surface === undefined ? {} : { surface }),
       type: "slice-wallet:root-sign-request",
       version: 1
     }
@@ -732,6 +740,7 @@ export const parseSliceWalletCeremonyRootSignRequest = (
           types: parsedTypes
         }
       },
+      ...(surface === undefined ? {} : { surface }),
       type: "slice-wallet:root-sign-request",
       version: 1
     }
@@ -751,6 +760,7 @@ export const parseSliceWalletCeremonyRootSignRequest = (
         request.userOperation
       )
     },
+    ...(surface === undefined ? {} : { surface }),
     type: "slice-wallet:root-sign-request",
     version: 1
   }

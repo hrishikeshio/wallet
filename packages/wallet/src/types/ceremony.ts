@@ -17,6 +17,13 @@ import type { SliceWalletRegistryCredential } from "./registry"
 
 export type SliceWalletCeremonyMode = "auto" | "iframe" | "popup"
 
+export type SliceWalletCeremonyInlineMount = {
+  className?: string
+  container: HTMLElement
+  fragmentParameters?: Readonly<Record<string, string>>
+  height?: number
+}
+
 export type SliceWalletCeremonyReadyMessage = {
   type: "slice-wallet:ceremony-ready"
   version: 1
@@ -113,6 +120,7 @@ export type SliceWalletCeremonyRootSignRequest = {
   extensionRoute?: SliceWalletRootRequestRoute
   nonce: Hex
   request: SliceWalletRootSignatureRequest
+  surface?: "checkout_frame"
   type: "slice-wallet:root-sign-request"
   version: 1
 }
@@ -193,6 +201,7 @@ export type CreateSliceWalletCeremonyRootSignerParameters = {
   chainId: number
   document?: Document
   idOrigin: string
+  inlineMount?: SliceWalletCeremonyInlineMount
   prepareRequest?: (input: {
     chainId: number
     expectedHash: Hex

@@ -29,6 +29,7 @@ export const createSliceWalletCeremonyRootSigner =
     chainId,
     document,
     idOrigin,
+    inlineMount,
     prepareRequest,
     timeoutMs = 5 * 60_000,
     window
@@ -67,13 +68,16 @@ export const createSliceWalletCeremonyRootSigner =
       type: "slice-wallet:root-sign-request",
       version: 1
     } as const satisfies SliceWalletCeremonyRootSignRequest
-    const resolvedMode = resolveSliceWalletCeremonyMode({
-      brokerAvailable: ceremonyBroker !== undefined,
-      document,
-      mode: ceremonyMode,
-      path: "/ceremony/root",
-      window
-    })
+    const resolvedMode =
+      inlineMount === undefined
+        ? resolveSliceWalletCeremonyMode({
+            brokerAvailable: ceremonyBroker !== undefined,
+            document,
+            mode: ceremonyMode,
+            path: "/ceremony/root",
+            window
+          })
+        : "iframe"
     const run = async (
       mode: "iframe" | "popup",
       requireActiveGesture: boolean
@@ -89,16 +93,24 @@ export const createSliceWalletCeremonyRootSigner =
         brokerAvailable: ceremonyBroker !== undefined,
         document,
         idOrigin,
+        ...(mode === "iframe" && inlineMount !== undefined
+          ? { inlineMount }
+          : {}),
         mode,
         nonce: message.nonce,
-        path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}`,
+        path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}${mode === "iframe" && inlineMount !== undefined ? "&checkoutFrame=1" : ""}`,
         popupName: "slice-wallet-root-sign",
         // Slice ID decides whether this exact request may bypass review. Keeping
         // every iframe hidden until that decision prevents a ceremony flash.
-        revealOnReady: false,
+        revealOnReady: inlineMount !== undefined,
         window
       })
-      port.postMessage(message)
+      port.postMessage({
+        ...message,
+        ...(mode === "iframe" && inlineMount !== undefined
+          ? { surface: "checkout_frame" as const }
+          : {})
+      } satisfies SliceWalletCeremonyRootSignRequest)
       const response = await waitForSliceWalletCeremonyMessage({
         handleIntermediateMessage: (value) => {
           let reveal: ReturnType<typeof parseSliceWalletCeremonyRevealMessage>

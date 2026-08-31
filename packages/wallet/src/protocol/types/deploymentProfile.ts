@@ -31,4 +31,5 @@ export type SliceWalletDeploymentProfile = {
   readonly id: SliceWalletDeploymentProfileId
   readonly kernelVersion: "0.4.0"
   readonly proxyRuntimeCodeHash: Hex
+  readonly rootAssertionTypes: readonly ("payment.get" | "webauthn.get")[]
 }

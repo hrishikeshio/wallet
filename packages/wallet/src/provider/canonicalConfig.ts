@@ -7,23 +7,12 @@ import {
 import type { SliceWalletParameters } from "../types"
 import type { SliceWalletProviderConfig } from "../types/providerInternal"
 import { invalidProviderRequest } from "./errors"
+import {
+  isSliceWalletLoopbackOrigin,
+  resolveSliceWalletIdOrigin
+} from "./idOrigin"
 
-const sliceIdOrigin = "https://id.slice.so"
-const sliceIdStagingOrigin = "https://staging.id.slice.so"
 const defaultSliceWalletChainId = 8453
-
-const isLoopbackOrigin = (value: string) => {
-  try {
-    const url = new URL(value)
-    return (
-      url.origin === value &&
-      url.protocol === "http:" &&
-      (url.hostname === "localhost" || url.hostname === "127.0.0.1")
-    )
-  } catch {
-    return false
-  }
-}
 
 const _isOrigin = (value: string) => {
   try {
@@ -119,14 +108,14 @@ export const resolveCanonicalSliceWalletConfig = (
   }
 
   const transports = parameters.transports ?? {}
-  const idOrigin = parameters.idOrigin ?? sliceIdOrigin
-  if (
-    idOrigin !== sliceIdOrigin &&
-    idOrigin !== sliceIdStagingOrigin &&
-    !isLoopbackOrigin(idOrigin)
-  ) {
+  let idOrigin: string
+  try {
+    idOrigin = resolveSliceWalletIdOrigin(parameters.idOrigin)
+  } catch (error) {
     throw invalidProviderRequest(
-      "Slice Wallet idOrigin must use an official Slice ID or loopback development origin."
+      error instanceof Error
+        ? error.message
+        : "Slice Wallet idOrigin is invalid."
     )
   }
   if (
@@ -156,7 +145,7 @@ export const resolveCanonicalSliceWalletConfig = (
       )
     }
     if (chainId === anvil.id) {
-      if (idOrigin === sliceIdOrigin) {
+      if (!isSliceWalletLoopbackOrigin(idOrigin)) {
         throw invalidProviderRequest(
           "The Anvil Slice Wallet chain requires a loopback idOrigin."
         )
@@ -175,8 +164,8 @@ export const resolveCanonicalSliceWalletConfig = (
       )
       const rpcUrl = normalizeTransportUrl(overrides.rpcUrl, "RPC URL")
       if (
-        !isLoopbackOrigin(new URL(bundlerUrl).origin) ||
-        !isLoopbackOrigin(new URL(rpcUrl).origin)
+        !isSliceWalletLoopbackOrigin(new URL(bundlerUrl).origin) ||
+        !isSliceWalletLoopbackOrigin(new URL(rpcUrl).origin)
       ) {
         throw invalidProviderRequest(
           "The Anvil Slice Wallet chain requires loopback transports."

@@ -46,6 +46,8 @@ describe("Slice Wallet deployment profiles", () => {
     expect(Object.isFrozen(sliceWalletDeploymentProfiles)).toBe(true)
     expect(Object.isFrozen(profile)).toBe(true)
     expect(Object.isFrozen(profile.contractKeys)).toBe(true)
+    expect(Object.isFrozen(profile.rootAssertionTypes)).toBe(true)
+    expect(profile.rootAssertionTypes).toEqual(["webauthn.get"])
 
     const deployment = resolveSliceWalletDeployment({
       chainId: 8453,

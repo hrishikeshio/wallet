@@ -402,6 +402,18 @@ describe("wallet ceremony protocol parser", () => {
     expect(
       parseSliceWalletCeremonyRootSignRequest({
         ...request,
+        surface: "checkout_frame"
+      })
+    ).toMatchObject({ surface: "checkout_frame" })
+    expect(() =>
+      parseSliceWalletCeremonyRootSignRequest({
+        ...request,
+        surface: "host_review"
+      })
+    ).toThrow("Root signature surface is invalid")
+    expect(
+      parseSliceWalletCeremonyRootSignRequest({
+        ...request,
         extensionRoute: {
           channel: "chromium-extension",
           id: "operation-1",

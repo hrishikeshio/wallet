@@ -314,4 +314,139 @@ describe("root signer ceremony continuation", () => {
       expect(iframe.style.visibility).toBe("visible")
     }
   )
+
+  it("binds an inline checkout frame to the root request and constrained appearance", async () => {
+    let onMessage:
+      | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
+      | null = null
+    let receivedSurface: string | undefined
+    const source = Object.assign(Object.create(null) as WindowProxy, {
+      postMessage: (
+        _message: SliceWalletProtocolValue,
+        _targetOrigin: string,
+        transfer: Transferable[]
+      ) => {
+        const port = transfer[0]
+        if (!(port instanceof MessagePort)) {
+          throw new Error("The checkout frame message port is missing.")
+        }
+        port.addEventListener(
+          "message",
+          (event: MessageEvent<SliceWalletProtocolValue>) => {
+            const rootRequest = parseSliceWalletCeremonyRootSignRequest(
+              event.data
+            )
+            receivedSurface = rootRequest.surface
+            port.postMessage({
+              hash: expectedHash,
+              nonce: rootRequest.nonce,
+              signature,
+              type: "slice-wallet:root-signature",
+              version: 1
+            })
+          },
+          { once: true }
+        )
+        port.start()
+      }
+    })
+    const iframe = Object.assign(Object.create(null) as HTMLIFrameElement, {
+      allow: "",
+      contentWindow: source,
+      referrerPolicy: "",
+      sandbox: { add: () => undefined },
+      src: "",
+      style: {},
+      title: ""
+    })
+    const frameRoot = Object.assign(Object.create(null) as HTMLDivElement, {
+      appendChild: mock(() => iframe),
+      className: "",
+      dataset: {},
+      isConnected: true,
+      remove: mock(() => undefined),
+      style: {}
+    })
+    const container = Object.assign(Object.create(null) as HTMLElement, {
+      appendChild: mock(() => frameRoot),
+      querySelector: mock(() => null)
+    })
+    const document = Object.assign(Object.create(null) as Document, {
+      createElement: ((tagName: string) =>
+        tagName === "iframe" ? iframe : frameRoot) as Document["createElement"]
+    })
+    const window = Object.assign(Object.create(null) as Window, {
+      addEventListener: ((type: string, listener: EventListener) => {
+        if (type === "message") {
+          onMessage = listener as (
+            event: MessageEvent<SliceWalletProtocolValue>
+          ) => void
+        }
+      }) as Window["addEventListener"],
+      crypto: globalThis.crypto,
+      navigator: { userActivation: { isActive: true } },
+      removeEventListener: mock(() => undefined)
+    })
+    const request = {
+      purpose: "user_operation",
+      userOperation: {
+        callData: "0x1234",
+        callGasLimit: 1n,
+        maxFeePerGas: 2n,
+        maxPriorityFeePerGas: 1n,
+        nonce: 3n,
+        preVerificationGas: 4n,
+        sender: account,
+        verificationGasLimit: 5n
+      }
+    } as const satisfies SliceWalletRootSignatureRequest
+    const rootSigner = createSliceWalletCeremonyRootSigner({
+      account,
+      ceremonyBroker: createSliceWalletCeremonyBroker(),
+      chainId: 8453,
+      document,
+      idOrigin: "https://id.slice.so",
+      inlineMount: {
+        className: "merchant-checkout",
+        container,
+        fragmentParameters: {
+          "appearance.accentColor": "#112233",
+          ignored: "value"
+        },
+        height: 640
+      },
+      window
+    })
+
+    const result = rootSigner(expectedHash, "user_operation", request)
+    queueMicrotask(() =>
+      onMessage?.(
+        Object.assign(
+          Object.create(null) as MessageEvent<SliceWalletProtocolValue>,
+          {
+            data: { type: "slice-wallet:ceremony-ready", version: 1 },
+            origin: "https://id.slice.so",
+            source
+          }
+        )
+      )
+    )
+
+    await expect(result).resolves.toBe(signature)
+    expect(receivedSurface).toBe("checkout_frame")
+    expect(container.appendChild).toHaveBeenCalledWith(frameRoot)
+    expect(frameRoot.className).toBe("merchant-checkout")
+    expect(frameRoot.style.height).toBe("640px")
+    expect(iframe.allow).toBe(
+      "payment https://id.slice.so; publickey-credentials-get https://id.slice.so"
+    )
+    expect(iframe.referrerPolicy).toBe("no-referrer")
+    expect(iframe.style.visibility).toBe("visible")
+    const url = new URL(iframe.src)
+    expect(url.pathname).toBe("/dialog/root")
+    expect(url.searchParams.get("checkoutFrame")).toBe("1")
+    const fragment = new URLSearchParams(url.hash.slice(1))
+    expect(fragment.get("appearance.accentColor")).toBe("#112233")
+    expect(fragment.has("ignored")).toBe(false)
+  })
 })
