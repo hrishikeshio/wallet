@@ -140,11 +140,11 @@ describe("Kernel v4 protocol primitive vectors", () => {
     const recovery = await buildRecoveryPermissionInitConfig({
       recoverySignerAddress: recoverySigner
     })
-    expect(recovery.permissionId).toBe("0xebddbf3e")
+    expect(recovery.permissionId).toBe("0xdc9bf711")
     expect(hashInstalls(recovery.initConfig)).toEqual([
-      "0x678dd386651684f1bed282b7d2428991d88a182bd320f03474a2619f466cc7d6",
-      "0x8358e245092f713e580d8e2482e2c20ef90d87619456a0c2036720cf3e14a1d8",
-      "0xeafcc2c7f19e1caef9f93bc74367e15c45d70ab2b6e8794e60c68278aea84dba"
+      "0x3cbec699efd3914d4ce62e6fc875ad1ac681b3fe0ee9bf6b982a4567d495b2ab",
+      "0x5089a24ecd811c79b9058f58ca2727fb00bdda72566e5f03663c7f6a32bbad2a",
+      "0xa3eab0b67f4daa0b5df19376a156517934443d1c5fad46af6b909190a81b7079"
     ])
   })
 
@@ -162,21 +162,21 @@ describe("Kernel v4 protocol primitive vectors", () => {
         chainId: base.id,
         credential
       })
-    ).toBe("0x91972d78Db6764a7CA33c06013056564d104C129")
+    ).toBe("0xDF4EaD1C75cF6E2BBF260f189CaE8659106837DE")
     expect(
       predictSliceWalletKernelAccountAddressFromInitConfig({
         chainId: base.id,
         credential,
         index: 3n
       })
-    ).toBe("0x3efA06050853D7d18c1b677aEDfBCafe3D6227Ca")
+    ).toBe("0x5F861eE13B79Cb81a0B897e885F5f30E6723370d")
     expect(
       predictSliceWalletKernelAccountAddressFromInitConfig({
         chainId: base.id,
         credential,
         initConfig: recovery.initConfig
       })
-    ).toBe("0x97baF994710fd89746D926a51FaB74dba9F3b5b4")
+    ).toBe("0x6FeC7C4cF55d91B1221e30B2C6F11B2C17cd9321")
     expect(
       predictSliceWalletKernelAccountAddressFromInitConfig({
         chainId: base.id,
@@ -184,6 +184,6 @@ describe("Kernel v4 protocol primitive vectors", () => {
         index: 3n,
         initConfig: recovery.initConfig
       })
-    ).toBe("0x58206897164909C8ad4a024b18CB2f8851fAbE41")
+    ).toBe("0x58A294CD5964a44C7DC59DD813c4FCEA6c791bdf")
   })
 })
