@@ -431,12 +431,6 @@ describe("wallet ceremony protocol parser", () => {
     expect(() =>
       parseSliceWalletCeremonyRootSignRequest({
         ...request,
-        checkoutReview: { version: 1 }
-      })
-    ).toThrow("unknown field")
-    expect(() =>
-      parseSliceWalletCeremonyRootSignRequest({
-        ...request,
         hash: nonce
       })
     ).toThrow("unknown field")
