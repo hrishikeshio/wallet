@@ -98,7 +98,7 @@ export const createSliceWalletCeremonyRootSigner =
           : {}),
         mode,
         nonce: message.nonce,
-        path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}${mode === "iframe" && inlineMount !== undefined ? "&checkoutFrame=1" : ""}`,
+        path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}${purpose === "user_operation" ? "&securePaymentConfirmation=1" : ""}${mode === "iframe" && inlineMount !== undefined ? "&checkoutFrame=1" : ""}`,
         popupName: "slice-wallet-root-sign",
         // Slice ID decides whether this exact request may bypass review. Keeping
         // every iframe hidden until that decision prevents a ceremony flash.

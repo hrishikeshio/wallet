@@ -158,7 +158,10 @@ const createIframeSurface = ({
 
   const iframe = document.createElement("iframe")
   iframe.allow = [
-    ...(url.pathname === "/dialog/connect" ? [`payment ${origin}`] : []),
+    ...(url.pathname === "/dialog/connect" ||
+    url.searchParams.get("securePaymentConfirmation") === "1"
+      ? [`payment ${origin}`]
+      : []),
     `publickey-credentials-create ${origin}`,
     `publickey-credentials-get ${origin}`
   ].join("; ")

@@ -445,6 +445,7 @@ describe("root signer ceremony continuation", () => {
     const url = new URL(iframe.src)
     expect(url.pathname).toBe("/dialog/root")
     expect(url.searchParams.get("checkoutFrame")).toBe("1")
+    expect(url.searchParams.get("securePaymentConfirmation")).toBe("1")
     const fragment = new URLSearchParams(url.hash.slice(1))
     expect(fragment.get("appearance.accentColor")).toBe("#112233")
     expect(fragment.has("ignored")).toBe(false)

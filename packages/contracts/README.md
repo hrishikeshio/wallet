@@ -6,7 +6,7 @@ tests and scripts needed to reproduce them.
 
 ## Scope
 
-This project owns five deployed contracts:
+This project owns six deployed contracts:
 
 - `AuthorizationRevocationRegistry`: issuer-scoped revocation IDs and monotonic
   epochs for ERC-8128 delegation profiles.
@@ -19,13 +19,20 @@ This project owns five deployed contracts:
   origin-bound P-256 session key with Slice's ECDSA policy co-signer.
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification.
+- `SliceWebAuthnValidator`: the production Kernel root validator for
+  origin-bound ordinary WebAuthn and Secure Payment Confirmation assertions;
+  it trusts only the exact `https://id.slice.so` / `id.slice.so` pair.
+- `SliceWebAuthnDevelopmentValidator`: a non-production subclass containing
+  staging and loopback trust anchors. Local Anvil seeding installs its runtime
+  at the production validator's canonical address so the account recipe stays
+  identical without shipping development origins in production bytecode.
 
 The project also owns `deployments/addresses.json`, Foundry deployment and
 local-seeding scripts, invariant/unit tests, and the pinned third-party
 Solidity dependencies needed to build the contracts.
 
-It does not own Kernel, EntryPoint, the WebAuthn root validator, or other
-upstream account infrastructure. Slice Wallet pins those deployments and
+It does not own Kernel, EntryPoint, or other upstream account infrastructure.
+Slice Wallet pins those deployments and
 runtime hashes in the manifest, while the source remains upstream.
 
 ## Upstream source pins
@@ -55,7 +62,7 @@ runtime therefore move through the same public repository and review history.
 
 ## Deployment facts
 
-The five Slice-owned contracts use the canonical Foundry CREATE2 deployer, so
+The six Slice-owned contracts use the canonical Foundry CREATE2 deployer, so
 their addresses are chain-invariant across chains. Deployment scripts deploy
 only the selected missing Slice-owned modules.
 

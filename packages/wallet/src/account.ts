@@ -6,7 +6,7 @@ import {
 import { createKernelV4Account } from "./kernel/account"
 import type { SliceKernelValidator } from "./protocol/index"
 import { resolveSliceWalletDeployment } from "./protocol/kernel"
-import { sliceWalletWebAuthnDummySignature } from "./rootValidator"
+import { getSliceWalletWebAuthnDummySignature } from "./rootValidator"
 import type {
   CreateSliceWalletKernelAccountParameters,
   SliceWalletKernelAccount
@@ -34,7 +34,8 @@ export const createSliceWalletKernelAccount = async ({
   const rootValidator = {
     address: deployment.rootValidator,
     getEnableData: async () => encodeWebAuthnRootValidatorData(credential),
-    getStubSignature: async () => sliceWalletWebAuthnDummySignature,
+    getStubSignature: async () =>
+      getSliceWalletWebAuthnDummySignature(effectiveChainId),
     signHash: async (hash) =>
       encodeWebAuthnValidatorSignature(await owner.sign({ hash }))
   } satisfies SliceKernelValidator

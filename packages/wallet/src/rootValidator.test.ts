@@ -1,9 +1,15 @@
 import { describe, expect, it, mock } from "bun:test"
-import { createPublicClient, custom, encodeAbiParameters } from "viem"
-import { base } from "viem/chains"
+import {
+  createPublicClient,
+  custom,
+  decodeAbiParameters,
+  encodeAbiParameters
+} from "viem"
+import { anvil, base } from "viem/chains"
 import {
   createSliceWalletRootValidator,
   getSliceWalletRootValidatorPublicKey,
+  getSliceWalletWebAuthnDummySignature,
   parseSliceWalletUncompressedPublicKey
 } from "./rootValidator"
 
@@ -20,6 +26,34 @@ const createRootStorageClient = (x: bigint, y: bigint) =>
   })
 
 describe("Slice wallet root validator state", () => {
+  it("uses environment-matched origin and RP data in stub assertions", () => {
+    const parameters = [
+      { name: "authenticatorData", type: "bytes" },
+      { name: "clientDataJSON", type: "string" },
+      { name: "responseTypeLocation", type: "uint256" },
+      { name: "r", type: "uint256" },
+      { name: "s", type: "uint256" },
+      { name: "usePrecompiled", type: "bool" }
+    ] as const
+    const [productionAuthData, productionClientData] = decodeAbiParameters(
+      parameters,
+      getSliceWalletWebAuthnDummySignature(base.id)
+    )
+    const [developmentAuthData, developmentClientData] = decodeAbiParameters(
+      parameters,
+      getSliceWalletWebAuthnDummySignature(anvil.id)
+    )
+
+    expect(productionAuthData).toStartWith(
+      "0x13085a59125258551c2c6c1a9a2dfe55b47f15da2771433e9280f0083916e2a4"
+    )
+    expect(productionClientData).toContain('"origin":"https://id.slice.so"')
+    expect(developmentAuthData).toStartWith(
+      "0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763"
+    )
+    expect(developmentClientData).toContain('"origin":"http://localhost"')
+  })
+
   it("parses uncompressed root public keys", () => {
     expect(parseSliceWalletUncompressedPublicKey(publicKey)).toEqual({
       x: 123n,

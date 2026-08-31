@@ -11,6 +11,7 @@ import type { UserOperation } from "viem/account-abstraction"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import { createKernelV4Account } from "./kernel/account"
 import { encodeSliceWalletRootValidatorData } from "./protocol/accountPrediction"
+import { sliceWalletDevelopmentChainIds } from "./protocol/chains"
 import type {
   SliceKernelSignatureContext,
   SliceKernelValidator,
@@ -71,24 +72,55 @@ export const getSliceWalletRootValidatorPublicKey = async ({
   return x === 0n && y === 0n ? null : { x, y }
 }
 
-export const sliceWalletWebAuthnDummySignature = encodeAbiParameters(
-  [
-    { name: "authenticatorData", type: "bytes" },
-    { name: "clientDataJSON", type: "string" },
-    { name: "responseTypeLocation", type: "uint256" },
-    { name: "r", type: "uint256" },
-    { name: "s", type: "uint256" },
-    { name: "usePrecompiled", type: "bool" }
-  ],
-  [
-    "0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d97631d00000000",
-    '{"type":"webauthn.get","challenge":"tbxXNFS9X_4Byr1cMwqKrIGB-_30a0QhZ6y7ucM0BOE","origin":"https://id.slice.so","crossOrigin":false}',
+// The fixed coordinates are deliberately invalid for authorization but
+// preserve realistic P-256 verification gas during bundler estimation.
+const sliceWalletWebAuthnDummySignatureParameters = [
+  { name: "authenticatorData", type: "bytes" },
+  { name: "clientDataJSON", type: "string" },
+  { name: "responseTypeLocation", type: "uint256" },
+  { name: "r", type: "uint256" },
+  { name: "s", type: "uint256" },
+  { name: "usePrecompiled", type: "bool" }
+] as const
+
+const encodeSliceWalletWebAuthnDummySignature = ({
+  clientDataJSON,
+  rpIdHash
+}: {
+  clientDataJSON: string
+  rpIdHash: Hex
+}) =>
+  encodeAbiParameters(sliceWalletWebAuthnDummySignatureParameters, [
+    `${rpIdHash}1d00000000`,
+    clientDataJSON,
     1n,
     44941127272049826721201904734628716258498742255959991581049806490182030242267n,
     9910254599581058084911561569808925251374718953855182016200087235935345969636n,
     false
-  ]
-)
+  ])
+
+export const sliceWalletWebAuthnDummySignature =
+  encodeSliceWalletWebAuthnDummySignature({
+    clientDataJSON:
+      '{"type":"webauthn.get","challenge":"tbxXNFS9X_4Byr1cMwqKrIGB-_30a0QhZ6y7ucM0BOE","origin":"https://id.slice.so","crossOrigin":false}',
+    rpIdHash:
+      "0x13085a59125258551c2c6c1a9a2dfe55b47f15da2771433e9280f0083916e2a4"
+  })
+
+const sliceWalletDevelopmentWebAuthnDummySignature =
+  encodeSliceWalletWebAuthnDummySignature({
+    clientDataJSON:
+      '{"type":"webauthn.get","challenge":"tbxXNFS9X_4Byr1cMwqKrIGB-_30a0QhZ6y7ucM0BOE","origin":"http://localhost","crossOrigin":false}',
+    rpIdHash:
+      "0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763"
+  })
+
+export const getSliceWalletWebAuthnDummySignature = (chainId: number) =>
+  sliceWalletDevelopmentChainIds.includes(
+    chainId as (typeof sliceWalletDevelopmentChainIds)[number]
+  )
+    ? sliceWalletDevelopmentWebAuthnDummySignature
+    : sliceWalletWebAuthnDummySignature
 
 const toUnsignedUserOperation = (userOperation: UserOperation<"0.9">) => ({
   callData: userOperation.callData,
@@ -160,7 +192,7 @@ export const createSliceWalletRootValidator = ({
   return {
     address: deployment.rootValidator,
     getEnableData: async () => encodeSliceWalletRootValidatorData(credential),
-    getStubSignature: async () => sliceWalletWebAuthnDummySignature,
+    getStubSignature: async () => getSliceWalletWebAuthnDummySignature(chainId),
     signHash: async (hash, context) => {
       if (context.purpose === "user_operation") {
         const userOperation = toUnsignedUserOperation(context.userOperation)

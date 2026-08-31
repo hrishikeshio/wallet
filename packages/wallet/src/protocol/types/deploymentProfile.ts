@@ -4,7 +4,7 @@ import type { SliceWalletContractDeployments } from "./chains"
 export type SliceWalletDeploymentProfileId = "slice-kernel-v4-ep09-r1"
 
 export type SliceWalletDeploymentProfile = {
-  readonly accountRecipe: "kernel-v4-erc1967-webauthn-root-r1"
+  readonly accountRecipe: "kernel-v4-erc1967-slice-webauthn-root-r1"
   readonly contractKeys: {
     readonly erc6492BootstrapFactory: keyof Pick<
       SliceWalletContractDeployments,

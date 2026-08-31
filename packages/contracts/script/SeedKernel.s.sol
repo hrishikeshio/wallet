@@ -6,6 +6,8 @@ import {Erc6492BootstrapFactory} from "../src/factories/Erc6492BootstrapFactory.
 import {SlicerRegistryPolicy} from "../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../src/policies/TimelockPolicy.sol";
 import {WeightedP256Signer} from "../src/signers/WeightedP256Signer.sol";
+import {SliceWebAuthnDevelopmentValidator} from "../src/validators/SliceWebAuthnDevelopmentValidator.sol";
+import {SliceWebAuthnValidator} from "../src/validators/SliceWebAuthnValidator.sol";
 
 abstract contract SeedHelpers is Script {
     function _setCode(address target, bytes memory bytecode) internal {
@@ -23,6 +25,9 @@ abstract contract SeedHelpers is Script {
 /// Core initcode is read from ZeroDev's v4.0 manifest pinned by the caller to
 /// commit f2a84a332ec5a722e7e95a0d64601905c3c87fe9. Existing Slice modules are
 /// copied from Base and Slice-owned modules are seeded from local bytecode.
+/// The production root-validator address receives the isolated development
+/// runtime so staging and loopback passkeys work without putting those trust
+/// anchors in the production contract.
 contract SeedKernelScript is SeedHelpers {
     address private constant ENTRY_POINT = 0x433709009B8330FDa32311DF1C2AFA402eD8D009;
     address private constant ENTRY_POINT_SENDER_CREATOR = 0x0A630a99Df908A81115A3022927Be82f9299987e;
@@ -32,7 +37,6 @@ contract SeedKernelScript is SeedHelpers {
     address private constant KERNEL_IMMUTABLE_ECDSA = 0x6F0999265B6E1dFbe875F104548b875a99A65d37;
     address private constant KERNEL_FACTORY = 0xA299A4eFee7BBFb2Ea5668b30218C45fff78356c;
 
-    address private constant KERNEL_WEBAUTHN_VALIDATOR = 0x7ab16Ff354AcB328452F1D445b3Ddee9a91e9e69;
     address private constant KERNEL_WEBAUTHN_SIGNER = 0x65DEeC8fEe717dc044D0CFD63cCf55F02cCaC2b3;
     address private constant KERNEL_SUDO_POLICY = 0x67b436caD8a6D025DF6C82C5BB43fbF11fC5B9B7;
     address private constant P256_VERIFIER = 0xc2b78104907F722DABAc4C69f826a522B2754De4;
@@ -48,6 +52,7 @@ contract SeedKernelScript is SeedHelpers {
     bytes32 private constant SLICE_SLICER_REGISTRY_POLICY_SALT = keccak256("slice.kernel.slicer-registry-policy.v1");
     bytes32 private constant SLICE_ERC6492_BOOTSTRAP_FACTORY_SALT =
         keccak256("slice.kernel.erc6492-bootstrap-factory.v1");
+    bytes32 private constant SLICE_WEBAUTHN_VALIDATOR_SALT = keccak256("slice.kernel.slice-webauthn-validator.v1");
 
     function _deployReleaseContract(string memory manifest, string memory path, address expected) private {
         if (expected.code.length != 0) return;
@@ -77,12 +82,14 @@ contract SeedKernelScript is SeedHelpers {
         address sliceErc6492BootstrapFactory = vm.computeCreate2Address(
             SLICE_ERC6492_BOOTSTRAP_FACTORY_SALT, keccak256(type(Erc6492BootstrapFactory).creationCode)
         );
-        address[13] memory targets = [
+        address sliceWebAuthnValidator = vm.computeCreate2Address(
+            SLICE_WEBAUTHN_VALIDATOR_SALT, keccak256(type(SliceWebAuthnValidator).creationCode)
+        );
+        address[12] memory targets = [
             CREATE2_FACTORY,
             ENTRY_POINT,
             ENTRY_POINT_SENDER_CREATOR,
             MULTICALL3,
-            KERNEL_WEBAUTHN_VALIDATOR,
             KERNEL_WEBAUTHN_SIGNER,
             KERNEL_SUDO_POLICY,
             P256_VERIFIER,
@@ -125,6 +132,7 @@ contract SeedKernelScript is SeedHelpers {
             type(Erc6492BootstrapFactory).creationCode,
             sliceErc6492BootstrapFactory
         );
+        _setCode(sliceWebAuthnValidator, type(SliceWebAuthnDevelopmentValidator).runtimeCode);
 
         string memory manifest = vm.envString("KERNEL_V4_RELEASE_MANIFEST_JSON");
         _deployReleaseContract(manifest, ".contracts[0].init_code", KERNEL_STAKER);
