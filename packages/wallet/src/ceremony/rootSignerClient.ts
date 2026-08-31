@@ -93,7 +93,9 @@ export const createSliceWalletCeremonyRootSigner =
         nonce: message.nonce,
         path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}`,
         popupName: "slice-wallet-root-sign",
-        revealOnReady: extensionRoute == null,
+        // Slice ID decides whether this exact request may bypass review. Keeping
+        // every iframe hidden until that decision prevents a ceremony flash.
+        revealOnReady: false,
         window
       })
       port.postMessage(message)

@@ -184,7 +184,7 @@ describe("root signer ceremony continuation", () => {
       }
     ]
   ] as const)(
-    "reveals the iframe when extension preparation %s",
+    "reveals the iframe only when Slice ID requests it after preparation %s",
     async (_scenario, prepareRequest) => {
       let onMessage:
         | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
@@ -209,6 +209,11 @@ describe("root signer ceremony continuation", () => {
                 event.data
               )
               receivedRoute = rootRequest.extensionRoute
+              port.postMessage({
+                nonce: rootRequest.nonce,
+                type: "slice-wallet:ceremony-reveal",
+                version: 1
+              })
               port.postMessage({
                 hash: expectedHash,
                 nonce: rootRequest.nonce,
