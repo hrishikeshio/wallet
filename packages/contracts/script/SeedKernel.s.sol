@@ -26,8 +26,10 @@ abstract contract SeedHelpers is Script {
 /// commit f2a84a332ec5a722e7e95a0d64601905c3c87fe9. Existing Slice modules are
 /// copied from Base and Slice-owned modules are seeded from local bytecode.
 /// The production root-validator address receives the isolated development
-/// runtime so staging and loopback passkeys work without putting those trust
-/// anchors in the production contract.
+/// runtime by default so staging and loopback passkeys work without putting
+/// those trust anchors in the production contract. Production-policy fork
+/// tests explicitly select the production runtime through
+/// `SEED_SLICE_WEBAUTHN_PRODUCTION_POLICY`.
 contract SeedKernelScript is SeedHelpers {
     address private constant ENTRY_POINT = 0x433709009B8330FDa32311DF1C2AFA402eD8D009;
     address private constant ENTRY_POINT_SENDER_CREATOR = 0x0A630a99Df908A81115A3022927Be82f9299987e;
@@ -132,7 +134,13 @@ contract SeedKernelScript is SeedHelpers {
             type(Erc6492BootstrapFactory).creationCode,
             sliceErc6492BootstrapFactory
         );
-        _setCode(sliceWebAuthnValidator, type(SliceWebAuthnDevelopmentValidator).runtimeCode);
+        bool productionWebAuthnPolicy = vm.envOr("SEED_SLICE_WEBAUTHN_PRODUCTION_POLICY", false);
+        _setCode(
+            sliceWebAuthnValidator,
+            productionWebAuthnPolicy
+                ? type(SliceWebAuthnValidator).runtimeCode
+                : type(SliceWebAuthnDevelopmentValidator).runtimeCode
+        );
 
         string memory manifest = vm.envString("KERNEL_V4_RELEASE_MANIFEST_JSON");
         _deployReleaseContract(manifest, ".contracts[0].init_code", KERNEL_STAKER);

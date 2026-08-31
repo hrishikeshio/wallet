@@ -24,8 +24,10 @@ This project owns six deployed contracts:
   it trusts only the exact `https://id.slice.so` / `id.slice.so` pair.
 - `SliceWebAuthnDevelopmentValidator`: a non-production subclass containing
   staging and loopback trust anchors. Local Anvil seeding installs its runtime
-  at the production validator's canonical address so the account recipe stays
-  identical without shipping development origins in production bytecode.
+  at the production validator's canonical address by default so the account
+  recipe stays identical without shipping development origins in production
+  bytecode. Production-policy fork tests explicitly seed the production
+  validator runtime instead.
 
 The project also owns `deployments/addresses.json`, Foundry deployment and
 local-seeding scripts, invariant/unit tests, and the pinned third-party
