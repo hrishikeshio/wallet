@@ -1,5 +1,8 @@
+export { createSliceWalletCeremonyBroker } from "./ceremony/broker"
 export * from "./ceremony/protocol"
+export { createSliceWalletCeremonyRootSigner } from "./ceremony/rootSignerClient"
 export * from "./frame/controller"
 export * from "./frame/protocol"
 export * from "./frame/sessionStore"
+export { resolveSliceWalletIdOrigin } from "./provider/idOrigin"
 export type * from "./types"
