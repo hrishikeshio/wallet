@@ -1,6 +1,6 @@
 export const sliceWalletDefaultIdOrigin = "https://id.slice.so"
 
-const sliceWalletStagingIdOrigin = "https://staging.id.slice.so"
+const sliceWalletStagingIdOrigin = "https://staging-id.slice.so"
 
 export const isSliceWalletLoopbackOrigin = (value: string) => {
   try {
