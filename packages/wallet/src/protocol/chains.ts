@@ -84,8 +84,8 @@ const canonicalContracts = {
       "0x9aaa8f211d7cdbb662c6add6c5068dd0bd992c403d09a62be36b82446c251495"
   },
   webAuthnRootValidator: {
-    address: "0xc96B40eD8a6371B7F10F2a173840a90528139a27",
-    version: "1"
+    address: "0x7ab16Ff354AcB328452F1D445b3Ddee9a91e9e69",
+    version: "0.0.3"
   },
   webAuthnSigner: {
     address: "0x65DEeC8fEe717dc044D0CFD63cCf55F02cCaC2b3",
@@ -187,7 +187,8 @@ const deployments = [
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
-      webAuthnRootValidator: null,
+      webAuthnRootValidator:
+        "0x726d987ac55574f77f5184326631c5c51142f94c16c9b9281b751f97519c9eea",
       webAuthnSigner:
         "0x62b28fd017f103166adc173fd9c173ff3f74238bcf1646fcca69bed4630f7380",
       ecdsaSigner:
@@ -268,7 +269,8 @@ const deployments = [
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
-      webAuthnRootValidator: null,
+      webAuthnRootValidator:
+        "0x726d987ac55574f77f5184326631c5c51142f94c16c9b9281b751f97519c9eea",
       webAuthnSigner:
         "0x62b28fd017f103166adc173fd9c173ff3f74238bcf1646fcca69bed4630f7380",
       ecdsaSigner:
@@ -354,7 +356,8 @@ const deployments = [
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
-      webAuthnRootValidator: null,
+      webAuthnRootValidator:
+        "0x726d987ac55574f77f5184326631c5c51142f94c16c9b9281b751f97519c9eea",
       webAuthnSigner:
         "0x62b28fd017f103166adc173fd9c173ff3f74238bcf1646fcca69bed4630f7380",
       ecdsaSigner:
@@ -435,7 +438,8 @@ const deployments = [
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
-      webAuthnRootValidator: null,
+      webAuthnRootValidator:
+        "0x726d987ac55574f77f5184326631c5c51142f94c16c9b9281b751f97519c9eea",
       webAuthnSigner:
         "0x62b28fd017f103166adc173fd9c173ff3f74238bcf1646fcca69bed4630f7380",
       ecdsaSigner:

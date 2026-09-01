@@ -158,10 +158,6 @@ const createIframeSurface = ({
 
   const iframe = document.createElement("iframe")
   iframe.allow = [
-    ...(url.pathname === "/dialog/connect" ||
-    url.searchParams.get("securePaymentConfirmation") === "1"
-      ? [`payment ${origin}`]
-      : []),
     `publickey-credentials-create ${origin}`,
     `publickey-credentials-get ${origin}`
   ].join("; ")
@@ -236,10 +232,7 @@ const createInlineIframeSurface = ({
   if (mount.className !== undefined) root.className = mount.className
 
   const iframe = document.createElement("iframe")
-  iframe.allow = [
-    `payment ${origin}`,
-    `publickey-credentials-get ${origin}`
-  ].join("; ")
+  iframe.allow = `publickey-credentials-get ${origin}`
   iframe.referrerPolicy = "no-referrer"
   iframe.sandbox.add(
     "allow-forms",

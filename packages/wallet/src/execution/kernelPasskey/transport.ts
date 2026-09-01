@@ -288,9 +288,13 @@ const assertRetryPreservesProposal = ({
   }
 }
 
-const toPreBroadcastExecutionError = (error: Error) =>
+const toPreBroadcastExecutionError = (
+  error: Error,
+  fallbackReason?: "bundler-rejected"
+) =>
   new SliceAccountClientExecutionError(error.message, {
     cause: error,
+    ...(fallbackReason === undefined ? {} : { fallbackReason }),
     wasBroadcast: false
   })
 
@@ -394,7 +398,7 @@ export const createSliceKernelPasskeyTransport = ({
               trackedHashes.length > 0)
           if (!mayRetry) {
             if (isExplicitBundlerRpcRejection(error)) {
-              throw toPreBroadcastExecutionError(error)
+              throw toPreBroadcastExecutionError(error, "bundler-rejected")
             }
             throw error
           }
@@ -439,7 +443,7 @@ export const createSliceKernelPasskeyTransport = ({
               retryError instanceof Error &&
               isExplicitBundlerRpcRejection(retryError)
             ) {
-              throw toPreBroadcastExecutionError(retryError)
+              throw toPreBroadcastExecutionError(retryError, "bundler-rejected")
             }
             throw retryError
           }

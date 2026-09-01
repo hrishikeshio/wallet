@@ -913,6 +913,14 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         functionName: "allowance"
       })
     ).resolves.toBe(123n)
+    expect(
+      await submitUserOperation(
+        await buildUserOperation({
+          account: executionAccount,
+          calls: [approveCall(productsModule)]
+        })
+      )
+    ).toBe(true)
     await expect(
       submitUserOperation(
         await buildUserOperation({

@@ -29,10 +29,10 @@ const parameters = {
 } as const
 
 const vectors = [
-  [0n, "0xcE9556Ac8750198ad0D3782f37201bC2eB0282b9"],
-  [1n, "0x6369343eCD6F1A42cA083bEB7f34D82E4A11F1cB"],
-  [7n, "0xB567c45A55b4DA0bc58f10B0F304A2EB4f546976"],
-  [31n, "0x9A638D68c53D6546f66ECdF2a37d26D20F4B3BEa"]
+  [0n, "0xC5A8dFe2e816F248872Fba4C54cD14C9Dd97De87"],
+  [1n, "0x3D68B7B7550C3bF65f4DA046ebe6fbD24BC1f37a"],
+  [7n, "0x34623E7ecA87C5b6E6968a49d2ecd3AD6cee5BA1"],
+  [31n, "0x18340ea1474E222305a84ed8f684D50ff76C6294"]
 ] as const
 
 const client = createPublicClient({
@@ -67,9 +67,6 @@ const developmentClient = createPublicClient({
 
 describe("KernelUUPS v4 account prediction", () => {
   test("matches pinned release factory vectors", async () => {
-    expect(sliceWalletKernelAddresses.webAuthnRootValidator).toBe(
-      "0xc96B40eD8a6371B7F10F2a173840a90528139a27"
-    )
     expect(sliceWalletKernelProxyInitCodeHash).toBe(
       "0x95b9b5003472f9fd900f2a6ac4b9afdfa2c4188e6bcc115d2fc87bf420846ed8"
     )

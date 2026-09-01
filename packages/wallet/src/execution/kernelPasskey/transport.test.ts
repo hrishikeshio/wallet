@@ -256,6 +256,9 @@ describe("createSliceKernelPasskeyTransport", () => {
 
     expect(error).toBeInstanceOf(SliceAccountClientExecutionError)
     expect((error as SliceAccountClientExecutionError).wasBroadcast).toBe(false)
+    expect(
+      (error as SliceAccountClientExecutionError).fallbackReason
+    ).toBeNull()
     expect(sendPreparedUserOperation).not.toHaveBeenCalled()
   })
 
@@ -330,6 +333,9 @@ describe("createSliceKernelPasskeyTransport", () => {
 
     expect(error).toBeInstanceOf(SliceAccountClientExecutionError)
     expect((error as SliceAccountClientExecutionError).wasBroadcast).toBe(false)
+    expect((error as SliceAccountClientExecutionError).fallbackReason).toBe(
+      "bundler-rejected"
+    )
   })
 
   it("reprices exactly once after an explicit fee-floor rejection", async () => {

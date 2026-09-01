@@ -23,14 +23,13 @@ const kernelV4Ep09R1ContractKeys = Object.freeze({
 } as const)
 
 const kernelV4Ep09R1Profile = Object.freeze({
-  accountRecipe: "kernel-v4-erc1967-slice-webauthn-root-r1",
+  accountRecipe: "kernel-v4-erc1967-webauthn-root-r1",
   contractKeys: kernelV4Ep09R1ContractKeys,
   entryPointVersion: "0.9",
   id: sliceWalletKernelV4Ep09R1DeploymentProfileId,
   kernelVersion: "0.4.0",
   proxyRuntimeCodeHash:
-    "0xaaa52c8cc8a0e3fd27ce756cc6b4e70c51423e9b597b11f32d3e49f8b1fc890d",
-  rootAssertionTypes: Object.freeze(["webauthn.get", "payment.get"] as const)
+    "0xaaa52c8cc8a0e3fd27ce756cc6b4e70c51423e9b597b11f32d3e49f8b1fc890d"
 } as const satisfies SliceWalletDeploymentProfile)
 
 export const sliceWalletDeploymentProfiles = Object.freeze([

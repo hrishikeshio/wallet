@@ -11,7 +11,7 @@ import type {
 } from "../../types/accountClient"
 
 export class SliceAccountClientExecutionError extends Error {
-  readonly fallbackReason: "outside-policy" | null
+  readonly fallbackReason: "bundler-rejected" | "outside-policy" | null
   readonly wasBroadcast: boolean
 
   constructor(
@@ -22,7 +22,7 @@ export class SliceAccountClientExecutionError extends Error {
       wasBroadcast
     }: {
       cause?: Error
-      fallbackReason?: "outside-policy"
+      fallbackReason?: "bundler-rejected" | "outside-policy"
       wasBroadcast: boolean
     }
   ) {

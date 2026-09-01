@@ -86,7 +86,6 @@ cast rpc \
   # This node already contains Base state; avoid creating a nested Foundry fork
   # whose selected-fork and broadcast contexts can diverge under concurrency.
   SEED_KERNEL_FROM_ACTIVE_FORK=true \
-    SEED_SLICE_WEBAUTHN_PRODUCTION_POLICY=true \
     KERNEL_V4_RELEASE_MANIFEST_JSON="${kernel_release_manifest_json}" forge script \
     ./script/SeedKernel.s.sol:SeedKernelScript \
     --rpc-url "${fork_url}" --broadcast --unlocked \

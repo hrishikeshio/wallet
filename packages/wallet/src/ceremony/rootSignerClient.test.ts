@@ -437,15 +437,12 @@ describe("root signer ceremony continuation", () => {
     expect(container.appendChild).toHaveBeenCalledWith(frameRoot)
     expect(frameRoot.className).toBe("merchant-checkout")
     expect(frameRoot.style.height).toBe("640px")
-    expect(iframe.allow).toBe(
-      "payment https://id.slice.so; publickey-credentials-get https://id.slice.so"
-    )
+    expect(iframe.allow).toBe("publickey-credentials-get https://id.slice.so")
     expect(iframe.referrerPolicy).toBe("no-referrer")
     expect(iframe.style.visibility).toBe("visible")
     const url = new URL(iframe.src)
     expect(url.pathname).toBe("/dialog/root")
     expect(url.searchParams.get("checkoutFrame")).toBe("1")
-    expect(url.searchParams.get("securePaymentConfirmation")).toBe("1")
     const fragment = new URLSearchParams(url.hash.slice(1))
     expect(fragment.get("appearance.accentColor")).toBe("#112233")
     expect(fragment.has("ignored")).toBe(false)
