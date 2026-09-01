@@ -75,9 +75,12 @@ export const resolveCanonicalSliceWalletConfig = (
       (chainId) => chainId !== defaultSliceWalletChainId
     )
   ]
+  if (!Array.isArray(chainIds) || chainIds.length === 0) {
+    throw invalidProviderRequest(
+      "Slice Wallet requires at least one supported chain."
+    )
+  }
   if (
-    !Array.isArray(chainIds) ||
-    chainIds.length === 0 ||
     new Set(chainIds).size !== chainIds.length ||
     chainIds.some((chainId) => !Number.isSafeInteger(chainId) || chainId <= 0)
   ) {

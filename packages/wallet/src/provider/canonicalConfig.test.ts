@@ -46,6 +46,15 @@ describe("canonical Slice Wallet config", () => {
     ).toThrow("Slice Wallet chain 10 is not provisioned.")
   })
 
+  test("reports an empty chain policy separately from duplicate chains", () => {
+    expect(() => resolveCanonicalSliceWalletConfig({ chainIds: [] })).toThrow(
+      "requires at least one supported chain"
+    )
+    expect(() =>
+      resolveCanonicalSliceWalletConfig({ chainIds: [31_337, 31_337] })
+    ).toThrow("requires unique supported chains")
+  })
+
   test("accepts only supported ceremony modes", () => {
     expect(
       resolveCanonicalSliceWalletConfig({
