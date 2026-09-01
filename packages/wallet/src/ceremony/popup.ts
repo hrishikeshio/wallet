@@ -115,10 +115,13 @@ const createPopupSurface = ({
   url: URL
   window: Window
 }): SliceWalletCeremonySurface => {
-  const popup = window.open(url, name, popupFeatures(window))
+  // Open an inherited-origin document first so extension-owned callers retain
+  // an opener bridge after Chrome navigates the popup to the web ceremony.
+  const popup = window.open("", name, popupFeatures(window))
   if (popup === null) {
     throw new SliceWalletUserGestureRequiredError("popup_blocked")
   }
+  popup.location.href = url.href
   return {
     close: () => popup.close(),
     get closed() {

@@ -33,6 +33,7 @@ const createRecoveryWindow = (
     get closed() {
       return closed
     },
+    location: { href: "about:blank" },
     postMessage: (
       message: SliceWalletProtocolValue,
       _targetOrigin: string,

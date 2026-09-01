@@ -35,6 +35,7 @@ describe("Slice wallet ceremony account", () => {
       get closed() {
         return closed
       },
+      location: { href: "about:blank" },
       postMessage: (
         _message: SliceWalletProtocolValue,
         _targetOrigin: string,

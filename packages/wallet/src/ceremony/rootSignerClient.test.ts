@@ -70,6 +70,7 @@ describe("root signer ceremony continuation", () => {
     const popup = Object.assign(Object.create(null) as WindowProxy, {
       close: mock(() => undefined),
       closed: false,
+      location: { href: "about:blank" },
       postMessage: (
         message: SliceWalletProtocolValue,
         _targetOrigin: string,

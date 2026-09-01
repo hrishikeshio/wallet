@@ -12,6 +12,7 @@ describe("device ceremony continuation", () => {
     const popup = Object.assign(Object.create(null) as WindowProxy, {
       close: mock(() => undefined),
       closed: false,
+      location: { href: "about:blank" },
       postMessage: mock(
         (message: { nonce?: Hex; type?: string }, _origin, transfer) => {
           if (message.type !== "slice-wallet:ceremony-connect") return

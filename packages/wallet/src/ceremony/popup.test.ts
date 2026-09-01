@@ -134,9 +134,11 @@ describe("waitForSliceWalletCeremonyMessage", () => {
 
 describe("openSliceWalletCeremonyChannel", () => {
   it("keeps the direct public opener enforcing broker-required routes", async () => {
+    const location = { href: "about:blank" }
     const popup = Object.assign(Object.create(null) as WindowProxy, {
       close: mock(() => undefined),
       closed: false,
+      location,
       postMessage: mock(() => undefined)
     })
     const open = mock(() => popup)
@@ -184,9 +186,12 @@ describe("openSliceWalletCeremonyChannel", () => {
     const channel = await channelPromise
 
     expect(open).toHaveBeenCalledWith(
-      expect.any(URL),
+      "",
       "slice-wallet-ceremony",
       "popup,width=560,height=720"
+    )
+    expect(location.href).toMatch(
+      /^https:\/\/id\.slice\.so\/ceremony\/recovery#nonce=/
     )
     channel.port.close()
     channel.surface.close()
@@ -323,6 +328,7 @@ describe("openSliceWalletCeremonyChannel", () => {
     const popup = Object.assign(Object.create(null) as WindowProxy, {
       close: mock(() => undefined),
       closed: false,
+      location: { href: "about:blank" },
       postMessage: mock(() => undefined)
     })
     const popupWindow = Object.assign(Object.create(null) as Window, {

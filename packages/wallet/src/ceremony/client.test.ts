@@ -106,6 +106,7 @@ const createPopupWindow = ({
   let attempt = 0
   const popup = Object.assign(new MessageChannel().port1, {
     close,
+    location: { href: "about:blank" },
     postMessage: ((
       message: SliceWalletProtocolValue,
       _targetOrigin: string,
@@ -201,7 +202,7 @@ describe("authorizeSliceWalletSession", () => {
     })
 
     await expect(resultPromise).resolves.toEqual(managementAuthorization)
-    const ceremonyUrl = new URL(String(harness.open.mock.calls[0]?.[0]))
+    const ceremonyUrl = new URL(harness.popup.location.href)
     expect(ceremonyUrl.searchParams.has("slicerId")).toBe(false)
   })
 
