@@ -25,6 +25,7 @@ const runSliceWalletAccountCeremony = async ({
   ceremonyMode = "popup",
   chainId,
   document,
+  extensionRoute,
   fetch,
   idOrigin,
   extension,
@@ -56,6 +57,7 @@ const runSliceWalletAccountCeremony = async ({
     const { port, surface } = await openSliceWalletCeremonyChannel({
       brokerAvailable: ceremonyBroker !== undefined,
       document,
+      ...(extensionRoute === undefined ? {} : { extensionRoute }),
       idOrigin,
       mode,
       nonce,

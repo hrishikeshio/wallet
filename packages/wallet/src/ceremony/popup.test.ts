@@ -245,6 +245,12 @@ describe("openSliceWalletCeremonyChannel", () => {
 
     const channelPromise = openSliceWalletCeremonyChannel({
       document,
+      extensionRoute: {
+        channel: "chromium-extension",
+        id: "connection-1",
+        origin: "http://localhost:3001",
+        version: 1
+      },
       idOrigin: "https://id.slice.so",
       mode: "iframe",
       nonce,
@@ -294,6 +300,21 @@ describe("openSliceWalletCeremonyChannel", () => {
     expect(iframe.style.pointerEvents).toBe("auto")
     expect(dialog.style.zIndex).toBe("2147483647")
     expect(appendChild).toHaveBeenCalledTimes(1)
+    expect(source.postMessage).toHaveBeenCalledWith(
+      {
+        extensionRoute: {
+          channel: "chromium-extension",
+          id: "connection-1",
+          origin: "http://localhost:3001",
+          version: 1
+        },
+        nonce,
+        type: "slice-wallet:ceremony-connect",
+        version: 1
+      },
+      "https://id.slice.so",
+      [expect.any(MessagePort)]
+    )
     channel.port.close()
     channel.surface.close()
   })

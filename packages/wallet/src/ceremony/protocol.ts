@@ -394,11 +394,19 @@ export const parseSliceWalletCeremonyConnectMessage = (
   value: SliceWalletProtocolValue
 ): SliceWalletCeremonyConnectMessage => {
   const input = record(value, "Ceremony connect message")
-  assertKeys(input, ["nonce", "type", "version"])
+  assertKeys(input, ["nonce", "type", "version"], ["extensionRoute"])
   if (input.type !== "slice-wallet:ceremony-connect" || input.version !== 1) {
     throw new Error("Ceremony connect message is invalid.")
   }
   return {
+    ...(input.extensionRoute === undefined
+      ? {}
+      : {
+          extensionRoute: parseSliceWalletExtensionRoute(
+            input.extensionRoute,
+            "Ceremony extension route"
+          )
+        }),
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     type: "slice-wallet:ceremony-connect",
     version: 1
@@ -553,6 +561,41 @@ export const parseSliceWalletCeremonyAccountResponse = (
   return response
 }
 
+const parseSliceWalletExtensionRoute = (
+  value: SliceWalletProtocolValue,
+  label: string
+) => {
+  const route = record(value, label)
+  assertKeys(route, ["channel", "id", "origin", "version"])
+  let routeOrigin: string
+  try {
+    routeOrigin = originValue(route.origin, `${label} origin`)
+  } catch {
+    throw new Error(`${label} is invalid.`)
+  }
+  const routeUrl = new URL(routeOrigin)
+  const loopback =
+    routeUrl.protocol === "http:" &&
+    (routeUrl.hostname === "localhost" || routeUrl.hostname === "127.0.0.1")
+  if (
+    route.channel !== "chromium-extension" ||
+    route.version !== 1 ||
+    (routeUrl.protocol !== "https:" && !loopback) ||
+    typeof route.id !== "string" ||
+    route.id.length === 0 ||
+    route.id.length > 128 ||
+    !/^[A-Za-z0-9._:-]+$/.test(route.id)
+  ) {
+    throw new Error(`${label} is invalid.`)
+  }
+  return {
+    channel: "chromium-extension" as const,
+    id: route.id,
+    origin: routeOrigin,
+    version: 1 as const
+  }
+}
+
 export const parseSliceWalletCeremonyRootSignRequest = (
   value: SliceWalletProtocolValue
 ): SliceWalletCeremonyRootSignRequest => {
@@ -567,35 +610,10 @@ export const parseSliceWalletCeremonyRootSignRequest = (
   }
   const extensionRoute = (() => {
     if (input.extensionRoute === undefined) return undefined
-    const route = record(input.extensionRoute, "Root extension route")
-    assertKeys(route, ["channel", "id", "origin", "version"])
-    let routeOrigin: string
-    try {
-      routeOrigin = originValue(route.origin, "Root extension route origin")
-    } catch {
-      throw new Error("Root extension route is invalid.")
-    }
-    const routeUrl = new URL(routeOrigin)
-    const loopback =
-      routeUrl.protocol === "http:" &&
-      (routeUrl.hostname === "localhost" || routeUrl.hostname === "127.0.0.1")
-    if (
-      route.channel !== "chromium-extension" ||
-      route.version !== 1 ||
-      (routeUrl.protocol !== "https:" && !loopback) ||
-      typeof route.id !== "string" ||
-      route.id.length === 0 ||
-      route.id.length > 128 ||
-      !/^[A-Za-z0-9._:-]+$/.test(route.id)
-    ) {
-      throw new Error("Root extension route is invalid.")
-    }
-    return {
-      channel: "chromium-extension" as const,
-      id: route.id,
-      origin: routeOrigin,
-      version: 1 as const
-    }
+    return parseSliceWalletExtensionRoute(
+      input.extensionRoute,
+      "Root extension route"
+    )
   })()
   const surface = (() => {
     if (input.surface === undefined) return undefined

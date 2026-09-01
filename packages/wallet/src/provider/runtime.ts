@@ -65,6 +65,7 @@ import type {
   SliceWalletCeremonyBroker,
   SliceWalletCeremonyExtensionInput,
   SliceWalletConnectedAccount,
+  SliceWalletExtensionRoute,
   SliceWalletGenericPermission,
   SliceWalletPendingCeremony,
   SliceWalletPermissionGrant,
@@ -505,6 +506,24 @@ const getBrowserDependencies = (
   return { browserDocument, browserWindow, storage }
 }
 
+const getExtensionRoute = (
+  config: Pick<SliceWalletProviderConfig, "origin">,
+  window: Window
+): SliceWalletExtensionRoute | undefined => {
+  if (
+    config.origin === undefined ||
+    window.location?.protocol !== "chrome-extension:"
+  ) {
+    return undefined
+  }
+  return {
+    channel: "chromium-extension",
+    id: window.crypto.randomUUID(),
+    origin: config.origin,
+    version: 1
+  }
+}
+
 const toFrameSession = (grant: StoredGenericGrant): SliceWalletFrameSession => {
   const policy = deserializeWalletPolicyDescriptor(grant.policy)
   if (
@@ -858,6 +877,7 @@ const createSliceWalletChainRuntime = (
   ) => {
     const generation = config.getAccountGeneration()
     await getFrame()
+    const extensionRoute = getExtensionRoute(config, browserWindow)
     const connected = await (
       dependencies.connectAccount ?? connectSliceWalletAccount
     )({
@@ -865,6 +885,7 @@ const createSliceWalletChainRuntime = (
       ceremonyMode: config.ceremonyMode,
       chainId: config.chain.id,
       document: browserDocument,
+      ...(extensionRoute === undefined ? {} : { extensionRoute }),
       fetch: fetchImpl,
       idOrigin,
       ...(extension === undefined ? {} : { extension }),
@@ -934,12 +955,14 @@ const createSliceWalletChainRuntime = (
     extension: SliceWalletCeremonyExtensionInput
   ) => {
     const wallet = await requireActiveWallet()
+    const extensionRoute = getExtensionRoute(config, browserWindow)
     return requestSliceWalletCeremonyExtension({
       account: wallet.rootAccount.address,
       ceremonyBroker: config.ceremonyBroker,
       ceremonyMode: config.ceremonyMode,
       chainId: config.chain.id,
       document: browserDocument,
+      ...(extensionRoute === undefined ? {} : { extensionRoute }),
       fetch: fetchImpl,
       idOrigin,
       extension,

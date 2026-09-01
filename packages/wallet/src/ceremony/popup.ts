@@ -6,7 +6,8 @@ import {
 import type { SliceWalletProtocolValue } from "../protocol/index"
 import type {
   SliceWalletCeremonyInlineMount,
-  SliceWalletCeremonyMode
+  SliceWalletCeremonyMode,
+  SliceWalletExtensionRoute
 } from "../types"
 import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
 import { SliceWalletUserGestureRequiredError } from "./broker"
@@ -289,6 +290,7 @@ const createInlineIframeSurface = ({
 export const openSliceWalletCeremonyChannel = ({
   brokerAvailable = false,
   document,
+  extensionRoute,
   idOrigin,
   inlineMount,
   mode = "popup",
@@ -301,6 +303,7 @@ export const openSliceWalletCeremonyChannel = ({
 }: {
   brokerAvailable?: boolean
   document?: Document
+  extensionRoute?: SliceWalletExtensionRoute
   idOrigin: string
   inlineMount?: SliceWalletCeremonyInlineMount
   mode?: SliceWalletCeremonyMode
@@ -388,6 +391,7 @@ export const openSliceWalletCeremonyChannel = ({
       channel.port1.start()
       surface.postMessage(
         {
+          ...(extensionRoute === undefined ? {} : { extensionRoute }),
           nonce,
           type: "slice-wallet:ceremony-connect",
           version: 1

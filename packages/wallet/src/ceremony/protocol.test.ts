@@ -10,6 +10,7 @@ import {
   parseSliceWalletBridgeRecord,
   parseSliceWalletBridgeRegistrationProofResponse,
   parseSliceWalletCeremonyAccountResponse,
+  parseSliceWalletCeremonyConnectMessage,
   parseSliceWalletCeremonyExtensionRequestMessage,
   parseSliceWalletCeremonyResponse,
   parseSliceWalletCeremonyRevealMessage,
@@ -90,6 +91,45 @@ const managementAuthorization = {
 } as const satisfies SliceWalletProtocolValue
 
 describe("wallet ceremony protocol parser", () => {
+  it("strictly parses extension-routed ceremony connections", () => {
+    expect(
+      parseSliceWalletCeremonyConnectMessage({
+        extensionRoute: {
+          channel: "chromium-extension",
+          id: "connection-1",
+          origin: "http://localhost:3001",
+          version: 1
+        },
+        nonce,
+        type: "slice-wallet:ceremony-connect",
+        version: 1
+      })
+    ).toEqual({
+      extensionRoute: {
+        channel: "chromium-extension",
+        id: "connection-1",
+        origin: "http://localhost:3001",
+        version: 1
+      },
+      nonce,
+      type: "slice-wallet:ceremony-connect",
+      version: 1
+    })
+    expect(() =>
+      parseSliceWalletCeremonyConnectMessage({
+        extensionRoute: {
+          channel: "chromium-extension",
+          id: "connection-1",
+          origin: "http://shop.example",
+          version: 1
+        },
+        nonce,
+        type: "slice-wallet:ceremony-connect",
+        version: 1
+      })
+    ).toThrow("Ceremony extension route is invalid")
+  })
+
   it("strictly parses requests to reveal a deferred ceremony", () => {
     expect(
       parseSliceWalletCeremonyRevealMessage({

@@ -30,6 +30,7 @@ export type SliceWalletCeremonyReadyMessage = {
 }
 
 export type SliceWalletCeremonyConnectMessage = {
+  extensionRoute?: SliceWalletExtensionRoute
   nonce: Hex
   type: "slice-wallet:ceremony-connect"
   version: 1
@@ -107,7 +108,7 @@ export type SliceWalletConnectedAccount = SliceWalletRegistryCredential & {
   extension?: SliceWalletProtocolValue
 }
 
-export type SliceWalletRootRequestRoute = {
+export type SliceWalletExtensionRoute = {
   channel: "chromium-extension"
   id: string
   origin: string
@@ -117,7 +118,7 @@ export type SliceWalletRootRequestRoute = {
 export type SliceWalletCeremonyRootSignRequest = {
   account: Address
   chainId: number
-  extensionRoute?: SliceWalletRootRequestRoute
+  extensionRoute?: SliceWalletExtensionRoute
   nonce: Hex
   request: SliceWalletRootSignatureRequest
   surface?: "checkout_frame"
@@ -182,6 +183,7 @@ export type ConnectSliceWalletAccountParameters = {
   fetch?: typeof fetch
   idOrigin: string
   extension?: SliceWalletCeremonyExtensionInput
+  extensionRoute?: SliceWalletExtensionRoute
   timeoutMs?: number
   window: Window
 }
@@ -207,7 +209,7 @@ export type CreateSliceWalletCeremonyRootSignerParameters = {
     expectedHash: Hex
     purpose: SliceWalletRootSignatureRequest["purpose"]
     request: SliceWalletRootSignatureRequest
-  }) => Promise<SliceWalletRootRequestRoute | null>
+  }) => Promise<SliceWalletExtensionRoute | null>
   timeoutMs?: number
   window: Window
 }

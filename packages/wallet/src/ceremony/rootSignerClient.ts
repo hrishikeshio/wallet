@@ -2,7 +2,7 @@ import { isAddressEqual } from "viem"
 import type {
   CreateSliceWalletCeremonyRootSignerParameters,
   SliceWalletCeremonyRootSignRequest,
-  SliceWalletRootRequestRoute,
+  SliceWalletExtensionRoute,
   SliceWalletRootSigner
 } from "../types"
 import { toSliceWalletCeremonyError } from "../userRejectedRequest"
@@ -48,7 +48,7 @@ export const createSliceWalletCeremonyRootSigner =
         "Root user operation sender does not match the wallet account."
       )
     }
-    let extensionRoute: SliceWalletRootRequestRoute | null | undefined
+    let extensionRoute: SliceWalletExtensionRoute | null | undefined
     try {
       extensionRoute = await prepareRequest?.({
         chainId,

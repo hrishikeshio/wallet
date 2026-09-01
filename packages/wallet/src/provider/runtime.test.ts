@@ -1537,6 +1537,46 @@ describe("multichain provider runtime routing", () => {
     )
   })
 
+  test("routes extension-owned account ceremonies to the attested site origin", async () => {
+    const stopped = new Error("stop after capturing extension route")
+    const connectAccount = mock(async () => {
+      throw stopped
+    })
+    const extensionWindow = Object.assign(Object.create(null) as Window, {
+      crypto: globalThis.crypto,
+      location: {
+        href: "chrome-extension://jdcifdpmfidcblbghgolnhdilgkccfeo/popup.html",
+        protocol: "chrome-extension:"
+      }
+    })
+    const runtime = createSliceWalletProviderRuntime(
+      {
+        ...config,
+        origin: "http://localhost:3001",
+        window: extensionWindow
+      },
+      {
+        acquireFrame: async () => ({
+          destroy: () => undefined,
+          request: async () => null
+        }),
+        connectAccount
+      }
+    )
+
+    await expect(runtime.connect()).rejects.toBe(stopped)
+    expect(connectAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extensionRoute: {
+          channel: "chromium-extension",
+          id: expect.any(String),
+          origin: "http://localhost:3001",
+          version: 1
+        }
+      })
+    )
+  })
+
   test("routes calls to an inactive configured chain", async () => {
     const fixture = createRuntimeFixture()
     const runtime = createSliceWalletProviderRuntime(config, fixture)
