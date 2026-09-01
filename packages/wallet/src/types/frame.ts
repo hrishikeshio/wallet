@@ -86,6 +86,8 @@ export type SliceWalletMessageWindow = {
 
 export type SliceWalletSignerFrameControllerOptions = {
   allowParentAppOrigin?: boolean
+  /** Exact Slice ID origin allowed to unlock the frame. Defaults to selfOrigin. */
+  ceremonyOrigin?: string
   consumeAuthorization?: (
     key: SliceWalletFrameSessionKey
   ) => Promise<SliceWalletPermissionAuthorization | null>

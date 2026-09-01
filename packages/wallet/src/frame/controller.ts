@@ -273,6 +273,7 @@ const successResponse = (
 
 export const attachSliceWalletSignerFrame = ({
   allowParentAppOrigin = false,
+  ceremonyOrigin,
   consumeAuthorization,
   cryptoImpl = crypto,
   decodeScopedCalls,
@@ -295,6 +296,9 @@ export const attachSliceWalletSignerFrame = ({
     }
     return url.origin
   }
+  const normalizedCeremonyOrigin = normalizeFrameOrigin(
+    ceremonyOrigin ?? selfOrigin
+  )
   const normalizedSelfOrigin = normalizeFrameOrigin(selfOrigin)
   let parentOrigin: string | null = null
   let parentPort: MessagePort | null = null
@@ -755,7 +759,7 @@ export const attachSliceWalletSignerFrame = ({
     }
 
     if (
-      event.origin !== normalizedSelfOrigin ||
+      event.origin !== normalizedCeremonyOrigin ||
       event.ports.length !== 1 ||
       parentOrigin === null
     ) {

@@ -6,6 +6,15 @@ import type {
   SliceWalletBridgeUnlockResponse
 } from "../types"
 
+const normalizeSignerFrameOrigin = (origin: string) => {
+  if (/^chrome-extension:\/\/[a-p]{32}$/.test(origin)) return origin
+  const normalized = new URL(origin).origin
+  if (normalized === "null") {
+    throw new Error("Signer frame origin is invalid.")
+  }
+  return normalized
+}
+
 const getBridgeCandidates = (currentWindow: Window) => {
   const host =
     currentWindow.opener ??
@@ -87,13 +96,13 @@ const unlockCandidate = ({
   appOrigin,
   candidate,
   challenge,
-  selfOrigin,
+  signerFrameOrigin,
   timeoutMs
 }: {
   appOrigin: string
   candidate: WindowProxy
   challenge: SliceWalletBridgeUnlockChallenge
-  selfOrigin: string
+  signerFrameOrigin: string
   timeoutMs: number
 }) =>
   new Promise<boolean>((resolve) => {
@@ -129,7 +138,7 @@ const unlockCandidate = ({
     )
     channel.port1.start()
     try {
-      candidate.postMessage(challenge, selfOrigin, [channel.port2])
+      candidate.postMessage(challenge, signerFrameOrigin, [channel.port2])
     } catch {
       finish(false)
     }
@@ -140,13 +149,13 @@ export const unlockSliceWalletSignerFrames = async ({
   account,
   appOrigin,
   currentWindow = window,
-  selfOrigin = location.origin,
+  signerFrameOrigin = location.origin,
   timeoutMs = 5_000
 }: {
   account: `0x${string}`
   appOrigin: string
   currentWindow?: Window
-  selfOrigin?: string
+  signerFrameOrigin?: string
   timeoutMs?: number
 }) => {
   const nonceBytes = new Uint8Array(32)
@@ -171,7 +180,7 @@ export const unlockSliceWalletSignerFrames = async ({
         appOrigin: new URL(appOrigin).origin,
         candidate,
         challenge,
-        selfOrigin: new URL(selfOrigin).origin,
+        signerFrameOrigin: normalizeSignerFrameOrigin(signerFrameOrigin),
         timeoutMs
       }).then((unlocked) => {
         if (resolved) return

@@ -191,6 +191,61 @@ const unlockCommittedAccount = async (
 }
 
 describe("isolated signer-frame controller", () => {
+  test("accepts extension unlocks only from its configured ID ceremony origin", async () => {
+    const parent = new MessageChannel()
+    const window = new MockMessageWindow(parent.port1)
+    const store = new MemorySessionStore()
+    const extensionOrigin =
+      "chrome-extension://jdcifdpmfidcblbghgolnhdilgkccfeo"
+    const detach = attachSliceWalletSignerFrame({
+      allowParentAppOrigin: true,
+      ceremonyOrigin: "https://id.slice.so",
+      decodeScopedCalls: () => [],
+      selfOrigin: extensionOrigin,
+      sessionStore: store,
+      validateCheckoutCalls: () => {},
+      window
+    })
+    const connection = new MessageChannel()
+    const connected = receive(connection.port1)
+    window.dispatch({
+      data: {
+        appOrigin: "https://app.example",
+        id: "connect-extension",
+        method: "connect",
+        version: 1
+      },
+      origin: extensionOrigin,
+      ports: [connection.port2],
+      source: parent.port1
+    })
+    expect(await connected).toMatchObject({
+      id: "connect-extension",
+      result: null
+    })
+
+    const rejected = new MessageChannel()
+    const rejectedRecord = receive(rejected.port1, 25)
+    window.dispatch({
+      data: {
+        account,
+        nonce,
+        type: "slice-wallet:bridge-unlock-challenge",
+        version: 1
+      },
+      origin: extensionOrigin,
+      ports: [rejected.port2],
+      source: parent.port1
+    })
+    expect(await rejectedRecord).toBeNull()
+
+    await unlockCommittedAccount(window, parent.port1)
+    expect(await store.isAccountUnlocked("https://app.example", account)).toBe(
+      true
+    )
+    detach()
+  })
+
   test("rejects odd-length application permission identity fields", () => {
     expect(() =>
       hashSliceWalletAppPermissionRequestFields({
