@@ -265,6 +265,7 @@ describe("signer-frame session store", () => {
           grantKind: "generic"
         })
       ).resolves.toBeNull()
+      await new Promise((resolve) => setTimeout(resolve, 75))
       await store.setAccountUnlocked("https://shop.example", account, true)
       await expect(
         store.isAccountUnlocked("https://shop.example", account)
@@ -304,15 +305,39 @@ describe("signer-frame session store", () => {
       publicKey: keyPair.publicKeyHex,
       signerId: keyPair.signerId
     } as const satisfies SliceWalletFrameSession
+    let persistenceGranted = false
     const store = createSliceWalletIndexedDbSessionStore(indexedDb, {
-      persistenceGranted: false
+      persistenceGranted: () => persistenceGranted
     })
     await store.putPending({
       appOrigin: "https://shop.example",
       privateKey: keyPair.privateKey,
       session
     })
+    persistenceGranted = true
     await store.commitPending("https://shop.example", session)
+
+    await new Promise((resolve) => setTimeout(resolve, 75))
+    const transactionModes: IDBTransactionMode[] = []
+    const transaction = FakeIDBDatabase.prototype.transaction
+    const transactionSpy = spyOn(
+      FakeIDBDatabase.prototype,
+      "transaction"
+    ).mockImplementation(function (
+      this: IDBDatabase,
+      ...parameters: Parameters<IDBDatabase["transaction"]>
+    ) {
+      transactionModes.push(parameters[1] ?? "readonly")
+      return transaction.apply(this, parameters)
+    })
+    try {
+      await expect(
+        store.getState("https://shop.example", session)
+      ).resolves.toMatchObject({ status: "available" })
+      expect(transactionModes).toEqual(["readonly"])
+    } finally {
+      transactionSpy.mockRestore()
+    }
 
     await new Promise<void>((resolve, reject) => {
       const request = indexedDb.open("slice-wallet-signer", 2)
@@ -337,7 +362,7 @@ describe("signer-frame session store", () => {
     ).resolves.toMatchObject({
       metadata: {
         permissionId: session.permissionId,
-        persistenceGranted: false,
+        persistenceGranted: true,
         signerId: session.signerId
       },
       status: "evicted"

@@ -241,14 +241,17 @@ const readPersistedState = async (
   key: SliceWalletFrameSessionKey
 ): Promise<SliceWalletSessionState> => {
   const id = getRecordKey(appOrigin, key)
-  const direct = (await requestResult(store.get(id))) as
-    | LegacyPersistedSession
-    | PersistedSession
-    | undefined
+  const directRequest = requestResult(store.get(id)) as Promise<
+    LegacyPersistedSession | PersistedSession | undefined
+  >
   const metadataId = getGrantRecordKey(appOrigin, key)
-  const rawMetadata = (await requestResult(store.get(metadataId))) as
-    | PersistedGrant
-    | undefined
+  const metadataRequest = requestResult(store.get(metadataId)) as Promise<
+    PersistedGrant | undefined
+  >
+  const [direct, rawMetadata] = await Promise.all([
+    directRequest,
+    metadataRequest
+  ])
   const metadata = parseGrant(rawMetadata, metadataId)
   const record = parseSession(direct, id)
   if (record !== null) {
@@ -319,14 +322,52 @@ const deleteExpiredSessions = async (database: IDBDatabase) => {
 
 export const createSliceWalletIndexedDbSessionStore = (
   indexedDb: IDBFactory = indexedDB,
-  { persistenceGranted = false }: { persistenceGranted?: boolean } = {}
+  {
+    persistenceGranted = false
+  }: { persistenceGranted?: boolean | (() => boolean) } = {}
 ): SliceWalletSessionStore => {
-  let garbageCollection: Promise<void> | null = null
-  const openSessionDatabase = async () => {
-    const database = await openDatabase(indexedDb)
-    garbageCollection ??= deleteExpiredSessions(database).catch(() => undefined)
-    await garbageCollection
-    return database
+  let garbageCollectionScheduled = false
+  const getPersistenceGranted =
+    typeof persistenceGranted === "function"
+      ? persistenceGranted
+      : () => persistenceGranted
+  const scheduleGarbageCollection = () => {
+    if (garbageCollectionScheduled) return
+    garbageCollectionScheduled = true
+    const run = () => {
+      void (async () => {
+        const database = await openDatabase(indexedDb)
+        try {
+          await deleteExpiredSessions(database)
+        } finally {
+          database.close()
+        }
+      })().catch(() => undefined)
+    }
+    if (typeof requestIdleCallback === "function") {
+      requestIdleCallback(run, { timeout: 5_000 })
+    } else {
+      setTimeout(run, 50)
+    }
+  }
+  const closeSessionDatabase = (database: IDBDatabase) => {
+    database.close()
+    scheduleGarbageCollection()
+  }
+  const openSessionDatabase = () => openDatabase(indexedDb)
+  const readAvailableSession = async (
+    appOrigin: string,
+    key: SliceWalletFrameSessionKey
+  ) => {
+    const database = await openSessionDatabase()
+    const transaction = database.transaction(objectStoreName, "readonly")
+    const record = await readPersistedSession(
+      transaction.objectStore(objectStoreName),
+      getRecordKey(appOrigin, key)
+    )
+    await transactionComplete(transaction)
+    closeSessionDatabase(database)
+    return record
   }
   return {
     commitPending: async (appOrigin, key) => {
@@ -339,14 +380,14 @@ export const createSliceWalletIndexedDbSessionStore = (
       )
       if (pending === null) {
         transaction.abort()
-        database.close()
+        closeSessionDatabase(database)
         throw new Error("Pending wallet session is unavailable.")
       }
       const committed = {
         ...pending,
         id: getRecordKey(appOrigin, key)
       } satisfies PersistedSession
-      const metadata = grantMetadata(committed, persistenceGranted)
+      const metadata = grantMetadata(committed, getPersistenceGranted())
       store.put(committed)
       store.put({
         ...metadata,
@@ -356,7 +397,7 @@ export const createSliceWalletIndexedDbSessionStore = (
       } satisfies PersistedGrant)
       store.delete(getPendingRecordKey(appOrigin, key))
       await transactionComplete(transaction)
-      database.close()
+      closeSessionDatabase(database)
       return committed
     },
     delete: async (appOrigin, key) => {
@@ -367,7 +408,7 @@ export const createSliceWalletIndexedDbSessionStore = (
       store.delete(getPendingRecordKey(appOrigin, key))
       store.delete(getGrantRecordKey(appOrigin, key))
       await transactionComplete(transaction)
-      database.close()
+      closeSessionDatabase(database)
     },
     deletePending: async (appOrigin, key) => {
       const database = await openSessionDatabase()
@@ -376,23 +417,9 @@ export const createSliceWalletIndexedDbSessionStore = (
         .objectStore(objectStoreName)
         .delete(getPendingRecordKey(appOrigin, key))
       await transactionComplete(transaction)
-      database.close()
+      closeSessionDatabase(database)
     },
-    get: async (appOrigin, key) => {
-      const state = await (async () => {
-        const database = await openSessionDatabase()
-        const transaction = database.transaction(objectStoreName, "readwrite")
-        const result = await readPersistedState(
-          transaction.objectStore(objectStoreName),
-          appOrigin,
-          key
-        )
-        await transactionComplete(transaction)
-        database.close()
-        return result
-      })()
-      return state.status === "available" ? state.record : null
-    },
+    get: readAvailableSession,
     getPending: async (appOrigin, key) => {
       const database = await openSessionDatabase()
       const transaction = database.transaction(objectStoreName, "readonly")
@@ -401,10 +428,12 @@ export const createSliceWalletIndexedDbSessionStore = (
         getPendingRecordKey(appOrigin, key)
       )
       await transactionComplete(transaction)
-      database.close()
+      closeSessionDatabase(database)
       return record
     },
     getState: async (appOrigin, key) => {
+      const available = await readAvailableSession(appOrigin, key)
+      if (available !== null) return { record: available, status: "available" }
       const database = await openSessionDatabase()
       const transaction = database.transaction(objectStoreName, "readwrite")
       const state = await readPersistedState(
@@ -413,7 +442,7 @@ export const createSliceWalletIndexedDbSessionStore = (
         key
       )
       await transactionComplete(transaction)
-      database.close()
+      closeSessionDatabase(database)
       return state
     },
     isAccountUnlocked: async (appOrigin, account) => {
@@ -425,7 +454,7 @@ export const createSliceWalletIndexedDbSessionStore = (
           .get(getAccountUnlockKey(appOrigin, account))
       )) as PersistedAccountUnlock | undefined
       await transactionComplete(transaction)
-      database.close()
+      closeSessionDatabase(database)
       return (
         record?.recordType === "unlock" &&
         record.schemaVersion === recordSchemaVersion &&
@@ -443,7 +472,7 @@ export const createSliceWalletIndexedDbSessionStore = (
         schemaVersion: recordSchemaVersion
       } satisfies PersistedSession)
       await transactionComplete(transaction)
-      database.close()
+      closeSessionDatabase(database)
     },
     setAccountUnlocked: async (appOrigin, account, unlocked) => {
       const database = await openSessionDatabase()
@@ -461,7 +490,7 @@ export const createSliceWalletIndexedDbSessionStore = (
         store.delete(id)
       }
       await transactionComplete(transaction)
-      database.close()
+      closeSessionDatabase(database)
     }
   }
 }
