@@ -7,13 +7,18 @@ repo_root="$(cd "${wallet_dir}/../.." && pwd)"
 contracts_wallet_dir="${repo_root}/packages/contracts/wallet"
 contracts_dir="${repo_root}/packages/contracts"
 
-if [[ -f "${repo_root}/.env" ]]; then
+if [[ "${SLICE_ISOLATED_VALIDATION:-0}" == "1" && " ${BUN_OPTIONS:-} " != *" --no-env-file "* ]]; then
+  echo "Isolated Wallet validation requires BUN_OPTIONS=--no-env-file." >&2
+  exit 1
+fi
+
+if [[ "${SLICE_ISOLATED_VALIDATION:-0}" != "1" && -f "${repo_root}/.env" ]]; then
   set -a
   source "${repo_root}/.env"
   set +a
 fi
 
-if [[ -f "${wallet_dir}/.env" ]]; then
+if [[ "${SLICE_ISOLATED_VALIDATION:-0}" != "1" && -f "${wallet_dir}/.env" ]]; then
   set -a
   source "${wallet_dir}/.env"
   set +a
@@ -36,6 +41,13 @@ fork_utility_private_key="0x03$(openssl rand -hex 31)"
 log_dir="$(mktemp -d "${TMPDIR:-/tmp}/slice-kernel-v4-fork.XXXXXX")"
 kernel_release_manifest_json="$(bash \
   "${contracts_dir}/scripts/kernel-release-manifest.sh")"
+
+for port in "${fork_port}" "${bundler_port}"; do
+  if lsof -nP -iTCP:"${port}" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "Required Wallet test port ${port} is already in use." >&2
+    exit 1
+  fi
+done
 
 (
   cd "${contracts_wallet_dir}"

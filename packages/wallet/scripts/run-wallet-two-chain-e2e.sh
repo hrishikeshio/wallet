@@ -7,13 +7,18 @@ repo_root="$(cd "${sdk_wallet_dir}/../.." && pwd)"
 contracts_dir="${repo_root}/packages/contracts"
 contracts_wallet_dir="${repo_root}/packages/contracts/wallet"
 
-if [[ -f "${repo_root}/.env" ]]; then
+if [[ "${SLICE_ISOLATED_VALIDATION:-0}" == "1" && " ${BUN_OPTIONS:-} " != *" --no-env-file "* ]]; then
+  echo "Isolated Wallet validation requires BUN_OPTIONS=--no-env-file." >&2
+  exit 1
+fi
+
+if [[ "${SLICE_ISOLATED_VALIDATION:-0}" != "1" && -f "${repo_root}/.env" ]]; then
   set -a
   source "${repo_root}/.env"
   set +a
 fi
 
-if [[ -f "${sdk_wallet_dir}/.env" ]]; then
+if [[ "${SLICE_ISOLATED_VALIDATION:-0}" != "1" && -f "${sdk_wallet_dir}/.env" ]]; then
   set -a
   source "${sdk_wallet_dir}/.env"
   set +a
@@ -32,6 +37,13 @@ bundler_log_a="${log_dir}/alto-${bundler_port_a}.log"
 bundler_log_b="${log_dir}/alto-${bundler_port_b}.log"
 kernel_release_manifest_json="$(bash \
   "${contracts_dir}/scripts/kernel-release-manifest.sh")"
+
+for port in "${rpc_port_a}" "${rpc_port_b}" "${bundler_port_a}" "${bundler_port_b}"; do
+  if lsof -nP -iTCP:"${port}" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "Required Wallet test port ${port} is already in use." >&2
+    exit 1
+  fi
+done
 
 anvil --chain-id 31337 --port "${rpc_port_a}" --silent &
 anvil_pid_a="$!"
