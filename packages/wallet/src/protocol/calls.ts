@@ -82,7 +82,11 @@ export const decodeErc7579WalletCalls = (
     if (!isAddress(target)) throw new Error("Malformed ERC-7579 target.")
     return [
       {
-        data: sliceHex(executionCalldata, 52),
+        // A native transfer or recovery no-op has exactly the 52-byte header.
+        data:
+          executionCalldata.length === 106
+            ? "0x"
+            : sliceHex(executionCalldata, 52),
         to: target,
         value: hexToBigInt(sliceHex(executionCalldata, 20, 52))
       }
