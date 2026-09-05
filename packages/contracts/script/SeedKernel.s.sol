@@ -97,7 +97,10 @@ contract SeedKernelScript is SeedHelpers {
         uint256 localFork;
         if (!seedFromActiveFork) {
             localFork = vm.activeFork();
-            uint256 baseFork = vm.createFork(vm.rpcUrl("base"));
+            string memory sourceRpc = vm.envOr("SEED_KERNEL_SOURCE_RPC", string(""));
+            if (bytes(sourceRpc).length == 0) sourceRpc = vm.rpcUrl("base");
+            uint256 sourceBlock = vm.envOr("SEED_KERNEL_SOURCE_BLOCK", uint256(0));
+            uint256 baseFork = sourceBlock == 0 ? vm.createFork(sourceRpc) : vm.createFork(sourceRpc, sourceBlock);
             vm.selectFork(baseFork);
         }
 
