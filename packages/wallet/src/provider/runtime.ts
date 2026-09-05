@@ -977,6 +977,9 @@ const createSliceWalletChainRuntime = (
     extension: SliceWalletCeremonyExtensionInput
   ) => {
     const wallet = await requireActiveWallet()
+    // Hydration after a reload restores metadata without mounting the signer.
+    // The consent ceremony needs that frame to complete its unlock handshake.
+    await getFrame()
     const extensionRoute = getExtensionRoute(config, browserWindow)
     return requestSliceWalletCeremonyExtension({
       account: wallet.rootAccount.address,
