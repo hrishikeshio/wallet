@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test"
 import { zeroAddress } from "viem"
-import { encodeKernelCalls } from "../kernel/execution"
-import { buildRecoveryNoOpCallData } from "../recovery"
+import { encodeKernelCalls } from "./kernel/execution"
 import {
   decodeErc7579WalletCalls,
   decodeSliceWalletRootUserOperationCalls
-} from "./calls"
+} from "./protocol/calls"
+import { buildRecoveryNoOpCallData } from "./recovery"
 
 const account = "0x1111111111111111111111111111111111111111"
 test("the real recovery no-op survives root ceremony decoding", () => {

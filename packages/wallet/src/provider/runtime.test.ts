@@ -3,6 +3,7 @@ import {
   type Address,
   createPublicClient,
   custom,
+  encodeAbiParameters,
   type Hex,
   keccak256,
   numberToHex,
@@ -1437,6 +1438,56 @@ describe("registry-outage account identity", () => {
         currentRoot: tamperedCoordinates
       })
     ).toThrow("does not match local metadata")
+  })
+
+  test("accepts a recovered root at its original deployed address and fails closed on missing evidence", async () => {
+    const original = await createCredential()
+    const credential = {
+      ...original,
+      publicKey: alternateRootPublicKey,
+      registrationKind: "existing_account" as const
+    }
+    let code: Hex = "0x6000"
+    let publicKey = alternateRootPublicKey
+    let unavailable = false
+    const calls: string[] = []
+    const client = createPublicClient({
+      chain: base,
+      transport: custom(
+        {
+          async request({ method }) {
+            calls.push(method)
+            if (unavailable) throw new Error("RPC unavailable")
+            if (method === "eth_getCode") return code
+            if (method === "eth_call") {
+              const { x, y } = parseSliceWalletUncompressedPublicKey(publicKey)
+              return encodeAbiParameters(
+                [{ type: "uint256" }, { type: "uint256" }],
+                [x, y]
+              )
+            }
+            throw new Error(`Unexpected identity RPC: ${method}`)
+          }
+        },
+        { retryCount: 0 }
+      )
+    })
+    await expect(
+      assertSliceWalletRegistryAccountIdentity({ client, credential })
+    ).resolves.toMatchObject({ address: original.accountAddress })
+    expect(calls).toEqual(["eth_getCode", "eth_call"])
+    publicKey = rootPublicKey
+    await expect(
+      assertSliceWalletRegistryAccountIdentity({ client, credential })
+    ).rejects.toThrow("does not match local metadata")
+    code = "0x"
+    await expect(
+      assertSliceWalletRegistryAccountIdentity({ client, credential })
+    ).rejects.toThrow("must be deployed")
+    unavailable = true
+    await expect(
+      assertSliceWalletRegistryAccountIdentity({ client, credential })
+    ).rejects.toThrow("RPC unavailable")
   })
 })
 

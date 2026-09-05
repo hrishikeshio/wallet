@@ -8,6 +8,7 @@ import {
   http,
   isAddressEqual,
   keccak256,
+  type PublicClient,
   RpcRequestError,
   type SignableMessage,
   toHex
@@ -73,10 +74,10 @@ import type {
   SliceWalletRegistryCredential,
   SliceWalletSignerFrameClient
 } from "../types"
-import type { SliceWalletRequestPaymasterService } from "../types/bundler"
 import type {
   SliceWalletProviderChainConfig,
   SliceWalletProviderConfig,
+  SliceWalletRequestPaymasterService,
   StoredGenericGrant,
   StoredGenericGrantInstallation,
   StoredGenericGrantRotation
@@ -143,9 +144,30 @@ export const deriveSliceWalletRegistryAccountAddress = async ({
 }
 
 export const assertSliceWalletRegistryAccountIdentity = async (
-  parameters: Parameters<typeof deriveSliceWalletRegistryAccountAddress>[0]
+  parameters: Parameters<typeof deriveSliceWalletRegistryAccountAddress>[0] & {
+    client: Pick<PublicClient, "getCode" | "readContract">
+  }
 ) => {
   const derived = await deriveSliceWalletRegistryAccountAddress(parameters)
+  if (parameters.credential.registrationKind === "existing_account") {
+    // A recovered root controls the original deployed address; its new key
+    // cannot reproduce that address's counterfactual deployment inputs.
+    const { client, credential } = parameters
+    const code = await client.getCode({ address: credential.accountAddress })
+    if (code === undefined || code === "0x") {
+      throw new Error("A recovered Slice Wallet account must be deployed.")
+    }
+    assertSliceWalletDeployedRootIdentity({
+      credential,
+      currentRoot: await getSliceWalletRootValidatorPublicKey({
+        account: credential.accountAddress,
+        chainId: parameters.chainId ?? client.chain?.id ?? 8453,
+        client,
+        factoryVersion: credential.factoryVersion
+      })
+    })
+    return { ...derived, address: credential.accountAddress }
+  }
   if (!isAddressEqual(derived.address, parameters.credential.accountAddress)) {
     throw new Error("Slice Wallet registry account does not match its root.")
   }
