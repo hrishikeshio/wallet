@@ -28,8 +28,7 @@
     },
     "test:e2e:two-chain": {
       "dependsOn": ["test:inputs", "@slice/contracts#test:inputs"],
-      "env": ["SLICE_ISOLATED_VALIDATION"],
-      "passThroughEnv": [
+      "env": [
         "WALLET_E2E_BUNDLER_PORT_A",
         "WALLET_E2E_BUNDLER_PORT_B",
         "WALLET_E2E_RPC_PORT_A",
@@ -38,12 +37,7 @@
     },
     "test:fork": {
       "dependsOn": ["test:inputs", "@slice/contracts#test:inputs"],
-      "env": ["SLICE_ISOLATED_VALIDATION"],
-      "passThroughEnv": [
-        "BASE_FORK_BUNDLER_PORT",
-        "BASE_FORK_PORT",
-        "SLICEGLOBAL_INTERNAL_ALCHEMY_ID"
-      ]
+      "env": ["SLICEGLOBAL_INTERNAL_ALCHEMY_ID"]
     }
   }
 }
