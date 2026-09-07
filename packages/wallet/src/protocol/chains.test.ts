@@ -1,4 +1,13 @@
 import { describe, expect, test } from "bun:test"
+import {
+  createPublicClient,
+  custom,
+  decodeFunctionData,
+  encodeAbiParameters,
+  encodeFunctionResult,
+  multicall3Abi,
+  parseAbi
+} from "viem"
 import { anvil } from "viem/chains"
 import {
   assertSliceWalletAuthorityDeployment,
@@ -14,6 +23,54 @@ import {
 } from "./execution/utils/sliceKernelAddresses"
 
 describe("Slice Wallet chain manifest", () => {
+  test("executes batched reads through Multicall3 without Runtime initialization", async () => {
+    for (const chainId of [31337, 1, 10, 8453, 42161]) {
+      let requests = 0
+      const client = createPublicClient({
+        chain: getSliceWalletChainPolicy(chainId).chain,
+        transport: custom({
+          request: async ({ method, params }) => {
+            expect(method).toBe("eth_call")
+            const [call] = params as [
+              { to: `0x${string}`; data: `0x${string}` }
+            ]
+            expect(call.to.toLowerCase()).toBe(
+              "0xca11bde05977b3631167028862be2a173976ca11"
+            )
+            const decoded = decodeFunctionData({
+              abi: multicall3Abi,
+              data: call.data
+            })
+            expect(decoded.functionName).toBe("aggregate3")
+            requests++
+            return encodeFunctionResult({
+              abi: multicall3Abi,
+              functionName: "aggregate3",
+              result: [
+                {
+                  success: true,
+                  returnData: encodeAbiParameters([{ type: "uint256" }], [42n])
+                },
+                { success: false, returnData: "0x" }
+              ]
+            })
+          }
+        })
+      })
+      const contract = {
+        address: "0x0000000000000000000000000000000000000001",
+        abi: parseAbi(["function value() view returns (uint256)"]),
+        functionName: "value"
+      } as const
+      const results = await client.multicall({
+        contracts: [contract, contract]
+      })
+      expect(results[0]).toEqual({ status: "success", result: 42n })
+      expect(results[1]?.status).toBe("failure")
+      expect(requests).toBe(1)
+    }
+  })
+
   test("deep-freezes generated security and operational metadata", () => {
     const base = getSliceWalletChainPolicy(8453)
 

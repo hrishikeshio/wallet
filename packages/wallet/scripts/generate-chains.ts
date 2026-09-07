@@ -3,7 +3,9 @@
 import { spawnSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
-import deployments from "../../contracts/deployments/addresses.json"
+import { arbitrum, base, mainnet, optimism } from "viem/chains"
+import deployments from "../../contracts/wallet/deployments/addresses.json"
+import { sliceAnvilChain } from "../../slicekit-abi/src/deployments"
 import policy from "../config/chains.policy.json"
 import {
   hasAdmittedManagementAuthority,
@@ -32,6 +34,14 @@ if (chainIds.join(",") !== policyChainIds.join(",")) {
 }
 
 const entries = chainIds.map((chainId) => {
+  const chain = [mainnet, optimism, base, arbitrum].find(
+    (chain) => chain.id === Number(chainId)
+  )
+  if (!chain?.contracts.multicall3) {
+    throw new Error(
+      `Missing Multicall3 deployment for wallet chain ${chainId}.`
+    )
+  }
   const policyChain = policy.chains[chainId as keyof typeof policy.chains]
   const deployment =
     deployments.chains[chainId as keyof typeof deployments.chains]
@@ -57,6 +67,7 @@ const entries = chainIds.map((chainId) => {
       management: managementAuthorityAdmitted
     },
     chain: {
+      contracts: { multicall3: chain.contracts.multicall3 },
       blockExplorers: {
         default: {
           name: `${policyChain.chain.name} Explorer`,
@@ -123,6 +134,8 @@ const freezeManifest = (manifest: SliceWalletChainManifest) => {
   Object.freeze(manifest.chain.rpcUrls.default.http)
   Object.freeze(manifest.chain.rpcUrls.default)
   Object.freeze(manifest.chain.rpcUrls)
+  Object.freeze(manifest.chain.contracts?.multicall3)
+  Object.freeze(manifest.chain.contracts)
   if (manifest.chain.blockExplorers !== undefined) {
     Object.freeze(manifest.chain.blockExplorers.default)
     Object.freeze(manifest.chain.blockExplorers)
@@ -166,15 +179,7 @@ const developmentManifest = freezeManifest({
   ...canonicalDevelopmentManifest,
   admitted: true,
   authorityAdmission: { checkout: true, generic: true, management: true },
-  chain: {
-    ...canonicalDevelopmentManifest.chain,
-    blockExplorers: {
-      default: { name: "Anvil RPC", url: "http://127.0.0.1:8545" }
-    },
-    id: 31337,
-    name: "Anvil",
-    rpcUrls: { default: { http: ["http://127.0.0.1:8545"] } }
-  },
+  chain: ${JSON.stringify(sliceAnvilChain, null, 2)},
   contracts: Object.fromEntries(
     Object.entries(canonicalDevelopmentManifest.contracts).map(
       ([name, contract]) => [

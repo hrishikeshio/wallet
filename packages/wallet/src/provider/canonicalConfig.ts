@@ -174,7 +174,11 @@ export const resolveCanonicalSliceWalletConfig = (
           "The Anvil Slice Wallet chain requires loopback transports."
         )
       }
-      return { bundlerUrl, chain: anvil, rpcUrl }
+      return {
+        bundlerUrl,
+        chain: getSliceWalletChainManifest(chainId).chain,
+        rpcUrl
+      }
     }
     const manifest = getSliceWalletChainManifest(chainId)
     return {

@@ -42,6 +42,8 @@ const freezeManifest = (manifest: SliceWalletChainManifest) => {
   Object.freeze(manifest.chain.rpcUrls.default.http)
   Object.freeze(manifest.chain.rpcUrls.default)
   Object.freeze(manifest.chain.rpcUrls)
+  Object.freeze(manifest.chain.contracts?.multicall3)
+  Object.freeze(manifest.chain.contracts)
   if (manifest.chain.blockExplorers !== undefined) {
     Object.freeze(manifest.chain.blockExplorers.default)
     Object.freeze(manifest.chain.blockExplorers)
@@ -139,6 +141,12 @@ const deployments = [
       management: false
     },
     chain: {
+      contracts: {
+        multicall3: {
+          address: "0xca11bde05977b3631167028862be2a173976ca11",
+          blockCreated: 14353601
+        }
+      },
       blockExplorers: {
         default: {
           name: "Ethereum Explorer",
@@ -221,6 +229,12 @@ const deployments = [
       management: false
     },
     chain: {
+      contracts: {
+        multicall3: {
+          address: "0xca11bde05977b3631167028862be2a173976ca11",
+          blockCreated: 4286263
+        }
+      },
       blockExplorers: {
         default: {
           name: "OP Mainnet Explorer",
@@ -303,6 +317,12 @@ const deployments = [
       management: false
     },
     chain: {
+      contracts: {
+        multicall3: {
+          address: "0xca11bde05977b3631167028862be2a173976ca11",
+          blockCreated: 5022
+        }
+      },
       blockExplorers: {
         default: {
           name: "Base Explorer",
@@ -390,6 +410,12 @@ const deployments = [
       management: false
     },
     chain: {
+      contracts: {
+        multicall3: {
+          address: "0xca11bde05977b3631167028862be2a173976ca11",
+          blockCreated: 7654707
+        }
+      },
       blockExplorers: {
         default: {
           name: "Arbitrum One Explorer",
@@ -570,13 +596,30 @@ const developmentManifest = freezeManifest({
   admitted: true,
   authorityAdmission: { checkout: true, generic: true, management: true },
   chain: {
-    ...canonicalDevelopmentManifest.chain,
-    blockExplorers: {
-      default: { name: "Anvil RPC", url: "http://127.0.0.1:8545" }
-    },
     id: 31337,
     name: "Anvil",
-    rpcUrls: { default: { http: ["http://127.0.0.1:8545"] } }
+    nativeCurrency: {
+      decimals: 18,
+      name: "Ether",
+      symbol: "ETH"
+    },
+    rpcUrls: {
+      default: {
+        http: ["http://127.0.0.1:8545"]
+      }
+    },
+    blockExplorers: {
+      default: {
+        name: "Anvil RPC",
+        url: "http://127.0.0.1:8545"
+      }
+    },
+    contracts: {
+      multicall3: {
+        address: "0xca11bde05977b3631167028862be2a173976ca11",
+        blockCreated: 0
+      }
+    }
   },
   contracts: Object.fromEntries(
     Object.entries(canonicalDevelopmentManifest.contracts).map(
