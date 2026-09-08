@@ -3,13 +3,11 @@ import {
   type Hex,
   hexToBytes,
   isAddress,
-  isAddressEqual,
   isHex,
   stringToBytes
 } from "viem"
-import { getUserOperationHash } from "viem/account-abstraction"
 import { parseSliceWalletFrameSession } from "../ceremony/protocol"
-import { assertSliceWalletExecutionSafety } from "../executionSafety"
+import { createSliceWalletCheckoutSigner } from "../checkoutSigning"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair,
@@ -24,16 +22,13 @@ import {
   type SliceWalletFrameSession,
   type SliceWalletFrameSessionKey,
   type SliceWalletProtocolValue,
-  sliceWalletDefaultRpId,
-  sliceWalletEntryPoint
+  sliceWalletDefaultRpId
 } from "../protocol/index"
 import { getWalletPermissionId, getWalletPolicyHash } from "../protocol/policy"
 import {
   formatSliceWalletExecutionGrantMessage,
   hashSliceWalletAppPermissionRegistrationFields,
-  hashSliceWalletCoSignRequest,
-  hashSliceWalletSessionRequest,
-  hashSliceWalletWeightedP256Proposal
+  hashSliceWalletSessionRequest
 } from "../protocol/server"
 import { signSliceWalletScopedUserOperation } from "../scopedSigning"
 import type {
@@ -474,125 +469,22 @@ export const attachSliceWalletSignerFrame = ({
         request.params.action === "predecessor_descriptors")
         ? await getPendingOrStoredSession(request.params.session)
         : await getStoredSession(request.params.session)
-    if (request.method === "signCheckoutProposal") {
-      if (stored.session.grantKind !== "checkout") {
-        throw new Error("Only checkout sessions may sign checkout proposals.")
-      }
-      if (!isAddressEqual(request.params.sender, stored.session.account)) {
-        throw new Error("Checkout sender does not match the wallet session.")
-      }
-      if (
-        request.params.validUntil <= now() ||
-        request.params.validUntil > stored.session.expiresAt
-      ) {
-        throw new Error("Checkout validity is outside the wallet session.")
-      }
-      validateCheckoutCalls(
-        decodeScopedCalls(request.params.callData),
-        stored.session
-      )
-      const proposalHash = hashSliceWalletWeightedP256Proposal({
-        account: stored.session.account,
-        callData: request.params.callData,
-        chainId: stored.session.chainId,
-        nonce: request.params.nonce,
-        permissionId: stored.session.permissionId,
-        validUntil: request.params.validUntil
-      })
-      const signature = await signSliceWalletP256({
-        cryptoImpl,
-        key: stored.privateKey,
-        message: hexToBytes(proposalHash)
-      })
-      return { proposalHash, signature }
-    }
-    if (request.method === "signCoSignRequest") {
-      if (stored.session.grantKind !== "checkout") {
-        throw new Error("Only checkout sessions may request co-signing.")
-      }
-      if (
-        request.params.challengeIssuedAt > now() ||
-        request.params.challengeExpiresAt <= now() ||
-        request.params.challengeExpiresAt >
-          request.params.challengeIssuedAt + 120 ||
-        request.params.validUntil <= now() ||
-        request.params.validUntil > request.params.challengeExpiresAt ||
-        request.params.validUntil > stored.session.expiresAt ||
-        request.params.windowStart > request.params.challengeIssuedAt ||
-        request.params.windowEndExclusive <= request.params.challengeIssuedAt ||
-        (stored.session.checkout?.budgetPeriodSec === 86_400 &&
-          request.params.validUntil >= request.params.windowEndExclusive)
-      ) {
-        throw new Error("Co-sign challenge expiration is invalid.")
-      }
-      if (
-        !isAddressEqual(
-          request.params.userOperation.sender,
-          stored.session.account
-        )
-      ) {
-        throw new Error(
-          "User operation sender does not match the wallet session."
-        )
-      }
-      validateCheckoutCalls(
-        decodeScopedCalls(request.params.userOperation.callData),
-        stored.session
-      )
-      assertSliceWalletExecutionSafety({
-        chainId: stored.session.chainId,
-        userOperation: request.params.userOperation
-      })
-      const userOperationHash = getUserOperationHash({
-        chainId: stored.session.chainId,
-        entryPointAddress: sliceWalletEntryPoint.address,
-        entryPointVersion: sliceWalletEntryPoint.version,
-        userOperation: {
-          ...request.params.userOperation,
-          signature: "0x"
-        }
-      })
-      const proposalHash = hashSliceWalletWeightedP256Proposal({
-        account: stored.session.account,
-        callData: request.params.userOperation.callData,
-        chainId: stored.session.chainId,
-        nonce: request.params.userOperation.nonce,
-        permissionId: stored.session.permissionId,
-        validUntil: request.params.validUntil
-      })
-      const digest = hashSliceWalletCoSignRequest({
-        accountNonce: request.params.userOperation.nonce,
+    if (
+      request.method === "signCheckoutProposal" ||
+      request.method === "signCoSignRequest"
+    ) {
+      const signer = createSliceWalletCheckoutSigner({
         appOrigin: parentOrigin,
-        challenge: request.params.challenge,
-        challengeExpiresAt: request.params.challengeExpiresAt,
-        challengeIssuedAt: request.params.challengeIssuedAt,
-        delegationId: request.params.delegationId,
-        proposalHash,
+        privateKey: stored.privateKey,
         session: stored.session,
-        userOperationHash,
-        validUntil: request.params.validUntil,
-        windowEndExclusive: request.params.windowEndExclusive,
-        windowId: request.params.windowId,
-        windowStart: request.params.windowStart
+        cryptoImpl,
+        now,
+        decodeScopedCalls,
+        validateCheckoutCalls
       })
-      const [proofSignature, signature] = await Promise.all([
-        signSliceWalletP256({
-          cryptoImpl,
-          key: stored.privateKey,
-          message: hexToBytes(digest)
-        }),
-        signSliceWalletP256({
-          cryptoImpl,
-          key: stored.privateKey,
-          message: hexToBytes(proposalHash)
-        })
-      ])
-      return {
-        proofSignature,
-        proposalHash,
-        signature,
-        userOperationHash
-      }
+      return request.method === "signCheckoutProposal"
+        ? signer.signCheckoutProposal(request.params)
+        : signer.signCoSignRequest(request.params)
     }
     if (request.method === "signSessionRequest") {
       if (

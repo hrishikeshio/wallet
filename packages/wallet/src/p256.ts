@@ -17,11 +17,12 @@ import {
 import type { SliceWalletP256KeyPair } from "./types/p256"
 
 export const generateSliceWalletP256KeyPair = async (
-  cryptoImpl: Crypto = crypto
+  cryptoImpl: Crypto = crypto,
+  { extractable = false }: { extractable?: boolean } = {}
 ): Promise<SliceWalletP256KeyPair> => {
   const keyPair = await cryptoImpl.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },
-    false,
+    extractable,
     ["sign", "verify"]
   )
   if (!("privateKey" in keyPair)) throw new Error("Expected a P-256 key pair.")

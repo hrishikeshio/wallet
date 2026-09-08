@@ -104,6 +104,7 @@ const createSliceWalletExecutionSession = ({
 export const prepareSliceWalletExecutionGrant = ({
   account,
   appOrigin,
+  connectionScope,
   chainId,
   checkout,
   expiresAt,
@@ -114,6 +115,7 @@ export const prepareSliceWalletExecutionGrant = ({
 }: {
   account: Address
   appOrigin: string
+  connectionScope?: string
   chainId: number
   checkout?: SliceWalletFrameSession["checkout"]
   expiresAt: number
@@ -137,6 +139,7 @@ export const prepareSliceWalletExecutionGrant = ({
   return {
     message: formatSliceWalletExecutionGrantMessage({
       appOrigin,
+      ...(connectionScope === undefined ? {} : { connectionScope }),
       expiresAt,
       nonce,
       scopes: [

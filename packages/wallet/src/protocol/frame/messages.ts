@@ -183,12 +183,14 @@ export const hashSliceWalletAppPermissionRegistrationFields = (
 
 export const formatSliceWalletExecutionGrantMessage = ({
   appOrigin,
+  connectionScope,
   expiresAt,
   nonce,
   scopes,
   session
 }: {
   appOrigin: string
+  connectionScope?: string
   expiresAt: number
   nonce: Hex
   scopes: readonly string[]
@@ -211,6 +213,12 @@ export const formatSliceWalletExecutionGrantMessage = ({
         })()
       : []
   const canonicalScopes = scopes.map(assertSliceWalletGrantScope)
+  if (
+    connectionScope !== undefined &&
+    !/^[A-Za-z0-9:_-]{1,192}$/.test(connectionScope)
+  ) {
+    throw new Error("Invalid wallet connection scope.")
+  }
 
   return [
     "Slice Wallet Execution Grant",
@@ -219,6 +227,9 @@ export const formatSliceWalletExecutionGrantMessage = ({
     "",
     "Version: 1",
     `Origin: ${new URL(appOrigin).origin}`,
+    ...(connectionScope === undefined
+      ? []
+      : [`Connection Scope: ${connectionScope}`]),
     `Account: ${session.account.toLowerCase()}`,
     `Chain ID: ${session.chainId}`,
     `Grant Kind: ${session.grantKind}`,

@@ -1,4 +1,5 @@
 export * from "./account"
+export { createSliceWalletCheckoutSigner } from "./checkoutSigning"
 export {
   classifySliceWalletCredentialRows,
   isSliceWalletDevicePermissionActive
@@ -7,9 +8,14 @@ export {
   getSliceWalletDevicePermissionId,
   isSliceWalletDevicePermissionIdAvailable
 } from "./deviceValidator"
-export { encodeSliceWalletSyntheticWebAuthnSignature } from "./p256"
+export {
+  encodeSliceWalletSyntheticWebAuthnSignature,
+  generateSliceWalletP256KeyPair,
+  signSliceWalletP256
+} from "./p256"
 export { createSliceWalletPermissionAccount } from "./permissionAccount"
 export * from "./protocol/server"
+export { createSliceWalletAccountBundler } from "./provider/accountBundler"
 export { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 export * from "./registry"
 export * from "./rootValidator"

@@ -1,9 +1,7 @@
 import { type Address, bytesToHex, type Hex, numberToHex } from "viem"
 import type { WalletCall } from "../protocol/index"
-import type {
-  SliceWalletRequestPaymasterService,
-  StoredWalletCall
-} from "../types/providerInternal"
+import type { SliceWalletRequestPaymasterService } from "../types/bundler"
+import type { StoredWalletCall } from "../types/providerInternal"
 import { SliceWalletProviderRpcError } from "./errors"
 import {
   readStoredSliceWalletCall,

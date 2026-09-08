@@ -11,7 +11,7 @@ import {
   createPaymasterClient,
   type SmartAccount
 } from "viem/account-abstraction"
-import type { SliceWalletRequestPaymasterService } from "../types/providerInternal"
+import type { SliceWalletRequestPaymasterService } from "../types/bundler"
 
 export const createSliceWalletAccountBundler = ({
   account,

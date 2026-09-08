@@ -1,4 +1,5 @@
 import type { Address, Hex } from "viem"
+import type { createSliceWalletCheckoutSigner } from "../checkoutSigning"
 import type {
   SliceWalletFrameSession,
   SliceWalletRegisteredRootCredential
@@ -66,6 +67,14 @@ export type CreateSliceWalletPermissionAccountParameters =
           checkoutCoSigner: SliceWalletCheckoutCoSignerClient
           delegationId: string
           frameClient: SliceWalletSignerFrameClient
+          checkoutSigner?: never
+          mode: "checkout"
+        }
+      | {
+          checkoutCoSigner: SliceWalletCheckoutCoSignerClient
+          delegationId: string
+          frameClient?: never
+          checkoutSigner: ReturnType<typeof createSliceWalletCheckoutSigner>
           mode: "checkout"
         }
       | {

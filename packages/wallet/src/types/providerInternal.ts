@@ -3,14 +3,14 @@ import type {
   SerializedWalletPolicyDescriptor,
   WalletCall
 } from "../protocol/index"
+import type { SliceWalletRequestPaymasterService } from "./bundler"
 import type {
   CreateSliceWalletCeremonyRootSignerParameters,
   SliceWalletCeremonyMode
 } from "./ceremony"
 import type {
   SliceWalletParameters,
-  SliceWalletPermissionGrant,
-  SliceWalletProviderValue
+  SliceWalletPermissionGrant
 } from "./provider"
 
 export type SliceWalletProviderChainConfig = {
@@ -132,22 +132,6 @@ export type ParsedSliceWalletSendCalls = {
   chainId: number
   id?: string
   paymasterService?: SliceWalletRequestPaymasterService
-}
-
-export type SliceWalletPaymasterContextValue = Exclude<
-  SliceWalletProviderValue,
-  bigint | undefined
->
-
-export type SliceWalletCanonicalPaymasterContext = {
-  canonicalHash: Hex
-  canonicalJson: string
-  value: SliceWalletPaymasterContextValue
-}
-
-export type SliceWalletRequestPaymasterService = {
-  context?: SliceWalletCanonicalPaymasterContext
-  url?: string
 }
 
 export type ParsedSliceWalletTransaction = {

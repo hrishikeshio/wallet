@@ -24,10 +24,10 @@ import type {
   SliceWalletGenericPermission,
   SliceWalletProviderValue
 } from "../types"
+import type { SliceWalletRequestPaymasterService } from "../types/bundler"
 import type {
   ParsedSliceWalletSendCalls,
-  ParsedSliceWalletTransaction,
-  SliceWalletRequestPaymasterService
+  ParsedSliceWalletTransaction
 } from "../types/providerInternal"
 import { invalidProviderRequest, SliceWalletProviderRpcError } from "./errors"
 import { canonicalizeSliceWalletPaymasterContext } from "./paymasterContext"

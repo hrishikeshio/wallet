@@ -220,18 +220,27 @@ export const createSliceWalletPermissionAccount = async (
     ) {
       return wrapSignature(permission.signer.stubSignature)
     }
-    const result = getFrameSignatureResult(
-      await frameClient.request({
-        method: "signCheckoutProposal",
-        params: {
-          callData: userOperation.callData,
-          nonce: userOperation.nonce,
-          sender: userOperation.sender ?? address,
-          session: frameSessionKey,
-          validUntil: session.expiresAt
-        }
-      })
-    )
+    const result =
+      parameters.checkoutSigner !== undefined
+        ? await parameters.checkoutSigner.signCheckoutProposal({
+            callData: userOperation.callData,
+            nonce: userOperation.nonce,
+            sender: userOperation.sender ?? address,
+            session: frameSessionKey,
+            validUntil: session.expiresAt
+          })
+        : getFrameSignatureResult(
+            await parameters.frameClient.request({
+              method: "signCheckoutProposal",
+              params: {
+                callData: userOperation.callData,
+                nonce: userOperation.nonce,
+                sender: userOperation.sender ?? address,
+                session: frameSessionKey,
+                validUntil: session.expiresAt
+              }
+            })
+          )
     return wrapSignature(
       concat([result.signature, slice(permission.signer.stubSignature, 64)])
     )
@@ -275,18 +284,31 @@ export const createSliceWalletPermissionAccount = async (
     const challenge = await parameters.checkoutCoSigner.createChallenge(
       parameters.delegationId
     )
-    const result = getFrameSignatureResult(
-      await frameClient.request({
-        method: "signCoSignRequest",
-        params: {
-          ...challenge,
-          delegationId: parameters.delegationId,
-          session: frameSessionKey,
-          userOperation: unsigned
-        }
-      })
-    )
-    if (!("proofSignature" in result) || !("userOperationHash" in result)) {
+    const result =
+      parameters.checkoutSigner !== undefined
+        ? await parameters.checkoutSigner.signCoSignRequest({
+            ...challenge,
+            delegationId: parameters.delegationId,
+            session: frameSessionKey,
+            userOperation: unsigned
+          })
+        : getFrameSignatureResult(
+            await parameters.frameClient.request({
+              method: "signCoSignRequest",
+              params: {
+                ...challenge,
+                delegationId: parameters.delegationId,
+                session: frameSessionKey,
+                userOperation: unsigned
+              }
+            })
+          )
+    if (
+      !("proofSignature" in result) ||
+      !("userOperationHash" in result) ||
+      !isHex(result.proofSignature) ||
+      !isHex(result.userOperationHash)
+    ) {
       throw new Error(
         "Slice wallet signer returned an incomplete co-sign proof."
       )

@@ -3,7 +3,7 @@ import type { SliceWalletProviderValue } from "../types"
 import type {
   SliceWalletCanonicalPaymasterContext,
   SliceWalletPaymasterContextValue
-} from "../types/providerInternal"
+} from "../types/bundler"
 import { invalidProviderRequest } from "./errors"
 
 const maxArrayLength = 128
