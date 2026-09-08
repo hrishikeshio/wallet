@@ -50,8 +50,7 @@ npm install @slicekit/wallet
 - Parent applications receive public metadata and signatures, never private-key bytes.
 - Delegated calls are checked against the same canonical policy descriptor in the ceremony, frame, SDK, and onchain permission.
 - Unsupported or opaque calls stay root-confirmed.
-- General ERC-8128 API sessions use a separate P-256 delegate by default, with explicit EOA support. Their canonical delegate ID may be a case-sensitive JWK thumbprint. HTTP grants confer no onchain wallet authority.
-- Non-browser integrations can use a dedicated scoped signing adapter through `@slicekit/wallet/server`. Store-management consent can restrict exact operations and one store per descriptor. Browser keys are never exported; unattended custody, permission installation and revocation must be implemented by the integrating connector. Checkout still requires its independent policy co-signing flow.
+- General ERC-8128 API sessions use a separate delegated signing key (server-held P-256 by default in Slice ID) and receive no onchain wallet authority.
 - The account ceremony can exchange one opaque extension value. The host owns
   preparation, parsing, binding, completion, and persistence of any
   [ERC-8128](https://github.com/slice-so/erc8128) session; Wallet does not
@@ -107,7 +106,7 @@ Use `createSliceWalletProvider()` from `@slicekit/wallet/provider`. The canonica
 
 The provider exposes root-confirmed account, signature, and call methods plus Slice's versioned session-permission methods. Slice does not advertise ERC-7710 or ERC-7715 compatibility. Calls that do not match an active Slice permission are sent through the visible root ceremony.
 
-The canonical wallet is admitted on Ethereum, OP Mainnet, Base, and Arbitrum One, with Base as the default chain. Wallet contract addresses and the resulting counterfactual account address are consistent across chains. Slice commerce contracts and policies are Base-only.
+The generated manifests currently leave Ethereum, OP Mainnet, Base, and Arbitrum One **unadmitted** while their Kernel deployment facts and required hashes are pending. Anvil is admitted for local development. Configured chain IDs and intended address parity do not establish production support; resolve authoritative deployment inputs and regenerate/verify the profile before advertising it. Slice commerce contracts and policies remain Base-only.
 
 The public provider remains a beta surface until the signer contract audit, Base deployment canary, real-browser bridge matrix, API security review, and external-origin rollout gate are complete.
 
