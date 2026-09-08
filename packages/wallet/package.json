@@ -145,10 +145,14 @@
     "./LICENSE-APACHE"
   ],
   "scripts": {
+    "admit:canary": "bun --conditions=development scripts/create-user-operation-canary.ts",
     "build": "bun run generate:chains:check && bun run build.ts",
-    "generate:chains": "bun scripts/generate-chains.ts",
-    "generate:chains:check": "bun scripts/generate-chains.ts --check",
-    "test": "bun --conditions=development test",
+    "generate:chains": "bun --conditions=development scripts/generate-chains.ts",
+    "generate:chains:check": "bun --conditions=development scripts/generate-chains.ts --check",
+    "test": "bun --conditions=development test --path-ignore-patterns='**/*.fork.test.ts'",
+    "test:fork": "bash ./scripts/run-kernel-passkey-fork-test.sh",
+    "test:e2e:two-chain": "bash ./scripts/run-wallet-two-chain-e2e.sh",
+    "verify:chains": "bun scripts/verify-chain-deployments.ts",
     "type-check": "bun run generate:chains:check && tsc -p tsconfig.json --noEmit",
     "format": "biome format --write",
     "lint": "biome lint --write && bun scripts/check-import-boundaries.ts",
@@ -158,21 +162,18 @@
     "access": "public"
   },
   "dependencies": {
-    "@slicekit/abi": "0.1.0",
-    "hash-wasm": "4.12.0",
-    "ox": "^0.14.36",
+    "@slicekit/abi": "workspace:*",
+    "hash-wasm": "catalog:",
+    "ox": "catalog:",
     "tslib": "^2.8.1",
-    "viem": "^2.48.0"
+    "viem": "catalog:"
   },
   "devDependencies": {
+    "@slice/typescript-config": "workspace:*",
+    "@slicekit/commerce": "workspace:*",
     "@typescript/typescript6": "6.0.2",
-    "@types/node": "~26.2.0",
-    "fake-indexeddb": "^6.2.4",
-    "typescript": "7.0.2",
-    "bun-types": "1.4.0",
-    "@biomejs/biome": "^2.5.10",
-    "rollup": "^4.60.4",
-    "rollup-plugin-dts": "^6.5.1"
+    "@types/node": "catalog:",
+    "fake-indexeddb": "^6.2.4"
   },
   "repository": {
     "type": "git",

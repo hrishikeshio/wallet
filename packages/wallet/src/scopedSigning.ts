@@ -1,0 +1,56 @@
+import { type Hex, isAddressEqual } from "viem"
+import { getUserOperationHash } from "viem/account-abstraction"
+import { assertSliceWalletExecutionSafety } from "./executionSafety"
+import { decodeKernelCalls } from "./kernel/execution"
+import { sliceWalletEntryPoint } from "./protocol/constants"
+import { assertWalletCallsMatchPolicy } from "./protocol/policy"
+import type { SliceWalletFrameSession } from "./protocol/types/frame"
+import type { WalletCall } from "./protocol/types/policy"
+import type { SliceWalletUnsignedUserOperation } from "./types/frame"
+
+/** Validate the complete operation before invoking a frame, local key or HSM. */
+export const signSliceWalletScopedUserOperation = async ({
+  decodeCalls = decodeKernelCalls,
+  now = Math.floor(Date.now() / 1_000),
+  session,
+  signHash,
+  userOperation
+}: {
+  decodeCalls?: (callData: Hex) => readonly WalletCall[]
+  now?: number
+  session: SliceWalletFrameSession
+  signHash: (hash: Hex) => Promise<Hex>
+  userOperation: SliceWalletUnsignedUserOperation
+}) => {
+  if (session.grantKind === "checkout") {
+    throw new Error(
+      "Checkout user operations require the checkout proposal flow."
+    )
+  }
+  if (!isAddressEqual(userOperation.sender, session.account)) {
+    throw new Error("User operation sender does not match the wallet session.")
+  }
+  if (
+    !isAddressEqual(session.policy.account, session.account) ||
+    session.policy.chainId !== session.chainId ||
+    session.policy.grantKind !== session.grantKind ||
+    session.policy.validUntil !== session.expiresAt
+  ) {
+    throw new Error("Wallet session metadata does not match its policy.")
+  }
+  if (now < session.policy.validAfter || now >= session.expiresAt) {
+    throw new Error("Wallet session is outside its validity window.")
+  }
+  assertWalletCallsMatchPolicy(
+    decodeCalls(userOperation.callData),
+    session.policy
+  )
+  assertSliceWalletExecutionSafety({ chainId: session.chainId, userOperation })
+  const userOperationHash = getUserOperationHash({
+    chainId: session.chainId,
+    entryPointAddress: sliceWalletEntryPoint.address,
+    entryPointVersion: sliceWalletEntryPoint.version,
+    userOperation: { ...userOperation, signature: "0x" }
+  })
+  return { signature: await signHash(userOperationHash), userOperationHash }
+}

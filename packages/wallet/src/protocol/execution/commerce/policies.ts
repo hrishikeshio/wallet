@@ -15,6 +15,8 @@ import {
   type Abi,
   type AbiFunction,
   type Address,
+  isAddress,
+  isAddressEqual,
   maxUint256,
   pad,
   toFunctionSelector,
@@ -192,12 +194,34 @@ export const createSliceStoreManagementPolicyDescriptor = ({
   account,
   chainId,
   expiresAt,
+  operations = sliceStoreManagementOperations,
+  store,
   startsAt = getWalletPermissionValidAfter()
 }: CreateSliceStoreManagementPolicyParameters): WalletPolicyDescriptor => {
+  const selected = new Set(operations)
+  if (
+    selected.size === 0 ||
+    operations.some(
+      (operation) => !sliceStoreManagementOperations.includes(operation)
+    )
+  ) {
+    throw new Error("Select at least one supported store-management operation.")
+  }
+  if (
+    store !== undefined &&
+    (!isAddress(store.address) ||
+      isAddressEqual(store.address, walletPolicyWildcardTarget) ||
+      store.slicerId < 0n ||
+      store.slicerId > maxUint256 ||
+      selected.has("slice") ||
+      selected.has("batchWithdraw"))
+  ) {
+    throw new Error("Selected operations cannot be limited to this store.")
+  }
   const productsModuleAddress = getProductsModuleAddress(chainId)
   const fundsModuleAddress = getFundsModuleAddress(chainId)
   const sliceCoreAddress = getSliceCoreAddress(chainId)
-  return {
+  const descriptor: WalletPolicyDescriptor = {
     account,
     calls: [
       ...productManagementSelectors.map((selector) => ({
@@ -260,10 +284,43 @@ export const createSliceStoreManagementPolicyDescriptor = ({
     validUntil: expiresAt,
     version: 1
   }
+  const selectedSelectors = new Set(
+    [...selected].map((operation) => {
+      if (operation === "configureProduct") return configureProductSelector
+      if (operation === "_addCurrencies") return addCurrenciesSelector
+      if (operation === "release") return releaseSelector
+      if (operation === "batchWithdraw") return batchWithdrawSelector
+      if (operation === "slice") return sliceSelector
+      return getSelector({ abi: productsModuleAbi, functionName: operation })
+    })
+  )
+  return normalizeWalletPolicyDescriptor({
+    ...descriptor,
+    calls: descriptor.calls
+      .filter((call) => selectedSelectors.has(call.selector))
+      .map((call) =>
+        store === undefined
+          ? call
+          : isAddressEqual(call.target, walletPolicyWildcardTarget)
+            ? { ...call, target: store.address }
+            : {
+                ...call,
+                parameterRules: [
+                  ...call.parameterRules,
+                  {
+                    condition: "equal" as const,
+                    offset: 0,
+                    params: [pad(toHex(store.slicerId), { size: 32 })]
+                  }
+                ]
+              }
+      )
+  })
 }
 
 export const assertSliceStoreManagementPolicyDescriptor = (
-  descriptor: WalletPolicyDescriptor
+  descriptor: WalletPolicyDescriptor,
+  parentPolicy?: WalletPolicyDescriptor
 ) => {
   const normalized = normalizeWalletPolicyDescriptor(descriptor)
   if (normalized.grantKind !== "management") {
@@ -275,7 +332,64 @@ export const assertSliceStoreManagementPolicyDescriptor = (
     expiresAt: normalized.validUntil,
     startsAt: normalized.validAfter
   })
-  if (getWalletPolicyHash(normalized) !== getWalletPolicyHash(expected)) {
+  const narrowsRule = (
+    call: WalletPolicyCallRule,
+    allowed: WalletPolicyCallRule
+  ) =>
+    call.selector === allowed.selector &&
+    call.valueLimit <= allowed.valueLimit &&
+    allowed.parameterRules.every((required) =>
+      call.parameterRules.some(
+        (rule) =>
+          rule.condition === required.condition &&
+          rule.offset === required.offset &&
+          rule.params.length === required.params.length &&
+          rule.params.every(
+            (value, index) =>
+              value.toLowerCase() === required.params[index]?.toLowerCase()
+          )
+      )
+    )
+  const isAttenuation = (parent: WalletPolicyDescriptor) =>
+    isAddressEqual(normalized.account, parent.account) &&
+    normalized.chainId === parent.chainId &&
+    normalized.grantKind === parent.grantKind &&
+    normalized.validAfter >= parent.validAfter &&
+    normalized.validUntil <= parent.validUntil &&
+    (parent.rateLimit === undefined ||
+      (normalized.rateLimit !== undefined &&
+        normalized.rateLimit.intervalSec === parent.rateLimit.intervalSec &&
+        normalized.rateLimit.count <= parent.rateLimit.count)) &&
+    normalized.calls.every((call) => {
+      const rules = parent.calls.filter(
+        (allowed) => allowed.selector === call.selector
+      )
+      const inherited =
+        rules.find((allowed) => isAddressEqual(call.target, allowed.target)) ??
+        rules.find((allowed) =>
+          isAddressEqual(allowed.target, walletPolicyWildcardTarget)
+        )
+      if (inherited === undefined || !narrowsRule(call, inherited)) return false
+      if (!isAddressEqual(call.target, walletPolicyWildcardTarget)) return true
+      // Exact-target rules override wildcard rules. Removing such an override
+      // must not let the remaining wildcard evade the parent's stricter rule.
+      return rules.every((allowed) => {
+        const effective =
+          normalized.calls.find(
+            (candidate) =>
+              candidate.selector === call.selector &&
+              isAddressEqual(candidate.target, allowed.target)
+          ) ?? call
+        return narrowsRule(effective, allowed)
+      })
+    })
+  // Extra constraints may narrow a canonical rule, but cannot replace required
+  // recipient/withdrawal constraints or expand a signed parent snapshot.
+  if (
+    !isAttenuation(normalizeWalletPolicyDescriptor(expected)) ||
+    (parentPolicy !== undefined &&
+      !isAttenuation(assertSliceStoreManagementPolicyDescriptor(parentPolicy)))
+  ) {
     throw new Error("Store-management policy contains unsupported authority.")
   }
   return normalized

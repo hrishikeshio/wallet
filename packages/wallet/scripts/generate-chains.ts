@@ -3,9 +3,9 @@
 import { spawnSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { sliceAnvilChain } from "@slicekit/abi/deployments"
 import { arbitrum, base, mainnet, optimism } from "viem/chains"
 import deployments from "../../contracts/wallet/deployments/addresses.json"
-import { sliceAnvilChain } from "../../slicekit-abi/src/deployments"
 import policy from "../config/chains.policy.json"
 import {
   hasAdmittedManagementAuthority,

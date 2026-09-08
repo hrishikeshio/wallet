@@ -1,4 +1,5 @@
 import type { Address, Hex } from "viem"
+import type { sliceStoreManagementOperations } from "../execution/commerce/policies"
 import type { SerializedWalletPolicyDescriptor } from "./policy"
 
 export type SliceCheckoutApproval = { amount: bigint; currency: Address }
@@ -63,6 +64,10 @@ export type CreateSliceStoreManagementPolicyParameters = {
   account: Address
   chainId: number
   expiresAt: number
+  /** An explicit snapshot; omission retains the existing full management grant. */
+  operations?: readonly (typeof sliceStoreManagementOperations)[number][]
+  /** Use a separate permission per store; call rules do not express OR predicates. */
+  store?: { address: Address; slicerId: bigint }
   startsAt?: number
 }
 

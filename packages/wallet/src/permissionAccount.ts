@@ -30,6 +30,7 @@ import {
   toWalletPermissionPolicies
 } from "./protocol/policy"
 import { createSliceWalletRootValidator } from "./rootValidator"
+import { signSliceWalletScopedUserOperation } from "./scopedSigning"
 import type { SliceWalletUnsignedUserOperation } from "./types/frame"
 import type { CreateSliceWalletPermissionAccountParameters } from "./types/permission"
 
@@ -119,7 +120,9 @@ const toUnsignedUserOperation = (
 const getFrameSignatureResult = (
   result: Awaited<
     ReturnType<
-      CreateSliceWalletPermissionAccountParameters["frameClient"]["request"]
+      NonNullable<
+        CreateSliceWalletPermissionAccountParameters["frameClient"]
+      >["request"]
     >
   >
 ) => {
@@ -237,6 +240,12 @@ export const createSliceWalletPermissionAccount = async (
   const signUserOperation: typeof account.signUserOperation = async (
     userOperation
   ) => {
+    if (
+      userOperation.chainId !== undefined &&
+      userOperation.chainId !== session.chainId
+    ) {
+      throw new Error("Kernel operation chain does not match the wallet chain.")
+    }
     const { chainId: _chainId, ...operation } = userOperation
     const sender = operation.sender ?? address
     const unsigned = toUnsignedUserOperation(
@@ -244,6 +253,16 @@ export const createSliceWalletPermissionAccount = async (
       sender
     )
     if (mode !== "checkout") {
+      if (parameters.scopedSigner !== undefined) {
+        const signed = await signSliceWalletScopedUserOperation({
+          session,
+          signHash: () => parameters.scopedSigner(unsigned),
+          userOperation: unsigned
+        })
+        return wrapSignature(signed.signature)
+      }
+      if (frameClient === undefined)
+        throw new Error("Wallet scoped signer is unavailable.")
       const result = getFrameSignatureResult(
         await frameClient.request({
           method: "signScopedUserOperation",

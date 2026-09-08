@@ -10,7 +10,7 @@ import {
   getProductsModuleAddress,
   getSliceCoreAddress
 } from "@slicekit/abi/deployments"
-import { type Address, encodeFunctionData, zeroAddress } from "viem"
+import { type Address, encodeFunctionData, pad, toHex, zeroAddress } from "viem"
 import {
   assertWalletCallsMatchPolicy,
   walletPolicyWildcardTarget
@@ -22,7 +22,7 @@ import {
 
 const account: Address = "0x1111111111111111111111111111111111111111"
 const slicerAddress: Address = "0x2222222222222222222222222222222222222222"
-const collaboratorAddress =
+const collaboratorAddress: Address =
   "0x4444444444444444444444444444444444444444" satisfies Address
 const sliceProductsModuleAddress = getProductsModuleAddress(8453)
 const sliceFundsModuleAddress = getFundsModuleAddress(8453)
@@ -279,7 +279,7 @@ describe("Slice store-management wallet policy", () => {
     ).toThrow()
   })
 
-  test("rejects legacy per-slicer management descriptors", () => {
+  test("accepts management descriptors with narrowed slicer targets", () => {
     const legacyPolicy = {
       ...policy,
       calls: policy.calls.map((rule) =>
@@ -291,6 +291,204 @@ describe("Slice store-management wallet policy", () => {
 
     expect(() =>
       assertSliceStoreManagementPolicyDescriptor(legacyPolicy)
+    ).not.toThrow()
+  })
+
+  test("limits selected operations to exactly one approved store", () => {
+    const narrowed = createSliceStoreManagementPolicyDescriptor({
+      account,
+      chainId: 8453,
+      expiresAt: policy.validUntil,
+      startsAt: policy.validAfter,
+      operations: ["removeProduct", "_addCurrencies"],
+      store: { address: slicerAddress, slicerId: 2913n }
+    })
+    expect(narrowed.calls).toHaveLength(2)
+    expect(() =>
+      assertSliceStoreManagementPolicyDescriptor(narrowed)
+    ).not.toThrow()
+    const remove = (slicerId: bigint) => ({
+      data: encodeFunctionData({
+        abi: productsModuleAbi,
+        functionName: "removeProduct",
+        args: [slicerId, 1n]
+      }),
+      to: sliceProductsModuleAddress,
+      value: 0n
+    })
+    const currencies = (to: Address) => ({
+      data: encodeFunctionData({
+        abi: slicerAbi,
+        functionName: "_addCurrencies",
+        args: [[zeroAddress]]
+      }),
+      to,
+      value: 0n
+    })
+    expect(() =>
+      assertWalletCallsMatchPolicy(
+        [remove(2913n), currencies(slicerAddress)],
+        narrowed
+      )
+    ).not.toThrow()
+    expect(() =>
+      assertWalletCallsMatchPolicy([remove(2914n)], narrowed)
+    ).toThrow()
+    expect(() =>
+      assertWalletCallsMatchPolicy([currencies(collaboratorAddress)], narrowed)
+    ).toThrow()
+    expect(() =>
+      assertWalletCallsMatchPolicy(
+        [
+          {
+            data: encodeFunctionData({
+              abi: productsModuleAbi,
+              functionName: "setProductType",
+              args: [2913n, 1n, "Changed"]
+            }),
+            to: sliceProductsModuleAddress
+          }
+        ],
+        narrowed
+      )
+    ).toThrow()
+  })
+
+  test("does not drop mandatory withdrawal recipient constraints", () => {
+    const narrowed = createSliceStoreManagementPolicyDescriptor({
+      account,
+      chainId: 8453,
+      expiresAt: policy.validUntil,
+      startsAt: policy.validAfter,
+      operations: ["release"],
+      store: { address: slicerAddress, slicerId: 2913n }
+    })
+    expect(narrowed.calls[0]?.parameterRules).toHaveLength(2)
+    for (const parameterRules of [
+      [],
+      [
+        {
+          condition: "equal" as const,
+          offset: 0,
+          params: [pad(collaboratorAddress, { size: 32 })]
+        }
+      ]
+    ]) {
+      expect(() =>
+        assertSliceStoreManagementPolicyDescriptor({
+          ...narrowed,
+          calls: narrowed.calls.map((call) => ({ ...call, parameterRules }))
+        })
+      ).toThrow("unsupported authority")
+    }
+  })
+
+  test("validates attenuation against the actual signed parent snapshot", () => {
+    const parent = {
+      ...createSliceStoreManagementPolicyDescriptor({
+        account,
+        chainId: 8453,
+        expiresAt: policy.validUntil,
+        startsAt: policy.validAfter,
+        operations: ["removeProduct"],
+        store: { address: slicerAddress, slicerId: 2913n }
+      }),
+      rateLimit: { count: 5, intervalSec: 60 }
+    }
+    const child = {
+      ...parent,
+      validAfter: parent.validAfter + 1,
+      validUntil: parent.validUntil - 1,
+      rateLimit: { count: 2, intervalSec: 60 },
+      calls: parent.calls.map((call) => ({
+        ...call,
+        parameterRules: [
+          ...call.parameterRules,
+          {
+            condition: "equal" as const,
+            offset: 32,
+            params: [pad(toHex(1), { size: 32 })]
+          }
+        ]
+      }))
+    }
+    expect(() =>
+      assertSliceStoreManagementPolicyDescriptor(child, parent)
+    ).not.toThrow()
+    for (const widened of [
+      { ...parent, calls: policy.calls },
+      { ...parent, account: collaboratorAddress },
+      { ...parent, validUntil: parent.validUntil + 1 },
+      { ...parent, rateLimit: undefined },
+      { ...parent, rateLimit: { count: 6, intervalSec: 60 } },
+      {
+        ...parent,
+        calls: parent.calls.map((call) => ({ ...call, parameterRules: [] }))
+      }
+    ]) {
+      expect(() =>
+        assertSliceStoreManagementPolicyDescriptor(widened, parent)
+      ).toThrow("unsupported authority")
+    }
+  })
+
+  test("does not pretend global operations are restricted to an existing store", () => {
+    for (const operations of [[], ["slice"], ["batchWithdraw"]] as const) {
+      expect(() =>
+        createSliceStoreManagementPolicyDescriptor({
+          account,
+          chainId: 8453,
+          expiresAt: policy.validUntil,
+          startsAt: policy.validAfter,
+          operations,
+          store: { address: slicerAddress, slicerId: 2913n }
+        })
+      ).toThrow()
+    }
+  })
+
+  test("does not widen a signed exact-target override through a wildcard", () => {
+    const broad = createSliceStoreManagementPolicyDescriptor({
+      account,
+      chainId: 8453,
+      expiresAt: policy.validUntil,
+      startsAt: policy.validAfter,
+      operations: ["release"]
+    })
+    const wildcard = broad.calls[0]
+    if (wildcard === undefined) throw new Error("Missing release rule")
+    const parent = {
+      ...broad,
+      calls: [
+        wildcard,
+        {
+          ...wildcard,
+          target: slicerAddress,
+          parameterRules: [
+            ...wildcard.parameterRules,
+            {
+              condition: "equal" as const,
+              offset: 32,
+              params: [pad(zeroAddress, { size: 32 })]
+            }
+          ]
+        }
+      ]
+    }
+    expect(() =>
+      assertSliceStoreManagementPolicyDescriptor(parent, parent)
+    ).not.toThrow()
+    expect(() =>
+      assertSliceStoreManagementPolicyDescriptor(broad, parent)
+    ).toThrow("unsupported authority")
+    expect(() =>
+      assertSliceStoreManagementPolicyDescriptor(
+        {
+          ...broad,
+          calls: [{ ...wildcard, target: slicerAddress }]
+        },
+        parent
+      )
     ).toThrow("unsupported authority")
   })
 })

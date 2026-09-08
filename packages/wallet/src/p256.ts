@@ -14,7 +14,7 @@ import {
   normalizeSliceWalletP256Scalars,
   normalizeSliceWalletP256Signature
 } from "./protocol/index"
-import type { SliceWalletP256KeyPair } from "./types"
+import type { SliceWalletP256KeyPair } from "./types/p256"
 
 export const generateSliceWalletP256KeyPair = async (
   cryptoImpl: Crypto = crypto
@@ -24,9 +24,15 @@ export const generateSliceWalletP256KeyPair = async (
     false,
     ["sign", "verify"]
   )
-  const publicKeyHex = bytesToHex(
-    new Uint8Array(await cryptoImpl.subtle.exportKey("raw", keyPair.publicKey))
+  if (!("privateKey" in keyPair)) throw new Error("Expected a P-256 key pair.")
+  const publicKeyBytes = await cryptoImpl.subtle.exportKey(
+    "raw",
+    keyPair.publicKey
   )
+  if (!(publicKeyBytes instanceof ArrayBuffer)) {
+    throw new Error("Expected a raw P-256 public key.")
+  }
+  const publicKeyHex = bytesToHex(new Uint8Array(publicKeyBytes))
 
   return {
     privateKey: keyPair.privateKey,

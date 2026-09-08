@@ -27,11 +27,7 @@ import {
   sliceWalletDefaultRpId,
   sliceWalletEntryPoint
 } from "../protocol/index"
-import {
-  assertWalletCallsMatchPolicy,
-  getWalletPermissionId,
-  getWalletPolicyHash
-} from "../protocol/policy"
+import { getWalletPermissionId, getWalletPolicyHash } from "../protocol/policy"
 import {
   formatSliceWalletExecutionGrantMessage,
   hashSliceWalletAppPermissionRegistrationFields,
@@ -39,6 +35,7 @@ import {
   hashSliceWalletSessionRequest,
   hashSliceWalletWeightedP256Proposal
 } from "../protocol/server"
+import { signSliceWalletScopedUserOperation } from "../scopedSigning"
 import type {
   SliceWalletBridgeChallenge,
   SliceWalletBridgeGrantProofRequest,
@@ -628,51 +625,25 @@ export const attachSliceWalletSignerFrame = ({
       })
     }
     if (request.method === "signScopedUserOperation") {
-      if (stored.session.grantKind === "checkout") {
-        throw new Error(
-          "Checkout user operations require the checkout proposal flow."
-        )
-      }
-      if (
-        !isAddressEqual(
-          request.params.userOperation.sender,
-          stored.session.account
-        )
-      ) {
-        throw new Error(
-          "User operation sender does not match the wallet session."
-        )
-      }
-      const scopedCalls = decodeScopedCalls(
-        request.params.userOperation.callData
-      )
-      assertWalletCallsMatchPolicy(scopedCalls, stored.session.policy)
-      assertSliceWalletExecutionSafety({
-        chainId: stored.session.chainId,
+      const signed = await signSliceWalletScopedUserOperation({
+        decodeCalls: decodeScopedCalls,
+        now: now(),
+        session: stored.session,
+        signHash: (challenge) =>
+          encodeSliceWalletSyntheticWebAuthnSignature({
+            chainId: stored.session.chainId,
+            challenge,
+            cryptoImpl,
+            key: stored.privateKey,
+            origin: normalizedSelfOrigin,
+            rpId,
+            ...(usePrecompiled === undefined ? {} : { usePrecompiled })
+          }),
         userOperation: request.params.userOperation
       })
-      const userOperationHash = getUserOperationHash({
-        chainId: stored.session.chainId,
-        entryPointAddress: sliceWalletEntryPoint.address,
-        entryPointVersion: sliceWalletEntryPoint.version,
-        userOperation: {
-          ...request.params.userOperation,
-          signature: "0x"
-        }
-      })
-      const signature = await encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: stored.session.chainId,
-        challenge: userOperationHash,
-        cryptoImpl,
-        key: stored.privateKey,
-        origin: normalizedSelfOrigin,
-        rpId,
-        ...(usePrecompiled === undefined ? {} : { usePrecompiled })
-      })
       return {
-        proposalHash: bytesToHex(new Uint8Array(32)),
-        signature,
-        userOperationHash
+        ...signed,
+        proposalHash: bytesToHex(new Uint8Array(32))
       }
     }
 

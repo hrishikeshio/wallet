@@ -51,7 +51,6 @@ type SliceWalletPermissionAccountCommonParameters = {
   credential: SliceWalletRegisteredRootCredential
   enableSignature?: Hex
   factoryVersion?: string
-  frameClient: SliceWalletSignerFrameClient
   getFactoryArgs?: () => Promise<{
     factory?: Address
     factoryData?: Hex
@@ -66,9 +65,20 @@ export type CreateSliceWalletPermissionAccountParameters =
       | {
           checkoutCoSigner: SliceWalletCheckoutCoSignerClient
           delegationId: string
+          frameClient: SliceWalletSignerFrameClient
           mode: "checkout"
         }
       | {
+          frameClient: SliceWalletSignerFrameClient
           mode: "generic" | "management"
+          scopedSigner?: never
+        }
+      | {
+          frameClient?: never
+          mode: "generic" | "management"
+          /** Returns the policy signer's encoded signature, not a root signature. */
+          scopedSigner: (
+            userOperation: SliceWalletUnsignedUserOperation
+          ) => Promise<Hex>
         }
     )
