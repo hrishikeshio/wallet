@@ -122,7 +122,9 @@ export const getSliceWalletWebAuthnDummySignature = (chainId: number) =>
     ? sliceWalletDevelopmentWebAuthnDummySignature
     : sliceWalletWebAuthnDummySignature
 
-const toUnsignedUserOperation = (userOperation: UserOperation<"0.9">) => ({
+export const toSliceWalletUnsignedUserOperation = (
+  userOperation: UserOperation<"0.9">
+) => ({
   callData: userOperation.callData,
   callGasLimit: userOperation.callGasLimit,
   ...(userOperation.factory === undefined
@@ -195,7 +197,9 @@ export const createSliceWalletRootValidator = ({
     getStubSignature: async () => getSliceWalletWebAuthnDummySignature(chainId),
     signHash: async (hash, context) => {
       if (context.purpose === "user_operation") {
-        const userOperation = toUnsignedUserOperation(context.userOperation)
+        const userOperation = toSliceWalletUnsignedUserOperation(
+          context.userOperation
+        )
         assertSliceWalletExecutionSafety({ chainId, userOperation })
         return rootSigner(hash, "user_operation", {
           purpose: "user_operation",

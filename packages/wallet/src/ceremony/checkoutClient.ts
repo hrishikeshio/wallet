@@ -1,0 +1,124 @@
+import type {
+  CreateSliceWalletCheckoutSignerParameters,
+  SliceWalletSignedCheckout
+} from "../types"
+import { toSliceWalletCeremonyError } from "../userRejectedRequest"
+import {
+  requireSliceWalletPopupGesture,
+  SliceWalletUserGestureRequiredError
+} from "./broker"
+import {
+  assertSliceWalletPreparedCheckout,
+  parseSliceWalletCheckoutPrepared,
+  parseSliceWalletCheckoutRequest
+} from "./checkoutProtocol"
+import {
+  createSliceWalletCeremonyNonce,
+  openSliceWalletCeremonyChannel,
+  waitForSliceWalletCeremonyMessage
+} from "./popup"
+import {
+  parseSliceWalletCeremonyRevealMessage,
+  parseSliceWalletCeremonyRootResponse
+} from "./protocol"
+
+/** Prepare at the ID origin, then use its existing root checkout ceremony. */
+export const signSliceWalletCheckout = async ({
+  account,
+  calls,
+  ceremonyBroker,
+  chainId,
+  document,
+  expiresAt,
+  idOrigin,
+  inlineMount,
+  timeoutMs = 5 * 60_000,
+  window
+}: CreateSliceWalletCheckoutSignerParameters): Promise<SliceWalletSignedCheckout> => {
+  const nonce = createSliceWalletCeremonyNonce(window)
+  const run = async (mode: "iframe" | "popup") => {
+    const request = parseSliceWalletCheckoutRequest({
+      account,
+      calls: calls.map((call) => ({
+        to: call.to,
+        data: call.data ?? "0x",
+        value: call.value ?? 0n
+      })),
+      chainId,
+      expiresAt,
+      nonce,
+      ...(mode === "iframe" ? { surface: "checkout_frame" } : {}),
+      type: "slice-wallet:checkout-request",
+      version: 1
+    })
+    if (Date.now() >= expiresAt) throw new Error("This checkout has expired.")
+    const { port, surface } = await openSliceWalletCeremonyChannel({
+      brokerAvailable: ceremonyBroker !== undefined,
+      document,
+      idOrigin,
+      ...(mode === "iframe" ? { inlineMount } : {}),
+      mode,
+      nonce,
+      path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}${mode === "iframe" ? "&checkoutFrame=1" : ""}`,
+      popupName: "slice-checkout",
+      window
+    })
+    let prepared: SliceWalletSignedCheckout["userOperation"] | null = null
+    port.postMessage(request)
+    const response = await waitForSliceWalletCeremonyMessage({
+      port,
+      surface,
+      timeoutMs,
+      parse: parseSliceWalletCeremonyRootResponse,
+      handleIntermediateMessage: (value) => {
+        if (
+          typeof value !== "object" ||
+          value === null ||
+          Array.isArray(value) ||
+          !("type" in value)
+        )
+          return false
+        if (value.type === "slice-wallet:checkout-prepared") {
+          if (prepared !== null)
+            throw new Error("Checkout was prepared more than once.")
+          const message = parseSliceWalletCheckoutPrepared(value)
+          if (message.nonce !== nonce)
+            throw new Error("Checkout preparation nonce does not match.")
+          assertSliceWalletPreparedCheckout(request, message.userOperation)
+          prepared = message.userOperation
+          return true
+        }
+        if (value.type === "slice-wallet:ceremony-reveal") {
+          if (parseSliceWalletCeremonyRevealMessage(value).nonce !== nonce)
+            throw new Error("Checkout reveal nonce does not match.")
+          surface.reveal()
+          return true
+        }
+        return false
+      }
+    })
+    if (response.nonce !== nonce)
+      throw new Error("Checkout signature nonce does not match.")
+    if (response.type === "slice-wallet:ceremony-error")
+      throw toSliceWalletCeremonyError(response)
+    if (response.type === "slice-wallet:popup-required")
+      throw new SliceWalletUserGestureRequiredError(response.reason)
+    if (prepared === null)
+      throw new Error("Slice ID did not return the prepared checkout.")
+    const hash = assertSliceWalletPreparedCheckout(request, prepared)
+    if (response.hash.toLowerCase() !== hash.toLowerCase())
+      throw new Error("Slice ID signed a different checkout.")
+    return { hash, signature: response.signature, userOperation: prepared }
+  }
+  try {
+    return await run("iframe")
+  } catch (error) {
+    if (!(error instanceof SliceWalletUserGestureRequiredError)) throw error
+    return requireSliceWalletPopupGesture({
+      broker: ceremonyBroker,
+      kind: "root_sign",
+      reason: error.reason,
+      resume: () => run("popup")
+    })
+  }
+}

@@ -1,0 +1,36 @@
+import type { Hex } from "viem"
+import type { WalletCall } from "../protocol/index"
+import type { CreateSliceWalletCeremonyRootSignerParameters } from "./ceremony"
+import type { SliceWalletUnsignedUserOperation } from "./frame"
+
+export type SliceWalletCheckoutRequest = {
+  account: `0x${string}`
+  calls: readonly WalletCall[]
+  chainId: number
+  expiresAt: number
+  nonce: Hex
+  surface?: "checkout_frame"
+  type: "slice-wallet:checkout-request"
+  version: 1
+}
+
+export type SliceWalletCheckoutPrepared = {
+  nonce: Hex
+  type: "slice-wallet:checkout-prepared"
+  userOperation: SliceWalletUnsignedUserOperation
+  version: 1
+}
+
+export type SliceWalletSignedCheckout = {
+  hash: Hex
+  signature: Hex
+  userOperation: SliceWalletUnsignedUserOperation
+}
+
+export type CreateSliceWalletCheckoutSignerParameters = Omit<
+  CreateSliceWalletCeremonyRootSignerParameters,
+  "prepareRequest"
+> & {
+  calls: readonly WalletCall[]
+  expiresAt: number
+}

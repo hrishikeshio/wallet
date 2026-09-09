@@ -1,5 +1,6 @@
 import type { Address, Hex } from "viem"
 import type { SliceWalletPermissionAuthorization } from "../protocol/index"
+import type { SliceWalletSignedCheckout } from "./checkoutCeremony"
 import type { SliceWalletRegistryCredential } from "./registry"
 
 export type SliceWalletPopupRequiredReason =
@@ -29,6 +30,7 @@ export type SliceWalletPendingCeremony = {
 
 export type SliceWalletCeremonyContinuationResult =
   | Hex
+  | SliceWalletSignedCheckout
   | SliceWalletPermissionAuthorization
   | readonly SliceWalletPermissionAuthorization[]
   | {

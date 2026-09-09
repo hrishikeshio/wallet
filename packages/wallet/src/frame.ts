@@ -1,4 +1,6 @@
 export { createSliceWalletCeremonyBroker } from "./ceremony/broker"
+export { signSliceWalletCheckout } from "./ceremony/checkoutClient"
+export * from "./ceremony/checkoutProtocol"
 export * from "./ceremony/protocol"
 export { createSliceWalletCeremonyRootSigner } from "./ceremony/rootSignerClient"
 export * from "./frame/controller"
