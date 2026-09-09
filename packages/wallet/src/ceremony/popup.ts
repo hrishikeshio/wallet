@@ -178,6 +178,8 @@ const createIframeSurface = ({
   iframe.title = "Slice Wallet"
   Object.assign(iframe.style, {
     border: "0",
+    // Match the light ceremony canvas so dark hosts don't force an opaque backdrop.
+    colorScheme: "light",
     height: "100%",
     pointerEvents: "auto",
     visibility: "hidden",

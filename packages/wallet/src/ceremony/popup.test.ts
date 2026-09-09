@@ -300,6 +300,7 @@ describe("openSliceWalletCeremonyChannel", () => {
       nonce
     )
     expect(iframeVisibilityAtMount).toBe("hidden")
+    expect(iframe.style.colorScheme).toBe("light")
     expect(iframe.style.visibility).toBe("visible")
     expect(dialog.style.pointerEvents).toBe("auto")
     expect(iframe.style.pointerEvents).toBe("auto")
