@@ -1,18 +1,14 @@
-import { isAddressEqual } from "viem"
-import { getUserOperationHash } from "viem/account-abstraction"
-import { assertSliceWalletExecutionSafety } from "../executionSafety"
+export { assertSliceWalletPreparedCheckout } from "../checkoutValidation"
+
 import { parseSliceWalletUnsignedUserOperation } from "../frame/protocol"
 import {
-  decodeSliceWalletRootUserOperationCalls,
   getSliceCheckoutSpendIntent,
   getSliceWalletChainManifest,
-  type SliceWalletProtocolValue,
-  sliceWalletEntryPoint
+  type SliceWalletProtocolValue
 } from "../protocol/index"
 import type {
   SliceWalletCheckoutPrepared,
-  SliceWalletCheckoutRequest,
-  SliceWalletSignedCheckout
+  SliceWalletCheckoutRequest
 } from "../types"
 import {
   addressValue,
@@ -93,43 +89,4 @@ export const parseSliceWalletCheckoutPrepared = (
     userOperation: parseSliceWalletUnsignedUserOperation(input.userOperation),
     version: 1
   }
-}
-
-export const assertSliceWalletPreparedCheckout = (
-  request: Pick<
-    SliceWalletCheckoutRequest,
-    "account" | "chainId" | "calls" | "expiresAt"
-  >,
-  userOperation: SliceWalletSignedCheckout["userOperation"]
-) => {
-  if (Date.now() >= request.expiresAt)
-    throw new Error(
-      "This checkout has expired. Prepare a fresh quote before approval."
-    )
-  if (!isAddressEqual(userOperation.sender, request.account))
-    throw new Error("Checkout sender does not match the connected account.")
-  assertSliceWalletExecutionSafety({ chainId: request.chainId, userOperation })
-  const calls = decodeSliceWalletRootUserOperationCalls({
-    account: request.account,
-    callData: userOperation.callData
-  })
-  if (
-    calls.length !== request.calls.length ||
-    calls.some((call, index) => {
-      const expected = request.calls[index]
-      return (
-        !isAddressEqual(call.to, expected.to) ||
-        (call.data ?? "0x").toLowerCase() !==
-          (expected.data ?? "0x").toLowerCase() ||
-        (call.value ?? 0n) !== (expected.value ?? 0n)
-      )
-    })
-  )
-    throw new Error("Prepared checkout changed the reviewed calls.")
-  return getUserOperationHash({
-    chainId: request.chainId,
-    entryPointAddress: sliceWalletEntryPoint.address,
-    entryPointVersion: sliceWalletEntryPoint.version,
-    userOperation: { ...userOperation, signature: "0x" }
-  })
 }

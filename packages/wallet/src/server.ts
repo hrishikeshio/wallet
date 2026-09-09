@@ -1,5 +1,6 @@
 export * from "./account"
 export { createSliceWalletCheckoutSigner } from "./checkoutSigning"
+export { assertSliceWalletPreparedCheckout } from "./checkoutValidation"
 export {
   classifySliceWalletCredentialRows,
   isSliceWalletDevicePermissionActive
