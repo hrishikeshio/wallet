@@ -233,7 +233,7 @@ export const createSliceWalletPermissionAccount = async (
       if (parameters.scopedSigner !== undefined) {
         const signed = await signSliceWalletScopedUserOperation({
           session,
-          signHash: () => parameters.scopedSigner(unsigned),
+          signHash: parameters.scopedSigner,
           userOperation: unsigned
         })
         return wrapSignature(signed.signature)

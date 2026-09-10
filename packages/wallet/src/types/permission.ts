@@ -85,9 +85,7 @@ export type CreateSliceWalletPermissionAccountParameters =
       | {
           frameClient?: never
           mode: "generic" | "management"
-          /** Returns the policy signer's encoded signature, not a root signature. */
-          scopedSigner: (
-            userOperation: SliceWalletUnsignedUserOperation
-          ) => Promise<Hex>
+          /** Signs the validated operation hash with the policy signer's encoding. */
+          scopedSigner: (userOperationHash: Hex) => Promise<Hex>
         }
     )

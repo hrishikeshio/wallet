@@ -14,6 +14,7 @@ import {
   stringToBytes,
   toHex
 } from "viem"
+import { getUserOperationHash } from "viem/account-abstraction"
 import { encodeKernelCalls } from "../kernel/execution"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
@@ -24,6 +25,7 @@ import {
   createSliceStoreManagementPolicyDescriptor,
   getSliceWalletChainPolicy,
   getWalletPermissionId,
+  sliceWalletEntryPoint,
   verifySliceWalletP256
 } from "../protocol/index"
 import type { SliceWalletFrameSession } from "../protocol/types/frame"
@@ -154,16 +156,7 @@ describe("transport-neutral scoped signing", () => {
   })
 
   test("constructs an executable management account without a browser frame", async () => {
-    const scopedSigner = mock(
-      async (userOperation: SliceWalletUnsignedUserOperation) =>
-        (
-          await signSliceWalletScopedUserOperation({
-            session,
-            userOperation,
-            signHash
-          })
-        ).signature
-    )
+    const scopedSigner = mock(signHash)
     const wallet = await createSliceWalletPermissionAccount({
       accountIndex: 0n,
       address: account,
@@ -191,6 +184,14 @@ describe("transport-neutral scoped signing", () => {
     })
     expect(signature.length).toBeGreaterThan(130)
     expect(scopedSigner).toHaveBeenCalledTimes(1)
+    expect(scopedSigner).toHaveBeenCalledWith(
+      getUserOperationHash({
+        chainId: session.chainId,
+        entryPointAddress: sliceWalletEntryPoint.address,
+        entryPointVersion: sliceWalletEntryPoint.version,
+        userOperation: { ...operation, signature: "0x" }
+      })
+    )
     await expect(
       wallet.signUserOperation({ ...operation, signature: "0x", chainId: 1 })
     ).rejects.toThrow("chain")
