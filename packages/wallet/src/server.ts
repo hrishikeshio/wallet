@@ -9,6 +9,7 @@ export {
   getSliceWalletDevicePermissionId,
   isSliceWalletDevicePermissionIdAvailable
 } from "./deviceValidator"
+export { encodeKernelCalls } from "./kernel/execution"
 export {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair,
