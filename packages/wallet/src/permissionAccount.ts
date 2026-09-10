@@ -29,9 +29,11 @@ import {
   getWalletPermissionId,
   toWalletPermissionPolicies
 } from "./protocol/policy"
-import { createSliceWalletRootValidator } from "./rootValidator"
+import {
+  createSliceWalletRootValidator,
+  toSliceWalletUnsignedUserOperation
+} from "./rootValidator"
 import { signSliceWalletScopedUserOperation } from "./scopedSigning"
-import type { SliceWalletUnsignedUserOperation } from "./types/frame"
 import type { CreateSliceWalletPermissionAccountParameters } from "./types/permission"
 
 const assertSessionMode = (
@@ -81,41 +83,6 @@ const createPermission = ({
     signer
   }
 }
-
-const toUnsignedUserOperation = (
-  userOperation: UserOperation<"0.9">,
-  sender: Address
-): SliceWalletUnsignedUserOperation => ({
-  callData: userOperation.callData,
-  callGasLimit: userOperation.callGasLimit,
-  ...(userOperation.factory === undefined
-    ? {}
-    : { factory: userOperation.factory }),
-  ...(userOperation.factoryData === undefined
-    ? {}
-    : { factoryData: userOperation.factoryData }),
-  maxFeePerGas: userOperation.maxFeePerGas,
-  maxPriorityFeePerGas: userOperation.maxPriorityFeePerGas,
-  nonce: userOperation.nonce,
-  ...(userOperation.paymaster === undefined
-    ? {}
-    : { paymaster: userOperation.paymaster }),
-  ...(userOperation.paymasterData === undefined
-    ? {}
-    : { paymasterData: userOperation.paymasterData }),
-  ...(userOperation.paymasterPostOpGasLimit === undefined
-    ? {}
-    : { paymasterPostOpGasLimit: userOperation.paymasterPostOpGasLimit }),
-  ...(userOperation.paymasterVerificationGasLimit === undefined
-    ? {}
-    : {
-        paymasterVerificationGasLimit:
-          userOperation.paymasterVerificationGasLimit
-      }),
-  preVerificationGas: userOperation.preVerificationGas,
-  sender,
-  verificationGasLimit: userOperation.verificationGasLimit
-})
 
 const getFrameSignatureResult = (
   result: Awaited<
@@ -257,10 +224,11 @@ export const createSliceWalletPermissionAccount = async (
     }
     const { chainId: _chainId, ...operation } = userOperation
     const sender = operation.sender ?? address
-    const unsigned = toUnsignedUserOperation(
-      { ...operation, sender, signature: "0x" } as UserOperation<"0.9">,
-      sender
-    )
+    const unsigned = toSliceWalletUnsignedUserOperation({
+      ...operation,
+      sender,
+      signature: "0x"
+    } as UserOperation<"0.9">)
     if (mode !== "checkout") {
       if (parameters.scopedSigner !== undefined) {
         const signed = await signSliceWalletScopedUserOperation({

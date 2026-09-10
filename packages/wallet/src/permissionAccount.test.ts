@@ -139,101 +139,128 @@ describe("Kernel v4 permission lifecycle", () => {
     expect(decoded.args).toEqual([0n, 1n])
   })
 
-  test("co-signs checkout operations without opening a user ceremony", async () => {
-    const proposalHash = `0x${"66".repeat(32)}` as Hex
-    const userOperationHash = `0x${"67".repeat(32)}` as Hex
-    const frameMethods: string[] = []
-    const frameClient = {
-      destroy: () => undefined,
-      request: mock(async (request) => {
-        frameMethods.push(request.method)
-        if (request.method === "signCheckoutProposal") {
-          return {
-            proposalHash,
-            signature: `0x${"77".repeat(64)}` as Hex
+  test.each([false, true])(
+    "co-signs checkout operations without opening a user ceremony (empty paymaster estimates: %s)",
+    async (emptyPaymasterEstimates) => {
+      const proposalHash = `0x${"66".repeat(32)}` as Hex
+      const userOperationHash = `0x${"67".repeat(32)}` as Hex
+      const frameMethods: string[] = []
+      const frameClient = {
+        destroy: () => undefined,
+        request: mock(async (request) => {
+          frameMethods.push(request.method)
+          if (request.method === "signCheckoutProposal") {
+            return {
+              proposalHash,
+              signature: `0x${"77".repeat(64)}` as Hex
+            }
           }
-        }
-        if (request.method === "signCoSignRequest") {
-          return {
-            proofSignature: `0x${"88".repeat(64)}` as Hex,
-            proposalHash,
-            signature: `0x${"99".repeat(64)}` as Hex,
-            userOperationHash
+          if (request.method === "signCoSignRequest") {
+            return {
+              proofSignature: `0x${"88".repeat(64)}` as Hex,
+              proposalHash,
+              signature: `0x${"99".repeat(64)}` as Hex,
+              userOperationHash
+            }
           }
-        }
-        throw new Error(`Unexpected frame request: ${request.method}`)
-      })
-    } satisfies SliceWalletSignerFrameClient
-    const createChallenge = mock(async () => ({
-      challenge: `0x${"aa".repeat(32)}` as Hex,
-      challengeExpiresAt: 1_999_999_980,
-      challengeIssuedAt: 1_999_999_900,
-      validUntil: 1_999_999_970,
-      windowEndExclusive: 2_000_000_000,
-      windowId: "lifetime",
-      windowStart: 0
-    }))
-    const coSign = mock(async () => ({
-      coSignature: `0x${"bb".repeat(64)}` as Hex,
-      proposalHash,
-      remainingUsdMicros: "90000000",
-      userOperationHash,
-      validUntil: 1_999_999_970
-    }))
-    const accountClient = await createSliceWalletPermissionAccount({
-      accountIndex: 0n,
-      address: account,
-      checkoutCoSigner: {
-        coSign,
-        createChallenge
-      },
-      client: undeployedClient,
-      credential: {
-        credentialIdHash: `0x${"88".repeat(32)}`,
-        publicKey: `0x04${"99".repeat(64)}`
-      },
-      delegationId: "delegation-1",
-      enableSignature: "0x1234",
-      frameClient,
-      mode: "checkout",
-      session: checkoutSession
-    })
-    const nonce =
-      getKernelPermissionNonceKey({
-        enable: true,
-        permissionId: checkoutSession.permissionId
-      }) << 64n
-    const operation = {
-      callData: "0x1234",
-      callGasLimit: 100_000n,
-      maxFeePerGas: 2_000_000_000n,
-      maxPriorityFeePerGas: 1_000_000_000n,
-      nonce,
-      preVerificationGas: 30_000n,
-      sender: account,
-      signature: "0x",
-      verificationGasLimit: 200_000n
-    } satisfies UserOperation<"0.9">
-    const preparedSignature = await accountClient.getStubSignature(operation)
-
-    const signed = await accountClient.signUserOperation({
-      ...operation,
-      chainId: base.id,
-      signature: preparedSignature
-    })
-
-    expect(frameMethods).toEqual(["signCheckoutProposal", "signCoSignRequest"])
-    expect(createChallenge).toHaveBeenCalledWith("delegation-1")
-    expect(coSign).toHaveBeenCalledWith(
-      expect.objectContaining({
-        delegationId: "delegation-1",
-        proofSignature: `0x${"88".repeat(64)}`,
-        userOperation: expect.objectContaining({
-          callData: operation.callData,
-          sender: account
+          throw new Error(`Unexpected frame request: ${request.method}`)
         })
+      } satisfies SliceWalletSignerFrameClient
+      const createChallenge = mock(async () => ({
+        challenge: `0x${"aa".repeat(32)}` as Hex,
+        challengeExpiresAt: 1_999_999_980,
+        challengeIssuedAt: 1_999_999_900,
+        validUntil: 1_999_999_970,
+        windowEndExclusive: 2_000_000_000,
+        windowId: "lifetime",
+        windowStart: 0
+      }))
+      const coSign = mock(async () => ({
+        coSignature: `0x${"bb".repeat(64)}` as Hex,
+        proposalHash,
+        remainingUsdMicros: "90000000",
+        userOperationHash,
+        validUntil: 1_999_999_970
+      }))
+      const accountClient = await createSliceWalletPermissionAccount({
+        accountIndex: 0n,
+        address: account,
+        checkoutCoSigner: {
+          coSign,
+          createChallenge
+        },
+        client: undeployedClient,
+        credential: {
+          credentialIdHash: `0x${"88".repeat(32)}`,
+          publicKey: `0x04${"99".repeat(64)}`
+        },
+        delegationId: "delegation-1",
+        enableSignature: "0x1234",
+        frameClient,
+        mode: "checkout",
+        session: checkoutSession
       })
-    )
-    expect(signed).toMatch(/^0x[0-9a-f]+$/)
-  })
+      const nonce =
+        getKernelPermissionNonceKey({
+          enable: true,
+          permissionId: checkoutSession.permissionId
+        }) << 64n
+      const operation = {
+        callData: "0x1234",
+        callGasLimit: 100_000n,
+        maxFeePerGas: 2_000_000_000n,
+        maxPriorityFeePerGas: 1_000_000_000n,
+        nonce,
+        preVerificationGas: 30_000n,
+        sender: account,
+        signature: "0x",
+        verificationGasLimit: 200_000n
+      } satisfies UserOperation<"0.9">
+      const preparedSignature = await accountClient.getStubSignature(operation)
+
+      const signed = await accountClient.signUserOperation({
+        ...operation,
+        chainId: base.id,
+        ...(emptyPaymasterEstimates
+          ? {
+              paymasterData: "0x",
+              paymasterVerificationGasLimit: 0n,
+              paymasterPostOpGasLimit: 0n
+            }
+          : {}),
+        signature: preparedSignature
+      })
+
+      expect(frameMethods).toEqual([
+        "signCheckoutProposal",
+        "signCoSignRequest"
+      ])
+      expect(createChallenge).toHaveBeenCalledWith("delegation-1")
+      expect(coSign).toHaveBeenCalledWith(
+        expect.objectContaining({
+          delegationId: "delegation-1",
+          proofSignature: `0x${"88".repeat(64)}`,
+          userOperation: {
+            callData: operation.callData,
+            callGasLimit: operation.callGasLimit,
+            maxFeePerGas: operation.maxFeePerGas,
+            maxPriorityFeePerGas: operation.maxPriorityFeePerGas,
+            nonce,
+            preVerificationGas: operation.preVerificationGas,
+            sender: account,
+            verificationGasLimit: operation.verificationGasLimit
+          }
+        })
+      )
+      expect(signed).toMatch(/^0x[0-9a-f]+$/)
+      await expect(
+        accountClient.signUserOperation({
+          ...operation,
+          paymasterData: "0xabcd"
+        })
+      ).rejects.toThrow("Paymaster fields require a paymaster address.")
+      expect(createChallenge).toHaveBeenCalledTimes(1)
+      expect(coSign).toHaveBeenCalledTimes(1)
+    }
+  )
 })
