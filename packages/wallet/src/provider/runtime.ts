@@ -74,10 +74,10 @@ import type {
   SliceWalletRegistryCredential,
   SliceWalletSignerFrameClient
 } from "../types"
+import type { SliceWalletRequestPaymasterService } from "../types/bundler"
 import type {
   SliceWalletProviderChainConfig,
   SliceWalletProviderConfig,
-  SliceWalletRequestPaymasterService,
   StoredGenericGrant,
   StoredGenericGrantInstallation,
   StoredGenericGrantRotation
