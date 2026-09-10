@@ -7,7 +7,7 @@ export const isSliceWalletLoopbackOrigin = (value: string) => {
     const url = new URL(value)
     return (
       url.origin === value &&
-      url.protocol === "http:" &&
+      (url.protocol === "http:" || url.protocol === "https:") &&
       (url.hostname === "localhost" || url.hostname === "127.0.0.1")
     )
   } catch {

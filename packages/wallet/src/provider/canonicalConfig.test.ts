@@ -125,4 +125,28 @@ describe("canonical Slice Wallet config", () => {
       })
     ).toThrow("cannot be mixed")
   })
+
+  test("accepts the MCP checkout HTTPS loopback origin without weakening the Anvil transport boundary", () => {
+    const parameters = {
+      ...localParameters,
+      idOrigin: "https://localhost:3443"
+    }
+    const config = resolveCanonicalSliceWalletConfig(parameters)
+    expect(config.idOrigin).toBe("https://localhost:3443")
+    expect(config.chains[0]?.chain.id).toBe(31_337)
+    expect(config.chains[0]?.bundlerUrl).toBe(
+      localParameters.transports[31337].bundlerUrl
+    )
+    expect(() =>
+      resolveCanonicalSliceWalletConfig({
+        ...parameters,
+        transports: {
+          31337: {
+            ...localParameters.transports[31337],
+            rpcUrl: "https://rpc.example"
+          }
+        }
+      })
+    ).toThrow("requires loopback transports")
+  })
 })
