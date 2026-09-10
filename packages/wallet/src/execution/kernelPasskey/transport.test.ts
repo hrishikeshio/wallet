@@ -343,7 +343,9 @@ describe("createSliceKernelPasskeyTransport", () => {
       ...preparedUserOperation,
       maxFeePerGas: 2n,
       maxPriorityFeePerGas: 2n,
-      paymasterData: "0x1234"
+      paymasterData: "0x",
+      paymasterPostOpGasLimit: 0n,
+      paymasterVerificationGasLimit: 0n
     } satisfies UserOperation<"0.9">
     const prepareUserOperation = mock(
       async (

@@ -3,9 +3,11 @@ import { getUserOperationHash } from "viem/account-abstraction"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import {
   decodeSliceWalletRootUserOperationCalls,
+  isKernelRootValidationNonce,
   sliceWalletEntryPoint,
   type WalletCall
 } from "./protocol/index"
+import { resolveSliceWalletDeployment } from "./protocol/kernel"
 import type { SliceWalletUnsignedUserOperation } from "./types/frame"
 
 /** Shared browser/server check for the exact operation the native ceremony reviews. */
@@ -24,6 +26,29 @@ export const assertSliceWalletPreparedCheckout = (
     )
   if (!isAddressEqual(userOperation.sender, request.account))
     throw new Error("Checkout sender does not match the connected account.")
+  if (!isKernelRootValidationNonce(userOperation.nonce))
+    throw new Error("Checkout requires a root-validation nonce.")
+  if (
+    userOperation.paymaster !== undefined ||
+    userOperation.paymasterData !== undefined ||
+    userOperation.paymasterPostOpGasLimit !== undefined ||
+    userOperation.paymasterVerificationGasLimit !== undefined
+  )
+    throw new Error("Checkout requires a canonical self-funded operation.")
+  if (
+    (userOperation.factory === undefined) !==
+    (userOperation.factoryData === undefined)
+  )
+    throw new Error("Checkout factory fields are incomplete.")
+  if (
+    userOperation.factory !== undefined &&
+    !isAddressEqual(
+      userOperation.factory,
+      // Match root-account construction, not delegated-authority admission.
+      resolveSliceWalletDeployment({ chainId: request.chainId }).factory
+    )
+  )
+    throw new Error("Checkout requires the pinned Slice wallet factory.")
   assertSliceWalletExecutionSafety({ chainId: request.chainId, userOperation })
   const calls = decodeSliceWalletRootUserOperationCalls({
     account: request.account,

@@ -19,6 +19,7 @@ import {
 } from "viem/account-abstraction"
 import { base } from "viem/chains"
 import {
+  normalizeSliceWalletUserOperation,
   type SliceBundlerRetryReason,
   sliceBundlerRetryDataCode,
   sliceBundlerRetryRpcCode,
@@ -52,23 +53,6 @@ type SliceKernelPasskeyPrepareUserOperationParameters = {
     }
   | { callData?: never; calls: readonly SliceAccountClientCall[] }
 )
-
-const normalizePreparedUserOperation = (
-  userOperation: UserOperation<"0.9">
-): UserOperation<"0.9"> => {
-  if (userOperation.paymaster !== undefined) return userOperation
-
-  // Some bundlers return zero paymaster gas estimates for self-funded
-  // operations. They are not part of the operation without a paymaster and
-  // must not cross the signing or submission boundary as orphan fields.
-  const {
-    paymasterData: _paymasterData,
-    paymasterPostOpGasLimit: _paymasterPostOpGasLimit,
-    paymasterVerificationGasLimit: _paymasterVerificationGasLimit,
-    ...selfFundedUserOperation
-  } = userOperation
-  return selfFundedUserOperation
-}
 
 const normalizeAddress = (address: string) => address.toLowerCase()
 
@@ -325,7 +309,7 @@ export const createSliceKernelPasskeyTransport = ({
     if (!bundlerClient.prepareUserOperation) {
       throw new Error("Bundler client cannot prepare user operations.")
     }
-    const prepared = normalizePreparedUserOperation(
+    const prepared = normalizeSliceWalletUserOperation(
       await bundlerClient.prepareUserOperation(parameters)
     )
     return {

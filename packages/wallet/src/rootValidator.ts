@@ -12,6 +12,7 @@ import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import { createKernelV4Account } from "./kernel/account"
 import { encodeSliceWalletRootValidatorData } from "./protocol/accountPrediction"
 import { sliceWalletDevelopmentChainIds } from "./protocol/chains"
+import { normalizeSliceWalletUserOperation } from "./protocol/execution/utils/normalizeUserOperation"
 import type {
   SliceKernelSignatureContext,
   SliceKernelValidator,
@@ -123,38 +124,41 @@ export const getSliceWalletWebAuthnDummySignature = (chainId: number) =>
     : sliceWalletWebAuthnDummySignature
 
 export const toSliceWalletUnsignedUserOperation = (
-  userOperation: UserOperation<"0.9">
-) => ({
-  callData: userOperation.callData,
-  callGasLimit: userOperation.callGasLimit,
-  ...(userOperation.factory === undefined
-    ? {}
-    : { factory: userOperation.factory }),
-  ...(userOperation.factoryData === undefined
-    ? {}
-    : { factoryData: userOperation.factoryData }),
-  maxFeePerGas: userOperation.maxFeePerGas,
-  maxPriorityFeePerGas: userOperation.maxPriorityFeePerGas,
-  nonce: userOperation.nonce,
-  ...(userOperation.paymaster === undefined
-    ? {}
-    : { paymaster: userOperation.paymaster }),
-  ...(userOperation.paymasterData === undefined
-    ? {}
-    : { paymasterData: userOperation.paymasterData }),
-  ...(userOperation.paymasterPostOpGasLimit === undefined
-    ? {}
-    : { paymasterPostOpGasLimit: userOperation.paymasterPostOpGasLimit }),
-  ...(userOperation.paymasterVerificationGasLimit === undefined
-    ? {}
-    : {
-        paymasterVerificationGasLimit:
-          userOperation.paymasterVerificationGasLimit
-      }),
-  preVerificationGas: userOperation.preVerificationGas,
-  sender: userOperation.sender,
-  verificationGasLimit: userOperation.verificationGasLimit
-})
+  prepared: UserOperation<"0.9">
+) => {
+  const userOperation = normalizeSliceWalletUserOperation(prepared)
+  return {
+    callData: userOperation.callData,
+    callGasLimit: userOperation.callGasLimit,
+    ...(userOperation.factory === undefined
+      ? {}
+      : { factory: userOperation.factory }),
+    ...(userOperation.factoryData === undefined
+      ? {}
+      : { factoryData: userOperation.factoryData }),
+    maxFeePerGas: userOperation.maxFeePerGas,
+    maxPriorityFeePerGas: userOperation.maxPriorityFeePerGas,
+    nonce: userOperation.nonce,
+    ...(userOperation.paymaster === undefined
+      ? {}
+      : { paymaster: userOperation.paymaster }),
+    ...(userOperation.paymasterData === undefined
+      ? {}
+      : { paymasterData: userOperation.paymasterData }),
+    ...(userOperation.paymasterPostOpGasLimit === undefined
+      ? {}
+      : { paymasterPostOpGasLimit: userOperation.paymasterPostOpGasLimit }),
+    ...(userOperation.paymasterVerificationGasLimit === undefined
+      ? {}
+      : {
+          paymasterVerificationGasLimit:
+            userOperation.paymasterVerificationGasLimit
+        }),
+    preVerificationGas: userOperation.preVerificationGas,
+    sender: userOperation.sender,
+    verificationGasLimit: userOperation.verificationGasLimit
+  }
+}
 
 const normalizeMessageRequest = (
   context: Extract<SliceKernelSignatureContext, { purpose: "message" }>
