@@ -1,4 +1,5 @@
 import { getSliceWalletChainPolicy } from "./protocol/index"
+import { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
 import type { SliceWalletUnsignedUserOperation } from "./types/frame"
 
 const developmentChainIds = new Set([31_337, 31_338])
@@ -79,7 +80,9 @@ export const assertSliceWalletExecutionSafety = ({
     userOperation.maxPriorityFeePerGas > envelope.maxPriorityFeePerGas ||
     userOperation.maxPriorityFeePerGas > userOperation.maxFeePerGas
   ) {
-    throw new Error("Wallet operation exceeds the gas safety envelope.")
+    throw new SliceWalletOperationValidationError(
+      "Wallet operation exceeds the gas safety envelope."
+    )
   }
 
   const exposure = getSliceWalletUserOperationGasExposure(userOperation)
@@ -87,7 +90,9 @@ export const assertSliceWalletExecutionSafety = ({
     exposure.maxPrefundWei > envelope.maxPrefundWei ||
     exposure.maxNativeCostWei > envelope.maxNativeCostWei
   ) {
-    throw new Error("Wallet operation exceeds the gas cost safety envelope.")
+    throw new SliceWalletOperationValidationError(
+      "Wallet operation exceeds the gas cost safety envelope."
+    )
   }
   return exposure
 }

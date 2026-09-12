@@ -1,5 +1,6 @@
 import {
   type Address,
+  BaseError,
   decodeAbiParameters,
   decodeFunctionData,
   encodeAbiParameters,
@@ -10,6 +11,7 @@ import {
   sliceHex,
   toFunctionSelector
 } from "viem"
+import { SliceWalletOperationValidationError } from "./operationValidationError"
 import type { WalletCall } from "./types/policy"
 
 const erc7579ExecutionAbi = [
@@ -76,10 +78,15 @@ export const decodeErc7579WalletCalls = (
 
   if (mode.toLowerCase() === singleCallMode) {
     if (executionCalldata.length < 106) {
-      throw new Error("Malformed ERC-7579 single execution.")
+      throw new SliceWalletOperationValidationError(
+        "Malformed ERC-7579 single execution."
+      )
     }
     const target = sliceHex(executionCalldata, 0, 20)
-    if (!isAddress(target)) throw new Error("Malformed ERC-7579 target.")
+    if (!isAddress(target))
+      throw new SliceWalletOperationValidationError(
+        "Malformed ERC-7579 target."
+      )
     return [
       {
         // A native transfer or recovery no-op has exactly the 52-byte header.
@@ -97,7 +104,8 @@ export const decodeErc7579WalletCalls = (
       erc7579BatchParameters,
       executionCalldata
     )
-    if (executions.length === 0) throw new Error("ERC-7579 batch is empty.")
+    if (executions.length === 0)
+      throw new SliceWalletOperationValidationError("ERC-7579 batch is empty.")
     return executions.map((execution) => ({
       data: execution.callData,
       to: execution.target,
@@ -105,7 +113,9 @@ export const decodeErc7579WalletCalls = (
     }))
   }
 
-  throw new Error("Delegated execution mode must be CALL.")
+  throw new SliceWalletOperationValidationError(
+    "Delegated execution mode must be CALL."
+  )
 }
 
 export const decodeSliceWalletRootUserOperationCalls = ({
@@ -117,9 +127,16 @@ export const decodeSliceWalletRootUserOperationCalls = ({
 }): readonly WalletCall[] => {
   try {
     return decodeErc7579WalletCalls(callData)
-  } catch {
+  } catch (error) {
+    if (
+      !(error instanceof BaseError) &&
+      !(error instanceof SliceWalletOperationValidationError)
+    )
+      throw error
     if (callData.toLowerCase().startsWith(erc7579ExecuteSelector)) {
-      throw new Error("Malformed ERC-7579 execution wrapper.")
+      throw new SliceWalletOperationValidationError(
+        "Malformed ERC-7579 execution wrapper."
+      )
     }
     // Kernel root validation executes account-administration calldata as a
     // direct self-call instead of wrapping it in ERC-7579 execute.

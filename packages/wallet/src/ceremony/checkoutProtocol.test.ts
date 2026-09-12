@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { zeroAddress } from "viem"
 import { checkoutCeremonyFixture } from "../execution/test/checkoutCeremonyFixture"
+import { SliceWalletOperationValidationError } from "../protocol/operationValidationError"
 import {
   assertSliceWalletPreparedCheckout,
   parseSliceWalletCheckoutPrepared,
@@ -81,6 +82,6 @@ test.each(["sender", "calls", "expiry", "gas"])(
                 : {})
         }
       )
-    ).toThrow()
+    ).toThrow(SliceWalletOperationValidationError)
   }
 )

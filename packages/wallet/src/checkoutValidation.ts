@@ -8,6 +8,7 @@ import {
   type WalletCall
 } from "./protocol/index"
 import { resolveSliceWalletDeployment } from "./protocol/kernel"
+import { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
 import type { SliceWalletUnsignedUserOperation } from "./types/frame"
 
 /** Shared browser/server check for the exact operation the native ceremony reviews. */
@@ -21,25 +22,33 @@ export const assertSliceWalletPreparedCheckout = (
   userOperation: SliceWalletUnsignedUserOperation
 ) => {
   if (Date.now() >= request.expiresAt)
-    throw new Error(
+    throw new SliceWalletOperationValidationError(
       "This checkout has expired. Prepare a fresh quote before approval."
     )
   if (!isAddressEqual(userOperation.sender, request.account))
-    throw new Error("Checkout sender does not match the connected account.")
+    throw new SliceWalletOperationValidationError(
+      "Checkout sender does not match the connected account."
+    )
   if (!isKernelRootValidationNonce(userOperation.nonce))
-    throw new Error("Checkout requires a root-validation nonce.")
+    throw new SliceWalletOperationValidationError(
+      "Checkout requires a root-validation nonce."
+    )
   if (
     userOperation.paymaster !== undefined ||
     userOperation.paymasterData !== undefined ||
     userOperation.paymasterPostOpGasLimit !== undefined ||
     userOperation.paymasterVerificationGasLimit !== undefined
   )
-    throw new Error("Checkout requires a canonical self-funded operation.")
+    throw new SliceWalletOperationValidationError(
+      "Checkout requires a canonical self-funded operation."
+    )
   if (
     (userOperation.factory === undefined) !==
     (userOperation.factoryData === undefined)
   )
-    throw new Error("Checkout factory fields are incomplete.")
+    throw new SliceWalletOperationValidationError(
+      "Checkout factory fields are incomplete."
+    )
   if (
     userOperation.factory !== undefined &&
     !isAddressEqual(
@@ -48,7 +57,9 @@ export const assertSliceWalletPreparedCheckout = (
       resolveSliceWalletDeployment({ chainId: request.chainId }).factory
     )
   )
-    throw new Error("Checkout requires the pinned Slice wallet factory.")
+    throw new SliceWalletOperationValidationError(
+      "Checkout requires the pinned Slice wallet factory."
+    )
   assertSliceWalletExecutionSafety({ chainId: request.chainId, userOperation })
   const calls = decodeSliceWalletRootUserOperationCalls({
     account: request.account,
@@ -66,7 +77,9 @@ export const assertSliceWalletPreparedCheckout = (
       )
     })
   )
-    throw new Error("Prepared checkout changed the reviewed calls.")
+    throw new SliceWalletOperationValidationError(
+      "Prepared checkout changed the reviewed calls."
+    )
   return getUserOperationHash({
     chainId: request.chainId,
     entryPointAddress: sliceWalletEntryPoint.address,

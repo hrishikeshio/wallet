@@ -16,6 +16,7 @@ export {
   signSliceWalletP256
 } from "./p256"
 export { createSliceWalletPermissionAccount } from "./permissionAccount"
+export { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
 export * from "./protocol/server"
 export { createSliceWalletAccountBundler } from "./provider/accountBundler"
 export { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
