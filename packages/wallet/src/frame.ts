@@ -6,5 +6,6 @@ export { createSliceWalletCeremonyRootSigner } from "./ceremony/rootSignerClient
 export * from "./frame/controller"
 export * from "./frame/protocol"
 export * from "./frame/sessionStore"
+export { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
 export { resolveSliceWalletIdOrigin } from "./provider/idOrigin"
 export type * from "./types"

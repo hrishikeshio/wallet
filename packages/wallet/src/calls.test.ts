@@ -1,6 +1,8 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
+import * as viem from "viem"
 import { zeroAddress } from "viem"
 import { encodeKernelCalls } from "./kernel/execution"
+import { SliceWalletOperationValidationError } from "./protocol"
 import {
   decodeErc7579WalletCalls,
   decodeSliceWalletRootUserOperationCalls
@@ -24,10 +26,37 @@ test("single execution preserves native value with empty and nonempty calldata",
   }
 })
 test("a truncated execution cannot fall back to account administration", () => {
-  expect(() =>
+  const decode = () =>
     decodeSliceWalletRootUserOperationCalls({
       account,
       callData: "0xe9ae5c5300"
     })
-  ).toThrow("Malformed ERC-7579 execution wrapper")
+  expect(decode).toThrow(SliceWalletOperationValidationError)
+  expect(decode).toThrow("Malformed ERC-7579 execution wrapper")
+})
+
+test("unexpected decoder faults are rethrown instead of becoming account administration", () => {
+  const failure = new Error("unexpected decoder failure")
+  const decode = spyOn(viem, "decodeFunctionData").mockImplementationOnce(
+    () => {
+      throw failure
+    }
+  )
+  try {
+    expect(() =>
+      decodeSliceWalletRootUserOperationCalls({
+        account,
+        callData: "0x12345678"
+      })
+    ).toThrow(failure)
+    expect(decode).toHaveBeenCalledTimes(1)
+  } finally {
+    decode.mockRestore()
+  }
+})
+
+test("non-execute account administration still uses the direct root call", () => {
+  expect(
+    decodeSliceWalletRootUserOperationCalls({ account, callData: "0x12345678" })
+  ).toEqual([{ to: account, data: "0x12345678", value: 0n }])
 })
