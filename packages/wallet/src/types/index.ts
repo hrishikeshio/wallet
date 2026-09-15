@@ -1,5 +1,6 @@
 export type * from "./account"
 export type * from "./accountClient"
+export type * from "./assets"
 export type * from "./bundler"
 export type * from "./ceremony"
 export type * from "./ceremonyExtension"

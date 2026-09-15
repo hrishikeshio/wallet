@@ -16,6 +16,7 @@ import {
   sliceWalletSimulationStaticCallProxy
 } from "./protocol/constants"
 import type { SliceWalletProtocolValue } from "./protocol/index"
+import { parseSliceWalletTokenSymbol } from "./tokenMetadata"
 import type { SliceWalletSimulationAsset } from "./types"
 
 type ProtocolRecord = { readonly [key: string]: SliceWalletProtocolValue }
@@ -42,19 +43,7 @@ export type SliceWalletSnapshotValues = {
   tokenBalances: Map<string, bigint>
 }
 
-export const parseSliceWalletSimulationTokenSymbol = (value: string) => {
-  const symbol = value.trim()
-  return symbol.length > 0 &&
-    symbol.length <= 32 &&
-    [...symbol].every((character) => {
-      // Printable ASCII only: rejects homoglyphs and control characters that
-      // could impersonate a different asset in the confirmation frame.
-      const code = character.charCodeAt(0)
-      return code >= 33 && code <= 126
-    })
-    ? symbol
-    : null
-}
+export { parseSliceWalletTokenSymbol as parseSliceWalletSimulationTokenSymbol } from "./tokenMetadata"
 
 type Aggregate3Call = {
   allowFailure: boolean
@@ -238,7 +227,7 @@ export const getSliceWalletSimulationSnapshotPlan = ({
                 functionName: "decimals"
               })
             } else {
-              entry.symbol = parseSliceWalletSimulationTokenSymbol(
+              entry.symbol = parseSliceWalletTokenSymbol(
                 decodeFunctionResult({
                   abi: erc20Abi,
                   data: result.returnData,

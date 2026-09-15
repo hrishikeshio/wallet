@@ -1,5 +1,6 @@
 export * from "./account"
 export * from "./accountActivity"
+export * from "./assetReads"
 export * from "./ceremony/accountClient"
 export * from "./ceremony/broker"
 export * from "./ceremony/checkoutProtocol"
