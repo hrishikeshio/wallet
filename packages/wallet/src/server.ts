@@ -11,6 +11,11 @@ export {
 } from "./deviceValidator"
 export { encodeKernelCalls } from "./kernel/execution"
 export {
+  createSliceWalletNativeTransferIdentity,
+  parseSliceWalletNativeTransferAmount,
+  reconcileSliceWalletNativeTransferReceipt
+} from "./nativeTransfer"
+export {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair,
   signSliceWalletP256
