@@ -156,10 +156,7 @@ export const classifySliceWalletCredentialRows = async ({
       const codeResult = codeResults[index]
       if (codeResult?.status !== "available") return
       if (codeResult.code === undefined || codeResult.code === "0x") {
-        if (
-          credential.registrationKind === "device" ||
-          credential.recoverySignerAddress === null
-        ) {
+        if (credential.registrationKind === "device") {
           statuses[index] = "inactive"
           return
         }
@@ -172,7 +169,7 @@ export const classifySliceWalletCredentialRows = async ({
             },
             index: BigInt(credential.accountIndex),
             factoryVersion: deployments[index]?.profile.id,
-            recoverySignerAddress: credential.recoverySignerAddress
+            recoverySignerAddress: credential.recoverySignerAddress ?? undefined
           })
           statuses[index] = isAddressEqual(derived, credential.accountAddress)
             ? "active"

@@ -11,6 +11,7 @@ import {
 import {
   buildRecoveryPermissionInitConfig,
   predictSliceWalletKernelAccountAddress,
+  resolveSliceWalletRecoveryAccount,
   sliceWalletKernelAddresses,
   sliceWalletKernelProxyInitCodeHash
 } from "./protocol/index"
@@ -66,6 +67,61 @@ const developmentClient = createPublicClient({
 })
 
 describe("KernelUUPS v4 account prediction", () => {
+  test("preserves passkey-only factory data when recovery is installed later", async () => {
+    const account = await createSliceWalletRegisteredKernelAccount({
+      chainId: parameters.chainId,
+      client,
+      credential: parameters.credential
+    })
+    const predicted = await predictSliceWalletKernelAccountAddress({
+      chainId: parameters.chainId,
+      credential: parameters.credential
+    })
+    expect(predicted).toBe(account.address)
+    expect(predicted).not.toBe(vectors[0][1])
+    const resolved = await resolveSliceWalletRecoveryAccount({
+      ...parameters,
+      account: predicted,
+      accountIndex: 0
+    })
+    expect(resolved).toEqual({ account: predicted, initConfig: [] })
+    const sibling = await resolveSliceWalletRecoveryAccount({
+      ...parameters,
+      account: predicted,
+      accountIndex: 0,
+      index: 7n
+    })
+    const expectedSibling = await createSliceWalletRegisteredKernelAccount({
+      chainId: parameters.chainId,
+      client,
+      credential: parameters.credential,
+      index: 7n
+    })
+    expect(sibling.account).toBe(expectedSibling.address)
+    const args = await account.getFactoryArgs()
+    const decoded = decodeFunctionData({
+      abi: kernelFactoryAbi,
+      data: args.factoryData ?? "0x"
+    })
+    expect(decoded.args[0]).toHaveLength(1)
+    await expect(
+      resolveSliceWalletRecoveryAccount({
+        ...parameters,
+        account: "0x0000000000000000000000000000000000000002",
+        accountIndex: 0
+      })
+    ).rejects.toThrow("does not match")
+  })
+  test("retains recovery-at-creation lineage and permission installs", async () => {
+    const resolved = await resolveSliceWalletRecoveryAccount({
+      ...parameters,
+      account: vectors[0][1],
+      accountIndex: 0,
+      index: 7n
+    })
+    expect(resolved.account).toBe(vectors[2][1])
+    expect(resolved.initConfig).toHaveLength(3)
+  })
   test("matches pinned release factory vectors", async () => {
     expect(sliceWalletKernelProxyInitCodeHash).toBe(
       "0x95b9b5003472f9fd900f2a6ac4b9afdfa2c4188e6bcc115d2fc87bf420846ed8"

@@ -99,6 +99,9 @@ const createRuntime = () => {
       wallet: { rootAccount: { address: account } }
     })),
     cancelPendingCeremony: mock(() => {}),
+    prewarmConnect: mock(async () => {}),
+    cancelPrewarm: mock(() => {}),
+    waitForOnboarding: mock(async () => {}),
     continueInPopup: mock(async () => userOperationHash),
     createGrant,
     destroy: mock(() => {}),
@@ -265,6 +268,31 @@ describe("Slice Wallet provider dispatch", () => {
       request(provider, "wallet_connect", [{ capabilities: {}, version: "2" }]),
       -32602
     )
+  })
+
+  test("forwards app branding with plain and capability-bearing connections", async () => {
+    for (const method of ["eth_requestAccounts", "wallet_connect"]) {
+      const { provider, runtime } = createProvider()
+      await request(provider, method, [
+        {
+          appLogo: "/brand.svg",
+          ...(method === "wallet_connect"
+            ? { version: "1", capabilities: {} }
+            : {})
+        }
+      ])
+      expect(runtime.connect).toHaveBeenCalledWith("/brand.svg", false)
+      await request(provider, method, [
+        {
+          appLogo: "/brand.svg",
+          allowWalletSelection: true,
+          ...(method === "wallet_connect"
+            ? { version: "1", capabilities: {} }
+            : {})
+        }
+      ])
+      expect(runtime.connect).toHaveBeenLastCalledWith("/brand.svg", true)
+    }
   })
 
   test("uses the standalone parser for required and optional connect-time grants", async () => {

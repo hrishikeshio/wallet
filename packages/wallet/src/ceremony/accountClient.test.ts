@@ -62,7 +62,7 @@ const createWindow = (
       port.start()
     }
   })
-  return Object.assign(Object.create(null) as Window, {
+  const window = Object.assign(Object.create(null) as Window, {
     addEventListener: (type: string, listener: EventListener) => {
       if (type === "message") {
         onWindowMessage = listener as (
@@ -71,6 +71,7 @@ const createWindow = (
       }
     },
     crypto: globalThis.crypto,
+    location: { origin: "https://app.example" },
     matchMedia: () => ({ matches: false }),
     navigator: {
       userActivation: { isActive: true },
@@ -97,6 +98,7 @@ const createWindow = (
       }
     }
   })
+  return { window, popup }
 }
 
 const registryFetch = Object.assign(
@@ -120,8 +122,84 @@ const registryFetch = Object.assign(
 ) satisfies typeof fetch
 
 describe("Slice wallet account ceremony-extension coordination", () => {
+  it("opens the ceremony while the signer loads but does not enable approval yet", async () => {
+    let ready = () => {}
+    const signerReady = new Promise<void>((resolve) => {
+      ready = resolve
+    })
+    const received = mock(
+      (
+        _message: SliceWalletProtocolValue,
+        _reply: (value: SliceWalletProtocolValue) => void,
+        reject: () => void
+      ) => reject()
+    )
+    const { window, popup } = createWindow(received)
+    const connection = connectSliceWalletAccount({
+      chainId: 8453,
+      fetch: registryFetch,
+      idOrigin: "https://id.slice.so",
+      signerReady,
+      timeoutMs: 1000,
+      window
+    })
+    void connection.catch(() => undefined)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(window.open).toHaveBeenCalledTimes(1)
+    expect(received).not.toHaveBeenCalled()
+    ready()
+    await expect(connection).rejects.toMatchObject({ code: 4001 })
+    expect(received).toHaveBeenCalledTimes(1)
+    expect(popup.close).toHaveBeenCalledTimes(1)
+  })
+
+  it("closes the visible ceremony if signer initialization fails", async () => {
+    const { window, popup } = createWindow(() => {})
+    const signerReady = Promise.reject(new Error("Signer failed"))
+    void signerReady.catch(() => undefined)
+    await expect(
+      connectSliceWalletAccount({
+        chainId: 8453,
+        fetch: registryFetch,
+        idOrigin: "https://id.slice.so",
+        signerReady,
+        timeoutMs: 1000,
+        window
+      })
+    ).rejects.toThrow("Signer failed")
+    expect(popup.close).toHaveBeenCalledTimes(1)
+  })
+  it("only offers wallet selection on an explicitly enabled initial connection", async () => {
+    for (const options of [
+      {},
+      { allowWalletSelection: true },
+      { allowWalletSelection: true, requestedAccount: account }
+    ]) {
+      const { window, popup } = createWindow((_message, _reply, reject) =>
+        reject()
+      )
+      await expect(
+        connectSliceWalletAccount({
+          ...options,
+          chainId: 8453,
+          fetch: registryFetch,
+          idOrigin: "https://id.slice.so",
+          extension: { prepare: () => new Promise(() => undefined) },
+          timeoutMs: 100,
+          window
+        })
+      ).rejects.toMatchObject({ code: 4001 })
+      expect(
+        new URL(popup.location.href).searchParams.get("allowWalletSelection")
+      ).toBe(
+        options.allowWalletSelection && !options.requestedAccount ? "1" : null
+      )
+      expect(popup.close).toHaveBeenCalledTimes(1)
+    }
+  })
+
   it("rejects cancellation without waiting for extension preparation", async () => {
-    const window = createWindow((message, _reply, reject) => {
+    const { window, popup } = createWindow((message, _reply, reject) => {
       if (
         typeof message === "object" &&
         message !== null &&
@@ -133,6 +211,7 @@ describe("Slice wallet account ceremony-extension coordination", () => {
     })
 
     const connection = connectSliceWalletAccount({
+      appLogo: "/brand.svg",
       chainId: 8453,
       fetch: registryFetch,
       idOrigin: "https://id.slice.so",
@@ -147,10 +226,13 @@ describe("Slice wallet account ceremony-extension coordination", () => {
       code: 4001,
       message: "User rejected the request"
     })
+    expect(new URL(popup.location.href).searchParams.get("appLogo")).toBe(
+      "https://app.example/brand.svg"
+    )
   })
 
   it("returns preparation_failed when preparation rejects", async () => {
-    const window = createWindow((message, reply) => {
+    const { window } = createWindow((message, reply) => {
       if (
         typeof message === "object" &&
         message !== null &&
@@ -179,7 +261,7 @@ describe("Slice wallet account ceremony-extension coordination", () => {
 
   it("returns timed_out when consent preparation misses the coordinator window", async () => {
     let replied = false
-    const window = createWindow((message, reply) => {
+    const { window } = createWindow((message, reply) => {
       if (
         !replied &&
         typeof message === "object" &&

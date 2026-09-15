@@ -1523,6 +1523,10 @@ const createRuntimeFixture = (
       connectWithExtension: mock(async () => null as never),
       createGrant: mock(async () => null as never),
       destroy: mock(() => undefined),
+      prewarmConnect: mock(async () => {}),
+      cancelPrewarm: mock(() => {}),
+      waitForOnboarding: mock(async () => {}),
+      closeOnboarding: mock(() => {}),
       forwardRpc: mock(async () => ({ handled: false as const })),
       getAccounts: mock(async () => [account]),
       getCallsStatus: mock(async (id: string) => {
@@ -1563,13 +1567,48 @@ const createRuntimeFixture = (
 }
 
 describe("multichain provider runtime routing", () => {
+  test("connects a passkey-only account without requiring recovery enrollment", async () => {
+    const seed = storedAccount(account)
+    const derived = await deriveSliceWalletRegistryAccountAddress({
+      client: createPublicClient({
+        chain: base,
+        transport: custom({
+          request: async () => {
+            throw new Error("Unexpected RPC")
+          }
+        })
+      }),
+      credential: seed
+    })
+    const credential = { ...seed, accountAddress: derived.address }
+    const runtime = createSliceWalletProviderRuntime(config, {
+      acquireFrame: async () => ({
+        destroy: () => undefined,
+        request: async () => null
+      }),
+      connectAccount: async () => credential
+    })
+    const wallet = await runtime.connect()
+    expect(wallet.rootAccount.address).toBe(credential.accountAddress)
+    expect(readStoredSliceWalletAccount(storage)).toMatchObject({
+      accountAddress: credential.accountAddress,
+      recoveryPermissionId: null,
+      recoverySignerAddress: null
+    })
+    runtime.destroy()
+  })
+
   test("forwards the configured ceremony surface to account connection", async () => {
     const stopped = new Error("stop after capturing account ceremony input")
     const connectAccount = mock(async () => {
       throw stopped
     })
     const runtime = createSliceWalletProviderRuntime(
-      { ...config, ceremonyMode: "auto" },
+      {
+        ...config,
+        ceremonyMode: "auto",
+        appLogo: "https://app.example/config.svg"
+      },
       {
         acquireFrame: async () => ({
           destroy: () => undefined,
@@ -1583,8 +1622,32 @@ describe("multichain provider runtime routing", () => {
     expect(connectAccount).toHaveBeenCalledWith(
       expect.objectContaining({
         ceremonyMode: "auto",
+        appLogo: "https://app.example/config.svg",
         document: config.document
       })
+    )
+    await expect(
+      runtime.connect("https://app.example/request.svg")
+    ).rejects.toBe(stopped)
+    expect(connectAccount).toHaveBeenLastCalledWith(
+      expect.objectContaining({ appLogo: "https://app.example/request.svg" })
+    )
+    await expect(
+      runtime.connectWithExtension({
+        appLogo: "https://app.example/session.svg",
+        allowWalletSelection: true,
+        prepared: null
+      })
+    ).rejects.toBe(stopped)
+    expect(connectAccount).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        appLogo: "https://app.example/session.svg",
+        allowWalletSelection: true
+      })
+    )
+    await expect(runtime.connect(undefined, true)).rejects.toBe(stopped)
+    expect(connectAccount).toHaveBeenLastCalledWith(
+      expect.objectContaining({ allowWalletSelection: true })
     )
   })
 

@@ -10,6 +10,26 @@ export class SliceWalletUserRejectedRequestError extends Error {
 const userRejectedRequestPattern =
   /(?:user (?:rejected|denied)(?: the)? (?:request|transaction(?: signature)?)|(?:request|transaction(?: signature)?) (?:rejected|denied) by user)/i
 
+const walletSelectionMessage = "User requested wallet selection."
+
+export const isWalletSelectionRequestedError = <Value>(
+  error: Value
+): boolean => {
+  const seen = new Set<Error>()
+  let current: Error | null = error instanceof Error ? error : null
+  while (current && !seen.has(current)) {
+    seen.add(current)
+    if (
+      hasErrorCode(current) &&
+      current.code === 4001 &&
+      current.message === walletSelectionMessage
+    )
+      return true
+    current = hasErrorCause(current) ? current.cause : null
+  }
+  return false
+}
+
 type ErrorWithCode = Error & { code: number }
 type ErrorWithCause = Error & { cause: Error }
 
@@ -54,6 +74,8 @@ export const toSliceWalletCeremonyError = ({
   code: string
   message: string
 }) =>
-  code === "user_rejected"
-    ? new SliceWalletUserRejectedRequestError(message)
-    : new Error(message)
+  code === "wallet_selection_requested"
+    ? new SliceWalletUserRejectedRequestError(walletSelectionMessage)
+    : code === "user_rejected"
+      ? new SliceWalletUserRejectedRequestError(message)
+      : new Error(message)

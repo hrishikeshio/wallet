@@ -68,7 +68,10 @@ describe("Slice Wallet ceremony broker", () => {
       resume: async () => result
     })
     cancelled.cancel()
-    await expect(cancelledResult).rejects.toThrow("cancelled")
+    await expect(cancelledResult).rejects.toMatchObject({
+      code: 4001,
+      message: "Slice Wallet ceremony was cancelled."
+    })
 
     const timedOut = createSliceWalletCeremonyBroker({ timeoutMs: 1 })
     const timedOutResult = timedOut.defer({

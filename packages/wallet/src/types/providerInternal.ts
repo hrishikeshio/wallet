@@ -21,6 +21,7 @@ export type SliceWalletProviderChainConfig = {
 }
 
 export type SliceWalletProviderConfig = {
+  appLogo?: string
   ceremonyMode?: SliceWalletCeremonyMode
   chains: readonly SliceWalletProviderChainConfig[]
   defaultChainId: number

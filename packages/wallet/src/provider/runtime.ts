@@ -22,8 +22,11 @@ import {
 } from "viem/account-abstraction"
 import {
   connectSliceWalletAccount,
+  prewarmSliceWalletAccount,
   requestSliceWalletCeremonyExtension
 } from "../ceremony/accountClient"
+import { createAccountOnboarding } from "../ceremony/accountOnboarding"
+import { createAccountSurfaceCache } from "../ceremony/accountSurface"
 import { createSliceWalletCeremonyBroker } from "../ceremony/broker"
 import { authorizeSliceWalletSessions } from "../ceremony/client"
 import { parseSliceWalletFrameSession } from "../ceremony/protocol"
@@ -631,6 +634,8 @@ const createSliceWalletChainRuntime = (
   let activeWallet: ActiveWallet | null = null
   let hydrationPromise: Promise<ActiveWallet | null> | null = null
   let framePromise: Promise<SliceWalletSignerFrameClient> | null = null
+  const surfaceCache = createAccountSurfaceCache()
+  const onboarding = createAccountOnboarding()
 
   const createRootAccount = async (
     credential: SliceWalletRegistryCredential
@@ -880,9 +885,9 @@ const createSliceWalletChainRuntime = (
     wallet: ActiveWallet,
     connected: SliceWalletConnectedAccount
   ) => {
-    if (connected.recovery === undefined) {
-      throw new Error("Complete recovery enrollment before connecting.")
-    }
+    // Recovery is optional and can be installed after the account is created.
+    // Registry recovery fields describe the immutable factory configuration.
+    if (connected.recovery === undefined) return
     if (
       wallet.credential.recoveryPermissionId !== null &&
       (wallet.credential.recoveryPermissionId.toLowerCase() !==
@@ -895,17 +900,28 @@ const createSliceWalletChainRuntime = (
   }
 
   const chooseAccount = async (
-    extension?: SliceWalletCeremonyExtensionInput
+    extension?: SliceWalletCeremonyExtensionInput,
+    appLogo = extension?.appLogo ?? config.appLogo,
+    allowWalletSelection = extension?.allowWalletSelection ?? false
   ) => {
     const generation = config.getAccountGeneration()
-    await getFrame()
+    const signerReady = getFrame().then(() => undefined)
+    void signerReady.catch(() => undefined)
     const extensionRoute = getExtensionRoute(config, browserWindow)
+    // Extension popups can use their opener's signer as soon as the channel
+    // connects. Preserve that contract; hosted dialogs use the readiness gate.
+    if (extensionRoute !== undefined) await signerReady
     const connected = await (
       dependencies.connectAccount ?? connectSliceWalletAccount
     )({
+      ...(allowWalletSelection ? { allowWalletSelection: true } : {}),
+      ...(appLogo === undefined ? {} : { appLogo }),
       ceremonyBroker: config.ceremonyBroker,
       ceremonyMode: config.ceremonyMode,
       chainId: config.chain.id,
+      signerReady,
+      surfaceCache,
+      onboarding,
       document: browserDocument,
       ...(extensionRoute === undefined ? {} : { extensionRoute }),
       fetch: fetchImpl,
@@ -913,12 +929,17 @@ const createSliceWalletChainRuntime = (
       ...(extension === undefined ? {} : { extension }),
       window: browserWindow
     })
-    const wallet = await toActiveWallet(connected)
-    await ensureRecovery(wallet, connected)
-    if (config.getAccountGeneration() !== generation) {
-      throw new Error("Wallet account selection was superseded.")
+    try {
+      const wallet = await toActiveWallet(connected)
+      await ensureRecovery(wallet, connected)
+      if (config.getAccountGeneration() !== generation) {
+        throw new Error("Wallet account selection was superseded.")
+      }
+      return { connected, wallet }
+    } catch (error) {
+      onboarding.close()
+      throw error
     }
-    return { connected, wallet }
   }
 
   const commitAccount = ({
@@ -940,7 +961,9 @@ const createSliceWalletChainRuntime = (
     return wallet
   }
 
-  const connect = async () => {
+  const connect = async (appLogo?: string, allowWalletSelection = false) => {
+    if (allowWalletSelection)
+      return commitAccount(await chooseAccount(undefined, appLogo, true))
     const hydrated = await hydrate()
     if (hydrated !== null) {
       const lockState = await (await getFrame()).request({
@@ -948,14 +971,14 @@ const createSliceWalletChainRuntime = (
         params: { account: hydrated.rootAccount.address }
       })
       if (lockState === "unlocked") return hydrated
-      return commitAccount(await chooseAccount())
+      return commitAccount(await chooseAccount(undefined, appLogo))
     }
     if (readStoredSliceWalletAccount(storage) !== null) {
       throw new Error(
         "Slice Wallet account hydration is temporarily unavailable."
       )
     }
-    return commitAccount(await chooseAccount())
+    return commitAccount(await chooseAccount(undefined, appLogo))
   }
 
   const connectWithExtension = async (
@@ -979,10 +1002,16 @@ const createSliceWalletChainRuntime = (
     const wallet = await requireActiveWallet()
     // Hydration after a reload restores metadata without mounting the signer.
     // The consent ceremony needs that frame to complete its unlock handshake.
-    await getFrame()
+    const signerReady = getFrame().then(() => undefined)
+    void signerReady.catch(() => undefined)
     const extensionRoute = getExtensionRoute(config, browserWindow)
+    if (extensionRoute !== undefined) await signerReady
     return requestSliceWalletCeremonyExtension({
+      ...((extension.appLogo ?? config.appLogo) === undefined
+        ? {}
+        : { appLogo: extension.appLogo ?? config.appLogo }),
       account: wallet.rootAccount.address,
+      signerReady,
       ceremonyBroker: config.ceremonyBroker,
       ceremonyMode: config.ceremonyMode,
       chainId: config.chain.id,
@@ -2191,12 +2220,39 @@ const createSliceWalletChainRuntime = (
 
   return {
     chainId: config.chain.id,
+    waitForOnboarding: () => onboarding.wait(),
+    closeOnboarding: () => onboarding.close(),
+    prewarmConnect: async (
+      extension?: SliceWalletCeremonyExtensionInput,
+      allowWalletSelection = false
+    ) => {
+      const signerReady = getFrame().then(() => undefined)
+      void signerReady.catch(() => {})
+      await prewarmSliceWalletAccount({
+        surfaceCache,
+        onboarding,
+        signerReady,
+        extension,
+        allowWalletSelection,
+        appLogo: extension?.appLogo ?? config.appLogo,
+        ceremonyBroker: config.ceremonyBroker,
+        ceremonyMode: config.ceremonyMode,
+        chainId: config.chain.id,
+        document: browserDocument,
+        extensionRoute: getExtensionRoute(config, browserWindow),
+        idOrigin,
+        window: browserWindow
+      })
+    },
+    cancelPrewarm: () => surfaceCache.destroy(),
     chooseAccount,
     commitAccount,
     connect,
     connectWithExtension,
     createGrant,
     destroy: () => {
+      surfaceCache.destroy()
+      onboarding.close()
       void framePromise?.then((frame) => frame.destroy()).catch(() => {})
       framePromise = null
       hydrationPromise = null
@@ -2436,13 +2492,36 @@ export const createSliceWalletProviderRuntime = (
     get chainId() {
       return activeChainId
     },
-    connect: () => getChainRuntime().connect(),
+    prewarmConnect: (
+      options: {
+        chainId?: number
+        extension?: SliceWalletCeremonyExtensionInput
+        allowWalletSelection?: boolean
+      } = {}
+    ) =>
+      getChainRuntime(options.chainId).prewarmConnect(
+        options.extension,
+        options.allowWalletSelection
+      ),
+    cancelPrewarm: () => {
+      for (const runtime of runtimes.values()) runtime.cancelPrewarm()
+    },
+    waitForOnboarding: async () => {
+      await Promise.all(
+        [...runtimes.values()].map((runtime) => runtime.waitForOnboarding())
+      )
+    },
+    connect: (appLogo?: string, allowWalletSelection?: boolean) =>
+      getChainRuntime().connect(appLogo, allowWalletSelection),
     connectWithExtension: (extension: SliceWalletCeremonyExtensionInput) =>
       getChainRuntime().connectWithExtension(extension),
     requestExtension: (extension: SliceWalletCeremonyExtensionInput) =>
       getChainRuntime().requestExtension(extension),
     continueInPopup: () => ceremonyBroker.continueInPopup(),
-    cancelPendingCeremony: () => ceremonyBroker.cancel(),
+    cancelPendingCeremony: () => {
+      ceremonyBroker.cancel()
+      for (const runtime of runtimes.values()) runtime.closeOnboarding()
+    },
     createGrant: (
       ...args: Parameters<SliceWalletChainRuntime["createGrant"]>
     ) => getChainRuntime().createGrant(...args),

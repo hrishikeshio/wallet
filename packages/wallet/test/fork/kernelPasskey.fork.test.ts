@@ -29,6 +29,7 @@ import {
   createSliceWalletRegisteredKernelAccount,
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair,
+  getRecoveryConfig,
   getRecoveryState,
   getSliceWalletCredentialIdHash,
   getSliceWalletRootValidatorPublicKey,
@@ -37,6 +38,7 @@ import {
   signSliceWalletP256,
   toSliceWalletDeviceSigner
 } from "@slicekit/wallet"
+import { encodeKernelInstallPackagesCall } from "@slicekit/wallet/kernel"
 import {
   type Address,
   bytesToHex,
@@ -545,172 +547,209 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     ).resolves.toMatchObject({ calls: [] })
   }, 240_000)
 
-  it("cancels and executes root rotation through the recovery timelock", async () => {
-    const publicClient = createForkPublicClient()
-    const testClient = createTestClient({
-      chain: base,
-      mode: "anvil",
-      transport: http(rpcUrl)
-    })
-    const rootKey = await generateSliceWalletP256KeyPair()
-    const recoveryKey = generatePrivateKey()
-    const recoverySigner = privateKeyToAccount(recoveryKey)
-    const rootCredential = {
-      credentialIdHash: sha256(
-        stringToHex(`slice-kernel-v4-recovery-root-${accountSeed}`)
-      ),
-      publicKey: rootKey.publicKeyHex
-    }
-    const recoveryTimelock = { delaySec: 2, expirationSec: 120 }
-    const recoveryInit = await buildRecoveryPermissionInitConfig({
-      recoverySignerAddress: recoverySigner.address,
-      recoveryTimelock
-    })
-    const rootAccount = await createSliceWalletRegisteredKernelAccount({
-      chainId: base.id,
-      client: publicClient,
-      credential: rootCredential,
-      initConfig: recoveryInit.initConfig,
-      rootSigner: (challenge) =>
-        encodeSliceWalletSyntheticWebAuthnSignature({
-          chainId: base.id,
-          challenge,
-          key: rootKey.privateKey,
-          origin: "https://id.slice.so",
-          rpId: "id.slice.so",
-          usePrecompiled: false
-        })
-    })
-    await depositToEntryPoint(rootAccount.address)
-    expect(
-      await submitUserOperation(
-        await buildUserOperation({
-          account: rootAccount,
-          calls: [{ data: "0x", to: recipient, value: 0n }],
-          factoryArgs: await rootAccount.getFactoryArgs()
-        })
-      )
-    ).toBe(true)
-
-    const recoveryAccount = await createDeployedRecoveryPermissionAccount({
-      accountIndex: 0n,
-      address: rootAccount.address,
-      chainId: base.id,
-      client: publicClient,
-      recoveryPrivateKey: recoveryKey,
-      recoverySignerAddress: recoverySigner.address,
-      recoveryTimelock
-    })
-    expect(recoveryAccount.recoveryPermissionId).toBe(recoveryInit.permissionId)
-    const newRootKey = await generateSliceWalletP256KeyPair()
-    const newCredential = {
-      credentialIdHash: sha256(
-        stringToHex(`slice-kernel-v4-recovery-new-${accountSeed}`)
-      ),
-      publicKey: newRootKey.publicKeyHex
-    }
-    const calls = buildRecoveryRotationCalls(newCredential)
-    const callData = await recoveryAccount.encodeCalls(calls)
-    const firstNonce = (await recoveryAccount.getNonce()) + 1n
-    expect(
-      await submitUserOperation(
-        await buildRecoveryProposalUserOperation({
-          account: recoveryAccount,
-          callData,
-          chainId: base.id,
-          gas: recoveryGas,
-          nonce: firstNonce
-        })
-      )
-    ).toBe(true)
-    await expect(
-      getRecoveryState({
-        account: rootAccount.address,
-        callData,
-        client: publicClient,
-        nonce: firstNonce,
-        permissionId: recoveryAccount.recoveryPermissionId
+  it.each([true, false])(
+    "cancels and executes root rotation through the recovery timelock (recovery at creation: %s)",
+    async (recoveryAtCreation) => {
+      const publicClient = createForkPublicClient()
+      const testClient = createTestClient({
+        chain: base,
+        mode: "anvil",
+        transport: http(rpcUrl)
       })
-    ).resolves.toMatchObject({ status: "pending" })
-
-    await expect(
-      submitUserOperation(
-        await buildRecoveryUserOperation({
-          account: recoveryAccount,
-          calls,
-          chainId: base.id,
-          gas: recoveryGas
-        })
-      )
-    ).rejects.toThrow()
-    expect(
-      await submitUserOperation(
-        await buildRecoveryUserOperation({
-          account: rootAccount,
-          calls: [
-            buildRecoveryCancelCall({
-              account: rootAccount.address,
-              callData,
-              nonce: firstNonce,
-              permissionId: recoveryAccount.recoveryPermissionId
-            })
-          ],
-          chainId: base.id,
-          gas: recoveryGas
-        })
-      )
-    ).toBe(true)
-    await expect(
-      getRecoveryState({
-        account: rootAccount.address,
-        callData,
-        client: publicClient,
-        nonce: firstNonce,
-        permissionId: recoveryAccount.recoveryPermissionId
+      const rootKey = await generateSliceWalletP256KeyPair()
+      const recoveryKey = generatePrivateKey()
+      const recoverySigner = privateKeyToAccount(recoveryKey)
+      const rootCredential = {
+        credentialIdHash: sha256(
+          stringToHex(`slice-kernel-v4-recovery-root-${accountSeed}`)
+        ),
+        publicKey: rootKey.publicKeyHex
+      }
+      const recoveryTimelock = { delaySec: 2, expirationSec: 120 }
+      const recoveryInit = await buildRecoveryPermissionInitConfig({
+        recoverySignerAddress: recoverySigner.address,
+        recoveryTimelock
       })
-    ).resolves.toMatchObject({ status: "cancelled" })
-
-    const secondNonce = (await recoveryAccount.getNonce()) + 1n
-    expect(
-      await submitUserOperation(
-        await buildRecoveryProposalUserOperation({
-          account: recoveryAccount,
-          callData,
-          chainId: base.id,
-          gas: recoveryGas,
-          nonce: secondNonce
-        })
-      )
-    ).toBe(true)
-    await testClient.increaseTime({ seconds: recoveryTimelock.delaySec + 1 })
-    await testClient.mine({ blocks: 1 })
-    expect(
-      await submitUserOperation(
-        await buildRecoveryUserOperation({
-          account: recoveryAccount,
-          calls,
-          chainId: base.id,
-          gas: recoveryGas
-        })
-      )
-    ).toBe(true)
-    await expect(
-      getRecoveryState({
-        account: rootAccount.address,
-        callData,
-        client: publicClient,
-        nonce: secondNonce,
-        permissionId: recoveryAccount.recoveryPermissionId
-      })
-    ).resolves.toMatchObject({ status: "executed" })
-    expect(
-      await getSliceWalletRootValidatorPublicKey({
-        account: rootAccount.address,
+      const rootAccount = await createSliceWalletRegisteredKernelAccount({
         chainId: base.id,
-        client: publicClient
+        client: publicClient,
+        credential: rootCredential,
+        initConfig: recoveryAtCreation ? recoveryInit.initConfig : undefined,
+        rootSigner: (challenge) =>
+          encodeSliceWalletSyntheticWebAuthnSignature({
+            chainId: base.id,
+            challenge,
+            key: rootKey.privateKey,
+            origin: "https://id.slice.so",
+            rpId: "id.slice.so",
+            usePrecompiled: false
+          })
       })
-    ).toEqual(parseSliceWalletUncompressedPublicKey(newCredential.publicKey))
-  }, 300_000)
+      await depositToEntryPoint(rootAccount.address)
+      expect(
+        await submitUserOperation(
+          await buildUserOperation({
+            account: rootAccount,
+            calls: [{ data: "0x", to: recipient, value: 0n }],
+            factoryArgs: await rootAccount.getFactoryArgs()
+          })
+        )
+      ).toBe(true)
+
+      if (!recoveryAtCreation) {
+        expect(rootAccount.initialPackages).toHaveLength(1)
+        await expect(
+          getRecoveryConfig({
+            account: rootAccount.address,
+            client: publicClient,
+            permissionId: recoveryInit.permissionId
+          })
+        ).resolves.toMatchObject({ initialized: false })
+        expect(
+          await submitUserOperation(
+            await buildUserOperation({
+              account: rootAccount,
+              calls: [
+                {
+                  to: rootAccount.address,
+                  value: 0n,
+                  data: encodeKernelInstallPackagesCall(recoveryInit.initConfig)
+                }
+              ]
+            })
+          )
+        ).toBe(true)
+        await expect(
+          getRecoveryConfig({
+            account: rootAccount.address,
+            client: publicClient,
+            permissionId: recoveryInit.permissionId
+          })
+        ).resolves.toMatchObject({ initialized: true, delaySec: 2 })
+      }
+      const recoveryAccount = await createDeployedRecoveryPermissionAccount({
+        accountIndex: 0n,
+        address: rootAccount.address,
+        chainId: base.id,
+        client: publicClient,
+        recoveryPrivateKey: recoveryKey,
+        recoverySignerAddress: recoverySigner.address,
+        recoveryTimelock
+      })
+      expect(recoveryAccount.recoveryPermissionId).toBe(
+        recoveryInit.permissionId
+      )
+      const newRootKey = await generateSliceWalletP256KeyPair()
+      const newCredential = {
+        credentialIdHash: sha256(
+          stringToHex(`slice-kernel-v4-recovery-new-${accountSeed}`)
+        ),
+        publicKey: newRootKey.publicKeyHex
+      }
+      const calls = buildRecoveryRotationCalls(newCredential)
+      const callData = await recoveryAccount.encodeCalls(calls)
+      const firstNonce = (await recoveryAccount.getNonce()) + 1n
+      expect(
+        await submitUserOperation(
+          await buildRecoveryProposalUserOperation({
+            account: recoveryAccount,
+            callData,
+            chainId: base.id,
+            gas: recoveryGas,
+            nonce: firstNonce
+          })
+        )
+      ).toBe(true)
+      await expect(
+        getRecoveryState({
+          account: rootAccount.address,
+          callData,
+          client: publicClient,
+          nonce: firstNonce,
+          permissionId: recoveryAccount.recoveryPermissionId
+        })
+      ).resolves.toMatchObject({ status: "pending" })
+
+      await expect(
+        submitUserOperation(
+          await buildRecoveryUserOperation({
+            account: recoveryAccount,
+            calls,
+            chainId: base.id,
+            gas: recoveryGas
+          })
+        )
+      ).rejects.toThrow()
+      expect(
+        await submitUserOperation(
+          await buildRecoveryUserOperation({
+            account: rootAccount,
+            calls: [
+              buildRecoveryCancelCall({
+                account: rootAccount.address,
+                callData,
+                nonce: firstNonce,
+                permissionId: recoveryAccount.recoveryPermissionId
+              })
+            ],
+            chainId: base.id,
+            gas: recoveryGas
+          })
+        )
+      ).toBe(true)
+      await expect(
+        getRecoveryState({
+          account: rootAccount.address,
+          callData,
+          client: publicClient,
+          nonce: firstNonce,
+          permissionId: recoveryAccount.recoveryPermissionId
+        })
+      ).resolves.toMatchObject({ status: "cancelled" })
+
+      const secondNonce = (await recoveryAccount.getNonce()) + 1n
+      expect(
+        await submitUserOperation(
+          await buildRecoveryProposalUserOperation({
+            account: recoveryAccount,
+            callData,
+            chainId: base.id,
+            gas: recoveryGas,
+            nonce: secondNonce
+          })
+        )
+      ).toBe(true)
+      await testClient.increaseTime({ seconds: recoveryTimelock.delaySec + 1 })
+      await testClient.mine({ blocks: 1 })
+      expect(
+        await submitUserOperation(
+          await buildRecoveryUserOperation({
+            account: recoveryAccount,
+            calls,
+            chainId: base.id,
+            gas: recoveryGas
+          })
+        )
+      ).toBe(true)
+      await expect(
+        getRecoveryState({
+          account: rootAccount.address,
+          callData,
+          client: publicClient,
+          nonce: secondNonce,
+          permissionId: recoveryAccount.recoveryPermissionId
+        })
+      ).resolves.toMatchObject({ status: "executed" })
+      expect(
+        await getSliceWalletRootValidatorPublicKey({
+          account: rootAccount.address,
+          chainId: base.id,
+          client: publicClient
+        })
+      ).toEqual(parseSliceWalletUncompressedPublicKey(newCredential.publicKey))
+    },
+    300_000
+  )
 
   it("estimates WeightedP256Signer operations and enforces their call policy", async () => {
     const publicClient = createForkPublicClient()

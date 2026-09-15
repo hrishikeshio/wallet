@@ -5,6 +5,7 @@ import type {
   SliceWalletPendingCeremonyKind,
   SliceWalletPopupRequiredReason
 } from "../types"
+import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
 
 export class SliceWalletUserGestureRequiredError extends Error {
   readonly reason: SliceWalletPopupRequiredReason
@@ -52,7 +53,11 @@ export const createSliceWalletCeremonyBroker = ({
 
   return {
     cancel: () =>
-      rejectPending(new Error("Slice Wallet ceremony was cancelled.")),
+      rejectPending(
+        new SliceWalletUserRejectedRequestError(
+          "Slice Wallet ceremony was cancelled."
+        )
+      ),
     continueInPopup: () => {
       if (continuation !== null) return continuation
       const current = intent

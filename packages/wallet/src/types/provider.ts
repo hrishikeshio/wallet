@@ -43,6 +43,15 @@ export type SliceWalletProviderEventMap = {
 }
 
 export type SliceWalletEip1193Provider = {
+  /** Wait for optional post-connection onboarding without delaying account events. */
+  waitForOnboarding?: () => Promise<void>
+  /** Best-effort hosted-dialog preparation; never requests a credential or connects. */
+  prewarmConnect?: (options?: {
+    chainId?: number
+    extension?: SliceWalletCeremonyExtensionInput
+    allowWalletSelection?: boolean
+  }) => Promise<void>
+  cancelPrewarm?: () => void
   cancelPendingCeremony: () => void
   continueInPopup: () => Promise<SliceWalletCeremonyContinuationResult>
   connectWithExtension: (
@@ -76,6 +85,8 @@ export type SliceWalletTransportOverrides = {
 }
 
 export type SliceWalletParameters = {
+  /** App logo URL (absolute or relative to the app origin). Overrides discovered branding. */
+  appLogo?: string
   ceremonyMode?: SliceWalletCeremonyMode
   chainIds?: readonly number[]
   defaultChainId?: number

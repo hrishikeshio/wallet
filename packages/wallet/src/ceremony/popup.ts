@@ -11,6 +11,7 @@ import type {
 } from "../types"
 import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
 import { SliceWalletUserGestureRequiredError } from "./broker"
+import { createCeremonyLoadingSurface } from "./loadingSurface"
 import { parseSliceWalletCeremonyReadyMessage } from "./protocol"
 
 const ceremonyClosedPollIntervalMs = 100
@@ -24,6 +25,7 @@ type SliceWalletCeremonySurface = {
     transfer: Transferable[]
   ) => void
   reveal: () => void
+  showLoading?: () => void
   source: WindowProxy
 }
 
@@ -103,7 +105,7 @@ const popupFeatures = (window: Window) => {
   const mobile =
     typeof window.matchMedia === "function" &&
     window.matchMedia("(max-width: 640px)").matches
-  return mobile ? undefined : "popup,width=560,height=720"
+  return mobile ? undefined : "popup,width=760,height=800"
 }
 
 const createPopupSurface = ({
@@ -130,6 +132,7 @@ const createPopupSurface = ({
     postMessage: (message, targetOrigin, transfer) =>
       popup.postMessage(message, targetOrigin, transfer),
     reveal: () => undefined,
+    showLoading: () => undefined,
     source: popup
   }
 }
@@ -137,17 +140,19 @@ const createPopupSurface = ({
 const createIframeSurface = ({
   document,
   origin,
+  prewarm = false,
   url,
   window
 }: {
   document: Document
   origin: string
+  prewarm?: boolean
   url: URL
   window: Window
 }): SliceWalletCeremonySurface => {
   const root = document.createElement("div")
   root.dataset.sliceWalletDialog = ""
-  root.setAttribute("aria-label", "Slice Wallet")
+  root.setAttribute("aria-label", "Slice ID")
   root.setAttribute("aria-modal", "true")
   root.setAttribute("role", "dialog")
   Object.assign(root.style, {
@@ -163,6 +168,7 @@ const createIframeSurface = ({
   const iframe = document.createElement("iframe")
   iframe.allow = [
     `publickey-credentials-create ${origin}`,
+    `clipboard-write ${origin}`,
     `publickey-credentials-get ${origin}`
   ].join("; ")
   iframe.referrerPolicy = "no-referrer"
@@ -175,7 +181,7 @@ const createIframeSurface = ({
     "allow-scripts"
   )
   iframe.src = url.href
-  iframe.title = "Slice Wallet"
+  iframe.title = "Slice ID"
   Object.assign(iframe.style, {
     border: "0",
     // Match the light ceremony canvas so dark hosts don't force an opaque backdrop.
@@ -206,6 +212,19 @@ const createIframeSurface = ({
   }
   window.addEventListener("keydown", onKeyDown)
 
+  const loading =
+    url.pathname === "/dialog/connect"
+      ? createCeremonyLoadingSurface(document, close, origin)
+      : undefined
+  const showLoading = () => {
+    if (!loading || closed) return
+    root.appendChild(loading)
+    root.style.pointerEvents = "auto"
+    root.style.visibility = "visible"
+    loading.querySelector("button")?.focus()
+  }
+  if (!prewarm) showLoading()
+
   return {
     close,
     get closed() {
@@ -214,11 +233,13 @@ const createIframeSurface = ({
     postMessage: (message, targetOrigin, transfer) =>
       source.postMessage(message, targetOrigin, transfer),
     reveal: () => {
+      loading?.remove()
       root.style.pointerEvents = "auto"
       root.style.visibility = "visible"
       iframe.style.visibility = "visible"
     },
-    source
+    source,
+    showLoading
   }
 }
 
@@ -288,6 +309,7 @@ const createInlineIframeSurface = ({
     reveal: () => {
       iframe.style.visibility = "visible"
     },
+    showLoading: () => undefined,
     source
   }
 }
@@ -303,6 +325,8 @@ export const openSliceWalletCeremonyChannel = ({
   path,
   popupName = "slice-wallet-ceremony",
   readyTimeoutMs = 10_000,
+  signal,
+  prewarm = false,
   revealOnReady = true,
   window
 }: {
@@ -316,9 +340,12 @@ export const openSliceWalletCeremonyChannel = ({
   path: string
   popupName?: string
   readyTimeoutMs?: number
+  signal?: AbortSignal
+  prewarm?: boolean
   revealOnReady?: boolean
   window: Window
 }) => {
+  signal?.throwIfAborted()
   const origin = new URL(idOrigin).origin
   const resolvedMode =
     inlineMount === undefined
@@ -337,6 +364,7 @@ export const openSliceWalletCeremonyChannel = ({
   url.searchParams.delete("nonce")
   const fragmentParameters = new URLSearchParams(url.hash.slice(1))
   fragmentParameters.set("nonce", nonce)
+  if (prewarm) fragmentParameters.set("prewarm", "1")
   for (const [name, value] of Object.entries(
     inlineMount?.fragmentParameters ?? {}
   )) {
@@ -350,7 +378,7 @@ export const openSliceWalletCeremonyChannel = ({
     }
     surface =
       inlineMount === undefined
-        ? createIframeSurface({ document, origin, url, window })
+        ? createIframeSurface({ document, origin, url, window, prewarm })
         : createInlineIframeSurface({
             document,
             mount: inlineMount,
@@ -369,6 +397,12 @@ export const openSliceWalletCeremonyChannel = ({
       clearInterval(closedPoll)
       clearTimeout(timeout)
       window.removeEventListener("message", onReady)
+      signal?.removeEventListener("abort", onAbort)
+    }
+    const onAbort = () => {
+      cleanup()
+      surface.close()
+      reject(new SliceWalletUserRejectedRequestError())
     }
     const timeout = setTimeout(() => {
       cleanup()
@@ -408,17 +442,21 @@ export const openSliceWalletCeremonyChannel = ({
       resolve({ port: channel.port1, surface })
     }
     window.addEventListener("message", onReady)
+    signal?.addEventListener("abort", onAbort, { once: true })
+    if (signal?.aborted) onAbort()
   })
 }
 
 export const waitForSliceWalletCeremonyMessage = <Result>({
   handleIntermediateMessage,
+  retainSurface,
   parse,
   port,
   surface,
   timeoutMs
 }: {
   handleIntermediateMessage?: (value: SliceWalletProtocolValue) => boolean
+  retainSurface?: (result: Result) => boolean
   parse: (value: SliceWalletProtocolValue) => Result
   port: MessagePort
   surface: SliceWalletCeremonySurface
@@ -451,8 +489,10 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
         if (handleIntermediateMessage?.(event.data) === true) return
         const result = parse(event.data)
         cleanup()
-        port.close()
-        surface.close()
+        if (!retainSurface?.(result)) {
+          port.close()
+          surface.close()
+        }
         resolve(result)
       } catch (error) {
         cleanup()

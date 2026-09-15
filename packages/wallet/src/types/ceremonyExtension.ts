@@ -2,6 +2,8 @@ import type { Address } from "viem"
 import type { SliceWalletProtocolValue } from "../protocol/index"
 
 export type SliceWalletCeremonyExtensionInput = {
+  allowWalletSelection?: boolean
+  appLogo?: string
   prepare?: () => Promise<SliceWalletProtocolValue>
   prepared?: SliceWalletProtocolValue
   signal?: AbortSignal

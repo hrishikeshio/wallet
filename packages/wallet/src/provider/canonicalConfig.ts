@@ -50,6 +50,7 @@ export const resolveCanonicalSliceWalletConfig = (
   parameters: SliceWalletParameters = {}
 ): SliceWalletProviderConfig => {
   const allowedParameterKeys = new Set([
+    "appLogo",
     "ceremonyMode",
     "chainIds",
     "defaultChainId",
@@ -61,6 +62,12 @@ export const resolveCanonicalSliceWalletConfig = (
     throw invalidProviderRequest(
       "Slice Wallet config contains an unknown field."
     )
+  }
+  if (
+    parameters.appLogo !== undefined &&
+    typeof parameters.appLogo !== "string"
+  ) {
+    throw invalidProviderRequest("Slice Wallet appLogo must be a URL string.")
   }
   if (
     parameters.ceremonyMode !== undefined &&
@@ -212,6 +219,9 @@ export const resolveCanonicalSliceWalletConfig = (
     )
   }
   return {
+    ...(parameters.appLogo === undefined
+      ? {}
+      : { appLogo: parameters.appLogo }),
     ceremonyMode: parameters.ceremonyMode ?? "auto",
     chains,
     defaultChainId,

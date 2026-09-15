@@ -188,7 +188,7 @@ describe("openSliceWalletCeremonyChannel", () => {
     expect(open).toHaveBeenCalledWith(
       "",
       "slice-wallet-ceremony",
-      "popup,width=560,height=720"
+      "popup,width=760,height=800"
     )
     expect(location.href).toMatch(
       /^https:\/\/id\.slice\.so\/ceremony\/recovery#nonce=/
@@ -291,7 +291,7 @@ describe("openSliceWalletCeremonyChannel", () => {
     ])
     expect(iframe.referrerPolicy).toBe("no-referrer")
     expect(iframe.allow).toBe(
-      "publickey-credentials-create https://id.slice.so; publickey-credentials-get https://id.slice.so"
+      "publickey-credentials-create https://id.slice.so; clipboard-write https://id.slice.so; publickey-credentials-get https://id.slice.so"
     )
     expect(iframe.src).toContain("/dialog/grant")
     const ceremonyUrl = new URL(iframe.src)

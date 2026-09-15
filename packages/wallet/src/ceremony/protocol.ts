@@ -433,7 +433,8 @@ export const parseSliceWalletCeremonyResponse = (
     (input.code !== "authorization_failed" &&
       input.code !== "bridge_unavailable" &&
       input.code !== "invalid_request" &&
-      input.code !== "user_rejected")
+      input.code !== "user_rejected" &&
+      input.code !== "wallet_selection_requested")
   ) {
     throw new Error("Ceremony error response is invalid.")
   }
@@ -453,11 +454,13 @@ export const parseSliceWalletCeremonyAccountMessage = (
   assertKeys(
     input,
     ["account", "accountIndex", "credentialIdHash", "nonce", "type", "version"],
-    ["extension", "recovery"]
+    ["extension", "recovery", "onboarding"]
   )
   if (input.type !== "slice-wallet:ceremony-account" || input.version !== 1) {
     throw new Error("Ceremony account response is invalid.")
   }
+  if (input.onboarding !== undefined && typeof input.onboarding !== "boolean")
+    throw new Error("Ceremony onboarding flag is invalid.")
   let recovery: SliceWalletCeremonyAccountMessage["recovery"]
   if (input.recovery !== undefined) {
     const recoveryInput = record(input.recovery, "Recovery enrollment")
@@ -487,6 +490,7 @@ export const parseSliceWalletCeremonyAccountMessage = (
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     ...(input.extension === undefined ? {} : { extension: input.extension }),
     ...(recovery === undefined ? {} : { recovery }),
+    ...(input.onboarding === undefined ? {} : { onboarding: input.onboarding }),
     type: "slice-wallet:ceremony-account",
     version: 1
   }

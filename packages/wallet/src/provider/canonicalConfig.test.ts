@@ -69,6 +69,20 @@ describe("canonical Slice Wallet config", () => {
     )
   })
 
+  test("preserves app branding independently of wallet security configuration", () => {
+    expect(
+      resolveCanonicalSliceWalletConfig({
+        ...localParameters,
+        appLogo: "/brand.svg"
+      }).appLogo
+    ).toBe("/brand.svg")
+    const invalid = { ...localParameters }
+    Reflect.set(invalid, "appLogo", 42)
+    expect(() => resolveCanonicalSliceWalletConfig(invalid)).toThrow(
+      "appLogo must be a URL string"
+    )
+  })
+
   test("applies only valid transport URL overrides", () => {
     const config = resolveCanonicalSliceWalletConfig({
       ...localParameters,

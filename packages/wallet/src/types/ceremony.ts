@@ -1,4 +1,6 @@
 import type { Address, Hex, SignableMessage } from "viem"
+import type { createAccountOnboarding } from "../ceremony/accountOnboarding"
+import type { createAccountSurfaceCache } from "../ceremony/accountSurface"
 import type {
   SliceWalletFrameSession,
   SliceWalletPermissionAuthorization,
@@ -62,6 +64,7 @@ export type SliceWalletCeremonyErrorMessage = {
     | "bridge_unavailable"
     | "invalid_request"
     | "user_rejected"
+    | "wallet_selection_requested"
   message: string
   nonce: Hex
   type: "slice-wallet:ceremony-error"
@@ -82,6 +85,7 @@ export type SliceWalletCeremonyResponse =
   | SliceWalletCeremonyPopupRequiredMessage
 
 export type SliceWalletCeremonyAccountMessage = {
+  onboarding?: boolean
   account: Address
   accountIndex: number
   credentialIdHash: Hex
@@ -176,6 +180,12 @@ export type AuthorizeSliceWalletSessionsParameters = Omit<
 }
 
 export type ConnectSliceWalletAccountParameters = {
+  onboarding?: ReturnType<typeof createAccountOnboarding>
+  surfaceCache?: ReturnType<typeof createAccountSurfaceCache>
+  /** Load the signer alongside the visible ceremony, before enabling approval. */
+  signerReady?: Promise<void>
+  allowWalletSelection?: boolean
+  appLogo?: string
   ceremonyBroker?: SliceWalletCeremonyBroker
   ceremonyMode?: SliceWalletCeremonyMode
   chainId: number

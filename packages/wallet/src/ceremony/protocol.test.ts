@@ -205,6 +205,21 @@ describe("wallet ceremony protocol parser", () => {
     })
   })
 
+  it("validates the optional retained onboarding flag", () => {
+    expect(
+      parseSliceWalletCeremonyAccountResponse({
+        ...extensionMessage(),
+        onboarding: true
+      })
+    ).toMatchObject({ onboarding: true })
+    expect(() =>
+      parseSliceWalletCeremonyAccountResponse({
+        ...extensionMessage(),
+        onboarding: "true"
+      })
+    ).toThrow("Ceremony onboarding flag is invalid.")
+  })
+
   it("accepts a canonical checkout authorization", () => {
     expect(
       parseSliceWalletPermissionAuthorization(authorization)

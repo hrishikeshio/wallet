@@ -33,7 +33,10 @@ type ProviderRuntime = Omit<
   | "switchAccount"
   | "waitForSuccessfulUserOperation"
 > & {
-  connect: () => Promise<{ rootAccount: { address: Address } }>
+  connect: (
+    appLogo?: string,
+    allowWalletSelection?: boolean
+  ) => Promise<{ rootAccount: { address: Address } }>
   connectWithExtension: (
     extension: Parameters<FullProviderRuntime["connectWithExtension"]>[0]
   ) => Promise<{
@@ -133,13 +136,19 @@ const parseWalletConnect = (
     input === null ||
     Array.isArray(input) ||
     Object.keys(input).some(
-      (key) => key !== "version" && key !== "capabilities"
+      (key) =>
+        key !== "version" &&
+        key !== "capabilities" &&
+        key !== "appLogo" &&
+        key !== "allowWalletSelection"
     ) ||
     input.version !== "1"
   ) {
     throw invalidProviderRequest("Slice Wallet supports wallet_connect v1.")
   }
-  if (input.capabilities === undefined) return {}
+  const appLogo = typeof input.appLogo === "string" ? input.appLogo : undefined
+  const allowWalletSelection = input.allowWalletSelection === true
+  if (input.capabilities === undefined) return { appLogo, allowWalletSelection }
   if (
     typeof input.capabilities !== "object" ||
     input.capabilities === null ||
@@ -201,7 +210,11 @@ const parseWalletConnect = (
       `Unsupported wallet_connect capability: ${name}.`
     )
   }
-  return grantPermissions === undefined ? {} : { grantPermissions }
+  return {
+    appLogo,
+    allowWalletSelection,
+    ...(grantPermissions === undefined ? {} : { grantPermissions })
+  }
 }
 
 const assertEthAccountsRequest = (
@@ -337,9 +350,9 @@ export const createSliceWalletProviderInternal = (
     }
   }
 
-  const connect = async () => {
+  const connect = async (appLogo?: string, allowWalletSelection = false) => {
     const before = await runtime.getAccounts()
-    const wallet = await runtime.connect()
+    const wallet = await runtime.connect(appLogo, allowWalletSelection)
     if (before.length === 0) {
       const chainId = numberToHex(runtime.chainId)
       emit("connect", { chainId })
@@ -404,11 +417,27 @@ export const createSliceWalletProviderInternal = (
     if (method === "eth_chainId") return numberToHex(runtime.chainId)
     if (method === "net_version") return String(runtime.chainId)
     if (method === "eth_accounts") return runtime.getAccounts()
-    if (method === "eth_requestAccounts") return [await connect()]
+    if (method === "eth_requestAccounts") {
+      const input = Array.isArray(params) ? params[0] : undefined
+      const appLogo =
+        input &&
+        typeof input === "object" &&
+        !Array.isArray(input) &&
+        "appLogo" in input &&
+        typeof input.appLogo === "string"
+          ? input.appLogo
+          : undefined
+      const allowWalletSelection =
+        input !== null &&
+        typeof input === "object" &&
+        !Array.isArray(input) &&
+        input.allowWalletSelection === true
+      return [await connect(appLogo, allowWalletSelection)]
+    }
     if (method === "wallet_connect") {
       const parsed = parseWalletConnect(params)
       const wasConnected = (await runtime.getAccounts()).length > 0
-      const account = await connect()
+      const account = await connect(parsed.appLogo, parsed.allowWalletSelection)
       let grantedPermission: SliceWalletProviderValue | undefined
       if (parsed.grantPermissions !== undefined) {
         try {
@@ -662,6 +691,9 @@ export const createSliceWalletProviderInternal = (
 
   return {
     cancelPendingCeremony: () => runtime.cancelPendingCeremony(),
+    waitForOnboarding: () => runtime.waitForOnboarding(),
+    prewarmConnect: (options) => runtime.prewarmConnect(options),
+    cancelPrewarm: () => runtime.cancelPrewarm(),
     connectWithExtension,
     continueInPopup: () => runtime.continueInPopup(),
     destroy: () => {

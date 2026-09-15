@@ -1,4 +1,10 @@
-import { bytesToBigInt, encodeAbiParameters, hexToBytes } from "viem"
+import {
+  type Address,
+  bytesToBigInt,
+  encodeAbiParameters,
+  hexToBytes,
+  isAddressEqual
+} from "viem"
 import { assertSliceWalletAccountIndex } from "./accountIndex"
 import { kernelModuleType } from "./kernel/constants"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
@@ -109,5 +115,53 @@ export const deriveSliceWalletRecoveryBootstrap = async ({
 }
 
 export const predictSliceWalletKernelAccountAddress = async (
-  parameters: PredictSliceWalletKernelAccountAddressParameters
-) => (await deriveSliceWalletRecoveryBootstrap(parameters)).account
+  parameters: Omit<
+    PredictSliceWalletKernelAccountAddressParameters,
+    "recoverySignerAddress"
+  > & { recoverySignerAddress?: Address }
+) =>
+  parameters.recoverySignerAddress === undefined
+    ? predictSliceWalletKernelAccountAddressFromInitConfig(parameters)
+    : (
+        await deriveSliceWalletRecoveryBootstrap({
+          ...parameters,
+          recoverySignerAddress: parameters.recoverySignerAddress
+        })
+      ).account
+
+// Recovery may be installed at creation or later. Validate the encoded account
+// against both supported lineages before deriving another account or factory args.
+export const resolveSliceWalletRecoveryAccount = async ({
+  account,
+  accountIndex,
+  ...parameters
+}: PredictSliceWalletKernelAccountAddressParameters & {
+  account: Address
+  accountIndex: number
+}) => {
+  const recovery = await buildRecoveryPermissionInitConfig(parameters)
+  const encoded = { ...parameters, index: BigInt(accountIndex) }
+  const initial = predictSliceWalletKernelAccountAddressFromInitConfig({
+    ...encoded,
+    initConfig: recovery.initConfig
+  })
+  const initConfig = isAddressEqual(initial, account) ? recovery.initConfig : []
+  if (
+    !isAddressEqual(
+      predictSliceWalletKernelAccountAddressFromInitConfig({
+        ...encoded,
+        initConfig
+      }),
+      account
+    )
+  ) {
+    throw new Error("Recovery data does not match its passkey account.")
+  }
+  return {
+    account: predictSliceWalletKernelAccountAddressFromInitConfig({
+      ...parameters,
+      initConfig
+    }),
+    initConfig
+  }
+}
