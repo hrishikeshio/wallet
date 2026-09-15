@@ -411,6 +411,61 @@ describe("ERC-20 metadata", () => {
     })
   })
 
+  test("rejects invisible and layout-changing Unicode in token names", async () => {
+    const unsafeNames = [
+      "Control\u0001Name",
+      "Arabic\u061cMark",
+      "Right-to-left\u200fMark",
+      "Zero\u200bWidth",
+      "Line\u2028Separator",
+      "Paragraph\u2029Separator"
+    ]
+    const tokens = new Map<string, TokenFixture>()
+    const assets = unsafeNames.map((name, index) => {
+      const address =
+        `0x${(index + 201).toString(16).padStart(40, "0")}` as Address
+      tokens.set(
+        address.toLowerCase(),
+        fixture({ balance: 0n, decimals: 6, name, symbol: "SAFE" })
+      )
+      return erc20(address)
+    })
+    const visibleUnicodeAddress = "0x0000000000000000000000000000000000000207"
+    tokens.set(
+      visibleUnicodeAddress.toLowerCase(),
+      fixture({
+        balance: 0n,
+        decimals: 6,
+        name: "ユーロ・コイン",
+        symbol: "EUR"
+      })
+    )
+    assets.push(erc20(visibleUnicodeAddress))
+    const { client } = createFixtureClient({ tokens })
+
+    const metadata = await loadSliceWalletErc20Metadata({
+      assets,
+      chainId: base.id,
+      client
+    })
+
+    for (const result of metadata.slice(0, unsafeNames.length)) {
+      expect(result).toMatchObject({
+        code: { status: "available", value: "0x01" },
+        decimals: { status: "available", value: 6 },
+        name: {
+          error: { code: "invalid_metadata" },
+          status: "unavailable"
+        },
+        symbol: { status: "available", value: "SAFE" }
+      })
+    }
+    expect(metadata.at(-1)).toMatchObject({
+      name: { status: "available", value: "ユーロ・コイン" },
+      symbol: { status: "available", value: "EUR" }
+    })
+  })
+
   test("bounds mapped metadata reads while preserving every token", async () => {
     const tokens = new Map<string, TokenFixture>()
     const assets = Array.from({ length: 22 }, (_, index) => {
