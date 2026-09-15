@@ -17,6 +17,11 @@ export type SliceWalletOwnerGetRequest = {
   delegationId: string
 }
 
+export type SliceWalletOwnerSpendingUsageRequest = {
+  action: "get_spending_usage"
+  delegationId: string
+}
+
 export type SliceWalletOwnerFinalizeP256Request = {
   action: "finalize_p256_revocation"
   delegationId: string
@@ -28,6 +33,7 @@ export type SliceWalletOwnerRequest =
   | SliceWalletOwnerFinalizeP256Request
   | SliceWalletOwnerGetRequest
   | SliceWalletOwnerListRequest
+  | SliceWalletOwnerSpendingUsageRequest
 
 type SliceWalletOwnerPermissionBase = {
   appOrigin: string
@@ -46,3 +52,45 @@ export type SliceWalletOwnerPermission = SliceWalletOwnerPermissionBase & {
   grantKind: "checkout" | "management"
   signerScheme: "p256"
 }
+
+export type SliceWalletOwnerSpendingUsagePeriod =
+  | { kind: "lifetime" }
+  | {
+      budgetPeriodSec: 86_400
+      kind: "utc_day"
+      resetsAt: string
+      startsAt: string
+    }
+
+type SliceWalletOwnerSpendingUsageBinding = {
+  chainId: number
+  checkedAt: string
+  delegationId: string
+}
+
+export type SliceWalletOwnerSpendingUsage =
+  SliceWalletOwnerSpendingUsageBinding &
+    (
+      | {
+          availability: "available"
+          /** Canonical raw micro-USD integer strings; formatting is a UI concern. */
+          allowanceUsdMicros: string
+          confirmedUsdMicros: string
+          expiresAt: string
+          pendingUsdMicros: string
+          period: SliceWalletOwnerSpendingUsagePeriod
+          permissionId: Hex
+          policyHash: Hex
+          remainingUsdMicros: string
+          windowId: string
+        }
+      | {
+          availability: "unavailable"
+          reason:
+            | "accounting_unavailable"
+            | "permission_inactive"
+            | "policy_mismatch"
+            | "unsupported_period"
+            | "unsupported_policy"
+        }
+    )
