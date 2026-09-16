@@ -1,10 +1,14 @@
 import {
   type Address,
+  concat,
+  decodeEventLog,
   encodeAbiParameters,
+  erc20Abi,
   getAddress,
   isAddressEqual,
   keccak256,
   maxUint256,
+  stringToHex,
   zeroAddress
 } from "viem"
 import {
@@ -22,9 +26,12 @@ import {
   sliceWalletEntryPoint
 } from "./protocol/index"
 import { toSliceWalletUnsignedUserOperation } from "./rootValidator"
+import { decodeSliceWalletTransferCall } from "./transferCall"
 import type {
-  SliceWalletNativeTransferMinedReceipt,
-  SliceWalletPreparedNativeTransferIdentity
+  SliceWalletPreparedTransferIdentity,
+  SliceWalletTransferAsset,
+  SliceWalletTransferMinedReceipt,
+  SliceWalletTransferToken
 } from "./types"
 
 const reviewHashParameters = [
@@ -44,16 +51,16 @@ const reviewHashParameters = [
 
 const parsePositiveRawAmount = (amountRaw: string) => {
   if (amountRaw.length > 78 || !/^(?:0|[1-9]\d*)$/.test(amountRaw)) {
-    throw new Error("Native transfer amount must be a precise base-unit value.")
+    throw new Error("Transfer amount must be a precise base-unit value.")
   }
   const amount = BigInt(amountRaw)
   if (amount <= 0n || amount > maxUint256) {
-    throw new Error("Native transfer amount is outside the supported range.")
+    throw new Error("Transfer amount is outside the supported range.")
   }
   return amount
 }
 
-export const createSliceWalletNativeTransferIdentity = ({
+export const createSliceWalletTransferIdentity = ({
   account,
   amountRaw,
   chainId,
@@ -61,6 +68,7 @@ export const createSliceWalletNativeTransferIdentity = ({
   expiresAt,
   preparedAt,
   recipient,
+  token,
   userOperation
 }: {
   account: Address
@@ -70,8 +78,9 @@ export const createSliceWalletNativeTransferIdentity = ({
   expiresAt: number
   preparedAt: number
   recipient: Address
+  token?: SliceWalletTransferToken
   userOperation: UserOperation<"0.9">
-}): SliceWalletPreparedNativeTransferIdentity => {
+}): SliceWalletPreparedTransferIdentity => {
   getSliceWalletChainPolicy(chainId)
   if (
     !Number.isSafeInteger(preparedAt) ||
@@ -79,12 +88,12 @@ export const createSliceWalletNativeTransferIdentity = ({
     preparedAt < 0 ||
     expiresAt <= preparedAt
   ) {
-    throw new Error("Native transfer review lifetime is invalid.")
+    throw new Error("Transfer review lifetime is invalid.")
   }
   const normalizedAccount = getAddress(account)
   const normalizedRecipient = getAddress(recipient)
   if (isAddressEqual(normalizedRecipient, zeroAddress)) {
-    throw new Error("Native transfer recipient cannot be the zero address.")
+    throw new Error("Transfer recipient cannot be the zero address.")
   }
   const amount = parsePositiveRawAmount(amountRaw)
   const unsigned = toSliceWalletUnsignedUserOperation(userOperation)
@@ -95,28 +104,42 @@ export const createSliceWalletNativeTransferIdentity = ({
     unsigned.paymasterPostOpGasLimit !== undefined ||
     unsigned.paymasterVerificationGasLimit !== undefined
   ) {
-    throw new Error(
-      "Native transfer must be self-funded by the reviewed account."
-    )
+    throw new Error("Transfer must be self-funded by the reviewed account.")
   }
   if ((unsigned.factory !== undefined) !== deploysAccount) {
     throw new Error(
-      "Native transfer deployment does not match the reviewed account state."
+      "Transfer deployment does not match the reviewed account state."
     )
   }
   const calls = getSliceSmartAccountCalls(unsigned.callData)
   const call = calls?.[0]
+  const intent =
+    call === undefined ? null : decodeSliceWalletTransferCall({ call, chainId })
   if (
     calls?.length !== 1 ||
-    call === undefined ||
-    !isAddressEqual(call.target, normalizedRecipient) ||
-    call.data !== "0x" ||
-    call.value !== amount
+    intent === null ||
+    !isAddressEqual(intent.recipient, normalizedRecipient) ||
+    intent.amountRaw !== amountRaw ||
+    (token === undefined
+      ? intent.asset.type !== "native"
+      : intent.asset.type !== "erc20" ||
+        !isAddressEqual(intent.asset.address, token.address))
   ) {
-    throw new Error(
-      "Prepared operation does not match the native transfer review."
-    )
+    throw new Error("Prepared operation does not match the transfer review.")
   }
+  if (
+    token !== undefined &&
+    (!Number.isInteger(token.decimals) ||
+      token.decimals < 0 ||
+      token.decimals > 255 ||
+      token.symbol.trim().length === 0 ||
+      token.symbol.length > 128)
+  )
+    throw new Error("Token metadata is unavailable or unsupported.")
+  const asset: SliceWalletTransferAsset =
+    token === undefined
+      ? { chainId, type: "native" }
+      : { ...token, address: getAddress(token.address), chainId, type: "erc20" }
 
   const gasLimit = getSliceWalletUserOperationDeclaredGasCeiling(unsigned)
   const maximumFee = assertSliceWalletExecutionSafety({
@@ -132,7 +155,7 @@ export const createSliceWalletNativeTransferIdentity = ({
   const review = {
     account: normalizedAccount,
     amountRaw: amount.toString(),
-    asset: { chainId, type: "native" as const },
+    asset,
     deploysAccount,
     fee: {
       gasLimitRaw: gasLimit.toString(),
@@ -142,7 +165,7 @@ export const createSliceWalletNativeTransferIdentity = ({
     },
     recipient: normalizedRecipient
   }
-  const reviewHash = keccak256(
+  const nativeReviewHash = keccak256(
     encodeAbiParameters(reviewHashParameters, [
       normalizedAccount,
       BigInt(chainId),
@@ -163,34 +186,78 @@ export const createSliceWalletNativeTransferIdentity = ({
     expiresAt,
     preparedAt,
     review,
-    reviewHash,
+    // Preserve existing native identities; token identities also bind contract
+    // and decimal/symbol presentation used by the review.
+    reviewHash:
+      token === undefined
+        ? nativeReviewHash
+        : keccak256(
+            concat([
+              nativeReviewHash,
+              keccak256(
+                encodeAbiParameters(
+                  [{ type: "address" }, { type: "uint8" }, { type: "bytes" }],
+                  [
+                    asset.type === "erc20" ? asset.address : zeroAddress,
+                    token.decimals,
+                    stringToHex(token.symbol)
+                  ]
+                )
+              )
+            ])
+          ),
     userOperationHash,
     version: 1
   }
 }
 
-export const parseSliceWalletNativeTransferAmount = parsePositiveRawAmount
+export const parseSliceWalletTransferAmount = parsePositiveRawAmount
 
-export const reconcileSliceWalletNativeTransferReceipt = ({
+export const reconcileSliceWalletTransferReceipt = ({
   identity,
   receipt
 }: {
-  identity: SliceWalletPreparedNativeTransferIdentity
+  identity: SliceWalletPreparedTransferIdentity
   receipt: UserOperationReceipt<"0.9">
-}): SliceWalletNativeTransferMinedReceipt => {
+}): SliceWalletTransferMinedReceipt => {
   if (
     !isAddressEqual(receipt.sender, identity.review.account) ||
     !isAddressEqual(receipt.entryPoint, identity.entryPoint) ||
     receipt.userOpHash.toLowerCase() !==
       identity.userOperationHash.toLowerCase()
   ) {
-    throw new Error(
-      "Native transfer receipt does not match the prepared operation."
-    )
+    throw new Error("Transfer receipt does not match the prepared operation.")
   }
   const transactionHash = receipt.receipt.transactionHash
   const succeeded = receipt.success && receipt.receipt.status === "success"
-  const result: SliceWalletNativeTransferMinedReceipt = {
+  const asset = identity.review.asset
+  if (
+    succeeded &&
+    asset.type === "erc20" &&
+    !receipt.logs.some((log) => {
+      if (!isAddressEqual(log.address, asset.address)) return false
+      try {
+        const event = decodeEventLog({
+          abi: erc20Abi,
+          data: log.data,
+          topics: log.topics
+        })
+        return (
+          event.eventName === "Transfer" &&
+          isAddressEqual(event.args.from, identity.review.account) &&
+          isAddressEqual(event.args.to, identity.review.recipient) &&
+          event.args.value.toString() === identity.review.amountRaw
+        )
+      } catch {
+        return false
+      }
+    })
+  ) {
+    throw new Error(
+      "Token transfer receipt does not include the reviewed transfer."
+    )
+  }
+  const result: SliceWalletTransferMinedReceipt = {
     actualFeeRaw: receipt.actualGasCost.toString(),
     blockNumberRaw: receipt.receipt.blockNumber.toString(),
     status: succeeded ? "confirmed" : "reverted",

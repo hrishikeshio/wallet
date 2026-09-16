@@ -11,11 +11,6 @@ export {
 } from "./deviceValidator"
 export { encodeKernelCalls } from "./kernel/execution"
 export {
-  createSliceWalletNativeTransferIdentity,
-  parseSliceWalletNativeTransferAmount,
-  reconcileSliceWalletNativeTransferReceipt
-} from "./nativeTransfer"
-export {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair,
   signSliceWalletP256
@@ -33,6 +28,12 @@ export {
   getSliceWalletSimulationValidatorAddresses,
   isSliceWalletSimulationSignature
 } from "./simulationExecution"
+export {
+  createSliceWalletTransferIdentity,
+  parseSliceWalletTransferAmount,
+  reconcileSliceWalletTransferReceipt
+} from "./transfer"
+export { decodeSliceWalletTransferCall } from "./transferCall"
 export type {
   CreateSliceWalletKernelAccountParameters,
   SliceWalletPublicClient

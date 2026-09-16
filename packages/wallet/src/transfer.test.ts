@@ -1,16 +1,25 @@
 import { describe, expect, it } from "bun:test"
-import { type Address, getAddress, type Hex, maxUint256 } from "viem"
+import {
+  type Address,
+  encodeAbiParameters,
+  encodeEventTopics,
+  encodeFunctionData,
+  erc20Abi,
+  getAddress,
+  type Hex,
+  maxUint256
+} from "viem"
 import {
   getUserOperationHash,
   type UserOperation,
   type UserOperationReceipt
 } from "viem/account-abstraction"
 import { encodeKernelCalls } from "./kernel/execution"
-import {
-  createSliceWalletNativeTransferIdentity,
-  reconcileSliceWalletNativeTransferReceipt
-} from "./nativeTransfer"
 import { sliceWalletEntryPoint } from "./protocol"
+import {
+  createSliceWalletTransferIdentity,
+  reconcileSliceWalletTransferReceipt
+} from "./transfer"
 
 const account = getAddress("0x1000000000000000000000000000000000000001")
 const recipient = getAddress("0x2000000000000000000000000000000000000002")
@@ -31,13 +40,13 @@ const operation = (
   ...overrides
 })
 
-describe("native transfer identity", () => {
+describe("transfer identity", () => {
   it("binds the actual recipient, raw value, deployment, fees, and UserOperation hash", () => {
     const prepared = operation({
       factory: "0x3000000000000000000000000000000000000003",
       factoryData: "0x1234"
     })
-    const identity = createSliceWalletNativeTransferIdentity({
+    const identity = createSliceWalletTransferIdentity({
       account,
       amountRaw: "25",
       chainId: 31337,
@@ -106,7 +115,7 @@ describe("native transfer identity", () => {
     ]
   ])("rejects a %s mismatch", (_label, overrides) => {
     expect(() =>
-      createSliceWalletNativeTransferIdentity({
+      createSliceWalletTransferIdentity({
         account,
         amountRaw: "25",
         chainId: 31337,
@@ -121,8 +130,8 @@ describe("native transfer identity", () => {
   })
 })
 
-describe("native transfer receipt", () => {
-  const identity = createSliceWalletNativeTransferIdentity({
+describe("transfer receipt", () => {
+  const identity = createSliceWalletTransferIdentity({
     account,
     amountRaw: "25",
     chainId: 31337,
@@ -165,7 +174,7 @@ describe("native transfer receipt", () => {
 
   it("returns mined transaction identity only from a matching receipt", () => {
     expect(
-      reconcileSliceWalletNativeTransferReceipt({
+      reconcileSliceWalletTransferReceipt({
         identity,
         receipt: receipt()
       })
@@ -180,7 +189,7 @@ describe("native transfer receipt", () => {
 
   it("distinguishes a reverted operation", () => {
     expect(
-      reconcileSliceWalletNativeTransferReceipt({
+      reconcileSliceWalletTransferReceipt({
         identity,
         receipt: receipt({ reason: "execution reverted", success: false })
       })
@@ -189,7 +198,7 @@ describe("native transfer receipt", () => {
 
   it("does not confirm a UserOperation from a reverted transaction", () => {
     expect(
-      reconcileSliceWalletNativeTransferReceipt({
+      reconcileSliceWalletTransferReceipt({
         identity,
         receipt: receipt({
           receipt: { ...receipt().receipt, status: "reverted" }
@@ -200,12 +209,105 @@ describe("native transfer receipt", () => {
 
   it("rejects a receipt for another account", () => {
     expect(() =>
-      reconcileSliceWalletNativeTransferReceipt({
+      reconcileSliceWalletTransferReceipt({
         identity,
         receipt: receipt({
           sender: "0x5000000000000000000000000000000000000005" as Address
         })
       })
     ).toThrow("does not match")
+  })
+  it("requires exact token Transfer evidence and preserves receipt-backed failures", () => {
+    const token = {
+      address: "0x4000000000000000000000000000000000000004" as const,
+      decimals: 6,
+      symbol: "TEST"
+    }
+    const tokenOperation = operation({
+      callData: encodeKernelCalls([
+        {
+          to: token.address,
+          value: 0n,
+          data: encodeFunctionData({
+            abi: erc20Abi,
+            functionName: "transfer",
+            args: [recipient, 25n]
+          })
+        }
+      ])
+    })
+    const tokenIdentity = createSliceWalletTransferIdentity({
+      account,
+      amountRaw: "25",
+      chainId: 31337,
+      deploysAccount: false,
+      expiresAt: 301_000,
+      preparedAt: 1_000,
+      recipient,
+      token,
+      userOperation: tokenOperation
+    })
+    const mined = receipt({
+      userOpHash: tokenIdentity.userOperationHash,
+      logs: [
+        {
+          address: token.address,
+          blockHash: `0x${"cd".repeat(32)}`,
+          blockNumber: 99n,
+          data: encodeAbiParameters([{ type: "uint256" }], [25n]),
+          topics: encodeEventTopics({
+            abi: erc20Abi,
+            eventName: "Transfer",
+            args: { from: account, to: recipient }
+          }),
+          logIndex: 0,
+          transactionHash,
+          transactionIndex: 0,
+          removed: false
+        }
+      ]
+    })
+    expect(
+      reconcileSliceWalletTransferReceipt({
+        identity: tokenIdentity,
+        receipt: mined
+      }).status
+    ).toBe("confirmed")
+    for (const changed of [
+      { ...mined, logs: [] },
+      {
+        ...mined,
+        logs: mined.logs.map((log) => ({
+          ...log,
+          data: encodeAbiParameters([{ type: "uint256" }], [24n])
+        }))
+      }
+    ]) {
+      expect(() =>
+        reconcileSliceWalletTransferReceipt({
+          identity: tokenIdentity,
+          receipt: changed
+        })
+      ).toThrow("reviewed transfer")
+    }
+    expect(
+      reconcileSliceWalletTransferReceipt({
+        identity: tokenIdentity,
+        receipt: { ...mined, success: false, logs: [] }
+      }).status
+    ).toBe("reverted")
+    const relabelled = createSliceWalletTransferIdentity({
+      account,
+      amountRaw: "25",
+      chainId: 31337,
+      deploysAccount: false,
+      expiresAt: 301_000,
+      preparedAt: 1_000,
+      recipient,
+      token: { ...token, decimals: 18 },
+      userOperation: tokenOperation
+    })
+    expect(relabelled.reviewHash).not.toBe(tokenIdentity.reviewHash)
+    expect(relabelled.userOperationHash).toBe(tokenIdentity.userOperationHash)
   })
 })
