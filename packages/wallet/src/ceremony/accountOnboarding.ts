@@ -52,11 +52,13 @@ export const createAccountOnboarding = () => {
     wait: () => pending,
     close: () => close(),
     // Failed concurrent attempts may only dismiss the surface they retained.
-    scope: () => {
+    scope: (isCurrent = () => true): SliceWalletAccountOnboarding => {
       let release = () => {}
       return {
         retain: (input: Parameters<typeof retain>[0]) => {
+          if (!isCurrent()) return false
           release = retain(input)
+          return true
         },
         close: () => release()
       }

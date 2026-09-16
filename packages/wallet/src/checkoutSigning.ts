@@ -12,6 +12,7 @@ import type {
   SliceWalletFrameRequest,
   SliceWalletSignerFrameControllerOptions
 } from "./types/frame"
+import type { SliceWalletCheckoutSigner } from "./types/permission"
 
 /** The browser frame and hosted wallet use the same checkout proof checks. */
 export const createSliceWalletCheckoutSigner = ({
@@ -30,7 +31,7 @@ export const createSliceWalletCheckoutSigner = ({
   now?: () => number
   decodeScopedCalls?: SliceWalletSignerFrameControllerOptions["decodeScopedCalls"]
   validateCheckoutCalls?: SliceWalletSignerFrameControllerOptions["validateCheckoutCalls"]
-}) => ({
+}): SliceWalletCheckoutSigner => ({
   async signCheckoutProposal(
     params: Extract<
       SliceWalletFrameRequest,

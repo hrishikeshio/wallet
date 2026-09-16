@@ -182,6 +182,21 @@ const expectRpcError = async (
 }
 
 describe("Slice Wallet provider dispatch", () => {
+  test("accepts EIP-1193 object params without treating them as branding", async () => {
+    const { provider, runtime } = createProvider()
+    for (const params of [
+      {},
+      {
+        appLogo: "https://ignored.example/icon.svg",
+        allowWalletSelection: true
+      }
+    ]) {
+      await expect(
+        provider.request({ method: "eth_requestAccounts", params })
+      ).resolves.toEqual([account])
+      expect(runtime.connect).toHaveBeenLastCalledWith(undefined, false)
+    }
+  })
   test("connect methods reject malformed branding before starting a ceremony", async () => {
     const { provider, runtime } = createProvider()
     for (const method of ["eth_requestAccounts", "wallet_connect"]) {

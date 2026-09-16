@@ -899,13 +899,18 @@ const createSliceWalletChainRuntime = (
     }
   }
 
+  let accountSelection = 0
   const chooseAccount = async (
     extension?: SliceWalletCeremonyExtensionInput,
     appLogo = extension?.appLogo ?? config.appLogo,
     allowWalletSelection = extension?.allowWalletSelection ?? false
   ) => {
     const generation = config.getAccountGeneration()
-    const attemptOnboarding = onboarding.scope()
+    const selection = ++accountSelection
+    const isCurrent = () =>
+      config.getAccountGeneration() === generation &&
+      accountSelection === selection
+    const attemptOnboarding = onboarding.scope(isCurrent)
     const signerReady = getFrame().then(() => undefined)
     void signerReady.catch(() => undefined)
     const extensionRoute = getExtensionRoute(config, browserWindow)
@@ -933,7 +938,7 @@ const createSliceWalletChainRuntime = (
     try {
       const wallet = await toActiveWallet(connected)
       await ensureRecovery(wallet, connected)
-      if (config.getAccountGeneration() !== generation) {
+      if (!isCurrent()) {
         throw new Error("Wallet account selection was superseded.")
       }
       return { connected, wallet }
@@ -2231,7 +2236,7 @@ const createSliceWalletChainRuntime = (
       void signerReady.catch(() => {})
       await prewarmSliceWalletAccount({
         surfaceCache,
-        onboarding,
+        onboarding: onboarding.scope(),
         signerReady,
         extension,
         allowWalletSelection,
@@ -2252,6 +2257,7 @@ const createSliceWalletChainRuntime = (
     connectWithExtension,
     createGrant,
     destroy: () => {
+      accountSelection++
       surfaceCache.destroy()
       onboarding.close()
       void framePromise?.then((frame) => frame.destroy()).catch(() => {})

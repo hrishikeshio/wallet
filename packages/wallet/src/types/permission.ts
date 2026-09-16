@@ -1,14 +1,34 @@
 import type { Address, Hex } from "viem"
-import type { createSliceWalletCheckoutSigner } from "../checkoutSigning"
 import type {
   SliceWalletFrameSession,
   SliceWalletRegisteredRootCredential
 } from "../protocol/index"
 import type { SliceWalletPublicClient, SliceWalletRootSigner } from "./account"
 import type {
+  SliceWalletFrameRequest,
   SliceWalletSignerFrameClient,
   SliceWalletUnsignedUserOperation
 } from "./frame"
+
+export type SliceWalletCheckoutSigner = {
+  signCheckoutProposal: (
+    params: Extract<
+      SliceWalletFrameRequest,
+      { method: "signCheckoutProposal" }
+    >["params"]
+  ) => Promise<{ proposalHash: Hex; signature: Hex }>
+  signCoSignRequest: (
+    params: Extract<
+      SliceWalletFrameRequest,
+      { method: "signCoSignRequest" }
+    >["params"]
+  ) => Promise<{
+    proofSignature: Hex
+    proposalHash: Hex
+    signature: Hex
+    userOperationHash: Hex
+  }>
+}
 export type SliceWalletCheckoutCoSignChallenge = {
   challenge: Hex
   challengeExpiresAt: number
@@ -74,7 +94,7 @@ export type CreateSliceWalletPermissionAccountParameters =
           checkoutCoSigner: SliceWalletCheckoutCoSignerClient
           delegationId: string
           frameClient?: never
-          checkoutSigner: ReturnType<typeof createSliceWalletCheckoutSigner>
+          checkoutSigner: SliceWalletCheckoutSigner
           mode: "checkout"
         }
       | {

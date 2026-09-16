@@ -87,6 +87,43 @@ it("keeps onboarding open until a matching dismissal arrives", async () => {
   }
 })
 
+it("a superseded scope cannot retain over the winner, and replacing retention releases its waiter", async () => {
+  const { channel, surface, onboarding } = fixture()
+  const originalWaiter = onboarding.wait()
+  const replacement = new MessageChannel()
+  const replacementSurface = {
+    ...surface,
+    closed: false,
+    close: mock(() => {})
+  }
+  try {
+    expect(
+      onboarding
+        .scope(() => false)
+        .retain({
+          port: replacement.port1,
+          surface: replacementSurface,
+          nonce: `0x${"02".repeat(32)}`
+        })
+    ).toBe(false)
+    expect(surface.close).not.toHaveBeenCalled()
+    expect(
+      onboarding.scope().retain({
+        port: replacement.port1,
+        surface: replacementSurface,
+        nonce: `0x${"02".repeat(32)}`
+      })
+    ).toBe(true)
+    await originalWaiter
+    expect(surface.close).toHaveBeenCalledTimes(1)
+    expect(replacementSurface.close).not.toHaveBeenCalled()
+  } finally {
+    onboarding.close()
+    channel.port2.close()
+    replacement.port2.close()
+  }
+})
+
 for (const externallyClosed of [false, true]) {
   it(`settles onboarding after ${externallyClosed ? "native surface closure" : "explicit cleanup"}`, async () => {
     const { channel, surface, onboarding } = fixture()

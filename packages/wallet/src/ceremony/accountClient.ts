@@ -48,7 +48,8 @@ const runSliceWalletAccountCeremony = async ({
   fetch,
   idOrigin,
   extension,
-  timeoutMs = 300_000,
+  // Signup includes naming and saving a recovery key, not only a passkey prompt.
+  timeoutMs = 15 * 60_000,
   window,
   requestedAccount,
   signerReady
@@ -109,8 +110,7 @@ const runSliceWalletAccountCeremony = async ({
     const resultPromise = waitForSliceWalletCeremonyMessage({
       retainSurface: (message) => {
         if (!onboarding || !message.onboarding) return false
-        onboarding.retain({ port, surface, nonce })
-        return true
+        return onboarding.retain({ port, surface, nonce })
       },
       handleIntermediateMessage: (value) => {
         try {
@@ -132,6 +132,9 @@ const runSliceWalletAccountCeremony = async ({
         }
         if (message.type === "slice-wallet:popup-required") {
           throw new SliceWalletUserGestureRequiredError(message.reason)
+        }
+        if (extension !== undefined && message.extension === undefined) {
+          throw new Error("Slice Wallet ceremony extension returned no result.")
         }
         return message
       },

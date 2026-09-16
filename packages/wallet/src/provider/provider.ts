@@ -145,8 +145,9 @@ const parseConnectBranding = (input: {
 const parseRequestAccounts = (
   params: SliceWalletProviderRequestArguments["params"]
 ) => {
-  const values =
-    params === undefined ? [] : paramsArray(params, "eth_requestAccounts")
+  // EIP-1193 also permits object-form params. Our optional branding extension
+  // is array-only; object params retain the standard parameterless behavior.
+  const values = Array.isArray(params) ? params : []
   if (values.length === 0) return parseConnectBranding({})
   const input = values[0]
   if (

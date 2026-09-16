@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from "bun:test"
+import { describe, expect, it, mock, spyOn } from "bun:test"
 import type { Hex } from "viem"
 import type { SliceWalletProtocolValue } from "../protocol/index"
 import { connectSliceWalletAccount } from "./accountClient"
@@ -10,10 +10,10 @@ const publicKey = `0x04${"33".repeat(64)}` as const
 const createWindow = (
   respond: (
     message: SliceWalletProtocolValue,
-    reply: (extension: SliceWalletProtocolValue) => void,
+    reply: (extension?: SliceWalletProtocolValue) => void,
     reject: () => void
   ) => void,
-  onHandshake?: (reply: (extension: SliceWalletProtocolValue) => void) => void
+  onHandshake?: (reply: (extension?: SliceWalletProtocolValue) => void) => void
 ) => {
   let onWindowMessage:
     | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
@@ -37,13 +37,13 @@ const createWindow = (
         throw new Error("The ceremony channel is missing its message port.")
       }
       const nonce = (message as { nonce: Hex }).nonce
-      const reply = (extension: SliceWalletProtocolValue) =>
+      const reply = (extension?: SliceWalletProtocolValue) =>
         port.postMessage({
           account,
           accountIndex: 0,
           credentialIdHash,
           nonce,
-          extension,
+          ...(extension === undefined ? {} : { extension }),
           type: "slice-wallet:ceremony-account",
           version: 1
         })
@@ -124,6 +124,59 @@ const registryFetch = Object.assign(
 ) satisfies typeof fetch
 
 describe("Slice wallet account ceremony-extension coordination", () => {
+  it("allows a slow signup beyond five minutes while retaining a finite deadline", async () => {
+    const deadlines: { run: () => void; delay: number }[] = []
+    const originalTimeout = globalThis.setTimeout
+    const timer = spyOn(globalThis, "setTimeout").mockImplementation(
+      new Proxy(originalTimeout, {
+        apply(target, thisArg, args: Parameters<typeof setTimeout>) {
+          const [run, delay, ...parameters] = args
+          if (delay && delay >= 300_000) {
+            deadlines.push({ run: () => run(...parameters), delay })
+            return originalTimeout(() => {}, delay)
+          }
+          return Reflect.apply(target, thisArg, args)
+        }
+      })
+    )
+    const { window, popup } = createWindow((_message, reply) => {
+      // Simulate the old deadline passing before the user finishes their backup.
+      for (const deadline of deadlines)
+        if (deadline.delay <= 300_001) deadline.run()
+      reply()
+    })
+    try {
+      const result = await connectSliceWalletAccount({
+        chainId: 8453,
+        fetch: registryFetch,
+        idOrigin: "https://id.slice.so",
+        window
+      })
+      expect(result.accountAddress).toBe(account)
+      expect(deadlines.map(({ delay }) => delay)).toEqual([15 * 60_000])
+      expect(popup.close).toHaveBeenCalledTimes(1)
+    } finally {
+      timer.mockRestore()
+    }
+  })
+
+  it("rejects a result missing the requested extension even when it beats the signer", async () => {
+    const { window, popup } = createWindow(
+      () => {},
+      (reply) => reply()
+    )
+    await expect(
+      connectSliceWalletAccount({
+        chainId: 8453,
+        fetch: registryFetch,
+        idOrigin: "https://id.slice.so",
+        signerReady: new Promise(() => {}),
+        extension: { prepared: {} },
+        window
+      })
+    ).rejects.toThrow("extension returned no result")
+    expect(popup.close).toHaveBeenCalled()
+  })
   it("accepts a completed ceremony while the signer is still pending, then verifies the registry", async () => {
     let failSigner = (_error: Error) => {}
     const signerReady = new Promise<void>((_resolve, reject) => {

@@ -53,7 +53,8 @@ export type OpenSliceWalletCeremonyChannelParameters = {
 }
 
 export type SliceWalletAccountOnboarding = {
-  retain: (input: SliceWalletCeremonyChannel & { nonce: Hex }) => void
+  /** Return false when this attempt no longer owns the account selection. */
+  retain: (input: SliceWalletCeremonyChannel & { nonce: Hex }) => boolean
   close: () => void
 }
 
