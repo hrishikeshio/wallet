@@ -1,21 +1,24 @@
-import type { Hex } from "viem"
 import type { SliceWalletProtocolValue } from "../protocol/index"
-import type { openSliceWalletCeremonyChannel } from "./popup"
+import type { SliceWalletAccountOnboarding } from "../types"
+import { parseSliceWalletOnboardingDismissedMessage } from "./protocol"
 
 /** The connected wallet and its optional success screen have separate lifetimes. */
 export const createAccountOnboarding = () => {
   let pending: Promise<void> = Promise.resolve()
   let close = () => {}
+  let owner: symbol | undefined
   const retain = ({
     port,
     surface,
     nonce
-  }: Awaited<ReturnType<typeof openSliceWalletCeremonyChannel>> & {
-    nonce: Hex
-  }) => {
+  }: Parameters<SliceWalletAccountOnboarding["retain"]>[0]) => {
     close()
+    const token = Symbol("onboarding")
+    owner = token
     pending = new Promise<void>((resolve) => {
       const finish = () => {
+        if (owner !== token) return
+        owner = undefined
         clearInterval(poll)
         port.removeEventListener("message", onMessage)
         port.close()
@@ -24,18 +27,15 @@ export const createAccountOnboarding = () => {
         resolve()
       }
       const onMessage = (event: MessageEvent<SliceWalletProtocolValue>) => {
-        const value = event.data
-        if (
-          value &&
-          typeof value === "object" &&
-          "type" in value &&
-          "nonce" in value &&
-          "version" in value &&
-          value.type === "slice-wallet:onboarding-dismissed" &&
-          value.nonce === nonce &&
-          value.version === 1
-        )
-          finish()
+        try {
+          if (
+            parseSliceWalletOnboardingDismissedMessage(event.data).nonce ===
+            nonce
+          )
+            finish()
+        } catch {
+          /* Unrelated or malformed messages cannot dismiss a surface. */
+        }
       }
       const poll = setInterval(() => {
         if (surface.closed) finish()
@@ -43,6 +43,23 @@ export const createAccountOnboarding = () => {
       port.addEventListener("message", onMessage)
       close = finish
     })
+    return () => {
+      if (owner === token) close()
+    }
   }
-  return { retain, wait: () => pending, close: () => close() }
+  return {
+    retain,
+    wait: () => pending,
+    close: () => close(),
+    // Failed concurrent attempts may only dismiss the surface they retained.
+    scope: () => {
+      let release = () => {}
+      return {
+        retain: (input: Parameters<typeof retain>[0]) => {
+          release = retain(input)
+        },
+        close: () => release()
+      }
+    }
+  }
 }

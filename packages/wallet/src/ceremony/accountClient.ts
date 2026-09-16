@@ -48,7 +48,7 @@ const runSliceWalletAccountCeremony = async ({
   fetch,
   idOrigin,
   extension,
-  timeoutMs,
+  timeoutMs = 300_000,
   window,
   requestedAccount,
   signerReady
@@ -140,14 +140,23 @@ const runSliceWalletAccountCeremony = async ({
       timeoutMs
     })
     void resultPromise.catch(() => undefined)
+    const validateResult = (result: SliceWalletCeremonyAccountMessage) => {
+      if (result.extension !== undefined && extension === undefined) {
+        throw new Error(
+          "Slice Wallet returned an unrequested ceremony extension."
+        )
+      }
+      return result
+    }
     // The surface can load immediately. Do not enable passkey controls until
     // its signer is ready, and let closing the surface interrupt that wait.
     if (signerReady) {
       try {
-        await Promise.race([
-          signerReady,
-          resultPromise.then(() => new Promise<never>(() => undefined))
+        const first = await Promise.race([
+          signerReady.then(() => ({ type: "ready" as const })),
+          resultPromise.then((result) => ({ type: "result" as const, result }))
         ])
+        if (first.type === "result") return validateResult(first.result)
       } catch (error) {
         port.close()
         surface.close()
@@ -193,7 +202,7 @@ const runSliceWalletAccountCeremony = async ({
         })),
         terminalResultPromise
       ])
-      if (first.type === "result") return first.result
+      if (first.type === "result") return validateResult(first.result)
       const preparation = first.preparation
       if (preparation === undefined || extension.signal?.aborted === true) {
         port.postMessage({
@@ -208,13 +217,7 @@ const runSliceWalletAccountCeremony = async ({
         } satisfies SliceWalletCeremonyExtensionRequestMessage)
       }
     }
-    const result = await resultPromise
-    if (result.extension !== undefined && extension === undefined) {
-      throw new Error(
-        "Slice Wallet returned an unrequested ceremony extension."
-      )
-    }
-    return result
+    return validateResult(await resultPromise)
   }
   let account: SliceWalletCeremonyAccountMessage
   try {
@@ -279,7 +282,10 @@ export const prewarmSliceWalletAccount = (
   const logo =
     appLogo === undefined
       ? undefined
-      : resolveSliceWalletAppLogo(appLogo, window.location.origin)
+      : resolveSliceWalletAppLogo(
+          appLogo,
+          parameters.extensionRoute?.origin ?? window.location.origin
+        )
   return surfaceCache?.warm(
     {
       brokerAvailable: parameters.ceremonyBroker !== undefined,

@@ -12,7 +12,8 @@ const createWindow = (
     message: SliceWalletProtocolValue,
     reply: (extension: SliceWalletProtocolValue) => void,
     reject: () => void
-  ) => void
+  ) => void,
+  onHandshake?: (reply: (extension: SliceWalletProtocolValue) => void) => void
 ) => {
   let onWindowMessage:
     | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
@@ -60,6 +61,7 @@ const createWindow = (
           respond(event.data, reply, reject)
       )
       port.start()
+      onHandshake?.(reply)
     }
   })
   const window = Object.assign(Object.create(null) as Window, {
@@ -122,6 +124,46 @@ const registryFetch = Object.assign(
 ) satisfies typeof fetch
 
 describe("Slice wallet account ceremony-extension coordination", () => {
+  it("accepts a completed ceremony while the signer is still pending, then verifies the registry", async () => {
+    let failSigner = (_error: Error) => {}
+    const signerReady = new Promise<void>((_resolve, reject) => {
+      failSigner = reject
+    })
+    const { window } = createWindow(
+      () => {},
+      (reply) => reply({ status: "timed_out" })
+    )
+    const connected = await connectSliceWalletAccount({
+      chainId: 8453,
+      fetch: registryFetch,
+      idOrigin: "https://id.slice.so",
+      signerReady,
+      extension: { prepare: () => new Promise(() => {}) },
+      timeoutMs: 1000,
+      window
+    })
+    expect(connected.accountAddress).toBe(account)
+    expect(connected.credentialIdHash).toBe(credentialIdHash)
+    failSigner(new Error("late signer failure"))
+    await Promise.resolve()
+  })
+
+  it("does not bypass extension validation when the result beats the signer", async () => {
+    const { window } = createWindow(
+      () => {},
+      (reply) => reply({ status: "granted" })
+    )
+    await expect(
+      connectSliceWalletAccount({
+        chainId: 8453,
+        fetch: registryFetch,
+        idOrigin: "https://id.slice.so",
+        signerReady: new Promise(() => {}),
+        timeoutMs: 1000,
+        window
+      })
+    ).rejects.toThrow("unrequested ceremony extension")
+  })
   it("opens the ceremony while the signer loads but does not enable approval yet", async () => {
     let ready = () => {}
     const signerReady = new Promise<void>((resolve) => {

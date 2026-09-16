@@ -169,7 +169,7 @@ export const classifySliceWalletCredentialRows = async ({
             },
             index: BigInt(credential.accountIndex),
             factoryVersion: deployments[index]?.profile.id,
-            recoverySignerAddress: credential.recoverySignerAddress ?? undefined
+            recoverySignerAddress: credential.recoverySignerAddress
           })
           statuses[index] = isAddressEqual(derived, credential.accountAddress)
             ? "active"

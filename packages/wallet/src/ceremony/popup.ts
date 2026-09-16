@@ -5,9 +5,10 @@ import {
 } from "../ceremonyRoutes"
 import type { SliceWalletProtocolValue } from "../protocol/index"
 import type {
+  OpenSliceWalletCeremonyChannelParameters,
   SliceWalletCeremonyInlineMount,
   SliceWalletCeremonyMode,
-  SliceWalletExtensionRoute
+  SliceWalletCeremonySurface
 } from "../types"
 import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
 import { SliceWalletUserGestureRequiredError } from "./broker"
@@ -15,19 +16,6 @@ import { createCeremonyLoadingSurface } from "./loadingSurface"
 import { parseSliceWalletCeremonyReadyMessage } from "./protocol"
 
 const ceremonyClosedPollIntervalMs = 100
-
-type SliceWalletCeremonySurface = {
-  close: () => void
-  readonly closed: boolean
-  postMessage: (
-    message: SliceWalletProtocolValue,
-    targetOrigin: string,
-    transfer: Transferable[]
-  ) => void
-  reveal: () => void
-  showLoading?: () => void
-  source: WindowProxy
-}
 
 export const createSliceWalletCeremonyNonce = (window: Window): Hex => {
   const bytes = new Uint8Array(32)
@@ -205,10 +193,11 @@ const createIframeSurface = ({
     if (closed) return
     closed = true
     window.removeEventListener("keydown", onKeyDown)
+    loading?.destroy()
     root.remove()
   }
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") close()
+    if (event.key === "Escape" && root.style.visibility === "visible") close()
   }
   window.addEventListener("keydown", onKeyDown)
 
@@ -218,10 +207,10 @@ const createIframeSurface = ({
       : undefined
   const showLoading = () => {
     if (!loading || closed) return
-    root.appendChild(loading)
+    root.appendChild(loading.element)
     root.style.pointerEvents = "auto"
     root.style.visibility = "visible"
-    loading.querySelector("button")?.focus()
+    loading.element.querySelector("button")?.focus()
   }
   if (!prewarm) showLoading()
 
@@ -233,7 +222,7 @@ const createIframeSurface = ({
     postMessage: (message, targetOrigin, transfer) =>
       source.postMessage(message, targetOrigin, transfer),
     reveal: () => {
-      loading?.remove()
+      loading?.destroy()
       root.style.pointerEvents = "auto"
       root.style.visibility = "visible"
       iframe.style.visibility = "visible"
@@ -329,22 +318,7 @@ export const openSliceWalletCeremonyChannel = ({
   prewarm = false,
   revealOnReady = true,
   window
-}: {
-  brokerAvailable?: boolean
-  document?: Document
-  extensionRoute?: SliceWalletExtensionRoute
-  idOrigin: string
-  inlineMount?: SliceWalletCeremonyInlineMount
-  mode?: SliceWalletCeremonyMode
-  nonce: Hex
-  path: string
-  popupName?: string
-  readyTimeoutMs?: number
-  signal?: AbortSignal
-  prewarm?: boolean
-  revealOnReady?: boolean
-  window: Window
-}) => {
+}: OpenSliceWalletCeremonyChannelParameters) => {
   signal?.throwIfAborted()
   const origin = new URL(idOrigin).origin
   const resolvedMode =

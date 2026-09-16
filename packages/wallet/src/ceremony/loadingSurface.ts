@@ -44,10 +44,18 @@ export const createCeremonyLoadingSurface = (
       )
   }
   updateMotion()
+  motion?.addEventListener?.("change", updateMotion)
   const dismiss = loading.querySelector("button")
   if (dismiss) dismiss.onclick = close
   loading.addEventListener("click", (event) => {
     if (event.target === loading) close()
   })
-  return loading
+  return {
+    element: loading,
+    destroy: () => {
+      motion?.removeEventListener?.("change", updateMotion)
+      animation?.cancel()
+      loading.remove()
+    }
+  }
 }

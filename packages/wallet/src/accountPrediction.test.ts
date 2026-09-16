@@ -75,7 +75,8 @@ describe("KernelUUPS v4 account prediction", () => {
     })
     const predicted = await predictSliceWalletKernelAccountAddress({
       chainId: parameters.chainId,
-      credential: parameters.credential
+      credential: parameters.credential,
+      recoverySignerAddress: null
     })
     expect(predicted).toBe(account.address)
     expect(predicted).not.toBe(vectors[0][1])

@@ -20,6 +20,7 @@ import type {
   SliceWalletBridgeRegistrationProofResponse,
   SliceWalletCeremonyAccountMessage,
   SliceWalletCeremonyAccountResponse,
+  SliceWalletCeremonyActivateMessage,
   SliceWalletCeremonyConnectMessage,
   SliceWalletCeremonyExtensionRequestMessage,
   SliceWalletCeremonyReadyMessage,
@@ -27,6 +28,7 @@ import type {
   SliceWalletCeremonyRevealMessage,
   SliceWalletCeremonyRootResponse,
   SliceWalletCeremonyRootSignRequest,
+  SliceWalletOnboardingDismissedMessage,
   SliceWalletRootSignatureRequest
 } from "../types"
 import {
@@ -372,6 +374,34 @@ export const parseSliceWalletCeremonyRevealMessage = (
   return {
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     type: "slice-wallet:ceremony-reveal",
+    version: 1
+  }
+}
+
+export const parseSliceWalletCeremonyActivateMessage = (
+  value: SliceWalletProtocolValue
+): SliceWalletCeremonyActivateMessage => {
+  const input = record(value, "Ceremony activation")
+  assertKeys(input, ["nonce", "type", "version"])
+  if (input.type !== "slice-wallet:ceremony-activate" || input.version !== 1)
+    throw new Error("Ceremony activation is invalid.")
+  return {
+    nonce: hexValue(input.nonce, "Ceremony nonce", 32),
+    type: input.type,
+    version: 1
+  }
+}
+
+export const parseSliceWalletOnboardingDismissedMessage = (
+  value: SliceWalletProtocolValue
+): SliceWalletOnboardingDismissedMessage => {
+  const input = record(value, "Onboarding dismissal")
+  assertKeys(input, ["nonce", "type", "version"])
+  if (input.type !== "slice-wallet:onboarding-dismissed" || input.version !== 1)
+    throw new Error("Onboarding dismissal is invalid.")
+  return {
+    nonce: hexValue(input.nonce, "Ceremony nonce", 32),
+    type: input.type,
     version: 1
   }
 }

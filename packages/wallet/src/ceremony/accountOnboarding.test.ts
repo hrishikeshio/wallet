@@ -13,9 +13,45 @@ const fixture = () => {
     source: {} as WindowProxy
   }
   const onboarding = createAccountOnboarding()
-  onboarding.retain({ port: channel.port1, surface, nonce: "0x01" })
+  onboarding.retain({
+    port: channel.port1,
+    surface,
+    nonce: `0x${"01".repeat(32)}`
+  })
   return { channel, surface, onboarding }
 }
+
+it("only the attempt that retained a surface can close it", async () => {
+  const { channel, surface, onboarding } = fixture()
+  try {
+    const failedAttempt = onboarding.scope()
+    failedAttempt.close()
+    expect(surface.close).not.toHaveBeenCalled()
+    const first = onboarding.scope()
+    first.retain({
+      port: channel.port1,
+      surface,
+      nonce: `0x${"01".repeat(32)}`
+    })
+    const replacement = new MessageChannel()
+    const nextSurface = { ...surface, closed: false, close: mock(() => {}) }
+    const second = onboarding.scope()
+    second.retain({
+      port: replacement.port1,
+      surface: nextSurface,
+      nonce: `0x${"02".repeat(32)}`
+    })
+    first.close()
+    expect(nextSurface.close).not.toHaveBeenCalled()
+    second.close()
+    await onboarding.wait()
+    expect(nextSurface.close).toHaveBeenCalledTimes(1)
+    replacement.port2.close()
+  } finally {
+    onboarding.close()
+    channel.port2.close()
+  }
+})
 
 it("keeps onboarding open until a matching dismissal arrives", async () => {
   const { channel, surface, onboarding } = fixture()
@@ -26,11 +62,13 @@ it("keeps onboarding open until a matching dismissal arrives", async () => {
   const message = {
     type: "slice-wallet:onboarding-dismissed",
     version: 1,
-    nonce: "0x01"
+    nonce: `0x${"01".repeat(32)}`
   }
   try {
     channel.port1.dispatchEvent(
-      new MessageEvent("message", { data: { ...message, nonce: "0x02" } })
+      new MessageEvent("message", {
+        data: { ...message, nonce: `0x${"02".repeat(32)}` }
+      })
     )
     channel.port1.dispatchEvent(
       new MessageEvent("message", { data: { ...message, version: 2 } })

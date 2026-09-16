@@ -182,6 +182,31 @@ const expectRpcError = async (
 }
 
 describe("Slice Wallet provider dispatch", () => {
+  test("connect methods reject malformed branding before starting a ceremony", async () => {
+    const { provider, runtime } = createProvider()
+    for (const method of ["eth_requestAccounts", "wallet_connect"]) {
+      for (const invalid of [
+        { appLogo: 42 },
+        { allowWalletSelection: "yes" },
+        { typo: true }
+      ]) {
+        await expectRpcError(
+          request(provider, method, [
+            {
+              ...(method === "wallet_connect" ? { version: "1" } : {}),
+              ...invalid
+            }
+          ]),
+          -32602
+        )
+      }
+    }
+    await expectRpcError(
+      request(provider, "eth_requestAccounts", [{}, {}]),
+      -32602
+    )
+    expect(runtime.connect).not.toHaveBeenCalled()
+  })
   test("preserves EIP-1193 user rejection errors", async () => {
     const { provider, runtime } = createProvider()
     const rejection = new SliceWalletUserRejectedRequestError()

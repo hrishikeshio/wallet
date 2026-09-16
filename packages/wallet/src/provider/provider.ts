@@ -125,6 +125,45 @@ const accountPermission = (origin: string) => ({
   parentCapability: "eth_accounts"
 })
 
+const parseConnectBranding = (input: {
+  readonly [key: string]: SliceWalletProviderValue
+}) => {
+  if (
+    (input.appLogo !== undefined && typeof input.appLogo !== "string") ||
+    (input.allowWalletSelection !== undefined &&
+      typeof input.allowWalletSelection !== "boolean")
+  )
+    throw invalidProviderRequest(
+      "Connect branding must contain a string appLogo and a boolean allowWalletSelection."
+    )
+  return {
+    appLogo: input.appLogo,
+    allowWalletSelection: input.allowWalletSelection === true
+  }
+}
+
+const parseRequestAccounts = (
+  params: SliceWalletProviderRequestArguments["params"]
+) => {
+  const values =
+    params === undefined ? [] : paramsArray(params, "eth_requestAccounts")
+  if (values.length === 0) return parseConnectBranding({})
+  const input = values[0]
+  if (
+    values.length !== 1 ||
+    input === null ||
+    typeof input !== "object" ||
+    Array.isArray(input) ||
+    Object.keys(input).some(
+      (key) => key !== "appLogo" && key !== "allowWalletSelection"
+    )
+  )
+    throw invalidProviderRequest(
+      "eth_requestAccounts expects optional connect branding."
+    )
+  return parseConnectBranding(input)
+}
+
 const parseWalletConnect = (
   params: SliceWalletProviderRequestArguments["params"]
 ) => {
@@ -146,8 +185,7 @@ const parseWalletConnect = (
   ) {
     throw invalidProviderRequest("Slice Wallet supports wallet_connect v1.")
   }
-  const appLogo = typeof input.appLogo === "string" ? input.appLogo : undefined
-  const allowWalletSelection = input.allowWalletSelection === true
+  const { appLogo, allowWalletSelection } = parseConnectBranding(input)
   if (input.capabilities === undefined) return { appLogo, allowWalletSelection }
   if (
     typeof input.capabilities !== "object" ||
@@ -418,20 +456,7 @@ export const createSliceWalletProviderInternal = (
     if (method === "net_version") return String(runtime.chainId)
     if (method === "eth_accounts") return runtime.getAccounts()
     if (method === "eth_requestAccounts") {
-      const input = Array.isArray(params) ? params[0] : undefined
-      const appLogo =
-        input &&
-        typeof input === "object" &&
-        !Array.isArray(input) &&
-        "appLogo" in input &&
-        typeof input.appLogo === "string"
-          ? input.appLogo
-          : undefined
-      const allowWalletSelection =
-        input !== null &&
-        typeof input === "object" &&
-        !Array.isArray(input) &&
-        input.allowWalletSelection === true
+      const { appLogo, allowWalletSelection } = parseRequestAccounts(params)
       return [await connect(appLogo, allowWalletSelection)]
     }
     if (method === "wallet_connect") {

@@ -10,11 +10,13 @@ import {
   parseSliceWalletBridgeRecord,
   parseSliceWalletBridgeRegistrationProofResponse,
   parseSliceWalletCeremonyAccountResponse,
+  parseSliceWalletCeremonyActivateMessage,
   parseSliceWalletCeremonyConnectMessage,
   parseSliceWalletCeremonyExtensionRequestMessage,
   parseSliceWalletCeremonyResponse,
   parseSliceWalletCeremonyRevealMessage,
   parseSliceWalletCeremonyRootSignRequest,
+  parseSliceWalletOnboardingDismissedMessage,
   parseSliceWalletPermissionAuthorization
 } from "./protocol"
 
@@ -29,6 +31,26 @@ const rootCredential = {
 }
 const signerId = getSliceWalletP256SignerId(publicKey)
 const nonce = `0x${"22".repeat(32)}` as Hex
+
+it("parses activation and dismissal with a strict version, nonce and field set", () => {
+  for (const [type, parse] of [
+    ["slice-wallet:ceremony-activate", parseSliceWalletCeremonyActivateMessage],
+    [
+      "slice-wallet:onboarding-dismissed",
+      parseSliceWalletOnboardingDismissedMessage
+    ]
+  ] as const) {
+    const message = { type, version: 1, nonce } as const
+    expect(parse(message)).toEqual(message)
+    for (const invalid of [
+      { ...message, nonce: "0x01" },
+      { ...message, version: 2 },
+      { ...message, type: "other" },
+      { ...message, extra: true }
+    ])
+      expect(() => parse(invalid)).toThrow()
+  }
+})
 const policy = {
   account,
   calls: [createErc20ApproveCallRule({ maximumAmount: 100n, spender, token })],

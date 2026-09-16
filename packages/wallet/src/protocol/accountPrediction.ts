@@ -118,9 +118,9 @@ export const predictSliceWalletKernelAccountAddress = async (
   parameters: Omit<
     PredictSliceWalletKernelAccountAddressParameters,
     "recoverySignerAddress"
-  > & { recoverySignerAddress?: Address }
+  > & { recoverySignerAddress: Address | null }
 ) =>
-  parameters.recoverySignerAddress === undefined
+  parameters.recoverySignerAddress === null
     ? predictSliceWalletKernelAccountAddressFromInitConfig(parameters)
     : (
         await deriveSliceWalletRecoveryBootstrap({
@@ -131,6 +131,8 @@ export const predictSliceWalletKernelAccountAddress = async (
 
 // Recovery may be installed at creation or later. Validate the encoded account
 // against both supported lineages before deriving another account or factory args.
+// accountIndex belongs to the encoded source account; parameters.index is the
+// requested destination/sibling index (default 0), not an alias of accountIndex.
 export const resolveSliceWalletRecoveryAccount = async ({
   account,
   accountIndex,

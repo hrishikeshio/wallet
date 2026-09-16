@@ -905,6 +905,7 @@ const createSliceWalletChainRuntime = (
     allowWalletSelection = extension?.allowWalletSelection ?? false
   ) => {
     const generation = config.getAccountGeneration()
+    const attemptOnboarding = onboarding.scope()
     const signerReady = getFrame().then(() => undefined)
     void signerReady.catch(() => undefined)
     const extensionRoute = getExtensionRoute(config, browserWindow)
@@ -921,7 +922,7 @@ const createSliceWalletChainRuntime = (
       chainId: config.chain.id,
       signerReady,
       surfaceCache,
-      onboarding,
+      onboarding: attemptOnboarding,
       document: browserDocument,
       ...(extensionRoute === undefined ? {} : { extensionRoute }),
       fetch: fetchImpl,
@@ -937,7 +938,7 @@ const createSliceWalletChainRuntime = (
       }
       return { connected, wallet }
     } catch (error) {
-      onboarding.close()
+      attemptOnboarding.close()
       throw error
     }
   }

@@ -1,6 +1,4 @@
 import type { Address, Hex, SignableMessage } from "viem"
-import type { createAccountOnboarding } from "../ceremony/accountOnboarding"
-import type { createAccountSurfaceCache } from "../ceremony/accountSurface"
 import type {
   SliceWalletFrameSession,
   SliceWalletPermissionAuthorization,
@@ -18,6 +16,61 @@ import type {
 import type { SliceWalletRegistryCredential } from "./registry"
 
 export type SliceWalletCeremonyMode = "auto" | "iframe" | "popup"
+
+export type SliceWalletCeremonySurface = {
+  close: () => void
+  readonly closed: boolean
+  postMessage: (
+    message: SliceWalletProtocolValue,
+    targetOrigin: string,
+    transfer: Transferable[]
+  ) => void
+  reveal: () => void
+  showLoading?: () => void
+  source: WindowProxy
+}
+
+export type SliceWalletCeremonyChannel = {
+  port: MessagePort
+  surface: SliceWalletCeremonySurface
+}
+
+export type OpenSliceWalletCeremonyChannelParameters = {
+  brokerAvailable?: boolean
+  document?: Document
+  extensionRoute?: SliceWalletExtensionRoute
+  idOrigin: string
+  inlineMount?: SliceWalletCeremonyInlineMount
+  mode?: SliceWalletCeremonyMode
+  nonce: Hex
+  path: string
+  popupName?: string
+  readyTimeoutMs?: number
+  signal?: AbortSignal
+  prewarm?: boolean
+  revealOnReady?: boolean
+  window: Window
+}
+
+export type SliceWalletAccountOnboarding = {
+  retain: (input: SliceWalletCeremonyChannel & { nonce: Hex }) => void
+  close: () => void
+}
+
+export type SliceWalletAccountSurfaceCache = {
+  warm: (
+    input: OpenSliceWalletCeremonyChannelParameters,
+    extension?: SliceWalletCeremonyExtensionInput,
+    signerReady?: Promise<void>
+  ) => Promise<void>
+  take: (
+    input: OpenSliceWalletCeremonyChannelParameters,
+    extension?: SliceWalletCeremonyExtensionInput
+  ) =>
+    | (SliceWalletCeremonyChannel & { nonce: Hex; prepared: boolean })
+    | undefined
+  destroy: () => void
+}
 
 export type SliceWalletCeremonyInlineMount = {
   className?: string
@@ -41,6 +94,18 @@ export type SliceWalletCeremonyConnectMessage = {
 export type SliceWalletCeremonyRevealMessage = {
   nonce: Hex
   type: "slice-wallet:ceremony-reveal"
+  version: 1
+}
+
+export type SliceWalletCeremonyActivateMessage = {
+  nonce: Hex
+  type: "slice-wallet:ceremony-activate"
+  version: 1
+}
+
+export type SliceWalletOnboardingDismissedMessage = {
+  nonce: Hex
+  type: "slice-wallet:onboarding-dismissed"
   version: 1
 }
 
@@ -180,8 +245,8 @@ export type AuthorizeSliceWalletSessionsParameters = Omit<
 }
 
 export type ConnectSliceWalletAccountParameters = {
-  onboarding?: ReturnType<typeof createAccountOnboarding>
-  surfaceCache?: ReturnType<typeof createAccountSurfaceCache>
+  onboarding?: SliceWalletAccountOnboarding
+  surfaceCache?: SliceWalletAccountSurfaceCache
   /** Load the signer alongside the visible ceremony, before enabling approval. */
   signerReady?: Promise<void>
   allowWalletSelection?: boolean

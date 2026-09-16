@@ -1,5 +1,10 @@
 import type { SliceWalletProtocolValue } from "../protocol/index"
-import type { ConnectSliceWalletAccountParameters } from "../types"
+import type {
+  ConnectSliceWalletAccountParameters,
+  SliceWalletAccountSurfaceCache,
+  SliceWalletCeremonyActivateMessage,
+  SliceWalletCeremonyExtensionRequestMessage
+} from "../types"
 import {
   createSliceWalletCeremonyNonce,
   openSliceWalletCeremonyChannel,
@@ -13,7 +18,7 @@ import {
 /** One short-lived, origin/chain/request-bound surface owned by a provider. */
 export const createAccountSurfaceCache = (
   openChannel = openSliceWalletCeremonyChannel
-) => {
+): SliceWalletAccountSurfaceCache => {
   type Input = Parameters<typeof openSliceWalletCeremonyChannel>[0]
   type Channel = Awaited<ReturnType<typeof openSliceWalletCeremonyChannel>>
   type Entry = {
@@ -139,7 +144,7 @@ export const createAccountSurfaceCache = (
       type: "slice-wallet:ceremony-extension-request",
       status: "prepared",
       request
-    })
+    } satisfies SliceWalletCeremonyExtensionRequestMessage)
   }
   const take = (
     input: Input,
@@ -165,7 +170,7 @@ export const createAccountSurfaceCache = (
       type: "slice-wallet:ceremony-activate",
       version: 1,
       nonce: entry.nonce
-    })
+    } satisfies SliceWalletCeremonyActivateMessage)
     return {
       ...entry.channel,
       nonce: entry.nonce,
