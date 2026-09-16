@@ -1,4 +1,3 @@
-import { isSupportedSliceChainId } from "@slicekit/abi/deployments"
 import type { Address, Hex } from "viem"
 import type {
   CreateSliceWalletApiAccessActivityClientArgs,
@@ -93,7 +92,7 @@ export const isSliceWalletApiAccessActivityId = (value: string) =>
 
 type JsonObject = { readonly [key: string]: JsonValue | undefined }
 
-const isJsonObject = (value: JsonValue): value is JsonObject =>
+const isJsonObject = (value: JsonValue | undefined): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 const hasOnlyKeys = (value: JsonObject, keys: readonly string[]) =>
@@ -346,7 +345,9 @@ const assertUniqueValues = <Value extends string>(
 }
 
 const validateInput = (input: SliceWalletApiAccessActivityListInput) => {
-  if (!isSupportedSliceChainId(input.chainId)) {
+  // The API owns the authoritative supported-chain set (commerce plus Slice ID
+  // authorization chains); the client only rejects non-positive/unsafe ids.
+  if (!Number.isSafeInteger(input.chainId) || input.chainId < 1) {
     throw new Error("Slice API access activity chain is invalid.")
   }
   const limit = input.limit ?? 50
