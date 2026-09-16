@@ -39,14 +39,15 @@ const item = {
   observedAt: null,
   confirmedAt: null,
   transactionHash: null,
-  actualFeeRaw: null
+  actualFeeRaw: null,
+  transfer: null
 } satisfies SliceWalletOperationActivity
 const page = {
   items: [item],
   cursor: null,
   observedAt: timestamp,
   coverage: {
-    source: "slice_api_execution",
+    source: "slice_wallet_operations",
     chainId: 8453,
     retainedFrom: timestamp,
     earlierEvents: "not_recorded"
@@ -90,6 +91,42 @@ describe("recorded operation protocol", () => {
       ).toThrow()
     expect(() =>
       parseSliceWalletOperationActivityPage({ ...page, items: [item, item] })
+    ).toThrow()
+  })
+  it("represents manual transfer intent without claiming a signed API permission or token label", () => {
+    const manual = {
+      ...item,
+      source: "slice_id_send",
+      delegationId: null,
+      permissionId: null,
+      policyHash: null,
+      signedAt: null,
+      status: "submission_unknown",
+      transfer: {
+        recipient: account,
+        tokenAddress: account,
+        amountRaw: "25000001"
+      }
+    }
+    expect(
+      parseSliceWalletOperationActivityPage({ ...page, items: [manual] })
+        .items[0]
+    ).toMatchObject({
+      source: "slice_id_send",
+      signedAt: null,
+      transfer: { tokenAddress: account, amountRaw: "25000001" }
+    })
+    expect(() =>
+      parseSliceWalletOperationActivityPage({
+        ...page,
+        items: [{ ...manual, status: "signed" }]
+      })
+    ).toThrow()
+    expect(() =>
+      parseSliceWalletOperationActivityPage({
+        ...page,
+        items: [{ ...manual, transfer: { ...manual.transfer, amountRaw: "0" } }]
+      })
     ).toThrow()
   })
   it("uses the supplied authorized transport and validates response context", async () => {

@@ -6,6 +6,11 @@ import type {
   SliceWalletOperationActivityPage
 } from "./types"
 
+export const sliceWalletOperationActivitySources = [
+  "slice_api_execution",
+  "slice_id_send"
+] as const
+
 export const sliceWalletOperationActivityStatuses = [
   "signed",
   "submission_unknown",
@@ -35,7 +40,9 @@ const nullableString = (value: JsonValue | undefined) =>
 const parseActivity = (value: JsonValue): SliceWalletOperationActivity => {
   if (
     !record(value) ||
-    value.source !== "slice_api_execution" ||
+    !(
+      value.source === "slice_api_execution" || value.source === "slice_id_send"
+    ) ||
     !address(value.account) ||
     typeof value.chainId !== "number" ||
     !Number.isSafeInteger(value.chainId) ||
@@ -44,11 +51,13 @@ const parseActivity = (value: JsonValue): SliceWalletOperationActivity => {
     value.id !== `operation:${value.chainId}:${value.userOperationHash}` ||
     !raw(value.nonceRaw) ||
     !hash(value.callDataHash) ||
-    !hash(value.policyHash) ||
-    typeof value.permissionId !== "string" ||
-    !/^0x[0-9a-f]{8}$/.test(value.permissionId) ||
-    typeof value.delegationId !== "string" ||
-    value.delegationId.length === 0 ||
+    !(value.policyHash === null || hash(value.policyHash)) ||
+    !(
+      value.permissionId === null ||
+      (typeof value.permissionId === "string" &&
+        /^0x[0-9a-f]{8}$/.test(value.permissionId))
+    ) ||
+    !nullableString(value.delegationId) ||
     !nullableString(value.connectionId) ||
     !nullableString(value.appOrigin) ||
     typeof value.status !== "string" ||
@@ -56,7 +65,7 @@ const parseActivity = (value: JsonValue): SliceWalletOperationActivity => {
       (status) => status === value.status
     ) ||
     !timestamp(value.recordedAt) ||
-    !timestamp(value.signedAt) ||
+    !nullableTimestamp(value.signedAt) ||
     !nullableTimestamp(value.submittedAt) ||
     !nullableTimestamp(value.observedAt) ||
     !nullableTimestamp(value.confirmedAt) ||
@@ -79,6 +88,32 @@ const parseActivity = (value: JsonValue): SliceWalletOperationActivity => {
     )
   )
     throw new Error("Recorded wallet operation is invalid.")
+  if (
+    value.source === "slice_api_execution"
+      ? value.delegationId === null ||
+        value.delegationId === "" ||
+        value.permissionId === null ||
+        value.policyHash === null ||
+        value.signedAt === null ||
+        value.transfer !== null
+      : value.delegationId !== null ||
+        value.policyHash !== null ||
+        value.signedAt !== null ||
+        value.connectionId !== null ||
+        value.appOrigin !== null ||
+        value.status === "signed" ||
+        !record(value.transfer) ||
+        !address(value.transfer.recipient) ||
+        !raw(value.transfer.amountRaw) ||
+        value.transfer.amountRaw === "0" ||
+        !(
+          value.transfer.tokenAddress === null ||
+          address(value.transfer.tokenAddress)
+        )
+  )
+    throw new Error(
+      "Recorded wallet operation source evidence is inconsistent."
+    )
   const final = value.status === "confirmed" || value.status === "reverted"
   if (
     final
@@ -104,7 +139,7 @@ export const parseSliceWalletOperationActivityPage = (
     !nullableString(value.cursor) ||
     !timestamp(value.observedAt) ||
     !record(value.coverage) ||
-    value.coverage.source !== "slice_api_execution" ||
+    value.coverage.source !== "slice_wallet_operations" ||
     value.coverage.earlierEvents !== "not_recorded" ||
     typeof value.coverage.chainId !== "number" ||
     !Number.isSafeInteger(value.coverage.chainId) ||
@@ -154,7 +189,12 @@ export const createSliceWalletOperationActivityClient = (
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         chainId: input.chainId,
-        request: { limit, cursor: input.cursor, statuses: input.statuses }
+        request: {
+          limit,
+          cursor: input.cursor,
+          statuses: input.statuses,
+          sources: input.sources
+        }
       })
     })
     if (!response.ok)
