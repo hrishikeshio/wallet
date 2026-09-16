@@ -32,7 +32,7 @@ import type {
   SliceWalletTransferAsset,
   SliceWalletTransferMinedReceipt,
   SliceWalletTransferToken
-} from "./types"
+} from "./types/transfer"
 
 const reviewHashParameters = [
   { name: "account", type: "address" },

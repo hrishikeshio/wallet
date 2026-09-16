@@ -259,7 +259,7 @@ describe("transfer receipt", () => {
             abi: erc20Abi,
             eventName: "Transfer",
             args: { from: account, to: recipient }
-          }),
+          }) as [Hex, ...Hex[]],
           logIndex: 0,
           transactionHash,
           transactionIndex: 0,

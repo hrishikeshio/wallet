@@ -8,7 +8,7 @@ import {
   zeroAddress
 } from "viem"
 import type { SliceSmartAccountCall } from "./protocol/types"
-import type { SliceWalletTransferIntent } from "./types"
+import type { SliceWalletTransferIntent } from "./types/transfer"
 
 /** Decodes only a single native payment or canonical ERC-20 transfer call. */
 export const decodeSliceWalletTransferCall = ({
