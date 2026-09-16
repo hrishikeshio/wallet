@@ -1,6 +1,6 @@
+export * from "./accessActivity"
 export * from "./accountIndex"
 export * from "./accountPrediction"
-export * from "./appLogo"
 export * from "./calls"
 export * from "./chains"
 export * from "./constants"

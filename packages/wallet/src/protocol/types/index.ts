@@ -1,3 +1,4 @@
+export type * from "./accessActivity"
 export type * from "./account"
 export type * from "./appPermission"
 export type * from "./bundler"
