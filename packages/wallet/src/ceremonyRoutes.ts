@@ -3,6 +3,7 @@ export const sliceWalletDialogCeremonyRoutes = Object.freeze([
   "grant",
   "grants",
   "root",
+  "fund",
   "recovery",
   "device-add",
   "device-remove",

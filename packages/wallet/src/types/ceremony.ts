@@ -20,6 +20,8 @@ export type SliceWalletCeremonyMode = "auto" | "iframe" | "popup"
 export type SliceWalletCeremonySurface = {
   close: () => void
   readonly closed: boolean
+  /** Popups may close themselves after queuing a response; host dismissal must still reject it. */
+  readonly closedByHost?: boolean
   postMessage: (
     message: SliceWalletProtocolValue,
     targetOrigin: string,

@@ -197,8 +197,15 @@ describe("root signer ceremony continuation", () => {
         postMessage: (
           _message: SliceWalletProtocolValue,
           _targetOrigin: string,
-          transfer: Transferable[]
+          transfer: Transferable[] = []
         ) => {
+          if (transfer.length === 0) {
+            expect(_message).toMatchObject({
+              type: "slice-wallet:surface-motion",
+              version: 1
+            })
+            return
+          }
           const port = transfer[0]
           if (!(port instanceof MessagePort)) {
             throw new Error("The root ceremony message port is missing.")

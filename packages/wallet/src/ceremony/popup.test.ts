@@ -30,6 +30,40 @@ const createSurface = () => {
 }
 
 describe("waitForSliceWalletCeremonyMessage", () => {
+  for (const closedByHost of [false, true])
+    it(`handles a queued popup response after ${closedByHost ? "host dismissal" : "self closure"}`, async () => {
+      const channel = new MessageChannel()
+      const { surface } = createSurface()
+      const popup = { ...surface, closed: true, closedByHost }
+      channel.port1.start()
+      const response = { type: "slice-wallet:test", version: 1 }
+      const result = waitForSliceWalletCeremonyMessage({
+        parse: (value) => value,
+        port: channel.port1,
+        surface: popup
+      })
+      channel.port2.postMessage(response)
+      if (closedByHost)
+        await expect(result).rejects.toThrow("User rejected the request")
+      else await expect(result).resolves.toEqual(response)
+      channel.port2.close()
+    })
+  it("ignores late approval while the closed surface is still fading out", async () => {
+    const channel = new MessageChannel()
+    const { close, surface } = createSurface()
+    channel.port1.start()
+    const parse = mock((value: SliceWalletProtocolValue) => value)
+    const result = waitForSliceWalletCeremonyMessage({
+      parse,
+      port: channel.port1,
+      surface
+    })
+    close()
+    channel.port2.postMessage({ type: "late-approval", version: 1 })
+    await expect(result).rejects.toThrow("User rejected the request")
+    expect(parse).not.toHaveBeenCalled()
+    channel.port2.close()
+  })
   it("rejects immediately when the user closes the ceremony", async () => {
     const channel = new MessageChannel()
     const { close, surface } = createSurface()
@@ -323,6 +357,21 @@ describe("openSliceWalletCeremonyChannel", () => {
     )
     channel.port.close()
     channel.surface.close()
+    expect(channel.surface.closed).toBe(true)
+    expect(dialog.inert).toBe(true)
+    expect(dialog.setAttribute).toHaveBeenCalledWith("aria-hidden", "true")
+    expect(source.postMessage).toHaveBeenLastCalledWith(
+      {
+        type: "slice-wallet:surface-motion",
+        version: 1,
+        nonce,
+        state: "closed"
+      },
+      "https://id.slice.so"
+    )
+    expect(dialog.remove).not.toHaveBeenCalled()
+    await Bun.sleep(200)
+    expect(dialog.remove).toHaveBeenCalledTimes(1)
   })
 
   it("classifies only iframe readiness timeouts as unstable visibility", async () => {
@@ -350,7 +399,9 @@ describe("openSliceWalletCeremonyChannel", () => {
     ).rejects.toThrow("bridge timed out")
 
     const iframe = Object.assign(Object.create(null) as HTMLIFrameElement, {
-      contentWindow: Object.create(null) as WindowProxy,
+      contentWindow: Object.assign(Object.create(null) as WindowProxy, {
+        postMessage: mock(() => undefined)
+      }),
       sandbox: { add: () => undefined },
       style: {}
     })

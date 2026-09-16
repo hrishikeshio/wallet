@@ -112,10 +112,17 @@ const createPopupSurface = ({
     throw new SliceWalletUserGestureRequiredError("popup_blocked")
   }
   popup.location.href = url.href
+  let closedByHost = false
   return {
-    close: () => popup.close(),
+    close: () => {
+      closedByHost = true
+      popup.close()
+    },
     get closed() {
       return popup.closed
+    },
+    get closedByHost() {
+      return closedByHost
     },
     postMessage: (message, targetOrigin, transfer) =>
       popup.postMessage(message, targetOrigin, transfer),
@@ -189,12 +196,42 @@ const createIframeSurface = ({
   }
 
   let closed = false
+  const motion = (state: "open" | "closed") =>
+    source.postMessage(
+      {
+        type: "slice-wallet:surface-motion",
+        version: 1,
+        nonce: new URLSearchParams(url.hash.slice(1)).get("nonce"),
+        state
+      },
+      origin
+    )
   const close = () => {
     if (closed) return
     closed = true
+    delete root.dataset.sliceWalletDialog
+    root.dataset.sliceWalletClosing = ""
     window.removeEventListener("keydown", onKeyDown)
-    loading?.destroy()
-    root.remove()
+    root.inert = true
+    // Keep the exit animation visible without exposing a second active dialog.
+    root.setAttribute("aria-hidden", "true")
+    motion("closed")
+    const remove = () => {
+      loading?.destroy()
+      root.remove()
+    }
+    const reduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    if (root.style.visibility !== "visible" || reduced) remove()
+    else {
+      if (iframe.style.visibility !== "visible")
+        loading?.element.animate?.([{ opacity: 1 }, { opacity: 0 }], {
+          duration: 180,
+          fill: "forwards"
+        })
+      setTimeout(remove, 180)
+    }
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape" && root.style.visibility === "visible") close()
@@ -222,10 +259,12 @@ const createIframeSurface = ({
     postMessage: (message, targetOrigin, transfer) =>
       source.postMessage(message, targetOrigin, transfer),
     reveal: () => {
+      if (closed) return
       loading?.destroy()
       root.style.pointerEvents = "auto"
       root.style.visibility = "visible"
       iframe.style.visibility = "visible"
+      motion("open")
     },
     source,
     showLoading
@@ -248,7 +287,10 @@ const createInlineIframeSurface = ({
   if (mount.className !== undefined) root.className = mount.className
 
   const iframe = document.createElement("iframe")
-  iframe.allow = `publickey-credentials-get ${origin}`
+  const funding = url.pathname === "/dialog/fund"
+  iframe.allow = funding
+    ? `clipboard-write ${origin}`
+    : `publickey-credentials-get ${origin}`
   iframe.referrerPolicy = "no-referrer"
   iframe.sandbox.add(
     "allow-forms",
@@ -258,7 +300,7 @@ const createInlineIframeSurface = ({
     "allow-scripts"
   )
   iframe.src = url.href
-  iframe.title = "Secure Slice checkout"
+  iframe.title = funding ? "Slice ID funding" : "Secure Slice checkout"
   Object.assign(iframe.style, {
     border: "0",
     display: "block",
@@ -288,7 +330,10 @@ const createInlineIframeSurface = ({
     close: () => {
       if (closed) return
       closed = true
-      root.remove()
+      root.inert = true
+      // The host funding dialog can finish its exit while its channel is already closed.
+      if (funding) setTimeout(() => root.remove(), 180)
+      else root.remove()
     },
     get closed() {
       return closed || !root.isConnected
@@ -459,6 +504,12 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
       reject(new SliceWalletUserRejectedRequestError())
     }, ceremonyClosedPollIntervalMs)
     const onMessage = (event: MessageEvent<SliceWalletProtocolValue>) => {
+      if (surface.closedByHost ?? surface.closed) {
+        cleanup()
+        port.close()
+        reject(new SliceWalletUserRejectedRequestError())
+        return
+      }
       try {
         if (handleIntermediateMessage?.(event.data) === true) return
         const result = parse(event.data)
