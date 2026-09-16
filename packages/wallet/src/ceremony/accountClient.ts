@@ -48,6 +48,8 @@ const runSliceWalletAccountCeremony = async ({
   fetch,
   idOrigin,
   extension,
+  onReady,
+  signal,
   // Signup includes naming and saving a recovery key, not only a passkey prompt.
   timeoutMs = 15 * 60_000,
   window,
@@ -56,6 +58,11 @@ const runSliceWalletAccountCeremony = async ({
 }: ConnectSliceWalletAccountParameters & {
   requestedAccount?: `0x${string}`
 }): Promise<SliceWalletConnectedAccount> => {
+  const ceremonySignal =
+    signal && extension?.signal
+      ? AbortSignal.any([signal, extension.signal])
+      : (signal ?? extension?.signal)
+  ceremonySignal?.throwIfAborted()
   let nonce = createSliceWalletCeremonyNonce(window)
   const logo =
     appLogo === undefined
@@ -98,6 +105,7 @@ const runSliceWalletAccountCeremony = async ({
       ),
       popupName: "slice-wallet-connect",
       window,
+      signal: ceremonySignal,
       revealOnReady: false
     }
     const warm =
@@ -107,6 +115,7 @@ const runSliceWalletAccountCeremony = async ({
     const { port, surface } =
       warm ?? (await openSliceWalletCeremonyChannel(channelInput))
     if (warm) nonce = warm.nonce
+    if (warm?.ready) onReady?.()
     const resultPromise = waitForSliceWalletCeremonyMessage({
       retainSurface: (message) => {
         if (!onboarding || !message.onboarding) return false
@@ -117,6 +126,7 @@ const runSliceWalletAccountCeremony = async ({
           if (parseSliceWalletCeremonyRevealMessage(value).nonce !== nonce)
             return false
           surface.reveal()
+          onReady?.()
           return true
         } catch {
           return false
@@ -139,6 +149,7 @@ const runSliceWalletAccountCeremony = async ({
         return message
       },
       port,
+      signal: ceremonySignal,
       surface,
       timeoutMs
     })

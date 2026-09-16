@@ -60,7 +60,15 @@ export const createAccountSurfaceCache = (
       input.extensionRoute
     )
       return
-    if (pending && pending.key !== keyOf(input)) destroy()
+    if (
+      pending &&
+      (pending.key !== keyOf(input) ||
+        pending.channel?.surface.closed ||
+        (extension?.prepare &&
+          pending.prepare &&
+          pending.prepare !== extension.prepare))
+    )
+      destroy()
     if (!pending) {
       const entry: Entry = {
         key: keyOf(input),
@@ -73,7 +81,6 @@ export const createAccountSurfaceCache = (
         promise: Promise.resolve()
       }
       pending = entry
-      entry.timer = setTimeout(destroy, 60_000)
       entry.promise = (async () => {
         const channel = await openChannel({
           ...input,
@@ -122,6 +129,11 @@ export const createAccountSurfaceCache = (
       })
     }
     const entry = pending
+    // Active providers keep the hidden surface warm; inactive owners release it.
+    clearTimeout(entry.timer)
+    entry.timer = setTimeout(() => {
+      if (pending === entry) destroy()
+    }, 60_000)
     await Promise.all([entry.promise, signerReady])
     if (
       entry.disposed ||
@@ -165,7 +177,6 @@ export const createAccountSurfaceCache = (
     clearTimeout(entry.timer)
     entry.active = true
     if (entry.ready) entry.channel.surface.reveal()
-    else entry.channel.surface.showLoading?.()
     entry.channel.port.postMessage({
       type: "slice-wallet:ceremony-activate",
       version: 1,
@@ -174,7 +185,8 @@ export const createAccountSurfaceCache = (
     return {
       ...entry.channel,
       nonce: entry.nonce,
-      prepared: entry.sent
+      prepared: entry.sent,
+      ready: entry.ready
     }
   }
   return { warm, take, destroy }

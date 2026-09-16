@@ -35,6 +35,8 @@ export type SliceWalletProviderRpcErrorData = {
 }
 
 export type SliceWalletProviderEventMap = {
+  /** The account ceremony has rendered; host opening indicators may stop. */
+  connectReady: null
   accountsChanged: readonly Address[]
   chainChanged: Hex
   connect: { chainId: Hex }

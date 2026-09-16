@@ -7,6 +7,7 @@ import type {
   SliceWalletProviderValue
 } from "../types"
 import type { SliceWalletProviderConfig } from "../types/providerInternal"
+import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
 import {
   invalidProviderRequest,
   SliceWalletProviderRpcError,
@@ -356,7 +357,6 @@ export const createSliceWalletProviderInternal = (
     createRuntime = createSliceWalletProviderRuntime
   }: ProviderDependencies = {}
 ): SliceWalletEip1193Provider => {
-  const runtime = createRuntime(config)
   const listeners = new Map<ProviderEvent, Set<ProviderEventListener>>()
   const getOrigin = () => {
     if (config.origin !== undefined) return config.origin
@@ -389,8 +389,17 @@ export const createSliceWalletProviderInternal = (
     }
   }
 
+  const runtime = createRuntime({
+    ...config,
+    onConnectReady: () => emit("connectReady", null)
+  })
+  let connectGeneration = 0
+
   const connect = async (appLogo?: string, allowWalletSelection = false) => {
+    const generation = connectGeneration
     const before = await runtime.getAccounts()
+    if (generation !== connectGeneration)
+      throw new SliceWalletUserRejectedRequestError()
     const wallet = await runtime.connect(appLogo, allowWalletSelection)
     if (before.length === 0) {
       const chainId = numberToHex(runtime.chainId)
@@ -425,7 +434,10 @@ export const createSliceWalletProviderInternal = (
 
   const connectWithExtension: SliceWalletEip1193Provider["connectWithExtension"] =
     async (extension) => {
+      const generation = connectGeneration
       const before = await runtime.getAccounts()
+      if (generation !== connectGeneration)
+        throw new SliceWalletUserRejectedRequestError()
       const result = await runtime.connectWithExtension(extension)
       const account = result.wallet.rootAccount.address
       if (before.length === 0) {
@@ -716,7 +728,11 @@ export const createSliceWalletProviderInternal = (
   }
 
   return {
-    cancelPendingCeremony: () => runtime.cancelPendingCeremony(),
+    cancelPendingCeremony: () => {
+      // getAccounts may still be hydrating before a ceremony exists to abort.
+      connectGeneration++
+      runtime.cancelPendingCeremony()
+    },
     waitForOnboarding: () => runtime.waitForOnboarding(),
     prewarmConnect: (options) => runtime.prewarmConnect(options),
     cancelPrewarm: () => runtime.cancelPrewarm(),

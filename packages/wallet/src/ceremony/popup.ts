@@ -12,7 +12,6 @@ import type {
 } from "../types"
 import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
 import { SliceWalletUserGestureRequiredError } from "./broker"
-import { createCeremonyLoadingSurface } from "./loadingSurface"
 import { parseSliceWalletCeremonyReadyMessage } from "./protocol"
 
 const ceremonyClosedPollIntervalMs = 100
@@ -127,7 +126,6 @@ const createPopupSurface = ({
     postMessage: (message, targetOrigin, transfer) =>
       popup.postMessage(message, targetOrigin, transfer),
     reveal: () => undefined,
-    showLoading: () => undefined,
     source: popup
   }
 }
@@ -135,13 +133,11 @@ const createPopupSurface = ({
 const createIframeSurface = ({
   document,
   origin,
-  prewarm = false,
   url,
   window
 }: {
   document: Document
   origin: string
-  prewarm?: boolean
   url: URL
   window: Window
 }): SliceWalletCeremonySurface => {
@@ -217,7 +213,6 @@ const createIframeSurface = ({
     root.setAttribute("aria-hidden", "true")
     motion("closed")
     const remove = () => {
-      loading?.destroy()
       root.remove()
     }
     const reduced =
@@ -225,11 +220,6 @@ const createIframeSurface = ({
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
     if (root.style.visibility !== "visible" || reduced) remove()
     else {
-      if (iframe.style.visibility !== "visible")
-        loading?.element.animate?.([{ opacity: 1 }, { opacity: 0 }], {
-          duration: 180,
-          fill: "forwards"
-        })
       setTimeout(remove, 180)
     }
   }
@@ -237,19 +227,6 @@ const createIframeSurface = ({
     if (event.key === "Escape" && root.style.visibility === "visible") close()
   }
   window.addEventListener("keydown", onKeyDown)
-
-  const loading =
-    url.pathname === "/dialog/connect"
-      ? createCeremonyLoadingSurface(document, close, origin)
-      : undefined
-  const showLoading = () => {
-    if (!loading || closed) return
-    root.appendChild(loading.element)
-    root.style.pointerEvents = "auto"
-    root.style.visibility = "visible"
-    loading.element.querySelector("button")?.focus()
-  }
-  if (!prewarm) showLoading()
 
   return {
     close,
@@ -260,14 +237,12 @@ const createIframeSurface = ({
       source.postMessage(message, targetOrigin, transfer),
     reveal: () => {
       if (closed) return
-      loading?.destroy()
       root.style.pointerEvents = "auto"
       root.style.visibility = "visible"
       iframe.style.visibility = "visible"
       motion("open")
     },
-    source,
-    showLoading
+    source
   }
 }
 
@@ -343,7 +318,6 @@ const createInlineIframeSurface = ({
     reveal: () => {
       iframe.style.visibility = "visible"
     },
-    showLoading: () => undefined,
     source
   }
 }
@@ -397,7 +371,7 @@ export const openSliceWalletCeremonyChannel = ({
     }
     surface =
       inlineMount === undefined
-        ? createIframeSurface({ document, origin, url, window, prewarm })
+        ? createIframeSurface({ document, origin, url, window })
         : createInlineIframeSurface({
             document,
             mount: inlineMount,
@@ -471,6 +445,7 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
   retainSurface,
   parse,
   port,
+  signal,
   surface,
   timeoutMs
 }: {
@@ -478,6 +453,7 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
   retainSurface?: (result: Result) => boolean
   parse: (value: SliceWalletProtocolValue) => Result
   port: MessagePort
+  signal?: AbortSignal
   surface: SliceWalletCeremonySurface
   timeoutMs?: number
 }) =>
@@ -486,6 +462,7 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
       if (timeout !== undefined) clearTimeout(timeout)
       clearInterval(closedPoll)
       port.removeEventListener("message", onMessage)
+      signal?.removeEventListener("abort", onAbort)
     }
     const timeout =
       timeoutMs === undefined
@@ -503,6 +480,12 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
       port.close()
       reject(new SliceWalletUserRejectedRequestError())
     }, ceremonyClosedPollIntervalMs)
+    const onAbort = () => {
+      cleanup()
+      port.close()
+      surface.close()
+      reject(new SliceWalletUserRejectedRequestError())
+    }
     const onMessage = (event: MessageEvent<SliceWalletProtocolValue>) => {
       if (surface.closedByHost ?? surface.closed) {
         cleanup()
@@ -531,4 +514,6 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
       }
     }
     port.addEventListener("message", onMessage)
+    signal?.addEventListener("abort", onAbort, { once: true })
+    if (signal?.aborted) onAbort()
   })

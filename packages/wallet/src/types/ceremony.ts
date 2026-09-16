@@ -28,7 +28,6 @@ export type SliceWalletCeremonySurface = {
     transfer: Transferable[]
   ) => void
   reveal: () => void
-  showLoading?: () => void
   source: WindowProxy
 }
 
@@ -70,7 +69,11 @@ export type SliceWalletAccountSurfaceCache = {
     input: OpenSliceWalletCeremonyChannelParameters,
     extension?: SliceWalletCeremonyExtensionInput
   ) =>
-    | (SliceWalletCeremonyChannel & { nonce: Hex; prepared: boolean })
+    | (SliceWalletCeremonyChannel & {
+        nonce: Hex
+        prepared: boolean
+        ready: boolean
+      })
     | undefined
   destroy: () => void
 }
@@ -248,6 +251,9 @@ export type AuthorizeSliceWalletSessionsParameters = Omit<
 }
 
 export type ConnectSliceWalletAccountParameters = {
+  /** The reviewed account UI is ready for user input, not merely its bridge. */
+  onReady?: () => void
+  signal?: AbortSignal
   onboarding?: SliceWalletAccountOnboarding
   surfaceCache?: SliceWalletAccountSurfaceCache
   /** Load the signer alongside the visible ceremony, before enabling approval. */

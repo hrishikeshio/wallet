@@ -510,6 +510,7 @@ type SliceWalletChainRuntimeConfig = Omit<
   SliceWalletProviderChainConfig & {
     ceremonyBroker: SliceWalletCeremonyBroker
     getAccountGeneration: () => number
+    getConnectSignal?: () => AbortSignal
   }
 
 const getBrowserDependencies = (
@@ -906,6 +907,7 @@ const createSliceWalletChainRuntime = (
     allowWalletSelection = extension?.allowWalletSelection ?? false
   ) => {
     const generation = config.getAccountGeneration()
+    const signal = config.getConnectSignal?.()
     const selection = ++accountSelection
     const isCurrent = () =>
       config.getAccountGeneration() === generation &&
@@ -927,6 +929,8 @@ const createSliceWalletChainRuntime = (
       chainId: config.chain.id,
       signerReady,
       surfaceCache,
+      signal,
+      onReady: config.onConnectReady,
       onboarding: attemptOnboarding,
       document: browserDocument,
       ...(extensionRoute === undefined ? {} : { extensionRoute }),
@@ -938,6 +942,7 @@ const createSliceWalletChainRuntime = (
     try {
       const wallet = await toActiveWallet(connected)
       await ensureRecovery(wallet, connected)
+      signal?.throwIfAborted()
       if (!isCurrent()) {
         throw new Error("Wallet account selection was superseded.")
       }
@@ -968,14 +973,17 @@ const createSliceWalletChainRuntime = (
   }
 
   const connect = async (appLogo?: string, allowWalletSelection = false) => {
+    const signal = config.getConnectSignal?.()
     if (allowWalletSelection)
       return commitAccount(await chooseAccount(undefined, appLogo, true))
     const hydrated = await hydrate()
+    signal?.throwIfAborted()
     if (hydrated !== null) {
       const lockState = await (await getFrame()).request({
         method: "getAccountLockState",
         params: { account: hydrated.rootAccount.address }
       })
+      signal?.throwIfAborted()
       if (lockState === "unlocked") return hydrated
       return commitAccount(await chooseAccount(undefined, appLogo))
     }
@@ -1005,6 +1013,7 @@ const createSliceWalletChainRuntime = (
   const requestExtension = async (
     extension: SliceWalletCeremonyExtensionInput
   ) => {
+    const signal = config.getConnectSignal?.()
     const wallet = await requireActiveWallet()
     // Hydration after a reload restores metadata without mounting the signer.
     // The consent ceremony needs that frame to complete its unlock handshake.
@@ -1018,6 +1027,8 @@ const createSliceWalletChainRuntime = (
         : { appLogo: extension.appLogo ?? config.appLogo }),
       account: wallet.rootAccount.address,
       signerReady,
+      signal,
+      onReady: config.onConnectReady,
       ceremonyBroker: config.ceremonyBroker,
       ceremonyMode: config.ceremonyMode,
       chainId: config.chain.id,
@@ -2321,6 +2332,7 @@ export const createSliceWalletProviderRuntime = (
         connectAccount: dependencies.connectAccount
       }))
   const ceremonyBroker = createSliceWalletCeremonyBroker()
+  let connectAbort = new AbortController()
   let accountGeneration = 0
   const chainConfigs = new Map(
     config.chains.map((chainConfig) => [chainConfig.chain.id, chainConfig])
@@ -2350,7 +2362,8 @@ export const createSliceWalletProviderRuntime = (
         ...config,
         ...chainConfig,
         ceremonyBroker,
-        getAccountGeneration: () => accountGeneration
+        getAccountGeneration: () => accountGeneration,
+        getConnectSignal: () => connectAbort.signal
       })
       runtimes.set(chainId, runtime)
     }
@@ -2526,8 +2539,13 @@ export const createSliceWalletProviderRuntime = (
       getChainRuntime().requestExtension(extension),
     continueInPopup: () => ceremonyBroker.continueInPopup(),
     cancelPendingCeremony: () => {
+      connectAbort.abort()
+      connectAbort = new AbortController()
       ceremonyBroker.cancel()
-      for (const runtime of runtimes.values()) runtime.closeOnboarding()
+      for (const runtime of runtimes.values()) {
+        runtime.cancelPrewarm()
+        runtime.closeOnboarding()
+      }
     },
     createGrant: (
       ...args: Parameters<SliceWalletChainRuntime["createGrant"]>

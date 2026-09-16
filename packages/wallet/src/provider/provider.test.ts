@@ -182,6 +182,51 @@ const expectRpcError = async (
 }
 
 describe("Slice Wallet provider dispatch", () => {
+  for (const authenticate of [false, true])
+    test(`cancellation during account hydration cannot open a late ceremony (authenticated: ${authenticate})`, async () => {
+      const { provider, runtime } = createProvider()
+      let finish = (_accounts: Address[]) => {}
+      runtime.getAccounts.mockImplementationOnce(
+        () =>
+          new Promise<Address[]>((resolve) => {
+            finish = resolve
+          })
+      )
+      const attempt = authenticate
+        ? provider.connectWithExtension({
+            prepare: async () => ({ status: "prepared" })
+          })
+        : provider.request({ method: "eth_requestAccounts" })
+      provider.cancelPendingCeremony()
+      finish([])
+      await expect(attempt).rejects.toBeInstanceOf(
+        SliceWalletUserRejectedRequestError
+      )
+      expect(runtime.connect).not.toHaveBeenCalled()
+      expect(runtime.connectWithExtension).not.toHaveBeenCalled()
+      await provider.request({ method: "eth_requestAccounts" })
+      expect(runtime.connect).toHaveBeenCalledTimes(1)
+    })
+  test("forwards rendered account readiness without emitting a wallet connection", () => {
+    const fixture = createRuntime()
+    let ready = () => {}
+    const provider = createSliceWalletProviderInternal(config, {
+      createRuntime: (config) => {
+        ready = config.onConnectReady ?? (() => {})
+        return fixture.runtime
+      }
+    })
+    const onReady = mock(() => {})
+    const onConnect = mock(() => {})
+    provider.on("connectReady", onReady)
+    provider.on("connect", onConnect)
+    ready()
+    expect(onReady).toHaveBeenCalledTimes(1)
+    expect(onConnect).not.toHaveBeenCalled()
+    provider.removeListener("connectReady", onReady)
+    ready()
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
   test("accepts EIP-1193 object params without treating them as branding", async () => {
     const { provider, runtime } = createProvider()
     for (const params of [

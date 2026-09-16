@@ -30,6 +30,27 @@ const createSurface = () => {
 }
 
 describe("waitForSliceWalletCeremonyMessage", () => {
+  for (const alreadyAborted of [false, true])
+    it(`aborting closes an opened ceremony and ignores late approval (already aborted: ${alreadyAborted})`, async () => {
+      const channel = new MessageChannel()
+      const { close, surface } = createSurface()
+      const controller = new AbortController()
+      const parse = mock((value: SliceWalletProtocolValue) => value)
+      if (alreadyAborted) controller.abort()
+      channel.port1.start()
+      const result = waitForSliceWalletCeremonyMessage({
+        parse,
+        port: channel.port1,
+        surface,
+        signal: controller.signal
+      })
+      controller.abort()
+      channel.port2.postMessage({ type: "late-approval", version: 1 })
+      await expect(result).rejects.toThrow("User rejected the request")
+      expect(close).toHaveBeenCalledTimes(1)
+      expect(parse).not.toHaveBeenCalled()
+      channel.port2.close()
+    })
   for (const closedByHost of [false, true])
     it(`handles a queued popup response after ${closedByHost ? "host dismissal" : "self closure"}`, async () => {
       const channel = new MessageChannel()

@@ -21,6 +21,7 @@ export type SliceWalletProviderChainConfig = {
 }
 
 export type SliceWalletProviderConfig = {
+  onConnectReady?: () => void
   appLogo?: string
   ceremonyMode?: SliceWalletCeremonyMode
   chains: readonly SliceWalletProviderChainConfig[]
