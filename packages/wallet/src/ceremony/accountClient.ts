@@ -50,8 +50,8 @@ const runSliceWalletAccountCeremony = async ({
   extension,
   onReady,
   signal,
-  // Signup includes naming and saving a recovery key, not only a passkey prompt.
-  timeoutMs = 15 * 60_000,
+  // Interactive approval has no deadline unless the caller explicitly sets one.
+  timeoutMs,
   window,
   requestedAccount,
   signerReady
@@ -108,6 +108,9 @@ const runSliceWalletAccountCeremony = async ({
       signal: ceremonySignal,
       revealOnReady: false
     }
+    // A hidden non-modal frame cannot be reused above a newly opened host modal.
+    if (mode === "iframe" && document?.querySelector("dialog:modal"))
+      surfaceCache?.destroy()
     const warm =
       mode === "iframe"
         ? surfaceCache?.take(channelInput, extension)

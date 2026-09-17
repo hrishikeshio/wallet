@@ -23,7 +23,8 @@ export type SliceWalletPendingCeremonyKind =
 
 export type SliceWalletPendingCeremony = {
   createdAt: number
-  expiresAt: number
+  /** Null for interactive login, which remains pending until completed or cancelled. */
+  expiresAt: number | null
   kind: SliceWalletPendingCeremonyKind
   reason: SliceWalletPopupRequiredReason
 }

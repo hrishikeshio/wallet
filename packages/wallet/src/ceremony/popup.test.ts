@@ -268,7 +268,10 @@ describe("openSliceWalletCeremonyChannel", () => {
       style: {},
       title: ""
     })
-    const dialog = Object.assign(Object.create(null) as HTMLDivElement, {
+    const dialog = Object.assign(Object.create(null) as HTMLDialogElement, {
+      showModal: mock(() => undefined),
+      close: mock(() => undefined),
+      addEventListener: mock(() => undefined),
       appendChild: mock(() => iframe),
       dataset: {},
       remove: mock(() => undefined),
@@ -282,8 +285,13 @@ describe("openSliceWalletCeremonyChannel", () => {
     })
     const document = Object.assign(Object.create(null) as Document, {
       body: { appendChild },
+      querySelector: () => dialog,
       createElement: ((tagName: string) =>
-        tagName === "iframe" ? iframe : dialog) as Document["createElement"]
+        tagName === "iframe"
+          ? iframe
+          : tagName === "style"
+            ? { textContent: "" }
+            : dialog) as Document["createElement"]
     })
     let onMessage:
       | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
@@ -360,6 +368,7 @@ describe("openSliceWalletCeremonyChannel", () => {
     expect(dialog.style.pointerEvents).toBe("auto")
     expect(iframe.style.pointerEvents).toBe("auto")
     expect(dialog.style.zIndex).toBe("2147483647")
+    expect(dialog.showModal).toHaveBeenCalledTimes(1)
     expect(appendChild).toHaveBeenCalledTimes(1)
     expect(source.postMessage).toHaveBeenCalledWith(
       {
@@ -426,7 +435,10 @@ describe("openSliceWalletCeremonyChannel", () => {
       sandbox: { add: () => undefined },
       style: {}
     })
-    const dialog = Object.assign(Object.create(null) as HTMLDivElement, {
+    const dialog = Object.assign(Object.create(null) as HTMLDialogElement, {
+      showModal: () => undefined,
+      close: () => undefined,
+      addEventListener: () => undefined,
       appendChild: () => iframe,
       dataset: {},
       remove: () => undefined,
@@ -435,6 +447,7 @@ describe("openSliceWalletCeremonyChannel", () => {
     })
     const document = Object.assign(Object.create(null) as Document, {
       body: { appendChild: () => dialog },
+      querySelector: () => null,
       createElement: ((tagName: string) =>
         tagName === "iframe" ? iframe : dialog) as Document["createElement"]
     })

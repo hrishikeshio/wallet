@@ -141,7 +141,11 @@ const createIframeSurface = ({
   url: URL
   window: Window
 }): SliceWalletCeremonySurface => {
-  const root = document.createElement("div")
+  // Only use the top layer when a host modal would make a normal frame inert.
+  const modal = document.querySelector("dialog:modal")
+    ? document.createElement("dialog")
+    : null
+  const root = modal ?? document.createElement("div")
   root.dataset.sliceWalletDialog = ""
   root.setAttribute("aria-label", "Slice ID")
   root.setAttribute("aria-modal", "true")
@@ -155,6 +159,23 @@ const createIframeSurface = ({
     width: "100vw",
     zIndex: "2147483647"
   })
+
+  if (modal) {
+    Object.assign(modal.style, {
+      display: "block",
+      background: "transparent",
+      border: "0",
+      margin: "0",
+      padding: "0",
+      maxHeight: "none",
+      maxWidth: "none",
+      overflow: "hidden"
+    })
+    const style = document.createElement("style")
+    style.textContent =
+      "dialog[data-slice-wallet-dialog]::backdrop,dialog[data-slice-wallet-closing]::backdrop{background:transparent}"
+    root.appendChild(style)
+  }
 
   const iframe = document.createElement("iframe")
   iframe.allow = [
@@ -213,6 +234,7 @@ const createIframeSurface = ({
     root.setAttribute("aria-hidden", "true")
     motion("closed")
     const remove = () => {
+      modal?.close()
       root.remove()
     }
     const reduced =
@@ -227,6 +249,10 @@ const createIframeSurface = ({
     if (event.key === "Escape" && root.style.visibility === "visible") close()
   }
   window.addEventListener("keydown", onKeyDown)
+  modal?.addEventListener("cancel", (event) => {
+    event.preventDefault()
+    close()
+  })
 
   return {
     close,
@@ -240,6 +266,7 @@ const createIframeSurface = ({
       root.style.pointerEvents = "auto"
       root.style.visibility = "visible"
       iframe.style.visibility = "visible"
+      if (modal && !modal.open) modal.showModal()
       motion("open")
     },
     source

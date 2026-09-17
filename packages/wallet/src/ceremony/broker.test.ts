@@ -18,6 +18,18 @@ const kinds = [
 const result = `0x${"11".repeat(32)}` as Hex
 
 describe("Slice Wallet ceremony broker", () => {
+  it("keeps login continuation pending without an approval deadline", async () => {
+    const broker = createSliceWalletCeremonyBroker({ timeoutMs: 1 })
+    const pending = broker.defer({
+      kind: "connect",
+      reason: "popup_blocked",
+      resume: async () => result
+    })
+    await Bun.sleep(10)
+    expect(broker.getPending()?.expiresAt).toBeNull()
+    await expect(broker.continueInPopup()).resolves.toBe(result)
+    await expect(pending).resolves.toBe(result)
+  })
   for (const kind of kinds) {
     it(`resumes the exact ${kind} intent and settles its caller once`, async () => {
       const broker = createSliceWalletCeremonyBroker()

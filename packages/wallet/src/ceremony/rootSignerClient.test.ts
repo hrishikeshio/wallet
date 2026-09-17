@@ -244,7 +244,10 @@ describe("root signer ceremony continuation", () => {
         style: {},
         title: ""
       })
-      const dialog = Object.assign(Object.create(null) as HTMLDivElement, {
+      const dialog = Object.assign(Object.create(null) as HTMLDialogElement, {
+        showModal: mock(() => undefined),
+        close: mock(() => undefined),
+        addEventListener: mock(() => undefined),
         appendChild: mock(() => iframe),
         dataset: {},
         remove: mock(() => undefined),
@@ -253,8 +256,13 @@ describe("root signer ceremony continuation", () => {
       })
       const document = Object.assign(Object.create(null) as Document, {
         body: { appendChild: mock(() => dialog) },
+        querySelector: () => null,
         createElement: ((tagName: string) =>
-          tagName === "iframe" ? iframe : dialog) as Document["createElement"]
+          tagName === "iframe"
+            ? iframe
+            : tagName === "style"
+              ? { textContent: "" }
+              : dialog) as Document["createElement"]
       })
       const window = Object.assign(Object.create(null) as Window, {
         addEventListener: ((type: string, listener: EventListener) => {

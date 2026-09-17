@@ -124,7 +124,7 @@ const registryFetch = Object.assign(
 ) satisfies typeof fetch
 
 describe("Slice wallet account ceremony-extension coordination", () => {
-  it("allows a slow signup beyond five minutes while retaining a finite deadline", async () => {
+  it("does not impose a deadline on interactive account approval", async () => {
     const deadlines: { run: () => void; delay: number }[] = []
     const originalTimeout = globalThis.setTimeout
     const timer = spyOn(globalThis, "setTimeout").mockImplementation(
@@ -153,7 +153,7 @@ describe("Slice wallet account ceremony-extension coordination", () => {
         window
       })
       expect(result.accountAddress).toBe(account)
-      expect(deadlines.map(({ delay }) => delay)).toEqual([15 * 60_000])
+      expect(deadlines).toEqual([])
       expect(popup.close).toHaveBeenCalledTimes(1)
     } finally {
       timer.mockRestore()

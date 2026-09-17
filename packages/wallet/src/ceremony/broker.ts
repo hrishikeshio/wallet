@@ -22,7 +22,7 @@ type PendingIntent = {
   reject: (error: Error) => void
   resolve: (value: SliceWalletCeremonyContinuationResult) => void
   resume: () => Promise<SliceWalletCeremonyContinuationResult>
-  timeout: ReturnType<typeof setTimeout>
+  timeout: ReturnType<typeof setTimeout> | undefined
 }
 
 export const createSliceWalletCeremonyBroker = ({
@@ -108,17 +108,20 @@ export const createSliceWalletCeremonyBroker = ({
         const pending: PendingIntent = {
           metadata: {
             createdAt,
-            expiresAt: createdAt + timeoutMs,
+            expiresAt: kind === "connect" ? null : createdAt + timeoutMs,
             kind,
             reason
           },
           reject,
           resolve: (value) => resolve(value as Result),
           resume,
-          timeout: setTimeout(() => {
-            if (intent !== pending) return
-            rejectPending(new Error("Slice Wallet ceremony timed out."))
-          }, timeoutMs)
+          timeout:
+            kind === "connect"
+              ? undefined
+              : setTimeout(() => {
+                  if (intent !== pending) return
+                  rejectPending(new Error("Slice Wallet ceremony timed out."))
+                }, timeoutMs)
         }
         intent = pending
         notify()
