@@ -7,6 +7,7 @@ import {AuthorizationRevocationRegistry} from "../src/registries/AuthorizationRe
 import {SlicerRegistryPolicy} from "../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../src/policies/TimelockPolicy.sol";
 import {WeightedP256Signer} from "../src/signers/WeightedP256Signer.sol";
+import {DeployDelegationVerifierScript} from "./DeployDelegationVerifier.s.sol";
 
 /// @notice Idempotently deploys the Slice-owned wallet contracts selected by
 /// `SLICE_WALLET_DEPLOYMENT_MASK` at their canonical CREATE2 addresses. The
@@ -18,7 +19,8 @@ contract DeploySliceWalletContractsScript is Script {
     uint256 private constant TIMELOCK_POLICY = 1 << 2;
     uint256 private constant WEIGHTED_P256_SIGNER = 1 << 3;
     uint256 private constant ERC6492_BOOTSTRAP_FACTORY = 1 << 4;
-    uint256 private constant ALL_CONTRACTS = (1 << 5) - 1;
+    uint256 private constant DELEGATION_VERIFIER = 1 << 5;
+    uint256 private constant ALL_CONTRACTS = (1 << 6) - 1;
 
     bytes32 private constant AUTHORIZATION_REGISTRY_SALT =
         keccak256("slice.kernel.authorization-revocation-registry.v1");
@@ -27,7 +29,7 @@ contract DeploySliceWalletContractsScript is Script {
     bytes32 private constant WEIGHTED_P256_SIGNER_SALT = keccak256("slice.kernel.weighted-p256-signer.v1");
     bytes32 private constant ERC6492_BOOTSTRAP_FACTORY_SALT = keccak256("slice.kernel.erc6492-bootstrap-factory.v1");
 
-    function run() external returns (address[5] memory deployed) {
+    function run() external returns (address[6] memory deployed) {
         uint256 deploymentMask = vm.envOr("SLICE_WALLET_DEPLOYMENT_MASK", ALL_CONTRACTS);
         require(deploymentMask <= ALL_CONTRACTS, "Invalid Slice wallet deployment mask");
 
@@ -36,6 +38,7 @@ contract DeploySliceWalletContractsScript is Script {
         if (deploymentMask & TIMELOCK_POLICY != 0) deployed[2] = _deployTimelockPolicy();
         if (deploymentMask & WEIGHTED_P256_SIGNER != 0) deployed[3] = _deployWeightedP256Signer();
         if (deploymentMask & ERC6492_BOOTSTRAP_FACTORY != 0) deployed[4] = _deployErc6492BootstrapFactory();
+        if (deploymentMask & DELEGATION_VERIFIER != 0) deployed[5] = (new DeployDelegationVerifierScript()).run();
     }
 
     function _deployAuthorizationRegistry() private returns (address deployed) {
