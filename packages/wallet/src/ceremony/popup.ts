@@ -177,6 +177,19 @@ const createIframeSurface = ({
     root.appendChild(style)
   }
 
+  // Keep the filter off the iframe's ancestor chain: Chromium treats a
+  // filtered credential surface as visually obscured during mediation.
+  const backdrop = document.createElement("div")
+  backdrop.dataset.sliceWalletBackdrop = ""
+  Object.assign(backdrop.style, {
+    backdropFilter: "blur(0px)",
+    inset: "0",
+    pointerEvents: "none",
+    position: "fixed",
+    transition: "backdrop-filter 300ms cubic-bezier(.32,.72,0,1)"
+  })
+  root.appendChild(backdrop)
+
   const iframe = document.createElement("iframe")
   iframe.allow = [
     `publickey-credentials-create ${origin}`,
@@ -200,8 +213,10 @@ const createIframeSurface = ({
     colorScheme: "light",
     height: "100%",
     pointerEvents: "auto",
+    position: "relative",
     visibility: "hidden",
-    width: "100%"
+    width: "100%",
+    zIndex: "1"
   })
   root.appendChild(iframe)
   document.body.appendChild(root)
@@ -230,6 +245,8 @@ const createIframeSurface = ({
     root.dataset.sliceWalletClosing = ""
     window.removeEventListener("keydown", onKeyDown)
     root.inert = true
+    backdrop.style.backdropFilter = "blur(0px)"
+    backdrop.style.transitionDuration = "180ms"
     // Keep the exit animation visible without exposing a second active dialog.
     root.setAttribute("aria-hidden", "true")
     motion("closed")
@@ -267,6 +284,7 @@ const createIframeSurface = ({
       root.style.visibility = "visible"
       iframe.style.visibility = "visible"
       if (modal && !modal.open) modal.showModal()
+      backdrop.style.backdropFilter = "blur(4px)"
       motion("open")
     },
     source

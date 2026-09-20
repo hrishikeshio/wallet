@@ -1,4 +1,5 @@
 export const sliceWalletDialogCeremonyRoutes = Object.freeze([
+  "account",
   "connect",
   "grant",
   "grants",

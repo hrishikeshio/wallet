@@ -268,6 +268,10 @@ describe("openSliceWalletCeremonyChannel", () => {
       style: {},
       title: ""
     })
+    const backdrop = Object.assign(Object.create(null) as HTMLDivElement, {
+      dataset: {},
+      style: {}
+    })
     const dialog = Object.assign(Object.create(null) as HTMLDialogElement, {
       showModal: mock(() => undefined),
       close: mock(() => undefined),
@@ -291,7 +295,9 @@ describe("openSliceWalletCeremonyChannel", () => {
           ? iframe
           : tagName === "style"
             ? { textContent: "" }
-            : dialog) as Document["createElement"]
+            : tagName === "dialog"
+              ? dialog
+              : backdrop) as Document["createElement"]
     })
     let onMessage:
       | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
@@ -366,6 +372,10 @@ describe("openSliceWalletCeremonyChannel", () => {
     expect(iframe.style.colorScheme).toBe("light")
     expect(iframe.style.visibility).toBe("visible")
     expect(dialog.style.pointerEvents).toBe("auto")
+    expect(backdrop.style.backdropFilter).toBe("blur(4px)")
+    expect(backdrop.style.transition).toBe(
+      "backdrop-filter 300ms cubic-bezier(.32,.72,0,1)"
+    )
     expect(iframe.style.pointerEvents).toBe("auto")
     expect(dialog.style.zIndex).toBe("2147483647")
     expect(dialog.showModal).toHaveBeenCalledTimes(1)
@@ -389,6 +399,8 @@ describe("openSliceWalletCeremonyChannel", () => {
     channel.surface.close()
     expect(channel.surface.closed).toBe(true)
     expect(dialog.inert).toBe(true)
+    expect(backdrop.style.backdropFilter).toBe("blur(0px)")
+    expect(backdrop.style.transitionDuration).toBe("180ms")
     expect(dialog.setAttribute).toHaveBeenCalledWith("aria-hidden", "true")
     expect(source.postMessage).toHaveBeenLastCalledWith(
       {
@@ -435,6 +447,10 @@ describe("openSliceWalletCeremonyChannel", () => {
       sandbox: { add: () => undefined },
       style: {}
     })
+    const backdrop = Object.assign(Object.create(null) as HTMLDivElement, {
+      dataset: {},
+      style: {}
+    })
     const dialog = Object.assign(Object.create(null) as HTMLDialogElement, {
       showModal: () => undefined,
       close: () => undefined,
@@ -445,11 +461,18 @@ describe("openSliceWalletCeremonyChannel", () => {
       setAttribute: () => undefined,
       style: {}
     })
+    let createdRoot = false
     const document = Object.assign(Object.create(null) as Document, {
       body: { appendChild: () => dialog },
       querySelector: () => null,
-      createElement: ((tagName: string) =>
-        tagName === "iframe" ? iframe : dialog) as Document["createElement"]
+      createElement: ((tagName: string) => {
+        if (tagName === "iframe") return iframe
+        if (tagName === "div" && !createdRoot) {
+          createdRoot = true
+          return dialog
+        }
+        return backdrop
+      }) as Document["createElement"]
     })
     const iframeWindow = Object.assign(Object.create(null) as Window, {
       addEventListener: mock(() => undefined),

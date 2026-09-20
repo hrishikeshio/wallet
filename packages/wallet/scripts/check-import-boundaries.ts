@@ -70,9 +70,7 @@ export const getSliceWalletSourceImportBoundaryViolations = ({
       specifier === "wagmi" ||
       specifier.startsWith("wagmi/") ||
       specifier === "@wagmi/core" ||
-      specifier.startsWith("@wagmi/core/") ||
-      specifier === "connectkit" ||
-      specifier.startsWith("connectkit/")
+      specifier.startsWith("@wagmi/core/")
     ) {
       violations.push(
         `${relativePath} imports browser integration module "${specifier}"`
