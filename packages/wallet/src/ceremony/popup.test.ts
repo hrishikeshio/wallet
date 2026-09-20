@@ -374,7 +374,7 @@ describe("openSliceWalletCeremonyChannel", () => {
     expect(dialog.style.pointerEvents).toBe("auto")
     expect(backdrop.style.backdropFilter).toBe("blur(4px)")
     expect(backdrop.style.transition).toBe(
-      "backdrop-filter 300ms cubic-bezier(.32,.72,0,1)"
+      "backdrop-filter 250ms linear(0, 0.062 5%, 0.191 10%, 0.338 15%, 0.475 20%, 0.692 30%, 0.829 40%, 0.908 50%, 0.952 60%, 0.976 70%, 0.988 80%, 0.995 90%, 1 100%)"
     )
     expect(iframe.style.pointerEvents).toBe("auto")
     expect(dialog.style.zIndex).toBe("2147483647")
@@ -400,7 +400,7 @@ describe("openSliceWalletCeremonyChannel", () => {
     expect(channel.surface.closed).toBe(true)
     expect(dialog.inert).toBe(true)
     expect(backdrop.style.backdropFilter).toBe("blur(0px)")
-    expect(backdrop.style.transitionDuration).toBe("180ms")
+    expect(backdrop.style.transitionDuration).toBe("250ms")
     expect(dialog.setAttribute).toHaveBeenCalledWith("aria-hidden", "true")
     expect(source.postMessage).toHaveBeenLastCalledWith(
       {
@@ -413,6 +413,8 @@ describe("openSliceWalletCeremonyChannel", () => {
     )
     expect(dialog.remove).not.toHaveBeenCalled()
     await Bun.sleep(200)
+    expect(dialog.remove).not.toHaveBeenCalled()
+    await Bun.sleep(80)
     expect(dialog.remove).toHaveBeenCalledTimes(1)
   })
 

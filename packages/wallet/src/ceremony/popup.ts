@@ -15,6 +15,10 @@ import { SliceWalletUserGestureRequiredError } from "./broker"
 import { parseSliceWalletCeremonyReadyMessage } from "./protocol"
 
 const ceremonyClosedPollIntervalMs = 100
+// Keep this dependency-free host boundary aligned with @slicekit/ui/motion.
+const ceremonyMotionDurationMs = 250
+const ceremonyMotionSpringEasing =
+  "linear(0, 0.062 5%, 0.191 10%, 0.338 15%, 0.475 20%, 0.692 30%, 0.829 40%, 0.908 50%, 0.952 60%, 0.976 70%, 0.988 80%, 0.995 90%, 1 100%)"
 
 export const createSliceWalletCeremonyNonce = (window: Window): Hex => {
   const bytes = new Uint8Array(32)
@@ -186,7 +190,7 @@ const createIframeSurface = ({
     inset: "0",
     pointerEvents: "none",
     position: "fixed",
-    transition: "backdrop-filter 300ms cubic-bezier(.32,.72,0,1)"
+    transition: `backdrop-filter ${ceremonyMotionDurationMs}ms ${ceremonyMotionSpringEasing}`
   })
   root.appendChild(backdrop)
 
@@ -246,7 +250,7 @@ const createIframeSurface = ({
     window.removeEventListener("keydown", onKeyDown)
     root.inert = true
     backdrop.style.backdropFilter = "blur(0px)"
-    backdrop.style.transitionDuration = "180ms"
+    backdrop.style.transitionDuration = `${ceremonyMotionDurationMs}ms`
     // Keep the exit animation visible without exposing a second active dialog.
     root.setAttribute("aria-hidden", "true")
     motion("closed")
@@ -259,7 +263,8 @@ const createIframeSurface = ({
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
     if (root.style.visibility !== "visible" || reduced) remove()
     else {
-      setTimeout(remove, 180)
+      // Keep the host alive for the trusted surface's full exit spring.
+      setTimeout(remove, ceremonyMotionDurationMs)
     }
   }
   const onKeyDown = (event: KeyboardEvent) => {
@@ -284,6 +289,11 @@ const createIframeSurface = ({
       root.style.visibility = "visible"
       iframe.style.visibility = "visible"
       if (modal && !modal.open) modal.showModal()
+      if (
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      )
+        backdrop.style.transitionDuration = "0ms"
       backdrop.style.backdropFilter = "blur(4px)"
       motion("open")
     },
