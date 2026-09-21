@@ -100,6 +100,8 @@ export type SliceWalletParameters = {
 }
 
 export type SliceWalletProviderIntegrations = {
+  /** Optional HTTP client shared by registry, RPC, bundler and paymaster requests. */
+  fetch?: typeof fetch
   prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]
 }
 

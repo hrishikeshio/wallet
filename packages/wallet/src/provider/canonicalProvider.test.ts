@@ -4,6 +4,59 @@ import { anvil } from "viem/chains"
 import { createSliceWalletProvider } from "./canonicalProvider"
 
 describe("canonical Slice Wallet provider", () => {
+  test("passes the injected HTTP client through to RPC requests", async () => {
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
+    const previousDocument = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "document"
+    )
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { location: { origin: "https://app.example" } }
+    })
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: {}
+    })
+    const requests: Request[] = []
+    const fetchImpl: typeof fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const request = new Request(input, init)
+        requests.push(request.clone())
+        return Response.json({ jsonrpc: "2.0", id: 1, result: "0x2a" })
+      },
+      { preconnect: () => {} }
+    )
+    const provider = createSliceWalletProvider(
+      {
+        chainIds: [anvil.id],
+        idOrigin: "http://localhost:3003",
+        transports: {
+          [anvil.id]: {
+            rpcUrl: "http://localhost:8545",
+            bundlerUrl: "http://localhost:4337"
+          }
+        }
+      },
+      { fetch: fetchImpl }
+    )
+    try {
+      expect(await provider.request({ method: "eth_blockNumber" })).toBe("0x2a")
+      expect(requests).toHaveLength(1)
+      expect(await requests[0]?.json()).toMatchObject({
+        method: "eth_blockNumber",
+        params: []
+      })
+    } finally {
+      provider.destroy()
+      if (previousWindow)
+        Object.defineProperty(globalThis, "window", previousWindow)
+      else Reflect.deleteProperty(globalThis, "window")
+      if (previousDocument)
+        Object.defineProperty(globalThis, "document", previousDocument)
+      else Reflect.deleteProperty(globalThis, "document")
+    }
+  })
   test("creates the provider with the resolved canonical chain config", async () => {
     const provider = createSliceWalletProvider({
       chainIds: [anvil.id],

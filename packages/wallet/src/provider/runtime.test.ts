@@ -145,6 +145,62 @@ const config = {
 
 beforeEach(() => storageValues.clear())
 
+test("uses the configured HTTP client for internal bundler receipt polling", async () => {
+  const hash = `0x${"ab".repeat(32)}` as Hex
+  const calls: string[] = []
+  const fetchImpl: typeof fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const request = new Request(input, init)
+      calls.push(request.url)
+      const body = (await request.json()) as { id: number; method: string }
+      expect(body.method).toBe("eth_getUserOperationReceipt")
+      return Response.json({
+        jsonrpc: "2.0",
+        id: body.id,
+        result: {
+          userOpHash: hash,
+          entryPoint: entryPoint09Address,
+          sender: account,
+          nonce: "0x0",
+          actualGasCost: "0x1",
+          actualGasUsed: "0x1",
+          success: true,
+          logs: [],
+          receipt: {
+            transactionHash: hash,
+            blockHash: hash,
+            blockNumber: "0x1",
+            gasUsed: "0x1",
+            cumulativeGasUsed: "0x1",
+            status: "0x1",
+            transactionIndex: "0x0",
+            logs: [],
+            logsBloom: "0x",
+            effectiveGasPrice: "0x1",
+            from: account,
+            to: account,
+            contractAddress: null,
+            type: "0x2"
+          }
+        }
+      })
+    },
+    { preconnect: () => {} }
+  )
+  const runtime = createSliceWalletProviderRuntime({
+    ...config,
+    fetch: fetchImpl
+  })
+  try {
+    const receipt = await runtime.waitForSuccessfulUserOperation(hash)
+    expect(receipt.success).toBe(true)
+    expect(receipt.userOpHash).toBe(hash)
+    expect(calls).toEqual(["https://bundler.example/base"])
+  } finally {
+    runtime.destroy()
+  }
+})
+
 const createRotationGrant = (publicKey: Hex): StoredGenericGrant => {
   const policy = {
     account,

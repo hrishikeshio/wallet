@@ -21,3 +21,54 @@ export const resolveSliceWalletAppLogo = (
     return undefined
   }
 }
+
+/** Read the connected page, not a server-fetched copy of its home page.
+ * Branding is untrusted decoration and never supplies the connected origin. */
+export const discoverSliceWalletAppLogo = (page: {
+  baseURI: string
+  head: {
+    querySelectorAll(selector: string): ArrayLike<{
+      rel: string
+      type: string
+      getAttribute(name: string): string | null
+    }>
+  } | null
+}): string | undefined => {
+  const candidates = Array.from(
+    page.head?.querySelectorAll("link[rel][href]") ?? []
+  )
+    .filter((link) =>
+      link.rel
+        .toLowerCase()
+        .split(/\s+/)
+        .some((rel) =>
+          ["icon", "apple-touch-icon", "apple-touch-icon-precomposed"].includes(
+            rel
+          )
+        )
+    )
+    .slice(0, 32)
+    .flatMap((link) => {
+      const href = resolveSliceWalletAppLogo(
+        link.getAttribute("href") ?? undefined,
+        page.baseURI
+      )
+      if (!href) return []
+      const score =
+        link.type.toLowerCase() === "image/svg+xml" ||
+        /\.svg(?:[?]|$)/i.test(href)
+          ? 4
+          : Math.max(
+              0,
+              ...(link.getAttribute("sizes") ?? "").split(/\s+/).map((size) => {
+                if (size.toLowerCase() === "any") return 3
+                const match = /^(\d+)x(\d+)$/i.exec(size)
+                if (!match || match[1] !== match[2]) return 0
+                const width = Number(match[1])
+                return width >= 512 ? 1 + 512 / width : width / 512
+              })
+            )
+      return [{ href, score }]
+    })
+  return candidates.sort((a, b) => b.score - a.score)[0]?.href
+}

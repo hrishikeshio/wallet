@@ -167,8 +167,8 @@ const deployments = [
       }
     },
     defaultTransports: {
-      bundlerUrl: "https://api.slice.so/wallet-rpc/1/bundler",
-      paymasterUrl: "https://api.slice.so/wallet-rpc/1/paymaster",
+      bundlerUrl: "https://api.slice.so/slice-id/v1/wallet-rpc/1/bundler",
+      paymasterUrl: "https://api.slice.so/slice-id/v1/wallet-rpc/1/paymaster",
       rpcUrl: "https://eth.merkle.io"
     },
     executionSafety: {
@@ -255,8 +255,8 @@ const deployments = [
       }
     },
     defaultTransports: {
-      bundlerUrl: "https://api.slice.so/wallet-rpc/10/bundler",
-      paymasterUrl: "https://api.slice.so/wallet-rpc/10/paymaster",
+      bundlerUrl: "https://api.slice.so/slice-id/v1/wallet-rpc/10/bundler",
+      paymasterUrl: "https://api.slice.so/slice-id/v1/wallet-rpc/10/paymaster",
       rpcUrl: "https://mainnet.optimism.io"
     },
     executionSafety: {
@@ -343,8 +343,9 @@ const deployments = [
       }
     },
     defaultTransports: {
-      bundlerUrl: "https://api.slice.so/wallet-rpc/8453/bundler",
-      paymasterUrl: "https://api.slice.so/wallet-rpc/8453/paymaster",
+      bundlerUrl: "https://api.slice.so/slice-id/v1/wallet-rpc/8453/bundler",
+      paymasterUrl:
+        "https://api.slice.so/slice-id/v1/wallet-rpc/8453/paymaster",
       rpcUrl: "https://mainnet.base.org"
     },
     executionSafety: {
@@ -436,8 +437,9 @@ const deployments = [
       }
     },
     defaultTransports: {
-      bundlerUrl: "https://api.slice.so/wallet-rpc/42161/bundler",
-      paymasterUrl: "https://api.slice.so/wallet-rpc/42161/paymaster",
+      bundlerUrl: "https://api.slice.so/slice-id/v1/wallet-rpc/42161/bundler",
+      paymasterUrl:
+        "https://api.slice.so/slice-id/v1/wallet-rpc/42161/paymaster",
       rpcUrl: "https://arb1.arbitrum.io/rpc"
     },
     executionSafety: {

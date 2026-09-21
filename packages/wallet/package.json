@@ -8,6 +8,16 @@
   "module": "./dist/esm/index.js",
   "types": "./dist/esm/index.d.ts",
   "exports": {
+    "./portfolio": {
+      "development": {
+        "types": "./src/portfolio/index.ts",
+        "import": "./src/portfolio/index.ts",
+        "default": "./src/portfolio/index.ts"
+      },
+      "types": "./dist/esm/portfolio/index.d.ts",
+      "import": "./dist/esm/portfolio/index.js",
+      "default": "./dist/esm/portfolio/index.js"
+    },
     ".": {
       "development": {
         "types": "./src/index.ts",
@@ -162,6 +172,7 @@
     "access": "public"
   },
   "dependencies": {
+    "zod": "catalog:",
     "@slicekit/abi": "workspace:*",
     "hash-wasm": "catalog:",
     "ox": "catalog:",

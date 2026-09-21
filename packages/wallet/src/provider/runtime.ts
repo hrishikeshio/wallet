@@ -625,12 +625,12 @@ const createSliceWalletChainRuntime = (
   const fetchImpl = config.fetch ?? fetch
   const publicClient = createPublicClient({
     chain: config.chain,
-    transport: http(config.rpcUrl)
+    transport: http(config.rpcUrl, { fetchFn: fetchImpl })
   })
   const receiptClient = createBundlerClient({
     chain: config.chain,
     client: publicClient,
-    transport: http(config.bundlerUrl)
+    transport: http(config.bundlerUrl, { fetchFn: fetchImpl })
   })
   let activeWallet: ActiveWallet | null = null
   let hydrationPromise: Promise<ActiveWallet | null> | null = null
@@ -843,6 +843,7 @@ const createSliceWalletChainRuntime = (
   ) =>
     createSliceWalletAccountBundler({
       account,
+      transportForUrl: (url) => http(url, { fetchFn: fetchImpl }),
       bundlerUrl: config.bundlerUrl,
       chain: config.chain,
       client: publicClient,

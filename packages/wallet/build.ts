@@ -1,13 +1,14 @@
 import { readdirSync } from "node:fs"
+import { buildPackage } from "../../build"
+import { bundleDeclarationTypes } from "../../build-declarations"
 import { dependencies } from "./package.json"
-import { buildPackage } from "./tooling/build"
-import { bundleDeclarationTypes } from "./tooling/build-declarations"
 
 await buildPackage({
   bundleDeclarations: bundleDeclarationTypes,
   entrypoints: [
     "./src/index.ts",
     "./src/assets.ts",
+    "./src/portfolio/index.ts",
     "./src/protocol/index.ts",
     "./src/protocol/kernel.ts",
     "./src/protocol/policy.ts",

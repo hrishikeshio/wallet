@@ -22,6 +22,7 @@ export { createSliceWalletAccountBundler } from "./provider/accountBundler"
 export { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 export * from "./registry"
 export * from "./rootValidator"
+export { parseJsonRpcPayload } from "./rpc/readPayload"
 export { signSliceWalletScopedUserOperation } from "./scopedSigning"
 export {
   getSliceWalletSimulationSignature,
@@ -46,3 +47,4 @@ export type {
   SliceWalletCredentialRowClassification,
   SliceWalletRegistryCredential
 } from "./types/registry"
+export type { SliceWalletRpcValue } from "./types/rpc"

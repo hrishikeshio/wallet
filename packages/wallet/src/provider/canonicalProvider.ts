@@ -11,6 +11,7 @@ export const createSliceWalletProvider = (
 ) =>
   createSliceWalletProviderInternal({
     ...resolveCanonicalSliceWalletConfig(parameters),
+    ...(integrations.fetch === undefined ? {} : { fetch: integrations.fetch }),
     ...(integrations.prepareRootRequest === undefined
       ? {}
       : { prepareRootRequest: integrations.prepareRootRequest })

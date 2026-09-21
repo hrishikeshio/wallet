@@ -736,7 +736,7 @@ describe("slice bundler", () => {
     )
 
     const response = await handleTestBundlerRequest(
-      new Request("https://api.test/wallet-rpc/8453/bundler", {
+      new Request("https://api.test/slice-id/v1/wallet-rpc/8453/bundler", {
         body: JSON.stringify(body),
         method: "POST"
       }),
@@ -764,7 +764,7 @@ describe("slice bundler", () => {
     const fetchBundler = mock<typeof fetch>()
 
     const response = await handleTestBundlerRequest(
-      new Request("https://api.test/wallet-rpc/8453/bundler", {
+      new Request("https://api.test/slice-id/v1/wallet-rpc/8453/bundler", {
         body: JSON.stringify(body),
         method: "POST"
       }),

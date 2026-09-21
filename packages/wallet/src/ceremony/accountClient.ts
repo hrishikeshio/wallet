@@ -1,4 +1,5 @@
 import {
+  discoverSliceWalletAppLogo,
   resolveSliceWalletAppLogo,
   type SliceWalletProtocolValue
 } from "../protocol/index"
@@ -65,12 +66,13 @@ const runSliceWalletAccountCeremony = async ({
   ceremonySignal?.throwIfAborted()
   let nonce = createSliceWalletCeremonyNonce(window)
   const logo =
-    appLogo === undefined
-      ? undefined
-      : resolveSliceWalletAppLogo(
-          appLogo,
-          extensionRoute?.origin ?? window.location.origin
-        )
+    resolveSliceWalletAppLogo(
+      appLogo,
+      extensionRoute?.origin ?? window.location.origin
+    ) ??
+    (extensionRoute === undefined && (document ?? window.document)
+      ? discoverSliceWalletAppLogo(document ?? window.document)
+      : undefined)
   const resolvedMode = resolveSliceWalletCeremonyMode({
     brokerAvailable: ceremonyBroker !== undefined,
     document,
@@ -297,12 +299,14 @@ export const prewarmSliceWalletAccount = (
     allowWalletSelection
   } = parameters
   const logo =
-    appLogo === undefined
-      ? undefined
-      : resolveSliceWalletAppLogo(
-          appLogo,
-          parameters.extensionRoute?.origin ?? window.location.origin
-        )
+    resolveSliceWalletAppLogo(
+      appLogo,
+      parameters.extensionRoute?.origin ?? window.location.origin
+    ) ??
+    (parameters.extensionRoute === undefined &&
+    (parameters.document ?? window.document)
+      ? discoverSliceWalletAppLogo(parameters.document ?? window.document)
+      : undefined)
   return surfaceCache?.warm(
     {
       brokerAvailable: parameters.ceremonyBroker !== undefined,
