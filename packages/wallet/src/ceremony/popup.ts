@@ -42,6 +42,17 @@ const isIframeCapableOrigin = (location: Location) =>
       location.hostname === "127.0.0.1" ||
       location.hostname === "[::1]"))
 
+/**
+ * Lets the sandboxed Slice ID frame use the Storage Access API at all:
+ * without it Chromium rejects `requestStorageAccess()` even where it grants
+ * access silently. Slice ID requests only IndexedDB, and only where Chromium
+ * grants it without a prompt (third-party cookies allowed, or an existing
+ * grant), to reuse the accounts remembered on its own site. The host page's
+ * storage is unaffected.
+ */
+const sliceWalletStorageAccessSandboxToken =
+  "allow-storage-access-by-user-activation"
+
 const dialogRoutes = new Set<string>(sliceWalletDialogCeremonyRoutes)
 const brokerRequiredDialogRoutes = new Set<string>(
   sliceWalletBrokerRequiredDialogRoutes
@@ -207,7 +218,8 @@ const createIframeSurface = ({
     "allow-popups",
     "allow-popups-to-escape-sandbox",
     "allow-same-origin",
-    "allow-scripts"
+    "allow-scripts",
+    sliceWalletStorageAccessSandboxToken
   )
   iframe.src = url.href
   iframe.title = "Slice ID"
@@ -327,7 +339,8 @@ const createInlineIframeSurface = ({
     "allow-popups",
     "allow-popups-to-escape-sandbox",
     "allow-same-origin",
-    "allow-scripts"
+    "allow-scripts",
+    sliceWalletStorageAccessSandboxToken
   )
   iframe.src = url.href
   iframe.title = funding ? "Slice ID funding" : "Secure Slice checkout"

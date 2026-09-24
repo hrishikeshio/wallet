@@ -8,7 +8,6 @@ import {
   http,
   isAddressEqual,
   keccak256,
-  type PublicClient,
   RpcRequestError,
   type SignableMessage,
   toHex
@@ -20,6 +19,7 @@ import {
   type SmartAccount,
   type UserOperation
 } from "viem/account-abstraction"
+import { getCode } from "viem/actions"
 import {
   connectSliceWalletAccount,
   prewarmSliceWalletAccount,
@@ -31,6 +31,7 @@ import { createSliceWalletCeremonyBroker } from "../ceremony/broker"
 import { authorizeSliceWalletSessions } from "../ceremony/client"
 import { parseSliceWalletFrameSession } from "../ceremony/protocol"
 import { createSliceWalletCeremonyKernelAccount } from "../ceremony/rootAccountClient"
+import { createRootSurfaceCache } from "../ceremony/rootSurface"
 import { acquireSliceWalletSignerFrame } from "../frame/client"
 import { createSliceWalletPermissionAccount } from "../permissionAccount"
 import {
@@ -74,7 +75,9 @@ import type {
   SliceWalletPendingCeremony,
   SliceWalletPermissionGrant,
   SliceWalletProviderValue,
+  SliceWalletPublicClient,
   SliceWalletRegistryCredential,
+  SliceWalletRootSurfaceCache,
   SliceWalletSignerFrameClient
 } from "../types"
 import type { SliceWalletRequestPaymasterService } from "../types/bundler"
@@ -148,7 +151,7 @@ export const deriveSliceWalletRegistryAccountAddress = async ({
 
 export const assertSliceWalletRegistryAccountIdentity = async (
   parameters: Parameters<typeof deriveSliceWalletRegistryAccountAddress>[0] & {
-    client: Pick<PublicClient, "getCode" | "readContract">
+    client: SliceWalletPublicClient
   }
 ) => {
   const derived = await deriveSliceWalletRegistryAccountAddress(parameters)
@@ -156,7 +159,7 @@ export const assertSliceWalletRegistryAccountIdentity = async (
     // A recovered root controls the original deployed address; its new key
     // cannot reproduce that address's counterfactual deployment inputs.
     const { client, credential } = parameters
-    const code = await client.getCode({ address: credential.accountAddress })
+    const code = await getCode(client, { address: credential.accountAddress })
     if (code === undefined || code === "0x") {
       throw new Error("A recovered Slice Wallet account must be deployed.")
     }
@@ -511,6 +514,8 @@ type SliceWalletChainRuntimeConfig = Omit<
     ceremonyBroker: SliceWalletCeremonyBroker
     getAccountGeneration: () => number
     getConnectSignal?: () => AbortSignal
+    /** Only the active chain keeps a hidden root dialog between requests. */
+    isActiveChain?: () => boolean
   }
 
 const getBrowserDependencies = (
@@ -614,6 +619,7 @@ const createSliceWalletChainRuntime = (
   dependencies: {
     acquireFrame?: typeof acquireSliceWalletSignerFrame
     connectAccount?: typeof connectSliceWalletAccount
+    createRootSurface?: () => SliceWalletRootSurfaceCache
   } = {}
 ) => {
   if (config.requireAdmittedChain === true) {
@@ -635,8 +641,56 @@ const createSliceWalletChainRuntime = (
   let activeWallet: ActiveWallet | null = null
   let hydrationPromise: Promise<ActiveWallet | null> | null = null
   let framePromise: Promise<SliceWalletSignerFrameClient> | null = null
+  let destroyed = false
   const surfaceCache = createAccountSurfaceCache()
+  const rootSurface = (
+    dependencies.createRootSurface ?? createRootSurfaceCache
+  )()
   const onboarding = createAccountOnboarding()
+
+  const rootSurfaceInput = (account: Address) => ({
+    account,
+    brokerAvailable: config.ceremonyBroker !== undefined,
+    chainId: config.chain.id,
+    document: browserDocument,
+    idOrigin,
+    ...(config.ceremonyMode === undefined ? {} : { mode: config.ceremonyMode }),
+    window: browserWindow
+  })
+  /**
+   * Keeps one hidden root dialog for the current wallet, on the active chain
+   * only, so its next root request just activates it.
+   */
+  const keepRootSurface = () => {
+    if (destroyed || activeWallet === null) return
+    if (config.isActiveChain?.() === false) {
+      rootSurface.destroy()
+      return
+    }
+    rootSurface.warm(rootSurfaceInput(activeWallet.rootAccount.address), {
+      idle: true
+    })
+  }
+  /** Starts a root request's dialog before its bundler preparation. */
+  const warmRootSurface = (wallet: ActiveWallet) => {
+    if (!destroyed)
+      rootSurface.warm(rootSurfaceInput(wallet.rootAccount.address))
+  }
+  /**
+   * Runs one root-authority operation. Its dialog starts loading now, while
+   * bundler and paymaster preparation run, and a spare replaces it afterward.
+   */
+  const withRootAuthority = async <Result>(
+    wallet: ActiveWallet,
+    operation: () => Promise<Result>
+  ) => {
+    warmRootSurface(wallet)
+    try {
+      return await operation()
+    } finally {
+      keepRootSurface()
+    }
+  }
 
   const createRootAccount = async (
     credential: SliceWalletRegistryCredential
@@ -665,6 +719,7 @@ const createSliceWalletChainRuntime = (
       ...(config.prepareRootRequest === undefined
         ? {}
         : { prepareRootRequest: config.prepareRootRequest }),
+      surfaceCache: rootSurface,
       window: browserWindow
     })
   }
@@ -709,6 +764,7 @@ const createSliceWalletChainRuntime = (
           return null
         }
         activeWallet = resolved
+        keepRootSurface()
         return resolved
       }
       try {
@@ -959,6 +1015,7 @@ const createSliceWalletChainRuntime = (
     wallet
   }: Awaited<ReturnType<typeof chooseAccount>>) => {
     activeWallet = wallet
+    keepRootSurface()
     writeStoredSliceWalletAccount(storage, {
       accountAddress: connected.accountAddress,
       accountIndex: connected.accountIndex,
@@ -1128,10 +1185,12 @@ const createSliceWalletChainRuntime = (
       try {
         assertWalletCallsMatchPolicy(calls, grant.session.policy)
       } catch {
-        return createAccountBundler(
-          wallet.rootAccount,
-          paymasterService
-        ).sendUserOperation({ calls })
+        return withRootAuthority(wallet, () =>
+          createAccountBundler(
+            wallet.rootAccount,
+            paymasterService
+          ).sendUserOperation({ calls })
+        )
       }
       const permissionAccount = await createSliceWalletPermissionAccount({
         address: wallet.rootAccount.address,
@@ -1153,10 +1212,12 @@ const createSliceWalletChainRuntime = (
         paymasterService
       ).sendUserOperation({ calls })
     }
-    return createAccountBundler(
-      wallet.rootAccount,
-      paymasterService
-    ).sendUserOperation({ calls })
+    return withRootAuthority(wallet, () =>
+      createAccountBundler(
+        wallet.rootAccount,
+        paymasterService
+      ).sendUserOperation({ calls })
+    )
   }
 
   const callTracker = createSliceWalletCallTracker({
@@ -1181,9 +1242,9 @@ const createSliceWalletChainRuntime = (
     if (calls.length === 0) {
       throw new Error("Wallet permission revocation produced no calls.")
     }
-    const hash = await createAccountBundler(
-      wallet.rootAccount
-    ).sendUserOperation({ calls })
+    const hash = await withRootAuthority(wallet, () =>
+      createAccountBundler(wallet.rootAccount).sendUserOperation({ calls })
+    )
     await waitForSuccessfulUserOperation(hash)
   }
 
@@ -1338,6 +1399,7 @@ const createSliceWalletChainRuntime = (
       )
     }
     const bundler = createAccountBundler(wallet.rootAccount)
+    warmRootSurface(wallet)
     const submitted = await submitSliceWalletGenericGrantInstallation({
       initialRotation: rotation,
       isDefiniteTransportRejection: isSliceWalletDefiniteBundlerRejection,
@@ -1391,7 +1453,7 @@ const createSliceWalletChainRuntime = (
       },
       transport: (storedInstallation) =>
         transportGenericGrantInstallation(bundler, storedInstallation)
-    })
+    }).finally(keepRootSurface)
     const submittedInstallation = submitted.rotation.installation
     if (submittedInstallation === undefined) {
       throw new Error(
@@ -2218,8 +2280,12 @@ const createSliceWalletChainRuntime = (
     return createGrant({ permissions: stored.permissions, policy })
   }
 
-  const signMessage = async (message: SignableMessage) =>
-    (await requireActiveWallet()).rootAccount.signMessage({ message })
+  const signMessage = async (message: SignableMessage) => {
+    const wallet = await requireActiveWallet()
+    return withRootAuthority(wallet, () =>
+      wallet.rootAccount.signMessage({ message })
+    )
+  }
 
   const signTypedData = async (typedDataJson: string) => {
     const wallet = await requireActiveWallet()
@@ -2231,8 +2297,10 @@ const createSliceWalletChainRuntime = (
     ) {
       throw invalidProviderRequest("Typed data must be a JSON object.")
     }
-    return wallet.rootAccount.signTypedData(
-      parsed as Parameters<RootAccount["signTypedData"]>[0]
+    return withRootAuthority(wallet, () =>
+      wallet.rootAccount.signTypedData(
+        parsed as Parameters<RootAccount["signTypedData"]>[0]
+      )
     )
   }
 
@@ -2270,7 +2338,9 @@ const createSliceWalletChainRuntime = (
     createGrant,
     destroy: () => {
       accountSelection++
+      destroyed = true
       surfaceCache.destroy()
+      rootSurface.destroy()
       onboarding.close()
       void framePromise?.then((frame) => frame.destroy()).catch(() => {})
       framePromise = null
@@ -2311,6 +2381,8 @@ const createSliceWalletChainRuntime = (
     sendCalls: callTracker.sendCalls,
     signMessage,
     signTypedData,
+    /** Keeps or releases the hidden root dialog after this chain's activity changed. */
+    syncRootSurface: keepRootSurface,
     waitForSuccessfulUserOperation
   }
 }
@@ -2323,6 +2395,7 @@ export const createSliceWalletProviderRuntime = (
     acquireFrame?: typeof acquireSliceWalletSignerFrame
     connectAccount?: typeof connectSliceWalletAccount
     createChainRuntime?: typeof createSliceWalletChainRuntime
+    createRootSurface?: () => SliceWalletRootSurfaceCache
   } = {}
 ) => {
   const createChainRuntime =
@@ -2330,7 +2403,8 @@ export const createSliceWalletProviderRuntime = (
     ((chainConfig: SliceWalletChainRuntimeConfig) =>
       createSliceWalletChainRuntime(chainConfig, {
         acquireFrame: dependencies.acquireFrame,
-        connectAccount: dependencies.connectAccount
+        connectAccount: dependencies.connectAccount,
+        createRootSurface: dependencies.createRootSurface
       }))
   const ceremonyBroker = createSliceWalletCeremonyBroker()
   let connectAbort = new AbortController()
@@ -2364,7 +2438,8 @@ export const createSliceWalletProviderRuntime = (
         ...chainConfig,
         ceremonyBroker,
         getAccountGeneration: () => accountGeneration,
-        getConnectSignal: () => connectAbort.signal
+        getConnectSignal: () => connectAbort.signal,
+        isActiveChain: () => activeChainId === chainId
       })
       runtimes.set(chainId, runtime)
     }
@@ -2662,9 +2737,13 @@ export const createSliceWalletProviderRuntime = (
     supportedChainIds: Object.freeze([...chainConfigs.keys()]),
     switchAccount,
     switchChain: (chainId: number) => {
-      getChainRuntime(chainId)
-      if (activeChainId !== chainId) ceremonyBroker.cancel()
+      const runtime = getChainRuntime(chainId)
+      if (activeChainId === chainId) return
+      ceremonyBroker.cancel()
+      const previous = runtimes.get(activeChainId)
       activeChainId = chainId
+      previous?.syncRootSurface()
+      runtime.syncRootSurface()
     },
     waitForSuccessfulUserOperation: (hash: Hex, chainId = activeChainId) =>
       getChainRuntime(chainId).waitForSuccessfulUserOperation(hash)

@@ -3,8 +3,10 @@ import type { Address, Hex } from "viem"
 import type { SliceWalletProtocolValue } from "../protocol/index"
 import type { SliceWalletRootSignatureRequest } from "../types"
 import { createSliceWalletCeremonyBroker } from "./broker"
+import type { openSliceWalletCeremonyChannel } from "./popup"
 import { parseSliceWalletCeremonyRootSignRequest } from "./protocol"
 import { createSliceWalletCeremonyRootSigner } from "./rootSignerClient"
+import { createRootSurfaceCache } from "./rootSurface"
 
 const account = "0x7100000000000000000000000000000000000001" as Address
 const expectedHash = `0x${"11".repeat(32)}` as Hex
@@ -462,5 +464,408 @@ describe("root signer ceremony continuation", () => {
     const fragment = new URLSearchParams(url.hash.slice(1))
     expect(fragment.get("appearance.accentColor")).toBe("#112233")
     expect(fragment.has("ignored")).toBe(false)
+  })
+})
+
+describe("root signer with a warm dialog", () => {
+  const nonce = (value: SliceWalletProtocolValue) =>
+    (value as { nonce?: string }).nonce
+  const userOperationRequest = {
+    purpose: "user_operation",
+    userOperation: {
+      callData: "0x1234",
+      callGasLimit: 1n,
+      maxFeePerGas: 2n,
+      maxPriorityFeePerGas: 1n,
+      nonce: 3n,
+      preVerificationGas: 4n,
+      sender: account,
+      verificationGasLimit: 5n
+    }
+  } as const satisfies SliceWalletRootSignatureRequest
+
+  /** A page that can host iframe dialogs and popups, and their Slice ID side. */
+  const createHost = (
+    respond: (
+      port: MessagePort,
+      request: ReturnType<typeof parseSliceWalletCeremonyRootSignRequest>
+    ) => void = (port, request) => {
+      port.postMessage({
+        nonce: request.nonce,
+        type: "slice-wallet:ceremony-reveal",
+        version: 1
+      })
+      port.postMessage({
+        hash: expectedHash,
+        nonce: request.nonce,
+        signature,
+        type: "slice-wallet:root-signature",
+        version: 1
+      })
+    }
+  ) => {
+    let onMessage:
+      | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
+      | null = null
+    const connects: SliceWalletProtocolValue[] = []
+    const requests: SliceWalletProtocolValue[] = []
+    const bindSliceId = (
+      message: SliceWalletProtocolValue,
+      transfer: Transferable[] = []
+    ) => {
+      const port = transfer[0]
+      if (!(port instanceof MessagePort)) return
+      connects.push(message)
+      port.addEventListener(
+        "message",
+        (event: MessageEvent<SliceWalletProtocolValue>) => {
+          requests.push(event.data)
+          respond(port, parseSliceWalletCeremonyRootSignRequest(event.data))
+        },
+        { once: true }
+      )
+      port.start()
+    }
+    const source = Object.assign(Object.create(null) as WindowProxy, {
+      postMessage: (
+        message: SliceWalletProtocolValue,
+        _targetOrigin: string,
+        transfer?: Transferable[]
+      ) => bindSliceId(message, transfer)
+    })
+    const popup = Object.assign(Object.create(null) as WindowProxy, {
+      close: mock(() => undefined),
+      closed: false,
+      location: { href: "about:blank" },
+      postMessage: (
+        message: SliceWalletProtocolValue,
+        _targetOrigin: string,
+        transfer?: Transferable[]
+      ) => bindSliceId(message, transfer)
+    })
+    const iframe = Object.assign(Object.create(null) as HTMLIFrameElement, {
+      allow: "",
+      contentWindow: source,
+      referrerPolicy: "",
+      sandbox: { add: () => undefined },
+      src: "",
+      style: {},
+      title: ""
+    })
+    const root = Object.assign(Object.create(null) as HTMLDivElement, {
+      appendChild: mock(() => iframe),
+      dataset: {},
+      remove: mock(() => undefined),
+      setAttribute: mock(() => undefined),
+      style: {}
+    })
+    const createElement = mock((tagName: string) =>
+      tagName === "iframe" ? iframe : root
+    )
+    const document = Object.assign(Object.create(null) as Document, {
+      body: { appendChild: mock(() => root) },
+      createElement: createElement as unknown as Document["createElement"],
+      querySelector: () => null
+    })
+    const window = Object.assign(Object.create(null) as Window, {
+      addEventListener: ((type: string, listener: EventListener) => {
+        if (type === "message")
+          onMessage = listener as (
+            event: MessageEvent<SliceWalletProtocolValue>
+          ) => void
+      }) as Window["addEventListener"],
+      crypto: globalThis.crypto,
+      isSecureContext: true,
+      location: {
+        hostname: "shop.slice.so",
+        origin: "https://shop.slice.so",
+        protocol: "https:"
+      },
+      matchMedia: () => ({ matches: false }),
+      navigator: {
+        userActivation: { isActive: true },
+        userAgent: "Mozilla/5.0 Chrome/140.0 Safari/537.36"
+      },
+      open: mock(() => popup),
+      removeEventListener: mock(() => undefined)
+    })
+    /** Slice ID announces its document once the host listens for it. */
+    const ready = async (from: WindowProxy) => {
+      while (onMessage === null)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      onMessage(
+        Object.assign(
+          Object.create(null) as MessageEvent<SliceWalletProtocolValue>,
+          {
+            data: { type: "slice-wallet:ceremony-ready", version: 1 },
+            origin: "https://id.slice.so",
+            source: from
+          }
+        )
+      )
+      onMessage = null
+    }
+    return {
+      connects,
+      createElement,
+      document,
+      popup,
+      ready,
+      requests,
+      source,
+      window
+    }
+  }
+
+  /** A warm dialog as `createRootSurfaceCache` opens it, and its Slice ID side. */
+  const createWarmDialog = (
+    host: ReturnType<typeof createHost>,
+    respond: (port: MessagePort, value: SliceWalletProtocolValue) => void
+  ) => {
+    const ports = new MessageChannel()
+    const received: SliceWalletProtocolValue[] = []
+    ports.port2.addEventListener(
+      "message",
+      (event: MessageEvent<SliceWalletProtocolValue>) => {
+        received.push(event.data)
+        // A live Slice ID document answers its activation at once.
+        const message = event.data as { nonce?: string; type?: string }
+        if (message.type === "slice-wallet:ceremony-activate")
+          ports.port2.postMessage({
+            nonce: message.nonce,
+            type: "slice-wallet:ceremony-activated",
+            version: 1
+          })
+        respond(ports.port2, event.data)
+      }
+    )
+    ports.port2.start()
+    let closed = false
+    const surface = {
+      close: mock(() => {
+        closed = true
+      }),
+      get closed() {
+        return closed
+      },
+      postMessage: () => {},
+      reveal: mock(() => undefined),
+      source: {} as WindowProxy
+    }
+    const open = mock(
+      async (_input: Parameters<typeof openSliceWalletCeremonyChannel>[0]) => ({
+        port: ports.port1,
+        surface
+      })
+    )
+    const cache = createRootSurfaceCache(open as never)
+    const input = {
+      account,
+      brokerAvailable: true,
+      chainId: 8453,
+      document: host.document,
+      idOrigin: "https://id.slice.so",
+      mode: "iframe" as const,
+      window: host.window
+    }
+    return {
+      cache,
+      input,
+      /** The nonce the warm dialog was opened with. */
+      nonce: () => open.mock.calls[0]?.[0].nonce,
+      ports,
+      received,
+      surface
+    }
+  }
+
+  const answerRequest = (
+    port: MessagePort,
+    value: SliceWalletProtocolValue
+  ) => {
+    if ((value as { type?: string }).type !== "slice-wallet:root-sign-request")
+      return
+    const request = parseSliceWalletCeremonyRootSignRequest(value)
+    port.postMessage({
+      nonce: request.nonce,
+      type: "slice-wallet:ceremony-reveal",
+      version: 1
+    })
+    port.postMessage({
+      hash: expectedHash,
+      nonce: request.nonce,
+      signature,
+      type: "slice-wallet:root-signature",
+      version: 1
+    })
+  }
+
+  it("activates the warm dialog, then sends it the request under its nonce", async () => {
+    const host = createHost()
+    const warm = createWarmDialog(host, answerRequest)
+    try {
+      warm.cache.warm(warm.input)
+      const warmNonce = warm.nonce()
+      const rootSigner = createSliceWalletCeremonyRootSigner({
+        account,
+        ceremonyBroker: createSliceWalletCeremonyBroker(),
+        ceremonyMode: "iframe",
+        chainId: 8453,
+        document: host.document,
+        idOrigin: "https://id.slice.so",
+        surfaceCache: warm.cache,
+        window: host.window
+      })
+      await expect(
+        rootSigner(expectedHash, "user_operation", userOperationRequest)
+      ).resolves.toBe(signature)
+      expect(warm.received.map((value) => nonce(value))).toEqual([
+        warmNonce,
+        warmNonce
+      ])
+      expect(warm.received[0]).toEqual({
+        nonce: warmNonce,
+        type: "slice-wallet:ceremony-activate",
+        version: 1
+      })
+      expect(
+        parseSliceWalletCeremonyRootSignRequest(
+          warm.received[1] as SliceWalletProtocolValue
+        ).request
+      ).toEqual(userOperationRequest)
+      // Only Slice ID's reveal showed it; no second dialog was created.
+      expect(warm.surface.reveal).toHaveBeenCalledTimes(1)
+      expect(host.createElement).not.toHaveBeenCalled()
+    } finally {
+      warm.cache.destroy()
+      warm.ports.port1.close()
+      warm.ports.port2.close()
+    }
+  })
+
+  it("opens a fresh dialog, under a fresh nonce, when the warm one does not match", async () => {
+    const host = createHost()
+    const warm = createWarmDialog(host, answerRequest)
+    try {
+      warm.cache.warm({
+        ...warm.input,
+        account: "0x7200000000000000000000000000000000000002"
+      })
+      const rootSigner = createSliceWalletCeremonyRootSigner({
+        account,
+        ceremonyBroker: createSliceWalletCeremonyBroker(),
+        ceremonyMode: "iframe",
+        chainId: 8453,
+        document: host.document,
+        idOrigin: "https://id.slice.so",
+        surfaceCache: warm.cache,
+        window: host.window
+      })
+      const result = rootSigner(
+        expectedHash,
+        "user_operation",
+        userOperationRequest
+      )
+      await host.ready(host.source)
+      await expect(result).resolves.toBe(signature)
+      expect(warm.surface.close).toHaveBeenCalledTimes(1)
+      expect(warm.received).toEqual([])
+      expect(host.createElement).toHaveBeenCalledWith("iframe")
+      const warmNonce = warm.nonce()
+      expect(nonce(host.connects[0] as SliceWalletProtocolValue)).not.toBe(
+        warmNonce
+      )
+      expect(nonce(host.requests[0] as SliceWalletProtocolValue)).toBe(
+        nonce(host.connects[0] as SliceWalletProtocolValue)
+      )
+    } finally {
+      warm.cache.destroy()
+      warm.ports.port1.close()
+      warm.ports.port2.close()
+    }
+  })
+
+  it("continues a warm dialog's request in a popup under the same nonce", async () => {
+    const broker = createSliceWalletCeremonyBroker()
+    const host = createHost()
+    const warm = createWarmDialog(host, (port, value) => {
+      if (
+        (value as { type?: string }).type !== "slice-wallet:root-sign-request"
+      )
+        return
+      port.postMessage({
+        nonce: nonce(value),
+        reason: "capability_unsupported",
+        type: "slice-wallet:popup-required",
+        version: 1
+      })
+    })
+    try {
+      warm.cache.warm(warm.input)
+      const warmNonce = warm.nonce()
+      const rootSigner = createSliceWalletCeremonyRootSigner({
+        account,
+        ceremonyBroker: broker,
+        ceremonyMode: "iframe",
+        chainId: 8453,
+        document: host.document,
+        idOrigin: "https://id.slice.so",
+        surfaceCache: warm.cache,
+        window: host.window
+      })
+      const original = rootSigner(
+        expectedHash,
+        "user_operation",
+        userOperationRequest
+      )
+      while (broker.getPending() === null)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(broker.getPending()).toMatchObject({
+        kind: "root_sign",
+        reason: "capability_unsupported"
+      })
+      const continued = broker.continueInPopup()
+      await host.ready(host.popup)
+      await expect(continued).resolves.toBe(signature)
+      await expect(original).resolves.toBe(signature)
+      expect(host.window.open).toHaveBeenCalledTimes(1)
+      expect(nonce(host.connects[0] as SliceWalletProtocolValue)).toBe(
+        warmNonce
+      )
+      // The popup receives only the request: activation belongs to the dialog.
+      expect(
+        parseSliceWalletCeremonyRootSignRequest(
+          host.requests[0] as SliceWalletProtocolValue
+        ).nonce
+      ).toBe(warmNonce)
+    } finally {
+      warm.cache.destroy()
+      warm.ports.port1.close()
+      warm.ports.port2.close()
+    }
+  })
+
+  it("never takes a warm dialog for popups or the inline checkout frame", async () => {
+    const take = mock(async () => undefined)
+    const surfaceCache = { destroy: () => {}, take, warm: () => {} }
+    const host = createHost()
+    const popupSigner = createSliceWalletCeremonyRootSigner({
+      account,
+      ceremonyBroker: createSliceWalletCeremonyBroker(),
+      ceremonyMode: "popup",
+      chainId: 8453,
+      document: host.document,
+      idOrigin: "https://id.slice.so",
+      surfaceCache,
+      window: host.window
+    })
+    const popupResult = popupSigner(
+      expectedHash,
+      "user_operation",
+      userOperationRequest
+    )
+    await host.ready(host.popup)
+    await expect(popupResult).resolves.toBe(signature)
+    expect(take).not.toHaveBeenCalled()
   })
 })

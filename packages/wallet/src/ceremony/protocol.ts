@@ -20,6 +20,7 @@ import type {
   SliceWalletBridgeRegistrationProofResponse,
   SliceWalletCeremonyAccountMessage,
   SliceWalletCeremonyAccountResponse,
+  SliceWalletCeremonyActivatedMessage,
   SliceWalletCeremonyActivateMessage,
   SliceWalletCeremonyConnectMessage,
   SliceWalletCeremonyExtensionRequestMessage,
@@ -385,6 +386,20 @@ export const parseSliceWalletCeremonyActivateMessage = (
   assertKeys(input, ["nonce", "type", "version"])
   if (input.type !== "slice-wallet:ceremony-activate" || input.version !== 1)
     throw new Error("Ceremony activation is invalid.")
+  return {
+    nonce: hexValue(input.nonce, "Ceremony nonce", 32),
+    type: input.type,
+    version: 1
+  }
+}
+
+export const parseSliceWalletCeremonyActivatedMessage = (
+  value: SliceWalletProtocolValue
+): SliceWalletCeremonyActivatedMessage => {
+  const input = record(value, "Ceremony activation acknowledgement")
+  assertKeys(input, ["nonce", "type", "version"])
+  if (input.type !== "slice-wallet:ceremony-activated" || input.version !== 1)
+    throw new Error("Ceremony activation acknowledgement is invalid.")
   return {
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     type: input.type,

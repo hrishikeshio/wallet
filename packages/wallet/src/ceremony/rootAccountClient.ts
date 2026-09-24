@@ -19,6 +19,7 @@ export const createSliceWalletCeremonyKernelAccount = async ({
   index,
   initConfig,
   prepareRootRequest,
+  surfaceCache,
   window
 }: CreateSliceWalletCeremonyKernelAccountParameters) => {
   if (address === undefined) {
@@ -42,6 +43,7 @@ export const createSliceWalletCeremonyKernelAccount = async ({
     document,
     idOrigin,
     prepareRequest: prepareRootRequest,
+    ...(surfaceCache === undefined ? {} : { surfaceCache }),
     window
   })
   const account = await createSliceWalletRegisteredKernelAccount({

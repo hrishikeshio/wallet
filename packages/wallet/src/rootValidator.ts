@@ -4,10 +4,10 @@ import {
   encodeAbiParameters,
   type Hex,
   hexToBytes,
-  type PublicClient,
   toHex
 } from "viem"
 import type { UserOperation } from "viem/account-abstraction"
+import { readContract } from "viem/actions"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import { createKernelV4Account } from "./kernel/account"
 import { encodeSliceWalletRootValidatorData } from "./protocol/accountPrediction"
@@ -21,6 +21,7 @@ import type {
 import { resolveSliceWalletDeployment } from "./protocol/kernel"
 import type {
   CreateSliceWalletRegisteredKernelAccountParameters,
+  SliceWalletPublicClient,
   SliceWalletRootSigner
 } from "./types/account"
 
@@ -61,10 +62,10 @@ export const getSliceWalletRootValidatorPublicKey = async ({
   account: Address
   chainId: number
   factoryVersion?: string
-  client: Pick<PublicClient, "readContract">
+  client: SliceWalletPublicClient
 }) => {
   const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
-  const [x, y] = await client.readContract({
+  const [x, y] = await readContract(client, {
     abi: sliceWalletRootValidatorStorageAbi,
     address: deployment.rootValidator,
     args: [account],

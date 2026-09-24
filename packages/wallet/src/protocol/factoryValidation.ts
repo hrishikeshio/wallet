@@ -62,12 +62,18 @@ export const assertSliceWalletFactoryArgs = async ({
     root.moduleData
   )
   const initConfig = packages.slice(1).map((install) => ({ ...install }))
-  const recovery = await assertRecoveryPermissionInitConfig({
-    chainId: chainId ?? client.chain?.id ?? 8453,
-    client,
-    factoryVersion: walletDeployment.profile.id,
-    initConfig
-  })
+  // Recovery is optional at creation (enrollment can skip it and the registry
+  // records a null recovery), so a root-only account is canonical too. Any
+  // other package must be exactly the canonical recovery permission.
+  const recovery =
+    initConfig.length === 0
+      ? { permissionId: null, recoverySignerAddress: null }
+      : await assertRecoveryPermissionInitConfig({
+          chainId: chainId ?? client.chain?.id ?? 8453,
+          client,
+          factoryVersion: walletDeployment.profile.id,
+          initConfig
+        })
   if (nonce > 31n) {
     throw new Error("Wallet factory nonce is not a supported account index.")
   }

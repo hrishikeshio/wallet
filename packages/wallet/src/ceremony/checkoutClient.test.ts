@@ -90,10 +90,15 @@ const setup = (mode: "valid" | "missing" | "nonce" | "hash" | "popup") => {
         })
       )
     )
+  const sandboxTokens: string[] = []
   const iframe = Object.assign({} as HTMLIFrameElement, {
     allow: "",
     contentWindow: embedded,
-    sandbox: { add: () => undefined },
+    sandbox: {
+      add: (...tokens: string[]) => {
+        sandboxTokens.push(...tokens)
+      }
+    },
     src: "",
     style: {}
   })
@@ -150,6 +155,7 @@ const setup = (mode: "valid" | "missing" | "nonce" | "hash" | "popup") => {
     iframe,
     received,
     result,
+    sandboxTokens,
     userOperation,
     window,
     close: () => {
@@ -165,6 +171,9 @@ test("immediately mounts the native checkout and binds preparation to its final 
     expect(f.iframe.src).toContain("/dialog/root?")
     expect(f.iframe.src).toContain("checkoutFrame=1")
     expect(f.iframe.allow).toBe("publickey-credentials-get https://id.slice.so")
+    // Slice ID reads the accounts remembered on its own site only with an
+    // existing storage-access grant, which a sandboxed frame needs this for.
+    expect(f.sandboxTokens).toContain("allow-storage-access-by-user-activation")
     const signed = await f.result
     expect(f.received).toHaveLength(1)
     expect(f.received[0].calls).toEqual(f.calls)

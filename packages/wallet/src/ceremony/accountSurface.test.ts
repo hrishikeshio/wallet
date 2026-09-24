@@ -1,5 +1,6 @@
 import { expect, mock, test } from "bun:test"
 import { createAccountSurfaceCache } from "./accountSurface"
+import { SliceWalletUserGestureRequiredError } from "./broker"
 import type { openSliceWalletCeremonyChannel } from "./popup"
 
 const fixture = () => {
@@ -176,4 +177,98 @@ test("cleanup closes a channel that finishes opening after unmount", async () =>
   expect(f.surface.close).toHaveBeenCalledTimes(1)
   expect(cache.take(f.input)).toBeUndefined()
   f.dispose()
+})
+
+test("a request adopts the prewarmed document while it still loads instead of loading another", async () => {
+  const f = fixture()
+  let release = () => {}
+  const loading = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const cache = createAccountSurfaceCache(async (input) => {
+    await loading
+    return f.open(input)
+  })
+  try {
+    const prepare = async () => ({ status: "prepared" })
+    const warming = cache.warm(f.input, { prepare })
+    // A synchronous take cannot wait: it still discards a loading document.
+    const claimed = cache.claim(f.input, { prepare })
+    // Once adopted, the loading document is no longer warm for anyone else.
+    expect(await cache.claim(f.input, { prepare })).toBeUndefined()
+    release()
+    const taken = await claimed
+    await warming
+    expect(f.open).toHaveBeenCalledTimes(1)
+    expect(taken?.port).toBe(f.ports.port1)
+    expect(taken?.nonce).toBe(f.open.mock.calls[0]?.[0].nonce)
+    // The request, not the warm, delivers the preparation.
+    expect(taken?.prepared).toBe(false)
+    expect(f.surface.close).not.toHaveBeenCalled()
+    const received: unknown[] = []
+    f.ports.port2.onmessage = (event) => received.push(event.data)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(received).toEqual([
+      {
+        type: "slice-wallet:ceremony-activate",
+        version: 1,
+        nonce: taken?.nonce
+      }
+    ])
+  } finally {
+    cache.destroy()
+    f.dispose()
+  }
+})
+
+test("a loading document adopted by a request is closed when that request is cancelled", async () => {
+  const f = fixture()
+  let release = () => {}
+  const loading = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const cache = createAccountSurfaceCache(async (input) => {
+    await loading
+    if (input.signal?.aborted) {
+      f.surface.close()
+      throw new Error("aborted")
+    }
+    return f.open(input)
+  })
+  try {
+    const prepare = async () => ({ status: "prepared" })
+    void cache.warm(f.input, { prepare }).catch(() => {})
+    const controller = new AbortController()
+    const claimed = cache.claim(
+      { ...f.input, signal: controller.signal },
+      { prepare }
+    )
+    controller.abort()
+    release()
+    expect(await claimed).toBeUndefined()
+    expect(f.surface.close).toHaveBeenCalled()
+  } finally {
+    cache.destroy()
+    f.dispose()
+  }
+})
+
+test("a loading document that cannot load in a frame fails fast to the popup", async () => {
+  const f = fixture()
+  let fail = (_error: Error) => {}
+  const loading = new Promise<never>((_resolve, reject) => {
+    fail = reject
+  })
+  const cache = createAccountSurfaceCache(async () => loading)
+  try {
+    void cache.warm(f.input).catch(() => {})
+    const claimed = cache.claim(f.input)
+    fail(new SliceWalletUserGestureRequiredError("visibility_unstable"))
+    await expect(claimed).rejects.toBeInstanceOf(
+      SliceWalletUserGestureRequiredError
+    )
+  } finally {
+    cache.destroy()
+    f.dispose()
+  }
 })

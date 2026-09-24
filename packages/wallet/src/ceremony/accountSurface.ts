@@ -5,6 +5,7 @@ import type {
   SliceWalletCeremonyActivateMessage,
   SliceWalletCeremonyExtensionRequestMessage
 } from "../types"
+import { SliceWalletUserGestureRequiredError } from "./broker"
 import {
   createSliceWalletCeremonyNonce,
   openSliceWalletCeremonyChannel,
@@ -158,36 +159,86 @@ export const createAccountSurfaceCache = (
       request
     } satisfies SliceWalletCeremonyExtensionRequestMessage)
   }
+  const matches = (
+    entry: Entry | undefined,
+    input: Input,
+    extension?: ConnectSliceWalletAccountParameters["extension"]
+  ): entry is Entry =>
+    entry !== undefined &&
+    !entry.disposed &&
+    entry.key === keyOf(input) &&
+    entry.channel?.surface.closed !== true &&
+    (!entry.prepare || entry.prepare === extension?.prepare)
+  const activate = (entry: Entry, channel: Channel) => {
+    if (entry.ready) channel.surface.reveal()
+    channel.port.postMessage({
+      type: "slice-wallet:ceremony-activate",
+      version: 1,
+      nonce: entry.nonce
+    } satisfies SliceWalletCeremonyActivateMessage)
+    return {
+      ...channel,
+      nonce: entry.nonce,
+      prepared: entry.sent,
+      ready: entry.ready
+    }
+  }
   const take = (
     input: Input,
     extension?: ConnectSliceWalletAccountParameters["extension"]
   ) => {
     const entry = pending
-    if (
-      !entry ||
-      entry.key !== keyOf(input) ||
-      !entry.channel ||
-      entry.channel.surface.closed ||
-      (entry.prepare && entry.prepare !== extension?.prepare)
-    ) {
+    if (!matches(entry, input, extension) || !entry.channel) {
       destroy()
       return undefined
     }
     pending = undefined
     clearTimeout(entry.timer)
     entry.active = true
-    if (entry.ready) entry.channel.surface.reveal()
-    entry.channel.port.postMessage({
-      type: "slice-wallet:ceremony-activate",
-      version: 1,
-      nonce: entry.nonce
-    } satisfies SliceWalletCeremonyActivateMessage)
-    return {
-      ...entry.channel,
-      nonce: entry.nonce,
-      prepared: entry.sent,
-      ready: entry.ready
-    }
+    return activate(entry, entry.channel)
   }
-  return { warm, take, destroy }
+  const claim: SliceWalletAccountSurfaceCache["claim"] = async (
+    input,
+    extension
+  ) => {
+    const entry = pending
+    if (!matches(entry, input, extension)) {
+      destroy()
+      return undefined
+    }
+    if (entry.channel) return take(input, extension)
+    // The prewarmed document is still loading: adopt it for this request
+    // rather than discarding its progress and loading a second one. Its
+    // warm never posts a preparation once active; the request posts it.
+    pending = undefined
+    clearTimeout(entry.timer)
+    entry.active = true
+    const cancel = () => {
+      entry.disposed = true
+      entry.abort.abort()
+    }
+    input.signal?.addEventListener("abort", cancel, { once: true })
+    try {
+      await entry.promise
+    } catch (error) {
+      // A dialog that could not load here fails fast to the popup, exactly
+      // as a fresh one would; otherwise the request opens a fresh one.
+      if (
+        error instanceof SliceWalletUserGestureRequiredError &&
+        !entry.disposed
+      )
+        throw error
+    } finally {
+      input.signal?.removeEventListener("abort", cancel)
+    }
+    // Loading settled the entry's channel since the check above.
+    const channel = (entry as { channel?: Channel }).channel
+    if (entry.disposed || channel === undefined || channel.surface.closed) {
+      channel?.port.close()
+      channel?.surface.close()
+      return undefined
+    }
+    return activate(entry, channel)
+  }
+  return { claim, warm, take, destroy }
 }

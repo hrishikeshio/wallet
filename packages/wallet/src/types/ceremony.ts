@@ -65,6 +65,7 @@ export type SliceWalletAccountSurfaceCache = {
     extension?: SliceWalletCeremonyExtensionInput,
     signerReady?: Promise<void>
   ) => Promise<void>
+  /** Activates the matching warm document if it has loaded; never waits. */
   take: (
     input: OpenSliceWalletCeremonyChannelParameters,
     extension?: SliceWalletCeremonyExtensionInput
@@ -75,6 +76,65 @@ export type SliceWalletAccountSurfaceCache = {
         ready: boolean
       })
     | undefined
+  /**
+   * Like `take`, but a matching warm document that is still loading is
+   * adopted and awaited (bounded by its ready timeout, cancelled by the
+   * input's signal) instead of discarded. `undefined` means the request
+   * opens a fresh one.
+   */
+  claim: (
+    input: OpenSliceWalletCeremonyChannelParameters,
+    extension?: SliceWalletCeremonyExtensionInput
+  ) => Promise<
+    | (SliceWalletCeremonyChannel & {
+        nonce: Hex
+        prepared: boolean
+        ready: boolean
+      })
+    | undefined
+  >
+  destroy: () => void
+}
+
+/** The account, chain and host a warm root ceremony document is bound to. */
+export type SliceWalletRootSurfaceInput = {
+  account: Address
+  brokerAvailable?: boolean
+  chainId: number
+  document?: Document
+  idOrigin: string
+  mode?: SliceWalletCeremonyMode
+  /** Bounds the document's handshake, and a request's wait for a loading one. */
+  readyTimeoutMs?: number
+  window: Window
+}
+
+/**
+ * At most one hidden, unactivated root ceremony document (`/dialog/root`),
+ * opened before its request so the request only has to activate it.
+ */
+export type SliceWalletRootSurfaceCache = {
+  /**
+   * Opens (or keeps) the warm document for this account and chain; never
+   * waits. `idle` defers it to an idle period and only while the page is
+   * visible.
+   */
+  warm: (
+    input: SliceWalletRootSurfaceInput,
+    options?: { idle?: boolean }
+  ) => void
+  /**
+   * Hands the warm document to exactly one request, after sending it
+   * `ceremony-activate` and receiving its `ceremony-activated`. A document
+   * that is still loading is awaited up to `readyTimeoutMs`; if it cannot
+   * load here, this rejects like a fresh dialog would. A document that does
+   * not acknowledge its activation in time (replaced, crashed, unbound) is
+   * closed. `undefined` means the request opens a fresh one.
+   */
+  take: (
+    input: SliceWalletRootSurfaceInput
+  ) => Promise<(SliceWalletCeremonyChannel & { nonce: Hex }) | undefined>
+  /** Closes the warm document and cancels a pending idle warm. */
   destroy: () => void
 }
 
@@ -106,6 +166,16 @@ export type SliceWalletCeremonyRevealMessage = {
 export type SliceWalletCeremonyActivateMessage = {
   nonce: Hex
   type: "slice-wallet:ceremony-activate"
+  version: 1
+}
+
+/**
+ * A warm root ceremony's answer to its activation: the document is alive and
+ * reads this channel, so the host may send its request.
+ */
+export type SliceWalletCeremonyActivatedMessage = {
+  nonce: Hex
+  type: "slice-wallet:ceremony-activated"
   version: 1
 }
 
@@ -294,6 +364,8 @@ export type CreateSliceWalletCeremonyRootSignerParameters = {
     purpose: SliceWalletRootSignatureRequest["purpose"]
     request: SliceWalletRootSignatureRequest
   }) => Promise<SliceWalletExtensionRoute | null>
+  /** Supplies a warm hosted dialog; popups and inline frames never use it. */
+  surfaceCache?: SliceWalletRootSurfaceCache
   timeoutMs?: number
   window: Window
 }
@@ -307,6 +379,7 @@ export type CreateSliceWalletCeremonyKernelAccountParameters = Omit<
   document?: Document
   idOrigin: string
   prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]
+  surfaceCache?: SliceWalletRootSurfaceCache
   window: Window
 }
 

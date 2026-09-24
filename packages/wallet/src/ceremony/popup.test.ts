@@ -356,7 +356,8 @@ describe("openSliceWalletCeremonyChannel", () => {
       "allow-popups",
       "allow-popups-to-escape-sandbox",
       "allow-same-origin",
-      "allow-scripts"
+      "allow-scripts",
+      "allow-storage-access-by-user-activation"
     ])
     expect(iframe.referrerPolicy).toBe("no-referrer")
     expect(iframe.allow).toBe(

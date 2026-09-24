@@ -57,11 +57,11 @@ const rootInstall = {
 
 const createFactoryData = ({
   accountIndex = 0,
-  includeRecovery = true,
+  recoveryInstalls = recovery.initConfig.length,
   rootModule = sliceWalletKernelAddresses.webAuthnRootValidator
 }: {
   accountIndex?: number
-  includeRecovery?: boolean
+  recoveryInstalls?: number
   rootModule?: Address
 } = {}) =>
   encodeFunctionData({
@@ -69,7 +69,7 @@ const createFactoryData = ({
     args: [
       [
         { ...rootInstall, module: rootModule },
-        ...(includeRecovery ? recovery.initConfig : [])
+        ...recovery.initConfig.slice(0, recoveryInstalls)
       ],
       BigInt(accountIndex)
     ],
@@ -95,7 +95,23 @@ describe("Slice Wallet counterfactual factory validation", () => {
     }
   })
 
-  test("rejects foreign factories, roots, missing recovery, and high indexes", async () => {
+  test("accepts a root-only account created without recovery", async () => {
+    const result = await assertSliceWalletFactoryArgs({
+      client,
+      factory: sliceWalletKernelAddresses.factory,
+      factoryData: createFactoryData({ accountIndex: 3, recoveryInstalls: 0 })
+    })
+    expect(result).toMatchObject({
+      accountIndex: 3,
+      credentialIdHash: credential.credentialIdHash,
+      initConfig: [],
+      publicKey: credential.publicKey,
+      recoveryPermissionId: null,
+      recoverySignerAddress: null
+    })
+  })
+
+  test("rejects foreign factories, roots, partial recovery, and high indexes", async () => {
     const foreign =
       "0x0000000000000000000000000000000000000002" satisfies Address
     await expect(
@@ -113,13 +129,15 @@ describe("Slice Wallet counterfactual factory validation", () => {
         factoryData: createFactoryData({ rootModule: foreign })
       })
     ).rejects.toThrow("canonical Slice root")
-    await expect(
-      assertSliceWalletFactoryArgs({
-        client,
-        factory: sliceWalletKernelAddresses.factory,
-        factoryData: createFactoryData({ includeRecovery: false })
-      })
-    ).rejects.toThrow("recovery init config")
+    for (const recoveryInstalls of [1, 2]) {
+      await expect(
+        assertSliceWalletFactoryArgs({
+          client,
+          factory: sliceWalletKernelAddresses.factory,
+          factoryData: createFactoryData({ recoveryInstalls })
+        })
+      ).rejects.toThrow("recovery init config")
+    }
     await expect(
       assertSliceWalletFactoryArgs({
         client,

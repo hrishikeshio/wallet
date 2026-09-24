@@ -113,9 +113,10 @@ const runSliceWalletAccountCeremony = async ({
     // A hidden non-modal frame cannot be reused above a newly opened host modal.
     if (mode === "iframe" && document?.querySelector("dialog:modal"))
       surfaceCache?.destroy()
+    // A prewarmed document that is still loading is adopted, not reloaded.
     const warm =
       mode === "iframe"
-        ? surfaceCache?.take(channelInput, extension)
+        ? await surfaceCache?.claim(channelInput, extension)
         : undefined
     const { port, surface } =
       warm ?? (await openSliceWalletCeremonyChannel(channelInput))

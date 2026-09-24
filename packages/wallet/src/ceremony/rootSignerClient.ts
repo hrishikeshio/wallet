@@ -1,4 +1,4 @@
-import { isAddressEqual } from "viem"
+import { type Hex, isAddressEqual } from "viem"
 import type {
   CreateSliceWalletCeremonyRootSignerParameters,
   SliceWalletCeremonyRootSignRequest,
@@ -31,6 +31,7 @@ export const createSliceWalletCeremonyRootSigner =
     idOrigin,
     inlineMount,
     prepareRequest,
+    surfaceCache,
     timeoutMs = 5 * 60_000,
     window
   }: CreateSliceWalletCeremonyRootSignerParameters): SliceWalletRootSigner =>
@@ -59,15 +60,8 @@ export const createSliceWalletCeremonyRootSigner =
     } catch {
       extensionRoute = null
     }
-    const message = {
-      account,
-      chainId,
-      ...(extensionRoute == null ? {} : { extensionRoute }),
-      nonce: createSliceWalletCeremonyNonce(window),
-      request,
-      type: "slice-wallet:root-sign-request",
-      version: 1
-    } as const satisfies SliceWalletCeremonyRootSignRequest
+    // The first attempt's nonce, which a popup continuation keeps.
+    let nonce: Hex | undefined
     const resolvedMode =
       inlineMount === undefined
         ? resolveSliceWalletCeremonyMode({
@@ -89,22 +83,50 @@ export const createSliceWalletCeremonyRootSigner =
       ) {
         throw new SliceWalletUserGestureRequiredError("user_activation_expired")
       }
-      const { port, surface } = await openSliceWalletCeremonyChannel({
-        brokerAvailable: ceremonyBroker !== undefined,
-        document,
-        idOrigin,
-        ...(mode === "iframe" && inlineMount !== undefined
-          ? { inlineMount }
-          : {}),
-        mode,
-        nonce: message.nonce,
-        path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}${mode === "iframe" && inlineMount !== undefined ? "&checkoutFrame=1" : ""}`,
-        popupName: "slice-wallet-root-sign",
-        // Slice ID decides whether this exact request may bypass review. Keeping
-        // every iframe hidden until that decision prevents a ceremony flash.
-        revealOnReady: inlineMount !== undefined,
-        window
-      })
+      // A warm hosted dialog already holds its nonce and bound channel; taking
+      // it activates it for this request only.
+      const warm =
+        mode === "iframe" &&
+        inlineMount === undefined &&
+        surfaceCache !== undefined
+          ? await surfaceCache.take({
+              account,
+              brokerAvailable: ceremonyBroker !== undefined,
+              chainId,
+              document,
+              idOrigin,
+              mode: ceremonyMode,
+              window
+            })
+          : undefined
+      nonce ??= warm?.nonce ?? createSliceWalletCeremonyNonce(window)
+      const message = {
+        account,
+        chainId,
+        ...(extensionRoute == null ? {} : { extensionRoute }),
+        nonce,
+        request,
+        type: "slice-wallet:root-sign-request",
+        version: 1
+      } as const satisfies SliceWalletCeremonyRootSignRequest
+      const { port, surface } =
+        warm ??
+        (await openSliceWalletCeremonyChannel({
+          brokerAvailable: ceremonyBroker !== undefined,
+          document,
+          idOrigin,
+          ...(mode === "iframe" && inlineMount !== undefined
+            ? { inlineMount }
+            : {}),
+          mode,
+          nonce,
+          path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}${mode === "iframe" && inlineMount !== undefined ? "&checkoutFrame=1" : ""}`,
+          popupName: "slice-wallet-root-sign",
+          // Slice ID decides whether this exact request may bypass review. Keeping
+          // every iframe hidden until that decision prevents a ceremony flash.
+          revealOnReady: inlineMount !== undefined,
+          window
+        }))
       port.postMessage({
         ...message,
         ...(mode === "iframe" && inlineMount !== undefined

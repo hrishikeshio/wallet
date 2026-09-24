@@ -25,7 +25,8 @@ import { parseSliceWalletUncompressedPublicKey } from "../rootValidator"
 import type {
   SliceWalletCeremonyBroker,
   SliceWalletGenericPermission,
-  SliceWalletRegistryCredential
+  SliceWalletRegistryCredential,
+  SliceWalletRootSurfaceCache
 } from "../types"
 import type {
   SliceWalletProviderConfig,
@@ -1607,6 +1608,7 @@ const createRuntimeFixture = (
       sendCalls,
       signMessage: mock(async () => userOperationHash),
       signTypedData: mock(async () => userOperationHash),
+      syncRootSurface: mock(() => {}),
       waitForSuccessfulUserOperation: mock(async () => null as never)
     } satisfies ChainRuntime
     return { ...runtime, ...override?.(chainConfig.chain.id, creation) }
@@ -2164,5 +2166,178 @@ describe("multichain provider runtime routing", () => {
     runtime.switchChain(optimism.id)
 
     expect((await runtime.connect()).rootAccount.address).toBe(secondAccount)
+  })
+})
+
+describe("hidden root dialog lifecycle", () => {
+  const iframeConfig = {
+    ...config,
+    ceremonyMode: "iframe",
+    window: Object.assign(Object.create(null) as Window, {
+      crypto: globalThis.crypto,
+      isSecureContext: true,
+      location: {
+        hostname: "dapp.example",
+        href: "https://dapp.example",
+        origin: "https://dapp.example",
+        protocol: "https:"
+      },
+      navigator: { userAgent: "Mozilla/5.0 Chrome/140.0 Safari/537.36" }
+    })
+  } satisfies SliceWalletProviderConfig
+
+  const acquireFrame = async () => ({
+    destroy: () => undefined,
+    request: async () => null
+  })
+
+  const connectedCredential = async () => {
+    const seed = storedAccount(account)
+    const derived = await deriveSliceWalletRegistryAccountAddress({
+      client: createPublicClient({
+        chain: base,
+        transport: custom({
+          request: async () => {
+            throw new Error("Unexpected RPC")
+          }
+        })
+      }),
+      credential: seed
+    })
+    return { ...seed, accountAddress: derived.address }
+  }
+
+  /** Records what each chain runtime asks of its hidden root dialog. */
+  const recordRootSurfaces = () => {
+    const events: string[] = []
+    let take: SliceWalletRootSurfaceCache["take"] = async () => undefined
+    let created = 0
+    const createRootSurface = (): SliceWalletRootSurfaceCache => {
+      const cache = created++
+      return {
+        destroy: () => {
+          events.push(`destroy:${cache}`)
+        },
+        take: (input) => {
+          events.push(`take:${cache}:${input.account}`)
+          return take(input)
+        },
+        warm: (input, options) => {
+          events.push(
+            `${options?.idle === true ? "spare" : "warm"}:${cache}:${input.chainId}:${input.account}`
+          )
+        }
+      }
+    }
+    return {
+      createRootSurface,
+      events,
+      setTake: (next: SliceWalletRootSurfaceCache["take"]) => {
+        take = next
+      }
+    }
+  }
+
+  test("keeps a spare after connecting and opens the dialog before root signing", async () => {
+    const credential = await connectedCredential()
+    const surfaces = recordRootSurfaces()
+    const stopped = new Error("stop at the root ceremony")
+    surfaces.setTake(async () => {
+      throw stopped
+    })
+    const runtime = createSliceWalletProviderRuntime(iframeConfig, {
+      acquireFrame,
+      connectAccount: async () => credential,
+      createRootSurface: surfaces.createRootSurface
+    })
+    try {
+      await runtime.connect()
+      const wallet = credential.accountAddress
+      expect(surfaces.events).toEqual([`spare:0:${base.id}:${wallet}`])
+      await expect(runtime.signMessage("hello")).rejects.toBe(stopped)
+      // The request's dialog starts before signing, and a spare follows it.
+      expect(surfaces.events).toEqual([
+        `spare:0:${base.id}:${wallet}`,
+        `warm:0:${base.id}:${wallet}`,
+        `take:0:${wallet}`,
+        `spare:0:${base.id}:${wallet}`
+      ])
+    } finally {
+      runtime.destroy()
+    }
+  })
+
+  test("only the active chain keeps a spare", async () => {
+    const credential = await connectedCredential()
+    const surfaces = recordRootSurfaces()
+    const runtime = createSliceWalletProviderRuntime(iframeConfig, {
+      acquireFrame,
+      connectAccount: async () => credential,
+      createRootSurface: surfaces.createRootSurface
+    })
+    try {
+      await runtime.connect()
+      surfaces.events.length = 0
+      runtime.switchChain(optimism.id)
+      expect(surfaces.events).toEqual(["destroy:0"])
+      runtime.switchChain(base.id)
+      expect(surfaces.events).toEqual([
+        "destroy:0",
+        `spare:0:${base.id}:${credential.accountAddress}`
+      ])
+    } finally {
+      runtime.destroy()
+    }
+  })
+
+  test("an account switch, disconnect or teardown discards the spare", async () => {
+    const credential = await connectedCredential()
+    const surfaces = recordRootSurfaces()
+    const runtime = createSliceWalletProviderRuntime(iframeConfig, {
+      acquireFrame,
+      connectAccount: async () => credential,
+      createRootSurface: surfaces.createRootSurface
+    })
+    await runtime.connect()
+    surfaces.events.length = 0
+    await runtime.switchAccount()
+    // The switched-to account's runtime keeps its own spare.
+    expect(surfaces.events).toEqual([
+      "destroy:0",
+      `spare:1:${base.id}:${credential.accountAddress}`
+    ])
+    surfaces.events.length = 0
+    await runtime.disconnect()
+    expect(surfaces.events).toEqual(["destroy:1"])
+    await runtime.connect()
+    surfaces.events.length = 0
+    runtime.destroy()
+    expect(surfaces.events).toEqual(["destroy:2"])
+  })
+
+  test("a request that outlives its runtime leaves no spare behind", async () => {
+    const credential = await connectedCredential()
+    const surfaces = recordRootSurfaces()
+    const released = Promise.withResolvers<undefined>()
+    const taking = Promise.withResolvers<void>()
+    surfaces.setTake(async () => {
+      taking.resolve()
+      await released.promise
+      throw new Error("The dialog was closed.")
+    })
+    const runtime = createSliceWalletProviderRuntime(iframeConfig, {
+      acquireFrame,
+      connectAccount: async () => credential,
+      createRootSurface: surfaces.createRootSurface
+    })
+    await runtime.connect()
+    const signing = runtime.signMessage("hello")
+    void signing.catch(() => undefined)
+    await taking.promise
+    runtime.destroy()
+    surfaces.events.length = 0
+    released.resolve(undefined)
+    await expect(signing).rejects.toThrow("The dialog was closed.")
+    expect(surfaces.events).toEqual([])
   })
 })
