@@ -68,6 +68,7 @@ describe("device ceremony continuation", () => {
       window
     })
     await Promise.resolve()
+    await Promise.resolve()
     expect(broker.getPending()?.kind).toBe("device_handoff")
     await expect(broker.continueInPopup()).resolves.toMatchObject({
       account,

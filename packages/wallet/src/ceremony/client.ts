@@ -17,6 +17,7 @@ import {
 import {
   openSliceWalletCeremonyChannel,
   resolveSliceWalletCeremonyMode,
+  runSliceWalletCeremonyAttempt,
   waitForSliceWalletCeremonyMessage
 } from "./popup"
 import { parseSliceWalletCeremonyResponse } from "./protocol"
@@ -234,14 +235,14 @@ export const authorizeSliceWalletSession = async ({
     })
   }
   try {
-    return await run(resolvedMode, true)
+    return await runSliceWalletCeremonyAttempt(() => run(resolvedMode, true))
   } catch (error) {
     if (!(error instanceof SliceWalletUserGestureRequiredError)) throw error
     return requireSliceWalletPopupGesture({
       broker: ceremonyBroker,
       kind: "grant",
       reason: error.reason,
-      resume: () => run("popup", false)
+      resume: () => runSliceWalletCeremonyAttempt(() => run("popup", false))
     })
   }
 }
@@ -327,14 +328,14 @@ export const authorizeSliceWalletSessions = async ({
     })
   }
   try {
-    return await run(resolvedMode, true)
+    return await runSliceWalletCeremonyAttempt(() => run(resolvedMode, true))
   } catch (error) {
     if (!(error instanceof SliceWalletUserGestureRequiredError)) throw error
     return requireSliceWalletPopupGesture({
       broker: ceremonyBroker,
       kind: "grant",
       reason: error.reason,
-      resume: () => run("popup", false)
+      resume: () => runSliceWalletCeremonyAttempt(() => run("popup", false))
     })
   }
 }

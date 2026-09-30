@@ -8,6 +8,8 @@ import { SliceWalletUserGestureRequiredError } from "./broker"
 import {
   openSliceWalletCeremonyChannel,
   resolveSliceWalletCeremonyMode,
+  runSliceWalletCeremonyAttempt,
+  SliceWalletCeremonyUnboundError,
   waitForSliceWalletCeremonyMessage
 } from "./popup"
 
@@ -163,6 +165,25 @@ describe("waitForSliceWalletCeremonyMessage", () => {
     channel.port2.postMessage(finalResponse)
     await expect(result).resolves.toEqual(finalResponse)
     expect(close).toHaveBeenCalledTimes(1)
+    channel.port2.close()
+  })
+
+  it("rejects as unbound, closing the surface, when its document loses the binding", async () => {
+    const channel = new MessageChannel()
+    const { close, surface } = createSurface()
+    const binding = new AbortController()
+    channel.port1.start()
+    const parse = mock((value: SliceWalletProtocolValue) => value)
+    const result = waitForSliceWalletCeremonyMessage({
+      parse,
+      port: channel.port1,
+      surface: { ...surface, unbound: binding.signal }
+    })
+    binding.abort()
+    channel.port2.postMessage({ type: "late-approval", version: 1 })
+    await expect(result).rejects.toBeInstanceOf(SliceWalletCeremonyUnboundError)
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(parse).not.toHaveBeenCalled()
     channel.port2.close()
   })
 
@@ -497,6 +518,106 @@ describe("openSliceWalletCeremonyChannel", () => {
     expect((error as SliceWalletUserGestureRequiredError).reason).toBe(
       "visibility_unstable"
     )
+  })
+})
+
+describe("ceremony binding", () => {
+  const origin = "https://id.slice.so"
+  const ready = { type: "slice-wallet:ceremony-ready", version: 1 }
+  const openPopupChannel = async () => {
+    const listeners = new Set<(event: MessageEvent) => void>()
+    const popup = Object.assign(Object.create(null) as WindowProxy, {
+      close: mock(() => {
+        Object.assign(popup, { closed: true })
+      }),
+      closed: false,
+      location: { href: "about:blank" },
+      postMessage: mock(() => undefined)
+    })
+    const window = Object.assign(Object.create(null) as Window, {
+      addEventListener: ((
+        _type: string,
+        listener: (event: MessageEvent) => void
+      ) => listeners.add(listener)) as Window["addEventListener"],
+      matchMedia: () => ({ matches: false }),
+      navigator: { userAgent: "Mozilla/5.0 Chrome/140.0 Safari/537.36" },
+      open: () => popup,
+      removeEventListener: ((
+        _type: string,
+        listener: (event: MessageEvent) => void
+      ) => listeners.delete(listener)) as Window["removeEventListener"]
+    })
+    const announce = (event: Partial<MessageEvent> = {}) => {
+      for (const listener of [...listeners])
+        listener({
+          data: ready,
+          origin,
+          source: popup,
+          ...event
+        } as MessageEvent)
+    }
+    const opened = openSliceWalletCeremonyChannel({
+      idOrigin: origin,
+      nonce: `0x${"55".repeat(32)}`,
+      path: "/ceremony/connect",
+      window
+    })
+    announce()
+    const channel = await opened
+    return { announce, channel, listeners, popup }
+  }
+
+  it("unbinds a surface whose document announces readiness again", async () => {
+    const { announce, channel, listeners, popup } = await openPopupChannel()
+    expect(popup.postMessage).toHaveBeenCalledTimes(1)
+    expect(channel.surface.unbound?.aborted).toBe(false)
+    // Another window's readiness, or another origin's, is not this document's.
+    announce({ source: Object.create(null) as WindowProxy })
+    announce({ origin: "https://evil.example" })
+    expect(channel.surface.unbound?.aborted).toBe(false)
+    announce()
+    expect(channel.surface.unbound?.aborted).toBe(true)
+    expect(listeners.size).toBe(0)
+    // Never answered: the owner restarts the ceremony on a fresh surface.
+    expect(popup.postMessage).toHaveBeenCalledTimes(1)
+    channel.port.close()
+  })
+
+  it("stops watching a closed surface", async () => {
+    const { announce, channel, listeners } = await openPopupChannel()
+    channel.surface.close()
+    announce()
+    expect(channel.surface.unbound?.aborted).toBe(false)
+    expect(listeners.size).toBe(0)
+    channel.port.close()
+  })
+
+  it("restarts an unbound attempt, up to a limit, and passes other failures through", async () => {
+    const unbound = mock(async (): Promise<string> => {
+      throw new SliceWalletCeremonyUnboundError()
+    })
+    await expect(runSliceWalletCeremonyAttempt(unbound)).rejects.toBeInstanceOf(
+      SliceWalletCeremonyUnboundError
+    )
+    expect(unbound).toHaveBeenCalledTimes(3)
+
+    let attempts = 0
+    await expect(
+      runSliceWalletCeremonyAttempt(async () => {
+        attempts += 1
+        if (attempts === 1) throw new SliceWalletCeremonyUnboundError()
+        return "connected"
+      })
+    ).resolves.toBe("connected")
+    expect(attempts).toBe(2)
+
+    const failed = mock(async (): Promise<string> => {
+      throw new Error("Rejected.")
+    })
+    await expect(runSliceWalletCeremonyAttempt(failed)).rejects.toThrow(
+      "Rejected."
+    )
+    expect(failed).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -29,6 +29,12 @@ export type SliceWalletCeremonySurface = {
   ) => void
   reveal: () => void
   source: WindowProxy
+  /**
+   * Aborts when the document announces readiness again after its handshake:
+   * it was replaced or could not claim its connection, so this channel's
+   * port no longer reaches it.
+   */
+  readonly unbound?: AbortSignal
 }
 
 export type SliceWalletCeremonyChannel = {

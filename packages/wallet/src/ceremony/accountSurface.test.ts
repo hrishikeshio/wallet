@@ -272,3 +272,22 @@ test("a loading document that cannot load in a frame fails fast to the popup", a
     f.dispose()
   }
 })
+
+test("a warm document that loses its binding is discarded, never handed out", async () => {
+  const f = fixture()
+  const binding = new AbortController()
+  const cache = createAccountSurfaceCache(async (input) => ({
+    ...(await f.open(input)),
+    surface: Object.assign(f.surface, { unbound: binding.signal })
+  }))
+  try {
+    await cache.warm(f.input)
+    binding.abort()
+    expect(f.surface.close).toHaveBeenCalledTimes(1)
+    expect(cache.take(f.input)).toBeUndefined()
+    expect(await cache.claim(f.input)).toBeUndefined()
+  } finally {
+    cache.destroy()
+    f.dispose()
+  }
+})

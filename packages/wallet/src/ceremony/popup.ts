@@ -20,6 +20,18 @@ const ceremonyMotionDurationMs = 250
 const ceremonyMotionSpringEasing =
   "linear(0, 0.062 5%, 0.191 10%, 0.338 15%, 0.475 20%, 0.692 30%, 0.829 40%, 0.908 50%, 0.952 60%, 0.976 70%, 0.988 80%, 0.995 90%, 1 100%)"
 
+/**
+ * The ceremony document no longer holds its channel: it was replaced
+ * (reloaded) or could not claim its connection. The attempt restarts on a
+ * fresh surface; this reaches the application only when restarts run out.
+ */
+export class SliceWalletCeremonyUnboundError extends Error {
+  constructor() {
+    super("Slice ID lost its connection to this request.")
+    this.name = "SliceWalletCeremonyUnboundError"
+  }
+}
+
 export const createSliceWalletCeremonyNonce = (window: Window): Hex => {
   const bytes = new Uint8Array(32)
   window.crypto.getRandomValues(bytes)
@@ -112,10 +124,12 @@ const popupFeatures = (window: Window) => {
 
 const createPopupSurface = ({
   name,
+  unbound,
   url,
   window
 }: {
   name: string
+  unbound: AbortSignal
   url: URL
   window: Window
 }): SliceWalletCeremonySurface => {
@@ -141,18 +155,21 @@ const createPopupSurface = ({
     postMessage: (message, targetOrigin, transfer) =>
       popup.postMessage(message, targetOrigin, transfer),
     reveal: () => undefined,
-    source: popup
+    source: popup,
+    unbound
   }
 }
 
 const createIframeSurface = ({
   document,
   origin,
+  unbound,
   url,
   window
 }: {
   document: Document
   origin: string
+  unbound: AbortSignal
   url: URL
   window: Window
 }): SliceWalletCeremonySurface => {
@@ -309,7 +326,8 @@ const createIframeSurface = ({
       backdrop.style.backdropFilter = "blur(4px)"
       motion("open")
     },
-    source
+    source,
+    unbound
   }
 }
 
@@ -317,11 +335,13 @@ const createInlineIframeSurface = ({
   document,
   mount,
   origin,
+  unbound,
   url
 }: {
   document: Document
   mount: SliceWalletCeremonyInlineMount
   origin: string
+  unbound: AbortSignal
   url: URL
 }): SliceWalletCeremonySurface => {
   const root = document.createElement("div")
@@ -386,7 +406,8 @@ const createInlineIframeSurface = ({
     reveal: () => {
       iframe.style.visibility = "visible"
     },
-    source
+    source,
+    unbound
   }
 }
 
@@ -432,6 +453,8 @@ export const openSliceWalletCeremonyChannel = ({
     if (name.startsWith("appearance.")) fragmentParameters.set(name, value)
   }
   url.hash = fragmentParameters.toString()
+  const binding = new AbortController()
+  const unbound = binding.signal
   let surface: SliceWalletCeremonySurface
   if (resolvedMode === "iframe") {
     if (document === undefined) {
@@ -439,15 +462,16 @@ export const openSliceWalletCeremonyChannel = ({
     }
     surface =
       inlineMount === undefined
-        ? createIframeSurface({ document, origin, url, window })
+        ? createIframeSurface({ document, origin, unbound, url, window })
         : createInlineIframeSurface({
             document,
             mount: inlineMount,
             origin,
+            unbound,
             url
           })
   } else {
-    surface = createPopupSurface({ name: popupName, url, window })
+    surface = createPopupSurface({ name: popupName, unbound, url, window })
   }
 
   return new Promise<{
@@ -479,14 +503,30 @@ export const openSliceWalletCeremonyChannel = ({
       cleanup()
       reject(new SliceWalletUserRejectedRequestError())
     }, ceremonyClosedPollIntervalMs)
-    const onReady = (event: MessageEvent<SliceWalletProtocolValue>) => {
-      if (event.source !== surface.source || event.origin !== origin) return
+    const isReady = (event: MessageEvent<SliceWalletProtocolValue>) => {
+      if (event.source !== surface.source || event.origin !== origin)
+        return false
       try {
         parseSliceWalletCeremonyReadyMessage(event.data)
+        return true
       } catch {
-        return
+        return false
       }
+    }
+    // A document announces readiness once per binding: a later announcement
+    // means it no longer holds this channel's port, because it was replaced
+    // (reloaded) or could not claim its connection. Owners then restart the
+    // ceremony instead of leaving the user on a dead surface.
+    const onRebind = (event: MessageEvent<SliceWalletProtocolValue>) => {
+      if (surface.closed || isReady(event)) {
+        window.removeEventListener("message", onRebind)
+        if (!surface.closed) binding.abort()
+      }
+    }
+    const onReady = (event: MessageEvent<SliceWalletProtocolValue>) => {
+      if (!isReady(event)) return
       cleanup()
+      window.addEventListener("message", onRebind)
       const channel = new MessageChannel()
       channel.port1.start()
       surface.postMessage(
@@ -531,6 +571,7 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
       clearInterval(closedPoll)
       port.removeEventListener("message", onMessage)
       signal?.removeEventListener("abort", onAbort)
+      surface.unbound?.removeEventListener("abort", onUnbound)
     }
     const timeout =
       timeoutMs === undefined
@@ -553,6 +594,12 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
       port.close()
       surface.close()
       reject(new SliceWalletUserRejectedRequestError())
+    }
+    const onUnbound = () => {
+      cleanup()
+      port.close()
+      surface.close()
+      reject(new SliceWalletCeremonyUnboundError())
     }
     const onMessage = (event: MessageEvent<SliceWalletProtocolValue>) => {
       if (surface.closedByHost ?? surface.closed) {
@@ -583,5 +630,28 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
     }
     port.addEventListener("message", onMessage)
     signal?.addEventListener("abort", onAbort, { once: true })
+    surface.unbound?.addEventListener("abort", onUnbound, { once: true })
     if (signal?.aborted) onAbort()
+    else if (surface.unbound?.aborted) onUnbound()
+  })
+
+/** How many times one request restarts a ceremony whose document lost its binding. */
+const ceremonyRestartLimit = 2
+
+/**
+ * Runs one ceremony attempt, restarting it on a fresh surface whenever its
+ * document lost the host binding, so the user is never left on a surface
+ * that can no longer answer.
+ */
+export const runSliceWalletCeremonyAttempt = <Result>(
+  attempt: () => Promise<Result>,
+  restarts = 0
+): Promise<Result> =>
+  attempt().catch((error: unknown) => {
+    if (
+      !(error instanceof SliceWalletCeremonyUnboundError) ||
+      restarts === ceremonyRestartLimit
+    )
+      throw error
+    return runSliceWalletCeremonyAttempt(attempt, restarts + 1)
   })

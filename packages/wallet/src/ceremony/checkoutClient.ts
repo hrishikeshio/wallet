@@ -15,6 +15,7 @@ import {
 import {
   createSliceWalletCeremonyNonce,
   openSliceWalletCeremonyChannel,
+  runSliceWalletCeremonyAttempt,
   waitForSliceWalletCeremonyMessage
 } from "./popup"
 import {
@@ -111,14 +112,14 @@ export const signSliceWalletCheckout = async ({
     return { hash, signature: response.signature, userOperation: prepared }
   }
   try {
-    return await run("iframe")
+    return await runSliceWalletCeremonyAttempt(() => run("iframe"))
   } catch (error) {
     if (!(error instanceof SliceWalletUserGestureRequiredError)) throw error
     return requireSliceWalletPopupGesture({
       broker: ceremonyBroker,
       kind: "root_sign",
       reason: error.reason,
-      resume: () => run("popup")
+      resume: () => runSliceWalletCeremonyAttempt(() => run("popup"))
     })
   }
 }

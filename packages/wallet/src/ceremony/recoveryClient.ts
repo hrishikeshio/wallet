@@ -14,7 +14,9 @@ import {
 import {
   createSliceWalletCeremonyNonce,
   openSliceWalletCeremonyChannel,
-  resolveSliceWalletCeremonyMode
+  resolveSliceWalletCeremonyMode,
+  runSliceWalletCeremonyAttempt,
+  SliceWalletCeremonyUnboundError
 } from "./popup"
 import { parseSliceWalletCeremonyResponse } from "./protocol"
 import {
@@ -98,6 +100,14 @@ export const registerRecoveredSliceWalletCredential = async ({
         port.close()
         surface.close()
       }
+      surface.unbound?.addEventListener(
+        "abort",
+        () => {
+          finish()
+          reject(new SliceWalletCeremonyUnboundError())
+        },
+        { once: true }
+      )
       port.addEventListener(
         "message",
         async (event: MessageEvent<SliceWalletProtocolValue>) => {
@@ -215,14 +225,14 @@ export const registerRecoveredSliceWalletCredential = async ({
     })
   }
   try {
-    return await run(resolvedMode, true)
+    return await runSliceWalletCeremonyAttempt(() => run(resolvedMode, true))
   } catch (error) {
     if (!(error instanceof SliceWalletUserGestureRequiredError)) throw error
     return requireSliceWalletPopupGesture({
       broker: ceremonyBroker,
       kind: "recovery",
       reason: error.reason,
-      resume: () => run("popup", false)
+      resume: () => runSliceWalletCeremonyAttempt(() => run("popup", false))
     })
   }
 }

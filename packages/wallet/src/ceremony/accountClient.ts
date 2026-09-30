@@ -20,6 +20,7 @@ import {
   createSliceWalletCeremonyNonce,
   openSliceWalletCeremonyChannel,
   resolveSliceWalletCeremonyMode,
+  runSliceWalletCeremonyAttempt,
   waitForSliceWalletCeremonyMessage
 } from "./popup"
 import {
@@ -241,14 +242,14 @@ const runSliceWalletAccountCeremony = async ({
   }
   let account: SliceWalletCeremonyAccountMessage
   try {
-    account = await run(resolvedMode, true)
+    account = await runSliceWalletCeremonyAttempt(() => run(resolvedMode, true))
   } catch (error) {
     if (!(error instanceof SliceWalletUserGestureRequiredError)) throw error
     account = await requireSliceWalletPopupGesture({
       broker: ceremonyBroker,
       kind: "connect",
       reason: error.reason,
-      resume: () => run("popup", false)
+      resume: () => runSliceWalletCeremonyAttempt(() => run("popup", false))
     })
   }
   const credential = await createSliceWalletRegistryClient({

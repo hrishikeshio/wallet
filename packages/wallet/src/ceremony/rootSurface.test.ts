@@ -428,27 +428,44 @@ test("a document still binding its channel gets the rest of its ready window to 
   }
 })
 
-test("a reloaded document is discarded as soon as it announces readiness again", async () => {
-  const f = fixture()
+test("a reloaded document is discarded as soon as it loses its binding", async () => {
+  const unbound = new AbortController()
+  const f = fixture({
+    open: async () => ({
+      port: f.ports.port1,
+      surface: Object.assign(f.surface, { unbound: unbound.signal })
+    })
+  })
   try {
     f.cache.warm(f.input)
     await settle()
-    const replaced = {
-      data: { type: "slice-wallet:ceremony-ready", version: 1 },
-      origin: "https://id.slice.so",
-      source: f.surface.source
-    }
-    // Another frame's readiness is not this document's.
-    f.listeners.get("message")?.({ ...replaced, source: {} })
-    f.listeners.get("message")?.({
-      ...replaced,
-      origin: "https://evil.example"
-    })
     expect(f.surface.close).not.toHaveBeenCalled()
-    f.listeners.get("message")?.(replaced)
+    unbound.abort()
     expect(f.surface.close).toHaveBeenCalledTimes(1)
     expect(await f.cache.take(f.input)).toBeUndefined()
     expect(f.received).toEqual([])
+  } finally {
+    f.dispose()
+  }
+})
+
+test("a document that loses its binding while activating is not handed out", async () => {
+  const unbound = new AbortController()
+  const f = fixture({
+    acknowledge: false,
+    open: async () => ({
+      port: f.ports.port1,
+      surface: Object.assign(f.surface, { unbound: unbound.signal })
+    })
+  })
+  try {
+    f.cache.warm(f.input)
+    await settle()
+    const taking = f.cache.take(f.input)
+    await settle()
+    unbound.abort()
+    expect(await taking).toBeUndefined()
+    expect(f.surface.close).toHaveBeenCalledTimes(1)
   } finally {
     f.dispose()
   }

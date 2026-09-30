@@ -96,6 +96,14 @@ export const createAccountSurfaceCache = (
           return
         }
         entry.channel = channel
+        // A replaced or unbound document can no longer serve a request.
+        channel.surface.unbound?.addEventListener(
+          "abort",
+          () => {
+            if (pending === entry) destroy()
+          },
+          { once: true }
+        )
         channel.port.addEventListener(
           "message",
           (event: MessageEvent<SliceWalletProtocolValue>) => {
@@ -168,6 +176,7 @@ export const createAccountSurfaceCache = (
     !entry.disposed &&
     entry.key === keyOf(input) &&
     entry.channel?.surface.closed !== true &&
+    entry.channel?.surface.unbound?.aborted !== true &&
     (!entry.prepare || entry.prepare === extension?.prepare)
   const activate = (entry: Entry, channel: Channel) => {
     if (entry.ready) channel.surface.reveal()
@@ -233,7 +242,12 @@ export const createAccountSurfaceCache = (
     }
     // Loading settled the entry's channel since the check above.
     const channel = (entry as { channel?: Channel }).channel
-    if (entry.disposed || channel === undefined || channel.surface.closed) {
+    if (
+      entry.disposed ||
+      channel === undefined ||
+      channel.surface.closed ||
+      channel.surface.unbound?.aborted === true
+    ) {
       channel?.port.close()
       channel?.surface.close()
       return undefined

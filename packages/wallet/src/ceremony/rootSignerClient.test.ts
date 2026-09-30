@@ -163,6 +163,7 @@ describe("root signer ceremony continuation", () => {
     const original = rootSigner(expectedHash, "user_operation", request)
     await Promise.resolve()
     await Promise.resolve()
+    await Promise.resolve()
     expect(broker.getPending()).toMatchObject({
       kind: "root_sign",
       reason: "user_activation_expired"

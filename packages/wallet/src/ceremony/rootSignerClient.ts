@@ -14,6 +14,7 @@ import {
   createSliceWalletCeremonyNonce,
   openSliceWalletCeremonyChannel,
   resolveSliceWalletCeremonyMode,
+  runSliceWalletCeremonyAttempt,
   waitForSliceWalletCeremonyMessage
 } from "./popup"
 import {
@@ -60,7 +61,8 @@ export const createSliceWalletCeremonyRootSigner =
     } catch {
       extensionRoute = null
     }
-    // The first attempt's nonce, which a popup continuation keeps.
+    // The first attempt's nonce, which a popup continuation or a restart
+    // keeps unless it takes a warm document bound to its own.
     let nonce: Hex | undefined
     const resolvedMode =
       inlineMount === undefined
@@ -99,7 +101,7 @@ export const createSliceWalletCeremonyRootSigner =
               window
             })
           : undefined
-      nonce ??= warm?.nonce ?? createSliceWalletCeremonyNonce(window)
+      nonce = warm?.nonce ?? nonce ?? createSliceWalletCeremonyNonce(window)
       const message = {
         account,
         chainId,
@@ -169,14 +171,14 @@ export const createSliceWalletCeremonyRootSigner =
       return response.signature
     }
     try {
-      return await run(resolvedMode, true)
+      return await runSliceWalletCeremonyAttempt(() => run(resolvedMode, true))
     } catch (error) {
       if (!(error instanceof SliceWalletUserGestureRequiredError)) throw error
       return requireSliceWalletPopupGesture({
         broker: ceremonyBroker,
         kind: "root_sign",
         reason: error.reason,
-        resume: () => run("popup", false)
+        resume: () => runSliceWalletCeremonyAttempt(() => run("popup", false))
       })
     }
   }

@@ -11,10 +11,7 @@ import {
   openSliceWalletCeremonyChannel,
   resolveSliceWalletCeremonyMode
 } from "./popup"
-import {
-  parseSliceWalletCeremonyActivatedMessage,
-  parseSliceWalletCeremonyReadyMessage
-} from "./protocol"
+import { parseSliceWalletCeremonyActivatedMessage } from "./protocol"
 
 /** A hidden tab keeps its warm document this long. */
 const hiddenLifetimeMs = 30_000
@@ -29,21 +26,6 @@ const idleFallbackDelayMs = 1_000
 const minimumActivationTimeoutMs = 1_000
 /** Slice ID abandons a connection its ceremony has not claimed by then. */
 const defaultReadyTimeoutMs = 10_000
-
-/** A Slice ID document announced readiness again: it was replaced. */
-const isReplacedDocument = (
-  event: MessageEvent<SliceWalletProtocolValue>,
-  source: MessageEventSource | null | undefined,
-  origin: string
-) => {
-  if (event.source !== source || event.origin !== origin) return false
-  try {
-    parseSliceWalletCeremonyReadyMessage(event.data)
-    return true
-  } catch {
-    return false
-  }
-}
 
 const hasHostModal = (document: Document | undefined) =>
   typeof document?.querySelector === "function" &&
@@ -90,7 +72,9 @@ export const createRootSurfaceCache = (
       window: input.window
     }) === "iframe"
   const isClosed = ({ surface }: Channel) =>
-    surface.closed || surface.source?.closed === true
+    surface.closed ||
+    surface.source?.closed === true ||
+    surface.unbound?.aborted === true
 
   const release = () => {
     clearTimeout(idleTimer)
@@ -183,20 +167,13 @@ export const createRootSurfaceCache = (
           }
           // A reloaded document announces readiness again, to no one: its
           // end of this channel is gone with the old document.
-          const origin = new URL(input.idOrigin).origin
-          const onReplaced = (
-            event: MessageEvent<SliceWalletProtocolValue>
-          ) => {
-            if (isReplacedDocument(event, channel.surface.source, origin))
-              discard()
-          }
           channel.port.addEventListener("message", discard)
           channel.port.addEventListener("close", discard)
-          input.window.addEventListener?.("message", onReplaced)
+          channel.surface.unbound?.addEventListener("abort", discard)
           entry.detach = () => {
             channel.port.removeEventListener("message", discard)
             channel.port.removeEventListener("close", discard)
-            input.window.removeEventListener?.("message", onReplaced)
+            channel.surface.unbound?.removeEventListener("abort", discard)
           }
           return channel
         },
@@ -250,14 +227,13 @@ export const createRootSurfaceCache = (
     input: SliceWalletRootSurfaceInput
   ) =>
     new Promise<boolean>((resolve) => {
-      const origin = new URL(input.idOrigin).origin
       const readyWindow = input.readyTimeoutMs ?? defaultReadyTimeoutMs
       const elapsed = Date.now() - (entry.readyAt ?? Date.now())
       let timer: ReturnType<typeof setTimeout> | undefined
       const settle = (activated: boolean) => {
         clearTimeout(timer)
         port.removeEventListener("message", onMessage)
-        input.window.removeEventListener?.("message", onReplaced)
+        surface.unbound?.removeEventListener("abort", onUnbound)
         resolve(activated)
       }
       const onMessage = (event: MessageEvent<SliceWalletProtocolValue>) => {
@@ -271,11 +247,9 @@ export const createRootSurfaceCache = (
           settle(false)
         }
       }
-      const onReplaced = (event: MessageEvent<SliceWalletProtocolValue>) => {
-        if (isReplacedDocument(event, surface.source, origin)) settle(false)
-      }
+      const onUnbound = () => settle(false)
       port.addEventListener("message", onMessage)
-      input.window.addEventListener?.("message", onReplaced)
+      surface.unbound?.addEventListener("abort", onUnbound)
       timer = setTimeout(
         () => settle(false),
         Math.max(minimumActivationTimeoutMs, readyWindow - elapsed)
