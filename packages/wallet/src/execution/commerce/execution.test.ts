@@ -7,6 +7,7 @@ import {
 import {
   getSliceWalletP256SignerId,
   getWalletPermissionId,
+  type SliceWalletCheckoutPaymentAuthorization,
   type SliceWalletPermissionAuthorization,
   walletExecutionPermissionExecutionScope,
   walletExecutionPermissionStoreManagementScope
@@ -80,6 +81,79 @@ describe("Slice checkout execution client", () => {
       "/v1/wallet-delegations/execution/p256/configuration"
     )
     expect(url.searchParams.get("chainId")).toBe("31337")
+  })
+
+  it("requests and validates the one-use grant nonce", async () => {
+    let body = ""
+    const nonce = `0x${"ab".repeat(32)}` as Hex
+    const client = createSliceWalletCheckoutExecutionClient({
+      fetch: async (input, init) => {
+        expect(new URL(input.toString()).pathname).toBe(
+          "/v1/wallet-delegations/nonce"
+        )
+        body = String(init?.body)
+        return Response.json({
+          nonce,
+          expiresAt: new Date(Date.now() + 120_123).toISOString()
+        })
+      }
+    })
+    expect(await client.createGrantChallenge("https://store.example")).toEqual({
+      nonce
+    })
+    expect(JSON.parse(body)).toEqual({ appOrigin: "https://store.example" })
+  })
+  it("registers the full root payment operation and both signed budgets", async () => {
+    let body = ""
+    const limits = { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+    const {
+      enableNonce: _enableNonce,
+      enableSignature: _enableSignature,
+      ...fields
+    } = authorization
+    const paymentAuthorization: SliceWalletCheckoutPaymentAuthorization = {
+      ...fields,
+      session: {
+        ...fields.session,
+        checkout: { ...fields.session.checkout, limits }
+      },
+      rootUserOperation: {
+        sender: account,
+        nonce: "0x0",
+        callData: "0x1234",
+        signature: "0xabcd"
+      }
+    }
+    const client = createSliceWalletCheckoutExecutionClient({
+      fetch: async (_input, init) => {
+        body = String(init?.body)
+        return Response.json({
+          allowanceUsdMicros: "100000000",
+          coSignerAddress: coSigner,
+          limits,
+          delegationId: "pending-install",
+          expiresAt: new Date(policy.validUntil * 1_000).toISOString(),
+          permissionId,
+          previousSessions: [],
+          requiresFinalization: true,
+          signerAddress: signer
+        })
+      }
+    })
+    const result = await client.registerAuthorization(paymentAuthorization)
+    expect(result.requiresFinalization).toBe(true)
+    expect(JSON.parse(body)).toMatchObject({
+      limits,
+      enableNonce: "0",
+      rootUserOperation: {
+        sender: account,
+        nonce: "0x0",
+        callData: "0x1234",
+        signature: "0xabcd"
+      },
+      signerProof: fields.executionGrant.signerProof
+    })
+    expect(JSON.parse(body).enableSignature).toBeUndefined()
   })
 
   it("serializes only ceremony-authorized grant fields", async () => {

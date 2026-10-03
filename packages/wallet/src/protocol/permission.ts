@@ -1,13 +1,19 @@
 import {
   type Address,
   bytesToBigInt,
+  concat,
   encodeAbiParameters,
   encodeFunctionData,
   type Hex,
   hexToBytes,
   isAddressEqual,
-  keccak256
+  keccak256,
+  pad,
+  parseAbi
 } from "viem"
+import { multicall } from "viem/actions"
+import { getAction } from "viem/utils"
+import { hashSliceWalletCheckoutLimits } from "./execution/checkoutLimits"
 import { kernelAccountAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
 import {
@@ -32,6 +38,10 @@ const getP256Coordinates = (publicKey: Hex) => {
     y: bytesToBigInt(bytes.slice(33, 65))
   }
 }
+
+const checkoutSignerStorageAbi = parseAbi([
+  "function weightedP256Storage(bytes32 id,address kernel) view returns (uint256 sessionX,uint256 sessionY,address coSigner,bool initialized)"
+])
 
 const createPermissionData = (
   session: SliceWalletFrameSession
@@ -75,7 +85,17 @@ const createPermissionData = (
         }
   return {
     id: getWalletPermissionId(session.policy, session.signerId),
-    policies: toWalletPermissionPolicies(session.policy),
+    policies: toWalletPermissionPolicies(session.policy).map((policy) =>
+      checkout?.limits !== undefined && policy.kind === "timestamp"
+        ? {
+            ...policy,
+            data: concat([
+              policy.data,
+              hashSliceWalletCheckoutLimits(checkout.limits)
+            ])
+          }
+        : policy
+    ),
     signer
   }
 }
@@ -221,6 +241,21 @@ export const areSliceWalletPermissionRevocationCalls = ({
   return offset === calls.length
 }
 
+/** The exact account call that installs one checked checkout permission. */
+export const encodeSliceWalletCheckoutPermissionInstallCall = (
+  session: SliceWalletFrameSession
+) => {
+  if (session.grantKind !== "checkout")
+    throw new Error("Expected a checkout permission.")
+  return {
+    data: encodeKernelInstallPackagesCall(
+      getKernelPermissionInstalls(createPermissionData(session))
+    ),
+    to: session.account,
+    value: 0n
+  }
+}
+
 export const buildSliceWalletPermissionInstallCalls = async ({
   account,
   client,
@@ -250,4 +285,66 @@ export const buildSliceWalletPermissionInstallCalls = async ({
         ],
     permissionId: permission.id
   }
+}
+
+/** Check all checkout modules and the exact signer coordinates together at one block. */
+export const isSliceWalletCheckoutPermissionInstalled = async ({
+  blockNumber,
+  client,
+  session
+}: {
+  blockNumber?: bigint
+  client: BuildSliceWalletPermissionEnableTypedDataParameters["client"]
+  session: SliceWalletFrameSession
+}) => {
+  if (session.grantKind !== "checkout" || session.checkout === undefined)
+    throw new Error("Expected a checkout permission.")
+  const permission = createPermissionData(session)
+  const [callPolicy, timestampPolicy, signer] =
+    getKernelPermissionInstalls(permission)
+  if (
+    callPolicy === undefined ||
+    timestampPolicy === undefined ||
+    signer === undefined
+  )
+    throw new Error("The checkout permission modules are unavailable.")
+  const moduleRead = (install: typeof callPolicy) => ({
+    abi: kernelAccountAbi,
+    address: session.account,
+    args: [install.moduleType, install.module, permission.id] as const,
+    functionName: "isModuleInstalled" as const
+  })
+  const [callInstalled, timestampInstalled, signerInstalled, stored] =
+    await getAction(
+      client,
+      multicall,
+      "multicall"
+    )({
+      allowFailure: false,
+      ...(blockNumber === undefined ? {} : { blockNumber }),
+      contracts: [
+        moduleRead(callPolicy),
+        moduleRead(timestampPolicy),
+        moduleRead(signer),
+        {
+          abi: checkoutSignerStorageAbi,
+          address: signer.module,
+          args: [
+            pad(permission.id, { dir: "right", size: 32 }),
+            session.account
+          ],
+          functionName: "weightedP256Storage"
+        }
+      ]
+    })
+  const coordinates = getP256Coordinates(session.publicKey)
+  return (
+    callInstalled &&
+    timestampInstalled &&
+    signerInstalled &&
+    stored[3] &&
+    stored[0] === coordinates.x &&
+    stored[1] === coordinates.y &&
+    isAddressEqual(stored[2], session.checkout.coSignerAddress)
+  )
 }

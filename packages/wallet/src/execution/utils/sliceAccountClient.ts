@@ -7,29 +7,42 @@ import type { WalletPolicyDescriptor } from "../../protocol/index"
 import { assertWalletCallsMatchPolicy } from "../../protocol/policy"
 import type {
   SliceAccountClient,
+  SliceAccountClientExecutionReceipt,
   SliceAccountClientTransport
 } from "../../types/accountClient"
 
 export class SliceAccountClientExecutionError extends Error {
   readonly fallbackReason: "bundler-rejected" | "outside-policy" | null
   readonly wasBroadcast: boolean
+  readonly account?: Address
+  readonly userOperationHash?: Hex
+  readonly receipt?: SliceAccountClientExecutionReceipt
 
   constructor(
     message: string,
     {
       cause,
       fallbackReason,
-      wasBroadcast
+      wasBroadcast,
+      account,
+      userOperationHash,
+      receipt
     }: {
       cause?: Error
       fallbackReason?: "bundler-rejected" | "outside-policy"
       wasBroadcast: boolean
+      account?: Address
+      userOperationHash?: Hex
+      receipt?: SliceAccountClientExecutionReceipt
     }
   ) {
     super(message, cause ? { cause } : undefined)
     this.name = "SliceAccountClientExecutionError"
     this.fallbackReason = fallbackReason ?? null
     this.wasBroadcast = wasBroadcast
+    this.account = account
+    this.userOperationHash = userOperationHash
+    this.receipt = receipt
   }
 }
 
@@ -114,6 +127,8 @@ export const createKernelPasskeySliceAccountClient = ({
           : "Kernel passkey user operation receipt is unavailable.",
         {
           ...(error instanceof Error ? { cause: error } : {}),
+          account,
+          userOperationHash: executionId,
           wasBroadcast: true
         }
       )
@@ -122,7 +137,7 @@ export const createKernelPasskeySliceAccountClient = ({
       const reason = receipt.revertReason ? `: ${receipt.revertReason}` : ""
       throw new SliceAccountClientExecutionError(
         `Kernel passkey user operation failed${reason}`,
-        { wasBroadcast: true }
+        { account, userOperationHash: executionId, receipt, wasBroadcast: true }
       )
     }
 

@@ -3,7 +3,10 @@ import { getUserOperationHash } from "viem/account-abstraction"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import {
   decodeSliceWalletRootUserOperationCalls,
+  encodeSliceWalletCheckoutPermissionInstallCall,
+  getWalletPolicyHash,
   isKernelRootValidationNonce,
+  type SliceWalletFrameSession,
   sliceWalletEntryPoint,
   type WalletCall
 } from "./protocol/index"
@@ -18,8 +21,10 @@ export const assertSliceWalletPreparedCheckout = (
     chainId: number
     calls: readonly WalletCall[]
     expiresAt: number
+    fasterCheckout?: { session: SliceWalletFrameSession; enabled?: true }
   },
-  userOperation: SliceWalletUnsignedUserOperation
+  userOperation: SliceWalletUnsignedUserOperation,
+  checkoutSession?: SliceWalletFrameSession
 ) => {
   if (Date.now() >= request.expiresAt)
     throw new SliceWalletOperationValidationError(
@@ -61,14 +66,40 @@ export const assertSliceWalletPreparedCheckout = (
       "Checkout requires the pinned Slice wallet factory."
     )
   assertSliceWalletExecutionSafety({ chainId: request.chainId, userOperation })
+  const offered = request.fasterCheckout?.session
+  if (
+    checkoutSession !== undefined &&
+    (offered === undefined ||
+      checkoutSession.account.toLowerCase() !== offered.account.toLowerCase() ||
+      checkoutSession.chainId !== offered.chainId ||
+      checkoutSession.publicKey.toLowerCase() !==
+        offered.publicKey.toLowerCase() ||
+      checkoutSession.permissionId.toLowerCase() !==
+        offered.permissionId.toLowerCase() ||
+      checkoutSession.checkout?.coSignerAddress.toLowerCase() !==
+        offered.checkout?.coSignerAddress.toLowerCase() ||
+      checkoutSession.checkout?.limits === undefined ||
+      getWalletPolicyHash(checkoutSession.policy) !==
+        getWalletPolicyHash(offered.policy))
+  )
+    throw new SliceWalletOperationValidationError(
+      "Prepared checkout changed its offered permission."
+    )
+  const expectedCalls =
+    checkoutSession === undefined
+      ? request.calls
+      : [
+          ...request.calls,
+          encodeSliceWalletCheckoutPermissionInstallCall(checkoutSession)
+        ]
   const calls = decodeSliceWalletRootUserOperationCalls({
     account: request.account,
     callData: userOperation.callData
   })
   if (
-    calls.length !== request.calls.length ||
+    calls.length !== expectedCalls.length ||
     calls.some((call, index) => {
-      const expected = request.calls[index]
+      const expected = expectedCalls[index]
       return (
         !isAddressEqual(call.to, expected.to) ||
         (call.data ?? "0x").toLowerCase() !==

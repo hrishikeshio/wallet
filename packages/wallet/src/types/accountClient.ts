@@ -180,5 +180,15 @@ export type CreateSliceKernelPasskeyTransportParameters = {
   client: Client<Transport>
   createBundlerClient?: CreateSliceKernelPasskeyBundlerClient
   createPaymasterClient?: CreateSliceKernelPasskeyPaymasterClient
+  /**
+   * Persist the exact signed operation before a payment can reach the bundler.
+   * Rejecting prevents submission. Observed submissions never reprice or retry.
+   */
+  beforeSubmitUserOperation?: (parameters: {
+    account: Address
+    chainId: number
+    userOperation: Readonly<UserOperation<"0.9">>
+    userOperationHash: Hex
+  }) => Promise<void>
   onUserOperationEvent?: (event: SliceKernelPasskeyUserOperationEvent) => void
 }

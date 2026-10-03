@@ -37,6 +37,7 @@ import type {
   SliceKernelPasskeyPaymasterClient
 } from "../../types/accountClient"
 import { SliceAccountClientExecutionError } from "../utils/sliceAccountClient"
+import { submitObservedUserOperation } from "./observedSubmission"
 
 type SliceKernelPasskeyPrepareUserOperationParameters = {
   account: SmartAccount
@@ -289,6 +290,7 @@ export const createSliceKernelPasskeyTransport = ({
   client,
   createBundlerClient = createDefaultSliceKernelPasskeyBundlerClient,
   createPaymasterClient = createDefaultSliceKernelPasskeyPaymasterClient,
+  beforeSubmitUserOperation,
   onUserOperationEvent
 }: CreateSliceKernelPasskeyTransportParameters): SliceAccountClientTransport => {
   const bundlerClient = createBundlerClient({ bundlerUrl, chain, client })
@@ -325,6 +327,15 @@ export const createSliceKernelPasskeyTransport = ({
         chainId: chain.id,
         request
       })
+      if (
+        beforeSubmitUserOperation &&
+        (!bundlerClient.prepareUserOperation ||
+          !bundlerClient.sendPreparedUserOperation)
+      ) {
+        throw toPreBroadcastExecutionError(
+          new Error("Observed payments require prepared operation submission.")
+        )
+      }
 
       // Slice-controlled sponsorship is selected by the caller's chain
       // configuration. An explicit request-scoped ERC-7677 service remains
@@ -368,73 +379,89 @@ export const createSliceKernelPasskeyTransport = ({
           paymasterUrl,
           userOperation
         })
-        try {
-          userOperationHash =
-            await bundlerClient.sendPreparedUserOperation(userOperation)
+        if (beforeSubmitUserOperation) {
+          userOperationHash = await submitObservedUserOperation({
+            account,
+            beforeSubmitUserOperation,
+            chainId: chain.id,
+            sendPreparedUserOperation:
+              bundlerClient.sendPreparedUserOperation.bind(bundlerClient),
+            userOperation
+          })
           trackAcceptedHashes(proposalKey, [userOperationHash])
-        } catch (error) {
-          if (!(error instanceof Error)) throw error
-          const retryReason = getSliceBundlerRetryReason(error)
-          const trackedHashes = acceptedHashesByProposal.get(proposalKey) ?? []
-          const mayRetry =
-            retryReason === "fee_floor" ||
-            (retryReason === "replacement_underpriced" &&
-              trackedHashes.length > 0)
-          if (!mayRetry) {
-            if (isExplicitBundlerRpcRejection(error)) {
-              throw toPreBroadcastExecutionError(error, "bundler-rejected")
-            }
-            throw error
-          }
-
-          let retriedUserOperation: UserOperation<"0.9">
-          try {
-            retriedUserOperation = await prepareAndSign({
-              account,
-              callData: userOperation.callData,
-              ...(userOperation.factory === undefined
-                ? {}
-                : { factory: userOperation.factory }),
-              ...(userOperation.factoryData === undefined
-                ? {}
-                : { factoryData: userOperation.factoryData }),
-              nonce: userOperation.nonce,
-              parameters: ["fees", "gas", "paymaster", "signature"],
-              ...(paymaster !== undefined ? { paymaster } : {}),
-              ...(paymasterContext === undefined
-                ? {}
-                : { paymasterContext: paymasterContext.value })
-            })
-            assertRetryPreservesProposal({
-              original: userOperation,
-              retried: retriedUserOperation
-            })
-          } catch (retryError) {
-            throw toPreBroadcastExecutionError(
-              retryError instanceof Error
-                ? retryError
-                : new Error("Kernel user operation repricing failed.")
-            )
-          }
-
+        } else {
           try {
             userOperationHash =
-              await bundlerClient.sendPreparedUserOperation(
-                retriedUserOperation
-              )
-          } catch (retryError) {
-            if (
-              retryError instanceof Error &&
-              isExplicitBundlerRpcRejection(retryError)
-            ) {
-              throw toPreBroadcastExecutionError(retryError, "bundler-rejected")
+              await bundlerClient.sendPreparedUserOperation(userOperation)
+            trackAcceptedHashes(proposalKey, [userOperationHash])
+          } catch (error) {
+            if (!(error instanceof Error)) throw error
+            const retryReason = getSliceBundlerRetryReason(error)
+            const trackedHashes =
+              acceptedHashesByProposal.get(proposalKey) ?? []
+            const mayRetry =
+              retryReason === "fee_floor" ||
+              (retryReason === "replacement_underpriced" &&
+                trackedHashes.length > 0)
+            if (!mayRetry) {
+              if (isExplicitBundlerRpcRejection(error)) {
+                throw toPreBroadcastExecutionError(error, "bundler-rejected")
+              }
+              throw error
             }
-            throw retryError
+
+            let retriedUserOperation: UserOperation<"0.9">
+            try {
+              retriedUserOperation = await prepareAndSign({
+                account,
+                callData: userOperation.callData,
+                ...(userOperation.factory === undefined
+                  ? {}
+                  : { factory: userOperation.factory }),
+                ...(userOperation.factoryData === undefined
+                  ? {}
+                  : { factoryData: userOperation.factoryData }),
+                nonce: userOperation.nonce,
+                parameters: ["fees", "gas", "paymaster", "signature"],
+                ...(paymaster !== undefined ? { paymaster } : {}),
+                ...(paymasterContext === undefined
+                  ? {}
+                  : { paymasterContext: paymasterContext.value })
+              })
+              assertRetryPreservesProposal({
+                original: userOperation,
+                retried: retriedUserOperation
+              })
+            } catch (retryError) {
+              throw toPreBroadcastExecutionError(
+                retryError instanceof Error
+                  ? retryError
+                  : new Error("Kernel user operation repricing failed.")
+              )
+            }
+
+            try {
+              userOperationHash =
+                await bundlerClient.sendPreparedUserOperation(
+                  retriedUserOperation
+                )
+            } catch (retryError) {
+              if (
+                retryError instanceof Error &&
+                isExplicitBundlerRpcRejection(retryError)
+              ) {
+                throw toPreBroadcastExecutionError(
+                  retryError,
+                  "bundler-rejected"
+                )
+              }
+              throw retryError
+            }
+            trackAcceptedHashes(proposalKey, [
+              ...trackedHashes,
+              userOperationHash
+            ])
           }
-          trackAcceptedHashes(proposalKey, [
-            ...trackedHashes,
-            userOperationHash
-          ])
         }
       } else {
         userOperationHash = await bundlerClient.sendUserOperation({
@@ -446,11 +473,25 @@ export const createSliceKernelPasskeyTransport = ({
             : { paymasterContext: paymasterContext.value })
         })
       }
-      onUserOperationEvent?.({
-        account: account.address,
-        type: "userOperationSubmitted",
-        userOperationHash
-      })
+      try {
+        onUserOperationEvent?.({
+          account: account.address,
+          type: "userOperationSubmitted",
+          userOperationHash
+        })
+      } catch (error) {
+        throw new SliceAccountClientExecutionError(
+          error instanceof Error
+            ? error.message
+            : "Payment notification failed.",
+          {
+            ...(error instanceof Error ? { cause: error } : {}),
+            account: account.address,
+            userOperationHash,
+            wasBroadcast: true
+          }
+        )
+      }
 
       return { executionId: userOperationHash }
     },

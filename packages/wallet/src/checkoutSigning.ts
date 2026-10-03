@@ -85,7 +85,8 @@ export const createSliceWalletCheckoutSigner = ({
       params.validUntil > session.expiresAt ||
       params.windowStart > params.challengeIssuedAt ||
       params.windowEndExclusive <= params.challengeIssuedAt ||
-      (session.checkout?.budgetPeriodSec === 86_400 &&
+      ((session.checkout?.budgetPeriodSec === 86_400 ||
+        session.checkout?.limits !== undefined) &&
         params.validUntil >= params.windowEndExclusive)
     ) {
       throw new Error("Co-sign challenge expiration is invalid.")

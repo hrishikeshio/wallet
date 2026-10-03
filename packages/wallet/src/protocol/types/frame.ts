@@ -1,5 +1,6 @@
 import type { Address, Hex } from "viem"
 import type { WalletGrantKind, WalletPolicyDescriptor } from "./policy"
+import type { SliceUserOperation } from "./userOperation"
 
 export type SliceWalletProtocolValue =
   | bigint
@@ -10,7 +11,13 @@ export type SliceWalletProtocolValue =
   | readonly SliceWalletProtocolValue[]
   | { readonly [key: string]: SliceWalletProtocolValue }
 
+export type SliceWalletCheckoutLimits = {
+  dailyUsdMicros?: string
+  monthlyUsdMicros?: string
+}
+
 export type SliceWalletCheckoutGrant = {
+  limits?: SliceWalletCheckoutLimits
   allowanceUsdMicros: string
   budgetPeriodSec?: number
   coSignerAddress: Address
@@ -51,4 +58,15 @@ export type SliceWalletPermissionAuthorization = {
     publicKey: Hex
   }
   session: SliceWalletFrameSession
+}
+
+/** A root-signed payment installs the checkout permission atomically. */
+export type SliceWalletCheckoutPaymentAuthorization = Omit<
+  SliceWalletPermissionAuthorization,
+  "enableNonce" | "enableSignature" | "executionGrant"
+> & {
+  executionGrant: NonNullable<
+    SliceWalletPermissionAuthorization["executionGrant"]
+  >
+  rootUserOperation: SliceUserOperation
 }

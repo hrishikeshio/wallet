@@ -170,4 +170,37 @@ describe("signer-frame protocol parser", () => {
       })
     ).toThrow("scope is invalid")
   })
+  it("narrows pending limit updates to one checkout session and canonical positive windows", () => {
+    const request = {
+      id: "limits",
+      method: "updatePendingCheckoutLimits",
+      params: {
+        session: { account, chainId: 8453, grantKind: "checkout" },
+        limits: { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+      },
+      version: 1
+    } as const
+    expect(parseSliceWalletFrameRequest(request)).toEqual(request)
+    expect(() =>
+      parseSliceWalletFrameRequest({
+        ...request,
+        params: { ...request.params, limits: {} }
+      })
+    ).toThrow("daily or monthly")
+    expect(() =>
+      parseSliceWalletFrameRequest({
+        ...request,
+        params: { ...request.params, limits: { dailyUsdMicros: "0" } }
+      })
+    ).toThrow()
+    expect(() =>
+      parseSliceWalletFrameRequest({
+        ...request,
+        params: {
+          ...request.params,
+          session: { ...request.params.session, publicKey: "0x" }
+        }
+      })
+    ).toThrow("unknown field")
+  })
 })

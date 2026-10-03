@@ -2,6 +2,7 @@ import {
   parseSliceWalletPolicyDescriptor,
   parseSliceWalletUnsignedUserOperation
 } from "../frame/protocol"
+import { parseSliceWalletCheckoutLimits } from "../protocol/execution/checkoutLimits"
 import {
   assertSliceWalletAccountIndex,
   getSliceWalletP256SignerId,
@@ -162,7 +163,7 @@ const parseCheckoutGrant = (
   assertKeys(
     input,
     ["allowanceUsdMicros", "coSignerAddress"],
-    ["budgetPeriodSec"]
+    ["budgetPeriodSec", "limits"]
   )
   const allowanceUsdMicros = stringValue(
     input.allowanceUsdMicros,
@@ -180,6 +181,9 @@ const parseCheckoutGrant = (
   }
   return {
     allowanceUsdMicros,
+    ...(input.limits === undefined
+      ? {}
+      : { limits: parseSliceWalletCheckoutLimits(input.limits) }),
     ...(budgetPeriodSec === undefined ? {} : { budgetPeriodSec }),
     coSignerAddress: addressValue(input.coSignerAddress, "Checkout co-signer")
   }

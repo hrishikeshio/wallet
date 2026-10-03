@@ -1985,6 +1985,32 @@ describe("multichain provider runtime routing", () => {
     await expect(teardown).rejects.toThrow("cancelled")
   })
 
+  test("forwards real popup focus and closes it when switching chains", () => {
+    const fixture = createRuntimeFixture()
+    const runtime = createSliceWalletProviderRuntime(config, fixture)
+    runtime.getChainRuntime(base.id)
+    const broker = fixture.brokerByChain.get(base.id)
+    if (broker?.trackPopup === undefined)
+      throw new Error("Missing popup broker.")
+    const cancel = mock(() => undefined)
+    const focus = mock(() => true)
+    const changes: (string | null)[] = []
+    const unsubscribe = runtime.subscribeActivePopup((popup) =>
+      changes.push(popup?.kind ?? null)
+    )
+    broker.trackPopup({ kind: "checkout", cancel, focus })
+    expect(runtime.activePopup?.kind).toBe("checkout")
+    expect(runtime.pendingCeremony).toBeNull()
+    expect(runtime.showCeremonyWindow()).toBe(true)
+    expect(focus).toHaveBeenCalledTimes(1)
+    runtime.switchChain(optimism.id)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(runtime.activePopup).toBeNull()
+    expect(changes).toEqual([null, "checkout", null])
+    unsubscribe()
+    runtime.destroy()
+  })
+
   test("keeps a switch to B when hydration of A resolves afterward", async () => {
     let resolveHydration = (_wallet: {
       rootAccount: { address: typeof account }

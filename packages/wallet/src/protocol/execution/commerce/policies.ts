@@ -113,7 +113,7 @@ export const createSliceCheckoutPolicyDescriptor = ({
   chainId,
   expiresAt,
   startsAt = getWalletPermissionValidAfter(),
-  tokenAddresses = []
+  tokenAddresses: _tokenAddresses = []
 }: CreateSliceCheckoutPolicyParameters): WalletPolicyDescriptor => {
   const productsModuleAddress = getProductsModuleAddress(chainId)
   const buyerRule = {
@@ -136,21 +136,19 @@ export const createSliceCheckoutPolicyDescriptor = ({
         target: productsModuleAddress,
         valueLimit: maxUint256
       },
-      ...uniqueAddresses(tokenAddresses).map(
-        (target): WalletPolicyCallRule => ({
-          parameterRules: [
-            {
-              condition: "equal",
-              offset: 0,
-              params: [pad(productsModuleAddress, { size: 32 })]
-            },
-            createPositiveAmountRule(32)
-          ],
-          selector: approveSelector,
-          target,
-          valueLimit: 0n
-        })
-      )
+      {
+        parameterRules: [
+          {
+            condition: "equal",
+            offset: 0,
+            params: [pad(productsModuleAddress, { size: 32 })]
+          },
+          createPositiveAmountRule(32)
+        ],
+        selector: approveSelector,
+        target: walletPolicyWildcardTarget,
+        valueLimit: 0n
+      }
     ],
     chainId,
     grantKind: "checkout",
@@ -184,7 +182,18 @@ export const assertSliceCheckoutPolicyDescriptor = (
     tokenAddresses
   })
 
-  if (getWalletPolicyHash(normalized) !== getWalletPolicyHash(expected)) {
+  const legacyExpected = {
+    ...expected,
+    calls: expected.calls.flatMap((call) =>
+      isAddressEqual(call.target, walletPolicyWildcardTarget)
+        ? uniqueAddresses(tokenAddresses).map((target) => ({ ...call, target }))
+        : [call]
+    )
+  }
+  if (
+    getWalletPolicyHash(normalized) !== getWalletPolicyHash(expected) &&
+    getWalletPolicyHash(normalized) !== getWalletPolicyHash(legacyExpected)
+  ) {
     throw new Error("Checkout wallet policy contains unsupported authority.")
   }
   return normalized

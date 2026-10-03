@@ -1,3 +1,4 @@
+import { getSliceCheckoutPermissionInstall } from "../commerce/checkoutInstall"
 /**
  * Transport-neutral sponsorship decision core. This module performs no
  * sponsorship execution or I/O: no submission, bundler, paymaster, payer, or
@@ -423,13 +424,20 @@ export const getSliceCheckoutSpendIntentFromCalls = (
 ): SliceCheckoutSpendIntent | null => {
   const productsModuleAddress = getProductsModuleAddress(chainId)
   if (calls.length === 0) return null
-  const checkoutCall = calls[calls.length - 1]
-  if (!isAddressEqual(checkoutCall.target, productsModuleAddress)) return null
+  const lastCall = calls[calls.length - 1]
+  const permissionInstall = getSliceCheckoutPermissionInstall(lastCall, chainId)
+  const paymentCalls = permissionInstall === null ? calls : calls.slice(0, -1)
+  const checkoutCall = paymentCalls.at(-1)
+  if (
+    checkoutCall === undefined ||
+    !isAddressEqual(checkoutCall.target, productsModuleAddress)
+  )
+    return null
 
   const approvals: SliceCheckoutSpendIntent["approvals"] = []
   let previousToken: Address | undefined
-  for (let index = 0; index < calls.length - 1; index += 1) {
-    const approvalCall = calls[index]
+  for (let index = 0; index < paymentCalls.length - 1; index += 1) {
+    const approvalCall = paymentCalls[index]
     if (approvalCall.value !== 0n) return null
     try {
       const approval = decodeFunctionData({
@@ -471,7 +479,10 @@ export const getSliceCheckoutSpendIntentFromCalls = (
     decoded.functionName === "buy"
       ? [decoded.args[0], decoded.args[2]]
       : [decoded.args[0], decoded.args[1]]
-  if (expectedBuyer !== undefined && !isAddressEqual(buyer, expectedBuyer)) {
+  if (
+    (expectedBuyer !== undefined && !isAddressEqual(buyer, expectedBuyer)) ||
+    (permissionInstall !== null && !isAddressEqual(buyer, lastCall.target))
+  ) {
     return null
   }
   if (
@@ -482,6 +493,7 @@ export const getSliceCheckoutSpendIntentFromCalls = (
   }
 
   const intent: SliceCheckoutSpendIntent = {
+    ...(permissionInstall === null ? {} : { permissionInstall }),
     approvals,
     buyer,
     functionName: decoded.functionName,

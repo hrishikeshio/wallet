@@ -1,5 +1,6 @@
 import type { Hex } from "viem"
 import type { WalletCall } from "../protocol/index"
+import type { SliceWalletFrameSession } from "../protocol/types/frame"
 import type { CreateSliceWalletCeremonyRootSignerParameters } from "./ceremony"
 import type { SliceWalletUnsignedUserOperation } from "./frame"
 
@@ -8,6 +9,7 @@ export type SliceWalletCheckoutRequest = {
   calls: readonly WalletCall[]
   chainId: number
   expiresAt: number
+  fasterCheckout?: { session: SliceWalletFrameSession; enabled?: true }
   nonce: Hex
   surface?: "checkout_frame"
   type: "slice-wallet:checkout-request"
@@ -16,12 +18,14 @@ export type SliceWalletCheckoutRequest = {
 
 export type SliceWalletCheckoutPrepared = {
   nonce: Hex
+  checkoutSession?: SliceWalletFrameSession
   type: "slice-wallet:checkout-prepared"
   userOperation: SliceWalletUnsignedUserOperation
   version: 1
 }
 
 export type SliceWalletSignedCheckout = {
+  checkoutSession?: SliceWalletFrameSession
   hash: Hex
   signature: Hex
   userOperation: SliceWalletUnsignedUserOperation
@@ -33,4 +37,5 @@ export type CreateSliceWalletCheckoutSignerParameters = Omit<
 > & {
   calls: readonly WalletCall[]
   expiresAt: number
+  fasterCheckout?: SliceWalletCheckoutRequest["fasterCheckout"]
 }

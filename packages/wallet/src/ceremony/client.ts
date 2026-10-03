@@ -10,6 +10,7 @@ import type {
   AuthorizeSliceWalletSessionsParameters
 } from "../types"
 import { toSliceWalletCeremonyError } from "../userRejectedRequest"
+import { isSliceWalletCheckoutLimitUpdate } from "./bridgeCheckout"
 import {
   requireSliceWalletPopupGesture,
   SliceWalletUserGestureRequiredError
@@ -36,7 +37,8 @@ const batchPolicyFingerprint = (session: SliceWalletFrameSession) =>
         : {
             allowanceUsdMicros: session.checkout.allowanceUsdMicros,
             budgetPeriodSec: session.checkout.budgetPeriodSec ?? null,
-            coSignerAddress: session.checkout.coSignerAddress.toLowerCase()
+            coSignerAddress: session.checkout.coSignerAddress.toLowerCase(),
+            limits: session.checkout.limits ?? null
           },
     expiresAt: session.expiresAt,
     policy: {
@@ -131,13 +133,18 @@ const isMatchingAuthorization = (
   const checkoutMatches =
     expected.checkout === undefined
       ? session.checkout === undefined
-      : session.checkout !== undefined &&
-        session.checkout.allowanceUsdMicros ===
-          expected.checkout.allowanceUsdMicros &&
-        session.checkout.budgetPeriodSec ===
-          expected.checkout.budgetPeriodSec &&
-        session.checkout.coSignerAddress.toLowerCase() ===
-          expected.checkout.coSignerAddress.toLowerCase()
+      : isSliceWalletCheckoutLimitUpdate(session, expected) ||
+        (session.checkout !== undefined &&
+          session.checkout.allowanceUsdMicros ===
+            expected.checkout.allowanceUsdMicros &&
+          session.checkout.budgetPeriodSec ===
+            expected.checkout.budgetPeriodSec &&
+          session.checkout.limits?.dailyUsdMicros ===
+            expected.checkout.limits?.dailyUsdMicros &&
+          session.checkout.limits?.monthlyUsdMicros ===
+            expected.checkout.limits?.monthlyUsdMicros &&
+          session.checkout.coSignerAddress.toLowerCase() ===
+            expected.checkout.coSignerAddress.toLowerCase())
   const executionGrantValid =
     expected.grantKind === "generic"
       ? authorization.executionGrant === undefined

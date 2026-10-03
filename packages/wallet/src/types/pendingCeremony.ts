@@ -29,6 +29,11 @@ export type SliceWalletPendingCeremony = {
   reason: SliceWalletPopupRequiredReason
 }
 
+export type SliceWalletActivePopup = {
+  createdAt: number
+  kind: SliceWalletPendingCeremonyKind | "checkout"
+}
+
 export type SliceWalletCeremonyContinuationResult =
   | Hex
   | SliceWalletSignedCheckout
@@ -65,6 +70,17 @@ export type SliceWalletCeremonyContinuationResult =
 
 export type SliceWalletCeremonyBroker = {
   cancel: () => void
+  /** Independently tracks an already open popup; deferred gesture state stays unchanged. */
+  trackPopup?: (input: {
+    kind: SliceWalletActivePopup["kind"]
+    focus: () => boolean
+    cancel: () => void
+  }) => () => void
+  getActivePopup?: () => SliceWalletActivePopup | null
+  focusActivePopup?: () => boolean
+  subscribeActivePopup?: (
+    listener: (popup: SliceWalletActivePopup | null) => void
+  ) => () => void
   continueInPopup: () => Promise<SliceWalletCeremonyContinuationResult>
   defer: <Result extends SliceWalletCeremonyContinuationResult>(input: {
     kind: SliceWalletPendingCeremonyKind

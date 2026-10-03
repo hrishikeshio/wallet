@@ -6,6 +6,8 @@ import {
 import type { SliceWalletProtocolValue } from "../protocol/index"
 import type {
   OpenSliceWalletCeremonyChannelParameters,
+  SliceWalletActivePopup,
+  SliceWalletCeremonyBroker,
   SliceWalletCeremonyInlineMount,
   SliceWalletCeremonyMode,
   SliceWalletCeremonySurface
@@ -123,16 +125,23 @@ const popupFeatures = (window: Window) => {
 }
 
 const createPopupSurface = ({
+  ceremonyBroker,
+  ceremonyKind,
   name,
   unbound,
   url,
   window
 }: {
+  ceremonyBroker?: SliceWalletCeremonyBroker
+  ceremonyKind?: SliceWalletActivePopup["kind"]
   name: string
   unbound: AbortSignal
   url: URL
   window: Window
 }): SliceWalletCeremonySurface => {
+  if (ceremonyBroker?.getActivePopup?.() != null) {
+    throw new Error("Another Slice ID window is already waiting.")
+  }
   // Open an inherited-origin document first so extension-owned callers retain
   // an opener bridge after Chrome navigates the popup to the web ceremony.
   const popup = window.open("", name, popupFeatures(window))
@@ -141,12 +150,15 @@ const createPopupSurface = ({
   }
   popup.location.href = url.href
   let closedByHost = false
-  return {
+  let unregister: (() => void) | undefined
+  const surface: SliceWalletCeremonySurface = {
     close: () => {
       closedByHost = true
       popup.close()
+      unregister?.()
     },
     get closed() {
+      if (popup.closed) unregister?.()
       return popup.closed
     },
     get closedByHost() {
@@ -158,6 +170,18 @@ const createPopupSurface = ({
     source: popup,
     unbound
   }
+  if (ceremonyKind !== undefined) {
+    unregister = ceremonyBroker?.trackPopup?.({
+      kind: ceremonyKind,
+      cancel: surface.close,
+      focus: () => {
+        if (surface.closed) return false
+        popup.focus()
+        return true
+      }
+    })
+  }
+  return surface
 }
 
 const createIframeSurface = ({
@@ -413,6 +437,8 @@ const createInlineIframeSurface = ({
 
 export const openSliceWalletCeremonyChannel = ({
   brokerAvailable = false,
+  ceremonyBroker,
+  ceremonyKind,
   document,
   extensionRoute,
   idOrigin,
@@ -471,7 +497,14 @@ export const openSliceWalletCeremonyChannel = ({
             url
           })
   } else {
-    surface = createPopupSurface({ name: popupName, unbound, url, window })
+    surface = createPopupSurface({
+      ceremonyBroker,
+      ceremonyKind,
+      name: popupName,
+      unbound,
+      url,
+      window
+    })
   }
 
   return new Promise<{

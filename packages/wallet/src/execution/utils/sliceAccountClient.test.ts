@@ -97,6 +97,15 @@ describe("createKernelPasskeySliceAccountClient", () => {
       "Kernel passkey user operation failed: Slice purchase reverted"
     )
     expect((error as SliceAccountClientExecutionError).wasBroadcast).toBe(true)
+    expect((error as SliceAccountClientExecutionError).account).toBe(account)
+    expect((error as SliceAccountClientExecutionError).userOperationHash).toBe(
+      userOperationHash
+    )
+    expect((error as SliceAccountClientExecutionError).receipt).toEqual({
+      revertReason: "Slice purchase reverted",
+      success: false,
+      transactionHash
+    })
   })
 
   it("rejects non-Base execution before submitting a user operation", async () => {
@@ -192,5 +201,9 @@ describe("createKernelPasskeySliceAccountClient", () => {
     )
     expect(error).toBeInstanceOf(SliceAccountClientExecutionError)
     expect((error as SliceAccountClientExecutionError).wasBroadcast).toBe(true)
+    expect((error as SliceAccountClientExecutionError).account).toBe(account)
+    expect((error as SliceAccountClientExecutionError).userOperationHash).toBe(
+      userOperationHash
+    )
   })
 })

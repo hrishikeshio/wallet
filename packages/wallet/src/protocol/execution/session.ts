@@ -7,6 +7,7 @@ import {
 } from "../policy"
 import type { SliceWalletExecutionSessionDescriptor } from "../types/commerce"
 import type { SliceWalletFrameSession } from "../types/frame"
+import { parseSliceWalletCheckoutLimits } from "./checkoutLimits"
 
 export const serializeSliceWalletExecutionSessionDescriptor = (
   session: SliceWalletFrameSession,
@@ -33,6 +34,8 @@ export const parseSliceWalletExecutionSessionDescriptor = (
   descriptor: SliceWalletExecutionSessionDescriptor
 ): SliceWalletFrameSession => {
   const policy = parseSerializedWalletPolicyDescriptor(descriptor.policy)
+  if (descriptor.checkout?.limits !== undefined)
+    parseSliceWalletCheckoutLimits(descriptor.checkout.limits)
   if (
     !isAddress(descriptor.account) ||
     !Number.isSafeInteger(descriptor.chainId) ||

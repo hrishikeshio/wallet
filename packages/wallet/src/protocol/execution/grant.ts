@@ -18,9 +18,13 @@ import {
   parseSerializedWalletPolicyDescriptor,
   serializeWalletPolicyDescriptor
 } from "../policy"
-import type { SliceWalletFrameSession } from "../types/frame"
+import type {
+  SliceWalletCheckoutLimits,
+  SliceWalletFrameSession
+} from "../types/frame"
 import type { WalletPolicyDescriptor } from "../types/policy"
 import { parseWalletAllowanceUsdMicros } from "./allowance"
+import { parseSliceWalletCheckoutLimits } from "./checkoutLimits"
 import {
   assertSliceCheckoutPolicyDescriptor,
   assertSliceStoreManagementPolicyDescriptor
@@ -78,6 +82,9 @@ const createSliceWalletExecutionSession = ({
       ? undefined
       : {
           ...checkout,
+          ...(checkout.limits === undefined
+            ? {}
+            : { limits: parseSliceWalletCheckoutLimits(checkout.limits) }),
           allowanceUsdMicros: parseWalletAllowanceUsdMicros(
             checkout.allowanceUsdMicros
           )
@@ -261,6 +268,7 @@ export const resolveStoredSliceWalletCheckoutSession = ({
   chainId,
   coSignerAddress,
   expiresAt,
+  limits,
   permissionId,
   publicKey,
   serializedPolicy,
@@ -272,6 +280,7 @@ export const resolveStoredSliceWalletCheckoutSession = ({
   chainId: number
   coSignerAddress: Address
   expiresAt: number
+  limits?: SliceWalletCheckoutLimits
   permissionId: Hex
   publicKey: Hex
   serializedPolicy: Parameters<typeof parseSerializedWalletPolicyDescriptor>[0]
@@ -288,7 +297,8 @@ export const resolveStoredSliceWalletCheckoutSession = ({
       checkout: {
         allowanceUsdMicros,
         ...(budgetPeriodSec === undefined ? {} : { budgetPeriodSec }),
-        coSignerAddress
+        coSignerAddress,
+        ...(limits === undefined ? {} : { limits })
       },
       expiresAt,
       grantKind: "checkout",

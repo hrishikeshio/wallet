@@ -115,6 +115,8 @@ export const createSliceWalletCeremonyRootSigner =
         warm ??
         (await openSliceWalletCeremonyChannel({
           brokerAvailable: ceremonyBroker !== undefined,
+          ceremonyBroker,
+          ceremonyKind: "root_sign",
           document,
           idOrigin,
           ...(mode === "iframe" && inlineMount !== undefined

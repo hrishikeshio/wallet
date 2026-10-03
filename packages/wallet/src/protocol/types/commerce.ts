@@ -1,5 +1,6 @@
 import type { Address, Hex } from "viem"
 import type { sliceStoreManagementOperations } from "../execution/commerce/policies"
+import type { SliceWalletFrameSession } from "./frame"
 import type { SerializedWalletPolicyDescriptor } from "./policy"
 
 export type SliceCheckoutApproval = { amount: bigint; currency: Address }
@@ -27,7 +28,13 @@ export type SliceCheckoutPurchase = {
   referrer: Address
   slicerId: bigint
 }
+export type SliceCheckoutPermissionInstall = Pick<
+  SliceWalletFrameSession,
+  "permissionId" | "policy" | "publicKey" | "signerId"
+> & { coSignerAddress: Address; limitsHash?: Hex }
+
 export type SliceCheckoutSpendIntent = {
+  permissionInstall?: SliceCheckoutPermissionInstall
   approvals: SliceCheckoutApproval[]
   buyer: Address
   functionName: "buy" | "pay"
@@ -74,11 +81,7 @@ export type CreateSliceStoreManagementPolicyParameters = {
 export type SliceWalletExecutionSessionDescriptor = {
   account: Address
   chainId: number
-  checkout?: {
-    allowanceUsdMicros: string
-    budgetPeriodSec?: number
-    coSignerAddress: Address
-  }
+  checkout?: SliceWalletFrameSession["checkout"]
   enableNonce: string
   expiresAt: number
   grantKind: "checkout" | "management"

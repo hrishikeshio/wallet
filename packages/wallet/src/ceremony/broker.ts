@@ -1,4 +1,5 @@
 import type {
+  SliceWalletActivePopup,
   SliceWalletCeremonyBroker,
   SliceWalletCeremonyContinuationResult,
   SliceWalletPendingCeremony,
@@ -32,6 +33,18 @@ export const createSliceWalletCeremonyBroker = ({
 } = {}): SliceWalletCeremonyBroker => {
   let intent: PendingIntent | null = null
   let continuation: Promise<SliceWalletCeremonyContinuationResult> | null = null
+  let activePopup: {
+    metadata: SliceWalletActivePopup
+    cancel: () => void
+    focus: () => boolean
+  } | null = null
+  const popupListeners = new Set<
+    (popup: SliceWalletActivePopup | null) => void
+  >()
+  const notifyPopup = () => {
+    for (const listener of popupListeners)
+      listener(activePopup?.metadata ?? null)
+  }
   const listeners = new Set<
     (pending: SliceWalletPendingCeremony | null) => void
   >()
@@ -49,15 +62,46 @@ export const createSliceWalletCeremonyBroker = ({
     notify()
     return current
   }
-  const rejectPending = (error: Error) => clear()?.reject(error)
+  const rejectPending = (error: Error) => {
+    const popup = activePopup
+    popup?.cancel()
+    if (popup !== null && activePopup === popup) {
+      activePopup = null
+      notifyPopup()
+    }
+    clear()?.reject(error)
+  }
 
   return {
-    cancel: () =>
+    cancel: () => {
       rejectPending(
         new SliceWalletUserRejectedRequestError(
           "Slice Wallet ceremony was cancelled."
         )
-      ),
+      )
+    },
+    trackPopup: ({ kind, cancel, focus }) => {
+      if (activePopup !== null) {
+        throw new Error("Another Slice ID window is already waiting.")
+      }
+      const popup = { metadata: { createdAt: Date.now(), kind }, cancel, focus }
+      activePopup = popup
+      notifyPopup()
+      return () => {
+        if (activePopup !== popup) return
+        activePopup = null
+        notifyPopup()
+      }
+    },
+    getActivePopup: () => activePopup?.metadata ?? null,
+    focusActivePopup: () => activePopup?.focus() ?? false,
+    subscribeActivePopup: (listener) => {
+      popupListeners.add(listener)
+      listener(activePopup?.metadata ?? null)
+      return () => {
+        popupListeners.delete(listener)
+      }
+    },
     continueInPopup: () => {
       if (continuation !== null) return continuation
       const current = intent

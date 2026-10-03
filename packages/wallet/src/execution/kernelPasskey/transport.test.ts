@@ -76,6 +76,8 @@ const preparedUserOperation = {
   signature: "0x",
   verificationGasLimit: 100_000n
 } satisfies UserOperation<"0.9">
+const preparedUserOperationHash =
+  "0x460aed4edc349926c5aec7198805621e49186b26609e610e38e2603c4d68c353" satisfies Hex
 const signingAccount = {
   ...account,
   signUserOperation: mock(async () => "0x1234" as Hex)
@@ -610,6 +612,204 @@ describe("createSliceKernelPasskeyTransport", () => {
       userOperationHash,
       replacementUserOperationHash
     ])
+  })
+
+  it("awaits persistence of the exact immutable signed payment before its only submission", async () => {
+    const events: string[] = []
+    let releasePersistence = () => {}
+    let enteredPersistence = () => {}
+    const persisted = new Promise<void>((resolve) => {
+      releasePersistence = resolve
+    })
+    const entered = new Promise<void>((resolve) => {
+      enteredPersistence = resolve
+    })
+    const beforeSubmitUserOperation = mock(
+      async (parameters: {
+        account: Address
+        chainId: number
+        userOperation: Readonly<UserOperation<"0.9">>
+        userOperationHash: Hex
+      }) => {
+        events.push("persist")
+        expect(parameters).toEqual({
+          account: accountAddress,
+          chainId: base.id,
+          userOperation: { ...preparedUserOperation, signature: "0x1234" },
+          userOperationHash: preparedUserOperationHash
+        })
+        expect(Object.isFrozen(parameters.userOperation)).toBe(true)
+        enteredPersistence()
+        await persisted
+        events.push("persisted")
+      }
+    )
+    const sendPreparedUserOperation = mock(
+      async (operation: UserOperation<"0.9">): Promise<Hex> => {
+        events.push("submit")
+        expect(operation).toEqual({
+          ...preparedUserOperation,
+          signature: "0x1234"
+        })
+        expect(Object.isFrozen(operation)).toBe(true)
+        return preparedUserOperationHash
+      }
+    )
+    const transport = createSliceKernelPasskeyTransport({
+      account: signingAccount,
+      beforeSubmitUserOperation,
+      bundlerUrl,
+      client,
+      createBundlerClient: () => ({
+        prepareUserOperation: mock(async () => preparedUserOperation),
+        sendPreparedUserOperation,
+        sendUserOperation: mock(async (): Promise<Hex> => userOperationHash),
+        waitForUserOperationReceipt: mock(async () => successfulBundlerReceipt)
+      })
+    })
+    const result = transport.submitCalls(createKernelUserOperationRequest())
+    await entered
+    expect(sendPreparedUserOperation).not.toHaveBeenCalled()
+    releasePersistence()
+    expect(await result).toEqual({ executionId: preparedUserOperationHash })
+    expect(events).toEqual(["persist", "persisted", "submit"])
+    expect(sendPreparedUserOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it("never broadcasts when persistence fails or prepared submission is unavailable", async () => {
+    const sendPreparedUserOperation = mock(
+      async (): Promise<Hex> => preparedUserOperationHash
+    )
+    const sendUserOperation = mock(async (): Promise<Hex> => userOperationHash)
+    const beforeSubmitUserOperation = mock(async () => {
+      throw new Error("Payment journal could not be saved")
+    })
+    const transport = createSliceKernelPasskeyTransport({
+      account: signingAccount,
+      beforeSubmitUserOperation,
+      bundlerUrl,
+      client,
+      createBundlerClient: () => ({
+        prepareUserOperation: mock(async () => preparedUserOperation),
+        sendPreparedUserOperation,
+        sendUserOperation,
+        waitForUserOperationReceipt: mock(async () => successfulBundlerReceipt)
+      })
+    })
+    const error = await transport
+      .submitCalls(createKernelUserOperationRequest())
+      .catch((caught: Error) => caught)
+    expect(error).toBeInstanceOf(SliceAccountClientExecutionError)
+    expect(error).toMatchObject({
+      account: accountAddress,
+      userOperationHash: preparedUserOperationHash,
+      wasBroadcast: false
+    })
+    expect(sendPreparedUserOperation).not.toHaveBeenCalled()
+    const unsupported = createSliceKernelPasskeyTransport({
+      account: signingAccount,
+      beforeSubmitUserOperation,
+      bundlerUrl,
+      client,
+      createBundlerClient: () => ({
+        sendUserOperation,
+        waitForUserOperationReceipt: mock(async () => successfulBundlerReceipt)
+      })
+    })
+    await expect(
+      unsupported.submitCalls(createKernelUserOperationRequest())
+    ).rejects.toMatchObject({ wasBroadcast: false })
+    expect(sendUserOperation).not.toHaveBeenCalled()
+    expect(beforeSubmitUserOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it("retains the exact payment hash after unknown submission and disables repricing retries", async () => {
+    const internalError = new RpcRequestError({
+      body: {
+        id: 1,
+        jsonrpc: "2.0",
+        method: "eth_sendUserOperation",
+        params: []
+      },
+      error: {
+        code: -32603,
+        message: "Internal server failure after admission"
+      },
+      url: bundlerUrl
+    })
+    const serverError = new RpcRequestError({
+      body: {
+        id: 1,
+        jsonrpc: "2.0",
+        method: "eth_sendUserOperation",
+        params: []
+      },
+      error: {
+        code: -32000,
+        message: "Upstream response lost after admission"
+      },
+      url: bundlerUrl
+    })
+    for (const submissionError of [
+      new Error("Response lost"),
+      internalError,
+      serverError,
+      createRetryRpcError("fee_floor")
+    ]) {
+      const prepareUserOperation = mock(async () => preparedUserOperation)
+      const sendPreparedUserOperation = mock(async (): Promise<Hex> => {
+        throw submissionError
+      })
+      const transport = createSliceKernelPasskeyTransport({
+        account: signingAccount,
+        beforeSubmitUserOperation: mock(async () => {}),
+        bundlerUrl,
+        client,
+        createBundlerClient: () => ({
+          prepareUserOperation,
+          sendPreparedUserOperation,
+          sendUserOperation: mock(async (): Promise<Hex> => userOperationHash),
+          waitForUserOperationReceipt: mock(
+            async () => successfulBundlerReceipt
+          )
+        })
+      })
+      const error = await transport
+        .submitCalls(createKernelUserOperationRequest())
+        .catch((caught: Error) => caught)
+      expect(error).toMatchObject({
+        account: accountAddress,
+        userOperationHash: preparedUserOperationHash,
+        wasBroadcast:
+          !(submissionError instanceof RpcRequestError) ||
+          [-32603, -32000].includes(submissionError.code)
+      })
+      expect(prepareUserOperation).toHaveBeenCalledTimes(1)
+      expect(sendPreparedUserOperation).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it("does not substitute a different bundler hash for the persisted signed payment", async () => {
+    const transport = createSliceKernelPasskeyTransport({
+      account: signingAccount,
+      beforeSubmitUserOperation: mock(async () => {}),
+      bundlerUrl,
+      client,
+      createBundlerClient: () => ({
+        prepareUserOperation: mock(async () => preparedUserOperation),
+        sendPreparedUserOperation: mock(
+          async (): Promise<Hex> => userOperationHash
+        ),
+        sendUserOperation: mock(async (): Promise<Hex> => userOperationHash),
+        waitForUserOperationReceipt: mock(async () => successfulBundlerReceipt)
+      })
+    })
+    await expect(
+      transport.submitCalls(createKernelUserOperationRequest())
+    ).rejects.toMatchObject({
+      userOperationHash: preparedUserOperationHash,
+      wasBroadcast: true
+    })
   })
 
   it("emits optional user operation lifecycle events", async () => {

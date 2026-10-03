@@ -1,5 +1,6 @@
 export * from "./execution/allowance"
 export * from "./execution/chainPolicy"
+export * from "./execution/checkoutLimits"
 export * from "./execution/commerce"
 export * from "./execution/grant"
 export * from "./execution/session"

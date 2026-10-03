@@ -10,6 +10,7 @@ import type {
 } from "./account"
 import type { SliceWalletCeremonyExtensionInput } from "./ceremonyExtension"
 import type {
+  SliceWalletActivePopup,
   SliceWalletCeremonyBroker,
   SliceWalletPopupRequiredReason
 } from "./pendingCeremony"
@@ -44,6 +45,8 @@ export type SliceWalletCeremonyChannel = {
 
 export type OpenSliceWalletCeremonyChannelParameters = {
   brokerAvailable?: boolean
+  ceremonyBroker?: SliceWalletCeremonyBroker
+  ceremonyKind?: SliceWalletActivePopup["kind"]
   document?: Document
   extensionRoute?: SliceWalletExtensionRoute
   idOrigin: string

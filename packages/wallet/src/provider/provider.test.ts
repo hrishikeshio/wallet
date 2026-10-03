@@ -118,6 +118,9 @@ const createRuntime = () => {
     getGrants,
     paymasterAvailable: mock(() => false),
     pendingCeremony: null,
+    activePopup: null,
+    showCeremonyWindow: mock(() => false),
+    subscribeActivePopup: mock(() => () => undefined),
     revokeGrant,
     revokePermissions,
     requestExtension,
@@ -182,6 +185,17 @@ const expectRpcError = async (
 }
 
 describe("Slice Wallet provider dispatch", () => {
+  test("exposes the runtime popup focus and subscription independently of gesture deferral", () => {
+    const f = createProvider()
+    const listener = mock(() => undefined)
+    expect(f.provider.activePopup).toBeNull()
+    expect(f.provider.pendingCeremony).toBeNull()
+    expect(f.provider.showCeremonyWindow?.()).toBe(false)
+    expect(f.runtime.showCeremonyWindow).toHaveBeenCalledTimes(1)
+    f.provider.subscribeActivePopup?.(listener)
+    expect(f.runtime.subscribeActivePopup).toHaveBeenCalledWith(listener)
+    f.provider.destroy()
+  })
   for (const authenticate of [false, true])
     test(`cancellation during account hydration cannot open a late ceremony (authenticated: ${authenticate})`, async () => {
       const { provider, runtime } = createProvider()

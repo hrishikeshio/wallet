@@ -113,4 +113,25 @@ describe("Slice Wallet ceremony broker", () => {
     broker.cancel()
     await expect(original).rejects.toThrow("cancelled")
   })
+
+  it("dismisses an already open popup when its deferred approval expires", async () => {
+    const broker = createSliceWalletCeremonyBroker({ timeoutMs: 1 })
+    let dismissed = 0
+    const original = broker.defer({
+      kind: "root_sign",
+      reason: "popup_blocked",
+      resume: async () => result
+    })
+    broker.trackPopup?.({
+      kind: "checkout",
+      focus: () => true,
+      cancel: () => {
+        dismissed += 1
+      }
+    })
+    await expect(original).rejects.toThrow("timed out")
+    expect(dismissed).toBe(1)
+    expect(broker.getActivePopup?.()).toBeNull()
+    expect(broker.getPending()).toBeNull()
+  })
 })

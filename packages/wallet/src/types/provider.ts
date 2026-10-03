@@ -9,6 +9,7 @@ import type {
   SliceWalletExtensionConnectResult
 } from "./ceremonyExtension"
 import type {
+  SliceWalletActivePopup,
   SliceWalletCeremonyContinuationResult,
   SliceWalletPendingCeremony
 } from "./pendingCeremony"
@@ -61,6 +62,11 @@ export type SliceWalletEip1193Provider = {
   ) => Promise<SliceWalletExtensionConnectResult>
   destroy: () => void
   readonly pendingCeremony: SliceWalletPendingCeremony | null
+  readonly activePopup?: SliceWalletActivePopup | null
+  showCeremonyWindow?: () => boolean
+  subscribeActivePopup?: (
+    listener: (popup: SliceWalletActivePopup | null) => void
+  ) => () => void
   on: <Event extends keyof SliceWalletProviderEventMap>(
     event: Event,
     listener: (payload: SliceWalletProviderEventMap[Event]) => void

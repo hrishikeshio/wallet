@@ -31,6 +31,7 @@ export const signSliceWalletCheckout = async ({
   chainId,
   document,
   expiresAt,
+  fasterCheckout,
   idOrigin,
   inlineMount,
   timeoutMs = 5 * 60_000,
@@ -47,6 +48,7 @@ export const signSliceWalletCheckout = async ({
       })),
       chainId,
       expiresAt,
+      ...(fasterCheckout === undefined ? {} : { fasterCheckout }),
       nonce,
       ...(mode === "iframe" ? { surface: "checkout_frame" } : {}),
       type: "slice-wallet:checkout-request",
@@ -55,6 +57,8 @@ export const signSliceWalletCheckout = async ({
     if (Date.now() >= expiresAt) throw new Error("This checkout has expired.")
     const { port, surface } = await openSliceWalletCeremonyChannel({
       brokerAvailable: ceremonyBroker !== undefined,
+      ceremonyBroker,
+      ceremonyKind: "checkout",
       document,
       idOrigin,
       ...(mode === "iframe" ? { inlineMount } : {}),
@@ -65,6 +69,7 @@ export const signSliceWalletCheckout = async ({
       window
     })
     let prepared: SliceWalletSignedCheckout["userOperation"] | null = null
+    let checkoutSession: SliceWalletSignedCheckout["checkoutSession"]
     port.postMessage(request)
     const response = await waitForSliceWalletCeremonyMessage({
       port,
@@ -80,13 +85,18 @@ export const signSliceWalletCheckout = async ({
         )
           return false
         if (value.type === "slice-wallet:checkout-prepared") {
-          if (prepared !== null)
+          if (prepared !== null && request.fasterCheckout === undefined)
             throw new Error("Checkout was prepared more than once.")
           const message = parseSliceWalletCheckoutPrepared(value)
           if (message.nonce !== nonce)
             throw new Error("Checkout preparation nonce does not match.")
-          assertSliceWalletPreparedCheckout(request, message.userOperation)
+          assertSliceWalletPreparedCheckout(
+            request,
+            message.userOperation,
+            message.checkoutSession
+          )
           prepared = message.userOperation
+          checkoutSession = message.checkoutSession
           return true
         }
         if (value.type === "slice-wallet:ceremony-reveal") {
@@ -106,10 +116,19 @@ export const signSliceWalletCheckout = async ({
       throw new SliceWalletUserGestureRequiredError(response.reason)
     if (prepared === null)
       throw new Error("Slice ID did not return the prepared checkout.")
-    const hash = assertSliceWalletPreparedCheckout(request, prepared)
+    const hash = assertSliceWalletPreparedCheckout(
+      request,
+      prepared,
+      checkoutSession
+    )
     if (response.hash.toLowerCase() !== hash.toLowerCase())
       throw new Error("Slice ID signed a different checkout.")
-    return { hash, signature: response.signature, userOperation: prepared }
+    return {
+      ...(checkoutSession === undefined ? {} : { checkoutSession }),
+      hash,
+      signature: response.signature,
+      userOperation: prepared
+    }
   }
   try {
     return await runSliceWalletCeremonyAttempt(() => run("iframe"))

@@ -5,12 +5,15 @@ import type {
 } from "../protocol/execution"
 import type {
   SerializedWalletPolicyDescriptor,
+  SliceWalletCheckoutLimits,
+  SliceWalletCheckoutPaymentAuthorization,
   SliceWalletPermissionAuthorization
 } from "../protocol/index"
 import type { SliceWalletCheckoutCoSignerClient } from "./permission"
 
 export type SliceWalletCheckoutExecutionGrantRegistration = {
   allowanceUsdMicros: string
+  limits?: SliceWalletCheckoutLimits
   budgetPeriodSec?: number
   coSignerAddress: Address
   delegationId: string
@@ -22,6 +25,7 @@ export type SliceWalletCheckoutExecutionGrantRegistration = {
 }
 export type SliceWalletCheckoutExecutionDelegationSnapshot = {
   allowanceUsdMicros: string
+  limits?: SliceWalletCheckoutLimits
   budgetPeriodSec?: number
   coSignerAddress: Address
   delegationId: string
@@ -52,6 +56,7 @@ export type CreateSliceWalletCheckoutExecutionClientParameters = {
 }
 export type SliceWalletCheckoutExecutionClient =
   SliceWalletCheckoutCoSignerClient & {
+    createGrantChallenge: (appOrigin: string) => Promise<{ nonce: Hex }>
     createSessionChallenge: (
       delegationId: string
     ) => Promise<{ challenge: Hex; expiresAt: number }>
@@ -68,7 +73,9 @@ export type SliceWalletCheckoutExecutionClient =
     ) => Promise<{ finalized: true }>
     getConfiguration: (chainId: number) => Promise<{ coSignerAddress: Address }>
     registerAuthorization: (
-      authorization: SliceWalletPermissionAuthorization
+      authorization:
+        | SliceWalletPermissionAuthorization
+        | SliceWalletCheckoutPaymentAuthorization
     ) => Promise<SliceWalletCheckoutExecutionGrantRegistration>
     revokeDelegation: (
       proof: SliceWalletReplacementFinalization

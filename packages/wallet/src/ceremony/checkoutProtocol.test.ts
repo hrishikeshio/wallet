@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test"
 import { zeroAddress } from "viem"
 import { checkoutCeremonyFixture } from "../execution/test/checkoutCeremonyFixture"
+import { encodeKernelCalls } from "../kernel/execution"
+import { createSliceCheckoutPolicyDescriptor } from "../protocol/execution"
 import { SliceWalletOperationValidationError } from "../protocol/operationValidationError"
+import { getSliceWalletP256SignerId } from "../protocol/p256Server"
+import { encodeSliceWalletCheckoutPermissionInstallCall } from "../protocol/permission"
+import { getWalletPermissionId } from "../protocol/policy"
+import type { SliceWalletFrameSession } from "../protocol/types/frame"
 import {
   assertSliceWalletPreparedCheckout,
   parseSliceWalletCheckoutPrepared,
@@ -85,3 +91,75 @@ test.each(["sender", "calls", "expiry", "gas"])(
     ).toThrow(SliceWalletOperationValidationError)
   }
 )
+
+test("binds the selected faster checkout session and both limits to the exact payment operation", () => {
+  const { request, userOperation } = checkoutCeremonyFixture()
+  const expiresAt = Math.floor(Date.now() / 1000) + 3600
+  const publicKey = `0x04${"11".repeat(64)}` as const
+  const policy = createSliceCheckoutPolicyDescriptor({
+    account: request.account,
+    chainId: request.chainId,
+    expiresAt
+  })
+  const signerId = getSliceWalletP256SignerId(publicKey)
+  const session: SliceWalletFrameSession = {
+    account: request.account,
+    chainId: request.chainId,
+    expiresAt,
+    grantKind: "checkout",
+    publicKey,
+    policy,
+    signerId,
+    permissionId: getWalletPermissionId(policy, signerId),
+    checkout: {
+      allowanceUsdMicros: "250000000",
+      coSignerAddress: request.account,
+      limits: { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+    }
+  }
+  const offered = { ...request, fasterCheckout: { session } }
+  expect(
+    parseSliceWalletCheckoutRequest(offered).fasterCheckout?.session.checkout
+      ?.limits
+  ).toEqual({ dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" })
+  const prepared = {
+    ...userOperation,
+    callData: encodeKernelCalls([
+      ...request.calls,
+      encodeSliceWalletCheckoutPermissionInstallCall(session)
+    ])
+  }
+  expect(assertSliceWalletPreparedCheckout(offered, prepared, session)).toMatch(
+    /^0x[0-9a-f]{64}$/
+  )
+  const changed = {
+    ...session,
+    checkout: {
+      ...session.checkout,
+      coSignerAddress: request.account,
+      allowanceUsdMicros: "250000001",
+      limits: { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000001" }
+    }
+  }
+  expect(() =>
+    assertSliceWalletPreparedCheckout(offered, prepared, changed)
+  ).toThrow("reviewed calls")
+  expect(() =>
+    assertSliceWalletPreparedCheckout(request, prepared, session)
+  ).toThrow("offered permission")
+  expect(() => assertSliceWalletPreparedCheckout(offered, prepared)).toThrow(
+    "reviewed calls"
+  )
+  expect(
+    assertSliceWalletPreparedCheckout(
+      { ...offered, fasterCheckout: { session, enabled: true } },
+      userOperation
+    )
+  ).toMatch(/^0x[0-9a-f]{64}$/)
+  expect(() =>
+    parseSliceWalletCheckoutRequest({
+      ...offered,
+      fasterCheckout: { session: { ...session, account: zeroAddress } }
+    })
+  ).toThrow()
+})

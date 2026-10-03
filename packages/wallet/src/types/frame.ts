@@ -1,6 +1,7 @@
 import type { Address, Hex } from "viem"
 import type {
   SliceWalletCheckoutGrant,
+  SliceWalletCheckoutLimits,
   SliceWalletFrameSession,
   SliceWalletFrameSessionKey,
   SliceWalletPermissionAuthorization,
@@ -155,6 +156,15 @@ export type SliceWalletFrameRequest =
     }
   | {
       id: string
+      method: "updatePendingCheckoutLimits"
+      params: {
+        session: SliceWalletFrameSessionKey
+        limits: SliceWalletCheckoutLimits
+      }
+      version: 1
+    }
+  | {
+      id: string
       method: "createSession"
       params: {
         checkout?: SliceWalletCheckoutGrant
@@ -226,6 +236,8 @@ export type SliceWalletFrameRequest =
         challenge: Hex
         delegationId: string
         expiresAt: number
+        /** Retires an uncommitted permission without selecting an existing active key. */
+        pending?: true
         session: SliceWalletFrameSessionKey
       }
       version: 1
@@ -323,6 +335,28 @@ export type SliceWalletBridgeRecord = {
   type: "slice-wallet:bridge-record"
   version: 1
 }
+
+export type SliceWalletBridgeCheckoutLimitsRequest = {
+  requestId: Hex
+  session: SliceWalletFrameSessionKey & { grantKind: "checkout" }
+  limits: SliceWalletCheckoutLimits
+  type: "slice-wallet:bridge-update-checkout-limits"
+  version: 1
+}
+
+export type SliceWalletBridgeCheckoutLimitsResponse =
+  | {
+      requestId: Hex
+      session: SliceWalletFrameSession
+      type: "slice-wallet:bridge-checkout-limits"
+      version: 1
+    }
+  | {
+      requestId: Hex
+      error: string
+      type: "slice-wallet:bridge-error"
+      version: 1
+    }
 
 export type SliceWalletBridgeGrantProofRequest = {
   expiresAt: number

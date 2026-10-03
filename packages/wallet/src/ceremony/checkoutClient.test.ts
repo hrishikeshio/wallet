@@ -180,6 +180,7 @@ test("immediately mounts the native checkout and binds preparation to its final 
     expect(signed.userOperation).toEqual(f.userOperation)
     expect(signed.signature).toBe("0x1234")
     expect(f.window.open).not.toHaveBeenCalled()
+    expect(f.broker.getActivePopup?.()).toBeNull()
   } finally {
     f.close()
   }
@@ -210,12 +211,15 @@ test("uses an explicit popup continuation with the same calls when embedded WebA
     })
     expect(f.window.open).not.toHaveBeenCalled()
     expect(f.broker.getPending()?.reason).toBe("webauthn_unavailable")
-    await f.broker.continueInPopup()
+    const continuation = f.broker.continueInPopup()
+    expect(f.broker.getActivePopup?.()?.kind).toBe("checkout")
+    await continuation
     const signed = await f.result
     expect(f.window.open).toHaveBeenCalledTimes(1)
     expect(f.received).toHaveLength(2)
     expect(f.received[1]).toEqual({ ...f.received[0], surface: undefined })
     expect(signed.userOperation).toEqual(f.userOperation)
+    expect(f.broker.getActivePopup?.()).toBeNull()
   } finally {
     f.close()
   }

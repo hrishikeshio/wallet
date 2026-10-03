@@ -753,6 +753,11 @@ export const createSliceWalletProviderInternal = (
     get pendingCeremony() {
       return runtime.pendingCeremony
     },
+    get activePopup() {
+      return runtime.activePopup
+    },
+    showCeremonyWindow: () => runtime.showCeremonyWindow(),
+    subscribeActivePopup: (listener) => runtime.subscribeActivePopup(listener),
     request,
     requestExtension,
     subscribePendingCeremony,

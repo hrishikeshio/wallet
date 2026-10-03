@@ -3,6 +3,7 @@ import type {
   WalletExecutionPermissionPolicy,
   WalletExecutionPermissionStatus
 } from "./executionPermission"
+import type { SliceWalletCheckoutLimits } from "./frame"
 
 export type SliceWalletOwnerListRequest = {
   action: "list_permissions"
@@ -61,6 +62,16 @@ export type SliceWalletOwnerSpendingUsagePeriod =
       resetsAt: string
       startsAt: string
     }
+  | { kind: "utc_month"; resetsAt: string; startsAt: string }
+
+export type SliceWalletOwnerSpendingUsageWindow = {
+  allowanceUsdMicros: string
+  confirmedUsdMicros: string
+  pendingUsdMicros: string
+  period: SliceWalletOwnerSpendingUsagePeriod
+  remainingUsdMicros: string
+  windowId: string
+}
 
 type SliceWalletOwnerSpendingUsageBinding = {
   chainId: number
@@ -83,6 +94,8 @@ export type SliceWalletOwnerSpendingUsage =
           policyHash: Hex
           remainingUsdMicros: string
           windowId: string
+          limits?: SliceWalletCheckoutLimits
+          windows?: readonly SliceWalletOwnerSpendingUsageWindow[]
         }
       | {
           availability: "unavailable"

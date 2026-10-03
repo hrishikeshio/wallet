@@ -7,6 +7,7 @@ import {
   isHex,
   zeroAddress
 } from "viem"
+import { parseSliceWalletCheckoutLimits } from "../protocol/execution/checkoutLimits"
 import {
   assertSliceWalletGrantScope,
   type SliceWalletCheckoutGrant,
@@ -103,7 +104,7 @@ const parseCheckoutGrant = (
   assertKeys(
     input,
     ["allowanceUsdMicros", "coSignerAddress"],
-    ["budgetPeriodSec"]
+    ["budgetPeriodSec", "limits"]
   )
   const allowanceUsdMicros = stringValue(
     input.allowanceUsdMicros,
@@ -128,6 +129,9 @@ const parseCheckoutGrant = (
   }
   return {
     allowanceUsdMicros,
+    ...(input.limits === undefined
+      ? {}
+      : { limits: parseSliceWalletCheckoutLimits(input.limits) }),
     ...(budgetPeriodSec === undefined ? {} : { budgetPeriodSec }),
     coSignerAddress
   }
@@ -327,6 +331,18 @@ export const parseSliceWalletFrameRequest = (
       version: 1
     }
   }
+  if (method === "updatePendingCheckoutLimits") {
+    assertKeys(params, ["session", "limits"])
+    return {
+      id,
+      method,
+      params: {
+        session: parseSessionKey(params.session),
+        limits: parseSliceWalletCheckoutLimits(params.limits)
+      },
+      version: 1
+    }
+  }
   if (
     method === "getSession" ||
     method === "getPendingSession" ||
@@ -420,13 +436,11 @@ export const parseSliceWalletFrameRequest = (
     }
   }
   if (method === "signSessionRequest") {
-    assertKeys(params, [
-      "action",
-      "challenge",
-      "delegationId",
-      "expiresAt",
-      "session"
-    ])
+    assertKeys(
+      params,
+      ["action", "challenge", "delegationId", "expiresAt", "session"],
+      ["pending"]
+    )
     if (
       params.action !== "finalize_replacement" &&
       params.action !== "predecessor_descriptors" &&
@@ -435,11 +449,17 @@ export const parseSliceWalletFrameRequest = (
     ) {
       throw new Error("Unsupported wallet session request action.")
     }
+    if (
+      params.pending !== undefined &&
+      (params.pending !== true || params.action !== "revoke")
+    )
+      throw new Error("Pending session selection is valid only for revocation.")
     return {
       id,
       method,
       params: {
         action: params.action,
+        ...(params.pending === true ? { pending: true as const } : {}),
         challenge: hexValue(params.challenge, "Session request challenge"),
         delegationId: stringValue(params.delegationId, "Delegation id"),
         expiresAt: integerValue(params.expiresAt, "Session request expiration"),

@@ -178,6 +178,81 @@ const waitForPendingCeremony = async (
 }
 
 describe("authorizeSliceWalletSession", () => {
+  it("accepts only reviewed checkout budgets while keeping its key, policy and co-signer fixed", async () => {
+    const updatedAuthorization = {
+      ...authorization,
+      session: {
+        ...session,
+        checkout: {
+          ...session.checkout,
+          allowanceUsdMicros: "250000000",
+          limits: { monthlyUsdMicros: "250000000", dailyUsdMicros: "100000000" }
+        }
+      }
+    }
+    const harness = createPopupWindow({
+      responseForAttempt: () => ({
+        authorization: updatedAuthorization,
+        type: "slice-wallet:ceremony-authorization"
+      })
+    })
+    const result = authorizeSliceWalletSession({
+      idOrigin: "https://id.slice.so",
+      session,
+      timeoutMs: 100,
+      window: harness.window
+    })
+    queueMicrotask(() =>
+      harness.ready()?.(
+        new MessageEvent("message", {
+          data: { type: "slice-wallet:ceremony-ready", version: 1 },
+          origin: "https://id.slice.so",
+          source: harness.popup
+        })
+      )
+    )
+    await expect(result).resolves.toEqual(updatedAuthorization)
+    for (const changed of [
+      {
+        ...updatedAuthorization.session,
+        checkout: {
+          ...updatedAuthorization.session.checkout,
+          coSignerAddress: account
+        }
+      },
+      { ...updatedAuthorization.session, expiresAt: 199 },
+      {
+        ...updatedAuthorization.session,
+        checkout: {
+          ...updatedAuthorization.session.checkout,
+          allowanceUsdMicros: "500000000"
+        }
+      }
+    ]) {
+      const rejected = createPopupWindow({
+        responseForAttempt: () => ({
+          authorization: { ...updatedAuthorization, session: changed },
+          type: "slice-wallet:ceremony-authorization"
+        })
+      })
+      const attempt = authorizeSliceWalletSession({
+        idOrigin: "https://id.slice.so",
+        session,
+        timeoutMs: 100,
+        window: rejected.window
+      })
+      queueMicrotask(() =>
+        rejected.ready()?.(
+          new MessageEvent("message", {
+            data: { type: "slice-wallet:ceremony-ready", version: 1 },
+            origin: "https://id.slice.so",
+            source: rejected.popup
+          })
+        )
+      )
+      await expect(attempt).rejects.toThrow()
+    }
+  })
   it("addresses management ceremonies without store scope", async () => {
     const harness = createPopupWindow({
       responseForAttempt: () => ({

@@ -1,0 +1,148 @@
+import { describe, expect, it } from "bun:test"
+import { productsModuleAbi } from "@slicekit/abi"
+import { getProductsModuleAddress } from "@slicekit/abi/deployments"
+import { encodeFunctionData, zeroAddress } from "viem"
+import { kernelAccountAbi } from "../../kernel/abi"
+import { getSliceWalletP256SignerId } from "../../p256Server"
+import { encodeSliceWalletCheckoutPermissionInstallCall } from "../../permission"
+import { getWalletPermissionId } from "../../policy"
+import type { SliceWalletFrameSession } from "../../types/frame"
+import { hashSliceWalletCheckoutLimits } from "../checkoutLimits"
+import {
+  assertSliceCheckoutCalls,
+  getSliceCheckoutSpendIntent
+} from "./checkout"
+import { createSliceCheckoutPolicyDescriptor } from "./policies"
+
+const account = "0x0000000000000000000000000000000000000001"
+const recipient = "0x0000000000000000000000000000000000000002"
+const coSigner = "0x0000000000000000000000000000000000000003"
+const publicKey = `0x04${"11".repeat(64)}` as const
+const policy = createSliceCheckoutPolicyDescriptor({
+  account,
+  chainId: 8453,
+  expiresAt: 2_000_000_000,
+  startsAt: 1_900_000_000
+})
+const signerId = getSliceWalletP256SignerId(publicKey)
+const session: SliceWalletFrameSession = {
+  account,
+  chainId: 8453,
+  checkout: { allowanceUsdMicros: "100000000", coSignerAddress: coSigner },
+  expiresAt: policy.validUntil,
+  grantKind: "checkout",
+  permissionId: getWalletPermissionId(policy, signerId),
+  policy,
+  publicKey,
+  signerId
+}
+const payment = {
+  data: encodeFunctionData({
+    abi: productsModuleAbi,
+    functionName: "pay",
+    args: [
+      account,
+      [
+        {
+          amount: 10n,
+          currency: zeroAddress,
+          data: [],
+          recipient,
+          slicerId: 0n
+        }
+      ],
+      []
+    ]
+  }),
+  to: getProductsModuleAddress(8453),
+  value: 10n
+}
+const install = encodeSliceWalletCheckoutPermissionInstallCall(session)
+
+describe("checkout permission install recognition", () => {
+  it("extracts the exact canonical permission together with the payment", () => {
+    const intent = getSliceCheckoutSpendIntent(
+      [payment, install],
+      8453,
+      account
+    )
+    expect(intent?.nativeValue).toBe(10n)
+    expect(intent?.permissionInstall).toEqual({
+      coSignerAddress: coSigner,
+      permissionId: session.permissionId,
+      policy,
+      publicKey,
+      signerId: session.signerId
+    })
+  })
+  it("binds both dollar limits in the exact root-signed install calldata", () => {
+    const limits = { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+    const limitedSession = {
+      ...session,
+      checkout: { ...session.checkout!, limits }
+    }
+    const limitedInstall =
+      encodeSliceWalletCheckoutPermissionInstallCall(limitedSession)
+    const intent = getSliceCheckoutSpendIntent(
+      [payment, limitedInstall],
+      8453,
+      account
+    )
+    expect(intent?.permissionInstall?.limitsHash).toBe(
+      hashSliceWalletCheckoutLimits(limits)
+    )
+    expect(limitedInstall.data).not.toBe(install.data)
+    expect(limitedInstall.data).not.toBe(
+      encodeSliceWalletCheckoutPermissionInstallCall({
+        ...limitedSession,
+        checkout: {
+          ...limitedSession.checkout,
+          limits: { ...limits, dailyUsdMicros: "100000000" }
+        }
+      }).data
+    )
+  })
+  it("keeps account administration, a second install, and another buyer outside checkout", () => {
+    expect(
+      getSliceCheckoutSpendIntent(
+        [payment, { ...install, to: recipient }],
+        8453,
+        account
+      )
+    ).toBeNull()
+    expect(
+      getSliceCheckoutSpendIntent([payment, install, install], 8453, account)
+    ).toBeNull()
+    expect(
+      getSliceCheckoutSpendIntent([install, payment], 8453, account)
+    ).toBeNull()
+    expect(
+      getSliceCheckoutSpendIntent(
+        [payment, { ...install, value: 1n }],
+        8453,
+        account
+      )
+    ).toBeNull()
+    expect(
+      getSliceCheckoutSpendIntent(
+        [
+          payment,
+          {
+            to: account,
+            data: encodeFunctionData({
+              abi: kernelAccountAbi,
+              functionName: "setNonce",
+              args: [0n, 1n]
+            }),
+            value: 0n
+          }
+        ],
+        8453,
+        account
+      )
+    ).toBeNull()
+  })
+  it("does not grant existing delegated checkout keys authority to install permissions", () => {
+    expect(() => assertSliceCheckoutCalls([payment, install], policy)).toThrow()
+  })
+})

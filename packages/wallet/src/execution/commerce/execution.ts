@@ -5,7 +5,11 @@ import {
   walletExecutionPermissionExecutionScope,
   walletExecutionPermissionStoreManagementScope
 } from "../../protocol/execution"
-import type { SliceWalletPermissionAuthorization } from "../../protocol/index"
+import { parseSliceWalletCheckoutLimits } from "../../protocol/execution/checkoutLimits"
+import type {
+  SliceWalletCheckoutPaymentAuthorization,
+  SliceWalletPermissionAuthorization
+} from "../../protocol/index"
 import { serializeWalletPolicyDescriptor } from "../../protocol/policy"
 import type {
   CreateSliceWalletCheckoutExecutionClientParameters,
@@ -106,13 +110,17 @@ const parseSessionChallenge = (body: {
 }
 
 const assertCheckoutAuthorization = (
-  authorization: SliceWalletPermissionAuthorization
+  authorization:
+    | SliceWalletPermissionAuthorization
+    | SliceWalletCheckoutPaymentAuthorization
 ) => {
   const { executionGrant, session } = authorization
   if (
     session.grantKind !== "checkout" ||
     session.checkout === undefined ||
     executionGrant === undefined ||
+    ("rootUserOperation" in authorization &&
+      session.checkout.limits === undefined) ||
     executionGrant.scopes.length !== 1 ||
     executionGrant.scopes[0] !== walletExecutionPermissionExecutionScope
   ) {
@@ -140,6 +148,7 @@ const assertManagementAuthorization = (
 const parseRegistration = (
   value: SliceWalletCheckoutExecutionGrantRegistration
 ) => {
+  if (value.limits !== undefined) parseSliceWalletCheckoutLimits(value.limits)
   if (
     typeof value.allowanceUsdMicros !== "string" ||
     !/^\d+$/.test(value.allowanceUsdMicros) ||
@@ -344,8 +353,27 @@ export const createSliceWalletCheckoutExecutionClient = ({
       }
       return configuration
     },
+    createGrantChallenge: async (appOrigin) => {
+      const body = await readJson<{ nonce: string; expiresAt: string }>(
+        await fetchImpl(endpoint("/wallet-delegations/nonce"), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ appOrigin })
+        })
+      )
+      const expiresAt = Math.floor(Date.parse(body.expiresAt) / 1_000)
+      if (
+        !isBytes32(body.nonce) ||
+        !Number.isSafeInteger(expiresAt) ||
+        expiresAt <= Math.floor(Date.now() / 1_000)
+      )
+        throw new Error("Wallet grant challenge is invalid.")
+      return { nonce: body.nonce }
+    },
     registerAuthorization: async (
-      authorization: SliceWalletPermissionAuthorization
+      authorization:
+        | SliceWalletPermissionAuthorization
+        | SliceWalletCheckoutPaymentAuthorization
     ) => {
       const { executionGrant, session } =
         assertCheckoutAuthorization(authorization)
@@ -358,7 +386,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
           await fetchImpl(
             endpoint("/wallet-delegations/execution/p256/grant"),
             {
-              body: JSON.stringify({
+              body: stringifyUserOperation({
                 accountAddress: session.account,
                 accountIndex: authorization.accountIndex,
                 ...(authorization.accountFactory === undefined
@@ -368,6 +396,9 @@ export const createSliceWalletCheckoutExecutionClient = ({
                   ? {}
                   : { accountFactoryData: authorization.accountFactoryData }),
                 allowanceUsdMicros: checkout.allowanceUsdMicros,
+                ...(checkout.limits === undefined
+                  ? {}
+                  : { limits: checkout.limits }),
                 appOrigin: authorization.appOrigin,
                 ...(checkout.budgetPeriodSec === undefined
                   ? {}
@@ -383,8 +414,15 @@ export const createSliceWalletCheckoutExecutionClient = ({
                 rootCredentialIdHash:
                   authorization.rootCredential.credentialIdHash,
                 rootPublicKey: authorization.rootCredential.publicKey,
-                enableNonce: authorization.enableNonce,
-                enableSignature: authorization.enableSignature,
+                ...("rootUserOperation" in authorization
+                  ? {
+                      enableNonce: "0",
+                      rootUserOperation: authorization.rootUserOperation
+                    }
+                  : {
+                      enableNonce: authorization.enableNonce,
+                      enableSignature: authorization.enableSignature
+                    }),
                 signerId: session.signerId,
                 signerProof: executionGrant.signerProof,
                 signerScheme: "p256"
@@ -398,6 +436,10 @@ export const createSliceWalletCheckoutExecutionClient = ({
       if (
         registration.allowanceUsdMicros !== checkout.allowanceUsdMicros ||
         registration.budgetPeriodSec !== checkout.budgetPeriodSec ||
+        registration.limits?.dailyUsdMicros !==
+          checkout.limits?.dailyUsdMicros ||
+        registration.limits?.monthlyUsdMicros !==
+          checkout.limits?.monthlyUsdMicros ||
         registration.coSignerAddress.toLowerCase() !==
           checkout.coSignerAddress.toLowerCase() ||
         registration.permissionId.toLowerCase() !==

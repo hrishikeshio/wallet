@@ -2667,6 +2667,15 @@ export const createSliceWalletProviderRuntime = (
     get pendingCeremony() {
       return ceremonyBroker.getPending()
     },
+    get activePopup() {
+      return ceremonyBroker.getActivePopup?.() ?? null
+    },
+    showCeremonyWindow: () => ceremonyBroker.focusActivePopup?.() ?? false,
+    subscribeActivePopup: (
+      listener: Parameters<
+        NonNullable<SliceWalletCeremonyBroker["subscribeActivePopup"]>
+      >[0]
+    ) => ceremonyBroker.subscribeActivePopup?.(listener) ?? (() => undefined),
     subscribePendingCeremony: (
       listener: (pending: SliceWalletPendingCeremony | null) => void
     ) => ceremonyBroker.subscribe(listener),

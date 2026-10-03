@@ -1,3 +1,5 @@
+import { parseSliceWalletFrameSession } from "./protocol"
+
 export { assertSliceWalletPreparedCheckout } from "../checkoutValidation"
 
 import { parseSliceWalletUnsignedUserOperation } from "../frame/protocol"
@@ -25,7 +27,7 @@ export const parseSliceWalletCheckoutRequest = (
   assertKeys(
     input,
     ["account", "calls", "chainId", "expiresAt", "nonce", "type", "version"],
-    ["surface"]
+    ["surface", "fasterCheckout"]
   )
   if (input.type !== "slice-wallet:checkout-request" || input.version !== 1)
     throw new Error("Checkout request is invalid.")
@@ -64,9 +66,33 @@ export const parseSliceWalletCheckoutRequest = (
     throw new Error(
       "The Slice checkout frame accepts only canonical checkout requests."
     )
+  const fasterCheckout =
+    input.fasterCheckout === undefined
+      ? undefined
+      : (() => {
+          const offer = record(input.fasterCheckout, "Faster checkout offer")
+          assertKeys(offer, ["session"], ["enabled"])
+          if (offer.enabled !== undefined && offer.enabled !== true)
+            throw new Error("Faster checkout selection is invalid.")
+          const session = parseSliceWalletFrameSession(offer.session)
+          if (
+            session.grantKind !== "checkout" ||
+            session.account.toLowerCase() !== account.toLowerCase() ||
+            session.chainId !== chainId ||
+            session.checkout?.limits === undefined
+          )
+            throw new Error(
+              "Faster checkout session does not match this payment."
+            )
+          return {
+            session,
+            ...(offer.enabled === true ? { enabled: true as const } : {})
+          }
+        })()
   return {
     account,
     calls,
+    ...(fasterCheckout === undefined ? {} : { fasterCheckout }),
     chainId,
     expiresAt,
     nonce: hexValue(input.nonce, "Checkout nonce", 32),
@@ -80,12 +106,21 @@ export const parseSliceWalletCheckoutPrepared = (
   value: SliceWalletProtocolValue
 ): SliceWalletCheckoutPrepared => {
   const input = record(value, "Prepared checkout")
-  assertKeys(input, ["nonce", "type", "userOperation", "version"])
+  assertKeys(
+    input,
+    ["nonce", "type", "userOperation", "version"],
+    ["checkoutSession"]
+  )
   if (input.type !== "slice-wallet:checkout-prepared" || input.version !== 1)
     throw new Error("Prepared checkout is invalid.")
   return {
     nonce: hexValue(input.nonce, "Checkout nonce", 32),
     type: input.type,
+    ...(input.checkoutSession === undefined
+      ? {}
+      : {
+          checkoutSession: parseSliceWalletFrameSession(input.checkoutSession)
+        }),
     userOperation: parseSliceWalletUnsignedUserOperation(input.userOperation),
     version: 1
   }
