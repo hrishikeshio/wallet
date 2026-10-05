@@ -33,6 +33,18 @@ if (chainIds.join(",") !== policyChainIds.join(",")) {
   )
 }
 
+// The revocation registry belongs to the authorization chain, where Slice ID
+// configures it (`getSliceIdAuthorizationChain`). The deployment facts record
+// it with the wallet contracts it is deployed beside; wallet manifests don't.
+const authorizationChainContractNames = new Set([
+  "authorizationRevocationRegistry"
+])
+const isWalletContract = ([name]: readonly [string, unknown]) =>
+  !authorizationChainContractNames.has(name)
+const walletContracts = Object.fromEntries(
+  Object.entries(deployments.contracts).filter(isWalletContract)
+)
+
 const entries = chainIds.map((chainId) => {
   const chain = [mainnet, optimism, base, arbitrum].find(
     (chain) => chain.id === Number(chainId)
@@ -85,11 +97,13 @@ const entries = chainIds.map((chainId) => {
     executionSafety: policyChain.executionSafety,
     funding: policyChain.funding,
     rip7212Available: deployment.verification.rip7212Available,
-    runtimeCodeHashes: deployment.runtimeCodeHashes
+    runtimeCodeHashes: Object.fromEntries(
+      Object.entries(deployment.runtimeCodeHashes).filter(isWalletContract)
+    )
   }
 })
 
-const contractNames = Object.keys(deployments.contracts)
+const contractNames = Object.keys(walletContracts)
 if (contractNames.some((name) => !/^[A-Za-z_$][\w$]*$/.test(name))) {
   throw new Error("Wallet deployment contract names must be identifiers.")
 }
@@ -151,7 +165,7 @@ const freezeManifest = (manifest: SliceWalletChainManifest) => {
   return Object.freeze(manifest)
 }
 
-const canonicalContracts = ${JSON.stringify(deployments.contracts, null, 2)} as const
+const canonicalContracts = ${JSON.stringify(walletContracts, null, 2)} as const
 const deployments = ${JSON.stringify(entries, null, 2)} as const
 
 const buildContracts = (

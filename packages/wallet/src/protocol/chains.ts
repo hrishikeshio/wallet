@@ -127,9 +127,6 @@ const canonicalContracts = {
   },
   slicerRegistryPolicy: {
     address: "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
-  },
-  authorizationRevocationRegistry: {
-    address: "0xB2A9330825D6AabBf7Cc7004Bc0916291C3322AD"
   }
 } as const
 const deployments = [
@@ -216,9 +213,7 @@ const deployments = [
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null,
-      authorizationRevocationRegistry:
-        "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
+      slicerRegistryPolicy: null
     }
   },
   {
@@ -304,9 +299,7 @@ const deployments = [
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null,
-      authorizationRevocationRegistry:
-        "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
+      slicerRegistryPolicy: null
     }
   },
   {
@@ -398,9 +391,7 @@ const deployments = [
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null,
-      authorizationRevocationRegistry:
-        "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
+      slicerRegistryPolicy: null
     }
   },
   {
@@ -487,9 +478,7 @@ const deployments = [
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null,
-      authorizationRevocationRegistry:
-        "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
+      slicerRegistryPolicy: null
     }
   }
 ] as const
@@ -571,10 +560,6 @@ const buildContracts = (
     slicerRegistryPolicy: {
       ...canonicalContracts.slicerRegistryPolicy,
       runtimeCodeHash: runtimeCodeHashes.slicerRegistryPolicy ?? null
-    },
-    authorizationRevocationRegistry: {
-      ...canonicalContracts.authorizationRevocationRegistry,
-      runtimeCodeHash: runtimeCodeHashes.authorizationRevocationRegistry ?? null
     }
   }) satisfies SliceWalletContractDeployments
 

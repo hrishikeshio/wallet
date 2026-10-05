@@ -9,7 +9,6 @@ import {
 
 const releaseCommit = "c960b42d2ed4adb0d5328f6e762962debdf8e57a"
 const runtimeCodeHashes = {
-  authorizationRevocationRegistry: "0x1234",
   callPolicy: "0x1234",
   ecdsaSigner: "0x1234",
   entryPoint: "0x1234",
@@ -83,6 +82,27 @@ describe("Kernel v4 chain admission", () => {
         }
       })
     ).toBe(false)
+  })
+
+  test("admits wallet authority without the revocation registry, which belongs to the authorization chain", () => {
+    expect(
+      hasVerifiedCheckoutAuthorityDeployment({
+        ...admitted,
+        runtimeCodeHashes: {
+          ...runtimeCodeHashes,
+          authorizationRevocationRegistry: null
+        }
+      })
+    ).toBe(true)
+    expect(
+      hasVerifiedManagementAuthorityDeployment({
+        ...admitted,
+        runtimeCodeHashes: {
+          ...runtimeCodeHashes,
+          authorizationRevocationRegistry: null
+        }
+      })
+    ).toBe(true)
   })
 
   test("keeps management storage reads as an explicit prerequisite", () => {
