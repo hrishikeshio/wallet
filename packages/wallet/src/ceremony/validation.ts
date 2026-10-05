@@ -55,3 +55,26 @@ export const addressValue = (
   if (!isAddress(parsed)) throw new Error(`${label} must be an address.`)
   return parsed as Address
 }
+
+/** As Slice ID stores account names: trimmed, at most 64 characters. */
+const maximumAccountNameLength = 64
+// Control and invisible formatting characters, but the joiners emoji and
+// several writing systems need.
+const disallowedNameCharacters = /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u
+
+/** An account's name from Slice ID, or null when it has none. */
+export const accountNameValue = (
+  value: SliceWalletProtocolValue,
+  label: string
+): string | null => {
+  if (value === null) return null
+  const name = stringValue(value, label)
+  if (
+    name.length === 0 ||
+    name.length > maximumAccountNameLength ||
+    name.trim() !== name ||
+    disallowedNameCharacters.test(name)
+  )
+    throw new Error(`${label} is invalid.`)
+  return name
+}

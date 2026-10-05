@@ -842,6 +842,75 @@ describe("exact wallet call simulation", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3)
   })
 
+  it("charges gas to the wallet unless a paymaster address sponsors it", async () => {
+    // The wallet's balance drops by 3 wei, the simulated gas cost.
+    const simulate = (paymaster: Address) =>
+      simulateSliceWalletRootUserOperation({
+        fetch: Object.assign(
+          mock(async (_input: RequestInfo | URL, init?: RequestInit) => {
+            const body = JSON.parse(String(init?.body)) as SimulationRequest
+            if (body.method === "eth_getBlockByNumber") {
+              return headBlockResponse(100n)
+            }
+            const calls = body.params[0].blockStateCalls[0]?.calls ?? []
+            const data = calls[calls.length === 1 ? 0 : 1]?.data ?? "0x"
+            const executionCall = {
+              gasUsed: toHex(transactionIntrinsicGas(data) + 0x30n),
+              logs: [userOperationEvent(true, 0x30n)],
+              status: "0x1"
+            }
+            const readCall = (native: bigint) => ({
+              gasUsed: "0x100",
+              logs: [],
+              returnData: aggregate3Result(
+                walletSnapshot({
+                  allowance: null,
+                  deposit: 0n,
+                  native,
+                  tokenReads: []
+                })
+              ),
+              status: "0x1"
+            })
+            return Response.json({
+              id: 1,
+              jsonrpc: "2.0",
+              result: [
+                {
+                  calls:
+                    calls.length === 1
+                      ? [executionCall]
+                      : [readCall(100n), executionCall, readCall(97n)],
+                  number: toHex(BigInt(body.params[1]) + 1n)
+                }
+              ]
+            })
+          }),
+          { preconnect: fetch.preconnect }
+        ),
+        rpcUrl: "https://id.slice.so/v1/rpc/8453",
+        userOperation: {
+          ...userOperation,
+          paymaster,
+          paymasterData: "0x",
+          paymasterPostOpGasLimit: 0n,
+          paymasterVerificationGasLimit: 0n
+        }
+      })
+
+    // The zero address sponsors nothing: the gas is the wallet's own cost.
+    const unsponsored = await simulate(zeroAddress)
+    expect(unsponsored.nativeAccounting?.gasPayer).toBe("wallet")
+    expect(unsponsored.balanceDeltas).toEqual([])
+    const sponsored = await simulate(
+      "0x8000000000000000000000000000000000000008"
+    )
+    expect(sponsored.nativeAccounting?.gasPayer).toBe("paymaster")
+    expect(sponsored.balanceDeltas).toEqual([
+      { amount: "-3", asset: { decimals: 18, symbol: "ETH", type: "native" } }
+    ])
+  })
+
   it("warns when the operation exceeds its declared gas ceilings", async () => {
     const bodies: SimulationRequest[] = []
     const fetchImpl = Object.assign(

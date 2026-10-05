@@ -19,6 +19,7 @@ await buildPackage({
     "./src/permissions.ts",
     "./src/provider.ts",
     "./src/recovery.ts",
+    "./src/recoveryRuntime/index.ts",
     "./src/server.ts"
   ],
   external: Object.keys(dependencies),

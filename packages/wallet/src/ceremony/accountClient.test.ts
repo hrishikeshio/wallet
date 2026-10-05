@@ -42,6 +42,7 @@ const createWindow = (
           account,
           accountIndex: 0,
           credentialIdHash,
+          name: "Personal",
           nonce,
           ...(extension === undefined ? {} : { extension }),
           type: "slice-wallet:ceremony-account",
@@ -197,6 +198,9 @@ describe("Slice wallet account ceremony-extension coordination", () => {
     })
     expect(connected.accountAddress).toBe(account)
     expect(connected.credentialIdHash).toBe(credentialIdHash)
+    // The registry record, the account's name in Slice ID, and nothing else.
+    expect(connected.name).toBe("Personal")
+    expect(connected).not.toHaveProperty("recovery")
     failSigner(new Error("late signer failure"))
     await Promise.resolve()
   })

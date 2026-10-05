@@ -1,4 +1,3 @@
-import { getSliceCheckoutPermissionInstall } from "../commerce/checkoutInstall"
 /**
  * Transport-neutral sponsorship decision core. This module performs no
  * sponsorship execution or I/O: no submission, bundler, paymaster, payer, or
@@ -41,6 +40,7 @@ import type {
   SliceCheckoutSpendIntent,
   SliceSmartAccountCall
 } from "../../types/commerce"
+import { getSliceCheckoutPermissionInstall } from "../commerce/checkoutInstall"
 import { sliceKernelTimelockPolicyAddress } from "./sliceKernelAddresses"
 import { kernelTimelockPolicyCancelAbi } from "./slicePaymasterAbis"
 import { maxAcceptedSliceCallsPerBatch } from "./sliceUserOperationLimits"

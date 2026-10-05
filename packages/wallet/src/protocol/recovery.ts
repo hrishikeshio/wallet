@@ -11,7 +11,11 @@ import {
   toFunctionSelector,
   zeroAddress
 } from "viem"
-import { privateKeyToAccount, toAccount } from "viem/accounts"
+import {
+  type LocalAccount,
+  privateKeyToAccount,
+  toAccount
+} from "viem/accounts"
 import { sliceWalletKernelAddresses } from "./constants"
 import { kernelWebAuthnValidatorLifecycleAbi } from "./kernel/abi"
 import { kernelDummyEcdsaSignature } from "./kernel/constants"
@@ -175,6 +179,7 @@ export const createRecoveryPermission = ({
   factoryVersion,
   guardian,
   recoveryPrivateKey,
+  recoverySigner,
   recoverySignerAddress
 }: {
   chainId?: number
@@ -183,12 +188,18 @@ export const createRecoveryPermission = ({
   factoryVersion?: string
   guardian?: Address
   recoveryPrivateKey?: Hex
+  /**
+   * Signs for the recovery signer instead of a private key: a wallet that
+   * signs the user operation hash as a personal message.
+   */
+  recoverySigner?: LocalAccount
   recoverySignerAddress: Address
 }): SliceKernelPermission => {
   const account =
-    recoveryPrivateKey === undefined
+    recoverySigner ??
+    (recoveryPrivateKey === undefined
       ? toEmptyRecoveryAccount(recoverySignerAddress)
-      : privateKeyToAccount(recoveryPrivateKey)
+      : privateKeyToAccount(recoveryPrivateKey))
   if (!isAddressEqual(account.address, recoverySignerAddress)) {
     throw new Error("Recovery private key does not match its signer address.")
   }

@@ -62,12 +62,6 @@ export type OpenSliceWalletCeremonyChannelParameters = {
   window: Window
 }
 
-export type SliceWalletAccountOnboarding = {
-  /** Return false when this attempt no longer owns the account selection. */
-  retain: (input: SliceWalletCeremonyChannel & { nonce: Hex }) => boolean
-  close: () => void
-}
-
 export type SliceWalletAccountSurfaceCache = {
   warm: (
     input: OpenSliceWalletCeremonyChannelParameters,
@@ -188,12 +182,6 @@ export type SliceWalletCeremonyActivatedMessage = {
   version: 1
 }
 
-export type SliceWalletOnboardingDismissedMessage = {
-  nonce: Hex
-  type: "slice-wallet:onboarding-dismissed"
-  version: 1
-}
-
 export type SliceWalletCeremonyAuthorizationMessage = {
   authorization: SliceWalletPermissionAuthorization
   nonce: Hex
@@ -235,15 +223,16 @@ export type SliceWalletCeremonyResponse =
   | SliceWalletCeremonyPopupRequiredMessage
 
 export type SliceWalletCeremonyAccountMessage = {
-  onboarding?: boolean
   account: Address
   accountIndex: number
   credentialIdHash: Hex
+  /**
+   * The account's name as Slice ID shows it (its label there), or null when
+   * it has none. Besides the address, the only thing about the user a host
+   * learns without asking for more.
+   */
+  name: string | null
   nonce: Hex
-  recovery?: {
-    permissionId: Hex
-    signerAddress: Address
-  }
   extension?: SliceWalletProtocolValue
   type: "slice-wallet:ceremony-account"
   version: 1
@@ -255,10 +244,8 @@ export type SliceWalletCeremonyAccountResponse =
   | SliceWalletCeremonyPopupRequiredMessage
 
 export type SliceWalletConnectedAccount = SliceWalletRegistryCredential & {
-  recovery?: {
-    permissionId: Hex
-    signerAddress: Address
-  }
+  /** The account's name in Slice ID when it connected; null when unnamed. */
+  name: string | null
   extension?: SliceWalletProtocolValue
 }
 
@@ -333,7 +320,6 @@ export type ConnectSliceWalletAccountParameters = {
   /** The reviewed account UI is ready for user input, not merely its bridge. */
   onReady?: () => void
   signal?: AbortSignal
-  onboarding?: SliceWalletAccountOnboarding
   surfaceCache?: SliceWalletAccountSurfaceCache
   /** Load the signer alongside the visible ceremony, before enabling approval. */
   signerReady?: Promise<void>

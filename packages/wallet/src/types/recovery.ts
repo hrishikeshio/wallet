@@ -1,4 +1,4 @@
-import type { Address, Hex } from "viem"
+import type { Address, Hex, LocalAccount } from "viem"
 import type {
   SliceTimelockPolicyParameters,
   SliceWalletRegisteredRootCredential
@@ -25,6 +25,8 @@ export type CreateRecoveryPermissionAccountParameters = {
     factoryData?: Hex | undefined
   }>
   recoveryPrivateKey?: Hex
+  /** Signs instead of `recoveryPrivateKey`: a wallet that owns the signer address. */
+  recoverySigner?: LocalAccount
   recoverySignerAddress: Address
   /** Must match the policy originally installed on an already-deployed account. Registry-created counterfactual accounts use the canonical default. */
   recoveryTimelock?: SliceTimelockPolicyParameters
@@ -36,7 +38,9 @@ export type CreateDeployedRecoveryPermissionAccountParameters = {
   chainId: number
   client: SliceWalletPublicClient
   factoryVersion?: string
-  recoveryPrivateKey: Hex
+  recoveryPrivateKey?: Hex
+  /** Signs instead of `recoveryPrivateKey`: a wallet that owns the signer address. */
+  recoverySigner?: LocalAccount
   recoverySignerAddress: Address
   /** Must match the policy originally installed on the account. */
   recoveryTimelock?: SliceTimelockPolicyParameters

@@ -16,7 +16,9 @@ import {
   walletPolicyWildcardTarget
 } from "../../policy"
 import {
+  assertSliceCheckoutPolicyDescriptor,
   assertSliceStoreManagementPolicyDescriptor,
+  createSliceCheckoutPolicyDescriptor,
   createSliceStoreManagementPolicyDescriptor
 } from "./policies"
 
@@ -489,6 +491,42 @@ describe("Slice store-management wallet policy", () => {
         },
         parent
       )
+    ).toThrow("unsupported authority")
+  })
+})
+
+describe("Slice checkout wallet policy", () => {
+  const usdc: Address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+  const checkout = (tokenAddresses?: readonly Address[]) =>
+    createSliceCheckoutPolicyDescriptor({
+      account,
+      chainId: 8453,
+      expiresAt: 2_000_000_000,
+      startsAt: 1_900_000_000,
+      ...(tokenAddresses === undefined ? {} : { tokenAddresses })
+    })
+  const approveTargets = (tokenAddresses?: readonly Address[]) =>
+    checkout(tokenAddresses)
+      .calls.filter((call) => call.target !== sliceProductsModuleAddress)
+      .map((call) => call.target)
+
+  test("approves any token when no list is given, only listed tokens otherwise", () => {
+    expect(approveTargets()).toEqual([walletPolicyWildcardTarget])
+    expect(approveTargets([usdc, usdc])).toEqual([usdc])
+    expect(approveTargets([])).toEqual([])
+  })
+
+  test("accepts each canonical variant and rejects a mixed one", () => {
+    for (const tokens of [undefined, [usdc], []] as const)
+      expect(() =>
+        assertSliceCheckoutPolicyDescriptor(checkout(tokens))
+      ).not.toThrow()
+    const mixed = checkout([usdc])
+    expect(() =>
+      assertSliceCheckoutPolicyDescriptor({
+        ...mixed,
+        calls: [...mixed.calls, ...checkout().calls.slice(-1)]
+      })
     ).toThrow("unsupported authority")
   })
 })

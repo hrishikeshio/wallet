@@ -16,7 +16,7 @@ import { createSliceCheckoutPolicyDescriptor } from "./policies"
 
 const account = "0x0000000000000000000000000000000000000001"
 const recipient = "0x0000000000000000000000000000000000000002"
-const coSigner = "0x0000000000000000000000000000000000000003"
+const coSigner = "0x0000000000000000000000000000000000000003" as const
 const publicKey = `0x04${"11".repeat(64)}` as const
 const policy = createSliceCheckoutPolicyDescriptor({
   account,
@@ -57,7 +57,18 @@ const payment = {
   to: getProductsModuleAddress(8453),
   value: 10n
 }
-const install = encodeSliceWalletCheckoutPermissionInstallCall(session)
+const limits = { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+const limitedSession: SliceWalletFrameSession & {
+  checkout: NonNullable<SliceWalletFrameSession["checkout"]>
+} = {
+  ...session,
+  checkout: {
+    allowanceUsdMicros: "100000000",
+    coSignerAddress: coSigner,
+    limits
+  }
+}
+const install = encodeSliceWalletCheckoutPermissionInstallCall(limitedSession)
 
 describe("checkout permission install recognition", () => {
   it("extracts the exact canonical permission together with the payment", () => {
@@ -69,20 +80,30 @@ describe("checkout permission install recognition", () => {
     expect(intent?.nativeValue).toBe(10n)
     expect(intent?.permissionInstall).toEqual({
       coSignerAddress: coSigner,
+      limitsHash: hashSliceWalletCheckoutLimits(limits),
       permissionId: session.permissionId,
       policy,
       publicKey,
       signerId: session.signerId
     })
   })
+  it("refuses an install that does not commit to its dollar limits", () => {
+    const unlimited = encodeSliceWalletCheckoutPermissionInstallCall(session)
+    expect(
+      getSliceCheckoutSpendIntent([payment, unlimited], 8453, account)
+    ).toBeNull()
+  })
+  it("refuses an install whose co-signer is the zero address", () => {
+    const zeroCoSigner = encodeSliceWalletCheckoutPermissionInstallCall({
+      ...limitedSession,
+      checkout: { ...limitedSession.checkout, coSignerAddress: zeroAddress }
+    })
+    expect(
+      getSliceCheckoutSpendIntent([payment, zeroCoSigner], 8453, account)
+    ).toBeNull()
+  })
   it("binds both dollar limits in the exact root-signed install calldata", () => {
-    const limits = { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
-    const limitedSession = {
-      ...session,
-      checkout: { ...session.checkout!, limits }
-    }
-    const limitedInstall =
-      encodeSliceWalletCheckoutPermissionInstallCall(limitedSession)
+    const limitedInstall = install
     const intent = getSliceCheckoutSpendIntent(
       [payment, limitedInstall],
       8453,
@@ -91,7 +112,9 @@ describe("checkout permission install recognition", () => {
     expect(intent?.permissionInstall?.limitsHash).toBe(
       hashSliceWalletCheckoutLimits(limits)
     )
-    expect(limitedInstall.data).not.toBe(install.data)
+    expect(limitedInstall.data).not.toBe(
+      encodeSliceWalletCheckoutPermissionInstallCall(session).data
+    )
     expect(limitedInstall.data).not.toBe(
       encodeSliceWalletCheckoutPermissionInstallCall({
         ...limitedSession,

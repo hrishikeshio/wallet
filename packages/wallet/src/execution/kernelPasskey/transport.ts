@@ -20,9 +20,6 @@ import {
 import { base } from "viem/chains"
 import {
   normalizeSliceWalletUserOperation,
-  type SliceBundlerRetryReason,
-  sliceBundlerRetryDataCode,
-  sliceBundlerRetryRpcCode,
   sliceKernelPasskeyBackend
 } from "../../protocol/execution"
 import { sliceKernelConfig } from "../../protocol/index"
@@ -36,6 +33,7 @@ import type {
   SliceAccountClientTransport,
   SliceKernelPasskeyPaymasterClient
 } from "../../types/accountClient"
+import { getSliceBundlerRetryReason } from "../utils/bundlerRejection"
 import { SliceAccountClientExecutionError } from "../utils/sliceAccountClient"
 import { submitObservedUserOperation } from "./observedSubmission"
 
@@ -167,37 +165,6 @@ const assertSliceKernelExecutionRequest = ({
 const isExplicitBundlerRpcRejection = (error: Error) =>
   error instanceof BaseError &&
   error.walk((cause) => cause instanceof RpcRequestError) !== null
-
-const getSliceBundlerRetryReason = (
-  error: Error
-): SliceBundlerRetryReason | null => {
-  if (!(error instanceof BaseError)) return null
-  const rpcError = error.walk(
-    (cause) => cause instanceof RpcRequestError
-  ) as RpcRequestError | null
-  if (rpcError === null || rpcError.code !== sliceBundlerRetryRpcCode) {
-    return null
-  }
-  const data = rpcError.data
-  if (typeof data !== "object" || data === null || Array.isArray(data)) {
-    return null
-  }
-  if (
-    !("code" in data) ||
-    data.code !== sliceBundlerRetryDataCode ||
-    !("provider" in data) ||
-    data.provider !== "alto-v2" ||
-    !("version" in data) ||
-    data.version !== "1" ||
-    !("reason" in data)
-  ) {
-    return null
-  }
-  return data.reason === "fee_floor" ||
-    data.reason === "replacement_underpriced"
-    ? data.reason
-    : null
-}
 
 const canonicalizePaymasterContext = (
   value: SliceAccountClientPaymasterContext

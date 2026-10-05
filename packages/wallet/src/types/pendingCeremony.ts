@@ -43,11 +43,8 @@ export type SliceWalletCeremonyContinuationResult =
       account: Address
       accountIndex: number
       credentialIdHash: Hex
+      name: string | null
       nonce: Hex
-      recovery?: {
-        permissionId: Hex
-        signerAddress: Address
-      }
       type: "slice-wallet:ceremony-account"
       version: 1
     }

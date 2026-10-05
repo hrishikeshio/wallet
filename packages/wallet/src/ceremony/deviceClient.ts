@@ -9,6 +9,7 @@ import {
 import { parseSliceWalletCeremonyDeviceResponse } from "./deviceProtocol"
 import {
   openSliceWalletCeremonyChannel,
+  releaseSliceWalletCeremonyPopup,
   resolveSliceWalletCeremonyMode,
   runSliceWalletCeremonyAttempt,
   waitForSliceWalletCeremonyMessage
@@ -49,6 +50,12 @@ const manageSliceWalletDevice = async (
     path: `/ceremony/device-${action}`,
     window
   })
+  const kind =
+    action === "promote"
+      ? "device_promote"
+      : action === "add" && credentialIdHash === undefined
+        ? "device_handoff"
+        : "device_enroll"
   const run = async (
     mode: "iframe" | "popup",
     requireActiveGesture: boolean
@@ -62,6 +69,9 @@ const manageSliceWalletDevice = async (
     }
     const channel = await openSliceWalletCeremonyChannel({
       brokerAvailable: ceremonyBroker !== undefined,
+      // Reports the passkey window for "Show window".
+      ceremonyBroker,
+      ceremonyKind: kind,
       document,
       idOrigin,
       mode,
@@ -95,6 +105,13 @@ const manageSliceWalletDevice = async (
         return response
       },
       port: channel.port,
+      // A window keeps its success screen ("Passkey added", Done) until the
+      // person closes it; the ceremony itself is finished. A dialog closes.
+      retainSurface: () => {
+        if (mode !== "popup") return false
+        releaseSliceWalletCeremonyPopup(channel.surface)
+        return true
+      },
       surface: channel.surface,
       timeoutMs
     })
@@ -105,12 +122,7 @@ const manageSliceWalletDevice = async (
     if (!(error instanceof SliceWalletUserGestureRequiredError)) throw error
     return requireSliceWalletPopupGesture({
       broker: ceremonyBroker,
-      kind:
-        action === "promote"
-          ? "device_promote"
-          : action === "add" && credentialIdHash === undefined
-            ? "device_handoff"
-            : "device_enroll",
+      kind,
       reason: error.reason,
       resume: () => runSliceWalletCeremonyAttempt(() => run("popup", false))
     })

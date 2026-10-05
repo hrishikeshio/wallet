@@ -95,6 +95,36 @@ describe("Slice Wallet ceremony broker", () => {
     expect(timedOut.getPending()).toBeNull()
   })
 
+  it("stops the approval deadline once the user continues", async () => {
+    const broker = createSliceWalletCeremonyBroker({ timeoutMs: 5 })
+    const original = broker.defer({
+      kind: "root_sign",
+      reason: "user_activation_expired",
+      resume: async () => {
+        await Bun.sleep(25)
+        return result
+      }
+    })
+    await expect(broker.continueInPopup()).resolves.toBe(result)
+    await expect(original).resolves.toBe(result)
+  })
+
+  it("restarts the approval deadline when the continued popup is blocked", async () => {
+    const broker = createSliceWalletCeremonyBroker({ timeoutMs: 5 })
+    const original = broker.defer({
+      kind: "grant",
+      reason: "user_activation_expired",
+      resume: async () => {
+        await Bun.sleep(10)
+        throw new SliceWalletUserGestureRequiredError("popup_blocked")
+      }
+    })
+    await expect(broker.continueInPopup()).rejects.toThrow("top-level")
+    expect(broker.getPending()?.reason).toBe("popup_blocked")
+    await expect(original).rejects.toThrow("timed out")
+    expect(broker.getPending()).toBeNull()
+  })
+
   it("rejects conflicting deferrals and continuation without an intent", async () => {
     const broker = createSliceWalletCeremonyBroker()
     await expect(broker.continueInPopup()).rejects.toThrow("No Slice Wallet")

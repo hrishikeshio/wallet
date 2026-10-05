@@ -104,6 +104,7 @@ const storedAccount = (
   createdAt: "2026-01-01T00:00:00.000Z",
   credentialIdHash,
   factoryVersion: "slice-kernel-v4-ep09-r1",
+  name: null,
   publicKey: rootPublicKey,
   recoveryPermissionId: null,
   recoverySignerAddress: null,
@@ -1582,8 +1583,6 @@ const createRuntimeFixture = (
       destroy: mock(() => undefined),
       prewarmConnect: mock(async () => {}),
       cancelPrewarm: mock(() => {}),
-      waitForOnboarding: mock(async () => {}),
-      closeOnboarding: mock(() => {}),
       forwardRpc: mock(async () => ({ handled: false as const })),
       getAccounts: mock(async () => [account]),
       getCallsStatus: mock(async (id: string) => {
@@ -1625,7 +1624,7 @@ const createRuntimeFixture = (
 }
 
 describe("multichain provider runtime routing", () => {
-  test("a superseded connection cannot displace the winner's onboarding or account", async () => {
+  test("a superseded connection cannot displace the winner's account", async () => {
     const seed = storedAccount(account)
     const derived = await deriveSliceWalletRegistryAccountAddress({
       client: createPublicClient({
@@ -1638,45 +1637,22 @@ describe("multichain provider runtime routing", () => {
       }),
       credential: seed
     })
-    const credential = { ...seed, accountAddress: derived.address }
+    const credential = { ...seed, accountAddress: derived.address, name: null }
     const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
     const starts = [
       Promise.withResolvers<void>(),
       Promise.withResolvers<void>()
     ]
-    const surfaces = [0, 1].map(() => ({
-      closed: false,
-      close: mock(() => {}),
-      reveal: () => {},
-      postMessage: () => {},
-      source: {} as WindowProxy
-    }))
-    const channels = [new MessageChannel(), new MessageChannel()]
     let index = 0
-    const retained: boolean[] = []
     const runtime = createSliceWalletProviderRuntime(config, {
       acquireFrame: async () => ({
         destroy: () => {},
         request: async () => null
       }),
-      connectAccount: async ({ onboarding }) => {
+      connectAccount: async () => {
         const current = index++
         starts[current]?.resolve()
         await gates[current]?.promise
-        const surface = surfaces[current]
-        const port = channels[current]?.port1
-        if (!surface || !port) throw new Error("Missing test ceremony")
-        retained[current] =
-          onboarding?.retain({
-            port,
-            surface,
-            nonce: `0x${"01".repeat(32)}`
-          }) ?? false
-        // The real ceremony closes surfaces when retention is declined.
-        if (!retained[current]) {
-          port.close()
-          surface.close()
-        }
         return credential
       }
     })
@@ -1690,21 +1666,11 @@ describe("multichain provider runtime routing", () => {
       expect((await second).rootAccount.address).toBe(credential.accountAddress)
       gates[0]?.resolve()
       await expect(first).rejects.toThrow("superseded")
-      expect(retained).toEqual([false, true])
-      expect(surfaces[1]?.close).not.toHaveBeenCalled()
       expect(readStoredSliceWalletAccount(storage)?.accountAddress).toBe(
         credential.accountAddress
       )
-      const dismissed = runtime.waitForOnboarding()
-      runtime.cancelPendingCeremony()
-      await dismissed
-      expect(surfaces[1]?.close).toHaveBeenCalledTimes(1)
     } finally {
       runtime.destroy()
-      for (const channel of channels) {
-        channel.port1.close()
-        channel.port2.close()
-      }
     }
   })
   test("connects a passkey-only account without requiring recovery enrollment", async () => {
@@ -1720,7 +1686,13 @@ describe("multichain provider runtime routing", () => {
       }),
       credential: seed
     })
-    const credential = { ...seed, accountAddress: derived.address }
+    // The connection carries the account's name in Slice ID; it is stored
+    // with the account, as the provider keeps it across reloads.
+    const credential = {
+      ...seed,
+      accountAddress: derived.address,
+      name: "Personal - Groceries"
+    }
     const runtime = createSliceWalletProviderRuntime(config, {
       acquireFrame: async () => ({
         destroy: () => undefined,
@@ -1728,13 +1700,16 @@ describe("multichain provider runtime routing", () => {
       }),
       connectAccount: async () => credential
     })
+    expect(runtime.getAccountName()).toBeNull()
     const wallet = await runtime.connect()
     expect(wallet.rootAccount.address).toBe(credential.accountAddress)
     expect(readStoredSliceWalletAccount(storage)).toMatchObject({
       accountAddress: credential.accountAddress,
+      name: "Personal - Groceries",
       recoveryPermissionId: null,
       recoverySignerAddress: null
     })
+    expect(runtime.getAccountName()).toBe("Personal - Groceries")
     runtime.destroy()
   })
 

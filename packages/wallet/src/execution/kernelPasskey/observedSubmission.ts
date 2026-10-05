@@ -1,14 +1,11 @@
-import { BaseError, type Hex, RpcRequestError } from "viem"
+import type { Hex } from "viem"
 import {
   getUserOperationHash,
   type UserOperation
 } from "viem/account-abstraction"
-import {
-  sliceBundlerRetryDataCode,
-  sliceBundlerRetryRpcCode
-} from "../../protocol/execution"
 import { sliceKernelConfig } from "../../protocol/index"
 import type { CreateSliceKernelPasskeyTransportParameters } from "../../types/accountClient"
+import { isSliceBundlerAdmissionRejection } from "../utils/bundlerRejection"
 import { SliceAccountClientExecutionError } from "../utils/sliceAccountClient"
 
 export const submitObservedUserOperation = async ({
@@ -65,31 +62,8 @@ export const submitObservedUserOperation = async ({
   try {
     submittedHash = await sendPreparedUserOperation(operation)
   } catch (error) {
-    const rpcError =
-      error instanceof BaseError
-        ? (error.walk(
-            (cause) => cause instanceof RpcRequestError
-          ) as RpcRequestError | null)
-        : null
-    // Only ERC-7769 admission errors or the pinned Slice fee-admission marker
-    // establish non-submission. Internal/server errors retain the journal.
-    const rejected =
-      rpcError !== null &&
-      ([
-        -32602, -32500, -32501, -32502, -32503, -32504, -32505, -32507, -32508
-      ].includes(rpcError.code) ||
-        (rpcError.code === sliceBundlerRetryRpcCode &&
-          typeof rpcError.data === "object" &&
-          rpcError.data !== null &&
-          "code" in rpcError.data &&
-          rpcError.data.code === sliceBundlerRetryDataCode &&
-          "provider" in rpcError.data &&
-          rpcError.data.provider === "alto-v2" &&
-          "version" in rpcError.data &&
-          rpcError.data.version === "1" &&
-          "reason" in rpcError.data &&
-          (rpcError.data.reason === "fee_floor" ||
-            rpcError.data.reason === "replacement_underpriced")))
+    // Internal/server errors retain the journal: only a provable refusal establishes non-submission.
+    const rejected = isSliceBundlerAdmissionRejection(error)
     throw new SliceAccountClientExecutionError(
       error instanceof Error ? error.message : "Payment submission is unknown.",
       {

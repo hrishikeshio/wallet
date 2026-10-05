@@ -71,6 +71,19 @@ export const createSliceWalletCeremonyBroker = ({
     }
     clear()?.reject(error)
   }
+  /** The approval deadline only runs while the intent waits for a gesture, not while it continues. */
+  const armDeadline = (pending: PendingIntent) => {
+    clearTimeout(pending.timeout)
+    if (pending.metadata.kind === "connect") return
+    pending.metadata = {
+      ...pending.metadata,
+      expiresAt: Date.now() + timeoutMs
+    }
+    pending.timeout = setTimeout(() => {
+      if (intent !== pending) return
+      rejectPending(new Error("Slice Wallet ceremony timed out."))
+    }, timeoutMs)
+  }
 
   return {
     cancel: () => {
@@ -108,6 +121,7 @@ export const createSliceWalletCeremonyBroker = ({
       if (current === null) {
         return Promise.reject(new Error("No Slice Wallet ceremony is pending."))
       }
+      clearTimeout(current.timeout)
       continuation = current
         .resume()
         .then((result) => {
@@ -116,11 +130,15 @@ export const createSliceWalletCeremonyBroker = ({
         })
         .catch((error) => {
           continuation = null
-          if (error instanceof SliceWalletUserGestureRequiredError) {
+          if (
+            error instanceof SliceWalletUserGestureRequiredError &&
+            intent === current
+          ) {
             current.metadata = {
               ...current.metadata,
               reason: error.reason
             }
+            armDeadline(current)
             notify()
           } else if (intent === current) {
             rejectPending(
@@ -147,26 +165,15 @@ export const createSliceWalletCeremonyBroker = ({
           new Error("Another Slice Wallet ceremony already requires attention.")
         )
       }
-      const createdAt = Date.now()
       return new Promise<Result>((resolve, reject) => {
         const pending: PendingIntent = {
-          metadata: {
-            createdAt,
-            expiresAt: kind === "connect" ? null : createdAt + timeoutMs,
-            kind,
-            reason
-          },
+          metadata: { createdAt: Date.now(), expiresAt: null, kind, reason },
           reject,
           resolve: (value) => resolve(value as Result),
           resume,
-          timeout:
-            kind === "connect"
-              ? undefined
-              : setTimeout(() => {
-                  if (intent !== pending) return
-                  rejectPending(new Error("Slice Wallet ceremony timed out."))
-                }, timeoutMs)
+          timeout: undefined
         }
+        armDeadline(pending)
         intent = pending
         notify()
       })

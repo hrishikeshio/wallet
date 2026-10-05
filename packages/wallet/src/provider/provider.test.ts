@@ -55,12 +55,15 @@ const publicGrant = {
 const createRuntime = () => {
   let connected = true
   let chainId: number = base.id
+  // As the runtime stores it with the account, from its last connection.
+  let accountName: string | null = null
   const connect = mock(async () => {
     connected = true
     return { rootAccount: { address: account } }
   })
   const disconnect = mock(async () => {
     connected = false
+    accountName = null
   })
   const revokePermissions = mock(async () => {
     connected = false
@@ -101,13 +104,13 @@ const createRuntime = () => {
     cancelPendingCeremony: mock(() => {}),
     prewarmConnect: mock(async () => {}),
     cancelPrewarm: mock(() => {}),
-    waitForOnboarding: mock(async () => {}),
     continueInPopup: mock(async () => userOperationHash),
     createGrant,
     destroy: mock(() => {}),
     disconnect,
     forwardRpc: mock(async () => ({ handled: false as const })),
     getAccounts: mock(async () => (connected ? [account] : [])),
+    getAccountName: mock(() => accountName),
     getCallsStatus: mock(async (id: string) => ({
       atomic: true,
       chainId: numberToHex(base.id),
@@ -151,7 +154,11 @@ const createRuntime = () => {
     requestExtension,
     rotateGrant,
     sendCalls,
-    runtime
+    runtime,
+    /** What the next connection stores as the account's name. */
+    setAccountName: (name: string | null) => {
+      accountName = name
+    }
   }
 }
 
@@ -185,6 +192,25 @@ const expectRpcError = async (
 }
 
 describe("Slice Wallet provider dispatch", () => {
+  test("exposes the account's name from its last connection and announces changes", async () => {
+    const f = createProvider()
+    const changes: (string | null)[] = []
+    f.provider.on("accountNameChanged", (name) => changes.push(name))
+    expect(f.provider.accountName).toBeNull()
+    f.setAccountName("Personal")
+    await request(f.provider, "eth_requestAccounts")
+    expect(f.provider.accountName).toBe("Personal")
+    // The same name again announces nothing.
+    await request(f.provider, "eth_requestAccounts")
+    f.setAccountName("Work")
+    await f.provider.switchAccount()
+    expect(f.provider.accountName).toBe("Work")
+    await request(f.provider, "wallet_disconnect")
+    expect(f.provider.accountName).toBeNull()
+    expect(changes).toEqual(["Personal", "Work", null])
+    f.provider.destroy()
+  })
+
   test("exposes the runtime popup focus and subscription independently of gesture deferral", () => {
     const f = createProvider()
     const listener = mock(() => undefined)

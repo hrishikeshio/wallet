@@ -124,10 +124,33 @@ const popupFeatures = (window: Window) => {
   return mobile ? undefined : "popup,width=760,height=800"
 }
 
+/** Ends a popup's "waiting" report while its window stays open. */
+const popupReleases = new WeakMap<SliceWalletCeremonySurface, () => void>()
+
+/**
+ * A finished ceremony whose window stays open for its success screen is no
+ * longer waiting: hosts stop offering "Show window", and the next ceremony
+ * can report its own window. The window still closes on its own.
+ */
+export const releaseSliceWalletCeremonyPopup = (
+  surface: SliceWalletCeremonySurface
+) => popupReleases.get(surface)?.()
+
+/**
+ * Payment and root-signing windows are exclusive. Every other ceremony only
+ * reports its window, so the host can offer "Show window", and never blocks
+ * or is blocked by another one.
+ */
+const exclusivePopupKinds = new Set<SliceWalletActivePopup["kind"]>([
+  "checkout",
+  "root_sign"
+])
+
 const createPopupSurface = ({
   ceremonyBroker,
   ceremonyKind,
   name,
+  onClose,
   unbound,
   url,
   window
@@ -135,11 +158,17 @@ const createPopupSurface = ({
   ceremonyBroker?: SliceWalletCeremonyBroker
   ceremonyKind?: SliceWalletActivePopup["kind"]
   name: string
+  onClose: () => void
   unbound: AbortSignal
   url: URL
   window: Window
 }): SliceWalletCeremonySurface => {
-  if (ceremonyBroker?.getActivePopup?.() != null) {
+  const waiting = ceremonyBroker?.getActivePopup?.() ?? null
+  if (
+    waiting !== null &&
+    exclusivePopupKinds.has(waiting.kind) &&
+    (ceremonyKind === undefined || exclusivePopupKinds.has(ceremonyKind))
+  ) {
     throw new Error("Another Slice ID window is already waiting.")
   }
   // Open an inherited-origin document first so extension-owned callers retain
@@ -156,9 +185,13 @@ const createPopupSurface = ({
       closedByHost = true
       popup.close()
       unregister?.()
+      onClose()
     },
     get closed() {
-      if (popup.closed) unregister?.()
+      if (popup.closed) {
+        unregister?.()
+        onClose()
+      }
       return popup.closed
     },
     get closedByHost() {
@@ -170,7 +203,12 @@ const createPopupSurface = ({
     source: popup,
     unbound
   }
-  if (ceremonyKind !== undefined) {
+  popupReleases.set(surface, () => unregister?.())
+  // One window is tracked at a time; a later non-exclusive one goes untracked.
+  if (
+    ceremonyKind !== undefined &&
+    ceremonyBroker?.getActivePopup?.() == null
+  ) {
     unregister = ceremonyBroker?.trackPopup?.({
       kind: ceremonyKind,
       cancel: surface.close,
@@ -186,12 +224,14 @@ const createPopupSurface = ({
 
 const createIframeSurface = ({
   document,
+  onClose,
   origin,
   unbound,
   url,
   window
 }: {
   document: Document
+  onClose: () => void
   origin: string
   unbound: AbortSignal
   url: URL
@@ -298,6 +338,7 @@ const createIframeSurface = ({
   const close = () => {
     if (closed) return
     closed = true
+    onClose()
     delete root.dataset.sliceWalletDialog
     root.dataset.sliceWalletClosing = ""
     window.removeEventListener("keydown", onKeyDown)
@@ -358,12 +399,14 @@ const createIframeSurface = ({
 const createInlineIframeSurface = ({
   document,
   mount,
+  onClose,
   origin,
   unbound,
   url
 }: {
   document: Document
   mount: SliceWalletCeremonyInlineMount
+  onClose: () => void
   origin: string
   unbound: AbortSignal
   url: URL
@@ -417,13 +460,16 @@ const createInlineIframeSurface = ({
     close: () => {
       if (closed) return
       closed = true
+      onClose()
       root.inert = true
       // The host funding dialog can finish its exit while its channel is already closed.
       if (funding) setTimeout(() => root.remove(), 180)
       else root.remove()
     },
     get closed() {
-      return closed || !root.isConnected
+      if (closed || root.isConnected) return closed
+      onClose()
+      return true
     },
     postMessage: (message, targetOrigin, transfer) =>
       source.postMessage(message, targetOrigin, transfer),
@@ -481,6 +527,9 @@ export const openSliceWalletCeremonyChannel = ({
   url.hash = fragmentParameters.toString()
   const binding = new AbortController()
   const unbound = binding.signal
+  // The rebind listener lives exactly as long as the surface does.
+  let stopRebind = () => {}
+  const onClose = () => stopRebind()
   let surface: SliceWalletCeremonySurface
   if (resolvedMode === "iframe") {
     if (document === undefined) {
@@ -488,10 +537,18 @@ export const openSliceWalletCeremonyChannel = ({
     }
     surface =
       inlineMount === undefined
-        ? createIframeSurface({ document, origin, unbound, url, window })
+        ? createIframeSurface({
+            document,
+            onClose,
+            origin,
+            unbound,
+            url,
+            window
+          })
         : createInlineIframeSurface({
             document,
             mount: inlineMount,
+            onClose,
             origin,
             unbound,
             url
@@ -501,6 +558,7 @@ export const openSliceWalletCeremonyChannel = ({
       ceremonyBroker,
       ceremonyKind,
       name: popupName,
+      onClose,
       unbound,
       url,
       window
@@ -560,6 +618,7 @@ export const openSliceWalletCeremonyChannel = ({
       if (!isReady(event)) return
       cleanup()
       window.addEventListener("message", onRebind)
+      stopRebind = () => window.removeEventListener("message", onRebind)
       const channel = new MessageChannel()
       channel.port1.start()
       surface.postMessage(
@@ -645,7 +704,15 @@ export const waitForSliceWalletCeremonyMessage = <Result>({
         if (handleIntermediateMessage?.(event.data) === true) return
         const result = parse(event.data)
         cleanup()
-        if (!retainSurface?.(result)) {
+        if (retainSurface?.(result)) {
+          // A retained window still ends its channel once the person closes
+          // it; reading `closed` also lets the broker forget the window.
+          const retained = setInterval(() => {
+            if (!surface.closed) return
+            clearInterval(retained)
+            port.close()
+          }, ceremonyClosedPollIntervalMs)
+        } else {
           port.close()
           surface.close()
         }

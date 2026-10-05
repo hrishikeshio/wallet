@@ -1,13 +1,18 @@
 import {
   type Address,
   concat,
+  domainSeparator,
+  type Hex,
+  hashStruct,
   hashTypedData,
+  numberToHex,
   type SignableMessage,
+  size,
+  stringToHex,
   type TypedDataDefinition,
   toPrefixedMessage,
   zeroHash
 } from "viem"
-import { wrapTypedDataSignature } from "viem/experimental/erc7739"
 import type {
   SliceKernelPermission,
   SliceKernelValidator,
@@ -115,6 +120,75 @@ const toWrappedTypedData = (
   } as const
 }
 
+type KernelContentsTypes = Record<
+  string,
+  readonly { name: string; type: string }[]
+>
+
+/** The struct types `type` references, itself included (EIP-712 dependencies). */
+const collectContentsTypes = (
+  types: KernelContentsTypes,
+  type: string,
+  found: Set<string>
+) => {
+  const name = /^\w*/u.exec(type)?.[0] ?? ""
+  const fields = types[name]
+  if (found.has(name) || fields === undefined) return found
+  found.add(name)
+  for (const field of fields) collectContentsTypes(types, field.type, found)
+  return found
+}
+
+/**
+ * The ERC-7739 `contentsDescription` of `source`. Kernel rebuilds the signed
+ * type as `TypedDataSign(Name contents,…,bytes32 salt)` followed by
+ * `contentsType`, while the signed hash is the EIP-712 hash of
+ * `TypedDataSign`, whose type lists the contents' struct types sorted by name.
+ * When a referenced type sorts before the contents' own (`AudiencePermission`
+ * before `Delegation`), that list no longer starts with the contents' name,
+ * so the name follows it (explicit mode).
+ */
+const getKernelContentsDescription = (source: TypedDataDefinition) => {
+  const types = source.types as KernelContentsTypes
+  const contentsType = [
+    ...collectContentsTypes(types, source.primaryType, new Set())
+  ]
+    .sort()
+    .map((name) => {
+      const fields = (types[name] ?? []).map(
+        (field) => `${field.type} ${field.name}`
+      )
+      return `${name}(${fields.join(",")})`
+    })
+    .join("")
+  return contentsType.startsWith(`${source.primaryType}(`)
+    ? contentsType
+    : `${contentsType}${source.primaryType}`
+}
+
+/**
+ * `signature ‖ APP_DOMAIN_SEPARATOR ‖ contents ‖ contentsDescription ‖
+ * uint16(contentsDescription.length)`, the ERC-7739 `TypedDataSign`
+ * signature Kernel's ERC-1271 verifies.
+ */
+const wrapKernelTypedDataSignature = (
+  source: TypedDataDefinition,
+  signature: Hex
+) => {
+  const description = stringToHex(getKernelContentsDescription(source))
+  return concat([
+    signature,
+    domainSeparator({ domain: source.domain ?? {} }),
+    hashStruct({
+      data: source.message,
+      primaryType: source.primaryType,
+      types: source.types
+    } as Parameters<typeof hashStruct>[0]),
+    description,
+    numberToHex(size(description), { size: 2 })
+  ])
+}
+
 export const signKernelTypedData = async ({
   account,
   chainId,
@@ -137,11 +211,11 @@ export const signKernelTypedData = async ({
       )
     }
   )
-  const erc7739Signature = wrapTypedDataSignature({
-    ...source,
-    signature
-  } as Parameters<typeof wrapTypedDataSignature>[0])
-  return concat(["0x00", "0x00", erc7739Signature])
+  return concat([
+    "0x00",
+    "0x00",
+    wrapKernelTypedDataSignature(source, signature)
+  ])
 }
 
 export const signKernelPermissionTypedData = async ({
@@ -164,9 +238,10 @@ export const signKernelPermissionTypedData = async ({
       }
     })
   })
-  const erc7739Signature = wrapTypedDataSignature({
-    ...source,
-    signature
-  } as Parameters<typeof wrapTypedDataSignature>[0])
-  return concat(["0x00", "0x02", permission.id, erc7739Signature])
+  return concat([
+    "0x00",
+    "0x02",
+    permission.id,
+    wrapKernelTypedDataSignature(source, signature)
+  ])
 }

@@ -241,19 +241,49 @@ export const areSliceWalletPermissionRevocationCalls = ({
   return offset === calls.length
 }
 
+const encodePermissionInstallCall = (
+  account: Address,
+  permission: SliceKernelPermissionData
+) => ({
+  data: encodeKernelInstallPackagesCall(
+    getKernelPermissionInstalls(permission)
+  ),
+  to: account,
+  value: 0n
+})
+
+/** The exact account call that installs one session's permission, of any grant kind. */
+export const encodeSliceWalletPermissionInstallCall = (
+  session: SliceWalletFrameSession
+) => encodePermissionInstallCall(session.account, createPermissionData(session))
+
 /** The exact account call that installs one checked checkout permission. */
 export const encodeSliceWalletCheckoutPermissionInstallCall = (
   session: SliceWalletFrameSession
 ) => {
   if (session.grantKind !== "checkout")
     throw new Error("Expected a checkout permission.")
-  return {
-    data: encodeKernelInstallPackagesCall(
-      getKernelPermissionInstalls(createPermissionData(session))
-    ),
-    to: session.account,
-    value: 0n
-  }
+  return encodeSliceWalletPermissionInstallCall(session)
+}
+
+/**
+ * Whether a decoded account call is exactly this session's canonical install:
+ * a zero-value self-call whose calldata commits to every policy, including a
+ * checkout limits commitment, and to the signer.
+ */
+export const isSliceWalletPermissionInstallCall = ({
+  call,
+  session
+}: {
+  call: { data?: Hex; to: Address; value?: bigint }
+  session: SliceWalletFrameSession
+}) => {
+  const expected = encodeSliceWalletPermissionInstallCall(session)
+  return (
+    isAddressEqual(call.to, expected.to) &&
+    (call.data ?? "0x").toLowerCase() === expected.data.toLowerCase() &&
+    (call.value ?? 0n) === expected.value
+  )
 }
 
 export const buildSliceWalletPermissionInstallCalls = async ({
@@ -274,15 +304,7 @@ export const buildSliceWalletPermissionInstallCalls = async ({
   return {
     calls: state.installed
       ? []
-      : [
-          {
-            data: encodeKernelInstallPackagesCall(
-              getKernelPermissionInstalls(permission)
-            ),
-            to: account,
-            value: 0n
-          }
-        ],
+      : [encodePermissionInstallCall(account, permission)],
     permissionId: permission.id
   }
 }

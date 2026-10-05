@@ -32,13 +32,11 @@ const accountCeremonyPath = (
   chainId: number,
   logo?: string,
   allowWalletSelection = false,
-  requestedAccount?: `0x${string}`,
-  deferredOnboarding = false
+  requestedAccount?: `0x${string}`
 ) =>
-  `/ceremony/connect?chainId=${chainId}${requestedAccount === undefined ? "" : `&account=${requestedAccount}&consentOnly=1`}${logo === undefined ? "" : `&appLogo=${encodeURIComponent(logo)}`}${allowWalletSelection && requestedAccount === undefined ? "&allowWalletSelection=1" : ""}${deferredOnboarding ? "&deferredOnboarding=1" : ""}`
+  `/ceremony/connect?chainId=${chainId}${requestedAccount === undefined ? "" : `&account=${requestedAccount}&consentOnly=1`}${logo === undefined ? "" : `&appLogo=${encodeURIComponent(logo)}`}${allowWalletSelection && requestedAccount === undefined ? "&allowWalletSelection=1" : ""}`
 
 const runSliceWalletAccountCeremony = async ({
-  onboarding,
   surfaceCache,
   allowWalletSelection,
   appLogo,
@@ -94,6 +92,9 @@ const runSliceWalletAccountCeremony = async ({
     }
     const channelInput = {
       brokerAvailable: ceremonyBroker !== undefined,
+      // Reports the sign-in window for "Show window".
+      ceremonyBroker,
+      ceremonyKind: "connect" as const,
       document,
       ...(extensionRoute === undefined ? {} : { extensionRoute }),
       idOrigin,
@@ -103,8 +104,7 @@ const runSliceWalletAccountCeremony = async ({
         chainId,
         logo,
         allowWalletSelection,
-        requestedAccount,
-        onboarding !== undefined
+        requestedAccount
       ),
       popupName: "slice-wallet-connect",
       window,
@@ -124,10 +124,6 @@ const runSliceWalletAccountCeremony = async ({
     if (warm) nonce = warm.nonce
     if (warm?.ready) onReady?.()
     const resultPromise = waitForSliceWalletCeremonyMessage({
-      retainSurface: (message) => {
-        if (!onboarding || !message.onboarding) return false
-        return onboarding.retain({ port, surface, nonce })
-      },
       handleIntermediateMessage: (value) => {
         try {
           if (parseSliceWalletCeremonyRevealMessage(value).nonce !== nonce)
@@ -276,18 +272,14 @@ const runSliceWalletAccountCeremony = async ({
   }
   return {
     ...credential,
-    ...(account.recovery === undefined ? {} : { recovery: account.recovery }),
+    name: account.name,
     ...(account.extension === undefined ? {} : { extension: account.extension })
   }
 }
 
 export const connectSliceWalletAccount = (
   parameters: ConnectSliceWalletAccountParameters
-) =>
-  runSliceWalletAccountCeremony(parameters).catch((error) => {
-    parameters.onboarding?.close()
-    throw error
-  })
+) => runSliceWalletAccountCeremony(parameters)
 
 export const prewarmSliceWalletAccount = (
   parameters: ConnectSliceWalletAccountParameters
@@ -317,13 +309,7 @@ export const prewarmSliceWalletAccount = (
       idOrigin: parameters.idOrigin,
       mode: parameters.ceremonyMode,
       nonce: createSliceWalletCeremonyNonce(window),
-      path: accountCeremonyPath(
-        chainId,
-        logo,
-        allowWalletSelection,
-        undefined,
-        parameters.onboarding !== undefined
-      ),
+      path: accountCeremonyPath(chainId, logo, allowWalletSelection),
       popupName: "slice-wallet-connect",
       window
     },

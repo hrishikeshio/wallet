@@ -4,6 +4,7 @@ export { assertSliceWalletPreparedCheckout } from "../checkoutValidation"
 
 import { parseSliceWalletUnsignedUserOperation } from "../frame/protocol"
 import {
+  assertSliceCheckoutPolicyDescriptor,
   getSliceCheckoutSpendIntent,
   getSliceWalletChainManifest,
   type SliceWalletProtocolValue
@@ -62,7 +63,9 @@ export const parseSliceWalletCheckoutRequest = (
       value: call.value
     }
   })
-  if (!getSliceCheckoutSpendIntent(calls, chainId, account))
+  // A permission install only ever comes from the reviewed faster-checkout offer, never from the app's calls.
+  const intent = getSliceCheckoutSpendIntent(calls, chainId, account)
+  if (!intent || intent.permissionInstall !== undefined)
     throw new Error(
       "The Slice checkout frame accepts only canonical checkout requests."
     )
@@ -84,6 +87,8 @@ export const parseSliceWalletCheckoutRequest = (
             throw new Error(
               "Faster checkout session does not match this payment."
             )
+          // Only the canonical checkout authority may ride along with a payment.
+          assertSliceCheckoutPolicyDescriptor(session.policy)
           return {
             session,
             ...(offer.enabled === true ? { enabled: true as const } : {})

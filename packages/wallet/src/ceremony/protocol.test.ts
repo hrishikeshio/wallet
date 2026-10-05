@@ -9,6 +9,7 @@ import {
 import {
   parseSliceWalletBridgeRecord,
   parseSliceWalletBridgeRegistrationProofResponse,
+  parseSliceWalletCeremonyAccountMessage,
   parseSliceWalletCeremonyAccountResponse,
   parseSliceWalletCeremonyActivateMessage,
   parseSliceWalletCeremonyConnectMessage,
@@ -16,7 +17,6 @@ import {
   parseSliceWalletCeremonyResponse,
   parseSliceWalletCeremonyRevealMessage,
   parseSliceWalletCeremonyRootSignRequest,
-  parseSliceWalletOnboardingDismissedMessage,
   parseSliceWalletPermissionAuthorization
 } from "./protocol"
 
@@ -32,24 +32,20 @@ const rootCredential = {
 const signerId = getSliceWalletP256SignerId(publicKey)
 const nonce = `0x${"22".repeat(32)}` as Hex
 
-it("parses activation and dismissal with a strict version, nonce and field set", () => {
-  for (const [type, parse] of [
-    ["slice-wallet:ceremony-activate", parseSliceWalletCeremonyActivateMessage],
-    [
-      "slice-wallet:onboarding-dismissed",
-      parseSliceWalletOnboardingDismissedMessage
-    ]
-  ] as const) {
-    const message = { type, version: 1, nonce } as const
-    expect(parse(message)).toEqual(message)
-    for (const invalid of [
-      { ...message, nonce: "0x01" },
-      { ...message, version: 2 },
-      { ...message, type: "other" },
-      { ...message, extra: true }
-    ])
-      expect(() => parse(invalid)).toThrow()
-  }
+it("parses activation with a strict version, nonce and field set", () => {
+  const message = {
+    type: "slice-wallet:ceremony-activate",
+    version: 1,
+    nonce
+  } as const
+  expect(parseSliceWalletCeremonyActivateMessage(message)).toEqual(message)
+  for (const invalid of [
+    { ...message, nonce: "0x01" },
+    { ...message, version: 2 },
+    { ...message, type: "other" },
+    { ...message, extra: true }
+  ])
+    expect(() => parseSliceWalletCeremonyActivateMessage(invalid)).toThrow()
 })
 const policy = {
   account,
@@ -179,11 +175,52 @@ describe("wallet ceremony protocol parser", () => {
       account,
       accountIndex: 0,
       credentialIdHash: rootCredential.credentialIdHash,
+      name: null,
       nonce,
       extension: { result: "opaque", status: "granted" },
       type: "slice-wallet:ceremony-account",
       version: 1
     }) satisfies SliceWalletProtocolValue
+
+  it("carries the account's name and nothing else about the user", () => {
+    for (const name of [
+      null,
+      "Personal",
+      "Personal - Shopping 🛒",
+      "x".repeat(64)
+    ])
+      expect(
+        parseSliceWalletCeremonyAccountMessage({ ...extensionMessage(), name })
+          .name
+      ).toBe(name)
+    // The name is part of every connection, even an unnamed one.
+    const { name: _name, ...unnamed } = extensionMessage()
+    expect(() => parseSliceWalletCeremonyAccountMessage(unnamed)).toThrow(
+      "missing a required field"
+    )
+    for (const name of [
+      "",
+      " Personal",
+      "x".repeat(65),
+      "Personal\u202e",
+      "Per\u0000sonal",
+      7
+    ])
+      expect(() =>
+        parseSliceWalletCeremonyAccountMessage({ ...extensionMessage(), name })
+      ).toThrow("Account name")
+    // Recovery is not part of a connection: the registry record carries the
+    // account's factory recovery, and nothing later reaches a host.
+    expect(() =>
+      parseSliceWalletCeremonyAccountMessage({
+        ...extensionMessage(),
+        recovery: {
+          permissionId: "0x12345678",
+          signerAddress: "0x2000000000000000000000000000000000000002"
+        }
+      })
+    ).toThrow("unknown field")
+  })
 
   it("uses one unversioned ceremony-extension request shape", () => {
     expect(
@@ -225,21 +262,6 @@ describe("wallet ceremony protocol parser", () => {
     ).toMatchObject({
       extension: { result: "opaque", status: "granted" }
     })
-  })
-
-  it("validates the optional retained onboarding flag", () => {
-    expect(
-      parseSliceWalletCeremonyAccountResponse({
-        ...extensionMessage(),
-        onboarding: true
-      })
-    ).toMatchObject({ onboarding: true })
-    expect(() =>
-      parseSliceWalletCeremonyAccountResponse({
-        ...extensionMessage(),
-        onboarding: "true"
-      })
-    ).toThrow("Ceremony onboarding flag is invalid.")
   })
 
   it("accepts a canonical checkout authorization", () => {

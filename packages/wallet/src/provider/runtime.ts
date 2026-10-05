@@ -25,7 +25,6 @@ import {
   prewarmSliceWalletAccount,
   requestSliceWalletCeremonyExtension
 } from "../ceremony/accountClient"
-import { createAccountOnboarding } from "../ceremony/accountOnboarding"
 import { createAccountSurfaceCache } from "../ceremony/accountSurface"
 import { createSliceWalletCeremonyBroker } from "../ceremony/broker"
 import { authorizeSliceWalletSessions } from "../ceremony/client"
@@ -69,7 +68,6 @@ import {
 import type {
   SliceWalletCeremonyBroker,
   SliceWalletCeremonyExtensionInput,
-  SliceWalletConnectedAccount,
   SliceWalletExtensionRoute,
   SliceWalletGenericPermission,
   SliceWalletPendingCeremony,
@@ -646,7 +644,6 @@ const createSliceWalletChainRuntime = (
   const rootSurface = (
     dependencies.createRootSurface ?? createRootSurfaceCache
   )()
-  const onboarding = createAccountOnboarding()
 
   const rootSurfaceInput = (account: Address) => ({
     account,
@@ -939,24 +936,6 @@ const createSliceWalletChainRuntime = (
     return receipt
   }
 
-  const ensureRecovery = async (
-    wallet: ActiveWallet,
-    connected: SliceWalletConnectedAccount
-  ) => {
-    // Recovery is optional and can be installed after the account is created.
-    // Registry recovery fields describe the immutable factory configuration.
-    if (connected.recovery === undefined) return
-    if (
-      wallet.credential.recoveryPermissionId !== null &&
-      (wallet.credential.recoveryPermissionId.toLowerCase() !==
-        connected.recovery.permissionId.toLowerCase() ||
-        wallet.credential.recoverySignerAddress?.toLowerCase() !==
-          connected.recovery.signerAddress.toLowerCase())
-    ) {
-      throw new Error("Recovery permission does not match the registry.")
-    }
-  }
-
   let accountSelection = 0
   const chooseAccount = async (
     extension?: SliceWalletCeremonyExtensionInput,
@@ -969,7 +948,6 @@ const createSliceWalletChainRuntime = (
     const isCurrent = () =>
       config.getAccountGeneration() === generation &&
       accountSelection === selection
-    const attemptOnboarding = onboarding.scope(isCurrent)
     const signerReady = getFrame().then(() => undefined)
     void signerReady.catch(() => undefined)
     const extensionRoute = getExtensionRoute(config, browserWindow)
@@ -988,7 +966,6 @@ const createSliceWalletChainRuntime = (
       surfaceCache,
       signal,
       onReady: config.onConnectReady,
-      onboarding: attemptOnboarding,
       document: browserDocument,
       ...(extensionRoute === undefined ? {} : { extensionRoute }),
       fetch: fetchImpl,
@@ -996,18 +973,14 @@ const createSliceWalletChainRuntime = (
       ...(extension === undefined ? {} : { extension }),
       window: browserWindow
     })
-    try {
-      const wallet = await toActiveWallet(connected)
-      await ensureRecovery(wallet, connected)
-      signal?.throwIfAborted()
-      if (!isCurrent()) {
-        throw new Error("Wallet account selection was superseded.")
-      }
-      return { connected, wallet }
-    } catch (error) {
-      attemptOnboarding.close()
-      throw error
+    // The registry's record builds the account, its factory recovery
+    // included: the connection carries nothing else about recovery.
+    const wallet = await toActiveWallet(connected)
+    signal?.throwIfAborted()
+    if (!isCurrent()) {
+      throw new Error("Wallet account selection was superseded.")
     }
+    return { connected, wallet }
   }
 
   const commitAccount = ({
@@ -1022,6 +995,7 @@ const createSliceWalletChainRuntime = (
       createdAt: connected.createdAt,
       credentialIdHash: connected.credentialIdHash,
       factoryVersion: connected.factoryVersion,
+      name: connected.name,
       publicKey: connected.publicKey,
       recoveryPermissionId: connected.recoveryPermissionId,
       recoverySignerAddress: connected.recoverySignerAddress,
@@ -2306,8 +2280,6 @@ const createSliceWalletChainRuntime = (
 
   return {
     chainId: config.chain.id,
-    waitForOnboarding: () => onboarding.wait(),
-    closeOnboarding: () => onboarding.close(),
     prewarmConnect: async (
       extension?: SliceWalletCeremonyExtensionInput,
       allowWalletSelection = false
@@ -2316,7 +2288,6 @@ const createSliceWalletChainRuntime = (
       void signerReady.catch(() => {})
       await prewarmSliceWalletAccount({
         surfaceCache,
-        onboarding: onboarding.scope(),
         signerReady,
         extension,
         allowWalletSelection,
@@ -2341,7 +2312,6 @@ const createSliceWalletChainRuntime = (
       destroyed = true
       surfaceCache.destroy()
       rootSurface.destroy()
-      onboarding.close()
       void framePromise?.then((frame) => frame.destroy()).catch(() => {})
       framePromise = null
       hydrationPromise = null
@@ -2602,11 +2572,6 @@ export const createSliceWalletProviderRuntime = (
     cancelPrewarm: () => {
       for (const runtime of runtimes.values()) runtime.cancelPrewarm()
     },
-    waitForOnboarding: async () => {
-      await Promise.all(
-        [...runtimes.values()].map((runtime) => runtime.waitForOnboarding())
-      )
-    },
     connect: (appLogo?: string, allowWalletSelection?: boolean) =>
       getChainRuntime().connect(appLogo, allowWalletSelection),
     connectWithExtension: (extension: SliceWalletCeremonyExtensionInput) =>
@@ -2618,10 +2583,7 @@ export const createSliceWalletProviderRuntime = (
       connectAbort.abort()
       connectAbort = new AbortController()
       ceremonyBroker.cancel()
-      for (const runtime of runtimes.values()) {
-        runtime.cancelPrewarm()
-        runtime.closeOnboarding()
-      }
+      for (const runtime of runtimes.values()) runtime.cancelPrewarm()
     },
     createGrant: (
       ...args: Parameters<SliceWalletChainRuntime["createGrant"]>
@@ -2659,6 +2621,13 @@ export const createSliceWalletProviderRuntime = (
     forwardRpc: (...args: Parameters<SliceWalletChainRuntime["forwardRpc"]>) =>
       getChainRuntime().forwardRpc(...args),
     getAccounts: () => getChainRuntime().getAccounts(),
+    /**
+     * The connected account's name in Slice ID, stored with it when it last
+     * connected through Slice ID; null when unnamed or not connected.
+     */
+    getAccountName: () =>
+      readStoredSliceWalletAccount(getBrowserDependencies(config).storage)
+        ?.name ?? null,
     getCallsStatus: (id: string) => getCallRuntime(id).getCallsStatus(id),
     getChainRuntime,
     getGrants: () => getChainRuntime().getGrants(),

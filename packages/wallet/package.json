@@ -128,6 +128,16 @@
       "import": "./dist/esm/recovery.js",
       "default": "./dist/esm/recovery.js"
     },
+    "./recovery-runtime": {
+      "development": {
+        "types": "./src/recoveryRuntime/index.ts",
+        "import": "./src/recoveryRuntime/index.ts",
+        "default": "./src/recoveryRuntime/index.ts"
+      },
+      "types": "./dist/esm/recoveryRuntime/index.d.ts",
+      "import": "./dist/esm/recoveryRuntime/index.js",
+      "default": "./dist/esm/recoveryRuntime/index.js"
+    },
     "./provider": {
       "development": {
         "types": "./src/provider.ts",

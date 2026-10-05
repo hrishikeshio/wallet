@@ -57,7 +57,9 @@ describe("device ceremony continuation", () => {
         )
         return popup
       },
-      removeEventListener: mock(() => undefined)
+      removeEventListener: mock(
+        (_type: string, _listener: (event: MessageEvent) => void) => undefined
+      )
     })
 
     const original = addSliceWalletDevice({
@@ -76,5 +78,18 @@ describe("device ceremony continuation", () => {
       chainId: 8453
     })
     await expect(original).resolves.toMatchObject({ action: "add" })
+
+    // The window keeps its "Passkey added" screen, but nothing waits on it.
+    expect(popup.close).not.toHaveBeenCalled()
+    expect(broker.getActivePopup?.()).toBeNull()
+    const rebind = onMessage
+    Object.assign(popup, { closed: true })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    // Closing it ends the channel and its rebind listener.
+    expect(
+      window.removeEventListener.mock.calls.some(
+        ([, listener]) => listener === rebind
+      )
+    ).toBe(true)
   })
 })

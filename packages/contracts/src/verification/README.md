@@ -16,7 +16,9 @@ outer proof result. The two simulation entry points reject non-self callers.
 thumbprint and verifies SHA-256(B), accepting the registered profile's high-s
 signatures. It uses the chain's RIP-7212 precompile or the canonical Solady P-256
 fallback. On a chain with neither, P-256 proofs return false; the deployment
-operator must provision that dependency or use offchain verification. Ed25519
+operator must provision that dependency or use offchain verification, and a
+caller must report that case as `grant_verification_unavailable`, never as
+`bad_grant_signature`. Ed25519
 and other registered algorithms are not implemented by this helper.
 
 Every caller must separately validate field canonicality, grant ancestry and

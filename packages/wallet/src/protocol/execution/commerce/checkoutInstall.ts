@@ -7,7 +7,9 @@ import {
   isAddressEqual,
   size,
   slice,
-  toHex
+  toFunctionSelector,
+  toHex,
+  zeroAddress
 } from "viem"
 import { sliceWalletKernelAddresses } from "../../constants"
 import { kernelAccountAbi } from "../../kernel/abi"
@@ -20,12 +22,25 @@ import type { SliceCheckoutPermissionInstall } from "../../types/commerce"
 import type { SliceWalletFrameSession } from "../../types/frame"
 import { createSliceCheckoutPolicyDescriptor } from "./policies"
 
+const installModuleSelectors = new Set(
+  kernelAccountAbi.flatMap((item) =>
+    item.type === "function" && item.name === "installModule"
+      ? [toFunctionSelector(item)]
+      : []
+  )
+)
+
 /** Recognizes only the canonical checkout install; arbitrary account administration stays outside checkout. */
 export const getSliceCheckoutPermissionInstall = (
   call: { data: Hex; target: Address; value: bigint },
   chainId: number
 ): SliceCheckoutPermissionInstall | null => {
-  if (call.value !== 0n) return null
+  // Every spend-intent parse runs this on the last call; most are payments, so skip decoding them.
+  if (
+    call.value !== 0n ||
+    !installModuleSelectors.has(call.data.slice(0, 10).toLowerCase() as Hex)
+  )
+    return null
   try {
     const decoded = decodeFunctionData({
       abi: kernelAccountAbi,
@@ -55,6 +70,8 @@ export const getSliceCheckoutPermissionInstall = (
       )
     )
       return null
+    // The install must commit to its dollar limits (timestamp data plus a 32-byte limits hash).
+    if (size(timestamp.moduleData) !== 128) return null
     const [validAfter, validUntil] = decodeAbiParameters(
       [{ type: "uint48" }, { type: "uint48" }],
       slice(timestamp.moduleData, 32)
@@ -63,6 +80,7 @@ export const getSliceCheckoutPermissionInstall = (
       [{ type: "uint256" }, { type: "uint256" }, { type: "address" }],
       slice(signer.moduleData, 32)
     )
+    if (isAddressEqual(coSignerAddress, zeroAddress)) return null
     const publicKey = concat([
       "0x04",
       toHex(x, { size: 32 }),
@@ -87,10 +105,7 @@ export const getSliceCheckoutPermissionInstall = (
       publicKey,
       signerId
     }
-    const timestampSize = size(timestamp.moduleData)
-    if (timestampSize !== 96 && timestampSize !== 128) return null
-    const limitsHash =
-      timestampSize === 128 ? slice(timestamp.moduleData, 96) : undefined
+    const limitsHash = slice(timestamp.moduleData, 96)
     const expected = encodeSliceWalletCheckoutPermissionInstallCall(session)
     const expectedDecoded = decodeFunctionData({
       abi: kernelAccountAbi,
@@ -100,7 +115,7 @@ export const getSliceCheckoutPermissionInstall = (
     const expectedBase = expectedDecoded.args[0]
     if (typeof expectedBase === "bigint") return null
     const expectedPackages = expectedBase.map((item, index) =>
-      index === 1 && limitsHash !== undefined
+      index === 1
         ? { ...item, moduleData: concat([item.moduleData, limitsHash]) }
         : item
     )
@@ -111,7 +126,7 @@ export const getSliceCheckoutPermissionInstall = (
       return null
     return {
       coSignerAddress,
-      ...(limitsHash === undefined ? {} : { limitsHash }),
+      limitsHash,
       permissionId,
       policy,
       publicKey,

@@ -9,7 +9,6 @@ import {
 import {
   checkoutBridgeRequestId,
   isSliceWalletBridgeCheckoutLimitsRequest,
-  isSliceWalletCheckoutLimitUpdate,
   parseSliceWalletBridgeCheckoutLimitsRequest
 } from "../ceremony/bridgeCheckout"
 import { parseSliceWalletFrameSession } from "../ceremony/protocol"
@@ -21,7 +20,9 @@ import {
 } from "../p256"
 import {
   assertSliceCheckoutPolicyDescriptor,
-  assertSliceStoreManagementPolicyDescriptor
+  assertSliceStoreManagementPolicyDescriptor,
+  isSliceWalletCheckoutLimitUpdate,
+  withSliceWalletCheckoutLimits
 } from "../protocol/execution"
 import {
   maximumBrowserGenericGrantTtlSec,
@@ -379,18 +380,10 @@ export const attachSliceWalletSignerFrame = ({
       throw new Error("Pending checkout session is unavailable.")
     if (stored.session.expiresAt <= now())
       throw new Error("Pending checkout session has expired.")
-    const allowanceUsdMicros =
-      params.limits.monthlyUsdMicros ?? params.limits.dailyUsdMicros
-    if (allowanceUsdMicros === undefined)
-      throw new Error("Checkout limits are required.")
-    const session = {
-      ...stored.session,
-      checkout: {
-        coSignerAddress: stored.session.checkout.coSignerAddress,
-        allowanceUsdMicros,
-        limits: params.limits
-      }
-    }
+    const session = withSliceWalletCheckoutLimits(
+      { ...stored.session, checkout: stored.session.checkout },
+      params.limits
+    )
     if (
       expected !== undefined &&
       !isSliceWalletCheckoutLimitUpdate(session, expected)
@@ -757,156 +750,160 @@ export const attachSliceWalletSignerFrame = ({
       type: "slice-wallet:bridge-record",
       version: 1
     }
-    let handled = false
-    const timeout = setTimeout(() => port.close(), 5 * 60_000)
-    port.addEventListener(
-      "message",
-      async (messageEvent: MessageEvent<SliceWalletProtocolValue>) => {
-        if (handled) return
-        handled = true
-        if (isSliceWalletBridgeCheckoutLimitsRequest(messageEvent.data)) {
-          const requestId = checkoutBridgeRequestId(messageEvent.data)
-          if (requestId === null) {
-            clearTimeout(timeout)
-            port.close()
-            return
-          }
-          let response: SliceWalletBridgeCheckoutLimitsResponse
-          try {
-            const request = parseSliceWalletBridgeCheckoutLimitsRequest(
-              messageEvent.data
-            )
-            if (
-              session === null ||
-              request.session.account.toLowerCase() !==
-                session.session.account.toLowerCase() ||
-              request.session.chainId !== session.session.chainId ||
-              session.session.grantKind !== "checkout"
-            )
-              throw new Error("Checkout limits do not match this bridge.")
-            const updated = await updatePendingCheckoutLimits(
-              bridgedParentOrigin,
-              request,
-              session.session
-            )
-            session = { ...session, session: updated }
-            response = {
-              requestId,
-              session: updated,
-              type: "slice-wallet:bridge-checkout-limits",
-              version: 1
-            }
-          } catch (error) {
-            response = {
-              requestId,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : "Checkout limits update failed.",
-              type: "slice-wallet:bridge-error",
-              version: 1
-            }
-          }
-          port.postMessage(response)
-          handled = false
+    let closed = false
+    const close = () => {
+      closed = true
+      clearTimeout(timeout)
+      port.close()
+    }
+    const timeout = setTimeout(close, 5 * 60_000)
+    // Messages are handled one at a time so a limits update in flight never drops the next request.
+    let handling = Promise.resolve()
+    const handleMessage = async (
+      messageEvent: MessageEvent<SliceWalletProtocolValue>
+    ) => {
+      if (closed) return
+      if (isSliceWalletBridgeCheckoutLimitsRequest(messageEvent.data)) {
+        const requestId = checkoutBridgeRequestId(messageEvent.data)
+        if (requestId === null) {
+          close()
           return
         }
-        let response:
-          | SliceWalletBridgeGrantProofResponse
-          | SliceWalletBridgeRegistrationProofResponse
+        let response: SliceWalletBridgeCheckoutLimitsResponse
         try {
-          if (isBridgeRegistrationProofRequest(messageEvent.data)) {
-            const request = parseBridgeRegistrationProofRequest(
-              messageEvent.data
-            )
-            if (request.challengeExpiresAt <= now()) {
-              throw new Error("Bridge registration challenge has expired.")
-            }
-            const parsedSession = parseSliceWalletFrameSession(session.session)
-            if (
-              parsedSession.grantKind !== "generic" ||
-              request.session.account.toLowerCase() !==
-                parsedSession.account.toLowerCase() ||
-              request.session.chainId !== parsedSession.chainId ||
-              request.session.grantKind !== parsedSession.grantKind
-            ) {
-              throw new Error(
-                "Bridge registration proof does not match the pending generic session."
-              )
-            }
-            response = {
-              signature: await signSliceWalletP256({
-                cryptoImpl,
-                key: session.privateKey,
-                message: hexToBytes(
-                  hashSliceWalletAppPermissionRegistrationFields({
-                    accountAddress: parsedSession.account,
-                    accountIndex: request.accountIndex,
-                    action: request.action,
-                    appOrigin: bridgedParentOrigin,
-                    challenge: request.challenge,
-                    challengeExpiresAt: request.challengeExpiresAt,
-                    chainId: parsedSession.chainId,
-                    permissionId: parsedSession.permissionId,
-                    policyHash: getWalletPolicyHash(parsedSession.policy),
-                    requestHash: request.requestHash,
-                    signerAddress: parsedSession.signerId,
-                    signerPublicKey: parsedSession.publicKey
-                  })
-                )
-              }),
-              type: "slice-wallet:bridge-registration-proof",
-              version: 1
-            }
-            port.postMessage(response)
-            clearTimeout(timeout)
-            port.close()
-            return
-          }
-          const request = parseBridgeGrantProofRequest(messageEvent.data)
-          if (session.session.grantKind === "generic") {
-            throw new Error("Generic permissions require a registration proof.")
-          }
+          const request = parseSliceWalletBridgeCheckoutLimitsRequest(
+            messageEvent.data
+          )
           if (
-            request.expiresAt !== session.session.expiresAt ||
             request.session.account.toLowerCase() !==
               session.session.account.toLowerCase() ||
             request.session.chainId !== session.session.chainId ||
-            request.session.grantKind !== session.session.grantKind
-          ) {
-            throw new Error(
-              "Bridge grant proof does not match the wallet session."
-            )
-          }
-          const executionGrantText = formatSliceWalletExecutionGrantMessage({
-            appOrigin: bridgedParentOrigin,
-            expiresAt: request.expiresAt,
-            nonce: request.nonce,
-            scopes: request.scopes,
-            session: session.session
-          })
+            session.session.grantKind !== "checkout"
+          )
+            throw new Error("Checkout limits do not match this bridge.")
+          const updated = await updatePendingCheckoutLimits(
+            bridgedParentOrigin,
+            request,
+            session.session
+          )
+          session = { ...session, session: updated }
           response = {
-            signature: await signSliceWalletP256({
-              cryptoImpl,
-              key: session.privateKey,
-              message: stringToBytes(executionGrantText)
-            }),
-            type: "slice-wallet:bridge-grant-proof",
+            requestId,
+            session: updated,
+            type: "slice-wallet:bridge-checkout-limits",
             version: 1
           }
         } catch (error) {
           response = {
+            requestId,
             error:
               error instanceof Error
                 ? error.message
-                : "Bridge grant proof failed.",
+                : "Checkout limits update failed.",
             type: "slice-wallet:bridge-error",
             version: 1
           }
         }
-        port.postMessage(response)
-        clearTimeout(timeout)
-        port.close()
+        if (!closed) port.postMessage(response)
+        return
+      }
+      let response:
+        | SliceWalletBridgeGrantProofResponse
+        | SliceWalletBridgeRegistrationProofResponse
+      try {
+        if (isBridgeRegistrationProofRequest(messageEvent.data)) {
+          const request = parseBridgeRegistrationProofRequest(messageEvent.data)
+          if (request.challengeExpiresAt <= now()) {
+            throw new Error("Bridge registration challenge has expired.")
+          }
+          const parsedSession = parseSliceWalletFrameSession(session.session)
+          if (
+            parsedSession.grantKind !== "generic" ||
+            request.session.account.toLowerCase() !==
+              parsedSession.account.toLowerCase() ||
+            request.session.chainId !== parsedSession.chainId ||
+            request.session.grantKind !== parsedSession.grantKind
+          ) {
+            throw new Error(
+              "Bridge registration proof does not match the pending generic session."
+            )
+          }
+          response = {
+            signature: await signSliceWalletP256({
+              cryptoImpl,
+              key: session.privateKey,
+              message: hexToBytes(
+                hashSliceWalletAppPermissionRegistrationFields({
+                  accountAddress: parsedSession.account,
+                  accountIndex: request.accountIndex,
+                  action: request.action,
+                  appOrigin: bridgedParentOrigin,
+                  challenge: request.challenge,
+                  challengeExpiresAt: request.challengeExpiresAt,
+                  chainId: parsedSession.chainId,
+                  permissionId: parsedSession.permissionId,
+                  policyHash: getWalletPolicyHash(parsedSession.policy),
+                  requestHash: request.requestHash,
+                  signerAddress: parsedSession.signerId,
+                  signerPublicKey: parsedSession.publicKey
+                })
+              )
+            }),
+            type: "slice-wallet:bridge-registration-proof",
+            version: 1
+          }
+          if (!closed) port.postMessage(response)
+          close()
+          return
+        }
+        const request = parseBridgeGrantProofRequest(messageEvent.data)
+        if (session.session.grantKind === "generic") {
+          throw new Error("Generic permissions require a registration proof.")
+        }
+        if (
+          request.expiresAt !== session.session.expiresAt ||
+          request.session.account.toLowerCase() !==
+            session.session.account.toLowerCase() ||
+          request.session.chainId !== session.session.chainId ||
+          request.session.grantKind !== session.session.grantKind
+        ) {
+          throw new Error(
+            "Bridge grant proof does not match the wallet session."
+          )
+        }
+        const executionGrantText = formatSliceWalletExecutionGrantMessage({
+          appOrigin: bridgedParentOrigin,
+          expiresAt: request.expiresAt,
+          nonce: request.nonce,
+          scopes: request.scopes,
+          session: session.session
+        })
+        response = {
+          signature: await signSliceWalletP256({
+            cryptoImpl,
+            key: session.privateKey,
+            message: stringToBytes(executionGrantText)
+          }),
+          type: "slice-wallet:bridge-grant-proof",
+          version: 1
+        }
+      } catch (error) {
+        response = {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Bridge grant proof failed.",
+          type: "slice-wallet:bridge-error",
+          version: 1
+        }
+      }
+      if (!closed) port.postMessage(response)
+      close()
+    }
+    port.addEventListener(
+      "message",
+      (messageEvent: MessageEvent<SliceWalletProtocolValue>) => {
+        handling = handling.then(() => handleMessage(messageEvent)).catch(close)
       }
     )
     port.start()

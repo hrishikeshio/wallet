@@ -75,6 +75,9 @@ export const registerRecoveredSliceWalletCredential = async ({
     }
     const { port, surface } = await openSliceWalletCeremonyChannel({
       brokerAvailable: ceremonyBroker !== undefined,
+      // Reports the recovery window for "Show window".
+      ceremonyBroker,
+      ceremonyKind: "recovery",
       document,
       idOrigin,
       mode,

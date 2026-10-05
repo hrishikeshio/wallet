@@ -15,6 +15,7 @@ import {
   getUserOperationHash,
   type UserOperation
 } from "viem/account-abstraction"
+import { accountNameValue } from "../ceremony/validation"
 import {
   assertSliceWalletAccountIndex,
   getSliceWalletP256SignerId,
@@ -62,7 +63,10 @@ type StoredAccount = Pick<
   | "recoveryPermissionId"
   | "recoverySignerAddress"
   | "registrationKind"
->
+> & {
+  /** The account's name in Slice ID when it connected; null when unnamed. */
+  name: string | null
+}
 
 type StoredRecord = {
   readonly [key: string]: SliceWalletProviderValue | undefined
@@ -112,6 +116,16 @@ const remove = (storage: Storage | null, key: string) => {
   }
 }
 
+const isAccountName = (value: SliceWalletProviderValue | undefined) => {
+  if (value !== null && typeof value !== "string") return false
+  try {
+    accountNameValue(value, "Account name")
+    return true
+  } catch {
+    return false
+  }
+}
+
 export const readStoredSliceWalletAccount = (
   storage: Storage | null
 ): StoredAccount | null => {
@@ -125,11 +139,13 @@ export const readStoredSliceWalletAccount = (
       "createdAt",
       "credentialIdHash",
       "factoryVersion",
+      "name",
       "publicKey",
       "recoveryPermissionId",
       "recoverySignerAddress",
       "registrationKind"
     ]) ||
+    !isAccountName(value.name) ||
     typeof value.accountAddress !== "string" ||
     !isAddress(value.accountAddress) ||
     typeof value.accountIndex !== "number" ||
@@ -167,6 +183,7 @@ export const readStoredSliceWalletAccount = (
     createdAt: value.createdAt,
     credentialIdHash: value.credentialIdHash,
     factoryVersion: resolveSliceWalletDeploymentProfileId(value.factoryVersion),
+    name: value.name as string | null,
     publicKey: value.publicKey as Hex,
     recoveryPermissionId: value.recoveryPermissionId as Hex | null,
     recoverySignerAddress: value.recoverySignerAddress as Address | null,

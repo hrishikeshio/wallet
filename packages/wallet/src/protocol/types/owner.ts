@@ -30,8 +30,25 @@ export type SliceWalletOwnerFinalizeP256Request = {
   userOperationHash: Hex
 }
 
+/** One root operation revoked every listed permission, in this order. */
+export type SliceWalletOwnerFinalizeP256RevocationsRequest = {
+  action: "finalize_p256_revocations"
+  delegationIds: readonly string[]
+  expectedDisableCallHash: Hex
+  userOperationHash: Hex
+}
+
+/** Activates a pending permission once its root-signed install is final. */
+export type SliceWalletOwnerFinalizeP256InstallRequest = {
+  action: "finalize_p256_install"
+  delegationId: string
+  userOperationHash: Hex
+}
+
 export type SliceWalletOwnerRequest =
+  | SliceWalletOwnerFinalizeP256InstallRequest
   | SliceWalletOwnerFinalizeP256Request
+  | SliceWalletOwnerFinalizeP256RevocationsRequest
   | SliceWalletOwnerGetRequest
   | SliceWalletOwnerListRequest
   | SliceWalletOwnerSpendingUsageRequest

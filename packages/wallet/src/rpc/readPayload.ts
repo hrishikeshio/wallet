@@ -1,4 +1,8 @@
 import type { SliceWalletRpcValue as JsonRpcValue } from "../types/rpc"
+import {
+  isSliceWalletRecoveryDiscoveryLogFilter,
+  isSliceWalletRecoveryRawTransaction
+} from "./recoveryRpc"
 import { getWalletSimulationLayout } from "./simulationRpc"
 
 type JsonRpcRecord = { readonly [key: string]: JsonRpcValue }
@@ -7,14 +11,48 @@ const allowedRpcMethods = new Set([
   "eth_blockNumber",
   "eth_call",
   "eth_chainId",
+  // Recovery: a recovery key's own transactions (its nonce, gas, and only an
+  // EntryPoint deposit or handleOps), and finding a recovery wallet's accounts.
+  "eth_estimateGas",
   "eth_getBalance",
   "eth_getBlockByNumber",
   "eth_getCode",
+  "eth_getLogs",
   "eth_getStorageAt",
+  "eth_getTransactionByHash",
+  "eth_getTransactionCount",
   "eth_getTransactionReceipt",
   "eth_gasPrice",
   "eth_maxPriorityFeePerGas",
+  "eth_sendRawTransaction",
   "eth_simulateV1"
+])
+const blockTagPattern = /^0x(?:0|[1-9a-f][0-9a-f]*)$/i
+const isBlockTag = (value: JsonRpcValue) =>
+  value === "latest" ||
+  value === "pending" ||
+  value === "safe" ||
+  value === "finalized" ||
+  value === "earliest" ||
+  (typeof value === "string" && blockTagPattern.test(value))
+const isAddress = (value: JsonRpcValue) =>
+  typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value)
+const isHash = (value: JsonRpcValue) =>
+  typeof value === "string" && /^0x[0-9a-fA-F]{64}$/.test(value)
+const estimateKeys = new Set([
+  "accessList",
+  "chainId",
+  "data",
+  "from",
+  "gas",
+  "gasPrice",
+  "input",
+  "maxFeePerGas",
+  "maxPriorityFeePerGas",
+  "nonce",
+  "to",
+  "type",
+  "value"
 ])
 const maximumRpcBatchSize = 80
 
@@ -71,11 +109,41 @@ const hasAllowedRpcParams = (
       params[1] === false
     )
   }
-  if (method === "eth_getTransactionReceipt") {
+  if (
+    method === "eth_getTransactionReceipt" ||
+    method === "eth_getTransactionByHash"
+  ) {
+    return params.length === 1 && isHash(params[0] as JsonRpcValue)
+  }
+  if (method === "eth_getTransactionCount") {
+    return (
+      (params.length === 1 || params.length === 2) &&
+      isAddress(params[0] as JsonRpcValue) &&
+      (params.length === 1 || isBlockTag(params[1] as JsonRpcValue))
+    )
+  }
+  if (method === "eth_estimateGas") {
+    // No state overrides: an estimate of one plain call.
+    const call = params[0]
+    return (
+      (params.length === 1 || params.length === 2) &&
+      typeof call === "object" &&
+      call !== null &&
+      !Array.isArray(call) &&
+      Object.keys(call).every((key) => estimateKeys.has(key)) &&
+      (params.length === 1 || isBlockTag(params[1] as JsonRpcValue))
+    )
+  }
+  if (method === "eth_sendRawTransaction") {
     return (
       params.length === 1 &&
       typeof params[0] === "string" &&
-      /^0x[0-9a-fA-F]{64}$/.test(params[0])
+      isSliceWalletRecoveryRawTransaction(params[0])
+    )
+  }
+  if (method === "eth_getLogs") {
+    return (
+      params.length === 1 && isSliceWalletRecoveryDiscoveryLogFilter(params[0])
     )
   }
   if (

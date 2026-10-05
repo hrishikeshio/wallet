@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from "bun:test"
 import type { SliceWalletProtocolValue } from "../protocol/index"
+import type { SliceWalletActivePopup } from "../types"
 import { createSliceWalletCeremonyBroker } from "./broker"
 import {
   openSliceWalletCeremonyChannel,
@@ -8,12 +9,15 @@ import {
 
 const fixture = ({
   ready = true,
-  blocked = false
+  blocked = false,
+  broker = createSliceWalletCeremonyBroker(),
+  kind = "checkout"
 }: {
   ready?: boolean
   blocked?: boolean
+  broker?: ReturnType<typeof createSliceWalletCeremonyBroker>
+  kind?: SliceWalletActivePopup["kind"]
 } = {}) => {
-  const broker = createSliceWalletCeremonyBroker()
   const listeners = new Set<
     (event: MessageEvent<SliceWalletProtocolValue>) => void
   >()
@@ -57,7 +61,7 @@ const fixture = ({
   const open = () => {
     const channel = openSliceWalletCeremonyChannel({
       ceremonyBroker: broker,
-      ceremonyKind: "checkout",
+      ceremonyKind: kind,
       idOrigin: "https://id.slice.so",
       mode: "popup",
       nonce: `0x${"11".repeat(32)}`,
@@ -81,6 +85,7 @@ const fixture = ({
   }
   return {
     broker,
+    listeners,
     open,
     popup,
     window,
@@ -177,5 +182,64 @@ describe("active Slice ID popup", () => {
     current?.()
     port.close()
     f.getResponsePort().close()
+  })
+
+  it("reports sign-in and approval windows without blocking a payment window", async () => {
+    const signIn = fixture({ kind: "connect" })
+    const { surface: signInSurface, port: signInPort } = await signIn.open()
+    expect(signIn.broker.getActivePopup?.()?.kind).toBe("connect")
+    expect(signIn.broker.focusActivePopup?.()).toBe(true)
+    expect(signIn.popup.focus).toHaveBeenCalledTimes(1)
+
+    // A payment window still opens; the reported sign-in window keeps the slot.
+    const payment = fixture({ broker: signIn.broker, kind: "checkout" })
+    const { surface: paymentSurface, port: paymentPort } = await payment.open()
+    expect(signIn.broker.getActivePopup?.()?.kind).toBe("connect")
+    // A second approval window is not blocked either.
+    const grant = fixture({ broker: signIn.broker, kind: "grant" })
+    const { surface: grantSurface, port: grantPort } = await grant.open()
+
+    signInSurface.close()
+    expect(signIn.broker.getActivePopup?.()).toBeNull()
+    paymentSurface.close()
+    grantSurface.close()
+    for (const port of [signInPort, paymentPort, grantPort]) port.close()
+    for (const f of [signIn, payment, grant]) f.getResponsePort().close()
+  })
+
+  it("still blocks a second payment window while one is reported", async () => {
+    const payment = fixture({ kind: "root_sign" })
+    const { surface, port } = await payment.open()
+    const signIn = fixture({ broker: payment.broker, kind: "connect" })
+    const { surface: signInSurface, port: signInPort } = await signIn.open()
+    expect(payment.broker.getActivePopup?.()?.kind).toBe("root_sign")
+    const second = fixture({ broker: payment.broker, kind: "checkout" })
+    expect(second.open).toThrow("already waiting")
+    surface.close()
+    signInSurface.close()
+    port.close()
+    signInPort.close()
+    payment.getResponsePort().close()
+    signIn.getResponsePort().close()
+  })
+
+  it("stops listening for a rebind once its surface closes", async () => {
+    const f = fixture()
+    const { surface, port } = await f.open()
+    // Only the rebind listener remains once the channel is ready.
+    expect(f.listeners.size).toBe(1)
+    surface.close()
+    expect(f.listeners.size).toBe(0)
+    port.close()
+    f.getResponsePort().close()
+
+    const closedByPerson = fixture({ kind: "grant" })
+    const opened = await closedByPerson.open()
+    expect(closedByPerson.listeners.size).toBe(1)
+    closedByPerson.popup.close()
+    expect(opened.surface.closed).toBe(true)
+    expect(closedByPerson.listeners.size).toBe(0)
+    opened.port.close()
+    closedByPerson.getResponsePort().close()
   })
 })

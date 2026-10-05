@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from "bun:test"
+import { describe, expect, it, mock, spyOn } from "bun:test"
 import {
   sliceWalletBrokerRequiredDialogRoutes,
   sliceWalletDialogCeremonyRoutes
@@ -32,6 +32,43 @@ const createSurface = () => {
 }
 
 describe("waitForSliceWalletCeremonyMessage", () => {
+  it("a retained window stays open, then ends its channel once closed", async () => {
+    const channel = new MessageChannel()
+    let closed = false
+    const close = mock(() => {
+      closed = true
+    })
+    const surface = {
+      close,
+      get closed() {
+        return closed
+      },
+      postMessage: mock(() => undefined),
+      reveal: mock(() => undefined),
+      source: Object.create(null) as WindowProxy
+    }
+    channel.port1.start()
+    const closePort = spyOn(channel.port1, "close")
+    const result = waitForSliceWalletCeremonyMessage({
+      parse: (value) => value,
+      port: channel.port1,
+      retainSurface: () => true,
+      surface
+    })
+    channel.port2.postMessage({ type: "slice-wallet:test", version: 1 })
+    await expect(result).resolves.toEqual({
+      type: "slice-wallet:test",
+      version: 1
+    })
+    expect(close).not.toHaveBeenCalled()
+    expect(closePort).not.toHaveBeenCalled()
+    closed = true
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(closePort).toHaveBeenCalledTimes(1)
+    expect(close).not.toHaveBeenCalled()
+    channel.port2.close()
+  })
+
   for (const alreadyAborted of [false, true])
     it(`aborting closes an opened ceremony and ignores late approval (already aborted: ${alreadyAborted})`, async () => {
       const channel = new MessageChannel()

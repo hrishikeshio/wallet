@@ -1,9 +1,20 @@
 import { describe, expect, test } from "bun:test"
 import {
+  concat,
   createPublicClient,
   custom,
   decodeAbiParameters,
-  decodeFunctionData
+  decodeFunctionData,
+  encodeAbiParameters,
+  type Hex,
+  hashTypedData,
+  hexToNumber,
+  hexToString,
+  keccak256,
+  size,
+  slice,
+  stringToHex,
+  zeroHash
 } from "viem"
 import type { UserOperation } from "viem/account-abstraction"
 import { privateKeyToAccount } from "viem/accounts"
@@ -25,7 +36,11 @@ import {
 } from "../protocol/kernel"
 import { createKernelV4Account } from "./account"
 import { decodeKernelCalls, encodeKernelCalls } from "./execution"
-import { signKernelMessage, signKernelTypedData } from "./signatures"
+import {
+  signKernelMessage,
+  signKernelPermissionTypedData,
+  signKernelTypedData
+} from "./signatures"
 
 const accountAddress = "0x1111111111111111111111111111111111111111"
 const validatorAddress = "0x2222222222222222222222222222222222222222"
@@ -48,6 +63,89 @@ const createValidator = (
   getStubSignature: async () => "0x1234",
   signHash
 })
+
+/**
+ * The hash Kernel v0.4.0 checks a `TypedDataSign` signature against
+ * (`src/lib/ERC1271.sol`, from Solady): `TypedDataSign(Name contents,…)`
+ * followed by `contentsType`, both read from the signature's appended
+ * `contentsDescription`.
+ */
+const rebuildKernelTypedDataHash = (signature: Hex) => {
+  const length = hexToNumber(slice(signature, size(signature) - 2))
+  const appended = slice(signature, size(signature) - (0x42 + length))
+  const appDomainSeparator = slice(appended, 0, 32)
+  const contents = slice(appended, 32, 64)
+  const description = hexToString(slice(appended, 64, 64 + length))
+  const nameStart = description.endsWith(")")
+    ? undefined
+    : description.lastIndexOf(")") + 1
+  const contentsName =
+    nameStart === undefined
+      ? description.slice(0, description.indexOf("("))
+      : description.slice(nameStart)
+  const contentsType =
+    nameStart === undefined ? description : description.slice(0, nameStart)
+  const typeHash = keccak256(
+    stringToHex(
+      `TypedDataSign(${contentsName} contents,string name,string version,uint256 chainId,address verifyingContract,bytes32 salt)${contentsType}`
+    )
+  )
+  const structHash = keccak256(
+    encodeAbiParameters(
+      [
+        { type: "bytes32" },
+        { type: "bytes32" },
+        { type: "bytes32" },
+        { type: "bytes32" },
+        { type: "uint256" },
+        { type: "address" },
+        { type: "bytes32" }
+      ],
+      [
+        typeHash,
+        contents,
+        keccak256(stringToHex("Kernel")),
+        keccak256(stringToHex("0.4.0")),
+        BigInt(base.id),
+        accountAddress,
+        zeroHash
+      ]
+    )
+  )
+  return {
+    applicationHash: keccak256(
+      concat(["0x1901", appDomainSeparator, contents])
+    ),
+    hash: keccak256(concat(["0x1901", appDomainSeparator, structHash]))
+  }
+}
+
+/** ERC-8395 grants nest `AudiencePermission`, which sorts before `Delegation`. */
+const nestedTypedData = {
+  domain: {
+    chainId: base.id,
+    name: "ERC-8128 Delegation",
+    verifyingContract: target,
+    version: "1"
+  },
+  message: {
+    audiencePermissions: [
+      { audience: "https://api.example", permissions: ["base"] }
+    ],
+    issuer: `eip155:${base.id}:${accountAddress}`
+  },
+  primaryType: "Delegation",
+  types: {
+    AudiencePermission: [
+      { name: "audience", type: "string" },
+      { name: "permissions", type: "string[]" }
+    ],
+    Delegation: [
+      { name: "issuer", type: "string" },
+      { name: "audiencePermissions", type: "AudiencePermission[]" }
+    ]
+  }
+} as const
 
 describe("internal Kernel v4 adapter", () => {
   test("round-trips exact single and batch execution modes", () => {
@@ -301,5 +399,53 @@ describe("internal Kernel v4 adapter", () => {
     }
 
     expect(wrappedChainIds).toEqual([base.id, base.id])
+  })
+
+  test("signs nested typed data as Kernel rebuilds it", async () => {
+    const signedHashes: Hex[] = []
+    const signature = await signKernelTypedData({
+      account: accountAddress,
+      chainId: base.id,
+      source: nestedTypedData,
+      validator: createValidator(async (hash) => {
+        signedHashes.push(hash)
+        return "0x1234"
+      })
+    })
+    const permissionSigner = privateKeyToAccount(`0x${"66".repeat(32)}`)
+    const permissionSignature = await signKernelPermissionTypedData({
+      account: accountAddress,
+      chainId: base.id,
+      permission: {
+        id: "0x12345678",
+        policies: [],
+        signer: {
+          account: {
+            ...permissionSigner,
+            signMessage: async ({ message }) => {
+              if (
+                typeof message === "string" ||
+                typeof message.raw !== "string"
+              )
+                throw new Error("Expected a raw hash.")
+              signedHashes.push(message.raw)
+              return "0x1234"
+            }
+          },
+          address: permissionSigner.address,
+          data: "0x",
+          stubSignature: "0x1234"
+        }
+      },
+      source: nestedTypedData
+    })
+
+    const applicationHash = hashTypedData(nestedTypedData)
+    expect(signedHashes).toHaveLength(2)
+    for (const [index, wrapped] of [signature, permissionSignature].entries()) {
+      const rebuilt = rebuildKernelTypedDataHash(wrapped)
+      expect(rebuilt.applicationHash).toBe(applicationHash)
+      expect(rebuilt.hash).toBe(signedHashes[index])
+    }
   })
 })

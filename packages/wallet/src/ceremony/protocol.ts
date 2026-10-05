@@ -1,12 +1,11 @@
 import {
+  parseSliceWalletCheckoutGrant,
   parseSliceWalletPolicyDescriptor,
   parseSliceWalletUnsignedUserOperation
 } from "../frame/protocol"
-import { parseSliceWalletCheckoutLimits } from "../protocol/execution/checkoutLimits"
 import {
   assertSliceWalletAccountIndex,
   getSliceWalletP256SignerId,
-  type SliceWalletCheckoutGrant,
   type SliceWalletFrameSession,
   type SliceWalletKernelTypedData,
   type SliceWalletPermissionAuthorization,
@@ -30,10 +29,10 @@ import type {
   SliceWalletCeremonyRevealMessage,
   SliceWalletCeremonyRootResponse,
   SliceWalletCeremonyRootSignRequest,
-  SliceWalletOnboardingDismissedMessage,
   SliceWalletRootSignatureRequest
 } from "../types"
 import {
+  accountNameValue,
   addressValue,
   assertKeys,
   hexValue,
@@ -156,39 +155,6 @@ const stringArray = (
   return parsed
 }
 
-const parseCheckoutGrant = (
-  value: SliceWalletProtocolValue
-): SliceWalletCheckoutGrant => {
-  const input = record(value, "Checkout grant")
-  assertKeys(
-    input,
-    ["allowanceUsdMicros", "coSignerAddress"],
-    ["budgetPeriodSec", "limits"]
-  )
-  const allowanceUsdMicros = stringValue(
-    input.allowanceUsdMicros,
-    "Checkout allowance"
-  )
-  if (!/^\d+$/.test(allowanceUsdMicros) || BigInt(allowanceUsdMicros) <= 0n) {
-    throw new Error("Checkout allowance must be a positive integer.")
-  }
-  const budgetPeriodSec =
-    input.budgetPeriodSec === undefined
-      ? undefined
-      : integerValue(input.budgetPeriodSec, "Checkout budget period")
-  if (budgetPeriodSec !== undefined && budgetPeriodSec <= 0) {
-    throw new Error("Checkout budget period must be positive.")
-  }
-  return {
-    allowanceUsdMicros,
-    ...(input.limits === undefined
-      ? {}
-      : { limits: parseSliceWalletCheckoutLimits(input.limits) }),
-    ...(budgetPeriodSec === undefined ? {} : { budgetPeriodSec }),
-    coSignerAddress: addressValue(input.coSignerAddress, "Checkout co-signer")
-  }
-}
-
 export const parseSliceWalletFrameSession = (
   value: SliceWalletProtocolValue
 ): SliceWalletFrameSession => {
@@ -221,7 +187,7 @@ export const parseSliceWalletFrameSession = (
   const checkout =
     input.checkout === undefined
       ? undefined
-      : parseCheckoutGrant(input.checkout)
+      : parseSliceWalletCheckoutGrant(input.checkout)
   if ((grantKind === "checkout") !== (checkout !== undefined)) {
     throw new Error("Checkout session metadata does not match its grant kind.")
   }
@@ -411,20 +377,6 @@ export const parseSliceWalletCeremonyActivatedMessage = (
   }
 }
 
-export const parseSliceWalletOnboardingDismissedMessage = (
-  value: SliceWalletProtocolValue
-): SliceWalletOnboardingDismissedMessage => {
-  const input = record(value, "Onboarding dismissal")
-  assertKeys(input, ["nonce", "type", "version"])
-  if (input.type !== "slice-wallet:onboarding-dismissed" || input.version !== 1)
-    throw new Error("Onboarding dismissal is invalid.")
-  return {
-    nonce: hexValue(input.nonce, "Ceremony nonce", 32),
-    type: input.type,
-    version: 1
-  }
-}
-
 export const parseSliceWalletCeremonyResponse = (
   value: SliceWalletProtocolValue
 ): SliceWalletCeremonyResponse => {
@@ -500,31 +452,24 @@ export const parseSliceWalletCeremonyAccountMessage = (
   value: SliceWalletProtocolValue
 ): SliceWalletCeremonyAccountMessage => {
   const input = record(value, "Ceremony account response")
+  // The account and what builds it from the public registry record, and its
+  // name: nothing else about the user (its recovery among others) is part
+  // of a connection.
   assertKeys(
     input,
-    ["account", "accountIndex", "credentialIdHash", "nonce", "type", "version"],
-    ["extension", "recovery", "onboarding"]
+    [
+      "account",
+      "accountIndex",
+      "credentialIdHash",
+      "name",
+      "nonce",
+      "type",
+      "version"
+    ],
+    ["extension"]
   )
   if (input.type !== "slice-wallet:ceremony-account" || input.version !== 1) {
     throw new Error("Ceremony account response is invalid.")
-  }
-  if (input.onboarding !== undefined && typeof input.onboarding !== "boolean")
-    throw new Error("Ceremony onboarding flag is invalid.")
-  let recovery: SliceWalletCeremonyAccountMessage["recovery"]
-  if (input.recovery !== undefined) {
-    const recoveryInput = record(input.recovery, "Recovery enrollment")
-    assertKeys(recoveryInput, ["permissionId", "signerAddress"])
-    recovery = {
-      permissionId: hexValue(
-        recoveryInput.permissionId,
-        "Recovery permission id",
-        4
-      ),
-      signerAddress: addressValue(
-        recoveryInput.signerAddress,
-        "Recovery signer address"
-      )
-    }
   }
   return {
     account: addressValue(input.account, "Wallet account"),
@@ -536,10 +481,9 @@ export const parseSliceWalletCeremonyAccountMessage = (
       "Credential id hash",
       32
     ),
+    name: accountNameValue(input.name, "Account name"),
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     ...(input.extension === undefined ? {} : { extension: input.extension }),
-    ...(recovery === undefined ? {} : { recovery }),
-    ...(input.onboarding === undefined ? {} : { onboarding: input.onboarding }),
     type: "slice-wallet:ceremony-account",
     version: 1
   }

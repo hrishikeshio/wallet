@@ -1,4 +1,5 @@
 import { bytesToHex } from "viem"
+import { isSliceWalletCheckoutLimitUpdate } from "../protocol/execution/checkoutLimits"
 import type {
   SliceWalletFrameSession,
   SliceWalletPermissionAuthorization,
@@ -10,7 +11,6 @@ import type {
   AuthorizeSliceWalletSessionsParameters
 } from "../types"
 import { toSliceWalletCeremonyError } from "../userRejectedRequest"
-import { isSliceWalletCheckoutLimitUpdate } from "./bridgeCheckout"
 import {
   requireSliceWalletPopupGesture,
   SliceWalletUserGestureRequiredError
@@ -198,6 +198,9 @@ export const authorizeSliceWalletSession = async ({
     }
     const channel = await openSliceWalletCeremonyChannel({
       brokerAvailable: ceremonyBroker !== undefined,
+      // Reports the approval window for "Show window".
+      ceremonyBroker,
+      ceremonyKind: "grant",
       document,
       idOrigin: normalizedIdOrigin,
       mode,
@@ -287,6 +290,9 @@ export const authorizeSliceWalletSessions = async ({
     }
     const channel = await openSliceWalletCeremonyChannel({
       brokerAvailable: ceremonyBroker !== undefined,
+      // Reports the approval window for "Show window".
+      ceremonyBroker,
+      ceremonyKind: "grant",
       document,
       idOrigin: normalizedIdOrigin,
       mode,

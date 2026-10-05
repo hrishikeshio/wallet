@@ -11,6 +11,7 @@ import { getSliceWalletUserOperationDeclaredGasCeiling } from "./executionSafety
 import { decodeSliceWalletRootUserOperationCalls } from "./protocol/calls"
 import { sliceWalletEntryPoint } from "./protocol/constants"
 import type { SliceWalletProtocolValue } from "./protocol/index"
+import { isSliceWalletUserOperationSponsored } from "./protocol/sponsorship"
 import { collectSliceWalletSimulationAssetChanges } from "./simulationAssets"
 import {
   getSliceWalletSimulationPlan,
@@ -575,8 +576,8 @@ export const simulateSliceWalletRootUserOperation = async ({
   const walletBalanceDelta = after.nativeBalance - before.nativeBalance
   const entryPointDepositDelta =
     after.entryPointDeposit - before.entryPointDeposit
-  const walletGasCost =
-    userOperation.paymaster === undefined ? replay.gasCost : 0n
+  const sponsored = isSliceWalletUserOperationSponsored(userOperation)
+  const walletGasCost = sponsored ? 0n : replay.gasCost
   // handleOps may move prefund from the wallet into its EntryPoint deposit.
   // Recombine both balances and add paid gas to isolate execution value only.
   const nativeExecutionDelta =
@@ -650,7 +651,7 @@ export const simulateSliceWalletRootUserOperation = async ({
       actualGasCost: replay.gasCost.toString(),
       entryPointDepositAfter: after.entryPointDeposit.toString(),
       entryPointDepositBefore: before.entryPointDeposit.toString(),
-      gasPayer: userOperation.paymaster === undefined ? "wallet" : "paymaster",
+      gasPayer: sponsored ? "paymaster" : "wallet",
       walletBalanceAfter: after.nativeBalance.toString(),
       walletBalanceBefore: before.nativeBalance.toString()
     },

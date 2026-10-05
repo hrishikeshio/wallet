@@ -235,6 +235,7 @@ export const createRecoveryPermissionAccount = async ({
   factoryVersion,
   getFactoryArgs,
   recoveryPrivateKey,
+  recoverySigner,
   recoverySignerAddress,
   recoveryTimelock
 }: CreateRecoveryPermissionAccountParameters) => {
@@ -245,6 +246,7 @@ export const createRecoveryPermissionAccount = async ({
     guardian: recoveryTimelock?.guardian,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
     recoveryPrivateKey,
+    ...(recoverySigner === undefined ? {} : { recoverySigner }),
     recoverySignerAddress
   })
   const account = await createRecoveryKernelAccount({
@@ -272,6 +274,7 @@ export const createDeployedRecoveryPermissionAccount = async ({
   client,
   factoryVersion,
   recoveryPrivateKey,
+  recoverySigner,
   recoverySignerAddress,
   recoveryTimelock
 }: CreateDeployedRecoveryPermissionAccountParameters) => {
@@ -282,6 +285,7 @@ export const createDeployedRecoveryPermissionAccount = async ({
     guardian: recoveryTimelock?.guardian,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
     recoveryPrivateKey,
+    ...(recoverySigner === undefined ? {} : { recoverySigner }),
     recoverySignerAddress
   })
   const account = await createRecoveryKernelAccount({
@@ -417,7 +421,10 @@ export const buildRecoveryPermissionUninstallCalls = async ({
 export const buildRecoveryEnableTypedData = async (
   parameters: Omit<
     CreateRecoveryPermissionAccountParameters,
-    "enableSignature" | "getFactoryArgs" | "recoveryPrivateKey"
+    | "enableSignature"
+    | "getFactoryArgs"
+    | "recoveryPrivateKey"
+    | "recoverySigner"
   >
 ) => {
   const permission = createRecoveryPermission({

@@ -38,6 +38,8 @@ export type SliceWalletProviderRpcErrorData = {
 export type SliceWalletProviderEventMap = {
   /** The account ceremony has rendered; host opening indicators may stop. */
   connectReady: null
+  /** A connection changed the account's name (`accountName`). */
+  accountNameChanged: string | null
   accountsChanged: readonly Address[]
   chainChanged: Hex
   connect: { chainId: Hex }
@@ -46,8 +48,14 @@ export type SliceWalletProviderEventMap = {
 }
 
 export type SliceWalletEip1193Provider = {
-  /** Wait for optional post-connection onboarding without delaying account events. */
-  waitForOnboarding?: () => Promise<void>
+  /**
+   * The connected account's name as Slice ID showed it when it last
+   * connected (its label there), or null when it has none or nothing is
+   * connected. A rename in Slice ID arrives with the next connection through
+   * Slice ID (`accountNameChanged`). Absent where the provider cannot know
+   * it, as with the Chromium extension's.
+   */
+  readonly accountName?: string | null
   /** Best-effort hosted-dialog preparation; never requests a credential or connects. */
   prewarmConnect?: (options?: {
     chainId?: number

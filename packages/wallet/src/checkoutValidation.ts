@@ -4,8 +4,8 @@ import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import {
   decodeSliceWalletRootUserOperationCalls,
   encodeSliceWalletCheckoutPermissionInstallCall,
-  getWalletPolicyHash,
   isKernelRootValidationNonce,
+  isSliceWalletCheckoutLimitUpdate,
   type SliceWalletFrameSession,
   sliceWalletEntryPoint,
   type WalletCall
@@ -70,17 +70,7 @@ export const assertSliceWalletPreparedCheckout = (
   if (
     checkoutSession !== undefined &&
     (offered === undefined ||
-      checkoutSession.account.toLowerCase() !== offered.account.toLowerCase() ||
-      checkoutSession.chainId !== offered.chainId ||
-      checkoutSession.publicKey.toLowerCase() !==
-        offered.publicKey.toLowerCase() ||
-      checkoutSession.permissionId.toLowerCase() !==
-        offered.permissionId.toLowerCase() ||
-      checkoutSession.checkout?.coSignerAddress.toLowerCase() !==
-        offered.checkout?.coSignerAddress.toLowerCase() ||
-      checkoutSession.checkout?.limits === undefined ||
-      getWalletPolicyHash(checkoutSession.policy) !==
-        getWalletPolicyHash(offered.policy))
+      !isSliceWalletCheckoutLimitUpdate(checkoutSession, offered))
   )
     throw new SliceWalletOperationValidationError(
       "Prepared checkout changed its offered permission."

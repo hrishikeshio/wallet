@@ -113,9 +113,22 @@ export const createSliceCheckoutPolicyDescriptor = ({
   chainId,
   expiresAt,
   startsAt = getWalletPermissionValidAfter(),
-  tokenAddresses: _tokenAddresses = []
+  tokenAddresses
 }: CreateSliceCheckoutPolicyParameters): WalletPolicyDescriptor => {
   const productsModuleAddress = getProductsModuleAddress(chainId)
+  const approveRule = (target: Address): WalletPolicyCallRule => ({
+    parameterRules: [
+      {
+        condition: "equal",
+        offset: 0,
+        params: [pad(productsModuleAddress, { size: 32 })]
+      },
+      createPositiveAmountRule(32)
+    ],
+    selector: approveSelector,
+    target,
+    valueLimit: 0n
+  })
   const buyerRule = {
     condition: "equal" as const,
     offset: 0,
@@ -136,19 +149,11 @@ export const createSliceCheckoutPolicyDescriptor = ({
         target: productsModuleAddress,
         valueLimit: maxUint256
       },
-      {
-        parameterRules: [
-          {
-            condition: "equal",
-            offset: 0,
-            params: [pad(productsModuleAddress, { size: 32 })]
-          },
-          createPositiveAmountRule(32)
-        ],
-        selector: approveSelector,
-        target: walletPolicyWildcardTarget,
-        valueLimit: 0n
-      }
+      // No list: Slice Products may take any token (the co-signer prices every
+      // approval in dollars). A list keeps approvals to exactly those tokens.
+      ...(tokenAddresses === undefined
+        ? [approveRule(walletPolicyWildcardTarget)]
+        : uniqueAddresses(tokenAddresses).map(approveRule))
     ],
     chainId,
     grantKind: "checkout",
@@ -167,33 +172,23 @@ export const assertSliceCheckoutPolicyDescriptor = (
   }
 
   const productsModuleAddress = getProductsModuleAddress(normalized.chainId)
-  const tokenAddresses = normalized.calls
-    .filter(
-      (call) =>
-        call.selector === approveSelector &&
-        call.target.toLowerCase() !== productsModuleAddress.toLowerCase()
-    )
-    .map((call) => call.target)
+  const approvals = normalized.calls.filter(
+    (call) =>
+      call.selector === approveSelector &&
+      call.target.toLowerCase() !== productsModuleAddress.toLowerCase()
+  )
   const expected = createSliceCheckoutPolicyDescriptor({
     account: normalized.account,
     chainId: normalized.chainId,
     expiresAt: normalized.validUntil,
     startsAt: normalized.validAfter,
-    tokenAddresses
-  })
-
-  const legacyExpected = {
-    ...expected,
-    calls: expected.calls.flatMap((call) =>
+    ...(approvals.some((call) =>
       isAddressEqual(call.target, walletPolicyWildcardTarget)
-        ? uniqueAddresses(tokenAddresses).map((target) => ({ ...call, target }))
-        : [call]
     )
-  }
-  if (
-    getWalletPolicyHash(normalized) !== getWalletPolicyHash(expected) &&
-    getWalletPolicyHash(normalized) !== getWalletPolicyHash(legacyExpected)
-  ) {
+      ? {}
+      : { tokenAddresses: approvals.map((call) => call.target) })
+  })
+  if (getWalletPolicyHash(normalized) !== getWalletPolicyHash(expected)) {
     throw new Error("Checkout wallet policy contains unsupported authority.")
   }
   return normalized

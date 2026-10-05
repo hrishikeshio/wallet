@@ -147,23 +147,37 @@ const createRotation = () => ({
 })
 
 describe("portable wallet provider storage", () => {
-  test("persists indexed accounts", () => {
+  test("persists indexed accounts with their name", () => {
     const storage = new MemoryStorage()
-    writeStoredSliceWalletAccount(storage, {
+    const stored = {
       accountAddress: account,
       accountIndex: 7,
       createdAt: "2026-01-01T00:00:00.000Z",
       credentialIdHash: `0x${"33".repeat(32)}`,
       factoryVersion: "slice-kernel-v4-ep09-r1",
+      name: "Work",
       publicKey,
       recoveryPermissionId: null,
       recoverySignerAddress: null,
       registrationKind: "initial"
-    })
+    } as const
+    writeStoredSliceWalletAccount(storage, stored)
     expect(readStoredSliceWalletAccount(storage)).toMatchObject({
       accountAddress: account,
-      accountIndex: 7
+      accountIndex: 7,
+      name: "Work"
     })
+    writeStoredSliceWalletAccount(storage, { ...stored, name: null })
+    expect(readStoredSliceWalletAccount(storage)?.name).toBeNull()
+    // A stored name that a connection could not have carried is dropped
+    // with the account, as any other corrupt field.
+    for (const name of [" Work", "x".repeat(65), "Work\u202e", 7]) {
+      storage.setItem(
+        "slice.wallet.provider.v4.account",
+        JSON.stringify({ ...stored, name })
+      )
+      expect(readStoredSliceWalletAccount(storage)).toBeNull()
+    }
   })
 
   test("rejects an unknown persisted deployment selector", () => {
@@ -175,6 +189,7 @@ describe("portable wallet provider storage", () => {
         createdAt: "2026-01-01T00:00:00.000Z",
         credentialIdHash: `0x${"33".repeat(32)}`,
         factoryVersion: "4.0",
+        name: null,
         publicKey,
         recoveryPermissionId: null,
         recoverySignerAddress: null,

@@ -1,5 +1,6 @@
 export * from "./execution/commerce"
 export * from "./execution/kernelPasskey"
+export * from "./execution/utils/bundlerRejection"
 export * from "./execution/utils/sliceAccountClient"
 export * from "./execution/utils/sliceBundler"
 export * from "./execution/utils/slicePaymaster"

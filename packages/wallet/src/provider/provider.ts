@@ -394,6 +394,22 @@ export const createSliceWalletProviderInternal = (
     onConnectReady: () => emit("connectReady", null)
   })
   let connectGeneration = 0
+  const readAccountName = () => {
+    try {
+      return runtime.getAccountName()
+    } catch {
+      return null
+    }
+  }
+  // The name arrives with each connection through Slice ID and is stored
+  // with the account; listeners hear when a connection changed it.
+  let knownAccountName = readAccountName()
+  const syncAccountName = () => {
+    const name = readAccountName()
+    if (name === knownAccountName) return
+    knownAccountName = name
+    emit("accountNameChanged", name)
+  }
 
   const connect = async (appLogo?: string, allowWalletSelection = false) => {
     const generation = connectGeneration
@@ -406,6 +422,7 @@ export const createSliceWalletProviderInternal = (
       emit("connect", { chainId })
       emit("accountsChanged", [wallet.rootAccount.address])
     }
+    syncAccountName()
     return wallet.rootAccount.address
   }
 
@@ -416,7 +433,11 @@ export const createSliceWalletProviderInternal = (
       emit("accountsChanged", [])
       emit("disconnect", { code: 4900, message: "Slice Wallet disconnected." })
     }
-    await cleanup
+    try {
+      await cleanup
+    } finally {
+      syncAccountName()
+    }
   }
 
   const switchAccount = async () => {
@@ -429,6 +450,7 @@ export const createSliceWalletProviderInternal = (
     ) {
       emit("accountsChanged", [account])
     }
+    syncAccountName()
     return account
   }
 
@@ -444,6 +466,7 @@ export const createSliceWalletProviderInternal = (
         emit("connect", { chainId: numberToHex(runtime.chainId) })
         emit("accountsChanged", [account])
       }
+      syncAccountName()
       return {
         account,
         ...(result.extension === undefined
@@ -537,6 +560,7 @@ export const createSliceWalletProviderInternal = (
           message: "Slice Wallet permissions revoked."
         })
       }
+      syncAccountName()
       return null
     }
     if (method === "wallet_switchEthereumChain") {
@@ -728,12 +752,14 @@ export const createSliceWalletProviderInternal = (
   }
 
   return {
+    get accountName() {
+      return readAccountName()
+    },
     cancelPendingCeremony: () => {
       // getAccounts may still be hydrating before a ceremony exists to abort.
       connectGeneration++
       runtime.cancelPendingCeremony()
     },
-    waitForOnboarding: () => runtime.waitForOnboarding(),
     prewarmConnect: (options) => runtime.prewarmConnect(options),
     cancelPrewarm: () => runtime.cancelPrewarm(),
     connectWithExtension,

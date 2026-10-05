@@ -1,11 +1,13 @@
 import { hexToBytes, isHex } from "viem"
 import { parseSliceWalletFrameRequest } from "../frame/protocol"
-import { parseSliceWalletCheckoutLimits } from "../protocol/execution"
+import {
+  isSliceWalletCheckoutLimitUpdate,
+  parseSliceWalletCheckoutLimits
+} from "../protocol/execution"
 import type {
   SliceWalletFrameSession,
   SliceWalletProtocolValue
 } from "../protocol/index"
-import { getWalletPolicyHash } from "../protocol/policy"
 import type {
   SliceWalletBridgeCheckoutLimitsRequest,
   SliceWalletBridgeCheckoutLimitsResponse
@@ -42,37 +44,6 @@ export const parseSliceWalletBridgeCheckoutLimitsRequest = (
     type: "slice-wallet:bridge-update-checkout-limits",
     version: 1
   }
-}
-
-/** Only reviewed budgets may change; account, key, policy, expiry and co-signer remain bound. */
-export const isSliceWalletCheckoutLimitUpdate = (
-  session: SliceWalletFrameSession,
-  expected: SliceWalletFrameSession
-) => {
-  if (
-    session.grantKind !== "checkout" ||
-    expected.grantKind !== "checkout" ||
-    session.checkout?.limits === undefined ||
-    expected.checkout === undefined
-  )
-    return false
-  const limits = parseSliceWalletCheckoutLimits(session.checkout.limits)
-  return (
-    session.account.toLowerCase() === expected.account.toLowerCase() &&
-    session.chainId === expected.chainId &&
-    session.expiresAt === expected.expiresAt &&
-    session.permissionId.toLowerCase() ===
-      expected.permissionId.toLowerCase() &&
-    session.publicKey.toLowerCase() === expected.publicKey.toLowerCase() &&
-    session.signerId.toLowerCase() === expected.signerId.toLowerCase() &&
-    getWalletPolicyHash(session.policy) ===
-      getWalletPolicyHash(expected.policy) &&
-    session.checkout.coSignerAddress.toLowerCase() ===
-      expected.checkout.coSignerAddress.toLowerCase() &&
-    session.checkout.allowanceUsdMicros ===
-      (limits.monthlyUsdMicros ?? limits.dailyUsdMicros) &&
-    session.checkout.budgetPeriodSec === undefined
-  )
 }
 
 export const parseSliceWalletBridgeCheckoutLimitsResponse = (

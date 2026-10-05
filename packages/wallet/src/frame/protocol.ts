@@ -97,7 +97,8 @@ const grantKindValue = (value: SliceWalletProtocolValue): WalletGrantKind => {
   return value
 }
 
-const parseCheckoutGrant = (
+/** One checkout grant parser for frame and ceremony messages; a zero co-signer can never sign. */
+export const parseSliceWalletCheckoutGrant = (
   value: SliceWalletProtocolValue
 ): SliceWalletCheckoutGrant => {
   const input = record(value, "Checkout grant")
@@ -315,7 +316,7 @@ export const parseSliceWalletFrameRequest = (
     const checkout =
       params.checkout === undefined
         ? undefined
-        : parseCheckoutGrant(params.checkout)
+        : parseSliceWalletCheckoutGrant(params.checkout)
     if ((policy.grantKind === "checkout") !== (checkout !== undefined)) {
       throw new Error(
         "Checkout policy and checkout grant metadata must be provided together."

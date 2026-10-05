@@ -1,9 +1,44 @@
 import { encodeAbiParameters, keccak256 } from "viem"
+import { getWalletPolicyHash } from "../policy"
 import type {
+  SliceWalletCheckoutGrant,
   SliceWalletCheckoutLimits,
+  SliceWalletFrameSession,
   SliceWalletProtocolValue
 } from "../types/frame"
 import { parseWalletAllowanceUsdMicros } from "./allowance"
+
+/** What an app offers when it names no Faster checkout budget: $250 a month. */
+export const sliceWalletDefaultCheckoutLimits: SliceWalletCheckoutLimits = {
+  monthlyUsdMicros: "250000000"
+}
+
+/** The single allowance figure older readers use: the monthly budget, else the daily one. */
+export const getSliceWalletCheckoutAllowanceUsdMicros = (
+  limits: SliceWalletCheckoutLimits
+) => {
+  const allowance = limits.monthlyUsdMicros ?? limits.dailyUsdMicros
+  if (allowance === undefined)
+    throw new Error("Select a daily or monthly checkout limit.")
+  return allowance
+}
+
+/** The same checkout session with reviewed budgets; key, co-signer, policy and expiry stay bound. */
+export const withSliceWalletCheckoutLimits = <
+  Session extends SliceWalletFrameSession & {
+    checkout: SliceWalletCheckoutGrant
+  }
+>(
+  session: Session,
+  limits: SliceWalletCheckoutLimits
+): Session => ({
+  ...session,
+  checkout: {
+    coSignerAddress: session.checkout.coSignerAddress,
+    allowanceUsdMicros: getSliceWalletCheckoutAllowanceUsdMicros(limits),
+    limits
+  }
+})
 
 /** Inclusive/exclusive boundaries of the UTC calendar window containing this timestamp. */
 export const getSliceWalletCheckoutLimitWindow = (
@@ -74,5 +109,36 @@ export const hashSliceWalletCheckoutLimits = (
         BigInt(parsed.monthlyUsdMicros ?? "0")
       ]
     )
+  )
+}
+
+/** Only reviewed budgets may change; account, key, policy, expiry and co-signer remain bound. */
+export const isSliceWalletCheckoutLimitUpdate = (
+  session: SliceWalletFrameSession,
+  expected: SliceWalletFrameSession
+) => {
+  if (
+    session.grantKind !== "checkout" ||
+    expected.grantKind !== "checkout" ||
+    session.checkout?.limits === undefined ||
+    expected.checkout === undefined
+  )
+    return false
+  const limits = parseSliceWalletCheckoutLimits(session.checkout.limits)
+  return (
+    session.account.toLowerCase() === expected.account.toLowerCase() &&
+    session.chainId === expected.chainId &&
+    session.expiresAt === expected.expiresAt &&
+    session.permissionId.toLowerCase() ===
+      expected.permissionId.toLowerCase() &&
+    session.publicKey.toLowerCase() === expected.publicKey.toLowerCase() &&
+    session.signerId.toLowerCase() === expected.signerId.toLowerCase() &&
+    getWalletPolicyHash(session.policy) ===
+      getWalletPolicyHash(expected.policy) &&
+    session.checkout.coSignerAddress.toLowerCase() ===
+      expected.checkout.coSignerAddress.toLowerCase() &&
+    session.checkout.allowanceUsdMicros ===
+      getSliceWalletCheckoutAllowanceUsdMicros(limits) &&
+    session.checkout.budgetPeriodSec === undefined
   )
 }
