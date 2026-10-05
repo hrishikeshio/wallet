@@ -130,6 +130,17 @@ export const kernelAccountAbi = [
   kernelValidationManagementAbi[2]
 ] as const
 
+/** Kernel v4's root validation (c960b42 `ValidationManager.root()`). */
+export const kernelRootAbi = [
+  {
+    inputs: [],
+    name: "root",
+    outputs: [{ name: "", type: "bytes21" }],
+    stateMutability: "view",
+    type: "function"
+  }
+] as const
+
 export const kernelValidationInfoAbi = [
   {
     inputs: [{ name: "vId", type: "bytes21" }],
