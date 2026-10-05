@@ -65,25 +65,25 @@ const canonicalContracts = {
     version: "0.9"
   },
   kernelStaker: {
-    address: "0x58e2fd56990250b0ee784d15905c9856209226ae",
+    address: "0x86fAC7B296707Dac891956C41Fd6EfE8357e5f91",
     initCodeHash:
-      "0x15ffa4371818c1b8e2ce98d157e1d6c0c2e230c7d473af14ddb621cd4cb09bae"
+      "0x6940599721df0f3ddf78313ed632e28afa2e38e069ce46f4a7930c7e193ecbda"
   },
   kernelImplementation: {
-    address: "0xc842fe2ac44046ae3cef033a16c67a9bc287cbd2",
+    address: "0x6250926dd0309d9DeAaEb4a2c413dA5F3C4de37a",
     initCodeHash:
-      "0x91b218fcd1d196f8d2e4ad7b34c1cf2175f50ecfb9e280f6fe5eb9069ab6bcb3",
+      "0xc05362c7ed211851196215c2f61a5448d34669ae6153ca52994cfd3a7efb89d5",
     version: "0.4.0"
   },
   kernelImmutableEcdsa: {
-    address: "0x6f0999265b6e1dfbe875f104548b875a99a65d37",
+    address: "0x03E2b3C7aab4080935f1E396337a19E0e5f3389a",
     initCodeHash:
-      "0x674820f5863657e1af42697645a152caa510f4acab17dda817de8f73561e051e"
+      "0x8ee46ecea199c5212e894a4a259dbafad6296f1e696b8364b012381eac48b6af"
   },
   kernelFactory: {
-    address: "0xa299a4efee7bbfb2ea5668b30218c45fff78356c",
+    address: "0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d",
     initCodeHash:
-      "0x9aaa8f211d7cdbb662c6add6c5068dd0bd992c403d09a62be36b82446c251495"
+      "0x0aded6c617c56c2613afd7361d232d74dc937d78662f38c14e1848d891437070"
   },
   webAuthnRootValidator: {
     address: "0x7ab16Ff354AcB328452F1D445b3Ddee9a91e9e69",
@@ -97,7 +97,7 @@ const canonicalContracts = {
     address: "0x6A6F069E2a08c2468e7724Ab3250CdBFBA14D4FF"
   },
   erc6492BootstrapFactory: {
-    address: "0x776D66A5889CEEf1A85deCB9c40e43C36c829d97"
+    address: "0xFCd047fd83cC5860764E37De1e13Bf4202Cb1816"
   },
   callPolicy: {
     address: "0x85770b902D1e503D5f5141d9eaC16d0d08eEaDd2",

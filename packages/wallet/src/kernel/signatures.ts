@@ -22,8 +22,22 @@ import type {
 import {
   encodeKernelPermissionSignature,
   getKernelDomain,
+  kernelValidationType,
   kernelVersion
 } from "../protocol/kernel"
+
+/**
+ * Kernel's ERC-1271 parser reads the validation type from the first byte:
+ * root signatures follow it directly, permission signatures follow the
+ * four-byte permission id.
+ */
+const kernelRootSignaturePrefix = numberToHex(kernelValidationType.root, {
+  size: 1
+})
+const kernelPermissionSignaturePrefix = numberToHex(
+  kernelValidationType.permission,
+  { size: 1 }
+)
 
 const kernelPersonalSignTypes = {
   PersonalSign: [{ name: "prefixed", type: "bytes" }]
@@ -64,7 +78,7 @@ export const signKernelMessage = async ({
     purpose: "message",
     typedData: toKernelProtocolTypedData(typedData)
   })
-  return concat(["0x00", "0x00", signature])
+  return concat([kernelRootSignaturePrefix, signature])
 }
 
 export const signKernelPermissionMessage = async ({
@@ -90,7 +104,7 @@ export const signKernelPermissionMessage = async ({
       message: { raw: hashTypedData(typedData) }
     })
   })
-  return concat(["0x00", "0x02", permission.id, signature])
+  return concat([kernelPermissionSignaturePrefix, permission.id, signature])
 }
 
 const toWrappedTypedData = (
@@ -212,8 +226,7 @@ export const signKernelTypedData = async ({
     }
   )
   return concat([
-    "0x00",
-    "0x00",
+    kernelRootSignaturePrefix,
     wrapKernelTypedDataSignature(source, signature)
   ])
 }
@@ -239,8 +252,7 @@ export const signKernelPermissionTypedData = async ({
     })
   })
   return concat([
-    "0x00",
-    "0x02",
+    kernelPermissionSignaturePrefix,
     permission.id,
     wrapKernelTypedDataSignature(source, signature)
   ])

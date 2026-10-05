@@ -84,9 +84,6 @@ const acceptedKernelSignerModules = [
   sliceWalletKernelAddresses.webAuthnSignerV004,
   sliceWalletKernelAddresses.weightedP256Signer
 ] as const
-const kernelNoHookInstalledSentinel: Address =
-  "0x0000000000000000000000000000000000000001"
-
 const normalizeAddress = (address: string) => address.toLowerCase()
 
 const isAcceptedProductsModuleFunction = (functionName: string) =>
@@ -196,12 +193,11 @@ const isAcceptedKernelInstall = (install: {
 }) => {
   if (!isAcceptedKernelModule(install.moduleType, install.module)) return false
   if (install.moduleType !== 6n) return true
-  if (size(install.internalData) !== 28) return false
-  const hook = slice(install.internalData, 4, 24) as Address
+  // `permissionId ‖ execute`: the signer grants its permission the execute
+  // selector alone.
   return (
-    (isAddressEqual(hook, zeroAddress) ||
-      isAddressEqual(hook, kernelNoHookInstalledSentinel)) &&
-    slice(install.internalData, 24, 28) === kernelPermissionExecuteSelector
+    size(install.internalData) === 8 &&
+    slice(install.internalData, 4, 8) === kernelPermissionExecuteSelector
   )
 }
 

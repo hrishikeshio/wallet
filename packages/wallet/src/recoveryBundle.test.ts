@@ -36,7 +36,7 @@ const payload = {
   chainId: 8453,
   credentialId: "credential-id",
   credentialPublicKey: `0x04${"22".repeat(64)}`,
-  factory: "0xa299a4efee7bbfb2ea5668b30218c45fff78356c",
+  factory: "0x3d6d678742e276b6388fd06c1b8ecd19e2d64c2d",
   factoryVersion: sliceWalletCurrentDeploymentProfileId,
   recoveryPermissionId: "0x12345678",
   recoveryPrivateKey: `0x${"33".repeat(32)}`,

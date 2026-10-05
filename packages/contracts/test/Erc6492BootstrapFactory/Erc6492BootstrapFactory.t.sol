@@ -39,7 +39,11 @@ contract Erc6492BootstrapFactoryTest is Test {
         bytes32 salt = keccak256("slice.kernel.erc6492-bootstrap-factory.v1");
         assertEq(
             vm.computeCreate2Address(salt, keccak256(type(Erc6492BootstrapFactory).creationCode)),
-            0x776D66A5889CEEf1A85deCB9c40e43C36c829d97
+            0xFCd047fd83cC5860764E37De1e13Bf4202Cb1816
         );
+    }
+
+    function testTargetsPinnedKernelFactory() public view {
+        assertEq(bootstrap.KERNEL_FACTORY(), 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d);
     }
 }

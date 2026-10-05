@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //
 // Vendored from zerodevapp/kernel at commit
-// f2a84a332ec5a722e7e95a0d64601905c3c87fe9:
-// https://github.com/zerodevapp/kernel/blob/f2a84a332ec5a722e7e95a0d64601905c3c87fe9/src/interfaces/IERC7579Account.sol
+// c960b42d2ed4adb0d5328f6e762962debdf8e57a:
+// https://github.com/zerodevapp/kernel/blob/c960b42d2ed4adb0d5328f6e762962debdf8e57a/src/interfaces/IERC7579Account.sol
 // Source modification below this header:
 // - Retained only the execute(bytes32,bytes) selector used by Slice policies.
 pragma solidity ^0.8.21;

@@ -91,7 +91,6 @@ const preparedEnableSimulationSignature = encodeKernelEnableSignature({
     {
       internalData: concat([
         simulationPermissionId,
-        zeroAddress,
         kernelPermissionExecuteSelector
       ]),
       module: sliceWalletKernelAddresses.weightedP256Signer,
@@ -123,7 +122,6 @@ const preparedExecutionEnableSignature = encodeKernelEnableSignature({
     {
       internalData: concat([
         simulationPermissionId,
-        zeroAddress,
         kernelPermissionExecuteSelector
       ]),
       module: sliceWalletKernelAddresses.weightedP256Signer,

@@ -10,8 +10,7 @@ import {
   type Hex,
   keccak256,
   numberToHex,
-  pad,
-  zeroAddress
+  pad
 } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
 import { anvil, base } from "viem/chains"
@@ -169,11 +168,7 @@ const encodeInstallPermission = () =>
           moduleType: 5n
         },
         {
-          internalData: concat([
-            "0x12345678",
-            zeroAddress,
-            kernelPermissionExecuteSelector
-          ]),
+          internalData: concat(["0x12345678", kernelPermissionExecuteSelector]),
           module: sliceWalletKernelAddresses.ecdsaSigner,
           moduleData: "0x",
           moduleType: 6n

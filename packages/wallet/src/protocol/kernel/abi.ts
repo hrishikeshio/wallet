@@ -102,6 +102,28 @@ export const kernelAccountAbi = [
   kernelValidationManagementAbi[2]
 ] as const
 
+export const kernelValidationInfoAbi = [
+  {
+    inputs: [{ name: "vId", type: "bytes21" }],
+    name: "validationInfo",
+    outputs: [
+      {
+        components: [
+          { name: "nonce", type: "uint32" },
+          { name: "installed", type: "bool" },
+          { name: "scopedExecutionHook", type: "address" },
+          { name: "signer", type: "address" },
+          { name: "policies", type: "address[]" }
+        ],
+        name: "info",
+        type: "tuple"
+      }
+    ],
+    stateMutability: "view",
+    type: "function"
+  }
+] as const
+
 export const kernelWebAuthnValidatorLifecycleAbi = [
   {
     inputs: [{ name: "data", type: "bytes" }],

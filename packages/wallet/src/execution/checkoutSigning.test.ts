@@ -109,4 +109,49 @@ describe("shared browser and hosted checkout signer", () => {
       "not currently valid"
     )
   })
+  it("opens the session strictly after validAfter, as EntryPoint v0.9 does", async () => {
+    const at = (timestamp: number) =>
+      createSliceWalletCheckoutSigner({
+        appOrigin: "https://id.slice.so",
+        privateKey: key.privateKey,
+        session,
+        now: () => timestamp
+      })
+    const { validAfter } = session.policy
+    await expect(
+      at(validAfter).signCheckoutProposal({
+        ...params,
+        validUntil: validAfter + 60
+      })
+    ).rejects.toThrow("not currently valid")
+    await expect(
+      at(validAfter).signCoSignRequest({
+        challenge: `0x${"22".repeat(32)}`,
+        challengeExpiresAt: validAfter + 60,
+        challengeIssuedAt: validAfter,
+        delegationId: "delegation",
+        session: params.session,
+        userOperation: {
+          callData: params.callData,
+          callGasLimit: 100_000n,
+          maxFeePerGas: 1n,
+          maxPriorityFeePerGas: 1n,
+          nonce: 0n,
+          preVerificationGas: 50_000n,
+          sender: account,
+          verificationGasLimit: 100_000n
+        },
+        validUntil: validAfter + 60,
+        windowEndExclusive: validAfter + 86_400,
+        windowId: "window",
+        windowStart: validAfter
+      })
+    ).rejects.toThrow("not currently valid")
+    await expect(
+      at(validAfter + 1).signCheckoutProposal({
+        ...params,
+        validUntil: validAfter + 61
+      })
+    ).resolves.toMatchObject({ signature: expect.any(String) })
+  })
 })

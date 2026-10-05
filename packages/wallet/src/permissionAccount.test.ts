@@ -2,10 +2,7 @@ import { describe, expect, mock, test } from "bun:test"
 import { createPublicClient, custom, decodeFunctionData, type Hex } from "viem"
 import type { UserOperation } from "viem/account-abstraction"
 import { base } from "viem/chains"
-import {
-  createSliceWalletPermissionAccount,
-  isSliceWalletPermissionInstalled
-} from "./permissionAccount"
+import { createSliceWalletPermissionAccount } from "./permissionAccount"
 import {
   buildSliceWalletPermissionInstallCalls,
   buildSliceWalletPermissionRevocationCalls,
@@ -79,23 +76,6 @@ const checkoutSession = {
 } satisfies SliceWalletFrameSession
 
 describe("Kernel v4 permission lifecycle", () => {
-  test("matches configured permission identity", () => {
-    expect(
-      isSliceWalletPermissionInstalled({
-        configuredSigner: signer,
-        expectedSigner: signer,
-        selectorAllowed: true
-      })
-    ).toBe(true)
-    expect(
-      isSliceWalletPermissionInstalled({
-        configuredSigner: signer,
-        expectedSigner: signer,
-        selectorAllowed: false
-      })
-    ).toBe(false)
-  })
-
   test("installs policies before the signer in one package batch", async () => {
     const result = await buildSliceWalletPermissionInstallCalls({
       account,

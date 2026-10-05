@@ -155,6 +155,28 @@ describe("transport-neutral scoped signing", () => {
     expect(signer).not.toHaveBeenCalled()
   })
 
+  test("opens the session strictly after validAfter, as EntryPoint v0.9 does", async () => {
+    const signer = mock(signHash)
+    await expect(
+      signSliceWalletScopedUserOperation({
+        session,
+        userOperation: operation,
+        now: policy.validAfter,
+        signHash: signer
+      })
+    ).rejects.toThrow("validity")
+    expect(signer).not.toHaveBeenCalled()
+    await expect(
+      signSliceWalletScopedUserOperation({
+        session,
+        userOperation: operation,
+        now: policy.validAfter + 1,
+        signHash: signer
+      })
+    ).resolves.toMatchObject({ userOperationHash: expect.any(String) })
+    expect(signer).toHaveBeenCalledTimes(1)
+  })
+
   test("constructs an executable management account without a browser frame", async () => {
     const scopedSigner = mock(signHash)
     const wallet = await createSliceWalletPermissionAccount({

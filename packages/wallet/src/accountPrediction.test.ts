@@ -30,10 +30,10 @@ const parameters = {
 } as const
 
 const vectors = [
-  [0n, "0xC5A8dFe2e816F248872Fba4C54cD14C9Dd97De87"],
-  [1n, "0x3D68B7B7550C3bF65f4DA046ebe6fbD24BC1f37a"],
-  [7n, "0x34623E7ecA87C5b6E6968a49d2ecd3AD6cee5BA1"],
-  [31n, "0x18340ea1474E222305a84ed8f684D50ff76C6294"]
+  [0n, "0xC483315A7cee24c9A17Edf1376422794Bb6Ab520"],
+  [1n, "0x21974C478644690a2f738fF3d890c32e2c8861d9"],
+  [7n, "0x26363446967Ff5d1c9eDAC0618121a1C899145de"],
+  [31n, "0x95CbD8e22c7f26191246152FDF475E8DbC29a3AC"]
 ] as const
 
 const client = createPublicClient({
@@ -125,7 +125,7 @@ describe("KernelUUPS v4 account prediction", () => {
   })
   test("matches pinned release factory vectors", async () => {
     expect(sliceWalletKernelProxyInitCodeHash).toBe(
-      "0x95b9b5003472f9fd900f2a6ac4b9afdfa2c4188e6bcc115d2fc87bf420846ed8"
+      "0x167e60dd0cd6ae8988480f17105fd43b3d007f2867f5d901586b77a4bda87b8f"
     )
     for (const [index, address] of vectors) {
       expect(

@@ -1,12 +1,4 @@
-import {
-  type Address,
-  concat,
-  type Hex,
-  isAddressEqual,
-  isHex,
-  slice,
-  zeroAddress
-} from "viem"
+import { concat, type Hex, isHex, slice, zeroAddress } from "viem"
 import type { UserOperation } from "viem/account-abstraction"
 import { createKernelV4Account } from "./kernel/account"
 import {
@@ -47,16 +39,6 @@ const assertSessionMode = (
     throw new Error("Checkout wallet session is missing co-signer metadata.")
   }
 }
-
-export const isSliceWalletPermissionInstalled = ({
-  configuredSigner,
-  expectedSigner,
-  selectorAllowed
-}: {
-  configuredSigner: Address
-  expectedSigner: Address
-  selectorAllowed: boolean
-}) => selectorAllowed && isAddressEqual(configuredSigner, expectedSigner)
 
 const createPermission = ({
   mode,

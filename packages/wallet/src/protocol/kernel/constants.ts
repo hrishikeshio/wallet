@@ -14,7 +14,6 @@ export const kernelEntryPoint = {
 export const kernelModuleType = {
   executor: 2n,
   fallback: 3n,
-  hook: 4n,
   policy: 5n,
   signer: 6n,
   validator: 1n

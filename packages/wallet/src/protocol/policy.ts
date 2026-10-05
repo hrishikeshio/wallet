@@ -1,6 +1,5 @@
 import {
   type Address,
-  concat,
   encodeAbiParameters,
   encodePacked,
   type Hex,
@@ -626,19 +625,16 @@ export const toWalletPermissionPolicies = (
   return policies
 }
 
+/** The policies Kernel records for a permission, in install order. */
 export const getWalletPermissionInstallConfiguration = (
   descriptor: WalletPolicyDescriptor
-) => {
-  const policies = toWalletPermissionPolicies(descriptor)
-  return {
-    permissionFlag: "0x0002" as const,
-    policies: policies.map((policy) => ({
-      configuration: policy.data,
-      identity: concat(["0x0000", policy.address]),
-      type: policy.kind
-    }))
-  }
-}
+) => ({
+  policies: toWalletPermissionPolicies(descriptor).map((policy) => ({
+    address: policy.address,
+    configuration: policy.data,
+    type: policy.kind
+  }))
+})
 
 const equalAddressRule = (offset: number, address: Address) => ({
   condition: "equal" as const,

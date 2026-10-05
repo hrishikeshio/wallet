@@ -38,24 +38,45 @@ import {
   signSliceWalletP256,
   toSliceWalletDeviceSigner
 } from "@slicekit/wallet"
-import { encodeKernelInstallPackagesCall } from "@slicekit/wallet/kernel"
+import {
+  encodeKernelInstallPackagesCall,
+  encodeKernelPermissionUninstallCalls,
+  getKernelPermissionInstallState,
+  getKernelPermissionInstalls,
+  getKernelPermissionValidationId,
+  getKernelSelectorAllowanceSlot,
+  kernelAccountAbi,
+  kernelModuleType,
+  kernelPermissionExecuteSelector,
+  kernelValidationInfoAbi
+} from "@slicekit/wallet/kernel"
 import {
   type Address,
+  BaseError,
   bytesToHex,
+  ContractFunctionRevertedError,
+  concat,
   createPublicClient,
   createTestClient,
   createWalletClient,
+  encodeAbiParameters,
   encodeFunctionData,
   erc20Abi,
+  getAddress,
   type Hex,
   hashMessage,
   hashTypedData,
+  hexToBigInt,
   hexToBytes,
   http,
+  keccak256,
+  pad,
+  parseAbi,
   parseEther,
   parseEventLogs,
   parseGwei,
   sha256,
+  slice,
   stringToHex,
   zeroAddress
 } from "viem"
@@ -74,6 +95,7 @@ import {
   toAccount
 } from "viem/accounts"
 import { base } from "viem/chains"
+import { signKernelPermissionMessage } from "../../src/kernel/signatures"
 import {
   buildRecoveryPermissionInitConfig,
   buildSliceWalletPermissionEnableTypedData,
@@ -91,6 +113,7 @@ import {
   hashSliceWalletWeightedP256CoSign,
   hashSliceWalletWeightedP256Proposal
 } from "../../src/protocol/server"
+import type { SliceKernelPermission } from "../../src/protocol/types/kernel"
 
 const forkRpcUrl = process.env.KERNEL_PASSKEY_FORK_RPC_URL
 const forkSubmitterPrivateKey =
@@ -220,16 +243,19 @@ const installP256PrecompileFallback = async () => {
 
 const buildUserOperation = async ({
   account,
-  calls,
+  callData,
+  calls = [],
   factoryArgs = {}
 }: {
   account: OperationAccount
-  calls: ForkCalls
+  /** Raw account call data, signed in place of encoded `calls`. */
+  callData?: Hex
+  calls?: ForkCalls
   factoryArgs?: Awaited<ReturnType<ForkAccount["getFactoryArgs"]>>
 }) => {
   const fees = await createForkPublicClient().estimateFeesPerGas()
   const unsigned = {
-    callData: await account.encodeCalls(calls),
+    callData: callData ?? (await account.encodeCalls(calls)),
     callGasLimit: 2_000_000n,
     ...factoryArgs,
     maxFeePerGas: fees.maxFeePerGas ?? parseGwei("1"),
@@ -1371,4 +1397,582 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       )
     ).rejects.toThrow()
   }, 300_000)
+})
+
+const kernelPolicyProbeArtifact = new URL(
+  "../../../contracts/wallet/out/KernelPolicyProbe.sol/KernelPolicyProbe.json",
+  import.meta.url
+)
+const kernelPolicyProbeAbi = parseAbi([
+  "function snapshots(address account) view returns ((bool policyInstalled, bool signerInstalled, bool validationInstalled)[])"
+])
+const kernelPolicySignatureAbi = parseAbi([
+  "function checkSignaturePolicy(bytes32 id, address sender, bytes32 hash, bytes sig) view returns (uint256)"
+])
+const kernelValidateUserOpAbi = parseAbi([
+  "function validateUserOp((address sender, uint256 nonce, bytes initCode, bytes callData, bytes32 accountGasLimits, uint256 preVerificationGas, bytes32 gasFees, bytes paymasterAndData, bytes signature) userOp, bytes32 userOpHash, uint256 missingAccountFunds) payable returns (uint256 validationData)"
+])
+const erc1271Abi = parseAbi([
+  "function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)"
+])
+const erc1271MagicValue = "0x1626ba7e"
+const kernelExecuteUserOpSelector = "0x8dd7712f"
+const kernelValidateUserOpSelector = "0x19822f7c"
+const kernelUnauthorizedCallDataError = "0x8e1817ff"
+
+const createForkTestClient = () =>
+  createTestClient({ chain: base, mode: "anvil", transport: http(rpcUrl) })
+
+const deployForkAccount = async () => {
+  const created = await createForkAccount()
+  await depositToEntryPoint(created.account.address)
+  expect(
+    await submitUserOperation(
+      await buildUserOperation({
+        account: created.account,
+        calls: [{ data: "0x", to: recipient, value: 0n }],
+        factoryArgs: await created.account.getFactoryArgs()
+      })
+    )
+  ).toBe(true)
+  return created
+}
+
+/** The reason EntryPoint reports for a UserOperation it rejects in validation. */
+const getHandleOpsRejection = async (userOperation: UserOperation<"0.9">) => {
+  try {
+    await createForkPublicClient().simulateContract({
+      abi: entryPoint09Abi,
+      account: submitter,
+      address: entryPoint09Address,
+      args: [[toPackedUserOperation(userOperation)], submitter.address],
+      functionName: "handleOps",
+      gas: 10_000_000n
+    })
+  } catch (error) {
+    const reverted =
+      error instanceof BaseError
+        ? error.walk((cause) => cause instanceof ContractFunctionRevertedError)
+        : null
+    if (reverted instanceof ContractFunctionRevertedError) {
+      return {
+        errorName: reverted.data?.errorName,
+        inner: reverted.data?.args?.[2] as Hex | undefined,
+        reason: reverted.data?.args?.[1] as string | undefined
+      }
+    }
+    throw error
+  }
+  throw new Error("EntryPoint accepted the UserOperation.")
+}
+
+/** ERC-1271 as verifiers apply it: a revert is an invalid signature. */
+const isValidForkSignature = (account: Address, hash: Hex, signature: Hex) =>
+  createForkPublicClient()
+    .readContract({
+      abi: erc1271Abi,
+      address: account,
+      args: [hash, signature],
+      functionName: "isValidSignature"
+    })
+    .then(
+      (result) => result === erc1271MagicValue,
+      () => false
+    )
+
+/** Installs the policy probe fixture (built by the fork runner) at a fresh address. */
+const installKernelPolicyProbe = async (label: string) => {
+  const artifact = (await Bun.file(kernelPolicyProbeArtifact).json()) as {
+    deployedBytecode: { object: Hex }
+  }
+  const probe = getAddress(
+    slice(keccak256(stringToHex(`${label}-${accountSeed}`)), 12)
+  )
+  await createForkTestClient().setCode({
+    address: probe,
+    bytecode: artifact.deployedBytecode.object
+  })
+  return probe
+}
+
+const mineAt = async (timestamp: number) => {
+  const testClient = createForkTestClient()
+  await testClient.setNextBlockTimestamp({ timestamp: BigInt(timestamp) })
+  await testClient.mine({ blocks: 1 })
+}
+
+runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
+  beforeAll(async () => {
+    await installP256PrecompileFallback()
+  })
+
+  it("rejects a failed root enable signature before installing the permission", async () => {
+    const publicClient = createForkPublicClient()
+    const { account: rootAccount, credential: rootCredential } =
+      await deployForkAccount()
+    const deviceKey = await generateSliceWalletP256KeyPair()
+    const forgedRootKey = await generateSliceWalletP256KeyPair()
+    const deviceCredential = {
+      credentialIdHash: sha256(
+        stringToHex(`slice-kernel-v4-forged-enable-${accountSeed}`)
+      ),
+      publicKey: deviceKey.publicKeyHex
+    }
+    const signDeviceChallenge = (challenge: Hex) =>
+      encodeSliceWalletSyntheticWebAuthnSignature({
+        chainId: base.id,
+        challenge,
+        key: deviceKey.privateKey,
+        origin: "https://id.slice.so",
+        rpId: "id.slice.so",
+        usePrecompiled: false
+      })
+    const deviceSigner = toSliceWalletDeviceSigner({
+      account: toAccount({
+        address: zeroAddress,
+        signMessage: ({ message }) =>
+          signDeviceChallenge(
+            typeof message === "string"
+              ? hashMessage(message)
+              : typeof message.raw === "string"
+                ? message.raw
+                : bytesToHex(message.raw)
+          ),
+        signTransaction: async () => {
+          throw new Error("Device permissions cannot sign transactions.")
+        },
+        signTypedData: (typedData) =>
+          signDeviceChallenge(hashTypedData(typedData))
+      }),
+      credential: deviceCredential
+    })
+    const enableTypedData = await buildSliceWalletDeviceEnableTypedData({
+      account: rootAccount.address,
+      chainId: base.id,
+      client: publicClient,
+      credential: deviceCredential,
+      signer: deviceSigner
+    })
+    // The enable digest is right, but another passkey signs it.
+    const forgedEnableSignature =
+      await encodeSliceWalletSyntheticWebAuthnSignature({
+        chainId: base.id,
+        challenge: hashTypedData(enableTypedData),
+        key: forgedRootKey.privateKey,
+        origin: "https://id.slice.so",
+        rpId: "id.slice.so",
+        usePrecompiled: false
+      })
+    const deviceAccount = await createSliceWalletDeviceKernelAccount({
+      account: rootAccount.address,
+      accountIndex: 0n,
+      chainId: base.id,
+      client: publicClient,
+      credential: deviceCredential,
+      enableSignature: forgedEnableSignature,
+      rootCredential,
+      signer: deviceSigner
+    })
+    const userOperation = await buildUserOperation({
+      account: deviceAccount,
+      calls: [{ data: "0x", to: recipient, value: 0n }]
+    })
+    expect(userOperation.nonce >> 248n).toBe(8n)
+    const devicePermission = deviceAccount.permission
+    if (devicePermission === undefined) {
+      throw new Error("The device account is missing its permission.")
+    }
+    const stateBefore = await getKernelPermissionInstallState({
+      account: rootAccount.address,
+      client: publicClient,
+      permission: devicePermission
+    })
+    expect(stateBefore.installed).toBe(false)
+
+    // EntryPoint discards a failed bundle, so call validateUserOp as it would
+    // and keep the state: the forged signature must not have installed anything.
+    const testClient = createForkTestClient()
+    await testClient.impersonateAccount({ address: entryPoint09Address })
+    await testClient.setBalance({
+      address: entryPoint09Address,
+      value: parseEther("1")
+    })
+    const validation = {
+      abi: kernelValidateUserOpAbi,
+      account: entryPoint09Address,
+      address: rootAccount.address,
+      args: [
+        toPackedUserOperation(userOperation),
+        getUserOperationHash({
+          chainId: base.id,
+          entryPointAddress: entryPoint09Address,
+          entryPointVersion: "0.9",
+          userOperation
+        }),
+        0n
+      ],
+      functionName: "validateUserOp"
+    } as const
+    const { result } = await publicClient.simulateContract(validation)
+    expect(result).toBe(1n)
+    const hash = await createWalletClient({
+      account: entryPoint09Address,
+      chain: base,
+      transport: http(rpcUrl)
+    }).writeContract({ ...validation, gas: 3_000_000n })
+    await testClient.stopImpersonatingAccount({ address: entryPoint09Address })
+    expect(
+      (await publicClient.waitForTransactionReceipt({ hash })).status
+    ).toBe("success")
+    await expect(
+      getKernelPermissionInstallState({
+        account: rootAccount.address,
+        client: publicClient,
+        permission: devicePermission
+      })
+    ).resolves.toEqual(stateBefore)
+  }, 240_000)
+
+  it("revokes permission authority before Kernel runs uninstall callbacks", async () => {
+    const publicClient = createForkPublicClient()
+    const { account: rootAccount } = await deployForkAccount()
+    const probe = await installKernelPolicyProbe("lifecycle-probe")
+    const permission = {
+      id: slice(keccak256(probe), 0, 4),
+      policies: [{ address: probe, data: "0x", kind: "sudo" }],
+      signer: { address: probe, data: "0x" }
+    } as const
+    const validationId = getKernelPermissionValidationId(permission.id)
+    const readValidation = () =>
+      publicClient.readContract({
+        abi: kernelValidationInfoAbi,
+        address: rootAccount.address,
+        args: [validationId],
+        functionName: "validationInfo"
+      })
+    const readSelectorGrant = async (selector: Hex) =>
+      hexToBigInt(
+        (await publicClient.getStorageAt({
+          address: rootAccount.address,
+          slot: getKernelSelectorAllowanceSlot({ selector, validationId })
+        })) ?? "0x0"
+      )
+
+    expect(
+      await submitUserOperation(
+        await buildUserOperation({
+          account: rootAccount,
+          calls: [
+            {
+              data: encodeKernelInstallPackagesCall(
+                getKernelPermissionInstalls(permission)
+              ),
+              to: rootAccount.address,
+              value: 0n
+            }
+          ]
+        })
+      )
+    ).toBe(true)
+    const installed = await readValidation()
+    expect(installed).toMatchObject({
+      installed: true,
+      policies: [probe],
+      scopedExecutionHook: zeroAddress,
+      signer: probe
+    })
+    // The eight-byte signer data grants execute alone: the 20 zero bytes the
+    // pre-c960b42 layout carried would also have granted selector 0x00000000.
+    expect(await readSelectorGrant(kernelPermissionExecuteSelector)).toBe(
+      BigInt(installed.nonce)
+    )
+    expect(await readSelectorGrant("0x00000000")).toBe(0n)
+
+    expect(
+      await submitUserOperation(
+        await buildUserOperation({
+          account: rootAccount,
+          calls: encodeKernelPermissionUninstallCalls(
+            rootAccount.address,
+            permission
+          )
+        })
+      )
+    ).toBe(true)
+    expect(
+      await publicClient.readContract({
+        abi: kernelPolicyProbeAbi,
+        address: probe,
+        args: [rootAccount.address],
+        functionName: "snapshots"
+      })
+    ).toEqual([
+      // Policy callback: the policy is gone while the signer still holds.
+      {
+        policyInstalled: false,
+        signerInstalled: true,
+        validationInstalled: true
+      },
+      // Signer callback: the permission no longer validates anything.
+      {
+        policyInstalled: false,
+        signerInstalled: false,
+        validationInstalled: false
+      }
+    ])
+    await expect(readValidation()).resolves.toMatchObject({
+      installed: false,
+      policies: [],
+      signer: zeroAddress
+    })
+  }, 240_000)
+
+  it("refuses to uninstall the root validator through another module type", async () => {
+    const publicClient = createForkPublicClient()
+    const { account: rootAccount, credential } = await deployForkAccount()
+    const rootPublicKey = parseSliceWalletUncompressedPublicKey(
+      credential.publicKey
+    )
+    const uninstallAs = (moduleType: bigint) => ({
+      data: encodeFunctionData({
+        abi: kernelAccountAbi,
+        args: [
+          moduleType,
+          sliceWalletKernelAddresses.webAuthnRootValidator,
+          encodeAbiParameters(
+            [{ type: "bytes" }, { type: "bytes" }],
+            ["0x", "0x"]
+          )
+        ],
+        functionName: "uninstallModule"
+      }),
+      to: rootAccount.address,
+      value: 0n
+    })
+
+    // The executor path used to run the validator's onUninstall unchecked,
+    // which erased the passkey and left the account without a root.
+    for (const moduleType of [
+      2n,
+      kernelModuleType.validator,
+      kernelModuleType.policy
+    ]) {
+      expect(
+        await submitUserOperation(
+          await buildUserOperation({
+            account: rootAccount,
+            calls: [uninstallAs(moduleType)]
+          })
+        )
+      ).toBe(false)
+    }
+    await expect(
+      getSliceWalletRootValidatorPublicKey({
+        account: rootAccount.address,
+        chainId: base.id,
+        client: publicClient
+      })
+    ).resolves.toEqual(rootPublicKey)
+    expect(
+      await submitUserOperation(
+        await buildUserOperation({
+          account: rootAccount,
+          calls: [{ data: "0x", to: recipient, value: 0n }]
+        })
+      )
+    ).toBe(true)
+  }, 240_000)
+
+  it("rejects nested executeUserOp and validateUserOp call data during validation", async () => {
+    const { account: rootAccount } = await deployForkAccount()
+    const execute = await rootAccount.encodeCalls([
+      { data: "0x", to: recipient, value: 0n }
+    ])
+    for (const callData of [
+      concat([
+        kernelExecuteUserOpSelector,
+        kernelExecuteUserOpSelector,
+        execute
+      ]),
+      concat([kernelValidateUserOpSelector, execute]),
+      concat([
+        kernelExecuteUserOpSelector,
+        kernelValidateUserOpSelector,
+        execute
+      ])
+    ]) {
+      const rejection = await getHandleOpsRejection(
+        await buildUserOperation({ account: rootAccount, callData })
+      )
+      expect(rejection.errorName).toBe("FailedOpWithRevert")
+      expect(rejection.reason).toStartWith("AA23")
+      expect(rejection.inner).toBe(kernelUnauthorizedCallDataError)
+    }
+  }, 240_000)
+
+  it("verifies one-byte ERC-1271 envelopes and opens permission signatures after validAfter", async () => {
+    const publicClient = createForkPublicClient()
+    const { account: rootAccount } = await deployForkAccount()
+    const typedData = {
+      domain: {
+        chainId: base.id,
+        name: "Slice Kernel fork",
+        verifyingContract: recipient,
+        version: "1"
+      },
+      message: { value: 7n },
+      primaryType: "Example",
+      types: { Example: [{ name: "value", type: "uint256" }] }
+    } as const
+    const rootSignature = await rootAccount.signTypedData(typedData)
+    expect(slice(rootSignature, 0, 1)).toBe("0x00")
+    const typedDataHash = hashTypedData(typedData)
+    expect(
+      await isValidForkSignature(
+        rootAccount.address,
+        typedDataHash,
+        rootSignature
+      )
+    ).toBe(true)
+    // The pre-c960b42 two-byte mode and type prefix no longer parses.
+    expect(
+      await isValidForkSignature(
+        rootAccount.address,
+        typedDataHash,
+        concat(["0x00", rootSignature])
+      )
+    ).toBe(false)
+
+    const sessionKey = await generateSliceWalletP256KeyPair()
+    const latest = Number((await publicClient.getBlock()).timestamp)
+    const validAfter = latest + 600
+    const validUntil = validAfter + 10
+    const sessionPublicKey = hexToBytes(sessionKey.publicKeyHex)
+    const signPermissionHash = (challenge: Hex) =>
+      encodeSliceWalletSyntheticWebAuthnSignature({
+        chainId: base.id,
+        challenge,
+        key: sessionKey.privateKey,
+        origin: "https://id.slice.so",
+        rpId: "id.slice.so",
+        usePrecompiled: false
+      })
+    const windowProbe = await installKernelPolicyProbe("window-probe")
+    const window = encodeAbiParameters(
+      [{ type: "uint48" }, { type: "uint48" }],
+      [validAfter, validUntil]
+    )
+    const permission = {
+      id: slice(keccak256(sessionKey.publicKeyHex), 0, 4),
+      policies: [
+        {
+          address: sliceWalletKernelAddresses.timestampPolicy,
+          data: window,
+          kind: "timestamp"
+        },
+        { address: windowProbe, data: window, kind: "sudo" }
+      ],
+      signer: {
+        account: toAccount({
+          address: zeroAddress,
+          signMessage: ({ message }) => {
+            if (typeof message === "string" || typeof message.raw !== "string")
+              throw new Error("Expected a raw hash.")
+            return signPermissionHash(message.raw)
+          },
+          signTransaction: async () => {
+            throw new Error("Permissions cannot sign transactions.")
+          },
+          signTypedData: async () => {
+            throw new Error("Permissions sign Kernel hashes only.")
+          }
+        }),
+        address: sliceWalletKernelAddresses.webAuthnSignerV004,
+        data: encodeAbiParameters(
+          [
+            {
+              components: [
+                { name: "pubKeyX", type: "uint256" },
+                { name: "pubKeyY", type: "uint256" }
+              ],
+              type: "tuple"
+            },
+            { type: "bytes32" }
+          ],
+          [
+            {
+              pubKeyX: hexToBigInt(bytesToHex(sessionPublicKey.slice(1, 33))),
+              pubKeyY: hexToBigInt(bytesToHex(sessionPublicKey.slice(33, 65)))
+            },
+            keccak256(sessionKey.publicKeyHex)
+          ]
+        ),
+        stubSignature: "0x"
+      }
+    } as const satisfies SliceKernelPermission
+    expect(
+      await submitUserOperation(
+        await buildUserOperation({
+          account: rootAccount,
+          calls: [
+            {
+              data: encodeKernelInstallPackagesCall(
+                getKernelPermissionInstalls(permission)
+              ),
+              to: rootAccount.address,
+              value: 0n
+            }
+          ]
+        })
+      )
+    ).toBe(true)
+    const message = "Slice Kernel v4 permission window"
+    const permissionSignature = await signKernelPermissionMessage({
+      account: rootAccount.address,
+      chainId: base.id,
+      message,
+      permission
+    })
+    expect(slice(permissionSignature, 0, 5)).toBe(
+      concat(["0x02", permission.id])
+    )
+    const messageHash = hashMessage(message)
+    // ZeroDev's TimestampPolicy bounds UserOperations only: its ERC-1271
+    // check returns no window, so the probe supplies one here.
+    expect(
+      await publicClient.readContract({
+        abi: kernelPolicySignatureAbi,
+        account: rootAccount.address,
+        address: sliceWalletKernelAddresses.timestampPolicy,
+        args: [
+          pad(permission.id, { dir: "right", size: 32 }),
+          rootAccount.address,
+          messageHash,
+          "0x"
+        ],
+        functionName: "checkSignaturePolicy"
+      })
+    ).toBe(0n)
+    const validAt = async (timestamp: number) => {
+      await mineAt(timestamp)
+      return isValidForkSignature(
+        rootAccount.address,
+        messageHash,
+        permissionSignature
+      )
+    }
+    // Kernel now checks ERC-1271 validity as EntryPoint v0.9 checks
+    // UserOperations: (validAfter, validUntil].
+    expect(await validAt(validAfter)).toBe(false)
+    expect(await validAt(validAfter + 1)).toBe(true)
+    expect(
+      await isValidForkSignature(
+        rootAccount.address,
+        messageHash,
+        concat(["0x00", permissionSignature])
+      )
+    ).toBe(false)
+    expect(await validAt(validUntil)).toBe(true)
+    expect(await validAt(validUntil + 1)).toBe(false)
+  }, 240_000)
 })

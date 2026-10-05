@@ -104,7 +104,6 @@ const encodeKernelAdministration = (
   functionName: "installModule" | "setNonce" | "uninstallModule",
   signerInternalData: Hex = concat([
     "0x12345678",
-    zeroAddress,
     kernelPermissionExecuteSelector
   ])
 ) => {
@@ -406,21 +405,23 @@ describe("classifySliceSmartAccountCall", () => {
     ).toBe("invalid")
   })
 
-  it("restricts signer installs to Kernel execute with the zero or selector hook", () => {
-    const hookSelector = "0x0000000000000000000000000000000000000001" as const
+  it("restricts signer installs to the Kernel execute selector alone", () => {
     expect(
       classify({
         data: encodeKernelAdministration(
           "installModule",
-          concat(["0x12345678", hookSelector, kernelPermissionExecuteSelector])
+          concat(["0x12345678", kernelPermissionExecuteSelector])
         ),
         root: true,
         target: sender
       })
     ).toBe("account")
     for (const internalData of [
-      concat(["0x12345678", otherAccount, kernelPermissionExecuteSelector]),
-      concat(["0x12345678", zeroAddress, "0x12345678"]),
+      // The pre-c960b42 hook slot would grant selector 0x00000000 five times.
+      concat(["0x12345678", zeroAddress, kernelPermissionExecuteSelector]),
+      concat(["0x12345678", kernelPermissionExecuteSelector, "0x00000000"]),
+      concat(["0x12345678", "0x00000000", kernelPermissionExecuteSelector]),
+      concat(["0x12345678", "0x12345678"]),
       "0x12345678"
     ] as const) {
       expect(

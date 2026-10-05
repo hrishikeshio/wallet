@@ -14,7 +14,7 @@ struct KernelInstall {
 /// @dev This factory is stateless and verification-only. ERC-4337 deployment
 /// continues to use the canonical KernelFactory directly.
 contract Erc6492BootstrapFactory {
-    address public constant KERNEL_FACTORY = 0xA299A4eFee7BBFb2Ea5668b30218C45fff78356c;
+    address public constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
 
     /// @notice Mirrors and forwards the canonical Kernel v4 deployment call.
     /// @dev Unnamed arguments preserve KernelFactory's selector without decoding

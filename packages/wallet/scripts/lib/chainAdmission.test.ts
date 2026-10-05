@@ -7,13 +7,14 @@ import {
   hasVerifiedManagementAuthorityDeployment
 } from "./chainAdmission"
 
-const releaseCommit = "f2a84a332ec5a722e7e95a0d64601905c3c87fe9"
+const releaseCommit = "c960b42d2ed4adb0d5328f6e762962debdf8e57a"
 const runtimeCodeHashes = {
   authorizationRevocationRegistry: "0x1234",
   callPolicy: "0x1234",
   ecdsaSigner: "0x1234",
   entryPoint: "0x1234",
   kernelFactory: "0x1234",
+  kernelImmutableEcdsa: "0x1234",
   kernelImplementation: "0x1234",
   kernelStaker: "0x1234",
   p256Verifier: "0x1234",
@@ -59,6 +60,12 @@ describe("Kernel v4 chain admission", () => {
       hasCompleteSliceWalletAdmissionEvidence({
         ...admitted,
         runtimeCodeHashes: { ...runtimeCodeHashes, kernelFactory: null }
+      })
+    ).toBe(false)
+    expect(
+      hasCompleteSliceWalletAdmissionEvidence({
+        ...admitted,
+        runtimeCodeHashes: { ...runtimeCodeHashes, kernelImmutableEcdsa: null }
       })
     ).toBe(false)
   })

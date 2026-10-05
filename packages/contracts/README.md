@@ -20,7 +20,8 @@ This project owns five deployed contracts:
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification.
 
-The project also owns `deployments/addresses.json`, Foundry deployment and
+The project also owns `deployments/addresses.json`, the Kernel release
+manifest `deployments/kernel-v0.4.0.json`, Foundry deployment and
 local-seeding scripts, invariant/unit tests, and the pinned third-party
 Solidity dependencies needed to build the contracts.
 
@@ -30,11 +31,12 @@ runtime hashes in the manifest, while the source remains upstream.
 
 ## Upstream source pins
 
-- Kernel v4 interfaces and constants are pinned to `zerodevapp/kernel` commit
-  `f2a84a332ec5a722e7e95a0d64601905c3c87fe9`.
+- Kernel v4 is pinned to `zerodevapp/kernel` commit
+  `c960b42d2ed4adb0d5328f6e762962debdf8e57a` (PR #152). The vendored
+  interfaces and constants come from that commit.
 - ERC-4337 interfaces are pinned to the Account Abstraction 0.9 dependency at
   commit `86fcd84cf7263fe384d61d078ee747b16e69a496`, exactly as selected by that
-  Kernel release.
+  Kernel commit.
 - Policy and signer extension baselines are pinned to
   `zerodevapp/kernel-7579-plugins` commit
   `332deed6eeef3d6279cde50aa1d51eff53728bd4`.
@@ -42,6 +44,25 @@ runtime hashes in the manifest, while the source remains upstream.
 Vendored files identify their upstream path and pin in the header. Exact copies
 state that there are no source modifications; adapted files enumerate every
 intentional deviation before the Solidity source.
+
+## Kernel release artifacts
+
+Upstream's `releases/v0.4.0.json` predates the audit fixes and does not match
+the pinned commit, so Slice builds the four contracts it deploys (`Staker`,
+`KernelUUPS`, `KernelImmutableECDSA`, `KernelFactory`) itself:
+
+```bash
+bash ../scripts/build-kernel-release.sh          # rewrite the manifest
+bash ../scripts/build-kernel-release.sh --check  # verify it reproduces
+```
+
+The script fetches the pinned commit, requires Foundry 1.7.1, and builds with
+upstream's own `foundry.toml` (solc 0.8.33, via-IR, 200 optimizer runs,
+Prague, no CBOR metadata), refusing any other resolved settings. It writes
+`deployments/kernel-v0.4.0.json` in upstream's manifest shape: each contract's
+creation code, constructor arguments, init code, and CREATE2 address under the
+canonical deployer with salt zero. Local seeding deploys exactly that init
+code, and `addresses.json` pins the resulting addresses and init-code hashes.
 
 ## Relationship to the packages
 

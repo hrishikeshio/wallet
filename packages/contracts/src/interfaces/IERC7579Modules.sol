@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //
 // Vendored from zerodevapp/kernel at commit
-// f2a84a332ec5a722e7e95a0d64601905c3c87fe9:
-// https://github.com/zerodevapp/kernel/blob/f2a84a332ec5a722e7e95a0d64601905c3c87fe9/src/interfaces/IERC7579Modules.sol
+// c960b42d2ed4adb0d5328f6e762962debdf8e57a:
+// https://github.com/zerodevapp/kernel/blob/c960b42d2ed4adb0d5328f6e762962debdf8e57a/src/interfaces/IERC7579Modules.sol
 // No source modifications below this header.
 pragma solidity ^0.8.21;
 
@@ -65,13 +65,22 @@ interface IValidator is IModule {
 
 interface IExecutor is IModule {}
 
-interface IHook is IModule {
-    function preCheck(address msgSender, uint256 msgValue, bytes calldata msgData)
+interface IScopedExecutionHook is IModule {
+    /// @notice Runs before execution in a validation, executor, or selector scope.
+    /// @param id The Kernel-generated scoped execution-hook identifier.
+    /// @param caller The caller that entered the scoped execution path.
+    /// @param value The native value supplied to that execution path.
+    /// @param data The calldata being checked for the scoped execution path.
+    /// @return hookData Context passed unchanged to postCheck.
+    function preCheck(bytes32 id, address caller, uint256 value, bytes calldata data)
         external
         payable
         returns (bytes memory hookData);
 
-    function postCheck(bytes calldata hookData) external payable;
+    /// @notice Runs after execution in the same scope.
+    /// @param id The same identifier passed to preCheck.
+    /// @param hookData The context returned by preCheck.
+    function postCheck(bytes32 id, bytes calldata hookData) external payable;
 }
 
 interface IFallback is IModule {}
@@ -90,13 +99,4 @@ interface ISigner is IModule {
         payable
         returns (uint256);
     function checkSignature(bytes32 id, address sender, bytes32 hash, bytes calldata sig) external view returns (bytes4);
-}
-
-interface IStatelessValidatorWithSender is IModule {
-    function validateSignatureWithDataWithSender(
-        address sender,
-        bytes32 hash,
-        bytes calldata signature,
-        bytes calldata data
-    ) external view returns (bool);
 }

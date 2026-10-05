@@ -1,4 +1,13 @@
-import type { Address, ContractFunctionParameters } from "viem"
+import {
+  type Address,
+  type ContractFunctionParameters,
+  concat,
+  encodeAbiParameters,
+  type Hex,
+  keccak256,
+  numberToHex,
+  pad
+} from "viem"
 import { getCode, multicall } from "viem/actions"
 import { getAction } from "viem/utils"
 import type {
@@ -6,7 +15,51 @@ import type {
   SliceKernelPermissionData
 } from "../types/kernel"
 import { kernelAccountAbi } from "./abi"
+import { kernelValidationType } from "./constants"
 import { getKernelPermissionInstalls } from "./permission"
+
+/** `bytes32(uint256(keccak256("kernel.v4.validation")) - 1)` */
+const kernelValidationStorageSlot =
+  0xded5d420c407eac3c615e6abe13ab4a0bd7173e5045ea543765b46f0df6e260cn
+/** `ValidationStorage.allowed` follows `root` and `vInfo`. */
+const kernelSelectorAllowanceMappingSlot = kernelValidationStorageSlot + 2n
+
+/** The 21-byte Kernel `ValidationId` of a permission: type `0x02`, then its id. */
+export const getKernelPermissionValidationId = (permissionId: Hex) =>
+  pad(
+    concat([
+      numberToHex(kernelValidationType.permission, { size: 1 }),
+      permissionId
+    ]),
+    { dir: "right", size: 21 }
+  )
+
+/**
+ * Storage slot of `ValidationStorage.allowed[validationId][selector]`. Kernel
+ * exposes no view of selector grants; a selector is allowed while this slot
+ * holds the validation's current `ValidationInfo.nonce`.
+ */
+export const getKernelSelectorAllowanceSlot = ({
+  selector,
+  validationId
+}: {
+  selector: Hex
+  validationId: Hex
+}) =>
+  keccak256(
+    encodeAbiParameters(
+      [{ type: "bytes4" }, { type: "bytes32" }],
+      [
+        selector,
+        keccak256(
+          encodeAbiParameters(
+            [{ type: "bytes21" }, { type: "uint256" }],
+            [validationId, kernelSelectorAllowanceMappingSlot]
+          )
+        )
+      ]
+    )
+  )
 
 export const getKernelPermissionInstallState = async ({
   account,

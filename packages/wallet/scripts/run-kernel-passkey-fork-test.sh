@@ -49,6 +49,7 @@ done
   forge build src/signers/WeightedP256Signer.sol
   forge build src/policies/TimelockPolicy.sol
   forge build src/policies/SlicerRegistryPolicy.sol
+  forge build test/KernelPolicyProbe.sol
 )
 
 anvil --fork-url "${base_rpc_url}" --no-storage-caching --port "${fork_port}" --silent &

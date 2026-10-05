@@ -1,10 +1,4 @@
-import {
-  type Address,
-  bytesToBigInt,
-  hexToBytes,
-  isAddressEqual,
-  zeroAddress
-} from "viem"
+import { type Address, bytesToBigInt, hexToBytes, isAddressEqual } from "viem"
 import { getChainId, getCode, multicall } from "viem/actions"
 import { getAction } from "viem/utils"
 import { getSliceWalletDevicePermissionId } from "./deviceValidator"
@@ -12,7 +6,11 @@ import {
   getSliceWalletChainPolicy,
   predictSliceWalletKernelAccountAddress
 } from "./protocol/index"
-import { resolveSliceWalletDeployment } from "./protocol/kernel"
+import {
+  kernelAccountAbi,
+  kernelModuleType,
+  resolveSliceWalletDeployment
+} from "./protocol/kernel"
 import type { SliceWalletPublicClient } from "./types/account"
 import type {
   SliceWalletCredentialRowClassification,
@@ -32,25 +30,26 @@ const rootValidatorStorageAbi = [
   }
 ] as const
 
-const permissionConfigAbi = [
-  {
-    inputs: [{ name: "pId", type: "bytes4" }],
-    name: "permissionConfig",
-    outputs: [
-      {
-        components: [
-          { name: "permissionFlag", type: "bytes2" },
-          { name: "signer", type: "address" },
-          { name: "policyData", type: "bytes22[]" }
-        ],
-        name: "",
-        type: "tuple"
-      }
+/** Kernel reports the device permission's signer as installed only while it is the WebAuthn signer. */
+const getDevicePermissionSignerRead = ({
+  account,
+  chainId,
+  credentialIdHash
+}: {
+  account: Address
+  chainId: number
+  credentialIdHash: `0x${string}`
+}) =>
+  ({
+    abi: kernelAccountAbi,
+    address: account,
+    args: [
+      kernelModuleType.signer,
+      getSliceWalletChainPolicy(chainId).contracts.webAuthnSigner.address,
+      getSliceWalletDevicePermissionId(credentialIdHash)
     ],
-    stateMutability: "view",
-    type: "function"
-  }
-] as const
+    functionName: "isModuleInstalled"
+  }) as const
 
 const publicKeyCoordinates = (publicKey: `0x${string}`) => {
   const bytes = hexToBytes(publicKey)
@@ -72,30 +71,21 @@ export const isSliceWalletDevicePermissionActive = async ({
   client: SliceWalletPublicClient
   credentialIdHash: `0x${string}`
 }) => {
-  const config = await getAction(
+  const [installed] = await getAction(
     client,
     multicall,
     "multicall"
   )({
     allowFailure: false,
     contracts: [
-      {
-        abi: permissionConfigAbi,
-        address: account,
-        args: [getSliceWalletDevicePermissionId(credentialIdHash)],
-        functionName: "permissionConfig"
-      }
+      getDevicePermissionSignerRead({
+        account,
+        chainId,
+        credentialIdHash
+      })
     ]
   })
-  const permission = config[0]
-  return (
-    permission !== undefined &&
-    !isAddressEqual(permission.signer, zeroAddress) &&
-    isAddressEqual(
-      permission.signer,
-      getSliceWalletChainPolicy(chainId).contracts.webAuthnSigner.address
-    )
-  )
+  return installed === true
 }
 
 export const classifySliceWalletCredentialRows = async ({
@@ -220,32 +210,26 @@ export const classifySliceWalletCredentialRows = async ({
 
   if (deployedDeviceIndexes.length > 0) {
     try {
-      const expectedSigner =
-        getSliceWalletChainPolicy(chainId).contracts.webAuthnSigner.address
       const results = await getAction(
         client,
         multicall,
         "multicall"
       )({
         allowFailure: true,
-        contracts: deployedDeviceIndexes.map((index) => ({
-          abi: permissionConfigAbi,
-          address: rows[index]?.accountAddress,
-          args: [
-            getSliceWalletDevicePermissionId(rows[index]?.credentialIdHash)
-          ],
-          functionName: "permissionConfig"
-        }))
+        contracts: deployedDeviceIndexes.map((index) => {
+          const row = rows[index]
+          if (row === undefined) throw new Error("Credential row is missing.")
+          return getDevicePermissionSignerRead({
+            account: row.accountAddress,
+            chainId,
+            credentialIdHash: row.credentialIdHash
+          })
+        })
       })
       results.forEach((result, resultIndex) => {
         const rowIndex = deployedDeviceIndexes[resultIndex]
         if (rowIndex === undefined || result.status === "failure") return
-        statuses[rowIndex] = isAddressEqual(
-          result.result.signer,
-          expectedSigner
-        )
-          ? "active"
-          : "inactive"
+        statuses[rowIndex] = result.result === true ? "active" : "inactive"
       })
     } catch {
       // The prefilled unavailable status is intentionally preserved.

@@ -4,8 +4,7 @@ import {
   encodeFunctionData,
   type Hex,
   pad,
-  size,
-  zeroAddress
+  size
 } from "viem"
 import type {
   SliceKernelInstall,
@@ -37,7 +36,7 @@ export const getKernelPermissionInstalls = (
       moduleType: kernelModuleType.policy
     })),
     {
-      internalData: concat([permission.id, zeroAddress, kernelExecuteSelector]),
+      internalData: concat([permission.id, kernelExecuteSelector]),
       module: permission.signer.address,
       moduleData: toPermissionModuleData(permission.id, permission.signer.data),
       moduleType: kernelModuleType.signer

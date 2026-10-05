@@ -19,18 +19,19 @@ abstract contract SeedHelpers is Script {
     }
 }
 
-/// @notice Reproduces the signed Kernel v4.0 release on local Anvil chains.
-/// Core initcode is read from ZeroDev's v4.0 manifest pinned by the caller to
-/// commit f2a84a332ec5a722e7e95a0d64601905c3c87fe9. Existing Slice modules are
+/// @notice Reproduces the Kernel v4 release Slice pins on local Anvil chains.
+/// Core initcode is read from the release manifest that
+/// packages/contracts/scripts/build-kernel-release.sh builds from ZeroDev's
+/// commit c960b42d2ed4adb0d5328f6e762962debdf8e57a. Existing Slice modules are
 /// copied from Base and Slice-owned modules are seeded from local bytecode.
 contract SeedKernelScript is SeedHelpers {
     address private constant ENTRY_POINT = 0x433709009B8330FDa32311DF1C2AFA402eD8D009;
     address private constant ENTRY_POINT_SENDER_CREATOR = 0x0A630a99Df908A81115A3022927Be82f9299987e;
     address private constant MULTICALL3 = 0xcA11bde05977b3631167028862bE2a173976CA11;
-    address private constant KERNEL_STAKER = 0x58E2fD56990250b0eE784d15905C9856209226aE;
-    address private constant KERNEL_IMPLEMENTATION = 0xC842fE2aC44046AE3cEf033A16c67a9BC287cbD2;
-    address private constant KERNEL_IMMUTABLE_ECDSA = 0x6F0999265B6E1dFbe875F104548b875a99A65d37;
-    address private constant KERNEL_FACTORY = 0xA299A4eFee7BBFb2Ea5668b30218C45fff78356c;
+    address private constant KERNEL_STAKER = 0x86fAC7B296707Dac891956C41Fd6EfE8357e5f91;
+    address private constant KERNEL_IMPLEMENTATION = 0x6250926dd0309d9DeAaEb4a2c413dA5F3C4de37a;
+    address private constant KERNEL_IMMUTABLE_ECDSA = 0x03E2b3C7aab4080935f1E396337a19E0e5f3389a;
+    address private constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
 
     address private constant KERNEL_WEBAUTHN_VALIDATOR = 0x7ab16Ff354AcB328452F1D445b3Ddee9a91e9e69;
     address private constant KERNEL_WEBAUTHN_SIGNER = 0x65DEeC8fEe717dc044D0CFD63cCf55F02cCaC2b3;

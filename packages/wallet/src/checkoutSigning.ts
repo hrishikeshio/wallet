@@ -14,6 +14,15 @@ import type {
 } from "./types/frame"
 import type { SliceWalletCheckoutSigner } from "./types/permission"
 
+/**
+ * The session's TimestampPolicy window as EntryPoint v0.9 and Kernel enforce
+ * it: open strictly after `validAfter`. Signing stops before `validUntil`.
+ */
+const isCheckoutSessionCurrent = (
+  session: SliceWalletFrameSession,
+  timestamp: number
+) => timestamp > session.policy.validAfter && timestamp < session.expiresAt
+
 /** The browser frame and hosted wallet use the same checkout proof checks. */
 export const createSliceWalletCheckoutSigner = ({
   appOrigin,
@@ -38,7 +47,7 @@ export const createSliceWalletCheckoutSigner = ({
       { method: "signCheckoutProposal" }
     >["params"]
   ) {
-    if (now() < session.policy.validAfter || now() >= session.expiresAt)
+    if (!isCheckoutSessionCurrent(session, now()))
       throw new Error("Checkout session is not currently valid.")
     if (session.grantKind !== "checkout") {
       throw new Error("Only checkout sessions may sign checkout proposals.")
@@ -71,7 +80,7 @@ export const createSliceWalletCheckoutSigner = ({
       { method: "signCoSignRequest" }
     >["params"]
   ) {
-    if (now() < session.policy.validAfter || now() >= session.expiresAt)
+    if (!isCheckoutSessionCurrent(session, now()))
       throw new Error("Checkout session is not currently valid.")
     if (session.grantKind !== "checkout") {
       throw new Error("Only checkout sessions may request co-signing.")

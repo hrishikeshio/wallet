@@ -19,10 +19,11 @@ import {
 import type { UserOperation } from "viem/account-abstraction"
 import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
-import type {
-  SliceKernelPermission,
-  SliceKernelValidator,
-  SliceWalletKernelTypedDataValue
+import {
+  type SliceKernelPermission,
+  type SliceKernelValidator,
+  type SliceWalletKernelTypedDataValue,
+  sliceWalletKernelAddresses
 } from "../protocol/index"
 import {
   decodeKernelNonce,
@@ -118,6 +119,24 @@ const rebuildKernelTypedDataHash = (signature: Hex) => {
     ),
     hash: keccak256(concat(["0x1901", appDomainSeparator, structHash]))
   }
+}
+
+/**
+ * The validation Kernel's ERC-1271 parser (`ModuleManager.sol`) selects once
+ * the ERC-7739 appendix is removed: a one-byte validation type, then the
+ * four-byte permission id for permissions, then the validation's signature.
+ */
+const parseKernelErc1271Envelope = (signature: Hex) => {
+  const length = hexToNumber(slice(signature, size(signature) - 2))
+  const envelope = slice(signature, 0, size(signature) - (0x42 + length))
+  const validationType = slice(envelope, 0, 1)
+  return validationType === "0x02"
+    ? {
+        permissionId: slice(envelope, 1, 5),
+        signature: slice(envelope, 5),
+        validationType
+      }
+    : { signature: slice(envelope, 1), validationType }
 }
 
 /** ERC-8395 grants nest `AudiencePermission`, which sorts before `Delegation`. */
@@ -260,8 +279,7 @@ describe("internal Kernel v4 adapter", () => {
       {
         installData:
           "0x123456780000000000000000000000000000000000000000000000000000000003",
-        internalData:
-          "0x123456780000000000000000000000000000000000000000e9ae5c53",
+        internalData: "0x12345678e9ae5c53",
         module: signerAddress,
         moduleType: kernelModuleType.signer
       }
@@ -292,8 +310,8 @@ describe("internal Kernel v4 adapter", () => {
     const account = await createKernelV4Account({
       address: accountAddress,
       client: undeployedClient,
-      factory: "0xa299a4efee7bbfb2ea5668b30218c45fff78356c",
-      implementation: "0xc842fe2ac44046ae3cef033a16c67a9bc287cbd2",
+      factory: sliceWalletKernelAddresses.factory,
+      implementation: sliceWalletKernelAddresses.implementation,
       permission,
       rootValidator: createValidator()
     })
@@ -312,8 +330,8 @@ describe("internal Kernel v4 adapter", () => {
     const account = await createKernelV4Account({
       address: accountAddress,
       client,
-      factory: "0xa299a4efee7bbfb2ea5668b30218c45fff78356c",
-      implementation: "0xc842fe2ac44046ae3cef033a16c67a9bc287cbd2",
+      factory: sliceWalletKernelAddresses.factory,
+      implementation: sliceWalletKernelAddresses.implementation,
       rootValidator: validator
     })
     const operation = {
@@ -346,7 +364,7 @@ describe("internal Kernel v4 adapter", () => {
         message: "hello",
         validator
       })
-    ).toBe("0x00001234")
+    ).toBe("0x001234")
     expect(
       await signKernelTypedData({
         account: accountAddress,
@@ -365,7 +383,7 @@ describe("internal Kernel v4 adapter", () => {
         validator
       })
     ).toBe(
-      "0x000012346b5840a7962d8ffb33edb6b3d1b825957db9afda0847f1446173b1c293aedbad533e2bbe16dfdb1a34f01f55af12def73590188bf92bf338ce00e2b30a6607af4578616d706c652875696e743235362076616c7565290016"
+      "0x0012346b5840a7962d8ffb33edb6b3d1b825957db9afda0847f1446173b1c293aedbad533e2bbe16dfdb1a34f01f55af12def73590188bf92bf338ce00e2b30a6607af4578616d706c652875696e743235362076616c7565290016"
     )
   })
 
@@ -441,6 +459,19 @@ describe("internal Kernel v4 adapter", () => {
     })
 
     const applicationHash = hashTypedData(nestedTypedData)
+    expect(parseKernelErc1271Envelope(signature)).toEqual({
+      signature: "0x1234",
+      validationType: "0x00"
+    })
+    const permissionEnvelope = parseKernelErc1271Envelope(permissionSignature)
+    expect(permissionEnvelope.validationType).toBe("0x02")
+    expect(permissionEnvelope.permissionId).toBe("0x12345678")
+    expect(
+      decodeAbiParameters(
+        [{ name: "signatures", type: "bytes[]" }],
+        permissionEnvelope.signature
+      )
+    ).toEqual([["0x1234"]])
     expect(signedHashes).toHaveLength(2)
     for (const [index, wrapped] of [signature, permissionSignature].entries()) {
       const rebuilt = rebuildKernelTypedDataHash(wrapped)

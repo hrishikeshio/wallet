@@ -38,7 +38,8 @@ export const signSliceWalletScopedUserOperation = async ({
   ) {
     throw new Error("Wallet session metadata does not match its policy.")
   }
-  if (now < session.policy.validAfter || now >= session.expiresAt) {
+  // EntryPoint v0.9 and Kernel open the window strictly after validAfter.
+  if (now <= session.policy.validAfter || now >= session.expiresAt) {
     throw new Error("Wallet session is outside its validity window.")
   }
   assertWalletCallsMatchPolicy(

@@ -113,11 +113,7 @@ const parseSliceWalletEnableSimulationSignature = (
         sliceWalletKernelAddresses.weightedP256Signer
       ) ||
       signerPackage.internalData.toLowerCase() !==
-        concat([
-          permissionId,
-          "0x0000000000000000000000000000000000000000",
-          kernelPermissionExecuteSelector
-        ]).toLowerCase() ||
+        concat([permissionId, kernelPermissionExecuteSelector]).toLowerCase() ||
       signerPackage.moduleData
         .slice(0, permissionModulePrefix.length)
         .toLowerCase() !== permissionModulePrefix.toLowerCase() ||
