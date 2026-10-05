@@ -23,14 +23,10 @@ export type SliceWalletOwnerSpendingUsageRequest = {
   delegationId: string
 }
 
-export type SliceWalletOwnerFinalizeP256Request = {
-  action: "finalize_p256_revocation"
-  delegationId: string
-  expectedDisableCallHash: Hex
-  userOperationHash: Hex
-}
-
-/** One root operation revoked every listed permission, in this order. */
+/**
+ * One root operation revoked every listed permission: in this order, each
+ * one's uninstall or the account's shared install-nonce checkpoint.
+ */
 export type SliceWalletOwnerFinalizeP256RevocationsRequest = {
   action: "finalize_p256_revocations"
   delegationIds: readonly string[]
@@ -47,7 +43,6 @@ export type SliceWalletOwnerFinalizeP256InstallRequest = {
 
 export type SliceWalletOwnerRequest =
   | SliceWalletOwnerFinalizeP256InstallRequest
-  | SliceWalletOwnerFinalizeP256Request
   | SliceWalletOwnerFinalizeP256RevocationsRequest
   | SliceWalletOwnerGetRequest
   | SliceWalletOwnerListRequest

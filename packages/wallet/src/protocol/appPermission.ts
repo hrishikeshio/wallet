@@ -1,13 +1,4 @@
-import {
-  type Address,
-  encodeAbiParameters,
-  type Hex,
-  isAddress,
-  isAddressEqual,
-  isHex,
-  keccak256,
-  stringToHex
-} from "viem"
+import { type Address, type Hex, isAddress, isAddressEqual, isHex } from "viem"
 import { assertSliceWalletAccountIndex } from "./accountIndex"
 import { maximumBrowserGenericGrantTtlSec } from "./constants"
 import {
@@ -23,11 +14,8 @@ import {
   serializeWalletPolicyDescriptor
 } from "./policy"
 import type {
-  SliceWalletAppPermissionFinalizeRevocationPayload,
   SliceWalletAppPermissionIdentity,
   SliceWalletAppPermissionJsonValue,
-  SliceWalletAppPermissionLifecycleAuthorizationInput,
-  SliceWalletAppPermissionLifecycleRequestInput,
   SliceWalletAppPermissionPolicyDescriptor,
   SliceWalletAppPermissionRecord,
   SliceWalletAppPermissionRegistrationAuthorizationInput
@@ -408,122 +396,3 @@ export const hashSliceWalletAppPermissionRegistration = (
   hashSliceWalletAppPermissionRegistrationFields(
     toAppPermissionAuthorizationFields(input)
   )
-
-const lifecycleRequestDomain = keccak256(
-  stringToHex("Slice Wallet App Permission Lifecycle Request v1")
-)
-const finalizeRevocationPayloadDomain = keccak256(
-  stringToHex("Slice Wallet App Permission Finalize Revocation Payload v1")
-)
-
-export const hashSliceWalletAppPermissionFinalizeRevocationPayload = ({
-  expectedDisableCallHash,
-  permissionRowId,
-  userOperationHash
-}: SliceWalletAppPermissionFinalizeRevocationPayload) => {
-  if (permissionRowId.length < 1 || permissionRowId.length > 256) {
-    throw new Error("Application permission revocation row id is invalid.")
-  }
-  return keccak256(
-    encodeAbiParameters(
-      [
-        { name: "domain", type: "bytes32" },
-        { name: "permissionRowIdHash", type: "bytes32" },
-        { name: "expectedDisableCallHash", type: "bytes32" },
-        { name: "userOperationHash", type: "bytes32" }
-      ],
-      [
-        finalizeRevocationPayloadDomain,
-        keccak256(stringToHex(permissionRowId)),
-        fixedHex(expectedDisableCallHash, 32, "Expected disable call hash"),
-        fixedHex(userOperationHash, 32, "Revocation user operation hash")
-      ]
-    )
-  )
-}
-const lifecycleRootAuthorizationDomain = keccak256(
-  stringToHex("Slice Wallet App Permission Lifecycle Root Authorization v1")
-)
-
-const assertLifecycleAction = (
-  action: SliceWalletAppPermissionLifecycleRequestInput["action"]
-) => {
-  if (action !== "finalize_revocation") {
-    throw new Error("Unsupported application permission lifecycle action.")
-  }
-  return action
-}
-
-export const hashSliceWalletAppPermissionLifecycleRequest = ({
-  accountAddress,
-  action,
-  chainId,
-  payloadHash
-}: SliceWalletAppPermissionLifecycleRequestInput) =>
-  keccak256(
-    encodeAbiParameters(
-      [
-        { name: "domain", type: "bytes32" },
-        { name: "actionHash", type: "bytes32" },
-        { name: "account", type: "address" },
-        { name: "chainId", type: "uint256" },
-        { name: "payloadHash", type: "bytes32" }
-      ],
-      [
-        lifecycleRequestDomain,
-        keccak256(stringToHex(assertLifecycleAction(action))),
-        address(accountAddress, "Permission account"),
-        BigInt(positiveInteger(chainId, "Permission chain id")),
-        fixedHex(payloadHash, 32, "Permission lifecycle payload hash")
-      ]
-    )
-  )
-
-export const hashSliceWalletAppPermissionLifecycleRootAuthorization = (
-  input: SliceWalletAppPermissionLifecycleAuthorizationInput & {
-    payloadHash: Hex
-  }
-) => {
-  const requestHash = fixedHex(
-    input.requestHash,
-    32,
-    "Permission lifecycle request hash"
-  )
-  const expectedRequestHash = hashSliceWalletAppPermissionLifecycleRequest({
-    accountAddress: input.accountAddress,
-    action: input.action,
-    chainId: input.chainId,
-    payloadHash: input.payloadHash
-  })
-  if (requestHash !== expectedRequestHash) {
-    throw new Error("Permission lifecycle request hash does not match.")
-  }
-  if (
-    !Number.isSafeInteger(input.challengeExpiresAt) ||
-    input.challengeExpiresAt <= 0
-  ) {
-    throw new Error("Permission lifecycle challenge expiry is invalid.")
-  }
-  return keccak256(
-    encodeAbiParameters(
-      [
-        { name: "domain", type: "bytes32" },
-        { name: "actionHash", type: "bytes32" },
-        { name: "account", type: "address" },
-        { name: "chainId", type: "uint256" },
-        { name: "requestHash", type: "bytes32" },
-        { name: "challenge", type: "bytes32" },
-        { name: "challengeExpiresAt", type: "uint48" }
-      ],
-      [
-        lifecycleRootAuthorizationDomain,
-        keccak256(stringToHex(assertLifecycleAction(input.action))),
-        address(input.accountAddress, "Permission account"),
-        BigInt(positiveInteger(input.chainId, "Permission chain id")),
-        requestHash,
-        fixedHex(input.challenge, 32, "Permission lifecycle challenge"),
-        input.challengeExpiresAt
-      ]
-    )
-  )
-}

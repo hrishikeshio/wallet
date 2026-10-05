@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import {
-  hashSliceWalletAppPermissionFinalizeRevocationPayload,
-  hashSliceWalletAppPermissionLifecycleRequest,
-  hashSliceWalletAppPermissionLifecycleRootAuthorization,
   hashSliceWalletAppPermissionRegistration,
   hashSliceWalletAppPermissionRequest,
   normalizeSliceWalletAppOrigin,
@@ -96,7 +93,7 @@ describe("Slice wallet app-permission contract", () => {
     ).toMatchObject({ ...identity, status: "authorized" })
   })
 
-  test("binds registration and lifecycle authorization to canonical requests", () => {
+  test("binds registration authorization to canonical requests", () => {
     const requestHash = hashSliceWalletAppPermissionRequest(identity)
     const registration = {
       ...identity,
@@ -114,30 +111,5 @@ describe("Slice wallet app-permission contract", () => {
         requestHash: `0x${"00".repeat(32)}`
       })
     ).toThrow("request hash does not match")
-
-    const payloadHash = hashSliceWalletAppPermissionFinalizeRevocationPayload({
-      expectedDisableCallHash: `0x${"44".repeat(32)}`,
-      permissionRowId: "permission-row",
-      userOperationHash: `0x${"55".repeat(32)}`
-    })
-    const lifecycleRequestHash = hashSliceWalletAppPermissionLifecycleRequest({
-      accountAddress: account,
-      action: "finalize_revocation",
-      chainId: 8453,
-      payloadHash
-    })
-    expect(
-      hashSliceWalletAppPermissionLifecycleRootAuthorization({
-        accountAddress: account,
-        action: "finalize_revocation",
-        chainId: 8453,
-        challenge: `0x${"33".repeat(32)}`,
-        challengeExpiresAt: 1_800_000_120,
-        payloadHash,
-        requestHash: lifecycleRequestHash
-      })
-    ).not.toBe(lifecycleRequestHash)
-
-    expect(payloadHash).not.toBe(lifecycleRequestHash)
   })
 })

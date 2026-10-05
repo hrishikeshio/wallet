@@ -163,6 +163,13 @@ const buildInstallNonceCheckpoint = ({
   value: 0n
 })
 
+/**
+ * How one permission is revoked from the account's state (at `blockNumber`
+ * when given): uninstalled when installed, and its enable approval burned by
+ * the install-nonce checkpoint while the approval is still unspent. `calls`
+ * revokes it alone; `alternatives` are what an operation revoking several
+ * permissions may use for it (see `areSliceWalletPermissionRevocationCalls`).
+ */
 export const buildSliceWalletPermissionRevocationCalls = async ({
   account,
   blockNumber,
@@ -189,7 +196,6 @@ export const buildSliceWalletPermissionRevocationCalls = async ({
   })
   const uninstall = encodeKernelPermissionUninstallCalls(account, permission)
   const alternatives = {
-    burn: [checkpoint],
     checkpoint: [checkpoint],
     uninstall
   } as const
@@ -198,47 +204,87 @@ export const buildSliceWalletPermissionRevocationCalls = async ({
       "Kernel permission enable nonce is ahead of the account install nonce."
     )
   }
-  const revoked = !state.installed && state.installNonce > enableNonce
+  // An install through the approval spends it; a root install doesn't.
+  const approvalSpent = state.installNonce > enableNonce
+  const revoked = !state.installed && approvalSpent
   return {
     alternatives,
     calls: revoked ? [] : state.installed ? uninstall : [checkpoint],
+    installed: state.installed,
+    /**
+     * The checkpoint must burn its still unspent approval, even once it is
+     * uninstalled; it is shared by every permission of the account.
+     */
+    needsCheckpoint: !approvalSpent,
     permissionId: permission.id,
     revoked
   }
 }
 
+const matchesCallsAt = (
+  calls: readonly { data?: Hex; to: Address; value?: bigint }[],
+  offset: number,
+  expected: readonly { data: Hex; to: Address; value: bigint }[]
+) =>
+  expected.length > 0 &&
+  expected.length <= calls.length - offset &&
+  expected.every((call, index) => {
+    const received = calls[offset + index]
+    return (
+      received !== undefined &&
+      isAddressEqual(received.to, call.to) &&
+      received.data?.toLowerCase() === call.data.toLowerCase() &&
+      (received.value ?? 0n) === call.value
+    )
+  })
+
+/**
+ * Whether one operation's calls are exactly revocations of these permissions
+ * of one account, each read from the state before the operation: in the
+ * listed order, each permission's uninstall calls, the account's
+ * install-nonce checkpoint before it, or both; and the checkpoint once more
+ * after them all. The checkpoint is shared: it burns every approval still
+ * unspent, so a permission never installed may rely on one anywhere in the
+ * operation, as one installed by the root does after its uninstall. Only the
+ * account's state after the operation shows that each is revoked.
+ */
 export const areSliceWalletPermissionRevocationCalls = ({
   calls,
   revocations
 }: {
   calls: readonly { data?: Hex; to: Address; value?: bigint }[]
-  revocations: readonly Awaited<
-    ReturnType<typeof buildSliceWalletPermissionRevocationCalls>
+  revocations: readonly Pick<
+    Awaited<ReturnType<typeof buildSliceWalletPermissionRevocationCalls>>,
+    "alternatives"
   >[]
 }) => {
-  let offset = 0
-  for (const { alternatives } of revocations) {
-    const matching = [
-      alternatives.uninstall,
-      alternatives.checkpoint,
-      alternatives.burn
-    ].find(
-      (candidate) =>
-        candidate.length <= calls.length - offset &&
-        candidate.every((expected, index) => {
-          const received = calls[offset + index]
-          return (
-            received !== undefined &&
-            isAddressEqual(received.to, expected.to) &&
-            received.data?.toLowerCase() === expected.data.toLowerCase() &&
-            (received.value ?? 0n) === expected.value
-          )
-        })
+  const checkpoint = revocations[0]?.alternatives.checkpoint
+  if (
+    checkpoint === undefined ||
+    revocations.some(
+      ({ alternatives }) =>
+        alternatives.checkpoint.length !== checkpoint.length ||
+        !matchesCallsAt(alternatives.checkpoint, 0, checkpoint)
     )
-    if (matching === undefined) return false
-    offset += matching.length
+  )
+    return false
+  let offset = 0
+  let checkpoints = 0
+  let uncovered = false
+  const takeCheckpoint = () => {
+    if (!matchesCallsAt(calls, offset, checkpoint)) return false
+    offset += checkpoint.length
+    checkpoints += 1
+    return true
   }
-  return offset === calls.length
+  for (const { alternatives } of revocations) {
+    const burned = takeCheckpoint()
+    const uninstalled = matchesCallsAt(calls, offset, alternatives.uninstall)
+    if (uninstalled) offset += alternatives.uninstall.length
+    if (!burned && !uninstalled) uncovered = true
+  }
+  takeCheckpoint()
+  return offset === calls.length && (!uncovered || checkpoints > 0)
 }
 
 const encodePermissionInstallCall = (

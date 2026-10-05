@@ -102,12 +102,14 @@ import {
 import { base } from "viem/chains"
 import { signKernelPermissionMessage } from "../../src/kernel/signatures"
 import {
+  areSliceWalletPermissionRevocationCalls,
   buildRecoveryPermissionInitConfig,
   buildSliceWalletPermissionEnableTypedData,
   buildSliceWalletPermissionRevocationCalls,
   buildSliceWalletPermissionUninstallCalls,
   createErc20ApproveCallRule,
   createSliceStoreManagementPolicyDescriptor,
+  encodeSliceWalletPermissionInstallCall,
   getSliceWalletChainPolicy,
   getWalletPermissionId,
   predictSliceWalletKernelAccountAddress,
@@ -1219,6 +1221,131 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         })
       )
     ).rejects.toThrow()
+  }, 240_000)
+
+  it("revokes several permissions with one root operation: their uninstalls, then the shared checkpoint", async () => {
+    const publicClient = createForkPublicClient()
+    const { account: rootAccount } = await createForkAccount()
+    await createTestClient({
+      chain: forkChain,
+      mode: "anvil",
+      transport: http(rpcUrl)
+    }).setBalance({
+      address: rootAccount.address,
+      value: parseEther("10")
+    })
+    const productsModule = getProductsModuleAddress(forkChain.id)
+    const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" satisfies Address
+    const blockTimestamp = Number((await publicClient.getBlock()).timestamp)
+    const policy = {
+      account: rootAccount.address,
+      calls: [
+        createErc20ApproveCallRule({
+          maximumAmount: 321n,
+          spender: productsModule,
+          token: usdc
+        })
+      ],
+      chainId: forkChain.id,
+      grantKind: "generic",
+      rateLimit: { count: 10, intervalSec: 60 },
+      validAfter: blockTimestamp - 60,
+      validUntil: blockTimestamp + 86_400,
+      version: 1
+    } as const
+    const sessionFor = async () => {
+      const key = await generateSliceWalletP256KeyPair()
+      return {
+        account: rootAccount.address,
+        chainId: forkChain.id,
+        expiresAt: policy.validUntil,
+        grantKind: "generic",
+        permissionId: getWalletPermissionId(policy, key.signerId),
+        policy,
+        publicKey: key.publicKeyHex,
+        signerId: key.signerId
+      } satisfies SliceWalletFrameSession
+    }
+    // Two keys the root installs directly, as Faster checkout and a
+    // connection's keys are, leaving the install nonce unspent; and one only
+    // approved at that nonce, never installed.
+    const [purchase, store, approved] = await Promise.all([
+      sessionFor(),
+      sessionFor(),
+      sessionFor()
+    ])
+    expect(
+      await submitBundledUserOperation(
+        await buildUserOperation({
+          account: rootAccount,
+          calls: [
+            encodeSliceWalletPermissionInstallCall(purchase),
+            encodeSliceWalletPermissionInstallCall(store)
+          ],
+          factoryArgs: await rootAccount.getFactoryArgs()
+        })
+      )
+    ).toBe(true)
+    const keys = [purchase, store, approved]
+    const revocationsAt = (blockNumber?: bigint) =>
+      Promise.all(
+        keys.map((session) =>
+          buildSliceWalletPermissionRevocationCalls({
+            account: rootAccount.address,
+            ...(blockNumber === undefined ? {} : { blockNumber }),
+            client: publicClient,
+            enableNonce: 0n,
+            session
+          })
+        )
+      )
+    const before = await publicClient.getBlockNumber()
+    const [purchaseBefore, storeBefore, approvedBefore] =
+      await revocationsAt(before)
+    if (!purchaseBefore || !storeBefore || !approvedBefore)
+      throw new Error("Missing revocation.")
+    expect(
+      [purchaseBefore, storeBefore, approvedBefore].map(
+        ({ installed, needsCheckpoint, revoked }) => ({
+          installed,
+          needsCheckpoint,
+          revoked
+        })
+      )
+    ).toEqual([
+      { installed: true, needsCheckpoint: true, revoked: false },
+      { installed: true, needsCheckpoint: true, revoked: false },
+      { installed: false, needsCheckpoint: true, revoked: false }
+    ])
+    // What Slice ID sends: each installed key's uninstall, in order, then one
+    // checkpoint burning every unspent approval.
+    const calls = [
+      ...purchaseBefore.alternatives.uninstall,
+      ...storeBefore.alternatives.uninstall,
+      ...purchaseBefore.alternatives.checkpoint
+    ]
+    expect(
+      areSliceWalletPermissionRevocationCalls({
+        calls,
+        revocations: [purchaseBefore, storeBefore, approvedBefore]
+      })
+    ).toBe(true)
+    expect(
+      await submitBundledUserOperation(
+        await buildUserOperation({ account: rootAccount, calls })
+      )
+    ).toBe(true)
+    // Every key is revoked by that one operation.
+    expect(
+      (await revocationsAt()).map(({ installed, revoked }) => ({
+        installed,
+        revoked
+      }))
+    ).toEqual([
+      { installed: false, revoked: true },
+      { installed: false, revoked: true },
+      { installed: false, revoked: true }
+    ])
   }, 240_000)
 
   it("executes store management only while the session holds its role", async () => {

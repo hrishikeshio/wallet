@@ -59,30 +59,6 @@ export type SliceWalletAppPermissionRegistrationAuthorizationInput =
     requestHash: Hex
   }
 
-export type SliceWalletAppPermissionLifecycleAction = "finalize_revocation"
-
-export type SliceWalletAppPermissionLifecycleAuthorizationInput = {
-  accountAddress: Address
-  action: SliceWalletAppPermissionLifecycleAction
-  chainId: number
-  challenge: Hex
-  challengeExpiresAt: number
-  requestHash: Hex
-}
-
-export type SliceWalletAppPermissionLifecycleRequestInput = {
-  accountAddress: Address
-  action: SliceWalletAppPermissionLifecycleAction
-  chainId: number
-  payloadHash: Hex
-}
-
-export type SliceWalletAppPermissionFinalizeRevocationPayload = {
-  expectedDisableCallHash: Hex
-  permissionRowId: string
-  userOperationHash: Hex
-}
-
 export type SliceWalletAppPermissionJsonValue =
   | boolean
   | null
