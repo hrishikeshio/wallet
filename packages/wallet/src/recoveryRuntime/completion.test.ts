@@ -38,23 +38,34 @@ const session: SliceWalletRecoverySession = {
       accountIndex: 0,
       invalidatedEpoch: 3,
       phase: "rotation_executed",
-      proposal: {
-        callData: "0x1234",
-        nonce: "2",
-        permissionId: "0x12345678",
-        submissionHash: `0x${"88".repeat(32)}`
-      },
+      proposals: [
+        {
+          callData: "0x1234",
+          chainId: 1,
+          nonce: "2",
+          permissionId: "0x12345678",
+          submissionHash: `0x${"87".repeat(32)}`
+        },
+        {
+          callData: "0x1234",
+          chainId: 8453,
+          nonce: "2",
+          permissionId: "0x12345678",
+          submissionHash: `0x${"88".repeat(32)}`
+        }
+      ],
       temporaryCredential: localCredential
     },
     {
       account: sibling,
       accountIndex: 1,
       phase: "rotation_proposed",
-      proposal: null,
+      proposals: [],
       temporaryCredential: siblingCredential
     }
   ],
-  chainId: 8453,
+  // Ethereum, where sign-ins are recorded, then Base for the wallet.
+  chainIds: [1, 8453],
   credentialIdHash: `0x${"22".repeat(32)}`,
   credentialPublicKey: originalKey,
   recoverySignerAddress: "0x3333333333333333333333333333333333333333",
@@ -88,7 +99,7 @@ const savedCompletion = () => {
     storage
   })
   const restored = loadSliceWalletRecoverySession({
-    chainId: session.chainId,
+    chainIds: session.chainIds,
     credentialIdHash: session.credentialIdHash,
     credentialPublicKey: session.credentialPublicKey,
     recoverySignerAddress: session.recoverySignerAddress,
@@ -102,16 +113,18 @@ const status = (restored: SliceWalletRecoverySession) =>
     account,
     accountIndex: 0,
     readAuthorizationEpoch: async () => 3,
-    readRootPublicKey: async () =>
-      parseSliceWalletUncompressedPublicKey(idCredential.credentialPublicKey),
+    readRootPublicKeys: async () =>
+      session.chainIds.map(() =>
+        parseSliceWalletUncompressedPublicKey(idCredential.credentialPublicKey)
+      ),
     session: restored
   })
 
 describe("verified recovery completion", () => {
   it("starts another recovery with its new passkey while preserving a sibling proposal's key", async () => {
     const { storage, restored } = savedCompletion()
-    const proposal = session.accounts[0]?.proposal
-    if (proposal == null) throw new Error("Missing fixture proposal")
+    const proposal = session.accounts[0]?.proposals[1]
+    if (proposal === undefined) throw new Error("Missing fixture proposal")
     const credential = {
       credentialId: "new-local-root-passkey",
       credentialIdHash: `0x${"99".repeat(32)}` as const,
@@ -125,7 +138,9 @@ describe("verified recovery completion", () => {
       session: {
         ...restored,
         accounts: restored.accounts.map((candidate) =>
-          candidate.accountIndex === 1 ? { ...candidate, proposal } : candidate
+          candidate.accountIndex === 1
+            ? { ...candidate, proposals: [proposal] }
+            : candidate
         )
       },
       storage
@@ -134,7 +149,8 @@ describe("verified recovery completion", () => {
       account,
       accountIndex: 0,
       phase: "rotation_proposed",
-      proposal: { ...proposal, nonce: "3" },
+      // Another passkey starts the account's recovery over.
+      proposals: [{ ...proposal, nonce: "3" }],
       temporaryCredential: credential
     })
     expect(
@@ -161,7 +177,7 @@ describe("verified recovery completion", () => {
         account,
         accountIndex: 0,
         session: next,
-        readRootPublicKey: async () => {
+        readRootPublicKeys: async () => {
           throw new Error("Unexpected root read")
         },
         readAuthorizationEpoch: async () => {
@@ -181,7 +197,7 @@ describe("verified recovery completion", () => {
       accountIndex: 0,
       invalidatedEpoch: 3,
       phase: "verified",
-      proposal: null,
+      proposals: [],
       temporaryCredential: localCredential,
       verifiedRootPublicKey: idCredential.credentialPublicKey
     })
@@ -202,6 +218,28 @@ describe("verified recovery completion", () => {
     })
   })
 
+  it("completes only once the root moved on every chain", async () => {
+    const { restored } = savedCompletion()
+    expect(
+      await readSliceWalletRecoveryCompletion({
+        account,
+        accountIndex: 0,
+        readAuthorizationEpoch: async () => 3,
+        // Base rotated; Ethereum, where sign-ins verify, still has the old root.
+        readRootPublicKeys: async () => [
+          parseSliceWalletUncompressedPublicKey(originalKey),
+          parseSliceWalletUncompressedPublicKey(
+            idCredential.credentialPublicKey
+          )
+        ],
+        session: restored
+      })
+    ).toEqual({
+      completed: false,
+      authorizationInvalidationConfirmed: true
+    })
+  })
+
   it("does not confirm completion for a different live root or regressed epoch", async () => {
     const { restored } = savedCompletion()
     expect(
@@ -209,8 +247,10 @@ describe("verified recovery completion", () => {
         account,
         accountIndex: 0,
         readAuthorizationEpoch: async () => 2,
-        readRootPublicKey: async () =>
+        readRootPublicKeys: async () => [
           parseSliceWalletUncompressedPublicKey(originalKey),
+          parseSliceWalletUncompressedPublicKey(originalKey)
+        ],
         session: restored
       })
     ).toEqual({
@@ -221,7 +261,7 @@ describe("verified recovery completion", () => {
 
   it("does not borrow another account checkpoint", async () => {
     const { restored } = savedCompletion()
-    const readRootPublicKey = async () => {
+    const readRootPublicKeys = async () => {
       throw new Error("Unexpected root read")
     }
     const readAuthorizationEpoch = async () => {
@@ -231,7 +271,7 @@ describe("verified recovery completion", () => {
       await readSliceWalletRecoveryCompletion({
         account: sibling,
         accountIndex: 0,
-        readRootPublicKey,
+        readRootPublicKeys,
         readAuthorizationEpoch,
         session: restored
       })
@@ -255,7 +295,7 @@ describe("verified recovery completion", () => {
         account,
         accountIndex: 0,
         readAuthorizationEpoch: async () => 3,
-        readRootPublicKey: async () => {
+        readRootPublicKeys: async () => {
           throw new Error("RPC unavailable")
         },
         session: restored
@@ -264,11 +304,11 @@ describe("verified recovery completion", () => {
     expect(restored.accounts[0]?.phase).toBe("verified")
   })
 
-  it("binds the checkpoint to its original chain and validates persisted evidence", () => {
+  it("binds the checkpoint to its original chains and validates persisted evidence", () => {
     const { storage, restored } = savedCompletion()
     expect(() =>
       loadSliceWalletRecoverySession({
-        chainId: 1,
+        chainIds: [8453],
         credentialIdHash: session.credentialIdHash,
         credentialPublicKey: session.credentialPublicKey,
         recoverySignerAddress: session.recoverySignerAddress,

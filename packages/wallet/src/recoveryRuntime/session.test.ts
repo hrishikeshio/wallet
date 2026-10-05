@@ -4,6 +4,7 @@ import type {
   SliceWalletRecoverySiblingPhase
 } from "../types/recoveryRuntime"
 import {
+  checkpointSliceWalletRecoveryProposal,
   loadSliceWalletRecoverySession,
   parseSliceWalletRecoverySession,
   retryExpiredRegistryChallenge,
@@ -52,19 +53,24 @@ const createSession = (phase = phases[0]): SliceWalletRecoverySession => ({
       account: "0x1111111111111111111111111111111111111111",
       accountIndex: 0,
       phase,
-      proposal: {
-        callData: "0x1234",
-        nonce: "1",
-        permissionId: "0x12345678",
-        submissionHash: `0x${"33".repeat(32)}`
-      },
+      proposals:
+        phase === "verified"
+          ? []
+          : [1, 8453].map((chainId) => ({
+              callData: "0x1234",
+              chainId,
+              nonce: "1",
+              permissionId: "0x12345678",
+              submissionHash: `0x${"33".repeat(32)}`
+            })),
       temporaryCredential,
       ...(phase === "verified"
         ? { verifiedRootPublicKey: temporaryCredential.credentialPublicKey }
         : {})
     }
   ],
-  chainId: 8453,
+  // Ethereum, where sign-ins are recorded, then Base.
+  chainIds: [1, 8453],
   credentialIdHash,
   credentialPublicKey,
   recoverySignerAddress,
@@ -82,7 +88,7 @@ describe("recovery session checkpoints", () => {
       ).not.toContain("recoveryPrivateKey")
       expect(
         loadSliceWalletRecoverySession({
-          chainId: session.chainId,
+          chainIds: session.chainIds,
           credentialIdHash,
           credentialPublicKey,
           recoverySignerAddress,
@@ -97,7 +103,7 @@ describe("recovery session checkpoints", () => {
     const storage = createStorage(serialized)
     expect(() =>
       loadSliceWalletRecoverySession({
-        chainId: 8453,
+        chainIds: [1, 8453],
         credentialIdHash: `0x${"99".repeat(32)}`,
         credentialPublicKey,
         recoverySignerAddress,
@@ -111,7 +117,7 @@ describe("recovery session checkpoints", () => {
     const storage = createStorage(JSON.stringify(session))
     expect(() =>
       loadSliceWalletRecoverySession({
-        chainId: session.chainId,
+        chainIds: session.chainIds,
         credentialIdHash,
         credentialPublicKey,
         recoverySignerAddress: "0x3333333333333333333333333333333333333333",
@@ -125,7 +131,7 @@ describe("recovery session checkpoints", () => {
     const storage = createStorage(JSON.stringify(session))
     expect(
       loadSliceWalletRecoverySession({
-        chainId: session.chainId,
+        chainIds: session.chainIds,
         credentialIdHash,
         credentialPublicKey,
         recoverySignerAddress,
@@ -149,16 +155,87 @@ describe("recovery session checkpoints", () => {
       accounts: [
         {
           ...createSession().accounts[0],
-          proposal: {
-            ...createSession().accounts[0]?.proposal,
-            submissionHash: "0x12"
-          }
+          proposals: [
+            {
+              ...createSession().accounts[0]?.proposals[0],
+              submissionHash: "0x12"
+            }
+          ]
         }
       ]
     }
     expect(
       parseSliceWalletRecoverySession(JSON.stringify(malformed))
     ).toBeNull()
+  })
+
+  it("refuses proposals on chains outside the recovery, twice on one chain, or on a verified account", () => {
+    const [account] = createSession().accounts
+    const [verified] = createSession("verified").accounts
+    const proposal = account?.proposals[0]
+    for (const accounts of [
+      [{ ...account, proposals: [{ ...proposal, chainId: 10 }] }],
+      [{ ...account, proposals: [proposal, proposal] }],
+      [{ ...verified, proposals: [proposal] }]
+    ])
+      expect(
+        parseSliceWalletRecoverySession(
+          JSON.stringify({ ...createSession(), accounts })
+        )
+      ).toBeNull()
+    for (const chainIds of [[], [1, 1], [1, 8453, 10], [0]])
+      expect(
+        parseSliceWalletRecoverySession(
+          JSON.stringify({ ...createSession("verified"), chainIds })
+        )
+      ).toBeNull()
+  })
+
+  it("joins one chain's proposal to the others sent for the same passkey", () => {
+    const storage = createStorage()
+    const [account] = createSession().accounts
+    if (account === undefined) throw new Error("Missing fixture account.")
+    const proposal = (chainId: number, nonce: string) => ({
+      callData: "0x1234" as const,
+      chainId,
+      nonce,
+      permissionId: "0x12345678" as const,
+      submissionHash: `0x${"33".repeat(32)}` as const
+    })
+    const first = checkpointSliceWalletRecoveryProposal({
+      account: account.account,
+      accountIndex: 0,
+      credential: temporaryCredential,
+      proposal: proposal(8453, "1"),
+      session: { ...createSession(), accounts: [] },
+      storage
+    })
+    const both = checkpointSliceWalletRecoveryProposal({
+      account: account.account,
+      accountIndex: 0,
+      credential: temporaryCredential,
+      proposal: proposal(1, "2"),
+      session: first,
+      storage
+    })
+    // Ordered as the recovery runs: Ethereum first.
+    expect(both.accounts[0]?.proposals).toEqual([
+      proposal(1, "2"),
+      proposal(8453, "1")
+    ])
+    // Another passkey starts over.
+    const other = checkpointSliceWalletRecoveryProposal({
+      account: account.account,
+      accountIndex: 0,
+      credential: {
+        ...temporaryCredential,
+        credentialIdHash: `0x${"77".repeat(32)}`
+      },
+      proposal: proposal(1, "3"),
+      session: both,
+      storage
+    })
+    expect(other.accounts[0]?.proposals).toEqual([proposal(1, "3")])
   })
 
   it("rejects fields outside the current session shape", () => {

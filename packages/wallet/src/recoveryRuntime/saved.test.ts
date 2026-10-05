@@ -6,7 +6,7 @@ import {
   type Hex,
   zeroAddress
 } from "viem"
-import { base } from "viem/chains"
+import { base, mainnet } from "viem/chains"
 import type { SliceWalletRecoverySession } from "../types/recoveryRuntime"
 import { readSliceWalletSavedRecovery } from "./saved"
 import { sliceWalletRecoverySessionStorageKey } from "./session"
@@ -23,16 +23,18 @@ const session = {
       account,
       accountIndex: 2,
       phase: "rotation_proposed",
-      proposal: {
+      proposals: [mainnet.id, base.id].map((chainId) => ({
         callData: "0x1234",
+        chainId,
         nonce: "2",
         permissionId: "0x12345678",
         submissionHash: `0x${"88".repeat(32)}`
-      },
+      })),
       temporaryCredential
     }
   ],
-  chainId: base.id,
+  // Ethereum, where sign-ins are recorded, then Base.
+  chainIds: [mainnet.id, base.id],
   credentialIdHash: `0x${"22".repeat(32)}`,
   credentialPublicKey: `0x04${"11".repeat(64)}`,
   idCredential: null,
@@ -85,10 +87,13 @@ const timelockAbi = [
   }
 ] as const
 
-/** A chain whose only state is one pending proposal and its timelock. */
-const connect = () => ({
+/**
+ * A chain whose only state is one pending proposal and its timelock: on
+ * Ethereum at 150, valid after 200; on Base at 152, valid after 230.
+ */
+const connect = (chainId: number) => ({
   batchFetch: async () => [],
-  chain: base,
+  chain: chainId === base.id ? base : mainnet,
   transport: custom({
     request: async ({
       method,
@@ -97,12 +102,12 @@ const connect = () => ({
       method: string
       params?: readonly unknown[]
     }) => {
-      if (method === "eth_chainId") return `0x${base.id.toString(16)}`
+      if (method === "eth_chainId") return `0x${chainId.toString(16)}`
       if (method === "eth_getBlockByNumber")
         return {
           hash: `0x${"11".repeat(32)}`,
           number: "0x10",
-          timestamp: "0x96",
+          timestamp: chainId === base.id ? "0x98" : "0x96",
           transactions: []
         }
       if (method !== "eth_call") return null
@@ -114,7 +119,7 @@ const connect = () => ({
       return functionName === "getProposal"
         ? encodeAbiParameters(
             [{ type: "uint8" }, { type: "uint256" }, { type: "uint256" }],
-            [1, 200n, 0n]
+            [1, chainId === base.id ? 230n : 200n, 0n]
           )
         : encodeAbiParameters(
             [
@@ -132,35 +137,47 @@ const connect = () => ({
 describe("saved recovery", () => {
   it("reads an unfinished recovery's waiting period without the key", async () => {
     const saved = await readSliceWalletSavedRecovery({
-      allowedChainIds: [base.id],
+      chainIds: [mainnet.id, base.id],
       connect,
       storage: storageWith(session)
     })
     expect(saved).toEqual({
       account,
       accountIndex: 2,
-      blockTimestamp: 150n,
-      chainId: base.id,
+      // One wait, on the latest clock, until the later chain's proposal.
+      blockTimestamp: 152n,
+      chains: [
+        {
+          blockTimestamp: 150n,
+          chainId: mainnet.id,
+          proposal: { status: "pending", validAfter: 200n, validUntil: 0n }
+        },
+        {
+          blockTimestamp: 152n,
+          chainId: base.id,
+          proposal: { status: "pending", validAfter: 230n, validUntil: 0n }
+        }
+      ],
       config: { delaySec: 100 },
       phase: "rotation_proposed",
-      proposal: { status: "pending", validAfter: 200n, validUntil: 0n },
+      proposal: { status: "pending", validAfter: 230n, validUntil: 0n },
       recoverySignerAddress: session.recoverySignerAddress,
       signer: "key"
     })
   })
 
-  it("has nothing to show for no, finished or foreign-chain recoveries", async () => {
+  it("has nothing to show for no, finished or other chains' recoveries", async () => {
     const reads = mock(connect)
     expect(
       await readSliceWalletSavedRecovery({
-        allowedChainIds: [base.id],
+        chainIds: [mainnet.id, base.id],
         connect: reads,
         storage: storageWith(null)
       })
     ).toBeNull()
     expect(
       await readSliceWalletSavedRecovery({
-        allowedChainIds: [base.id],
+        chainIds: [mainnet.id, base.id],
         connect: reads,
         storage: storageWith({
           ...session,
@@ -169,7 +186,7 @@ describe("saved recovery", () => {
               account,
               accountIndex: 2,
               phase: "verified",
-              proposal: null,
+              proposals: [],
               temporaryCredential,
               verifiedRootPublicKey: temporaryCredential.credentialPublicKey
             }
@@ -179,7 +196,7 @@ describe("saved recovery", () => {
     ).toBeNull()
     expect(
       await readSliceWalletSavedRecovery({
-        allowedChainIds: [1],
+        chainIds: [base.id],
         connect: reads,
         storage: storageWith(session)
       })

@@ -8,6 +8,7 @@ import type {
   Transport,
   WalletClient
 } from "viem"
+import type { SmartAccount, UserOperation } from "viem/account-abstraction"
 import type { SliceKernelInstall } from "../protocol/index"
 import type {
   SliceWalletAccountActivity,
@@ -18,6 +19,7 @@ import type {
 import type { SliceWalletCeremonyMode } from "./ceremony"
 import type { SliceWalletCeremonyBroker } from "./pendingCeremony"
 import type {
+  RecoveryUserOperationGas,
   SliceRecoveryProposalStatus,
   SliceWalletRecoveryCall
 } from "./recovery"
@@ -27,8 +29,10 @@ export type SliceWalletRecoverySiblingPhase =
   | "rotation_executed"
   | "verified"
 
+/** A proposal sent on one chain: what to read its state with. */
 export type SliceWalletRecoveryProposalRecord = {
   callData: Hex
+  chainId: number
   nonce: string
   permissionId: Hex
   submissionHash: Hex
@@ -50,13 +54,18 @@ export type SliceWalletRecoverySession = {
     accountIndex: number
     invalidatedEpoch?: number
     phase: SliceWalletRecoverySiblingPhase
-    proposal: SliceWalletRecoveryProposalRecord | null
-    /** The replacement passkey this account's proposal installs. */
+    /** One per chain the proposal was sent on; none once verified. */
+    proposals: readonly SliceWalletRecoveryProposalRecord[]
+    /** The replacement passkey this account's proposals install. */
     temporaryCredential: SliceWalletRecoverySessionCredential
     /** The root a verified recovery installed; set exactly when verified. */
     verifiedRootPublicKey?: Hex
   }[]
-  chainId: number
+  /**
+   * Every chain the recovery rotates the root on: the authorization chain
+   * first, then the wallet chain (one entry when they are the same).
+   */
+  chainIds: readonly number[]
   credentialIdHash: Hex
   credentialPublicKey: Hex
   recoverySignerAddress: Address
@@ -65,15 +74,12 @@ export type SliceWalletRecoverySession = {
   signer?: "wallet"
 }
 
-/** A started proposal: what to read its state with and what it installs. */
+/** A started recovery: its proposals, one per chain, and what they install. */
 export type SliceWalletPendingRecovery = {
   account: Address
-  callData: Hex
   credentialId: string
   credentialPublicKey: Hex
-  nonce: string
-  permissionId: Hex
-  submissionHash: Hex
+  proposals: readonly SliceWalletRecoveryProposalRecord[]
 }
 
 /** The passkey an executed proposal installed as the account's root. */
@@ -89,7 +95,8 @@ export type SliceWalletPendingIdHandoff = {
   credentialId: string
   credentialIdHash: Hex
   credentialPublicKey: Hex
-  phase: "registered" | "rotated" | "submitting_rotation"
+  /** `rotated` once the Slice ID passkey is the root on every chain. */
+  phase: "registered" | "rotated"
 }
 
 export type SliceWalletRecoveryProposalState = {
@@ -125,33 +132,83 @@ export type SliceWalletRecoveryFunding = {
   requiredEoaBalance: bigint
 }
 
-export type SliceWalletRecoveryRuntimeStatus = {
-  authorizationInvalidationConfirmed: boolean
-  balance: bigint
-  blockTimestamp: bigint
-  /**
-   * Whether finishing can sign every app out. Sign-ins revoke on the
-   * authorization chain, and only a recovery there makes the recovered
-   * passkey the account's root on it.
-   */
-  canSignOutApps: boolean
-  /** The account's root is the recovered passkey and recovery is recorded. */
-  completed: boolean
-  config: SliceWalletRecoveryConfig
-  funding: SliceWalletRecoveryFunding
-  pending: SliceWalletPendingRecovery | null
-  proposal: SliceWalletRecoveryProposalState | null
-  recoveredRoot: SliceWalletRecoveredRoot | null
-  recoverySignerAddress: Address
-  /** Who signs and pays: the recovery key's address, or the user's wallet. */
-  signer: "key" | "wallet"
+/**
+ * One chain a recovery rotates the root on, connected for the recovery
+ * signer: its reads, the signer's transactions and the account's recovery
+ * permission there.
+ */
+export type SliceWalletRecoveryChain = {
+  chain: Chain
+  chainId: number
+  /** Tops up the account's EntryPoint deposit by `depositShortfall`. */
+  fundDeposit: (depositShortfall: bigint) => Promise<void>
+  /** The next transaction's funding, once the payer's balance covers it. */
+  fundTransaction: () => Promise<SliceWalletRecoveryFunding>
+  getFunding: () => Promise<SliceWalletRecoveryFunding>
+  permissionId: Hex
+  publicClient: PublicClient<Transport, Chain>
+  readConfig: (deployed: boolean) => Promise<SliceWalletRecoveryConfig>
+  readDeployed: () => Promise<boolean>
+  /** The root passkey's key; none before the account is deployed here. */
+  readRootPublicKey: () => Promise<{ x: bigint; y: bigint } | null>
+  recoveryAccount: SmartAccount & { recoveryPermissionId: Hex }
+  recoveryEoa: LocalAccount
+  /** Sends `userOperation`; `onSent` runs once it is sent, before its receipt. */
+  submit: (
+    userOperation: UserOperation<"0.9">,
+    onSent?: (hash: Hex) => void
+  ) => Promise<Hex>
+  toUserOperationGas: (
+    funding: SliceWalletRecoveryFunding
+  ) => RecoveryUserOperationGas
 }
 
-/** The parts of a status the waiting period and its progress depend on. */
+/** Where recovery stands on one of the chains it rotates the root on. */
+export type SliceWalletRecoveryChainStatus = {
+  /** Sign-ins are recorded here: the chain "Sign out every app" advances. */
+  authorization: boolean
+  /** The payer's balance on this chain. */
+  balance: bigint
+  blockTimestamp: bigint
+  chainId: number
+  chainName: string
+  /**
+   * Recovery's timelock here. An account not deployed here reads the one its
+   * creation installs, if it installs one.
+   */
+  config: SliceWalletRecoveryConfig
+  /** The account has code here; a proposal deploys it otherwise. */
+  deployed: boolean
+  funding: SliceWalletRecoveryFunding
+  proposal: SliceWalletRecoveryProposalState | null
+  /** The passkey this recovery installs is the root here. */
+  recovered: boolean
+}
+
+/**
+ * The parts of a status the waiting period and its progress depend on. For a
+ * recovery on several chains these combine every chain's: one waiting period,
+ * open until the last chain's proposal is executable.
+ */
 export type SliceWalletRecoveryTiming = {
   blockTimestamp: bigint
   config: Pick<SliceWalletRecoveryConfig, "delaySec">
   proposal: SliceWalletRecoveryProposalState | null
+}
+
+export type SliceWalletRecoveryRuntimeStatus = SliceWalletRecoveryTiming & {
+  authorizationInvalidationConfirmed: boolean
+  /** The authorization chain first, then the wallet chain. */
+  chains: readonly SliceWalletRecoveryChainStatus[]
+  /** The account's root is the recovered passkey on every chain, recorded. */
+  completed: boolean
+  /** Combined: initialized only when recovery is set up on every chain. */
+  config: Pick<SliceWalletRecoveryConfig, "delaySec" | "initialized">
+  pending: SliceWalletPendingRecovery | null
+  recoveredRoot: SliceWalletRecoveredRoot | null
+  recoverySignerAddress: Address
+  /** Who signs and pays: the recovery key's address, or the user's wallet. */
+  signer: "key" | "wallet"
 }
 
 export type SliceWalletRecoveryWaitProgress = {
@@ -168,9 +225,10 @@ export type SliceWalletRecoveryReplacementCredential = {
 }
 
 /**
- * How the host signs every app out: the chain its sign-ins revoke on, the
- * call that advances the account's authorization epoch there and how to read
- * that epoch from the chain head.
+ * The authorization chain, where the account's sign-ins are recorded: every
+ * recovery rotates the root there, and signing every app out advances the
+ * account's authorization epoch there with this call, read from the chain
+ * head with `readEpoch`.
  */
 export type SliceWalletRecoveryAuthorizations = {
   /** The authorization chain, reached through the host's `connect`. */
@@ -201,6 +259,7 @@ export type SliceWalletRecoveryHandoff = {
 export type SliceWalletRecoveryRegistration = (input: {
   account: Address
   accountIndex: number
+  /** The authorization chain, where Slice ID checks the account's root. */
   chainId: number
   credential: SliceWalletRecoveryReplacementCredential
   factoryVersion: string
@@ -232,19 +291,28 @@ export type CreateSliceWalletRecoveryRuntimeParameters = {
   createReplacementCredential: (input: {
     account: Address
     accountIndex: number
-    chainId: number
   }) => Promise<SliceWalletRecoveryReplacementCredential>
   handoff?: SliceWalletRecoveryHandoff
   /** The relying party the replacement passkey was created for. */
   rpId: string
   source: SliceWalletRecoveryRuntimeSource
   storage: Storage
+  /**
+   * The chain the wallet transacts on for apps. Recovery rotates the root
+   * there too, for control of the wallet.
+   */
+  walletChainId: number
 }
 
 export type SliceWalletRecoveryRuntime = {
   account: Address
   accountIndex: number
-  chainId: number
+  /** Where sign-ins are recorded and every app is signed out. */
+  authorizationChainId: number
+  /** Every chain the root rotates on: the authorization chain first. */
+  chainIds: readonly number[]
+  /** The chain the wallet transacts on for apps. */
+  walletChainId: number
   /** Registers the recovered root in place, where it was created (Slice ID). */
   completeInPlace: (register: SliceWalletRecoveryRegistration) => Promise<void>
   execute: () => Promise<void>
@@ -303,6 +371,7 @@ export type SliceWalletRecoveryUnlock = {
   activate: (
     account?: Pick<SliceWalletRecoveryAccount, "account" | "accountIndex">
   ) => Promise<SliceWalletRecoveryRuntime>
+  /** The chain the accounts were listed from. */
   chainId: number
   /** The account recovery opens on: the key's own, or the wallet's first. */
   defaultAccount: Pick<SliceWalletRecoveryAccount, "account" | "accountIndex">
@@ -346,7 +415,12 @@ export type SliceWalletRecoveryFlowMessages = {
 export type SliceWalletSavedRecovery = SliceWalletRecoveryTiming & {
   account: Address
   accountIndex: number
-  chainId: number
+  /** Each chain's proposal, in the order the recovery runs on them. */
+  chains: readonly {
+    blockTimestamp: bigint
+    chainId: number
+    proposal: SliceWalletRecoveryProposalState
+  }[]
   phase: SliceWalletRecoverySiblingPhase
   recoverySignerAddress: Address
   /** What finishing asks for again: the recovery key, or the same wallet. */

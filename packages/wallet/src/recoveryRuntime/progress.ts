@@ -1,4 +1,5 @@
 import type {
+  SliceWalletRecoveryChainStatus,
   SliceWalletRecoveryFlowStage,
   SliceWalletRecoveryProposalState,
   SliceWalletRecoveryRuntimeStatus,
@@ -15,6 +16,72 @@ export const canExecuteSliceWalletRecoveryProposal = (
   (proposal?.status === "pending" &&
     blockTimestamp > proposal.validAfter &&
     (proposal.validUntil === 0n || blockTimestamp <= proposal.validUntil))
+
+/**
+ * One waiting period for a recovery on several chains, on the latest chain's
+ * clock: each pending proposal's remaining time is measured on its own chain,
+ * so the combined proposal is executable once every chain's is, and expires
+ * once any chain's does. A chain without a live proposal makes it `none`, one
+ * cancelled anywhere makes it `cancelled`; executed chains wait for nothing.
+ */
+export const combineSliceWalletRecoveryTiming = (
+  chains: readonly (Pick<
+    SliceWalletRecoveryChainStatus,
+    "blockTimestamp" | "proposal"
+  > & { config: SliceWalletRecoveryTiming["config"] })[]
+): SliceWalletRecoveryTiming => {
+  const blockTimestamp = chains.reduce(
+    (latest, chain) =>
+      chain.blockTimestamp > latest ? chain.blockTimestamp : latest,
+    0n
+  )
+  const config = {
+    delaySec: Math.max(0, ...chains.map((chain) => chain.config.delaySec))
+  }
+  const proposals = chains.map((chain) => chain.proposal)
+  if (proposals.every((proposal) => proposal === null))
+    return { blockTimestamp, config, proposal: null }
+  const ended = (status: SliceWalletRecoveryProposalState["status"]) => ({
+    blockTimestamp,
+    config,
+    proposal: { status, validAfter: 0n, validUntil: 0n }
+  })
+  if (proposals.some((proposal) => proposal?.status === "cancelled"))
+    return ended("cancelled")
+  if (
+    proposals.some(
+      (proposal) => proposal === null || proposal.status === "none"
+    )
+  )
+    return ended("none")
+  const pending = chains.filter((chain) => chain.proposal?.status === "pending")
+  if (pending.length === 0) return ended("executed")
+  const offsets = pending.map(({ blockTimestamp: at, proposal }) => ({
+    after: (proposal?.validAfter ?? 0n) - at,
+    until:
+      proposal === null || proposal.validUntil === 0n
+        ? null
+        : proposal.validUntil - at
+  }))
+  const after = offsets.reduce(
+    (latest, { after: offset }) => (offset > latest ? offset : latest),
+    offsets[0]?.after ?? 0n
+  )
+  const untils = offsets.flatMap(({ until }) => (until === null ? [] : [until]))
+  const until = untils.reduce(
+    (earliest, offset) => (offset < earliest ? offset : earliest),
+    untils[0] ?? 0n
+  )
+  return {
+    blockTimestamp,
+    config,
+    proposal: {
+      status: "pending",
+      validAfter: blockTimestamp + after,
+      validUntil: untils.length === 0 ? 0n : blockTimestamp + until
+    }
+  }
+}
 
 /** A pending proposal that has not expired: its waiting period is running. */
 export const isSliceWalletRecoveryProposalOpen = ({
@@ -91,46 +158,91 @@ export const getSliceWalletRecoveryPollDelayMs = (
 }
 
 /**
- * What a step's transactions need from the recovery key's address: each one
- * is checked against the same funding estimate, so a step that sends two
- * needs twice the balance before it starts.
+ * What a step's transactions need from the payer's address on one chain:
+ * each one is checked against the same funding estimate, so a step that
+ * sends two there needs twice the balance before it starts.
  */
 export const getSliceWalletRecoveryStepFunding = ({
-  operations,
-  status
+  chain,
+  operations
 }: {
+  chain: Pick<SliceWalletRecoveryChainStatus, "balance" | "funding">
   operations: number
-  status: Pick<SliceWalletRecoveryRuntimeStatus, "balance" | "funding">
 }) => {
-  const required = status.funding.requiredEoaBalance * BigInt(operations)
+  const required = chain.funding.requiredEoaBalance * BigInt(operations)
   return {
     operations,
     required,
-    shortfall: required > status.balance ? required - status.balance : 0n
+    shortfall: required > chain.balance ? required - chain.balance : 0n
   }
 }
 
 /**
- * The transactions finishing still sends from the recovery key's address:
- * the rotation unless it already landed, the sign-out when requested,
- * possible on this chain and not yet confirmed, and any the host's own
- * completion adds.
+ * Which chains starting proposes on. A recovery whose live proposals reached
+ * only some chains resumes: its passkey is reused for the rest. Otherwise
+ * (none was sent, or one was cancelled or expired) it starts over on every
+ * chain. `proposal` is the state of the proposal recorded for a chain.
  */
-export const countSliceWalletRecoveryFinishOperations = ({
-  completionOperations = 0,
+export const planSliceWalletRecoveryStart = (
+  chains: readonly Pick<
+    SliceWalletRecoveryChainStatus,
+    "blockTimestamp" | "chainId" | "proposal"
+  >[]
+) => {
+  const live = ({ blockTimestamp, proposal }: (typeof chains)[number]) =>
+    proposal?.status === "executed" ||
+    (proposal?.status === "pending" &&
+      (proposal.validUntil === 0n || blockTimestamp <= proposal.validUntil))
+  const ended = (chain: (typeof chains)[number]) =>
+    chain.proposal?.status === "cancelled" ||
+    (chain.proposal?.status === "pending" && !live(chain))
+  const resume = chains.some(live) && !chains.some(ended)
+  return {
+    chainIds: chains
+      .filter((chain) => !resume || !live(chain))
+      .map(({ chainId }) => chainId),
+    resume
+  }
+}
+
+/**
+ * The transactions each chain sends from the payer's address in `stage`.
+ * Starting proposes on every chain still without a live proposal. Finishing
+ * rotates the root wherever it hasn't landed, signs every app out on the
+ * authorization chain when requested and not yet confirmed, and adds any
+ * the host's own completion sends there.
+ */
+export const countSliceWalletRecoveryStepOperations = ({
+  completionOperations = () => 0,
   signOutEveryApp,
+  stage,
   status
 }: {
-  completionOperations?: number
+  completionOperations?: (chainId: number) => number
   signOutEveryApp: boolean
+  stage: SliceWalletRecoveryFlowStage
   status: SliceWalletRecoveryRuntimeStatus
 }) =>
-  (status.recoveredRoot === null && status.proposal?.status !== "executed"
-    ? 1
-    : 0) +
-  (signOutEveryApp &&
-  status.canSignOutApps &&
-  !status.authorizationInvalidationConfirmed
-    ? 1
-    : 0) +
-  completionOperations
+  status.chains.map((chain) => ({
+    chain,
+    operations:
+      stage === "start"
+        ? planSliceWalletRecoveryStart(status.chains).chainIds.includes(
+            chain.chainId
+          )
+          ? 1
+          : 0
+        : stage === "finish"
+          ? (status.recoveredRoot === null &&
+            chain.proposal?.status !== "executed" &&
+            !chain.recovered
+              ? 1
+              : 0) +
+            (chain.authorization &&
+            signOutEveryApp &&
+            !status.authorizationInvalidationConfirmed
+              ? 1
+              : 0) +
+            completionOperations(chain.chainId)
+          : 0
+  }))

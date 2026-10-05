@@ -1,6 +1,8 @@
 import { describe, expect, mock, test } from "bun:test"
 import type { Address, Hex } from "viem"
 import type {
+  SliceWalletPendingRecovery,
+  SliceWalletRecoveryChainStatus,
   SliceWalletRecoveryFlowState,
   SliceWalletRecoveryRuntimeStatus
 } from "../types/recoveryRuntime"
@@ -16,30 +18,38 @@ const account = "0x0000000000000000000000000000000000000001" satisfies Address
 const key = "0x1234" satisfies Hex
 const pending = {
   account,
-  callData: key,
   credentialId: "replacement-passkey",
   credentialPublicKey: key,
-  nonce: "1",
-  permissionId: key,
-  submissionHash: key
-} as const
+  proposals: [1, 8453].map((chainId) => ({
+    callData: key,
+    chainId,
+    nonce: "1",
+    permissionId: key,
+    submissionHash: key
+  }))
+} satisfies SliceWalletPendingRecovery
 const root = {
   account,
   credentialId: "replacement-passkey",
   credentialPublicKey: key
 } as const
-const initial = (): SliceWalletRecoveryRuntimeStatus => ({
-  authorizationInvalidationConfirmed: false,
+/** Ethereum, where sign-ins are recorded, and Base for the wallet. */
+const chain = (
+  chainId: number,
+  overrides: Partial<SliceWalletRecoveryChainStatus> = {}
+): SliceWalletRecoveryChainStatus => ({
+  authorization: chainId === 1,
   balance: 1_000_000_000_000_000n,
   blockTimestamp: 100n,
-  canSignOutApps: true,
-  completed: false,
+  chainId,
+  chainName: chainId === 1 ? "Ethereum" : "Base",
   config: {
     delaySec: 100,
     expirationSec: 200,
     guardian: account,
     initialized: true
   },
+  deployed: true,
   funding: {
     depositShortfall: 0n,
     maxFeePerGas: 1n,
@@ -51,6 +61,16 @@ const initial = (): SliceWalletRecoveryRuntimeStatus => ({
     },
     requiredEoaBalance: 100n
   },
+  proposal: null,
+  recovered: false,
+  ...overrides
+})
+const initial = (): SliceWalletRecoveryRuntimeStatus => ({
+  authorizationInvalidationConfirmed: false,
+  blockTimestamp: 100n,
+  chains: [chain(1), chain(8453)],
+  completed: false,
+  config: { delaySec: 100, initialized: true },
   pending: null,
   proposal: null,
   recoveredRoot: null,
@@ -125,13 +145,24 @@ describe("guided recovery flow", () => {
     expect(flow.getState().status?.proposal?.validAfter).toBe(200n)
     await flow.start()
     expect(runtime.propose).toHaveBeenCalledTimes(1)
+    // Without recovery on Ethereum, sign-ins would stay with the lost
+    // passkey: recovery starts on every chain or on none.
     const unavailable = fixture({
       ...initial(),
-      config: { ...initial().config, initialized: false }
+      chains: [
+        chain(1, {
+          config: { ...chain(1).config, initialized: false },
+          deployed: false
+        }),
+        chain(8453)
+      ],
+      config: { delaySec: 100, initialized: false }
     })
     await unavailable.flow.start()
     expect(unavailable.runtime.propose).not.toHaveBeenCalled()
-    expect(unavailable.flow.getState().error).not.toBeNull()
+    expect(unavailable.flow.getState().error?.message).toBe(
+      "Recovery isn’t set up on Ethereum for this account, so it can’t be recovered with this key or wallet."
+    )
   })
 
   test("never finishes before the exclusive timelock boundary", async () => {
@@ -193,22 +224,6 @@ describe("guided recovery flow", () => {
       restored.flow.getState().status?.authorizationInvalidationConfirmed
     ).toBe(false)
     expect(restored.runtime.propose).not.toHaveBeenCalled()
-  })
-
-  test("never signs apps out from a recovery off the authorization chain", async () => {
-    const { complete, flow, runtime } = fixture({
-      ...ready(),
-      canSignOutApps: false
-    })
-    expect(flow.getState().signOutEveryApp).toBe(true)
-    await flow.finish()
-    expect(runtime.execute).toHaveBeenCalledTimes(1)
-    expect(runtime.invalidateAuthorizations).not.toHaveBeenCalled()
-    expect(complete).toHaveBeenCalledTimes(1)
-    expect(flow.getState().stage).toBe("done")
-    expect(flow.getState().status?.authorizationInvalidationConfirmed).toBe(
-      false
-    )
   })
 
   test("a failed or unconfirmed completion never produces a completed screen", async () => {
@@ -371,6 +386,13 @@ describe("guided recovery flow", () => {
         new Error("Fund 0x1 with at least 0.01 ETH.")
       ).message
     ).toContain("needs more ETH")
+    expect(
+      describeSliceWalletRecoveryError(
+        new Error("Fund 0x1 with at least 0.01 ETH on Ethereum.")
+      ).message
+    ).toBe(
+      "The address that pays for recovery needs more ETH for network fees on Ethereum. Add the amount shown, then try again."
+    )
     expect(
       describeSliceWalletRecoveryError(
         new Error("Recovery code checksum does not match. Check for a typo.")

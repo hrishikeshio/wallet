@@ -17,17 +17,27 @@ const selectedAccount = (
       candidate.account.toLowerCase() === account.toLowerCase()
   )
 
-/** Whether the account's onchain root is the given passkey public key. */
+/**
+ * Whether the account's onchain root is the given passkey public key on every
+ * chain `readRootPublicKeys` reads.
+ */
 export const verifySliceWalletRecoveredRoot = async ({
   publicKey,
-  readRootPublicKey
+  readRootPublicKeys
 }: {
   publicKey: Hex
-  readRootPublicKey: () => Promise<{ x: bigint; y: bigint } | null>
+  readRootPublicKeys: () => Promise<
+    readonly ({ x: bigint; y: bigint } | null)[]
+  >
 }) => {
   const expected = parseSliceWalletUncompressedPublicKey(publicKey)
-  const root = await readRootPublicKey()
-  return root !== null && root.x === expected.x && root.y === expected.y
+  const roots = await readRootPublicKeys()
+  return (
+    roots.length > 0 &&
+    roots.every(
+      (root) => root !== null && root.x === expected.x && root.y === expected.y
+    )
+  )
 }
 
 /** Records a verified root before any retry journal is removed. */
@@ -58,7 +68,7 @@ export const recordSliceWalletRecoveryCompletion = ({
             ...candidate,
             ...(invalidatedEpoch === undefined ? {} : { invalidatedEpoch }),
             phase: "verified" as const,
-            proposal: null,
+            proposals: [],
             verifiedRootPublicKey: credential.credentialPublicKey
           }
         : candidate
@@ -73,14 +83,16 @@ export const readSliceWalletRecoveryCompletion = async ({
   accountIndex,
   invalidatedEpoch,
   readAuthorizationEpoch,
-  readRootPublicKey,
+  readRootPublicKeys,
   session
 }: {
   account: Address
   accountIndex: number
   invalidatedEpoch?: number
   readAuthorizationEpoch: () => Promise<number>
-  readRootPublicKey: () => Promise<{ x: bigint; y: bigint } | null>
+  readRootPublicKeys: () => Promise<
+    readonly ({ x: bigint; y: bigint } | null)[]
+  >
   session: SliceWalletRecoverySession | null
 }) => {
   const checkpoint = selectedAccount(session, account, accountIndex)
@@ -97,7 +109,7 @@ export const readSliceWalletRecoveryCompletion = async ({
       ? false
       : verifySliceWalletRecoveredRoot({
           publicKey: verifiedKey,
-          readRootPublicKey
+          readRootPublicKeys
         }),
     savedEpoch === undefined ? null : readAuthorizationEpoch()
   ])

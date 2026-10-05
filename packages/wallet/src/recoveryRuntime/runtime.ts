@@ -1,27 +1,10 @@
-import {
-  type Address,
-  createPublicClient,
-  createWalletClient,
-  decodeEventLog,
-  formatEther,
-  getAddress,
-  type Hex,
-  isAddress,
-  isAddressEqual,
-  isHex,
-  type LocalAccount,
-  nonceManager,
-  parseGwei,
-  type WalletClient
-} from "viem"
-import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
+import { type Address, getAddress, type Hex, isAddress, isHex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { createSliceWalletKernelAccount } from "../account"
 import { registerRecoveredSliceWalletCredential } from "../ceremony/recoveryClient"
 import { createSliceWalletCeremonyKernelAccount } from "../ceremony/rootAccountClient"
 import {
   assertSliceWalletAccountIndex,
-  buildRecoveryPermissionInitConfig,
   resolveSliceWalletRecoveryAccount,
   type SliceKernelInstall
 } from "../protocol/index"
@@ -34,27 +17,20 @@ import {
   buildRecoveryProposalUserOperation,
   buildRecoveryRotationCalls,
   buildRecoveryUserOperation,
-  createRecoveryPermissionAccount,
-  depositRecoveryEntryPoint,
-  getRecoveryConfig,
-  getRecoveryState,
-  submitRecoveryHandleOps
+  getRecoveryState
 } from "../recovery"
 import { parseSliceWalletRecoveryCode } from "../recoveryCode"
 import { getSliceWalletCredentialIdHash } from "../registry"
-import {
-  createSliceWalletRegisteredKernelAccount,
-  getSliceWalletRootValidatorPublicKey
-} from "../rootValidator"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
   SliceWalletPendingIdHandoff,
   SliceWalletPendingRecovery,
   SliceWalletRecoveredRoot,
-  SliceWalletRecoveryFunding,
+  SliceWalletRecoveryChainStatus,
   SliceWalletRecoveryRuntime,
   SliceWalletRecoverySession
 } from "../types/recoveryRuntime"
+import { connectSliceWalletRecoveryChain } from "./chain"
 import {
   readSliceWalletRecoveryCompletion,
   recordSliceWalletRecoveryCompletion,
@@ -65,22 +41,18 @@ import {
   executeSliceWalletRecoveryRotation,
   invalidateSliceWalletRecoveredRootAuthorizations
 } from "./execution"
-import { createSliceWalletRecoveryNotice } from "./flow"
-import { canExecuteSliceWalletRecoveryProposal } from "./progress"
+import { createSliceWalletRecoveryUnavailableNotice } from "./flow"
+import {
+  canExecuteSliceWalletRecoveryProposal,
+  combineSliceWalletRecoveryTiming,
+  planSliceWalletRecoveryStart
+} from "./progress"
 import {
   checkpointSliceWalletRecoveryProposal,
   loadSliceWalletRecoverySession,
   retryExpiredRegistryChallenge,
   saveSliceWalletRecoverySession
 } from "./session"
-import { createSliceWalletRecoveryWalletSigner } from "./wallet"
-
-const recoveryGas = {
-  callGasLimit: 700_000n,
-  preVerificationGas: 150_000n,
-  verificationGasLimit: 3_000_000n
-}
-const outerGas = 7_000_000n
 
 /** Retry journals, kept beside the session so a reload resumes each step. */
 export const sliceWalletRecoveryStorageKeys = {
@@ -103,8 +75,8 @@ export const restoreSliceWalletPendingRecovery = ({
     (candidate) => candidate.accountIndex === accountIndex
   )
   if (
-    sibling?.proposal === null ||
     sibling === undefined ||
+    sibling.proposals.length === 0 ||
     sibling.phase === "verified" ||
     sibling.account.toLowerCase() !== account.toLowerCase()
   ) {
@@ -112,12 +84,9 @@ export const restoreSliceWalletPendingRecovery = ({
   }
   return {
     account,
-    callData: sibling.proposal.callData,
     credentialId: sibling.temporaryCredential.credentialId,
     credentialPublicKey: sibling.temporaryCredential.credentialPublicKey,
-    nonce: sibling.proposal.nonce,
-    permissionId: sibling.proposal.permissionId,
-    submissionHash: sibling.proposal.submissionHash
+    proposals: sibling.proposals
   }
 }
 
@@ -156,9 +125,7 @@ const parsePendingIdHandoff = (
       parsed.credentialId.length === 0 ||
       !isHex(parsed.credentialIdHash ?? "", { strict: true }) ||
       !isHex(parsed.credentialPublicKey ?? "", { strict: true }) ||
-      (parsed.phase !== "registered" &&
-        parsed.phase !== "rotated" &&
-        parsed.phase !== "submitting_rotation")
+      (parsed.phase !== "registered" && parsed.phase !== "rotated")
     ) {
       return null
     }
@@ -172,6 +139,12 @@ const parsePendingIdHandoff = (
  * Recovery with a recovery key, wherever it runs: the key stays in this
  * closure, is never persisted or posted, and pays every recovery transaction
  * from its own address. Only proposals and checkpoints reach `storage`.
+ *
+ * One recovery rotates the root on two chains together: the authorization
+ * chain, where the account's sign-ins are verified and recorded, and the
+ * wallet chain, for control of the wallet. Each gets its own timelocked
+ * proposal with the same delay, sent when recovery starts and executed
+ * together when it finishes.
  */
 export const createSliceWalletRecoveryRuntime = async ({
   authorizations,
@@ -180,11 +153,11 @@ export const createSliceWalletRecoveryRuntime = async ({
   handoff,
   rpId,
   source,
-  storage
+  storage,
+  walletChainId
 }: CreateSliceWalletRecoveryRuntimeParameters): Promise<SliceWalletRecoveryRuntime> => {
   let account: Address
   let accountIndex: number
-  let chainId: number
   let factoryVersion: string
   let recoveryPrivateKey: Hex | null = null
   let recoverySignerAddress: Address
@@ -198,12 +171,12 @@ export const createSliceWalletRecoveryRuntime = async ({
     if (!source.allowedChainIds.includes(identity.chainId)) {
       throw new Error(`Recovery is not enabled for chain ${identity.chainId}.`)
     }
-    // A deployed account: its creation, read from the chain, is exact.
+    // A deployed account: its creation, read from the chain, is exact. The
+    // account has the same address, created the same way, on every chain.
     account = getAddress(identity.account)
     accountIndex = assertSliceWalletAccountIndex(identity.accountIndex)
-    chainId = identity.chainId
     factoryVersion = resolveSliceWalletDeployment({
-      chainId,
+      chainId: identity.chainId,
       factoryVersion: identity.factoryVersion
     }).profile.id
     initialConfig = identity.initConfig
@@ -237,94 +210,43 @@ export const createSliceWalletRecoveryRuntime = async ({
     })
     account = resolved.account
     initialConfig = resolved.initConfig
-    chainId = code.chainId
     recoveryPrivateKey = code.recoveryPrivateKey
     recoverySignerAddress = recoverySigner
     registeredRootCredential = credential
   }
 
-  const network = connect(chainId)
-  const publicClient = createPublicClient({
-    chain: network.chain,
-    transport: network.transport
-  })
-  if ((await publicClient.getChainId()) !== chainId) {
-    throw new Error("The RPC chain does not match the recovery data.")
+  // The authorization chain first: sign-ins move with it.
+  const chainIds = [...new Set([authorizations.chainId, walletChainId])]
+  const chains = await Promise.all(
+    chainIds.map((chainId) =>
+      connectSliceWalletRecoveryChain({
+        account,
+        accountIndex,
+        chainId,
+        connect,
+        factoryVersion,
+        initialConfig,
+        recoveryPrivateKey,
+        recoverySignerAddress,
+        registeredRootCredential,
+        wallet: source.kind === "wallet" ? source.provider : null
+      })
+    )
+  )
+  const [authorizationChain] = chains
+  const walletChain = chains.at(-1)
+  if (authorizationChain === undefined || walletChain === undefined) {
+    throw new Error("Recovery needs a chain to run on.")
   }
-  // The recovery signer signs every recovery operation and pays for it: the
-  // recovery key in this page, or the user's own wallet.
-  let recoveryEoa: LocalAccount
-  let walletClient: WalletClient
-  let prepareTransaction = async () => {}
-  if (source.kind === "wallet") {
-    const wallet = createSliceWalletRecoveryWalletSigner({
-      address: recoverySignerAddress,
-      chain: network.chain,
-      provider: source.provider
-    })
-    recoveryEoa = wallet.account
-    walletClient = wallet.walletClient
-    prepareTransaction = wallet.prepareTransaction
-  } else {
-    if (recoveryPrivateKey === null) {
-      throw new Error("The recovery key is missing.")
-    }
-    // Sends are sequential (a deposit, then the operation); the nonce manager
-    // keeps them ordered even when the RPC answers a nonce read from a cache.
-    recoveryEoa = privateKeyToAccount(recoveryPrivateKey, { nonceManager })
-    walletClient = createWalletClient({
-      account: recoveryEoa,
-      chain: network.chain,
-      transport: network.transport
-    })
-  }
-  if (!isAddressEqual(recoveryEoa.address, recoverySignerAddress)) {
+  const permissionId = authorizationChain.permissionId
+  if (
+    chains.some((chain) => chain.recoveryEoa.address !== recoverySignerAddress)
+  ) {
     throw new Error("The recovery signer does not match its private key.")
   }
   const signerKind = source.kind === "wallet" ? "wallet" : "key"
   const sessionSigner =
     source.kind === "wallet" ? { signer: "wallet" as const } : {}
-  const recoveryInit = await buildRecoveryPermissionInitConfig({
-    chainId,
-    client: publicClient,
-    factoryVersion,
-    recoverySignerAddress: recoveryEoa.address
-  })
-  if (initialConfig.length === 0) {
-    const accountCode = await publicClient.getCode({ address: account })
-    if (!accountCode || accountCode === "0x") {
-      throw new Error(
-        "This account has not installed recovery. Connect with a passkey and add recovery before using a recovery key."
-      )
-    }
-  }
-  const rootAccount = await createSliceWalletRegisteredKernelAccount({
-    address: account,
-    chainId,
-    client: publicClient,
-    credential: registeredRootCredential,
-    factoryVersion,
-    index: BigInt(accountIndex),
-    initConfig: initialConfig
-  })
-  if (rootAccount.address.toLowerCase() !== account.toLowerCase()) {
-    throw new Error("The recovery key does not derive its wallet account.")
-  }
-  const recoveryAccount = await createRecoveryPermissionAccount({
-    address: account,
-    accountIndex: BigInt(accountIndex),
-    chainId,
-    client: publicClient,
-    credential: registeredRootCredential,
-    factoryVersion,
-    getFactoryArgs: () => rootAccount.getFactoryArgs(),
-    recoverySigner: recoveryEoa,
-    recoverySignerAddress: recoveryEoa.address
-  })
-  const permissionId = recoveryInit.permissionId
-  if (recoveryAccount.recoveryPermissionId !== permissionId) {
-    throw new Error("The recovery key does not match the installed permission.")
-  }
 
   const keys = {
     pendingIdHandoff: sliceWalletRecoveryStorageKeys.pendingIdHandoff(account),
@@ -332,7 +254,7 @@ export const createSliceWalletRecoveryRuntime = async ({
   }
   const loadSession = () =>
     loadSliceWalletRecoverySession({
-      chainId,
+      chainIds,
       credentialIdHash: registeredRootCredential.credentialIdHash,
       credentialPublicKey: registeredRootCredential.publicKey,
       recoverySignerAddress,
@@ -346,7 +268,7 @@ export const createSliceWalletRecoveryRuntime = async ({
       accountIndex,
       session: loadSession()
     })
-  /** The session that recorded this account's proposal. */
+  /** The session that recorded this account's proposals. */
   const requireSession = () => {
     const session = loadSession()
     const checkpoint = session?.accounts.find(
@@ -380,153 +302,49 @@ export const createSliceWalletRecoveryRuntime = async ({
       )
     })
   }
-
-  const getFunding = async (): Promise<SliceWalletRecoveryFunding> => {
-    const fees = await publicClient.estimateFeesPerGas()
-    const maxFeePerGas = fees.maxFeePerGas ?? parseGwei("1")
-    const maxPriorityFeePerGas = fees.maxPriorityFeePerGas ?? parseGwei("0.1")
-    const accountDeposit = await publicClient.readContract({
-      abi: entryPoint09Abi,
-      address: entryPoint09Address,
-      args: [account],
-      functionName: "balanceOf"
-    })
-    const targetDeposit =
-      (recoveryGas.callGasLimit +
-        recoveryGas.preVerificationGas +
-        recoveryGas.verificationGasLimit) *
-      maxFeePerGas *
-      2n
-    const depositShortfall =
-      accountDeposit >= targetDeposit ? 0n : targetDeposit - accountDeposit
-    const outerGasCost = outerGas * maxFeePerGas * 2n
-    return {
-      depositShortfall,
-      maxFeePerGas,
-      maxPriorityFeePerGas,
-      operationGas: recoveryGas,
-      requiredEoaBalance: depositShortfall + outerGasCost
-    }
-  }
-
-  /** Every transaction re-checks the key's balance and names the shortfall. */
-  const fundTransaction = async () => {
-    const funding = await getFunding()
-    const balance = await publicClient.getBalance({
-      address: recoveryEoa.address
-    })
-    if (balance < funding.requiredEoaBalance) {
-      throw new Error(
-        `Fund ${recoveryEoa.address} with at least ${formatEther(
-          funding.requiredEoaBalance - balance
-        )} ETH.`
-      )
-    }
-    return funding
-  }
-
-  const fundDeposit = async (depositShortfall: bigint) => {
-    if (depositShortfall === 0n) return
-    await prepareTransaction()
-    const hash = await depositRecoveryEntryPoint({
-      account,
-      value: depositShortfall,
-      walletClient
-    })
-    await publicClient.waitForTransactionReceipt({
-      checkReplacement: false,
-      hash
-    })
-  }
-
-  const toUserOperationGas = (funding: SliceWalletRecoveryFunding) => ({
-    ...recoveryGas,
-    maxFeePerGas: funding.maxFeePerGas,
-    maxPriorityFeePerGas: funding.maxPriorityFeePerGas
-  })
-
-  const submit = async (
-    userOperation: Parameters<
-      typeof submitRecoveryHandleOps
-    >[0]["userOperation"],
-    /** Runs once the transaction is sent, before its receipt. */
-    onSent?: (hash: Hex) => void
-  ) => {
-    await prepareTransaction()
-    const hash = await submitRecoveryHandleOps({
-      beneficiary: recoveryEoa.address,
-      gas: outerGas,
-      userOperation,
-      walletClient
-    })
-    onSent?.(hash)
-    // Receipts only: a read-only RPC may not serve transactions by hash.
-    const receipt = await publicClient.waitForTransactionReceipt({
-      checkReplacement: false,
-      hash
-    })
-    if (receipt.status !== "success") {
-      throw new Error("EntryPoint recovery transaction reverted.")
-    }
-    const operation = receipt.logs
-      .map((log) => {
-        try {
-          return decodeEventLog({
-            abi: entryPoint09Abi,
-            data: log.data,
-            topics: log.topics
-          })
-        } catch {
-          return null
+  /** Each chain's recorded proposal state, read from the chain. */
+  const readProposals = (pending: SliceWalletPendingRecovery | null) =>
+    Promise.all(
+      chains.map(async (chain) => {
+        const record = pending?.proposals.find(
+          ({ chainId }) => chainId === chain.chainId
+        )
+        const [proposal, block] = await Promise.all([
+          record === undefined
+            ? null
+            : getRecoveryState({
+                account,
+                callData: record.callData,
+                client: chain.publicClient,
+                nonce: BigInt(record.nonce),
+                permissionId: record.permissionId
+              }),
+          chain.publicClient.getBlock()
+        ])
+        return {
+          blockTimestamp: block.timestamp,
+          chain,
+          chainId: chain.chainId,
+          proposal,
+          record
         }
       })
-      .find((event) => event?.eventName === "UserOperationEvent")
-    if (
-      operation?.eventName !== "UserOperationEvent" ||
-      !operation.args.success
-    ) {
-      throw new Error("EntryPoint recovery user operation failed.")
-    }
-    return hash
-  }
+    )
 
-  // Sign-ins revoke on the authorization chain alone. Only a recovery there
-  // makes the recovered passkey the root that may advance the epoch.
-  const canSignOutApps = chainId === authorizations.chainId
-  let authorizationClient: Promise<typeof publicClient> | undefined
-  const connectAuthorizationChain = async () => {
-    if (canSignOutApps) return publicClient
-    const authorizationNetwork = connect(authorizations.chainId)
-    const client = createPublicClient({
-      chain: authorizationNetwork.chain,
-      transport: authorizationNetwork.transport
-    })
-    if ((await client.getChainId()) !== authorizations.chainId) {
-      throw new Error("The RPC chain does not match the authorization chain.")
-    }
-    return client
-  }
-  const readAuthorizationEpoch = async () => {
-    authorizationClient ??= connectAuthorizationChain().catch((error) => {
-      authorizationClient = undefined
-      throw error
-    })
-    return authorizations.readEpoch(await authorizationClient, account)
-  }
-  const readRootPublicKey = () =>
-    getSliceWalletRootValidatorPublicKey({
-      account,
-      chainId,
-      client: publicClient,
-      factoryVersion
-    })
+  const readAuthorizationEpoch = () =>
+    authorizations.readEpoch(authorizationChain.publicClient, account)
+  const readRootPublicKeys = () =>
+    Promise.all(chains.map((chain) => chain.readRootPublicKey()))
+  const verifyRoot = (publicKey: Hex) =>
+    verifySliceWalletRecoveredRoot({ publicKey, readRootPublicKeys })
   const createRecoveredRootAccount = (
+    chain: (typeof chains)[number],
     recoveredRoot: SliceWalletRecoveredRoot
   ) =>
     createSliceWalletKernelAccount({
       address: account,
-      chainId,
-      client: publicClient,
+      chainId: chain.chainId,
+      client: chain.publicClient,
       credential: {
         id: recoveredRoot.credentialId,
         publicKey: recoveredRoot.credentialPublicKey
@@ -571,34 +389,42 @@ export const createSliceWalletRecoveryRuntime = async ({
     storage.removeItem(keys.pendingIdHandoff)
     storage.removeItem(keys.recoveredRoot)
   }
+  const rotationCalls = (
+    chain: (typeof chains)[number],
+    credential: { credentialIdHash: Hex; publicKey: Hex }
+  ) =>
+    buildRecoveryRotationCalls(credential, {
+      chainId: chain.chainId,
+      factoryVersion
+    })
 
   return {
     account,
     accountIndex,
-    chainId,
+    authorizationChainId: authorizationChain.chainId,
+    chainIds,
     completeInPlace: async (register) => {
       const recoveredRoot = await requireRecoveredRoot("finishing it")
-      if (
-        !(await verifySliceWalletRecoveredRoot({
-          publicKey: recoveredRoot.credentialPublicKey,
-          readRootPublicKey
-        }))
-      ) {
+      if (!(await verifyRoot(recoveredRoot.credentialPublicKey))) {
         throw new Error("The recovered passkey is not yet the account's root.")
       }
-      const root = await createRecoveredRootAccount(recoveredRoot)
+      // Slice ID checks the root where sign-ins are verified.
+      const root = await createRecoveredRootAccount(
+        authorizationChain,
+        recoveredRoot
+      )
       await retryExpiredRegistryChallenge(() =>
         register({
           account,
           accountIndex,
-          chainId,
+          chainId: authorizationChain.chainId,
           credential: {
             id: recoveredRoot.credentialId,
             publicKey: recoveredRoot.credentialPublicKey
           },
           factoryVersion,
           recoveryPermissionId: permissionId,
-          recoverySignerAddress: recoveryEoa.address,
+          recoverySignerAddress,
           signMessage: (message) => root.signMessage({ message })
         })
       )
@@ -614,45 +440,47 @@ export const createSliceWalletRecoveryRuntime = async ({
       const pending = loadPending()
       if (pending === null)
         throw new Error("No local recovery proposal exists.")
-      const state = await getRecoveryState({
-        account,
-        callData: pending.callData,
-        client: publicClient,
-        nonce: BigInt(pending.nonce),
-        permissionId: pending.permissionId
-      })
-      const block = await publicClient.getBlock()
-      if (!canExecuteSliceWalletRecoveryProposal(state, block.timestamp)) {
-        throw new Error(
-          "The recovery proposal is not executable yet or has expired."
-        )
+      const replacement = {
+        credentialIdHash: getSliceWalletCredentialIdHash(pending.credentialId),
+        publicKey: pending.credentialPublicKey
       }
-      const calls = buildRecoveryRotationCalls(
-        {
-          credentialIdHash: getSliceWalletCredentialIdHash(
-            pending.credentialId
-          ),
-          publicKey: pending.credentialPublicKey
-        },
-        { chainId, factoryVersion }
+      // Every chain is checked before anything is sent: the rotations land
+      // together, or none is sent.
+      const plans = await Promise.all(
+        (await readProposals(pending)).map(
+          async ({ blockTimestamp, chain, proposal, record }) => {
+            if (
+              record === undefined ||
+              proposal === null ||
+              !canExecuteSliceWalletRecoveryProposal(proposal, blockTimestamp)
+            ) {
+              throw new Error(
+                `The recovery proposal on ${chain.chain.name} is not executable yet or has expired.`
+              )
+            }
+            const calls = rotationCalls(chain, replacement)
+            await assertSliceWalletRecoveryProposalCallData({
+              encodeCalls: (candidateCalls) =>
+                chain.recoveryAccount.encodeCalls(candidateCalls),
+              proposedCallData: record.callData,
+              rotationCalls: calls
+            })
+            return { calls, chain, pendingHere: proposal.status === "pending" }
+          }
+        )
       )
-      await assertSliceWalletRecoveryProposalCallData({
-        encodeCalls: (candidateCalls) =>
-          recoveryAccount.encodeCalls(candidateCalls),
-        proposedCallData: pending.callData,
-        rotationCalls: calls
-      })
       // An executed proposal sends nothing; only a pending one needs funds.
-      if (state.status === "pending") {
-        const funding = await fundTransaction()
-        await fundDeposit(funding.depositShortfall)
+      for (const { calls, chain, pendingHere } of plans) {
+        if (!pendingHere) continue
+        const funding = await chain.fundTransaction()
+        await chain.fundDeposit(funding.depositShortfall)
         await executeSliceWalletRecoveryRotation({
-          chainId,
-          gas: toUserOperationGas(funding),
-          recoveryAccount,
+          chainId: chain.chainId,
+          gas: chain.toUserOperationGas(funding),
+          recoveryAccount: chain.recoveryAccount,
           rotationCalls: calls,
           rotationPending: true,
-          submit
+          submit: (userOperation) => chain.submit(userOperation)
         })
       }
       storage.setItem(
@@ -667,47 +495,69 @@ export const createSliceWalletRecoveryRuntime = async ({
     },
     factoryVersion,
     getStatus: async () => {
-      const [config, balance, block, funding] = await Promise.all([
-        getRecoveryConfig({
-          account,
-          client: publicClient,
-          permissionId
-        }),
-        publicClient.getBalance({ address: recoveryEoa.address }),
-        publicClient.getBlock(),
-        getFunding()
-      ])
       const pending = loadPending()
       const recoveredRoot = loadRecoveredRoot()
-      const proposal =
-        pending === null
-          ? null
-          : await getRecoveryState({
-              account,
-              callData: pending.callData,
-              client: publicClient,
-              nonce: BigInt(pending.nonce),
-              permissionId: pending.permissionId
-            })
+      const replacementKey =
+        recoveredRoot?.credentialPublicKey ?? pending?.credentialPublicKey
+      const proposals = await readProposals(pending)
+      const chainStatuses = await Promise.all(
+        proposals.map(
+          async ({
+            blockTimestamp,
+            chain,
+            proposal
+          }): Promise<SliceWalletRecoveryChainStatus> => {
+            const deployed = await chain.readDeployed()
+            const [config, balance, funding, recovered] = await Promise.all([
+              chain.readConfig(deployed),
+              chain.publicClient.getBalance({
+                address: chain.recoveryEoa.address
+              }),
+              chain.getFunding(),
+              replacementKey === undefined || !deployed
+                ? false
+                : verifySliceWalletRecoveredRoot({
+                    publicKey: replacementKey,
+                    readRootPublicKeys: async () => [
+                      await chain.readRootPublicKey()
+                    ]
+                  })
+            ])
+            return {
+              authorization: chain.chainId === authorizationChain.chainId,
+              balance,
+              blockTimestamp,
+              chainId: chain.chainId,
+              chainName: chain.chain.name,
+              config,
+              deployed,
+              funding,
+              proposal,
+              recovered
+            }
+          }
+        )
+      )
       const completion = await readSliceWalletRecoveryCompletion({
         account,
         accountIndex,
         invalidatedEpoch: recoveredRoot?.invalidatedEpoch,
         readAuthorizationEpoch,
-        readRootPublicKey,
+        readRootPublicKeys,
         session: loadSession()
       })
+      const timing = combineSliceWalletRecoveryTiming(chainStatuses)
       return {
         ...completion,
-        balance,
-        blockTimestamp: block.timestamp,
-        canSignOutApps,
-        config,
-        funding,
+        ...timing,
+        chains: chainStatuses,
+        config: {
+          delaySec: timing.config.delaySec,
+          initialized: chainStatuses.every(({ config }) => config.initialized)
+        },
         pending,
-        proposal,
         recoveredRoot: completion.completed ? null : recoveredRoot,
-        recoverySignerAddress: recoveryEoa.address,
+        recoverySignerAddress,
         signer: signerKind
       }
     },
@@ -720,23 +570,27 @@ export const createSliceWalletRecoveryRuntime = async ({
       const recoveredRoot = await requireRecoveredRoot(
         "moving the root to Slice ID"
       )
-      const currentRoot = await createRecoveredRootAccount(recoveredRoot)
       let pendingHandoff = parsePendingIdHandoff(
         storage.getItem(keys.pendingIdHandoff)
       )
       if (pendingHandoff === null) {
+        // Slice ID checks the current root where sign-ins are verified.
+        const currentRoot = await createRecoveredRootAccount(
+          authorizationChain,
+          recoveredRoot
+        )
         const registered = await retryExpiredRegistryChallenge(() =>
           registerRecoveredSliceWalletCredential({
             account,
             accountIndex,
             ceremonyBroker: handoff.ceremonyBroker,
             ceremonyMode,
-            chainId,
+            chainId: authorizationChain.chainId,
             document: handoff.document,
             factoryVersion,
             idOrigin,
             recoveryPermissionId: permissionId,
-            recoverySignerAddress: recoveryEoa.address,
+            recoverySignerAddress,
             signMessage: (message) => currentRoot.signMessage({ message }),
             window: handoff.window
           })
@@ -750,113 +604,91 @@ export const createSliceWalletRecoveryRuntime = async ({
         }
         storage.setItem(keys.pendingIdHandoff, JSON.stringify(pendingHandoff))
       }
+      const idCredential = {
+        credentialIdHash: pendingHandoff.credentialIdHash,
+        publicKey: pendingHandoff.credentialPublicKey
+      }
+      if (pendingHandoff.phase === "registered") {
+        // The recovered passkey hands the root over on each chain where it
+        // still holds it; one already handed over sends nothing again.
+        for (const chain of chains) {
+          if (
+            await verifySliceWalletRecoveredRoot({
+              publicKey: idCredential.publicKey,
+              readRootPublicKeys: async () => [await chain.readRootPublicKey()]
+            })
+          )
+            continue
+          const currentRoot = await createRecoveredRootAccount(
+            chain,
+            recoveredRoot
+          )
+          const funding = await chain.fundTransaction()
+          await chain.fundDeposit(funding.depositShortfall)
+          await chain.submit(
+            await buildRecoveryUserOperation({
+              account: currentRoot,
+              calls: rotationCalls(chain, idCredential),
+              chainId: chain.chainId,
+              gas: chain.toUserOperationGas(funding)
+            })
+          )
+        }
+        pendingHandoff = { ...pendingHandoff, phase: "rotated" }
+        storage.setItem(keys.pendingIdHandoff, JSON.stringify(pendingHandoff))
+      }
+      // The Slice ID passkey proves it signs through its own ceremony, on
+      // the wallet chain, where Slice ID signs operations.
       const idRoot = await createSliceWalletCeremonyKernelAccount({
         address: account,
         ceremonyBroker: handoff.ceremonyBroker,
         ceremonyMode,
-        chainId,
-        client: publicClient,
-        credential: {
-          credentialIdHash: pendingHandoff.credentialIdHash,
-          publicKey: pendingHandoff.credentialPublicKey
-        },
+        chainId: walletChain.chainId,
+        client: walletChain.publicClient,
+        credential: idCredential,
         document: handoff.document,
         factoryVersion,
         idOrigin,
         window: handoff.window
       })
-      const funding = await fundTransaction()
-      await fundDeposit(funding.depositShortfall)
-      const verifyIdRoot = async () =>
-        submit(
-          await buildRecoveryUserOperation({
-            account: idRoot,
-            calls: [buildRecoveryNoOpCall()],
-            chainId,
-            gas: toUserOperationGas(funding)
-          })
-        )
-      const completeHandoff = async (
-        verifiedHandoff: SliceWalletPendingIdHandoff
-      ) => {
-        if (
-          !(await verifySliceWalletRecoveredRoot({
-            publicKey: verifiedHandoff.credentialPublicKey,
-            readRootPublicKey
-          }))
-        ) {
-          throw new Error("The Slice ID root handoff is not yet confirmed.")
-        }
-        recordCompletion(recoveredRoot, verifiedHandoff)
-      }
-
-      if (pendingHandoff.phase === "submitting_rotation") {
-        if (
-          await verifySliceWalletRecoveredRoot({
-            publicKey: pendingHandoff.credentialPublicKey,
-            readRootPublicKey
-          })
-        ) {
-          await verifyIdRoot()
-          await completeHandoff(pendingHandoff)
-          return
-        }
-      } else if (pendingHandoff.phase === "rotated") {
-        await verifyIdRoot()
-        await completeHandoff(pendingHandoff)
-        return
-      }
-
-      pendingHandoff = { ...pendingHandoff, phase: "submitting_rotation" }
-      storage.setItem(keys.pendingIdHandoff, JSON.stringify(pendingHandoff))
-      await submit(
+      const funding = await walletChain.fundTransaction()
+      await walletChain.fundDeposit(funding.depositShortfall)
+      await walletChain.submit(
         await buildRecoveryUserOperation({
-          account: currentRoot,
-          calls: buildRecoveryRotationCalls(
-            {
-              credentialIdHash: pendingHandoff.credentialIdHash,
-              publicKey: pendingHandoff.credentialPublicKey
-            },
-            { chainId, factoryVersion }
-          ),
-          chainId,
-          gas: toUserOperationGas(funding)
+          account: idRoot,
+          calls: [buildRecoveryNoOpCall()],
+          chainId: walletChain.chainId,
+          gas: walletChain.toUserOperationGas(funding)
         })
       )
-      pendingHandoff = { ...pendingHandoff, phase: "rotated" }
-      storage.setItem(keys.pendingIdHandoff, JSON.stringify(pendingHandoff))
-      await verifyIdRoot()
-      await completeHandoff(pendingHandoff)
+      if (!(await verifyRoot(idCredential.publicKey))) {
+        throw new Error("The Slice ID root handoff is not yet confirmed.")
+      }
+      recordCompletion(recoveredRoot, pendingHandoff)
     },
     invalidateAuthorizations: async () => {
-      if (!canSignOutApps) {
-        let name = `chain ${authorizations.chainId}`
-        try {
-          name = connect(authorizations.chainId).chain.name
-        } catch {
-          /* The chain id names it. */
-        }
-        throw createSliceWalletRecoveryNotice(
-          `Signing every app out needs this account recovered on ${name}, where its sign-ins are recorded. This recovery runs on ${network.chain.name}.`
-        )
-      }
       const recoveredRoot = loadRecoveredRoot()
       if (recoveredRoot === null) {
         throw new Error(
           "Execute recovery before invalidating app authorizations."
         )
       }
-      const root = await createRecoveredRootAccount(recoveredRoot)
-      const funding = await fundTransaction()
-      await fundDeposit(funding.depositShortfall)
+      // Sign-ins are recorded on the authorization chain, where recovery
+      // made the recovered passkey the root.
+      const root = await createRecoveredRootAccount(
+        authorizationChain,
+        recoveredRoot
+      )
+      const funding = await authorizationChain.fundTransaction()
+      await authorizationChain.fundDeposit(funding.depositShortfall)
       const invalidatedEpoch =
         await invalidateSliceWalletRecoveredRootAuthorizations({
-          chainId,
-          gas: toUserOperationGas(funding),
+          chainId: authorizationChain.chainId,
+          gas: authorizationChain.toUserOperationGas(funding),
           invalidationCall: authorizations.invalidationCall,
           readAuthorizationEpoch,
           rootAccount: root,
-          submit
+          submit: (userOperation) => authorizationChain.submit(userOperation)
         })
       storage.setItem(
         keys.recoveredRoot,
@@ -866,32 +698,39 @@ export const createSliceWalletRecoveryRuntime = async ({
       return invalidatedEpoch
     },
     propose: async () => {
-      const funding = await fundTransaction()
-      // The key's balance is checked first, so no passkey is created for a
-      // proposal that cannot be paid for.
-      const credential = await createReplacementCredential({
-        account,
-        accountIndex,
-        chainId
-      })
+      const unavailable = await Promise.all(
+        chains.map(
+          async (chain) =>
+            !(await chain.readConfig(await chain.readDeployed())).initialized
+        )
+      )
+      if (unavailable.some(Boolean))
+        throw createSliceWalletRecoveryUnavailableNotice(
+          chains
+            .filter((_, index) => unavailable[index])
+            .map(({ chain }) => chain.name)
+        )
+      const session = loadSession()
+      const pending = loadPending()
+      const plan = planSliceWalletRecoveryStart(await readProposals(pending))
+      const targets = chains.filter(({ chainId }) =>
+        plan.chainIds.includes(chainId)
+      )
+      // Every chain's balance is checked first, so no passkey is created for
+      // a recovery that cannot be paid for.
+      const fundings = await Promise.all(
+        targets.map((chain) => chain.fundTransaction())
+      )
+      // A recovery whose proposals reached only some chains keeps its
+      // passkey for the rest.
+      const credential =
+        plan.resume && pending !== null
+          ? { id: pending.credentialId, publicKey: pending.credentialPublicKey }
+          : await createReplacementCredential({ account, accountIndex })
       const replacement = {
         credentialIdHash: getSliceWalletCredentialIdHash(credential.id),
         publicKey: credential.publicKey
       }
-      const calls = buildRecoveryRotationCalls(replacement, {
-        chainId,
-        factoryVersion
-      })
-      const callData = await recoveryAccount.encodeCalls(calls)
-      const nonce = (await recoveryAccount.getNonce()) + 1n
-      await fundDeposit(funding.depositShortfall)
-      const userOperation = await buildRecoveryProposalUserOperation({
-        account: recoveryAccount,
-        callData,
-        chainId,
-        gas: toUserOperationGas(funding),
-        nonce
-      })
       const sessionCredential = {
         credentialId: credential.id,
         credentialIdHash: replacement.credentialIdHash,
@@ -899,44 +738,54 @@ export const createSliceWalletRecoveryRuntime = async ({
       }
       // Read before sending, so a session saved for another recovery refuses
       // the proposal before it exists.
-      const session =
-        loadSession() ??
+      let current: SliceWalletRecoverySession =
+        session ??
         ({
           accounts: [],
-          chainId,
+          chainIds,
           credentialIdHash: registeredRootCredential.credentialIdHash,
           credentialPublicKey: registeredRootCredential.publicKey,
           recoverySignerAddress,
           idCredential: null,
           ...sessionSigner
         } satisfies SliceWalletRecoverySession)
-      // The session records the proposal once it is sent, before its receipt:
-      // a reload while it lands resumes the wait.
-      const submissionHash = await submit(userOperation, (hash) =>
-        checkpointSliceWalletRecoveryProposal({
-          account,
-          accountIndex,
-          credential: sessionCredential,
-          proposal: {
-            callData,
-            nonce: nonce.toString(),
-            permissionId,
-            submissionHash: hash
-          },
-          session,
-          storage
+      for (const [index, chain] of targets.entries()) {
+        const funding = fundings[index] ?? (await chain.fundTransaction())
+        const calls = rotationCalls(chain, replacement)
+        const callData = await chain.recoveryAccount.encodeCalls(calls)
+        const nonce = (await chain.recoveryAccount.getNonce()) + 1n
+        await chain.fundDeposit(funding.depositShortfall)
+        const userOperation = await buildRecoveryProposalUserOperation({
+          account: chain.recoveryAccount,
+          callData,
+          chainId: chain.chainId,
+          gas: chain.toUserOperationGas(funding),
+          nonce
         })
-      )
-      const pending: SliceWalletPendingRecovery = {
-        account,
-        callData,
-        credentialId: credential.id,
-        credentialPublicKey: replacement.publicKey,
-        nonce: nonce.toString(),
-        permissionId,
-        submissionHash
+        // The session records each proposal once it is sent, before its
+        // receipt: a reload while it lands resumes the wait.
+        await chain.submit(userOperation, (hash) => {
+          current = checkpointSliceWalletRecoveryProposal({
+            account,
+            accountIndex,
+            credential: sessionCredential,
+            proposal: {
+              callData,
+              chainId: chain.chainId,
+              nonce: nonce.toString(),
+              permissionId: chain.permissionId,
+              submissionHash: hash
+            },
+            session: current,
+            storage
+          })
+        })
       }
-      return pending
-    }
+      const proposed = loadPending()
+      if (proposed === null)
+        throw new Error("The recovery proposals were not recorded.")
+      return proposed
+    },
+    walletChainId: walletChain.chainId
   }
 }

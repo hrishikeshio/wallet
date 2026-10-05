@@ -1,30 +1,39 @@
 import { describe, expect, test } from "bun:test"
-import type { SliceWalletRecoveryRuntimeStatus } from "../types/recoveryRuntime"
+import type {
+  SliceWalletPendingRecovery,
+  SliceWalletRecoveryChainStatus,
+  SliceWalletRecoveryRuntimeStatus
+} from "../types/recoveryRuntime"
 import {
   canExecuteSliceWalletRecoveryProposal,
-  countSliceWalletRecoveryFinishOperations,
+  combineSliceWalletRecoveryTiming,
+  countSliceWalletRecoveryStepOperations,
   formatSliceWalletRecoveryDuration,
   getSliceWalletRecoveryPollDelayMs,
   getSliceWalletRecoveryStage,
   getSliceWalletRecoveryStepFunding,
-  getSliceWalletRecoveryWaitProgress
+  getSliceWalletRecoveryWaitProgress,
+  planSliceWalletRecoveryStart
 } from "./progress"
 
 const account = "0x0000000000000000000000000000000000000001" as const
-const status = (
-  overrides: Partial<SliceWalletRecoveryRuntimeStatus> = {}
-): SliceWalletRecoveryRuntimeStatus => ({
-  authorizationInvalidationConfirmed: false,
+/** Ethereum, where sign-ins are recorded, and Base for the wallet. */
+const chain = (
+  chainId: number,
+  overrides: Partial<SliceWalletRecoveryChainStatus> = {}
+): SliceWalletRecoveryChainStatus => ({
+  authorization: chainId === 1,
   balance: 0n,
   blockTimestamp: 100n,
-  canSignOutApps: true,
-  completed: false,
+  chainId,
+  chainName: chainId === 1 ? "Ethereum" : "Base",
   config: {
     delaySec: 100,
     expirationSec: 200,
     guardian: account,
     initialized: true
   },
+  deployed: true,
   funding: {
     depositShortfall: 0n,
     maxFeePerGas: 1n,
@@ -36,6 +45,18 @@ const status = (
     },
     requiredEoaBalance: 100n
   },
+  proposal: null,
+  recovered: false,
+  ...overrides
+})
+const status = (
+  overrides: Partial<SliceWalletRecoveryRuntimeStatus> = {}
+): SliceWalletRecoveryRuntimeStatus => ({
+  authorizationInvalidationConfirmed: false,
+  blockTimestamp: 100n,
+  chains: [chain(1), chain(8453)],
+  completed: false,
+  config: { delaySec: 100, initialized: true },
   pending: null,
   proposal: null,
   recoveredRoot: null,
@@ -45,13 +66,16 @@ const status = (
 })
 const pending = {
   account,
-  callData: "0x12",
   credentialId: "replacement",
   credentialPublicKey: "0x34",
-  nonce: "1",
-  permissionId: "0x56",
-  submissionHash: "0x78"
-} as const
+  proposals: [1, 8453].map((chainId) => ({
+    callData: "0x12" as const,
+    chainId,
+    nonce: "1",
+    permissionId: "0x56" as const,
+    submissionHash: "0x78" as const
+  }))
+} satisfies SliceWalletPendingRecovery
 
 describe("recovery progress", () => {
   test("execution respects EntryPoint's exact timelock and expiry boundaries", () => {
@@ -160,53 +184,168 @@ describe("recovery progress", () => {
     expect(formatSliceWalletRecoveryDuration(1n)).toBe("1 second")
   })
 
-  test("funds every transaction a step sends from the recovery key's address", () => {
+  test("funds every transaction a step sends from the payer's address, per chain", () => {
     expect(
       getSliceWalletRecoveryStepFunding({
-        operations: 2,
-        status: status({ balance: 150n })
+        chain: chain(1, { balance: 150n }),
+        operations: 2
       })
     ).toEqual({ operations: 2, required: 200n, shortfall: 50n })
     expect(
       getSliceWalletRecoveryStepFunding({
-        operations: 1,
-        status: status({ balance: 150n })
+        chain: chain(8453, { balance: 150n }),
+        operations: 1
       }).shortfall
     ).toBe(0n)
+    const proposal = {
+      status: "pending",
+      validAfter: 50n,
+      validUntil: 0n
+    } as const
     const ready = status({
+      chains: [chain(1, { proposal }), chain(8453, { proposal })],
       pending,
-      proposal: { status: "pending", validAfter: 50n, validUntil: 0n }
+      proposal
     })
-    expect(
-      countSliceWalletRecoveryFinishOperations({
-        signOutEveryApp: true,
-        status: ready
-      })
-    ).toBe(2)
-    expect(
-      countSliceWalletRecoveryFinishOperations({
-        signOutEveryApp: false,
-        status: ready
-      })
-    ).toBe(1)
-    // Off the authorization chain the sign-out is never sent.
-    expect(
-      countSliceWalletRecoveryFinishOperations({
-        signOutEveryApp: true,
-        status: { ...ready, canSignOutApps: false }
-      })
-    ).toBe(1)
+    const count = (
+      signOutEveryApp: boolean,
+      value: SliceWalletRecoveryRuntimeStatus,
+      completionOperations?: (chainId: number) => number
+    ) =>
+      countSliceWalletRecoveryStepOperations({
+        completionOperations,
+        signOutEveryApp,
+        stage: "finish",
+        status: value
+      }).map(({ chain: { chainId }, operations }) => [chainId, operations])
+    // A rotation on each chain; signing apps out only on Ethereum.
+    expect(count(true, ready)).toEqual([
+      [1, 2],
+      [8453, 1]
+    ])
+    expect(count(false, ready)).toEqual([
+      [1, 1],
+      [8453, 1]
+    ])
     // A landed rotation and a confirmed sign-out send nothing more.
+    const executed = { ...proposal, status: "executed" } as const
     expect(
-      countSliceWalletRecoveryFinishOperations({
-        completionOperations: 2,
-        signOutEveryApp: true,
-        status: {
+      count(
+        true,
+        {
           ...ready,
           authorizationInvalidationConfirmed: true,
-          proposal: { status: "executed", validAfter: 50n, validUntil: 0n }
+          chains: [chain(1, { proposal: executed }), chain(8453, { proposal })]
+        },
+        (chainId) => (chainId === 8453 ? 2 : 1)
+      )
+    ).toEqual([
+      [1, 1],
+      [8453, 3]
+    ])
+    // Starting proposes on both chains.
+    expect(
+      countSliceWalletRecoveryStepOperations({
+        signOutEveryApp: true,
+        stage: "start",
+        status: status()
+      }).map(({ operations }) => operations)
+    ).toEqual([1, 1])
+  })
+
+  test("one waiting period: executable once every chain's proposal is", () => {
+    // Ethereum's clock reads 1000, Base's 1004; 30s and 60s remain.
+    const timing = combineSliceWalletRecoveryTiming([
+      {
+        blockTimestamp: 1_000n,
+        config: { delaySec: 100 },
+        proposal: { status: "pending", validAfter: 1_030n, validUntil: 2_000n }
+      },
+      {
+        blockTimestamp: 1_004n,
+        config: { delaySec: 100 },
+        proposal: { status: "pending", validAfter: 1_064n, validUntil: 1_900n }
+      }
+    ])
+    expect(timing).toEqual({
+      blockTimestamp: 1_004n,
+      config: { delaySec: 100 },
+      proposal: { status: "pending", validAfter: 1_064n, validUntil: 1_900n }
+    })
+    expect(canExecuteSliceWalletRecoveryProposal(timing.proposal, 1_064n)).toBe(
+      false
+    )
+    expect(canExecuteSliceWalletRecoveryProposal(timing.proposal, 1_065n)).toBe(
+      true
+    )
+    // A chain already executed waits for nothing.
+    expect(
+      combineSliceWalletRecoveryTiming([
+        {
+          blockTimestamp: 1_000n,
+          config: { delaySec: 100 },
+          proposal: { status: "executed", validAfter: 900n, validUntil: 0n }
+        },
+        {
+          blockTimestamp: 1_000n,
+          config: { delaySec: 100 },
+          proposal: { status: "pending", validAfter: 990n, validUntil: 0n }
         }
-      })
-    ).toBe(2)
+      ]).proposal
+    ).toEqual({ status: "pending", validAfter: 990n, validUntil: 0n })
+    // A chain without a proposal makes it unstarted; a cancelled one ends it.
+    const base = {
+      blockTimestamp: 1_000n,
+      config: { delaySec: 100 },
+      proposal: { status: "pending", validAfter: 990n, validUntil: 0n }
+    } as const
+    expect(
+      combineSliceWalletRecoveryTiming([base, { ...base, proposal: null }])
+        .proposal?.status
+    ).toBe("none")
+    expect(
+      combineSliceWalletRecoveryTiming([
+        base,
+        { ...base, proposal: { ...base.proposal, status: "cancelled" } }
+      ]).proposal?.status
+    ).toBe("cancelled")
+    expect(
+      combineSliceWalletRecoveryTiming([
+        { ...base, proposal: null },
+        { ...base, proposal: null }
+      ]).proposal
+    ).toBeNull()
+  })
+
+  test("starting resumes the chains a recovery hasn't reached, and restarts an ended one everywhere", () => {
+    const live = {
+      blockTimestamp: 100n,
+      chainId: 1,
+      proposal: { status: "pending", validAfter: 200n, validUntil: 400n }
+    } as const
+    expect(
+      planSliceWalletRecoveryStart([
+        live,
+        { ...live, chainId: 8453, proposal: null }
+      ])
+    ).toEqual({ chainIds: [8453], resume: true })
+    expect(
+      planSliceWalletRecoveryStart([
+        { ...live, proposal: { ...live.proposal, status: "cancelled" } },
+        { ...live, chainId: 8453, proposal: null }
+      ])
+    ).toEqual({ chainIds: [1, 8453], resume: false })
+    expect(
+      planSliceWalletRecoveryStart([
+        { ...live, blockTimestamp: 401n },
+        { ...live, chainId: 8453, proposal: null }
+      ])
+    ).toEqual({ chainIds: [1, 8453], resume: false })
+    expect(
+      planSliceWalletRecoveryStart([
+        { ...live, proposal: null },
+        { ...live, chainId: 8453, proposal: null }
+      ])
+    ).toEqual({ chainIds: [1, 8453], resume: false })
   })
 })

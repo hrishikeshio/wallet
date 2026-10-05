@@ -98,18 +98,30 @@ const noticeName = "SliceWalletRecoveryNotice"
 export const createSliceWalletRecoveryNotice = (message: string) =>
   Object.assign(new Error(message), { name: noticeName })
 
+/**
+ * Recovery rotates the root on every chain, the authorization chain
+ * included, or nowhere: a chain without it set up stops it before it starts.
+ */
+export const createSliceWalletRecoveryUnavailableNotice = (
+  chainNames: readonly string[]
+) =>
+  createSliceWalletRecoveryNotice(
+    `Recovery isn’t set up on ${chainNames.join(" and ")} for this account, so it can’t be recovered with this key or wallet.`
+  )
+
 /** A failure in words, with the original message kept as its detail. */
 export const describeSliceWalletRecoveryError = (
   error: Error | null
 ): SliceWalletRecoveryFlowError => {
   const detail = error?.message ?? "Recovery could not continue."
   if (error?.name === noticeName) return { detail, message: detail }
+  const fundingNetwork = / ETH on ([^.]+)\.$/.exec(detail)?.[1]
   const message = isSliceWalletRecoveryWalletRejection(error)
     ? "The request was declined in your wallet. You can try again when you’re ready."
     : isSliceWalletRecoveryPasskeyCancellation(error)
       ? "The passkey request was cancelled or timed out. You can try again when you’re ready."
       : /fund .+with at least|insufficient funds/i.test(detail)
-        ? "The address that pays for recovery needs more ETH for network fees. Add the amount shown, then try again."
+        ? `The address that pays for recovery needs more ETH for network fees${fundingNetwork === undefined ? "" : ` on ${fundingNetwork}`}. Add the amount shown, then try again.`
         : /recovery (?:code|key)|bundle|passphrase|decrypt|checksum/i.test(
               detail
             )
@@ -220,11 +232,10 @@ export const createSliceWalletRecoveryFlow = ({
           if (status.recoveredRoot === null)
             throw new Error("The replacement root could not be confirmed.")
         }
-        // A recovery off the authorization chain can't sign apps out; the
-        // status says so and the UI shows it instead of the choice.
+        // Every recovery rotates the root on the authorization chain, where
+        // the recovered passkey then signs every app out.
         if (
           state.signOutEveryApp &&
-          status.canSignOutApps &&
           !status.authorizationInvalidationConfirmed
         ) {
           emit({ message: "Signing out every app…" })
@@ -281,8 +292,13 @@ export const createSliceWalletRecoveryFlow = ({
     start: () =>
       run(messages.start, async () => {
         const status = await read()
-        if (!status.config.initialized)
-          throw new Error("Recovery is not installed for this account.")
+        const missing = status.chains.filter(
+          ({ config }) => !config.initialized
+        )
+        if (missing.length > 0)
+          throw createSliceWalletRecoveryUnavailableNotice(
+            missing.map(({ chainName }) => chainName)
+          )
         if (getSliceWalletRecoveryStage(status) !== "start") return
         await runtime.propose()
         await read()

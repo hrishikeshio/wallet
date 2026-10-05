@@ -24,7 +24,7 @@ const phases: readonly SliceWalletRecoverySiblingPhase[] = [
 ]
 const sessionKeys = new Set([
   "accounts",
-  "chainId",
+  "chainIds",
   "credentialIdHash",
   "credentialPublicKey",
   "idCredential",
@@ -40,8 +40,13 @@ export const parseSliceWalletRecoverySession = (
     const parsed = JSON.parse(value) as Partial<SliceWalletRecoverySession>
     if (
       Object.keys(parsed).some((key) => !sessionKeys.has(key)) ||
-      !Number.isSafeInteger(parsed.chainId) ||
-      (parsed.chainId ?? 0) <= 0 ||
+      !Array.isArray(parsed.chainIds) ||
+      parsed.chainIds.length === 0 ||
+      parsed.chainIds.length > 2 ||
+      new Set(parsed.chainIds).size !== parsed.chainIds.length ||
+      parsed.chainIds.some(
+        (chainId) => !Number.isSafeInteger(chainId) || chainId <= 0
+      ) ||
       !isHex(parsed.credentialIdHash ?? "", { strict: true }) ||
       hexToBytes(parsed.credentialIdHash as Hex).length !== 32 ||
       !isHex(parsed.credentialPublicKey ?? "", { strict: true }) ||
@@ -76,15 +81,34 @@ export const parseSliceWalletRecoverySession = (
         return null
       }
       indexes.add(account.accountIndex)
-      if (account.proposal === null) continue
+      const proposals: readonly Partial<SliceWalletRecoveryProposalRecord>[] =
+        Array.isArray(account.proposals) ? account.proposals : []
       if (
-        !isHex(account.proposal.callData, { strict: true }) ||
-        !/^\d+$/.test(account.proposal.nonce) ||
-        !isHex(account.proposal.permissionId, { strict: true }) ||
-        !isHex(account.proposal.submissionHash, { strict: true }) ||
-        hexToBytes(account.proposal.submissionHash).length !== 32
+        !Array.isArray(account.proposals) ||
+        (account.phase === "verified" && proposals.length > 0) ||
+        new Set(proposals.map((proposal) => proposal?.chainId)).size !==
+          proposals.length
       ) {
         return null
+      }
+      for (const proposal of proposals) {
+        if (
+          typeof proposal !== "object" ||
+          proposal === null ||
+          proposal.chainId === undefined ||
+          !parsed.chainIds.includes(proposal.chainId) ||
+          proposal.callData === undefined ||
+          proposal.nonce === undefined ||
+          proposal.permissionId === undefined ||
+          proposal.submissionHash === undefined ||
+          !isHex(proposal.callData, { strict: true }) ||
+          !/^\d+$/.test(proposal.nonce) ||
+          !isHex(proposal.permissionId, { strict: true }) ||
+          !isHex(proposal.submissionHash, { strict: true }) ||
+          hexToBytes(proposal.submissionHash).length !== 32
+        ) {
+          return null
+        }
       }
     }
     return parsed as SliceWalletRecoverySession
@@ -94,13 +118,13 @@ export const parseSliceWalletRecoverySession = (
 }
 
 export const loadSliceWalletRecoverySession = ({
-  chainId,
+  chainIds,
   credentialIdHash,
   credentialPublicKey,
   recoverySignerAddress,
   storage
 }: {
-  chainId: number
+  chainIds: readonly number[]
   credentialIdHash: Hex
   credentialPublicKey: Hex
   recoverySignerAddress: Address
@@ -111,7 +135,7 @@ export const loadSliceWalletRecoverySession = ({
   )
   if (session === null) return null
   if (
-    session.chainId !== chainId ||
+    session.chainIds.join(",") !== chainIds.join(",") ||
     session.credentialIdHash.toLowerCase() !== credentialIdHash.toLowerCase() ||
     session.credentialPublicKey.toLowerCase() !==
       credentialPublicKey.toLowerCase() ||
@@ -155,6 +179,11 @@ export const saveSliceWalletRecoverySession = (
   storage.setItem(sliceWalletRecoverySessionStorageKey, serialized)
 }
 
+/**
+ * Records one chain's proposal for `account`. A proposal for the same
+ * replacement passkey joins the ones already sent on other chains; one for
+ * another passkey starts the account's recovery over.
+ */
 export const checkpointSliceWalletRecoveryProposal = ({
   account,
   accountIndex,
@@ -179,6 +208,11 @@ export const checkpointSliceWalletRecoveryProposal = ({
   ) {
     throw new Error("The saved recovery checkpoint belongs to another account.")
   }
+  const joins =
+    existing !== undefined &&
+    existing.phase === "rotation_proposed" &&
+    existing.temporaryCredential.credentialIdHash.toLowerCase() ===
+      credential.credentialIdHash.toLowerCase()
   const next = {
     ...session,
     accounts: [
@@ -189,7 +223,18 @@ export const checkpointSliceWalletRecoveryProposal = ({
         account,
         accountIndex,
         phase: "rotation_proposed" as const,
-        proposal,
+        proposals: [
+          ...(joins
+            ? existing.proposals.filter(
+                ({ chainId }) => chainId !== proposal.chainId
+              )
+            : []),
+          proposal
+        ].sort(
+          (left, right) =>
+            session.chainIds.indexOf(left.chainId) -
+            session.chainIds.indexOf(right.chainId)
+        ),
         temporaryCredential: credential
       }
     ].sort((left, right) => left.accountIndex - right.accountIndex)
