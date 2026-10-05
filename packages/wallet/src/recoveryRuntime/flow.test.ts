@@ -32,6 +32,7 @@ const initial = (): SliceWalletRecoveryRuntimeStatus => ({
   authorizationInvalidationConfirmed: false,
   balance: 1_000_000_000_000_000n,
   blockTimestamp: 100n,
+  canSignOutApps: true,
   completed: false,
   config: {
     delaySec: 100,
@@ -192,6 +193,22 @@ describe("guided recovery flow", () => {
       restored.flow.getState().status?.authorizationInvalidationConfirmed
     ).toBe(false)
     expect(restored.runtime.propose).not.toHaveBeenCalled()
+  })
+
+  test("never signs apps out from a recovery off the authorization chain", async () => {
+    const { complete, flow, runtime } = fixture({
+      ...ready(),
+      canSignOutApps: false
+    })
+    expect(flow.getState().signOutEveryApp).toBe(true)
+    await flow.finish()
+    expect(runtime.execute).toHaveBeenCalledTimes(1)
+    expect(runtime.invalidateAuthorizations).not.toHaveBeenCalled()
+    expect(complete).toHaveBeenCalledTimes(1)
+    expect(flow.getState().stage).toBe("done")
+    expect(flow.getState().status?.authorizationInvalidationConfirmed).toBe(
+      false
+    )
   })
 
   test("a failed or unconfirmed completion never produces a completed screen", async () => {

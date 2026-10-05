@@ -220,11 +220,14 @@ export const createSliceWalletRecoveryFlow = ({
           if (status.recoveredRoot === null)
             throw new Error("The replacement root could not be confirmed.")
         }
+        // A recovery off the authorization chain can't sign apps out; the
+        // status says so and the UI shows it instead of the choice.
         if (
           state.signOutEveryApp &&
+          status.canSignOutApps &&
           !status.authorizationInvalidationConfirmed
         ) {
-          emit({ message: "Signing out apps on this network…" })
+          emit({ message: "Signing out every app…" })
           await runtime.invalidateAuthorizations()
           status = await read()
           if (!status.authorizationInvalidationConfirmed)

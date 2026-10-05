@@ -131,6 +131,12 @@ export type SliceWalletRecoveryRuntimeStatus = {
   authorizationInvalidationConfirmed: boolean
   balance: bigint
   blockTimestamp: bigint
+  /**
+   * Whether finishing can sign every app out. Sign-ins revoke on the
+   * authorization chain, and only a recovery there makes the recovered
+   * passkey the account's root on it.
+   */
+  canSignOutApps: boolean
   /** The account's root is the recovered passkey and recovery is recorded. */
   completed: boolean
   config: SliceWalletRecoveryConfig
@@ -164,10 +170,13 @@ export type SliceWalletRecoveryReplacementCredential = {
 }
 
 /**
- * How the host signs every app out: the call that advances the account's
- * authorization epoch and how to read that epoch.
+ * How the host signs every app out: the chain its sign-ins revoke on, the
+ * call that advances the account's authorization epoch there and how to read
+ * that epoch from the chain head.
  */
 export type SliceWalletRecoveryAuthorizations = {
+  /** The authorization chain, reached through the host's `connect`. */
+  chainId: number
   invalidationCall: SliceWalletRecoveryCall
   readEpoch: (client: PublicClient, account: Address) => Promise<number>
 }

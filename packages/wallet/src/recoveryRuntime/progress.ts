@@ -112,8 +112,9 @@ export const getSliceWalletRecoveryStepFunding = ({
 
 /**
  * The transactions finishing still sends from the recovery key's address:
- * the rotation unless it already landed, the sign-out when requested and not
- * yet confirmed, and any the host's own completion adds.
+ * the rotation unless it already landed, the sign-out when requested,
+ * possible on this chain and not yet confirmed, and any the host's own
+ * completion adds.
  */
 export const countSliceWalletRecoveryFinishOperations = ({
   completionOperations = 0,
@@ -127,5 +128,9 @@ export const countSliceWalletRecoveryFinishOperations = ({
   (status.recoveredRoot === null && status.proposal?.status !== "executed"
     ? 1
     : 0) +
-  (signOutEveryApp && !status.authorizationInvalidationConfirmed ? 1 : 0) +
+  (signOutEveryApp &&
+  status.canSignOutApps &&
+  !status.authorizationInvalidationConfirmed
+    ? 1
+    : 0) +
   completionOperations

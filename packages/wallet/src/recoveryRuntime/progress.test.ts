@@ -17,6 +17,7 @@ const status = (
   authorizationInvalidationConfirmed: false,
   balance: 0n,
   blockTimestamp: 100n,
+  canSignOutApps: true,
   completed: false,
   config: {
     delaySec: 100,
@@ -186,6 +187,13 @@ describe("recovery progress", () => {
       countSliceWalletRecoveryFinishOperations({
         signOutEveryApp: false,
         status: ready
+      })
+    ).toBe(1)
+    // Off the authorization chain the sign-out is never sent.
+    expect(
+      countSliceWalletRecoveryFinishOperations({
+        signOutEveryApp: true,
+        status: { ...ready, canSignOutApps: false }
       })
     ).toBe(1)
     // A landed rotation and a confirmed sign-out send nothing more.

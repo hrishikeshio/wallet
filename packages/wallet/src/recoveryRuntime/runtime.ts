@@ -67,6 +67,7 @@ import {
   executeSliceWalletRecoveryRotation,
   invalidateSliceWalletRecoveredRootAuthorizations
 } from "./execution"
+import { createSliceWalletRecoveryNotice } from "./flow"
 import { canExecuteSliceWalletRecoveryProposal } from "./progress"
 import {
   checkpointSliceWalletRecoveryProposal,
@@ -606,8 +607,29 @@ export const createSliceWalletRecoveryRuntime = async ({
     return hash
   }
 
-  const readAuthorizationEpoch = () =>
-    authorizations.readEpoch(publicClient, account)
+  // Sign-ins revoke on the authorization chain alone. Only a recovery there
+  // makes the recovered passkey the root that may advance the epoch.
+  const canSignOutApps = chainId === authorizations.chainId
+  let authorizationClient: Promise<typeof publicClient> | undefined
+  const connectAuthorizationChain = async () => {
+    if (canSignOutApps) return publicClient
+    const authorizationNetwork = connect(authorizations.chainId)
+    const client = createPublicClient({
+      chain: authorizationNetwork.chain,
+      transport: authorizationNetwork.transport
+    })
+    if ((await client.getChainId()) !== authorizations.chainId) {
+      throw new Error("The RPC chain does not match the authorization chain.")
+    }
+    return client
+  }
+  const readAuthorizationEpoch = async () => {
+    authorizationClient ??= connectAuthorizationChain().catch((error) => {
+      authorizationClient = undefined
+      throw error
+    })
+    return authorizations.readEpoch(await authorizationClient, account)
+  }
   const readRootPublicKey = () =>
     getSliceWalletRootValidatorPublicKey({
       account,
@@ -800,6 +822,7 @@ export const createSliceWalletRecoveryRuntime = async ({
         ...completion,
         balance,
         blockTimestamp: block.timestamp,
+        canSignOutApps,
         config,
         funding,
         pending,
@@ -927,6 +950,17 @@ export const createSliceWalletRecoveryRuntime = async ({
       await completeHandoff(pendingHandoff)
     },
     invalidateAuthorizations: async () => {
+      if (!canSignOutApps) {
+        let name = `chain ${authorizations.chainId}`
+        try {
+          name = connect(authorizations.chainId).chain.name
+        } catch {
+          /* The chain id names it. */
+        }
+        throw createSliceWalletRecoveryNotice(
+          `Signing every app out needs this account recovered on ${name}, where its sign-ins are recorded. This recovery runs on ${network.chain.name}.`
+        )
+      }
       const recoveredRoot = loadRecoveredRoot()
       if (recoveredRoot === null) {
         throw new Error(

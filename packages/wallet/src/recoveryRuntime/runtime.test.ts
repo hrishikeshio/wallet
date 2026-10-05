@@ -12,7 +12,7 @@ import {
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { privateKeyToAccount } from "viem/accounts"
-import { base } from "viem/chains"
+import { base, mainnet } from "viem/chains"
 import {
   createRecoveryCallPolicy,
   predictSliceWalletKernelAccountAddress,
@@ -168,6 +168,7 @@ const runtimeOptions = (
 ) =>
   ({
     authorizations: {
+      chainId: base.id,
       invalidationCall,
       readEpoch: async () => 1
     },
@@ -822,5 +823,100 @@ describe("recovery runtime", () => {
         expect(stored).not.toContain(recoveryPrivateKey.slice(2))
       }
     )
+  })
+
+  it("reads the epoch on the authorization chain and signs out only when recovering there", async () => {
+    const ethereumRpcUrl = "https://ethereum-rpc.test/"
+    const realFetch = globalThis.fetch
+    // The authorization chain answers on its own RPC.
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit
+    ) => {
+      if (String(input) !== ethereumRpcUrl || typeof init?.body !== "string")
+        return realFetch(input, init)
+      const request = JSON.parse(init.body) as RpcRequest
+      return Response.json({
+        id: request.id,
+        jsonrpc: "2.0",
+        result: request.method === "eth_chainId" ? "0x1" : null
+      })
+    }) as typeof fetch
+    try {
+      await withRpc(
+        {
+          answer: ({ method }) =>
+            method === "eth_call"
+              ? encodeAbiParameters(
+                  [{ type: "uint256" }, { type: "uint256" }],
+                  [0n, 0n]
+                )
+              : null
+        },
+        async (rpcUrl) => {
+          const storage = createStorage()
+          const readChains: number[] = []
+          const runtime = await createSliceWalletRecoveryRuntime({
+            ...runtimeOptions(rpcUrl, {
+              authorizations: {
+                chainId: mainnet.id,
+                invalidationCall,
+                readEpoch: async (client) => {
+                  readChains.push(await client.getChainId())
+                  return 4
+                }
+              },
+              connect: (chainId) => ({
+                batchFetch: async () => [],
+                chain: chainId === mainnet.id ? mainnet : base,
+                transport: http(
+                  chainId === mainnet.id ? ethereumRpcUrl : rpcUrl
+                )
+              }),
+              storage
+            }),
+            source: {
+              allowedChainIds: [base.id],
+              kind: "code",
+              recoveryCode: fixedRecoveryCode
+            }
+          })
+          storage.setItem(
+            sliceWalletRecoveryStorageKeys.recoveredRoot(runtime.account),
+            JSON.stringify({
+              account: runtime.account,
+              credentialId: replacement.id,
+              credentialPublicKey: replacement.publicKey
+            })
+          )
+          // A Base recovery doesn't make the passkey Ethereum's root: nothing
+          // is sent, and the reason is said in words.
+          const refused = await runtime.invalidateAuthorizations().then(
+            () => null,
+            (error: Error) => error
+          )
+          expect(refused?.name).toBe("SliceWalletRecoveryNotice")
+          expect(refused?.message).toBe(
+            "Signing every app out needs this account recovered on Ethereum, where its sign-ins are recorded. This recovery runs on Base."
+          )
+          // A sign-out recorded earlier is confirmed against Ethereum's head.
+          storage.setItem(
+            sliceWalletRecoveryStorageKeys.recoveredRoot(runtime.account),
+            JSON.stringify({
+              account: runtime.account,
+              credentialId: replacement.id,
+              credentialPublicKey: replacement.publicKey,
+              invalidatedEpoch: 5
+            })
+          )
+          await expect(runtime.completeInPlace(async () => {})).rejects.toThrow(
+            "invalidation is not yet confirmed"
+          )
+          expect(readChains).toEqual([mainnet.id])
+        }
+      )
+    } finally {
+      globalThis.fetch = realFetch
+    }
   })
 })
