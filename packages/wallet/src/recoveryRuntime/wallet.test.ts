@@ -18,13 +18,14 @@ import {
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { privateKeyToAccount } from "viem/accounts"
-import { base } from "viem/chains"
+import { anvil, base } from "viem/chains"
 import {
   encodeSliceWalletRootValidatorData,
   predictSliceWalletKernelAccountAddressFromInitConfig
 } from "../protocol/accountPrediction"
 import { kernelFactoryAbi } from "../protocol/kernel/abi"
 import { resolveSliceWalletDeployment } from "../protocol/kernel/deploymentProfiles"
+import { getKernelStakerFactoryArgs } from "../protocol/kernel/factory"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission
@@ -35,7 +36,10 @@ import {
   createSliceWalletRecoveryWalletSigner,
   discoverSliceWalletRecoveryInjectedWallets
 } from "./wallet"
-import { findSliceWalletRecoveryWalletAccounts } from "./walletAccounts"
+import {
+  findSliceWalletRecoveryWalletAccounts,
+  readSliceWalletAccountCreation
+} from "./walletAccounts"
 
 const walletKey = `0x${"77".repeat(32)}` as const
 const wallet = privateKeyToAccount(walletKey)
@@ -383,5 +387,102 @@ describe("recovery wallet accounts", () => {
         moduleData: install.moduleData.toLowerCase()
       }))
     expect(lower(accounts[0]?.initConfig)).toEqual(lower(recovery.initConfig))
+  })
+
+  it("reads how an account was created through the Slice Staker", async () => {
+    const local = resolveSliceWalletDeployment({ chainId: anvil.id })
+    const { staker } = local
+    if (staker === null) throw new Error("Anvil's Slice Staker is missing.")
+    const packages = [
+      {
+        internalData: "0x" as const,
+        module: local.rootValidator,
+        moduleData: encodeSliceWalletRootValidatorData(credential),
+        moduleType: 1n
+      }
+    ]
+    const account = predictSliceWalletKernelAccountAddressFromInitConfig({
+      chainId: anvil.id,
+      credential,
+      index: 3n,
+      initConfig: []
+    })
+    const deployment = getKernelStakerFactoryArgs({
+      factory: local.factory,
+      factoryData: encodeFunctionData({
+        abi: kernelFactoryAbi,
+        args: [packages, 3n],
+        functionName: "deploy"
+      }),
+      staker
+    })
+    // handleOps carries the initCode: the Staker, then its call.
+    const input = concat([
+      toFunctionSelector("function handleOps(bytes[])"),
+      pad("0x01"),
+      deployment.factory,
+      deployment.factoryData,
+      pad("0x02")
+    ])
+    const request = async ({ method }: { method: string }) => {
+      if (method === "eth_chainId") return `0x${anvil.id.toString(16)}`
+      if (method === "eth_getLogs")
+        return [
+          {
+            address: entryPoint09Address,
+            blockHash: `0x${"01".repeat(32)}`,
+            blockNumber: "0x1",
+            data: encodeAbiParameters(
+              [{ type: "address" }, { type: "address" }],
+              [staker, "0x0000000000000000000000000000000000000000"]
+            ),
+            logIndex: "0x0",
+            removed: false,
+            topics: encodeEventTopics({
+              abi: [
+                getAbiItem({ abi: entryPoint09Abi, name: "AccountDeployed" })
+              ],
+              args: { sender: account, userOpHash: `0x${"0e".repeat(32)}` }
+            }),
+            transactionHash: `0x${"0d".repeat(32)}`,
+            transactionIndex: "0x0"
+          }
+        ]
+      if (method === "eth_getTransactionByHash")
+        return {
+          blockHash: `0x${"01".repeat(32)}`,
+          blockNumber: "0x1",
+          from: otherWallet.address,
+          gas: "0x1",
+          gasPrice: "0x1",
+          hash: `0x${"0d".repeat(32)}`,
+          input,
+          nonce: "0x0",
+          r: "0x1",
+          s: "0x1",
+          to: entryPoint09Address,
+          transactionIndex: "0x0",
+          type: "0x0",
+          v: "0x1b",
+          value: "0x0"
+        }
+      throw new Error(`Unexpected request ${method}`)
+    }
+
+    expect(
+      await readSliceWalletAccountCreation({
+        account,
+        chainId: anvil.id,
+        client: createPublicClient({
+          chain: anvil,
+          transport: custom({ request })
+        })
+      })
+    ).toMatchObject({
+      accountIndex: 3,
+      credentialIdHash: credential.credentialIdHash,
+      initConfig: [],
+      publicKey: credential.publicKey
+    })
   })
 })

@@ -19,7 +19,8 @@ const kernelV4Ep09R1ContractKeys = Object.freeze({
   entryPoint: "entryPoint",
   factory: "kernelFactory",
   implementation: "kernelImplementation",
-  rootValidator: "webAuthnRootValidator"
+  rootValidator: "webAuthnRootValidator",
+  staker: "sliceStaker"
 } as const)
 
 const kernelV4Ep09R1Profile = Object.freeze({
@@ -96,6 +97,11 @@ export const resolveSliceWalletDeployment = ({
     manifest,
     profile,
     rootValidator:
-      manifest.contracts[profile.contractKeys.rootValidator].address
+      manifest.contracts[profile.contractKeys.rootValidator].address,
+    /**
+     * Slice's Staker, the factory deployment UserOperations name; null where
+     * none is provisioned, and accounts there cannot deploy through bundlers.
+     */
+    staker: manifest.contracts[profile.contractKeys.staker].address
   } as const
 }

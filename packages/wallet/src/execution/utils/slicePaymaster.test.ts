@@ -26,12 +26,13 @@ import {
   entryPoint08Address,
   entryPoint09Address
 } from "viem/account-abstraction"
-import { base } from "viem/chains"
+import { anvil, base } from "viem/chains"
 import {
   ambireAccountExecutionAbi,
   coinbaseSmartWalletExecutionAbi,
   erc7579AccountExecutionAbi,
   erc7579BatchExecutionAbiParameters,
+  getSliceWalletChainPolicy,
   metaMaskDelegatorExecutionAbi,
   type SliceSenderAccountSnapshot,
   sliceKernelAddresses,
@@ -39,6 +40,7 @@ import {
   sliceWalletKernelAddresses
 } from "../../protocol/index"
 import {
+  getKernelStakerFactoryArgs,
   kernelFactoryAbi,
   kernelPermissionExecuteSelector,
   kernelValidationManagementAbi
@@ -151,6 +153,16 @@ const canonicalKernelFactoryData = encodeFunctionData({
     0n
   ],
   functionName: "deploy"
+})
+// Deployments go through the chain's Slice Staker; Anvil's is provisioned,
+// Base's waits for Slice's multisig.
+const localStaker = getSliceWalletChainPolicy(anvil.id).contracts.sliceStaker
+  .address
+if (localStaker === null) throw new Error("Anvil's Slice Staker is missing.")
+const canonicalStakerFactoryArgs = getKernelStakerFactoryArgs({
+  factory: sliceKernelAddresses.factory,
+  factoryData: canonicalKernelFactoryData,
+  staker: localStaker
 })
 
 const createSlicerValidationFetch = ({
@@ -1034,9 +1046,9 @@ describe("slice paymaster", () => {
         }
       ]),
       {
+        chainId: anvil.id,
         entryPoint: entryPoint09Address,
-        factory: sliceKernelAddresses.factory,
-        factoryData: canonicalKernelFactoryData
+        ...canonicalStakerFactoryArgs
       }
     )
     const fetchPaymaster = mock<typeof fetch>()
@@ -1047,6 +1059,7 @@ describe("slice paymaster", () => {
         method: "POST"
       }),
       {
+        acceptedChainIds: [anvil.id],
         paymasterRpcUrl: paymasterUrl,
         fetchPaymaster,
         fetchSenderAccount: mock(async () => undeployedSenderAccountSnapshot),
@@ -1245,62 +1258,28 @@ describe("slice paymaster", () => {
     expect(fetchPaymaster).not.toHaveBeenCalled()
   })
 
-  it("forwards deployment user operations through Slice Kernel factories", async () => {
+  it("forwards deployment user operations through the chain's Slice Staker", async () => {
     const callData = encodeSmartWalletExecute({
       target: productsModuleAddress,
       data: encodeSetProductType()
     })
+    const body = createPaymasterBody(callData, {
+      chainId: anvil.id,
+      entryPoint: entryPoint09Address,
+      ...canonicalStakerFactoryArgs
+    })
+    const fetchPaymaster = mock(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(input).toBe(paymasterUrl)
+        expect(init?.body).toBe(JSON.stringify(body))
 
-    for (const factory of [sliceKernelAddresses.factory]) {
-      const body = createPaymasterBody(callData, {
-        entryPoint: entryPoint09Address,
-        factory,
-        factoryData: canonicalKernelFactoryData
-      })
-      const fetchPaymaster = mock(
-        async (input: RequestInfo | URL, init?: RequestInit) => {
-          expect(input).toBe(paymasterUrl)
-          expect(init?.body).toBe(JSON.stringify(body))
-
-          return Response.json({
-            jsonrpc: "2.0",
-            id: 1,
-            result: { paymasterAndData: "0x1234" }
-          })
-        }
-      )
-
-      const response = await handleTestPaymasterRequest(
-        new Request("https://shop.test/api/paymaster", {
-          body: JSON.stringify(body),
-          method: "POST"
-        }),
-        {
-          paymasterRpcUrl: paymasterUrl,
-          fetchPaymaster,
-          fetchSenderAccount: mock(async () => undeployedSenderAccountSnapshot),
-          requireVerifiedSender: true
-        }
-      )
-
-      expect(response.status).toBe(200)
-      expect(fetchPaymaster).toHaveBeenCalledTimes(1)
-    }
-  })
-
-  it("rejects noncanonical deployment data through the Slice Kernel factory", async () => {
-    const body = createPaymasterBody(
-      encodeSmartWalletExecute({
-        target: productsModuleAddress,
-        data: encodeSetProductType()
-      }),
-      {
-        entryPoint: entryPoint09Address,
-        factory: sliceKernelAddresses.factory,
-        factoryData: "0x1234"
+        return Response.json({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { paymasterAndData: "0x1234" }
+        })
       }
     )
-    const fetchPaymaster = mock<typeof fetch>()
 
     const response = await handleTestPaymasterRequest(
       new Request("https://shop.test/api/paymaster", {
@@ -1308,13 +1287,65 @@ describe("slice paymaster", () => {
         method: "POST"
       }),
       {
+        acceptedChainIds: [anvil.id],
         paymasterRpcUrl: paymasterUrl,
-        fetchPaymaster
+        fetchPaymaster,
+        fetchSenderAccount: mock(async () => undeployedSenderAccountSnapshot),
+        requireVerifiedSender: true
       }
     )
 
-    expect(response.status).toBe(403)
-    expect(fetchPaymaster).not.toHaveBeenCalled()
+    expect(response.status).toBe(200)
+    expect(fetchPaymaster).toHaveBeenCalledTimes(1)
+  })
+
+  it("rejects deployments that skip the chain's Slice Staker", async () => {
+    const callData = encodeSmartWalletExecute({
+      target: productsModuleAddress,
+      data: encodeSetProductType()
+    })
+    for (const [chainId, factoryArgs] of [
+      // KernelFactory directly is unstaked.
+      [
+        anvil.id,
+        {
+          factory: sliceKernelAddresses.factory,
+          factoryData: canonicalKernelFactoryData
+        }
+      ],
+      // Base has no Slice Staker yet; Anvil's is not Base's.
+      [base.id, canonicalStakerFactoryArgs],
+      [
+        anvil.id,
+        getKernelStakerFactoryArgs({
+          factory: sliceKernelAddresses.factory,
+          factoryData: "0x1234",
+          staker: localStaker
+        })
+      ]
+    ] as const) {
+      const fetchPaymaster = mock<typeof fetch>()
+      const response = await handleTestPaymasterRequest(
+        new Request("https://shop.test/api/paymaster", {
+          body: JSON.stringify(
+            createPaymasterBody(callData, {
+              chainId,
+              entryPoint: entryPoint09Address,
+              ...factoryArgs
+            })
+          ),
+          method: "POST"
+        }),
+        {
+          acceptedChainIds: [anvil.id, base.id],
+          paymasterRpcUrl: paymasterUrl,
+          fetchPaymaster
+        }
+      )
+
+      expect(response.status).toBe(403)
+      expect(fetchPaymaster).not.toHaveBeenCalled()
+    }
   })
 
   it("rejects deployment user operations through unknown factories", async () => {

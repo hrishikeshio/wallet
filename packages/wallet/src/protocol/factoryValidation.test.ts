@@ -8,8 +8,13 @@ import {
 } from "viem"
 import { anvil } from "viem/chains"
 import { encodeSliceWalletRootValidatorData } from "./accountPrediction"
+import { getSliceWalletChainPolicy } from "./chains"
 import { sliceWalletKernelAddresses } from "./constants"
-import { assertSliceWalletFactoryArgs } from "./factoryValidation"
+import {
+  assertSliceWalletFactoryArgs,
+  getSliceWalletUserOperationFactoryArgs
+} from "./factoryValidation"
+import { decodeKernelStakerFactoryArgs } from "./kernel/factory"
 import { buildRecoveryPermissionInitConfig } from "./recovery"
 import type { SliceWalletRegisteredRootCredential } from "./types/account"
 
@@ -145,5 +150,50 @@ describe("Slice Wallet counterfactual factory validation", () => {
         factoryData: createFactoryData({ accountIndex: 32 })
       })
     ).rejects.toThrow("account index")
+  })
+
+  test("reads a proof's KernelFactory call, never the Staker's", async () => {
+    const staker = getSliceWalletUserOperationFactoryArgs({
+      chainId: anvil.id,
+      factory: sliceWalletKernelAddresses.factory,
+      factoryData: createFactoryData()
+    })
+    if (staker === null) throw new Error("Anvil has a Slice Staker.")
+    await expect(
+      assertSliceWalletFactoryArgs({ client, ...staker })
+    ).rejects.toThrow("pinned KernelUUPS factory")
+  })
+
+  test("routes a proof's deployment through the chain's Slice Staker", () => {
+    const factoryData = createFactoryData()
+    const operation = getSliceWalletUserOperationFactoryArgs({
+      chainId: anvil.id,
+      factory: sliceWalletKernelAddresses.factory,
+      factoryData
+    })
+    const staker = getSliceWalletChainPolicy(anvil.id).contracts.sliceStaker
+      .address
+    if (operation === null || staker === null)
+      throw new Error("Anvil has a Slice Staker.")
+    expect(operation.factory).toBe(staker)
+    expect(decodeKernelStakerFactoryArgs({ ...operation, staker })).toEqual({
+      factory: sliceWalletKernelAddresses.factory,
+      factoryData
+    })
+    expect(
+      decodeKernelStakerFactoryArgs({
+        factory: sliceWalletKernelAddresses.factory,
+        factoryData,
+        staker
+      })
+    ).toBeNull()
+    // Base has no Slice Staker until Slice's multisig owns one.
+    expect(
+      getSliceWalletUserOperationFactoryArgs({
+        chainId: 8453,
+        factory: sliceWalletKernelAddresses.factory,
+        factoryData
+      })
+    ).toBeNull()
   })
 })

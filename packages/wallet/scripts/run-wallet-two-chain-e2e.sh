@@ -40,9 +40,12 @@ for port in "${rpc_port_a}" "${rpc_port_b}" "${bundler_port_a}" "${bundler_port_
   fi
 done
 
+# Chain A is local development, with Slice's Staker. Chain B stands for a chain
+# whose manifest has no Slice Staker (chain 10, until Slice's multisig owns one):
+# accounts there verify signatures and recover, but no UserOperation deploys
+# them.
 anvil --chain-id 31337 --port "${rpc_port_a}" --silent &
 anvil_pid_a="$!"
-# Exercise a second provisioned deployment profile without weakening lookup.
 anvil --chain-id 10 --port "${rpc_port_b}" --silent &
 anvil_pid_b="$!"
 bundler_pid_a=""

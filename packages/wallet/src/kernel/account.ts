@@ -3,6 +3,7 @@ import {
   createNonceManager,
   getAddress,
   type Hex,
+  type SignableMessage,
   type TypedDataDefinition
 } from "viem"
 import {
@@ -15,6 +16,7 @@ import { getAction } from "viem/utils"
 import type {
   SliceKernelAccount,
   SliceKernelClient,
+  SliceKernelFactoryArgs,
   SliceKernelInstall,
   SliceKernelPermission,
   SliceKernelValidator
@@ -28,11 +30,12 @@ import {
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
   getKernelRootNonceKey,
+  getKernelStakerFactoryArgs,
   kernelEntryPoint,
   kernelModuleType,
   predictKernelAddress
 } from "../protocol/kernel"
-import { compactKernelErc6492Signature } from "./erc6492Bootstrap"
+import { serializeKernelErc6492Signature } from "./erc6492Bootstrap"
 import { decodeKernelCalls, encodeKernelCalls } from "./execution"
 import {
   signKernelMessage,
@@ -79,6 +82,14 @@ const wrapPermissionSignature = async ({
   })
 }
 
+/**
+ * A Kernel v4 account. Its counterfactual deployment is the KernelFactory
+ * call: ERC-6492 signatures carry it, so verifiers on any chain with Kernel
+ * simulate it without a stake or approval. UserOperations deploy it through
+ * `staker`, Slice's staked Staker, because bundlers require a staked factory
+ * (ERC-7562); where none is provisioned (`staker` null), a deployment cannot go
+ * through a bundler.
+ */
 export const createKernelV4Account = async ({
   address,
   client,
@@ -86,13 +97,14 @@ export const createKernelV4Account = async ({
   entryPoint = kernelEntryPoint,
   erc6492BootstrapFactory,
   factory,
-  getFactoryArgs: getFactoryArgsOverride,
+  getCounterfactualFactoryArgs: getCounterfactualFactoryArgsOverride,
   implementation,
   initialPackages = [],
   nonce = 0n,
   permission,
   permissionPreinstalled = false,
-  rootValidator
+  rootValidator,
+  staker
 }: {
   address?: Address
   client: SliceKernelClient
@@ -103,17 +115,17 @@ export const createKernelV4Account = async ({
     version: typeof kernelEntryPoint.version
   }
   erc6492BootstrapFactory?: Address
+  /** KernelFactory. */
   factory: Address
-  getFactoryArgs?: () => Promise<{
-    factory?: Address
-    factoryData?: Hex
-  }>
+  /** Another account's counterfactual deployment, e.g. the root's. */
+  getCounterfactualFactoryArgs?: () => Promise<SliceKernelFactoryArgs>
   implementation: Address
   initialPackages?: readonly SliceKernelInstall[]
   nonce?: bigint
   permission?: SliceKernelPermission
   permissionPreinstalled?: boolean
   rootValidator: SliceKernelValidator
+  staker: Address | null
 }): Promise<SliceKernelAccount> => {
   const rootPackage = {
     internalData: "0x",
@@ -127,22 +139,91 @@ export const createKernelV4Account = async ({
       predictKernelAddress({ factory, implementation, nonce, packages })
   )
   const chainId = await getEffectiveChainId(client)
+  const counterfactualFactoryArgs =
+    async (): Promise<SliceKernelFactoryArgs> =>
+      getCounterfactualFactoryArgsOverride === undefined
+        ? getKernelFactoryArgs({ factory, nonce, packages })
+        : getCounterfactualFactoryArgsOverride()
+  const getCounterfactualFactoryArgs =
+    async (): Promise<SliceKernelFactoryArgs> =>
+      (await account.isDeployed())
+        ? { factory: undefined, factoryData: undefined }
+        : counterfactualFactoryArgs()
 
-  const account = await toSmartAccount({
+  const sign = ({ hash }: { hash: Hex }) =>
+    permission === undefined
+      ? signKernelMessage({
+          account: accountAddress,
+          chainId,
+          message: { raw: hash },
+          validator: rootValidator
+        })
+      : signKernelPermissionMessage({
+          account: accountAddress,
+          chainId,
+          message: { raw: hash },
+          permission
+        })
+  const signMessage = ({ message }: { message: SignableMessage }) =>
+    permission === undefined
+      ? signKernelMessage({
+          account: accountAddress,
+          chainId,
+          message,
+          validator: rootValidator
+        })
+      : signKernelPermissionMessage({
+          account: accountAddress,
+          chainId,
+          message,
+          permission
+        })
+  const signTypedData = (source: TypedDataDefinition) =>
+    permission === undefined
+      ? signKernelTypedData({
+          account: accountAddress,
+          chainId,
+          source,
+          validator: rootValidator
+        })
+      : signKernelPermissionTypedData({
+          account: accountAddress,
+          chainId,
+          permission,
+          source
+        })
+
+  const account: SliceKernelAccount = await toSmartAccount({
     client,
     decodeCalls: async (data) => decodeKernelCalls(data),
     encodeCalls: async (calls) => encodeKernelCalls(calls),
     entryPoint,
     extend: {
+      getCounterfactualFactoryArgs,
       initialPackages: packages,
       ...(permission === undefined ? {} : { permission }),
       rootValidator
     },
     getAddress: async () => accountAddress,
-    getFactoryArgs: async () =>
-      getFactoryArgsOverride === undefined
-        ? getKernelFactoryArgs({ factory, nonce, packages })
-        : getFactoryArgsOverride(),
+    getFactoryArgs: async () => {
+      const deployment = await counterfactualFactoryArgs()
+      if (
+        deployment.factory === undefined ||
+        deployment.factoryData === undefined
+      ) {
+        return { factory: undefined, factoryData: undefined }
+      }
+      if (staker === null) {
+        throw new Error(
+          `No Slice Staker is provisioned on chain ${chainId}, so a UserOperation cannot deploy this account.`
+        )
+      }
+      return getKernelStakerFactoryArgs({
+        factory: deployment.factory,
+        factoryData: deployment.factoryData,
+        staker
+      })
+    },
     getNonce: async ({ key } = {}) => {
       const nonceKey =
         key !== undefined && key !== 0n
@@ -185,48 +266,9 @@ export const createKernelV4Account = async ({
     nonceKeyManager: createNonceManager({
       source: { get: () => 0, set: () => {} }
     }),
-    sign: ({ hash }) =>
-      permission === undefined
-        ? signKernelMessage({
-            account: accountAddress,
-            chainId,
-            message: { raw: hash },
-            validator: rootValidator
-          })
-        : signKernelPermissionMessage({
-            account: accountAddress,
-            chainId,
-            message: { raw: hash },
-            permission
-          }),
-    signMessage: ({ message }) =>
-      permission === undefined
-        ? signKernelMessage({
-            account: accountAddress,
-            chainId,
-            message,
-            validator: rootValidator
-          })
-        : signKernelPermissionMessage({
-            account: accountAddress,
-            chainId,
-            message,
-            permission
-          }),
-    signTypedData: (source) =>
-      permission === undefined
-        ? signKernelTypedData({
-            account: accountAddress,
-            chainId,
-            source: source as TypedDataDefinition,
-            validator: rootValidator
-          })
-        : signKernelPermissionTypedData({
-            account: accountAddress,
-            chainId,
-            permission,
-            source: source as TypedDataDefinition
-          }),
+    sign,
+    signMessage,
+    signTypedData: (source) => signTypedData(source as TypedDataDefinition),
     signUserOperation: async (userOperation) => {
       const operationChainId = userOperation.chainId ?? chainId
       if (operationChainId !== chainId) {
@@ -269,25 +311,27 @@ export const createKernelV4Account = async ({
     }
   })
 
-  if (erc6492BootstrapFactory === undefined) return account
-
-  const compact = (signature: Hex) =>
-    compactKernelErc6492Signature({
-      bootstrapFactory: erc6492BootstrapFactory,
-      factory,
-      signature
-    })
-  const signMessage = account.signMessage.bind(account)
-  const signTypedData = account.signTypedData.bind(
-    account
-  ) as typeof account.signTypedData
-  account.signMessage = async (parameters) =>
-    compact(await signMessage(parameters))
-  account.signTypedData = async (parameters) =>
-    compact(await signTypedData(parameters))
-  if (account.sign !== undefined) {
-    const sign = account.sign.bind(account)
-    account.sign = async (parameters) => compact(await sign(parameters))
+  // viem wraps signatures in the UserOperation factory's call; a verifier
+  // needs the KernelFactory call instead (see above).
+  const withDeployment = async (signature: Hex) => {
+    const deployment = await getCounterfactualFactoryArgs()
+    return deployment.factory === undefined ||
+      deployment.factoryData === undefined
+      ? signature
+      : serializeKernelErc6492Signature({
+          ...(erc6492BootstrapFactory === undefined
+            ? {}
+            : { bootstrapFactory: erc6492BootstrapFactory }),
+          factory: deployment.factory,
+          factoryData: deployment.factoryData,
+          kernelFactory: factory,
+          signature
+        })
   }
+  account.sign = async (parameters) => withDeployment(await sign(parameters))
+  account.signMessage = async (parameters) =>
+    withDeployment(await signMessage(parameters))
+  account.signTypedData = async (parameters) =>
+    withDeployment(await signTypedData(parameters as TypedDataDefinition))
   return account
 }

@@ -52,7 +52,9 @@ done
   forge build test/KernelPolicyProbe.sol
 )
 
-anvil --fork-url "${base_rpc_url}" --no-storage-caching --port "${fork_port}" --silent &
+# Base's state as Anvil's chain, like the staging fork: seeding deploys the
+# local Slice Staker the development manifest names (Base has none yet).
+anvil --fork-url "${base_rpc_url}" --chain-id 31337 --no-storage-caching --port "${fork_port}" --silent &
 anvil_pid="$!"
 bundler_pid=""
 

@@ -1,5 +1,6 @@
 import type { Address, Hex } from "viem"
 import type {
+  SliceKernelFactoryArgs,
   SliceWalletFrameSession,
   SliceWalletRegisteredRootCredential
 } from "../protocol/index"
@@ -72,10 +73,11 @@ type SliceWalletPermissionAccountCommonParameters = {
   credential: SliceWalletRegisteredRootCredential
   enableSignature?: Hex
   factoryVersion?: string
-  getFactoryArgs?: () => Promise<{
-    factory?: Address
-    factoryData?: Hex
-  }>
+  /**
+   * The root account's KernelFactory deployment (its
+   * `getCounterfactualFactoryArgs`), for a root not deployed yet.
+   */
+  getCounterfactualFactoryArgs?: () => Promise<SliceKernelFactoryArgs>
   rootSigner?: SliceWalletRootSigner
   session: SliceWalletFrameSession
 }

@@ -64,6 +64,7 @@ describe("Slice Wallet deployment profiles", () => {
       deployment.manifest.contracts.entryPoint.address
     )
     expect(deployment.erc6492BootstrapFactory).toBeUndefined()
+    expect(deployment.staker).toBeNull()
 
     const developmentDeployment = resolveSliceWalletDeployment({
       chainId: 31337
@@ -71,5 +72,9 @@ describe("Slice Wallet deployment profiles", () => {
     expect(developmentDeployment.erc6492BootstrapFactory).toBe(
       developmentDeployment.manifest.contracts.erc6492BootstrapFactory.address
     )
+    expect(developmentDeployment.staker).toBe(
+      developmentDeployment.manifest.contracts.sliceStaker.address
+    )
+    expect(developmentDeployment.staker).not.toBeNull()
   })
 })

@@ -8,8 +8,8 @@ import type {
   Transport,
   WalletClient
 } from "viem"
-import type { SmartAccount, UserOperation } from "viem/account-abstraction"
-import type { SliceKernelInstall } from "../protocol/index"
+import type { UserOperation } from "viem/account-abstraction"
+import type { SliceKernelAccount, SliceKernelInstall } from "../protocol/index"
 import type {
   SliceWalletAccountActivity,
   SliceWalletAccountActivityBatchRequest,
@@ -151,7 +151,7 @@ export type SliceWalletRecoveryChain = {
   readDeployed: () => Promise<boolean>
   /** The root passkey's key; none before the account is deployed here. */
   readRootPublicKey: () => Promise<{ x: bigint; y: bigint } | null>
-  recoveryAccount: SmartAccount & { recoveryPermissionId: Hex }
+  recoveryAccount: SliceKernelAccount & { recoveryPermissionId: Hex }
   recoveryEoa: LocalAccount
   /** Sends `userOperation`; `onSent` runs once it is sent, before its receipt. */
   submit: (

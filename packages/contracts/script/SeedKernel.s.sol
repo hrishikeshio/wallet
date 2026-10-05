@@ -6,6 +6,7 @@ import {Erc6492BootstrapFactory} from "../src/factories/Erc6492BootstrapFactory.
 import {SlicerRegistryPolicy} from "../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../src/policies/TimelockPolicy.sol";
 import {WeightedP256Signer} from "../src/signers/WeightedP256Signer.sol";
+import {SliceStakerDeployment} from "./DeploySliceStaker.s.sol";
 
 abstract contract SeedHelpers is Script {
     function _setCode(address target, bytes memory bytecode) internal {
@@ -24,14 +25,16 @@ abstract contract SeedHelpers is Script {
 /// packages/contracts/scripts/build-kernel-release.sh builds from ZeroDev's
 /// commit c960b42d2ed4adb0d5328f6e762962debdf8e57a. Existing Slice modules are
 /// copied from Base and Slice-owned modules are seeded from local bytecode.
-contract SeedKernelScript is SeedHelpers {
-    address private constant ENTRY_POINT = 0x433709009B8330FDa32311DF1C2AFA402eD8D009;
+/// Slice's Staker is deployed with Anvil's first account as its owner, which
+/// approves KernelFactory and stakes, as on a public chain.
+contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
     address private constant ENTRY_POINT_SENDER_CREATOR = 0x0A630a99Df908A81115A3022927Be82f9299987e;
     address private constant MULTICALL3 = 0xcA11bde05977b3631167028862bE2a173976CA11;
-    address private constant KERNEL_STAKER = 0x86fAC7B296707Dac891956C41Fd6EfE8357e5f91;
     address private constant KERNEL_IMPLEMENTATION = 0x6250926dd0309d9DeAaEb4a2c413dA5F3C4de37a;
     address private constant KERNEL_IMMUTABLE_ECDSA = 0x03E2b3C7aab4080935f1E396337a19E0e5f3389a;
-    address private constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
+    /// @dev Anvil's first account, the seeding sender.
+    address private constant LOCAL_SLICE_STAKER_OWNER = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
+    address private constant LOCAL_SLICE_STAKER = 0x6433F0802584923d0220d28f421a7D349951dE3f;
 
     address private constant KERNEL_WEBAUTHN_VALIDATOR = 0x7ab16Ff354AcB328452F1D445b3Ddee9a91e9e69;
     address private constant KERNEL_WEBAUTHN_SIGNER = 0x65DEeC8fEe717dc044D0CFD63cCf55F02cCaC2b3;
@@ -131,9 +134,17 @@ contract SeedKernelScript is SeedHelpers {
         );
 
         string memory manifest = vm.envString("KERNEL_V4_RELEASE_MANIFEST_JSON");
-        _deployReleaseContract(manifest, ".contracts[0].init_code", KERNEL_STAKER);
-        _deployReleaseContract(manifest, ".contracts[1].init_code", KERNEL_IMPLEMENTATION);
-        _deployReleaseContract(manifest, ".contracts[2].init_code", KERNEL_IMMUTABLE_ECDSA);
-        _deployReleaseContract(manifest, ".contracts[3].init_code", KERNEL_FACTORY);
+        _deployReleaseContract(manifest, ".contracts[0].init_code", KERNEL_IMPLEMENTATION);
+        _deployReleaseContract(manifest, ".contracts[1].init_code", KERNEL_IMMUTABLE_ECDSA);
+        _deployReleaseContract(manifest, ".contracts[2].init_code", KERNEL_FACTORY);
+
+        require(_broadcaster() == LOCAL_SLICE_STAKER_OWNER, "Seed with Anvil's first account as the sender");
+        address staker = _deploySliceStaker(vm.parseJsonBytes(manifest, ".staker.bytecode"), LOCAL_SLICE_STAKER_OWNER);
+        require(staker == LOCAL_SLICE_STAKER, "Local Slice Staker deployed to an unexpected address");
+        _provisionSliceStaker(
+            staker,
+            vm.envOr("SLICE_STAKER_STAKE_WEI", uint256(1 ether)),
+            _toUnstakeDelay(vm.envOr("SLICE_STAKER_UNSTAKE_DELAY_SEC", uint256(MINIMUM_UNSTAKE_DELAY)))
+        );
     }
 }

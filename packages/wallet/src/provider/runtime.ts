@@ -1177,7 +1177,8 @@ const createSliceWalletChainRuntime = (
         enableSignature: grant.stored.enableSignature,
         factoryVersion: wallet.credential.factoryVersion,
         frameClient: await getFrame(),
-        getFactoryArgs: () => wallet.rootAccount.getFactoryArgs(),
+        getCounterfactualFactoryArgs: () =>
+          wallet.rootAccount.getCounterfactualFactoryArgs(),
         mode: "generic",
         session: grant.session
       })

@@ -10,12 +10,13 @@ import {
 } from "viem"
 import {
   buildRecoveryPermissionInitConfig,
+  getSliceWalletChainPolicy,
   predictSliceWalletKernelAccountAddress,
   resolveSliceWalletRecoveryAccount,
   sliceWalletKernelAddresses,
   sliceWalletKernelProxyInitCodeHash
 } from "./protocol/index"
-import { kernelFactoryAbi } from "./protocol/kernel"
+import { kernelFactoryAbi, kernelStakerAbi } from "./protocol/kernel"
 import { createSliceWalletRegisteredKernelAccount } from "./rootValidator"
 
 const parameters = {
@@ -99,7 +100,7 @@ describe("KernelUUPS v4 account prediction", () => {
       index: 7n
     })
     expect(sibling.account).toBe(expectedSibling.address)
-    const args = await account.getFactoryArgs()
+    const args = await account.getCounterfactualFactoryArgs()
     const decoded = decodeFunctionData({
       abi: kernelFactoryAbi,
       data: args.factoryData ?? "0x"
@@ -145,7 +146,7 @@ describe("KernelUUPS v4 account prediction", () => {
       index: 7n,
       initConfig: recovery.initConfig
     })
-    const factoryArgs = await account.getFactoryArgs()
+    const factoryArgs = await account.getCounterfactualFactoryArgs()
     expect(factoryArgs.factory).toBe(sliceWalletKernelAddresses.factory)
     const decoded = decodeFunctionData({
       abi: kernelFactoryAbi,
@@ -155,6 +156,50 @@ describe("KernelUUPS v4 account prediction", () => {
     expect(decoded.args[1]).toBe(7n)
     expect(decoded.args[0]).toHaveLength(4)
     expect(account.address).toBe(vectors[2][1])
+  })
+
+  test("deploys through the chain's Slice Staker in UserOperations", async () => {
+    const account = await createSliceWalletRegisteredKernelAccount({
+      chainId: 31337,
+      client: developmentClient,
+      credential: parameters.credential,
+      index: 7n
+    })
+    const deployment = await account.getCounterfactualFactoryArgs()
+    const factoryArgs = await account.getFactoryArgs()
+    const staker = getSliceWalletChainPolicy(31337).contracts.sliceStaker
+    if (
+      deployment.factory === undefined ||
+      deployment.factoryData === undefined ||
+      factoryArgs.factory === undefined ||
+      factoryArgs.factoryData === undefined ||
+      staker.address === null
+    ) {
+      throw new Error("Expected both deployments.")
+    }
+
+    expect(factoryArgs.factory).toBe(staker.address)
+    expect(
+      decodeFunctionData({
+        abi: kernelStakerAbi,
+        data: factoryArgs.factoryData
+      })
+    ).toEqual({
+      args: [deployment.factory, deployment.factoryData],
+      functionName: "deployWithFactory"
+    })
+    // Same account on Base, which has no Slice Staker yet: it can sign, but
+    // no UserOperation can deploy it.
+    const baseAccount = await createSliceWalletRegisteredKernelAccount({
+      chainId: parameters.chainId,
+      client,
+      credential: parameters.credential,
+      index: 7n
+    })
+    expect(baseAccount.address).toBe(account.address)
+    await expect(baseAccount.getFactoryArgs()).rejects.toThrow(
+      "No Slice Staker is provisioned on chain 8453"
+    )
   })
 
   test("derives identical identity and factory calldata for the default and exact r1 selector", async () => {
@@ -175,7 +220,7 @@ describe("KernelUUPS v4 account prediction", () => {
         })
         return {
           address: account.address,
-          factoryArgs: await account.getFactoryArgs()
+          factoryArgs: await account.getCounterfactualFactoryArgs()
         }
       })
     )
@@ -193,7 +238,7 @@ describe("KernelUUPS v4 account prediction", () => {
     ).rejects.toThrow("Unknown Slice Wallet deployment profile")
   })
 
-  test("uses viem's standard ERC-6492 wrapper for undeployed accounts", async () => {
+  test("wraps an undeployed account's signatures in the KernelFactory call", async () => {
     const recovery = await buildRecoveryPermissionInitConfig({
       recoverySignerAddress: parameters.recoverySignerAddress
     })
@@ -234,7 +279,7 @@ describe("KernelUUPS v4 account prediction", () => {
     const compactSignature = await account.signMessage({
       message: "Kernel v4 compact ERC-6492"
     })
-    const factoryArgs = await account.getFactoryArgs()
+    const factoryArgs = await account.getCounterfactualFactoryArgs()
     const compactProof = parseErc6492Signature(compactSignature)
     if (compactProof.address === undefined || compactProof.data === undefined) {
       throw new Error("Expected a compact ERC-6492 deployment payload.")

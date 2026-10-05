@@ -26,6 +26,7 @@ export type SliceWalletDeploymentProfile = {
       SliceWalletContractDeployments,
       "webAuthnRootValidator"
     >
+    readonly staker: keyof Pick<SliceWalletContractDeployments, "sliceStaker">
   }
   readonly entryPointVersion: "0.9"
   readonly id: SliceWalletDeploymentProfileId

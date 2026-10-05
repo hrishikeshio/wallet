@@ -164,7 +164,8 @@ export const connectSliceWalletRecoveryChain = async ({
     client: publicClient,
     credential: registeredRootCredential,
     factoryVersion,
-    getFactoryArgs: () => rootAccount.getFactoryArgs(),
+    getCounterfactualFactoryArgs: () =>
+      rootAccount.getCounterfactualFactoryArgs(),
     recoverySigner: recoveryEoa,
     recoverySignerAddress: recoveryEoa.address
   })

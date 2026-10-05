@@ -1,4 +1,4 @@
-import { type Address, isAddressEqual } from "viem"
+import { type Address, type Hex, isAddressEqual } from "viem"
 import { getUserOperationHash } from "viem/account-abstraction"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import {
@@ -10,9 +10,38 @@ import {
   sliceWalletEntryPoint,
   type WalletCall
 } from "./protocol/index"
-import { resolveSliceWalletDeployment } from "./protocol/kernel"
+import {
+  decodeKernelStakerFactoryArgs,
+  resolveSliceWalletDeployment
+} from "./protocol/kernel"
 import { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
 import type { SliceWalletUnsignedUserOperation } from "./types/frame"
+
+/**
+ * Root-account construction's deployment: the chain's Slice Staker forwarding
+ * to the pinned KernelFactory (not delegated-authority admission).
+ */
+const isPinnedSliceWalletDeployment = ({
+  chainId,
+  factory,
+  factoryData
+}: {
+  chainId: number
+  factory: Address
+  factoryData: Hex
+}) => {
+  const deployment = resolveSliceWalletDeployment({ chainId })
+  if (deployment.staker === null) return false
+  const kernelDeployment = decodeKernelStakerFactoryArgs({
+    factory,
+    factoryData,
+    staker: deployment.staker
+  })
+  return (
+    kernelDeployment !== null &&
+    isAddressEqual(kernelDeployment.factory, deployment.factory)
+  )
+}
 
 /** Shared browser/server check for the exact operation the native ceremony reviews. */
 export const assertSliceWalletPreparedCheckout = (
@@ -56,11 +85,12 @@ export const assertSliceWalletPreparedCheckout = (
     )
   if (
     userOperation.factory !== undefined &&
-    !isAddressEqual(
-      userOperation.factory,
-      // Match root-account construction, not delegated-authority admission.
-      resolveSliceWalletDeployment({ chainId: request.chainId }).factory
-    )
+    userOperation.factoryData !== undefined &&
+    !isPinnedSliceWalletDeployment({
+      chainId: request.chainId,
+      factory: userOperation.factory,
+      factoryData: userOperation.factoryData
+    })
   )
     throw new SliceWalletOperationValidationError(
       "Checkout requires the pinned Slice wallet factory."

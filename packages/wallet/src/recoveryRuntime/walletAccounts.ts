@@ -13,8 +13,9 @@ import { getAction } from "viem/utils"
 import { loadSliceWalletAccountActivity } from "../accountActivity"
 import { predictSliceWalletKernelAccountAddressFromInitConfig } from "../protocol/accountPrediction"
 import { assertSliceWalletFactoryArgs } from "../protocol/factoryValidation"
-import { kernelFactoryAbi } from "../protocol/kernel/abi"
+import { kernelFactoryAbi, kernelStakerAbi } from "../protocol/kernel/abi"
 import { resolveSliceWalletDeployment } from "../protocol/kernel/deploymentProfiles"
+import { decodeKernelStakerFactoryArgs } from "../protocol/kernel/factory"
 import { buildRecoveryPermissionInitConfig } from "../protocol/recovery"
 import type { SliceKernelClient } from "../protocol/types/kernel"
 import { getRecoveryConfig } from "../recovery"
@@ -55,6 +56,7 @@ const accountDeployedEvent = getAbiItem({
   name: "AccountDeployed"
 })
 const deploySelector = toFunctionSelector(kernelFactoryAbi[0])
+const deployWithFactorySelector = toFunctionSelector(kernelStakerAbi[0])
 
 /** Accounts a wallet is checked against at most: every Slice account it recovers. */
 const maxWalletAccounts = 32
@@ -91,40 +93,71 @@ export const readSliceWalletAccountCreation = async ({
     getTransaction,
     "getTransaction"
   )({ hash: deployed.transactionHash })
-  // Search case-insensitively; decode the original bytes.
+  // The initCode names the factory and its call: Slice's Staker forwarding to
+  // KernelFactory (a bundled deployment), or KernelFactory itself (one its
+  // signer submitted, such as a recovery). Search case-insensitively; decode
+  // the original bytes.
   const input = transaction.input.toLowerCase()
-  const marker = `${deployment.factory.slice(2).toLowerCase()}${deploySelector.slice(2)}`
-  for (
-    let at = input.indexOf(marker);
-    at !== -1;
-    at = input.indexOf(marker, at + 2)
-  ) {
-    try {
-      const creation = await assertSliceWalletFactoryArgs({
-        chainId,
-        client,
-        factory: deployment.factory,
-        factoryData: `0x${transaction.input.slice(at + 40)}` as Hex
-      })
-      const credential = {
-        credentialIdHash: creation.credentialIdHash,
-        publicKey: creation.publicKey
-      }
-      if (
-        isAddressEqual(
-          predictSliceWalletKernelAccountAddressFromInitConfig({
-            chainId,
-            credential,
-            factoryVersion: creation.factoryVersion,
-            index: BigInt(creation.accountIndex),
-            initConfig: creation.initConfig
-          }),
-          account
+  const { staker } = deployment
+  const deployments = [
+    {
+      marker: `${deployment.factory.slice(2).toLowerCase()}${deploySelector.slice(2)}`,
+      unwrap: (factoryData: Hex) => factoryData
+    },
+    ...(staker === null
+      ? []
+      : [
+          {
+            marker: `${staker.slice(2).toLowerCase()}${deployWithFactorySelector.slice(2)}`,
+            unwrap: (factoryData: Hex) => {
+              const call = decodeKernelStakerFactoryArgs({
+                factory: staker,
+                factoryData,
+                staker
+              })
+              if (
+                call === null ||
+                !isAddressEqual(call.factory, deployment.factory)
+              )
+                throw new Error("Not a KernelFactory deployment.")
+              return call.factoryData
+            }
+          }
+        ])
+  ]
+  for (const { marker, unwrap } of deployments) {
+    for (
+      let at = input.indexOf(marker);
+      at !== -1;
+      at = input.indexOf(marker, at + 2)
+    ) {
+      try {
+        const creation = await assertSliceWalletFactoryArgs({
+          chainId,
+          client,
+          factory: deployment.factory,
+          factoryData: unwrap(`0x${transaction.input.slice(at + 40)}` as Hex)
+        })
+        const credential = {
+          credentialIdHash: creation.credentialIdHash,
+          publicKey: creation.publicKey
+        }
+        if (
+          isAddressEqual(
+            predictSliceWalletKernelAccountAddressFromInitConfig({
+              chainId,
+              credential,
+              factoryVersion: creation.factoryVersion,
+              index: BigInt(creation.accountIndex),
+              initConfig: creation.initConfig
+            }),
+            account
+          )
         )
-      )
-        return creation
-    } catch {
-      // Another account's deployment in the same bundle, or unrelated bytes.
+          return creation
+      } catch {
+        // Another account's deployment in the same bundle, or unrelated bytes.
+      }
     }
   }
   return null

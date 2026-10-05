@@ -11,8 +11,8 @@ import {
 import { sliceWalletKernelAddresses } from "../protocol/index"
 import { kernelFactoryAbi } from "../protocol/kernel"
 import {
-  compactKernelErc6492Signature,
-  compressKernelErc6492BootstrapCalldata
+  compressKernelErc6492BootstrapCalldata,
+  serializeKernelErc6492Signature
 } from "./erc6492Bootstrap"
 
 const decompressCalldata = (data: `0x${string}`) => {
@@ -51,33 +51,36 @@ describe("Kernel v4 ERC-6492 bootstrap", () => {
     )
   })
 
-  test("replaces only the v4 deployment proof and preserves its factory call", () => {
-    const factoryData = encodeFunctionData({
-      abi: kernelFactoryAbi,
-      args: [
-        [
-          {
-            internalData: "0x",
-            module: "0x0000000000000000000000000000000000001234",
-            moduleData: bytesToHex(new Uint8Array(2_000)),
-            moduleType: 1n
-          }
-        ],
-        7n
+  const factoryData = encodeFunctionData({
+    abi: kernelFactoryAbi,
+    args: [
+      [
+        {
+          internalData: "0x",
+          module: "0x0000000000000000000000000000000000001234",
+          moduleData: bytesToHex(new Uint8Array(2_000)),
+          moduleType: 1n
+        }
       ],
-      functionName: "deploy"
-    })
-    const innerSignature = `0x${"22".repeat(512)}` as const
-    const original = serializeErc6492Signature({
-      address: sliceWalletKernelAddresses.factory,
-      data: factoryData,
+      7n
+    ],
+    functionName: "deploy"
+  })
+  const innerSignature = `0x${"22".repeat(512)}` as const
+
+  test("compresses the KernelFactory call through the bootstrap factory", () => {
+    const plain = serializeKernelErc6492Signature({
+      factory: sliceWalletKernelAddresses.factory,
+      factoryData,
+      kernelFactory: sliceWalletKernelAddresses.factory,
       signature: innerSignature
     })
-
-    const compact = compactKernelErc6492Signature({
+    const compact = serializeKernelErc6492Signature({
       bootstrapFactory: sliceWalletKernelAddresses.erc6492BootstrapFactory,
       factory: sliceWalletKernelAddresses.factory,
-      signature: original
+      factoryData,
+      kernelFactory: sliceWalletKernelAddresses.factory,
+      signature: innerSignature
     })
     const parsed = parseErc6492Signature(compact)
     if (parsed.address === undefined || parsed.data === undefined) {
@@ -96,22 +99,43 @@ describe("Kernel v4 ERC-6492 bootstrap", () => {
     expect(bootstrapCall.args[1]).toBe(7n)
     expect(decompressCalldata(parsed.data)).toBe(factoryData)
     expect(hexToBytes(compact).length).toBeLessThan(
-      hexToBytes(original).length / 2
+      hexToBytes(plain).length / 2
     )
   })
 
-  test("does not rewrite a proof for another factory", () => {
-    const signature = serializeErc6492Signature({
-      address: "0x0000000000000000000000000000000000001234",
-      data: "0x1234",
-      signature: "0x5678"
-    })
+  test("carries the KernelFactory call where no bootstrap factory is deployed", () => {
     expect(
-      compactKernelErc6492Signature({
+      parseErc6492Signature(
+        serializeKernelErc6492Signature({
+          factory: sliceWalletKernelAddresses.factory,
+          factoryData,
+          kernelFactory: sliceWalletKernelAddresses.factory,
+          signature: innerSignature
+        })
+      )
+    ).toEqual({
+      address: sliceWalletKernelAddresses.factory,
+      data: factoryData,
+      signature: innerSignature
+    })
+  })
+
+  test("does not compress another factory's call", () => {
+    const factory = "0x0000000000000000000000000000000000001234"
+    expect(
+      serializeKernelErc6492Signature({
         bootstrapFactory: sliceWalletKernelAddresses.erc6492BootstrapFactory,
-        factory: sliceWalletKernelAddresses.factory,
-        signature
+        factory,
+        factoryData: "0x1234",
+        kernelFactory: sliceWalletKernelAddresses.factory,
+        signature: "0x5678"
       })
-    ).toBe(signature)
+    ).toBe(
+      serializeErc6492Signature({
+        address: factory,
+        data: "0x1234",
+        signature: "0x5678"
+      })
+    )
   })
 })

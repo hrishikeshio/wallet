@@ -57,7 +57,6 @@ export const sliceWalletKernelAddresses = {
   p256Verifier: baseManifest.contracts.p256Verifier.address,
   rateLimitPolicy: baseManifest.contracts.rateLimitPolicy.address,
   slicerRegistryPolicy: baseManifest.contracts.slicerRegistryPolicy.address,
-  staker: baseManifest.contracts.kernelStaker.address,
   sudoPolicy: baseManifest.contracts.sudoPolicy.address,
   timelockPolicy: baseManifest.contracts.timelockPolicy.address,
   timestampPolicy: baseManifest.contracts.timestampPolicy.address,

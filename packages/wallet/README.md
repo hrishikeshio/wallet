@@ -104,7 +104,7 @@ Use `createSliceWalletProvider()` from `@slicekit/wallet/provider`. The canonica
 
 The provider exposes root-confirmed account, signature, and call methods plus Slice's versioned session-permission methods. Slice does not advertise ERC-7710 or ERC-7715 compatibility. Calls that do not match an active Slice permission are sent through the visible root ceremony.
 
-The generated manifests currently leave Ethereum, OP Mainnet, Base, and Arbitrum One **unadmitted** while their Kernel deployment facts and required hashes are pending. Anvil is admitted for local development. Configured chain IDs and intended address parity do not establish production support; resolve authoritative deployment inputs and regenerate/verify the profile before advertising it. Slice commerce contracts and policies remain Base-only.
+The generated manifests currently leave Ethereum, OP Mainnet, Base, and Arbitrum One **unadmitted** while their Kernel deployment facts and required hashes are pending, and while Slice's Staker, owned by a Slice multisig that does not exist yet, has no address. Anvil is admitted for local development. Configured chain IDs and intended address parity do not establish production support; resolve authoritative deployment inputs and regenerate/verify the profile before advertising it. Slice commerce contracts and policies remain Base-only.
 
 The public provider remains a beta surface until the signer contract audit, Base deployment canary, real-browser bridge matrix, API security review, and external-origin rollout gate are complete.
 
@@ -119,6 +119,15 @@ Profiles are immutable. A future deployment is added under a new profile ID and 
 Recovery restores WebAuthn root authority through the existing timelocked uninstall/install lifecycle. It does not authorize account self-calls, arbitrary module administration, or implementation upgrades. Any future implementation upgrade requires a separate root-authorized ceremony and an independently audited, code-hash-pinned admission target.
 
 `createSliceKernelPasskeyAccount` intentionally remains a current-profile convenience surface for `SliceAccountClient`. Durable credential reconstruction uses the registered-account APIs and passes the persisted `factoryVersion` selector explicitly.
+
+### Account deployment and the Slice Staker
+
+An account is created by `KernelFactory`, which derives its address from the root and recovery packages and the account index. Two forms of that deployment travel:
+
+- **UserOperations** (`account.getFactoryArgs()`) name the chain's Slice Staker as factory and `deployWithFactory(KernelFactory, deploy(...))` as factory data (`getKernelStakerFactoryArgs`). Bundlers enforcing ERC-7562 accept a first operation that touches the root validator's storage for the new account only through a staked factory, and `KernelFactory` cannot stake; Slice's Staker forwards to it and holds the stake. Slice's bundler, paymaster, simulation and checkout policies admit only this form, and only with the chain's own Staker. The manifest's `contracts.sliceStaker` is null until Slice's multisig exists, and an account on such a chain cannot build a deployment operation (`getFactoryArgs` throws); the local Anvil manifest names the Staker seeding deploys.
+- **Counterfactual proofs** (`account.getCounterfactualFactoryArgs()`) carry the `KernelFactory` call itself (`getKernelFactoryArgs`). ERC-6492 signatures wrap it (compressed through the ERC-6492 bootstrap factory where it is deployed), as do the `accountFactory`/`accountFactoryData` that registry, consent and checkout proofs send and `assertSliceWalletFactoryArgs` reads. A verifier simulates it without any stake or approval, so a counterfactual signature verifies on every chain with Kernel, including Ethereum (the authorization chain) before Slice stakes there, and stays valid whatever the Staker's owner approves later. `getSliceWalletUserOperationFactoryArgs` turns a proof into the operation's form.
+
+Recovery operations (`buildRecoveryUserOperation`), which the recovery signer submits to EntryPoint itself, also deploy through `KernelFactory` directly: no bundler validates them, and recovery never depends on the Staker being provisioned or approving `KernelFactory`.
 
 ## Generic app permissions
 

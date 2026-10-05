@@ -20,6 +20,10 @@ This project owns five deployed contracts:
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification.
 
+It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, built from
+the pinned commit and constructed with Slice's owner (see
+[Slice Staker](#slice-staker)).
+
 The project also owns `deployments/addresses.json`, the Kernel release
 manifest `deployments/kernel-v0.4.0.json`, Foundry deployment and
 local-seeding scripts, invariant/unit tests, and the pinned third-party
@@ -48,8 +52,8 @@ intentional deviation before the Solidity source.
 ## Kernel release artifacts
 
 Upstream's `releases/v0.4.0.json` predates the audit fixes and does not match
-the pinned commit, so Slice builds the four contracts it deploys (`Staker`,
-`KernelUUPS`, `KernelImmutableECDSA`, `KernelFactory`) itself:
+the pinned commit, so Slice builds the Kernel contracts it deploys
+(`KernelUUPS`, `KernelImmutableECDSA`, `KernelFactory`, and `Staker`) itself:
 
 ```bash
 bash ../scripts/build-kernel-release.sh          # rewrite the manifest
@@ -59,10 +63,77 @@ bash ../scripts/build-kernel-release.sh --check  # verify it reproduces
 The script fetches the pinned commit, requires Foundry 1.7.1, and builds with
 upstream's own `foundry.toml` (solc 0.8.33, via-IR, 200 optimizer runs,
 Prague, no CBOR metadata), refusing any other resolved settings. It writes
-`deployments/kernel-v0.4.0.json` in upstream's manifest shape: each contract's
-creation code, constructor arguments, init code, and CREATE2 address under the
-canonical deployer with salt zero. Local seeding deploys exactly that init
-code, and `addresses.json` pins the resulting addresses and init-code hashes.
+`deployments/kernel-v0.4.0.json` in upstream's manifest shape: each Kernel
+contract's creation code, constructor arguments, init code, and CREATE2 address
+under the canonical deployer with salt zero. Local seeding deploys exactly that
+init code, and `addresses.json` pins the resulting addresses and init-code
+hashes. The `Staker` entry is creation code alone: no Staker instance is pinned,
+because Slice constructs its own.
+
+## Slice Staker
+
+Accounts are created by `KernelFactory`, but a UserOperation names Slice's
+Staker as its factory, with `deployWithFactory(KernelFactory, deploy(...))` as
+its factory data. ERC-7562 (STO-021) lets a first UserOperation touch storage
+associated with the new account in other contracts, such as the WebAuthn root
+validator's, only when its factory is staked, and `KernelFactory` cannot stake.
+The Staker forwards to factories its owner approved and holds the EntryPoint
+v0.9 stake. `KernelFactory` derives the account's address the same way
+whoever calls it, so going through the Staker changes no address.
+
+The Staker is upstream's `Staker` creation code (from the release manifest)
+with Slice's owner as its constructor argument, created through the canonical
+CREATE2 deployer with salt `keccak256("slice.kernel.staker.v1")`. The owner is
+part of the init code, so the owner, the salt and the code fix the Staker's
+address: the same on every chain for the same owner.
+
+- **Owner.** Slice's multisig, at the same address on every chain. It does not
+  exist yet, so `contracts.sliceStaker` in `addresses.json` records no owner,
+  address or init-code hash, and no chain can be admitted until it does.
+- **Local Anvil.** `SeedKernel.s.sol` deploys the Staker with Anvil's first
+  account (`0xf39F…2266`) as its owner, at
+  `0x6433F0802584923d0220d28f421a7D349951dE3f` (`development.sliceStaker`),
+  approves `KernelFactory` and stakes 1 ETH for one day
+  (`SLICE_STAKER_STAKE_WEI`, `SLICE_STAKER_UNSTAKE_DELAY_SEC`).
+- **Counterfactual verification.** ERC-6492 signatures and account proofs carry
+  the `KernelFactory` call itself (compressed through
+  `Erc6492BootstrapFactory` where it is deployed), never the Staker: verifiers
+  simulate it without a stake or approval on any chain with Kernel, including
+  Ethereum, the authorization chain. Recovery operations, which their signer
+  submits to EntryPoint itself, also deploy through `KernelFactory` directly.
+
+`script/DeploySliceStaker.s.sol` deploys it (`SLICE_STAKER_OWNER`,
+`SLICE_STAKER_STAKE_WEI`, `SLICE_STAKER_UNSTAKE_DELAY_SEC` of at least one day,
+and `KERNEL_V4_RELEASE_MANIFEST_JSON` from `../scripts/kernel-release-manifest.sh`).
+When the broadcaster is the owner it also approves `KernelFactory` and tops up
+the stake; for the multisig it prints the two calls the multisig must send.
+`scripts/deploy-wallet-contracts.sh` runs it on every supported chain once
+`contracts.sliceStaker.owner` is set.
+
+## Deploying to a chain
+
+In this order, on every supported chain:
+
+1. **Slice's multisig**, at its one address. It must exist before the Staker:
+   the Staker's CREATE2 address depends on its owner. Record it as
+   `contracts.sliceStaker.owner`.
+2. **The Kernel release**: `KernelUUPS`, `KernelImmutableECDSA`, then
+   `KernelFactory`, each by sending salt zero followed by its manifest
+   `init_code` to the CREATE2 deployer. EntryPoint v0.9 and the upstream
+   modules must already be there.
+3. **The Slice Staker** (`bun run deploy:wallet-contracts` from the repository
+   root does this before step 4): deploy it, then have the multisig call
+   `approveFactory(KernelFactory, true)` and `stake(EntryPoint v0.9, delay)`
+   with at least the chain policy's `sliceStaker.minimumStakeWei`, for at least
+   its `minimumUnstakeDelaySec` (never under a day). Rerun the command, or
+   `verify:chains`, to record the observed owner, approval and stake.
+4. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
+   missing and records their runtime hashes.
+
+A chain is admitted only with all of it recorded: `chainAdmission.ts` in
+`@slicekit/wallet` requires the Staker's runtime code, its recorded owner,
+`KernelFactory` approved and the stake, and `verify:chains` (weekly in CI)
+checks them on the chain.
 
 ## Relationship to the packages
 
@@ -77,8 +148,9 @@ runtime therefore move through the same public repository and review history.
 ## Deployment facts
 
 The five Slice-owned contracts use the canonical Foundry CREATE2 deployer, so
-their addresses are chain-invariant across chains. Deployment scripts deploy
-only the selected missing Slice-owned modules.
+their addresses are chain-invariant across chains, as is the Slice Staker's for
+its one owner. Deployment scripts deploy only the selected missing Slice-owned
+modules.
 
 `deployments/addresses.json` stores canonical contract addresses once. Each
 supported chain records only its observed runtime hashes and verification

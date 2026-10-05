@@ -7,6 +7,18 @@ export type SliceWalletContractDeployment = {
   readonly version?: string
 }
 
+/**
+ * Slice's Kernel Staker: upstream's Staker constructed with Slice's owner, so
+ * its address depends on the owner. Null until the owner exists; local Anvil
+ * uses Anvil's first account.
+ */
+export type SliceWalletStakerDeployment = {
+  readonly address: Address | null
+  readonly initCodeHash: Hex | null
+  readonly owner: Address | null
+  readonly runtimeCodeHash: Hex | null
+}
+
 export type SliceWalletContractDeployments = {
   readonly callPolicy: SliceWalletContractDeployment
   readonly ecdsaSigner: SliceWalletContractDeployment
@@ -19,10 +31,10 @@ export type SliceWalletContractDeployments = {
   readonly kernelImplementation: SliceWalletContractDeployment & {
     readonly version: "0.4.0"
   }
-  readonly kernelStaker: SliceWalletContractDeployment
   readonly p256Verifier: SliceWalletContractDeployment
   readonly rateLimitPolicy: SliceWalletContractDeployment
   readonly slicerRegistryPolicy: SliceWalletContractDeployment
+  readonly sliceStaker: SliceWalletStakerDeployment
   readonly soladyP256Verifier: SliceWalletContractDeployment
   readonly sudoPolicy: SliceWalletContractDeployment
   readonly timelockPolicy: SliceWalletContractDeployment

@@ -34,13 +34,17 @@ describe("deployed recovery permission account", () => {
       factory: undefined,
       factoryData: undefined
     })
+    expect(await account.getCounterfactualFactoryArgs()).toEqual({
+      factory: undefined,
+      factoryData: undefined
+    })
     expect(account.recoveryPermissionId).toMatch(/^0x[0-9a-f]{8}$/)
 
     await expect(
       buildRecoveryUserOperation({
         account: {
           ...account,
-          getFactoryArgs: async () => ({
+          getCounterfactualFactoryArgs: async () => ({
             factory: "0x2222222222222222222222222222222222222222" as const,
             factoryData: "0x1234" as const
           })

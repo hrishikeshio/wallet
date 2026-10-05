@@ -278,6 +278,7 @@ export const createSliceWalletDeviceKernelAccount = async ({
         }),
     factory: deployment.factory,
     implementation: deployment.implementation,
+    staker: deployment.staker,
     nonce: accountIndex,
     permission,
     rootValidator

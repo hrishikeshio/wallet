@@ -4,7 +4,6 @@ import {
   type Hex,
   hexToBytes,
   isAddressEqual,
-  parseErc6492Signature,
   serializeErc6492Signature
 } from "viem"
 
@@ -56,27 +55,30 @@ export const compressKernelErc6492BootstrapCalldata = (data: Hex): Hex => {
   return bytesToHex(Uint8Array.from(output))
 }
 
-export const compactKernelErc6492Signature = ({
+/**
+ * Wraps a counterfactual account's signature in its ERC-6492 deployment: the
+ * KernelFactory call, compressed through Slice's bootstrap factory where it is
+ * deployed. Verifiers simulate it without any stake or approval.
+ */
+export const serializeKernelErc6492Signature = ({
   bootstrapFactory,
   factory,
+  factoryData,
+  kernelFactory,
   signature
 }: {
-  bootstrapFactory: Address
+  bootstrapFactory?: Address
   factory: Address
+  factoryData: Hex
+  kernelFactory: Address
   signature: Hex
-}): Hex => {
-  const parsed = parseErc6492Signature(signature)
-  if (
-    parsed.address === undefined ||
-    parsed.data === undefined ||
-    !isAddressEqual(parsed.address, factory)
-  ) {
-    return signature
-  }
-
-  return serializeErc6492Signature({
-    address: bootstrapFactory,
-    data: compressKernelErc6492BootstrapCalldata(parsed.data),
-    signature: parsed.signature
-  })
-}
+}): Hex =>
+  serializeErc6492Signature(
+    bootstrapFactory !== undefined && isAddressEqual(factory, kernelFactory)
+      ? {
+          address: bootstrapFactory,
+          data: compressKernelErc6492BootstrapCalldata(factoryData),
+          signature
+        }
+      : { address: factory, data: factoryData, signature }
+  )

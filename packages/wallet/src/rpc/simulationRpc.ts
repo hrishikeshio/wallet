@@ -8,10 +8,14 @@ import {
   multicall3Abi,
   sliceHex
 } from "viem"
-import { kernelFactoryAbi, predictKernelAddress } from "../protocol/kernel"
+import { sliceWalletChainManifests } from "../protocol/chains"
+import {
+  decodeKernelStakerFactoryArgs,
+  kernelFactoryAbi,
+  predictKernelAddress
+} from "../protocol/kernel"
 import {
   sliceWalletEntryPoint,
-  sliceWalletKernelAddresses,
   sliceWalletSimulationCaller,
   sliceWalletSimulationMulticall,
   sliceWalletSimulationStaticCallCode,
@@ -66,46 +70,71 @@ const isBoundedTransaction = (
   )
 }
 
+// Deployments a simulation may carry: a Slice Staker forwarding to its
+// chain's KernelFactory. The payload names no chain, so any provisioned
+// Staker is accepted; the account must still derive the sender.
+const sliceStakerDeployments = Object.values(sliceWalletChainManifests).flatMap(
+  ({ contracts }) =>
+    contracts.sliceStaker.address === null
+      ? []
+      : [
+          {
+            factory: contracts.kernelFactory.address,
+            implementation: contracts.kernelImplementation.address,
+            rootValidator: contracts.webAuthnRootValidator.address,
+            staker: contracts.sliceStaker.address
+          }
+        ]
+)
+
 const isCanonicalSliceWalletInitCode = (
   initCode: `0x${string}`,
   sender: Address
 ) => {
   if (initCode === "0x") return true
   if (initCode.length <= 42) return false
-  const factory = sliceHex(initCode, 0, 20)
-  if (!isAddressEqual(factory, sliceWalletKernelAddresses.factory)) {
-    return false
-  }
-  try {
-    const deployment = decodeFunctionData({
-      abi: kernelFactoryAbi,
-      data: sliceHex(initCode, 20)
+  const staker = sliceHex(initCode, 0, 20)
+  const factoryData = sliceHex(initCode, 20)
+  return sliceStakerDeployments.some((deployment) => {
+    const kernelDeployment = decodeKernelStakerFactoryArgs({
+      factory: staker,
+      factoryData,
+      staker: deployment.staker
     })
-    if (deployment.functionName !== "deploy") return false
-    const [packages, nonce] = deployment.args
-    const root = packages[0]
-    return (
-      nonce <= 31n &&
-      root !== undefined &&
-      root.moduleType === 1n &&
-      root.internalData === "0x" &&
-      isAddressEqual(
-        root.module,
-        sliceWalletKernelAddresses.webAuthnRootValidator
-      ) &&
-      isAddressEqual(
-        predictKernelAddress({
-          factory,
-          implementation: sliceWalletKernelAddresses.implementation,
-          nonce,
-          packages
-        }),
-        sender
+    if (
+      kernelDeployment === null ||
+      !isAddressEqual(kernelDeployment.factory, deployment.factory)
+    ) {
+      return false
+    }
+    try {
+      const call = decodeFunctionData({
+        abi: kernelFactoryAbi,
+        data: kernelDeployment.factoryData
+      })
+      if (call.functionName !== "deploy") return false
+      const [packages, nonce] = call.args
+      const root = packages[0]
+      return (
+        nonce <= 31n &&
+        root !== undefined &&
+        root.moduleType === 1n &&
+        root.internalData === "0x" &&
+        isAddressEqual(root.module, deployment.rootValidator) &&
+        isAddressEqual(
+          predictKernelAddress({
+            factory: deployment.factory,
+            implementation: deployment.implementation,
+            nonce,
+            packages
+          }),
+          sender
+        )
       )
-    )
-  } catch {
-    return false
-  }
+    } catch {
+      return false
+    }
+  })
 }
 
 const getExecTransactionAccount = (

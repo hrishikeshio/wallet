@@ -105,6 +105,13 @@ describe("Slice Wallet chain manifest", () => {
     expect(base.contracts.kernelFactory.initCodeHash).not.toBeNull()
     expect(base.contracts.kernelFactory.runtimeCodeHash).toBeNull()
     expect(base.contracts.kernelImplementation.runtimeCodeHash).toBeNull()
+    // No Slice Staker until Slice's multisig, its owner, exists.
+    expect(base.contracts.sliceStaker).toEqual({
+      address: null,
+      initCodeHash: null,
+      owner: null,
+      runtimeCodeHash: null
+    })
     expect(base.contracts.weightedP256Signer.address).toBe(
       sliceKernelWeightedP256SignerAddress
     )
@@ -152,6 +159,14 @@ describe("Slice Wallet chain manifest", () => {
     })
     expect(local.contracts.weightedP256Signer.runtimeCodeHash).toBeNull()
     expect(local.contracts.kernelFactory.initCodeHash).not.toBeNull()
+    // Seeding deploys Slice's Staker with Anvil's first account as its owner.
+    expect(local.contracts.sliceStaker).toEqual({
+      address: "0x6433F0802584923d0220d28f421a7D349951dE3f",
+      initCodeHash:
+        "0x6ffb884b23c3be963f1abfc136a547efa446cfcdbd0a1abe59bd3e999785c1bc",
+      owner: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+      runtimeCodeHash: null
+    })
     expect(local.defaultTransports).toEqual({
       bundlerUrl: "http://127.0.0.1:4337",
       paymasterUrl: "http://127.0.0.1:4338",

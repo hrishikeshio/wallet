@@ -95,7 +95,7 @@ export const createSliceWalletPermissionAccount = async (
     address,
     enableSignature,
     frameClient,
-    getFactoryArgs,
+    getCounterfactualFactoryArgs,
     mode,
     session
   } = parameters
@@ -123,8 +123,11 @@ export const createSliceWalletPermissionAccount = async (
           erc6492BootstrapFactory: deployment.erc6492BootstrapFactory
         }),
     factory: deployment.factory,
-    ...(getFactoryArgs === undefined ? {} : { getFactoryArgs }),
+    ...(getCounterfactualFactoryArgs === undefined
+      ? {}
+      : { getCounterfactualFactoryArgs }),
     implementation: deployment.implementation,
+    staker: deployment.staker,
     nonce: parameters.accountIndex,
     permission,
     rootValidator

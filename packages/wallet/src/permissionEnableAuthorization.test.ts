@@ -345,7 +345,9 @@ const authorizeLikeSliceId = async ({
     ),
     origin: idOrigin
   })
-  const factoryArgs = deployed ? {} : await rootAccount.getFactoryArgs()
+  const factoryArgs = deployed
+    ? {}
+    : await rootAccount.getCounterfactualFactoryArgs()
   const nonce = toHex(crypto.getRandomValues(new Uint8Array(32)))
   const scopes = [walletExecutionPermissionExecutionScope] as const
   // The signer frame's `slice-wallet:bridge-sign-grant` (frame/controller.ts).

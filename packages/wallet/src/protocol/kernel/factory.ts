@@ -3,16 +3,22 @@ import {
   concat,
   concatHex,
   decodeAbiParameters,
+  decodeFunctionData,
   encodeAbiParameters,
   encodeFunctionData,
   getContractAddress,
   type Hex,
+  isAddressEqual,
   keccak256,
   pad,
   toHex
 } from "viem"
 import type { SliceKernelInstall } from "../types/kernel"
-import { kernelFactoryAbi, kernelInstallAbiParameter } from "./abi"
+import {
+  kernelFactoryAbi,
+  kernelInstallAbiParameter,
+  kernelStakerAbi
+} from "./abi"
 
 const kernelErc1967ProxyPrefix = "0x603d3d8160223d3973" as const
 const kernelErc1967ProxySuffix =
@@ -82,6 +88,11 @@ export const predictKernelAddress = ({
     salt: getKernelDeploymentSalt(packages, nonce)
   })
 
+/**
+ * The KernelFactory call that creates the account. ERC-6492 signatures and
+ * proofs of a counterfactual account carry it, and operations their signer
+ * submits to EntryPoint itself deploy with it: it needs no stake or approval.
+ */
 export const getKernelFactoryArgs = ({
   factory,
   nonce,
@@ -98,3 +109,50 @@ export const getKernelFactoryArgs = ({
     functionName: "deploy"
   })
 })
+
+/**
+ * The deployment a UserOperation names: the KernelFactory call routed through
+ * Slice's staked Staker, which bundlers require of a factory whose account
+ * touches its validator's storage while being created (ERC-7562). KernelFactory
+ * derives the same address either way.
+ */
+export const getKernelStakerFactoryArgs = ({
+  factory,
+  factoryData,
+  staker
+}: {
+  factory: Address
+  factoryData: Hex
+  staker: Address
+}) => ({
+  factory: staker,
+  factoryData: encodeFunctionData({
+    abi: kernelStakerAbi,
+    args: [factory, factoryData],
+    functionName: "deployWithFactory"
+  })
+})
+
+/**
+ * The KernelFactory call inside `staker`'s `deployWithFactory`, or null when
+ * the data is anything else.
+ */
+export const decodeKernelStakerFactoryArgs = ({
+  factory,
+  factoryData,
+  staker
+}: {
+  factory: Address
+  factoryData: Hex
+  staker: Address
+}) => {
+  if (!isAddressEqual(factory, staker)) return null
+  try {
+    const call = decodeFunctionData({ abi: kernelStakerAbi, data: factoryData })
+    if (call.functionName !== "deployWithFactory") return null
+    const [kernelFactory, createData] = call.args
+    return { factory: kernelFactory, factoryData: createData }
+  } catch {
+    return null
+  }
+}

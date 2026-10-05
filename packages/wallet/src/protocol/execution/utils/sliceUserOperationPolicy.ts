@@ -30,6 +30,7 @@ import {
   sliceWalletDeploymentProfiles,
   sliceWalletKernelV4Ep09R1DeploymentProfileId
 } from "../../kernel/deploymentProfiles"
+import { decodeKernelStakerFactoryArgs } from "../../kernel/factory"
 import { decodeKernelNonce } from "../../kernel/nonce"
 import type { SliceCheckoutSpendIntent } from "../../types/commerce"
 import type {
@@ -99,43 +100,37 @@ const uniqueBy = <Value>(
     return true
   })
 }
+/**
+ * Per chain and deployment profile: the accounts a Slice deployment creates
+ * and the Staker its deployment UserOperations go through. Chains without a
+ * provisioned Slice Staker admit no deployment.
+ */
 const sliceDeploymentAdmissions = Object.freeze(
-  uniqueBy(
-    sliceWalletDeploymentProfiles.flatMap((profile) =>
-      Object.values(sliceWalletChainManifests).flatMap((manifest) => {
-        const entryPoint = manifest.contracts[profile.contractKeys.entryPoint]
-        const implementation =
-          manifest.contracts[profile.contractKeys.implementation]
-        if (
-          entryPoint.version !== profile.entryPointVersion ||
-          implementation.version !== profile.kernelVersion
-        ) {
-          return []
-        }
-        return [
-          Object.freeze({
-            codeHash: profile.proxyRuntimeCodeHash,
-            entryPoint: entryPoint.address,
-            factory: manifest.contracts[profile.contractKeys.factory].address,
-            implementation: implementation.address,
-            profileId: profile.id,
-            rootValidator:
-              manifest.contracts[profile.contractKeys.rootValidator].address
-          })
-        ]
-      })
-    ),
-    ({
-      codeHash,
-      entryPoint,
-      factory,
-      implementation,
-      profileId,
-      rootValidator
-    }) =>
-      [profileId, codeHash, entryPoint, factory, implementation, rootValidator]
-        .map(normalizeAddress)
-        .join(":")
+  sliceWalletDeploymentProfiles.flatMap((profile) =>
+    Object.values(sliceWalletChainManifests).flatMap((manifest) => {
+      const entryPoint = manifest.contracts[profile.contractKeys.entryPoint]
+      const implementation =
+        manifest.contracts[profile.contractKeys.implementation]
+      if (
+        entryPoint.version !== profile.entryPointVersion ||
+        implementation.version !== profile.kernelVersion
+      ) {
+        return []
+      }
+      return [
+        Object.freeze({
+          chainId: manifest.chain.id,
+          codeHash: profile.proxyRuntimeCodeHash,
+          entryPoint: entryPoint.address,
+          factory: manifest.contracts[profile.contractKeys.factory].address,
+          implementation: implementation.address,
+          profileId: profile.id,
+          rootValidator:
+            manifest.contracts[profile.contractKeys.rootValidator].address,
+          staker: manifest.contracts[profile.contractKeys.staker].address
+        })
+      ]
+    })
   )
 )
 
@@ -145,17 +140,6 @@ const currentSliceDeploymentAdmission = sliceDeploymentAdmissions.find(
 if (currentSliceDeploymentAdmission === undefined) {
   throw new Error("The current Slice deployment admission is missing.")
 }
-const currentSliceFactories = Object.freeze(
-  uniqueBy(
-    sliceDeploymentAdmissions
-      .filter(
-        ({ profileId }) =>
-          profileId === sliceWalletKernelV4Ep09R1DeploymentProfileId
-      )
-      .map(({ factory }) => factory),
-    normalizeAddress
-  )
-)
 
 /** EIP-7702 delegation designator prefix (0xef0100 || delegate address). */
 const eip7702CodePrefix = "0xef0100"
@@ -184,31 +168,51 @@ const defaultAcceptedSenderCode = Object.freeze(
   )
 ) satisfies readonly SliceAcceptedSenderCode[]
 
+/**
+ * A canonical Slice account deployment on `chainId`: the chain's Slice Staker
+ * forwarding to KernelFactory a deployment whose root is the WebAuthn root
+ * validator.
+ */
 const isCanonicalSliceWalletFactoryData = ({
+  chainId,
   entryPoint,
   factory,
   factoryData,
   profileId
 }: {
+  chainId: number
   entryPoint: Address
   factory: Address
   factoryData: Hex
   profileId?: string
 }) => {
+  const admission = sliceDeploymentAdmissions.find(
+    (candidate) =>
+      candidate.chainId === chainId &&
+      candidate.staker !== null &&
+      isAddressEqual(candidate.staker, factory) &&
+      isAddressEqual(candidate.entryPoint, entryPoint) &&
+      (profileId === undefined || candidate.profileId === profileId)
+  )
+  if (admission === undefined || admission.staker === null) return false
+  const kernelDeployment = decodeKernelStakerFactoryArgs({
+    factory,
+    factoryData,
+    staker: admission.staker
+  })
+  if (
+    kernelDeployment === null ||
+    !isAddressEqual(kernelDeployment.factory, admission.factory)
+  ) {
+    return false
+  }
   try {
     const deployment = decodeFunctionData({
       abi: kernelFactoryAbi,
-      data: factoryData
+      data: kernelDeployment.factoryData
     })
-    const admission = sliceDeploymentAdmissions.find(
-      (candidate) =>
-        isAddressEqual(candidate.entryPoint, entryPoint) &&
-        isAddressEqual(candidate.factory, factory) &&
-        (profileId === undefined || candidate.profileId === profileId)
-    )
     const root = deployment.args[0][0]
     return (
-      admission !== undefined &&
       deployment.functionName === "deploy" &&
       deployment.args[0].length > 0 &&
       root !== undefined &&
@@ -223,7 +227,7 @@ const isCanonicalSliceWalletFactoryData = ({
 
 export const sliceUserOperationPolicyDescription = [
   "The UserOperation callData must decode as a supported smart-account execution envelope.",
-  "Deployment UserOperations must use the pinned Slice KernelUUPS factory with canonical Slice account deployment data.",
+  "Deployment UserOperations must deploy through the chain's Slice Staker, which forwards canonical Slice account deployment data to the pinned KernelUUPS factory.",
   "Every account call must be an accepted Slice protocol action, any FundsModule or indexed slicer action, a generated Slice hook, or an ERC20 approve whose spender is the chain's ProductsModule, FundsModule, or configured paymaster.",
   "Root-validated (passkey) UserOperations from a verified Slice Kernel sender may additionally install or remove allowlisted Kernel v4 permission modules, checkpoint the install nonce, rotate its WebAuthn root, and cancel its own recovery timelock proposal.",
   "EIP-7702 authorizations must be chain-scoped to the request and use a configured trusted delegate contract.",
@@ -493,9 +497,11 @@ const isAcceptedEip7702Authorization = ({
 }
 
 const isAcceptedUserOperationFactory = ({
+  chainId,
   entryPoint,
   userOperation
 }: {
+  chainId: number
   entryPoint: Address
   userOperation: SliceUserOperation
 }) => {
@@ -512,6 +518,7 @@ const isAcceptedUserOperationFactory = ({
     return (
       userOperation.factoryData !== undefined &&
       isCanonicalSliceWalletFactoryData({
+        chainId,
         entryPoint,
         factory: userOperation.factory,
         factoryData: userOperation.factoryData
@@ -535,6 +542,7 @@ const isAcceptedUserOperationFactory = ({
     return (
       isAddress(initCodeFactory) &&
       isCanonicalSliceWalletFactoryData({
+        chainId,
         entryPoint,
         factory: initCodeFactory,
         factoryData: initCodeFactoryData
@@ -647,9 +655,9 @@ export const isAcceptedSliceWalletSenderUserOperation = async ({
   if (snapshot.code === "0x") {
     return (
       userOperation.factory !== undefined &&
-      isAddressInList(userOperation.factory, currentSliceFactories) &&
       userOperation.factoryData !== undefined &&
       isCanonicalSliceWalletFactoryData({
+        chainId: parseSliceChainId(chainId) ?? -1,
         entryPoint,
         factory: userOperation.factory,
         factoryData: userOperation.factoryData,
@@ -738,7 +746,13 @@ export const isAcceptedSliceUserOperation = async ({
   ) {
     return false
   }
-  if (!isAcceptedUserOperationFactory({ entryPoint, userOperation })) {
+  if (
+    !isAcceptedUserOperationFactory({
+      chainId: parsedChainId,
+      entryPoint,
+      userOperation
+    })
+  ) {
     return false
   }
   if (

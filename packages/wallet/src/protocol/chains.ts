@@ -64,10 +64,10 @@ const canonicalContracts = {
     address: "0x433709009B8330FDa32311DF1C2AFA402eD8D009",
     version: "0.9"
   },
-  kernelStaker: {
-    address: "0x86fAC7B296707Dac891956C41Fd6EfE8357e5f91",
-    initCodeHash:
-      "0x6940599721df0f3ddf78313ed632e28afa2e38e069ce46f4a7930c7e193ecbda"
+  sliceStaker: {
+    owner: null,
+    address: null,
+    initCodeHash: null
   },
   kernelImplementation: {
     address: "0x6250926dd0309d9DeAaEb4a2c413dA5F3C4de37a",
@@ -188,7 +188,7 @@ const deployments = [
     runtimeCodeHashes: {
       entryPoint:
         "0x14ee3fe0191de027aecf20ffd7dbd985f5023b898fa429485d2dfe2286b42750",
-      kernelStaker: null,
+      sliceStaker: null,
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
@@ -274,7 +274,7 @@ const deployments = [
     runtimeCodeHashes: {
       entryPoint:
         "0x8500fa816e3e71f78b1ad6e164b455c900b0b7f835e77916f8c43974a24050c2",
-      kernelStaker: null,
+      sliceStaker: null,
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
@@ -366,7 +366,7 @@ const deployments = [
     runtimeCodeHashes: {
       entryPoint:
         "0x826b7ec542db9f3345234a25c2a6330a61f99483dedb6e6709928cc97e4e4d5d",
-      kernelStaker: null,
+      sliceStaker: null,
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
@@ -453,7 +453,7 @@ const deployments = [
     runtimeCodeHashes: {
       entryPoint:
         "0x366bdda453c3f5701b236ddf48347220c1ea6404a7f01861d79a30d25bb6eb74",
-      kernelStaker: null,
+      sliceStaker: null,
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
@@ -493,9 +493,9 @@ const buildContracts = (
       ...canonicalContracts.entryPoint,
       runtimeCodeHash: runtimeCodeHashes.entryPoint ?? null
     },
-    kernelStaker: {
-      ...canonicalContracts.kernelStaker,
-      runtimeCodeHash: runtimeCodeHashes.kernelStaker ?? null
+    sliceStaker: {
+      ...canonicalContracts.sliceStaker,
+      runtimeCodeHash: runtimeCodeHashes.sliceStaker ?? null
     },
     kernelImplementation: {
       ...canonicalContracts.kernelImplementation,
@@ -612,11 +612,20 @@ const developmentManifest = freezeManifest({
     Object.entries(canonicalDevelopmentManifest.contracts).map(
       ([name, contract]) => [
         name,
-        {
-          ...contract,
-          runtimeCodeHash:
-            name === "weightedP256Signer" ? null : contract.runtimeCodeHash
-        }
+        name === "sliceStaker"
+          ? // Anvil's Staker is owned by Anvil's first account, which seeds it.
+            {
+              owner: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+              address: "0x6433F0802584923d0220d28f421a7D349951dE3f",
+              initCodeHash:
+                "0x6ffb884b23c3be963f1abfc136a547efa446cfcdbd0a1abe59bd3e999785c1bc",
+              runtimeCodeHash: null
+            }
+          : {
+              ...contract,
+              runtimeCodeHash:
+                name === "weightedP256Signer" ? null : contract.runtimeCodeHash
+            }
       ]
     )
   ) as SliceWalletChainManifest["contracts"],

@@ -1,5 +1,6 @@
 import type { Address, Hex, LocalAccount } from "viem"
 import type {
+  SliceKernelFactoryArgs,
   SliceTimelockPolicyParameters,
   SliceWalletRegisteredRootCredential
 } from "../protocol/index"
@@ -20,10 +21,11 @@ export type CreateRecoveryPermissionAccountParameters = {
   credential: SliceWalletRegisteredRootCredential
   enableSignature?: Hex
   factoryVersion?: string
-  getFactoryArgs?: () => Promise<{
-    factory?: Address | undefined
-    factoryData?: Hex | undefined
-  }>
+  /**
+   * The root account's KernelFactory deployment (its
+   * `getCounterfactualFactoryArgs`), for a root not deployed yet.
+   */
+  getCounterfactualFactoryArgs?: () => Promise<SliceKernelFactoryArgs>
   recoveryPrivateKey?: Hex
   /** Signs instead of `recoveryPrivateKey`: a wallet that owns the signer address. */
   recoverySigner?: LocalAccount

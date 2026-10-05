@@ -7,7 +7,8 @@ import {
 } from "@slicekit/abi"
 import {
   getProductsModuleAddress,
-  getSliceCoreAddress
+  getSliceCoreAddress,
+  sliceAnvilChain
 } from "@slicekit/abi/deployments"
 import {
   encodeCurrencyPriceBooleans,
@@ -46,8 +47,10 @@ import {
   getKernelPermissionValidationId,
   getKernelSelectorAllowanceSlot,
   kernelAccountAbi,
+  kernelFactoryAbi,
   kernelModuleType,
   kernelPermissionExecuteSelector,
+  kernelStakerAbi,
   kernelValidationInfoAbi
 } from "@slicekit/wallet/kernel"
 import {
@@ -59,6 +62,8 @@ import {
   createPublicClient,
   createTestClient,
   createWalletClient,
+  decodeFunctionData,
+  defineChain,
   encodeAbiParameters,
   encodeFunctionData,
   erc20Abi,
@@ -103,6 +108,7 @@ import {
   buildSliceWalletPermissionUninstallCalls,
   createErc20ApproveCallRule,
   createSliceStoreManagementPolicyDescriptor,
+  getSliceWalletChainPolicy,
   getWalletPermissionId,
   predictSliceWalletKernelAccountAddress,
   type SliceWalletFrameSession,
@@ -126,6 +132,13 @@ if (forkRpcUrl && !/^0x[0-9a-fA-F]{64}$/.test(forkSubmitterPrivateKey ?? "")) {
 
 const runForkTests = forkRpcUrl ? describe : describe.skip
 const rpcUrl = forkRpcUrl ?? "http://127.0.0.1:8547"
+// Base's state served as Anvil's chain, like the staging fork: the SDK uses the
+// development manifest, whose Slice Staker seeding deploys (Base has none
+// until Slice's multisig owns one). Slice commerce addresses mirror Base.
+const forkChain = defineChain({ ...base, id: sliceAnvilChain.id })
+const localStaker = getSliceWalletChainPolicy(forkChain.id).contracts
+  .sliceStaker.address
+if (localStaker === null) throw new Error("Anvil's Slice Staker is missing.")
 const submitter = privateKeyToAccount(
   forkSubmitterPrivateKey
     ? (forkSubmitterPrivateKey as Hex)
@@ -167,12 +180,12 @@ const recoveryGas = {
 } as const
 
 const createForkPublicClient = () =>
-  createPublicClient({ chain: base, transport: http(rpcUrl) })
+  createPublicClient({ chain: forkChain, transport: http(rpcUrl) })
 
 const createForkWalletClient = () =>
   createWalletClient({
     account: submitter,
-    chain: base,
+    chain: forkChain,
     transport: http(rpcUrl)
   })
 
@@ -189,13 +202,13 @@ const createForkAccount = async () => {
     publicKey: keyPair.publicKeyHex
   }
   const account = await createSliceWalletRegisteredKernelAccount({
-    chainId: base.id,
+    chainId: forkChain.id,
     client: createForkPublicClient(),
     credential,
     initConfig: recovery.initConfig,
     rootSigner: (challenge) =>
       encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: base.id,
+        chainId: forkChain.id,
         challenge,
         key: keyPair.privateKey,
         origin: "https://id.slice.so",
@@ -235,7 +248,7 @@ const installP256PrecompileFallback = async () => {
     throw new Error("Base P-256 verifier bytecode is unavailable on the fork.")
   }
   await createTestClient({
-    chain: base,
+    chain: forkChain,
     mode: "anvil",
     transport: http(rpcUrl)
   }).setCode({ address: p256Precompile, bytecode })
@@ -271,14 +284,14 @@ const buildUserOperation = async ({
     ...unsigned,
     signature: await account.signUserOperation({
       ...unsigned,
-      chainId: base.id
+      chainId: forkChain.id
     })
   } satisfies UserOperation<"0.9">
 }
 
 const submitUserOperation = async (userOperation: UserOperation<"0.9">) => {
   const userOperationHash = getUserOperationHash({
-    chainId: base.id,
+    chainId: forkChain.id,
     entryPointAddress: entryPoint09Address,
     entryPointVersion: "0.9",
     userOperation
@@ -350,14 +363,31 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       entryPoint09Address,
       sliceWalletKernelAddresses.factory,
       sliceWalletKernelAddresses.implementation,
-      sliceWalletKernelAddresses.staker,
+      localStaker,
       sliceWalletKernelAddresses.webAuthnRootValidator
     ]) {
       expect(await client.getCode({ address })).not.toBe("0x")
     }
+    // Seeding approves KernelFactory on the Slice Staker and stakes it.
+    expect(
+      await client.readContract({
+        abi: kernelStakerAbi,
+        address: localStaker,
+        args: [sliceWalletKernelAddresses.factory],
+        functionName: "approved"
+      })
+    ).toBe(true)
+    const stake = await client.readContract({
+      abi: entryPoint09Abi,
+      address: entryPoint09Address,
+      args: [localStaker],
+      functionName: "getDepositInfo"
+    })
+    expect(stake.staked).toBe(true)
+    expect(stake.unstakeDelaySec).toBeGreaterThanOrEqual(86_400)
   })
 
-  it("derives the same official KernelFactory deployment from both APIs", async () => {
+  it("derives the same official KernelFactory deployment from both APIs and the Staker", async () => {
     const { account, credential } = await createForkAccount()
     const factoryAccount = await createForkPublicClient().readContract({
       abi: kernelFactoryGetAddressAbi,
@@ -365,13 +395,27 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       args: [account.initialPackages, 0n],
       functionName: "getAddress"
     })
-    const factoryArgs = await account.getFactoryArgs()
-    expect(factoryArgs.factory?.toLowerCase()).toBe(
+    const deployment = await account.getCounterfactualFactoryArgs()
+    expect(deployment.factory?.toLowerCase()).toBe(
       sliceWalletKernelAddresses.factory.toLowerCase()
     )
-    expect(factoryArgs.factoryData).toStartWith("0x")
+    // UserOperations route the same KernelFactory call through the Staker.
+    const factoryArgs = await account.getFactoryArgs()
+    expect(factoryArgs.factory).toBe(localStaker)
+    const [stakedFactory, stakedData] = decodeFunctionData({
+      abi: kernelStakerAbi,
+      data: factoryArgs.factoryData ?? "0x"
+    }).args
+    expect(stakedFactory).toBe(sliceWalletKernelAddresses.factory)
+    expect(stakedData.toLowerCase()).toBe(deployment.factoryData?.toLowerCase())
+    expect(
+      decodeFunctionData({
+        abi: kernelFactoryAbi,
+        data: deployment.factoryData ?? "0x"
+      }).functionName
+    ).toBe("deploy")
     const predicted = await predictSliceWalletKernelAccountAddress({
-      chainId: base.id,
+      chainId: forkChain.id,
       credential,
       recoverySignerAddress: submitter.address
     })
@@ -423,7 +467,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       signature: await account.signUserOperation(unsigned)
     } satisfies UserOperation<"0.9">
     const adapterHash = getUserOperationHash({
-      chainId: base.id,
+      chainId: forkChain.id,
       entryPointAddress: entryPoint09Address,
       entryPointVersion: "0.9",
       userOperation
@@ -485,7 +529,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     }
     const signDeviceChallenge = (challenge: Hex) =>
       encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: base.id,
+        chainId: forkChain.id,
         challenge,
         key: deviceKey.privateKey,
         origin: "https://id.slice.so",
@@ -513,13 +557,13 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     })
     const enableTypedData = await buildSliceWalletDeviceEnableTypedData({
       account: rootAccount.address,
-      chainId: base.id,
+      chainId: forkChain.id,
       client: publicClient,
       credential: deviceCredential,
       signer: deviceSigner
     })
     const enableSignature = await encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId: base.id,
+      chainId: forkChain.id,
       challenge: hashTypedData(enableTypedData),
       key: keyPair.privateKey,
       origin: "https://id.slice.so",
@@ -529,7 +573,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const deviceAccount = await createSliceWalletDeviceKernelAccount({
       account: rootAccount.address,
       accountIndex: 0n,
-      chainId: base.id,
+      chainId: forkChain.id,
       client: publicClient,
       credential: deviceCredential,
       enableSignature,
@@ -548,7 +592,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
 
     const uninstall = await buildDeviceUninstallCalls({
       account: rootAccount.address,
-      chainId: base.id,
+      chainId: forkChain.id,
       client: publicClient,
       credential: deviceCredential,
       signer: deviceSigner
@@ -565,7 +609,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     await expect(
       buildDeviceUninstallCalls({
         account: rootAccount.address,
-        chainId: base.id,
+        chainId: forkChain.id,
         client: publicClient,
         credential: deviceCredential,
         signer: deviceSigner
@@ -578,7 +622,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     async (recoveryAtCreation) => {
       const publicClient = createForkPublicClient()
       const testClient = createTestClient({
-        chain: base,
+        chain: forkChain,
         mode: "anvil",
         transport: http(rpcUrl)
       })
@@ -597,13 +641,13 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         recoveryTimelock
       })
       const rootAccount = await createSliceWalletRegisteredKernelAccount({
-        chainId: base.id,
+        chainId: forkChain.id,
         client: publicClient,
         credential: rootCredential,
         initConfig: recoveryAtCreation ? recoveryInit.initConfig : undefined,
         rootSigner: (challenge) =>
           encodeSliceWalletSyntheticWebAuthnSignature({
-            chainId: base.id,
+            chainId: forkChain.id,
             challenge,
             key: rootKey.privateKey,
             origin: "https://id.slice.so",
@@ -656,7 +700,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       const recoveryAccount = await createDeployedRecoveryPermissionAccount({
         accountIndex: 0n,
         address: rootAccount.address,
-        chainId: base.id,
+        chainId: forkChain.id,
         client: publicClient,
         recoveryPrivateKey: recoveryKey,
         recoverySignerAddress: recoverySigner.address,
@@ -680,7 +724,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           await buildRecoveryProposalUserOperation({
             account: recoveryAccount,
             callData,
-            chainId: base.id,
+            chainId: forkChain.id,
             gas: recoveryGas,
             nonce: firstNonce
           })
@@ -701,7 +745,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           await buildRecoveryUserOperation({
             account: recoveryAccount,
             calls,
-            chainId: base.id,
+            chainId: forkChain.id,
             gas: recoveryGas
           })
         )
@@ -718,7 +762,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
                 permissionId: recoveryAccount.recoveryPermissionId
               })
             ],
-            chainId: base.id,
+            chainId: forkChain.id,
             gas: recoveryGas
           })
         )
@@ -739,7 +783,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           await buildRecoveryProposalUserOperation({
             account: recoveryAccount,
             callData,
-            chainId: base.id,
+            chainId: forkChain.id,
             gas: recoveryGas,
             nonce: secondNonce
           })
@@ -752,7 +796,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           await buildRecoveryUserOperation({
             account: recoveryAccount,
             calls,
-            chainId: base.id,
+            chainId: forkChain.id,
             gas: recoveryGas
           })
         )
@@ -769,7 +813,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       expect(
         await getSliceWalletRootValidatorPublicKey({
           account: rootAccount.address,
-          chainId: base.id,
+          chainId: forkChain.id,
           client: publicClient
         })
       ).toEqual(parseSliceWalletUncompressedPublicKey(newCredential.publicKey))
@@ -786,7 +830,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     } = await createForkAccount()
     const sessionKey = await generateSliceWalletP256KeyPair()
     const coSigner = privateKeyToAccount(generatePrivateKey())
-    const productsModule = getProductsModuleAddress(base.id)
+    const productsModule = getProductsModuleAddress(forkChain.id)
     const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" satisfies Address
     const validUntil =
       Number((await publicClient.getBlock()).timestamp) + 86_400
@@ -799,7 +843,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           token: usdc
         })
       ],
-      chainId: base.id,
+      chainId: forkChain.id,
       grantKind: "checkout",
       validAfter: 0,
       validUntil,
@@ -807,7 +851,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     } as const
     const session = {
       account: rootAccount.address,
-      chainId: base.id,
+      chainId: forkChain.id,
       checkout: {
         allowanceUsdMicros: "1000000",
         coSignerAddress: coSigner.address
@@ -825,7 +869,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       session
     })
     const enableSignature = await encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId: base.id,
+      chainId: forkChain.id,
       challenge: hashTypedData(enableTypedData),
       key: keyPair.privateKey,
       origin: "https://id.slice.so",
@@ -844,7 +888,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       hashSliceWalletWeightedP256Proposal({
         account: sender,
         callData,
-        chainId: base.id,
+        chainId: forkChain.id,
         nonce,
         permissionId: session.permissionId,
         validUntil
@@ -864,7 +908,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         }
         if (request.method === "signCoSignRequest") {
           const userOperationHash = getUserOperationHash({
-            chainId: base.id,
+            chainId: forkChain.id,
             entryPointAddress: entryPoint09Address,
             entryPointVersion: "0.9",
             userOperation: { ...request.params.userOperation, signature: "0x" }
@@ -890,7 +934,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       checkoutCoSigner: {
         coSign: async (input) => {
           const userOperationHash = getUserOperationHash({
-            chainId: base.id,
+            chainId: forkChain.id,
             entryPointAddress: entryPoint09Address,
             entryPointVersion: "0.9",
             userOperation: { ...input.userOperation, signature: "0x" }
@@ -899,7 +943,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           return {
             coSignature: await coSigner.sign({
               hash: hashSliceWalletWeightedP256CoSign({
-                chainId: base.id,
+                chainId: forkChain.id,
                 userOperationHash,
                 validUntil: input.validUntil
               })
@@ -925,7 +969,8 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       delegationId: "kernel-v4-weighted-p256",
       enableSignature,
       frameClient,
-      getFactoryArgs: () => rootAccount.getFactoryArgs(),
+      getCounterfactualFactoryArgs: () =>
+        rootAccount.getCounterfactualFactoryArgs(),
       mode: "checkout",
       session
     })
@@ -1004,7 +1049,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       keyPair
     } = await createForkAccount()
     const sessionKey = await generateSliceWalletP256KeyPair()
-    const productsModule = getProductsModuleAddress(base.id)
+    const productsModule = getProductsModuleAddress(forkChain.id)
     const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" satisfies Address
     const blockTimestamp = Number((await publicClient.getBlock()).timestamp)
     const policy = {
@@ -1016,7 +1061,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           token: usdc
         })
       ],
-      chainId: base.id,
+      chainId: forkChain.id,
       grantKind: "generic",
       rateLimit: { count: 10, intervalSec: 60 },
       validAfter: blockTimestamp - 60,
@@ -1025,7 +1070,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     } as const
     const session = {
       account: rootAccount.address,
-      chainId: base.id,
+      chainId: forkChain.id,
       expiresAt: policy.validUntil,
       grantKind: "generic",
       permissionId: getWalletPermissionId(policy, sessionKey.signerId),
@@ -1039,7 +1084,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       session
     })
     const enableSignature = await encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId: base.id,
+      chainId: forkChain.id,
       challenge: hashTypedData(enableTypedData),
       key: keyPair.privateKey,
       origin: "https://id.slice.so",
@@ -1053,7 +1098,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           throw new Error("Unexpected signer-frame request in fork test.")
         }
         const userOperationHash = getUserOperationHash({
-          chainId: base.id,
+          chainId: forkChain.id,
           entryPointAddress: entryPoint09Address,
           entryPointVersion: "0.9",
           userOperation: { ...request.params.userOperation, signature: "0x" }
@@ -1061,7 +1106,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         return {
           proposalHash: `0x${"00".repeat(32)}` as Hex,
           signature: await encodeSliceWalletSyntheticWebAuthnSignature({
-            chainId: base.id,
+            chainId: forkChain.id,
             challenge: userOperationHash,
             key: sessionKey.privateKey,
             origin: "https://id.slice.so",
@@ -1079,7 +1124,8 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       credential: rootCredential,
       enableSignature,
       frameClient,
-      getFactoryArgs: () => rootAccount.getFactoryArgs(),
+      getCounterfactualFactoryArgs: () =>
+        rootAccount.getCounterfactualFactoryArgs(),
       mode: "generic",
       session
     })
@@ -1092,7 +1138,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     expect(revocation.revoked).toBe(false)
     expect(revocation.calls).toHaveLength(1)
     await createTestClient({
-      chain: base,
+      chain: forkChain,
       mode: "anvil",
       transport: http(rpcUrl)
     }).setBalance({
@@ -1178,8 +1224,8 @@ runForkTests("KernelUUPS v4 Base fork", () => {
   it("executes store management only while the session holds its role", async () => {
     const publicClient = createForkPublicClient()
     const walletClient = createForkWalletClient()
-    const sliceCore = getSliceCoreAddress(base.id)
-    const productsModule = getProductsModuleAddress(base.id)
+    const sliceCore = getSliceCoreAddress(forkChain.id)
+    const productsModule = getProductsModuleAddress(forkChain.id)
     const createSlicerHash = await walletClient.writeContract({
       abi: sliceCoreAbi,
       address: sliceCore,
@@ -1225,13 +1271,13 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       recoverySignerAddress: submitter.address
     })
     const rootAccount = await createSliceWalletRegisteredKernelAccount({
-      chainId: base.id,
+      chainId: forkChain.id,
       client: publicClient,
       credential: registeredCredential,
       initConfig: recovery.initConfig,
       rootSigner: (challenge) =>
         encodeSliceWalletSyntheticWebAuthnSignature({
-          chainId: base.id,
+          chainId: forkChain.id,
           challenge,
           key: rootKey.privateKey,
           origin: "https://id.slice.so",
@@ -1245,13 +1291,13 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const validUntil = timestamp + 86_400
     const policy = createSliceStoreManagementPolicyDescriptor({
       account: rootAccount.address,
-      chainId: base.id,
+      chainId: forkChain.id,
       expiresAt: validUntil,
       startsAt
     })
     const session = {
       account: rootAccount.address,
-      chainId: base.id,
+      chainId: forkChain.id,
       expiresAt: validUntil,
       grantKind: "management",
       permissionId: getWalletPermissionId(policy, sessionKey.signerId),
@@ -1271,7 +1317,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           throw new Error("Unexpected signer-frame request in fork test.")
         }
         const userOperationHash = getUserOperationHash({
-          chainId: base.id,
+          chainId: forkChain.id,
           entryPointAddress: entryPoint09Address,
           entryPointVersion: "0.9",
           userOperation: { ...request.params.userOperation, signature: "0x" }
@@ -1279,7 +1325,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         return {
           proposalHash: `0x${"00".repeat(32)}` as Hex,
           signature: await encodeSliceWalletSyntheticWebAuthnSignature({
-            chainId: base.id,
+            chainId: forkChain.id,
             challenge: userOperationHash,
             key: sessionKey.privateKey,
             origin: "https://id.slice.so",
@@ -1296,7 +1342,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       client: publicClient,
       credential: registeredCredential,
       enableSignature: await encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: base.id,
+        chainId: forkChain.id,
         challenge: hashTypedData(enableTypedData),
         key: rootKey.privateKey,
         origin: "https://id.slice.so",
@@ -1304,7 +1350,8 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         usePrecompiled: false
       }),
       frameClient,
-      getFactoryArgs: () => rootAccount.getFactoryArgs(),
+      getCounterfactualFactoryArgs: () =>
+        rootAccount.getCounterfactualFactoryArgs(),
       mode: "management",
       session
     })
@@ -1421,7 +1468,7 @@ const kernelValidateUserOpSelector = "0x19822f7c"
 const kernelUnauthorizedCallDataError = "0x8e1817ff"
 
 const createForkTestClient = () =>
-  createTestClient({ chain: base, mode: "anvil", transport: http(rpcUrl) })
+  createTestClient({ chain: forkChain, mode: "anvil", transport: http(rpcUrl) })
 
 const deployForkAccount = async () => {
   const created = await createForkAccount()
@@ -1520,7 +1567,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     }
     const signDeviceChallenge = (challenge: Hex) =>
       encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: base.id,
+        chainId: forkChain.id,
         challenge,
         key: deviceKey.privateKey,
         origin: "https://id.slice.so",
@@ -1548,7 +1595,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     })
     const enableTypedData = await buildSliceWalletDeviceEnableTypedData({
       account: rootAccount.address,
-      chainId: base.id,
+      chainId: forkChain.id,
       client: publicClient,
       credential: deviceCredential,
       signer: deviceSigner
@@ -1556,7 +1603,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     // The enable digest is right, but another passkey signs it.
     const forgedEnableSignature =
       await encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: base.id,
+        chainId: forkChain.id,
         challenge: hashTypedData(enableTypedData),
         key: forgedRootKey.privateKey,
         origin: "https://id.slice.so",
@@ -1566,7 +1613,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     const deviceAccount = await createSliceWalletDeviceKernelAccount({
       account: rootAccount.address,
       accountIndex: 0n,
-      chainId: base.id,
+      chainId: forkChain.id,
       client: publicClient,
       credential: deviceCredential,
       enableSignature: forgedEnableSignature,
@@ -1604,7 +1651,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
       args: [
         toPackedUserOperation(userOperation),
         getUserOperationHash({
-          chainId: base.id,
+          chainId: forkChain.id,
           entryPointAddress: entryPoint09Address,
           entryPointVersion: "0.9",
           userOperation
@@ -1617,7 +1664,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     expect(result).toBe(1n)
     const hash = await createWalletClient({
       account: entryPoint09Address,
-      chain: base,
+      chain: forkChain,
       transport: http(rpcUrl)
     }).writeContract({ ...validation, gas: 3_000_000n })
     await testClient.stopImpersonatingAccount({ address: entryPoint09Address })
@@ -1769,7 +1816,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     await expect(
       getSliceWalletRootValidatorPublicKey({
         account: rootAccount.address,
-        chainId: base.id,
+        chainId: forkChain.id,
         client: publicClient
       })
     ).resolves.toEqual(rootPublicKey)
@@ -1815,7 +1862,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     const { account: rootAccount } = await deployForkAccount()
     const typedData = {
       domain: {
-        chainId: base.id,
+        chainId: forkChain.id,
         name: "Slice Kernel fork",
         verifyingContract: recipient,
         version: "1"
@@ -1850,7 +1897,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     const sessionPublicKey = hexToBytes(sessionKey.publicKeyHex)
     const signPermissionHash = (challenge: Hex) =>
       encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: base.id,
+        chainId: forkChain.id,
         challenge,
         key: sessionKey.privateKey,
         origin: "https://id.slice.so",
@@ -1929,7 +1976,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     const message = "Slice Kernel v4 permission window"
     const permissionSignature = await signKernelPermissionMessage({
       account: rootAccount.address,
-      chainId: base.id,
+      chainId: forkChain.id,
       message,
       permission
     })

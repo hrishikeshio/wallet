@@ -11,13 +11,14 @@ import {
   hasAdmittedManagementAuthority,
   hasCompleteSliceWalletAdmissionEvidence,
   hasVerifiedCheckoutAuthorityDeployment,
-  hasVerifiedGenericAuthorityDeployment
+  hasVerifiedGenericAuthorityDeployment,
+  minimumSliceStakerUnstakeDelaySec
 } from "./lib/chainAdmission"
 
 const outputPath = resolve(import.meta.dir, "../src/protocol/chains.ts")
 const checkOnly = process.argv.includes("--check")
 
-if (deployments.version !== 3 || policy.version !== 1) {
+if (deployments.version !== 4 || policy.version !== 1) {
   throw new Error("Unsupported Slice wallet chain input version.")
 }
 
@@ -41,9 +42,14 @@ const authorizationChainContractNames = new Set([
 ])
 const isWalletContract = ([name]: readonly [string, unknown]) =>
   !authorizationChainContractNames.has(name)
+// The Staker's salt is a deployment input, not a manifest fact.
+const { salt: _stakerSalt, ...sliceStaker } = deployments.contracts.sliceStaker
 const walletContracts = Object.fromEntries(
-  Object.entries(deployments.contracts).filter(isWalletContract)
+  Object.entries({ ...deployments.contracts, sliceStaker }).filter(
+    isWalletContract
+  )
 )
+const developmentStaker = deployments.development.sliceStaker
 
 const entries = chainIds.map((chainId) => {
   const chain = [mainnet, optimism, base, arbitrum].find(
@@ -61,13 +67,34 @@ const entries = chainIds.map((chainId) => {
     throw new Error(`Missing deployment facts for wallet chain ${chainId}.`)
   }
 
-  const admitted = hasCompleteSliceWalletAdmissionEvidence(deployment)
-  const genericAuthorityAdmitted =
-    hasVerifiedGenericAuthorityDeployment(deployment)
-  const checkoutAuthorityAdmitted =
-    hasVerifiedCheckoutAuthorityDeployment(deployment)
+  if (
+    !/^\d+$/.test(policyChain.sliceStaker.minimumStakeWei) ||
+    policyChain.sliceStaker.minimumUnstakeDelaySec <
+      minimumSliceStakerUnstakeDelaySec
+  ) {
+    throw new Error(
+      `Wallet chain ${chainId} needs a Slice Staker stake and an unstake delay of at least one day.`
+    )
+  }
+  const stakerRequirement = {
+    ...policyChain.sliceStaker,
+    owner: deployments.contracts.sliceStaker.owner
+  }
+  const admitted = hasCompleteSliceWalletAdmissionEvidence(
+    deployment,
+    stakerRequirement
+  )
+  const genericAuthorityAdmitted = hasVerifiedGenericAuthorityDeployment(
+    deployment,
+    stakerRequirement
+  )
+  const checkoutAuthorityAdmitted = hasVerifiedCheckoutAuthorityDeployment(
+    deployment,
+    stakerRequirement
+  )
   const managementAuthorityAdmitted = hasAdmittedManagementAuthority(
     deployment,
+    stakerRequirement,
     policyChain.managementValidationStorageReadsAllowed
   )
 
@@ -198,11 +225,14 @@ const developmentManifest = freezeManifest({
     Object.entries(canonicalDevelopmentManifest.contracts).map(
       ([name, contract]) => [
         name,
-        {
-          ...contract,
-          runtimeCodeHash:
-            name === "weightedP256Signer" ? null : contract.runtimeCodeHash
-        }
+        name === "sliceStaker"
+          ? // Anvil's Staker is owned by Anvil's first account, which seeds it.
+            ${JSON.stringify({ ...developmentStaker, runtimeCodeHash: null }, null, 2)}
+          : {
+              ...contract,
+              runtimeCodeHash:
+                name === "weightedP256Signer" ? null : contract.runtimeCodeHash
+            }
       ]
     )
   ) as SliceWalletChainManifest["contracts"],

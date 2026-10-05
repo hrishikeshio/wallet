@@ -313,7 +313,8 @@ describe("internal Kernel v4 adapter", () => {
       factory: sliceWalletKernelAddresses.factory,
       implementation: sliceWalletKernelAddresses.implementation,
       permission,
-      rootValidator: createValidator()
+      rootValidator: createValidator(),
+      staker: null
     })
 
     await expect(account.getStubSignature()).rejects.toThrow(
@@ -332,7 +333,8 @@ describe("internal Kernel v4 adapter", () => {
       client,
       factory: sliceWalletKernelAddresses.factory,
       implementation: sliceWalletKernelAddresses.implementation,
-      rootValidator: validator
+      rootValidator: validator,
+      staker: null
     })
     const operation = {
       callData: "0x",

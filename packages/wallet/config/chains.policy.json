@@ -32,7 +32,11 @@
         "sliceSponsorshipForExternalOrigins": false,
         "sponsoredSecurityOperations": []
       },
-      "managementValidationStorageReadsAllowed": false
+      "managementValidationStorageReadsAllowed": false,
+      "sliceStaker": {
+        "minimumStakeWei": "1000000000000000000",
+        "minimumUnstakeDelaySec": 86400
+      }
     },
     "10": {
       "chain": {
@@ -65,7 +69,11 @@
         "sliceSponsorshipForExternalOrigins": false,
         "sponsoredSecurityOperations": []
       },
-      "managementValidationStorageReadsAllowed": false
+      "managementValidationStorageReadsAllowed": false,
+      "sliceStaker": {
+        "minimumStakeWei": "1000000000000000000",
+        "minimumUnstakeDelaySec": 86400
+      }
     },
     "8453": {
       "chain": {
@@ -103,7 +111,11 @@
           "session-install"
         ]
       },
-      "managementValidationStorageReadsAllowed": false
+      "managementValidationStorageReadsAllowed": false,
+      "sliceStaker": {
+        "minimumStakeWei": "1000000000000000000",
+        "minimumUnstakeDelaySec": 86400
+      }
     },
     "42161": {
       "chain": {
@@ -136,7 +148,11 @@
         "sliceSponsorshipForExternalOrigins": false,
         "sponsoredSecurityOperations": []
       },
-      "managementValidationStorageReadsAllowed": false
+      "managementValidationStorageReadsAllowed": false,
+      "sliceStaker": {
+        "minimumStakeWei": "1000000000000000000",
+        "minimumUnstakeDelaySec": 86400
+      }
     }
   }
 }

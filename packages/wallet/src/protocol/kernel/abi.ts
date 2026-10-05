@@ -26,6 +26,34 @@ export const kernelFactoryAbi = [
   }
 ] as const
 
+/** Upstream Kernel's Staker (c960b42), which Slice deploys with its own owner. */
+export const kernelStakerAbi = [
+  {
+    inputs: [
+      { name: "factory", type: "address" },
+      { name: "createData", type: "bytes" }
+    ],
+    name: "deployWithFactory",
+    outputs: [{ name: "", type: "address" }],
+    stateMutability: "payable",
+    type: "function"
+  },
+  {
+    inputs: [{ name: "factory", type: "address" }],
+    name: "approved",
+    outputs: [{ name: "", type: "bool" }],
+    stateMutability: "view",
+    type: "function"
+  },
+  {
+    inputs: [],
+    name: "owner",
+    outputs: [{ name: "result", type: "address" }],
+    stateMutability: "view",
+    type: "function"
+  }
+] as const
+
 export const kernelValidationManagementAbi = [
   {
     inputs: [kernelInstallAbiParameter],

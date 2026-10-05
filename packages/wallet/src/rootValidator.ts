@@ -252,6 +252,7 @@ export const createSliceWalletRegisteredKernelAccount = async ({
         }),
     factory: deployment.factory,
     implementation: deployment.implementation,
+    staker: deployment.staker,
     ...(initConfig === undefined ? {} : { initialPackages: initConfig }),
     nonce: index,
     rootValidator: createSliceWalletRootValidator({

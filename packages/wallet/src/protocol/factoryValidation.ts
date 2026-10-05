@@ -9,6 +9,7 @@ import {
 } from "viem"
 import { kernelFactoryAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
+import { getKernelStakerFactoryArgs } from "./kernel/factory"
 import { assertRecoveryPermissionInitConfig } from "./recovery"
 import type { BuildSliceWalletPermissionEnableTypedDataParameters } from "./types/permission"
 
@@ -24,6 +25,11 @@ const rootValidatorDataParameters = [
   { name: "authenticatorIdHash", type: "bytes32" }
 ] as const
 
+/**
+ * Reads a counterfactual account's deployment as proofs and ERC-6492
+ * signatures carry it: the KernelFactory call itself, never the Staker that
+ * UserOperations deploy through, so it verifies on any chain with Kernel.
+ */
 export const assertSliceWalletFactoryArgs = async ({
   client,
   chainId,
@@ -90,4 +96,25 @@ export const assertSliceWalletFactoryArgs = async ({
     recoveryPermissionId: recovery.permissionId,
     recoverySignerAddress: recovery.recoverySignerAddress
   }
+}
+
+/**
+ * How a UserOperation deploys a counterfactual account: its KernelFactory
+ * call through the chain's Slice Staker. Null where no Staker is provisioned.
+ */
+export const getSliceWalletUserOperationFactoryArgs = ({
+  chainId,
+  factory,
+  factoryData,
+  factoryVersion
+}: {
+  chainId: number
+  factory: Address
+  factoryData: Hex
+  factoryVersion?: string
+}) => {
+  const { staker } = resolveSliceWalletDeployment({ chainId, factoryVersion })
+  return staker === null
+    ? null
+    : getKernelStakerFactoryArgs({ factory, factoryData, staker })
 }

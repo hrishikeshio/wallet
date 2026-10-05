@@ -8,7 +8,8 @@ import {
   hashTypedData,
   http,
   isAddressEqual,
-  parseErc6492Signature
+  parseErc6492Signature,
+  parseEventLogs
 } from "viem"
 import {
   createBundlerClient,
@@ -25,12 +26,14 @@ import {
   buildRecoveryPermissionInitConfig,
   buildSliceWalletPermissionEnableTypedData,
   createNativeTransferCallRule,
+  getSliceWalletChainPolicy,
   getWalletPermissionId,
   getWalletPermissionValidAfter,
   type SliceWalletFrameSession,
   sliceWalletEntryPoint,
   sliceWalletKernelAddresses
 } from "../src/protocol/index"
+import { kernelFactoryAbi } from "../src/protocol/kernel"
 import { encodeSliceWalletRecoveryCode } from "../src/recoveryCode"
 import { createSliceWalletRecoveryRuntime } from "../src/recoveryRuntime/runtime"
 import { getSliceWalletCredentialIdHash } from "../src/registry"
@@ -115,30 +118,103 @@ const results = await Promise.all(
           usePrecompiled: false
         })
     })
+    // Signatures carry the KernelFactory call (compressed through the
+    // bootstrap factory where it is deployed), so they verify on a chain with
+    // no Slice Staker as on one with it.
+    const message = "Slice Kernel v4 ERC-6492"
+    const signature = await account.signMessage({ message })
+    const proof = parseErc6492Signature(signature)
+    const expectedProofFactory =
+      chainId === 31_337
+        ? sliceWalletKernelAddresses.erc6492BootstrapFactory
+        : sliceWalletKernelAddresses.factory
+    if (
+      proof.address === undefined ||
+      !isAddressEqual(proof.address, expectedProofFactory)
+    ) {
+      throw new Error(
+        `Wallet e2e signature on chain ${chainId} does not carry the KernelFactory deployment.`
+      )
+    }
+    if (
+      !(await publicClient.verifyMessage({
+        address: account.address,
+        message,
+        signature
+      }))
+    ) {
+      throw new Error(`ERC-6492 verification failed on chain ${chainId}.`)
+    }
+    const walletClient = createWalletClient({
+      account: broadcaster,
+      chain,
+      transport: http(rpcUrl)
+    })
+    const depositHash = await walletClient.writeContract({
+      abi: entryPoint09Abi,
+      address: sliceWalletEntryPoint.address,
+      args: [account.address],
+      functionName: "depositTo",
+      value: depositValue
+    })
+    await publicClient.waitForTransactionReceipt({ hash: depositHash })
+
     if (chainId === 31_337) {
-      const message = "Slice Kernel v4 compact ERC-6492"
-      const signature = await account.signMessage({ message })
-      const proof = parseErc6492Signature(signature)
+      // The first operation deploys the account through Slice's Staker, the
+      // staked factory ERC-7562 bundlers require.
+      const rootBundlerClient = createBundlerClient({
+        account,
+        chain,
+        client: publicClient,
+        transport: http(bundlerUrl)
+      })
+      const deploymentHash = await rootBundlerClient.sendUserOperation({
+        calls: [{ data: "0x", to: recipient, value: 0n }]
+      })
+      const deploymentReceipt =
+        await rootBundlerClient.waitForUserOperationReceipt({
+          hash: deploymentHash
+        })
+      if (!deploymentReceipt.success) {
+        throw new Error(`Wallet e2e deployment failed on chain ${chainId}.`)
+      }
+      const [deployed] = parseEventLogs({
+        abi: entryPoint09Abi,
+        eventName: "AccountDeployed",
+        logs: deploymentReceipt.receipt.logs
+      })
+      const staker = getSliceWalletChainPolicy(chainId).contracts.sliceStaker
       if (
-        proof.address === undefined ||
-        !isAddressEqual(
-          proof.address,
-          sliceWalletKernelAddresses.erc6492BootstrapFactory
-        )
+        deployed === undefined ||
+        staker.address === null ||
+        !isAddressEqual(deployed.args.factory, staker.address)
       ) {
         throw new Error(
-          "Wallet e2e did not use the ERC-6492 bootstrap factory."
+          `Wallet e2e did not deploy through the Slice Staker on chain ${chainId}.`
         )
       }
-      if (
-        !(await publicClient.verifyMessage({
-          address: account.address,
-          message,
-          signature
-        }))
-      ) {
-        throw new Error("Compact ERC-6492 verification failed.")
+    } else {
+      // Chain 10's manifest has no Slice Staker, so no operation can deploy
+      // the account there; anyone can still create it through KernelFactory.
+      const refused = await account.getFactoryArgs().then(
+        () => false,
+        (error: Error) =>
+          error.message.includes(
+            `No Slice Staker is provisioned on chain ${chainId}`
+          )
+      )
+      if (!refused) {
+        throw new Error(
+          `Wallet e2e built a deployment on chain ${chainId}, which has no Slice Staker.`
+        )
       }
+      const creationHash = await walletClient.writeContract({
+        abi: kernelFactoryAbi,
+        address: sliceWalletKernelAddresses.factory,
+        args: [account.initialPackages, 0n],
+        functionName: "deploy"
+      })
+      await publicClient.waitForTransactionReceipt({ hash: creationHash })
     }
     const sessionKey = await generateSliceWalletP256KeyPair()
     const validUntil = Math.floor(Date.now() / 1_000) + 3_600
@@ -192,36 +268,6 @@ const results = await Promise.all(
           userOperationHash
         }
       }
-    }
-    const walletClient = createWalletClient({
-      account: broadcaster,
-      chain,
-      transport: http(rpcUrl)
-    })
-    const depositHash = await walletClient.writeContract({
-      abi: entryPoint09Abi,
-      address: sliceWalletEntryPoint.address,
-      args: [account.address],
-      functionName: "depositTo",
-      value: depositValue
-    })
-    await publicClient.waitForTransactionReceipt({ hash: depositHash })
-
-    const rootBundlerClient = createBundlerClient({
-      account,
-      chain,
-      client: publicClient,
-      transport: http(bundlerUrl)
-    })
-    const deploymentHash = await rootBundlerClient.sendUserOperation({
-      calls: [{ data: "0x", to: recipient, value: 0n }]
-    })
-    const deploymentReceipt =
-      await rootBundlerClient.waitForUserOperationReceipt({
-        hash: deploymentHash
-      })
-    if (!deploymentReceipt.success) {
-      throw new Error(`Wallet e2e deployment failed on chain ${chainId}.`)
     }
     const enableTypedData = await buildSliceWalletPermissionEnableTypedData({
       address: account.address,

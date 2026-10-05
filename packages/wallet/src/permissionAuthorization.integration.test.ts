@@ -165,7 +165,7 @@ describe("Slice Wallet root authorization", () => {
       index: 2n,
       initConfig: recovery.initConfig
     })
-    const factoryArgs = await counterfactual.getFactoryArgs()
+    const factoryArgs = await counterfactual.getCounterfactualFactoryArgs()
     if (
       factoryArgs.factory === undefined ||
       factoryArgs.factoryData === undefined

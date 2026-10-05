@@ -12,7 +12,9 @@ struct KernelInstall {
 
 /// @notice Expands compressed Kernel v4 factory calldata for ERC-6492 verification.
 /// @dev This factory is stateless and verification-only. ERC-4337 deployment
-/// continues to use the canonical KernelFactory directly.
+/// goes through Slice's staked Staker; verification calls KernelFactory
+/// directly, which needs no stake or approval on the verifying chain and
+/// derives the same account.
 contract Erc6492BootstrapFactory {
     address public constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
 

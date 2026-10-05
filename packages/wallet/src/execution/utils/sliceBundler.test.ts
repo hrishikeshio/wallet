@@ -23,6 +23,7 @@ import {
   coinbaseSmartWalletExecutionAbi,
   erc7579AccountExecutionAbi,
   erc7579BatchExecutionAbiParameters,
+  getSliceWalletChainPolicy,
   isAcceptedSliceRecoveryCancellationUserOperation,
   isAcceptedSliceWalletSenderUserOperation,
   kernelTimelockPolicyCancelAbi,
@@ -35,6 +36,7 @@ import {
   sliceWalletKernelAddresses
 } from "../../protocol/index"
 import {
+  getKernelStakerFactoryArgs,
   kernelFactoryAbi,
   kernelPermissionExecuteSelector,
   kernelValidationManagementAbi
@@ -103,6 +105,17 @@ const canonicalKernelFactoryData = encodeFunctionData({
   ],
   functionName: "deploy"
 })
+// Deployments go through the chain's Slice Staker; Anvil's is provisioned,
+// Base's waits for Slice's multisig.
+const localStaker = getSliceWalletChainPolicy(anvil.id).contracts.sliceStaker
+  .address
+if (localStaker === null) throw new Error("Anvil's Slice Staker is missing.")
+const canonicalStakerFactoryArgs = getKernelStakerFactoryArgs({
+  factory: sliceKernelAddresses.factory,
+  factoryData: canonicalKernelFactoryData,
+  staker: localStaker
+})
+const localChain = { acceptedChainIds: [anvil.id], chainId: anvil.id } as const
 const unknownSenderAccountSnapshot: SliceSenderAccountSnapshot = {
   code: "0x6001600155",
   erc1967Implementation: pad("0x00", { size: 32 })
@@ -387,10 +400,11 @@ describe("slice bundler", () => {
       "eth_sendUserOperation",
       "eth_estimateUserOperationGas"
     ] as const) {
-      const body = createBundlerBody(method, callData, {
-        factory: sliceKernelAddresses.factory,
-        factoryData: canonicalKernelFactoryData
-      })
+      const body = createBundlerBody(
+        method,
+        callData,
+        canonicalStakerFactoryArgs
+      )
       const fetchBundler = mock(
         async (input: RequestInfo | URL, init?: RequestInit) => {
           expect(input).toBe(bundlerUrl)
@@ -412,6 +426,7 @@ describe("slice bundler", () => {
           method: "POST"
         }),
         {
+          ...localChain,
           bundlerRpcUrl: bundlerUrl,
           fetchBundler
         }
@@ -592,10 +607,11 @@ describe("slice bundler", () => {
       target: productsModuleAddress,
       data: encodeSetProductType()
     })
-    const body = createBundlerBody("eth_sendUserOperation", callData, {
-      factory: sliceKernelAddresses.factory,
-      factoryData: canonicalKernelFactoryData
-    })
+    const body = createBundlerBody(
+      "eth_sendUserOperation",
+      callData,
+      canonicalStakerFactoryArgs
+    )
     const fetchBundler = mock(async () =>
       Response.json({
         jsonrpc: "2.0",
@@ -611,6 +627,7 @@ describe("slice bundler", () => {
         method: "POST"
       }),
       {
+        ...localChain,
         bundlerRpcUrl: bundlerUrl,
         fetchBundler,
         onUpstreamError
@@ -776,7 +793,7 @@ describe("slice bundler", () => {
     expect(fetchBundler).not.toHaveBeenCalled()
   })
 
-  it("accepts only canonical Base Kernel senders for public wallet transport", async () => {
+  it("accepts only canonical Kernel senders for public wallet transport", async () => {
     const deployedOperation = createBundlerUserOperation("0x12345678")
     await expect(
       isAcceptedSliceWalletSenderUserOperation({
@@ -800,10 +817,21 @@ describe("slice bundler", () => {
       })
     ).resolves.toBe(false)
 
-    const undeployedOperation = createBundlerUserOperation("0x12345678", {
-      factory: sliceKernelAddresses.factory,
-      factoryData: canonicalKernelFactoryData
-    })
+    const undeployedOperation = createBundlerUserOperation(
+      "0x12345678",
+      canonicalStakerFactoryArgs
+    )
+    await expect(
+      isAcceptedSliceWalletSenderUserOperation({
+        ...localChain,
+        entryPoint: entryPoint09Address,
+        fetchSenderAccount: createSenderAccountFetch(
+          undeployedSenderAccountSnapshot
+        ),
+        userOperation: undeployedOperation
+      })
+    ).resolves.toBe(true)
+    // Base has no Slice Staker yet, so nothing deploys there.
     await expect(
       isAcceptedSliceWalletSenderUserOperation({
         chainId: base.id,
@@ -813,46 +841,74 @@ describe("slice bundler", () => {
         ),
         userOperation: undeployedOperation
       })
-    ).resolves.toBe(true)
+    ).resolves.toBe(false)
 
+    const throughStaker = (factoryData: Hex) =>
+      getKernelStakerFactoryArgs({
+        factory: sliceKernelAddresses.factory,
+        factoryData,
+        staker: localStaker
+      })
     for (const userOperation of [
+      // KernelFactory directly, unstaked.
       createBundlerUserOperation("0x12345678", {
         factory: sliceKernelAddresses.factory,
-        factoryData: "0x1234"
+        factoryData: canonicalKernelFactoryData
       }),
-      createBundlerUserOperation("0x12345678", {
-        factory: sliceKernelAddresses.factory
-      }),
-      createBundlerUserOperation("0x12345678", {
-        factory: sliceKernelAddresses.factory,
-        factoryData: "0x1234"
-      }),
-      createBundlerUserOperation("0x12345678", {
-        factory: sliceKernelAddresses.factory,
-        factoryData: encodeFunctionData({
-          abi: kernelFactoryAbi,
-          args: [[], 0n],
-          functionName: "deploy"
+      // Another factory behind the Staker.
+      createBundlerUserOperation(
+        "0x12345678",
+        getKernelStakerFactoryArgs({
+          factory: arbitraryTargetAddress,
+          factoryData: canonicalKernelFactoryData,
+          staker: localStaker
         })
-      }),
+      ),
+      // Another Staker.
+      createBundlerUserOperation(
+        "0x12345678",
+        getKernelStakerFactoryArgs({
+          factory: sliceKernelAddresses.factory,
+          factoryData: canonicalKernelFactoryData,
+          staker: arbitraryTargetAddress
+        })
+      ),
       createBundlerUserOperation("0x12345678", {
-        factory: sliceKernelAddresses.factory,
-        factoryData: encodeFunctionData({
-          abi: kernelFactoryAbi,
-          args: [
-            [
-              {
-                internalData: "0x",
-                module: arbitraryTargetAddress,
-                moduleData: "0x1234",
-                moduleType: 1n
-              }
+        factory: localStaker,
+        factoryData: "0x1234"
+      }),
+      createBundlerUserOperation("0x12345678", { factory: localStaker }),
+      createBundlerUserOperation("0x12345678", throughStaker("0x1234")),
+      createBundlerUserOperation(
+        "0x12345678",
+        throughStaker(
+          encodeFunctionData({
+            abi: kernelFactoryAbi,
+            args: [[], 0n],
+            functionName: "deploy"
+          })
+        )
+      ),
+      createBundlerUserOperation(
+        "0x12345678",
+        throughStaker(
+          encodeFunctionData({
+            abi: kernelFactoryAbi,
+            args: [
+              [
+                {
+                  internalData: "0x",
+                  module: arbitraryTargetAddress,
+                  moduleData: "0x1234",
+                  moduleType: 1n
+                }
+              ],
+              0n
             ],
-            0n
-          ],
-          functionName: "deploy"
-        })
-      }),
+            functionName: "deploy"
+          })
+        )
+      ),
       createBundlerUserOperation("0x12345678", {
         factory: "0x7702",
         factoryData: "0x1234"
@@ -860,7 +916,7 @@ describe("slice bundler", () => {
     ]) {
       await expect(
         isAcceptedSliceWalletSenderUserOperation({
-          chainId: base.id,
+          ...localChain,
           entryPoint: entryPoint09Address,
           fetchSenderAccount: createSenderAccountFetch(
             undeployedSenderAccountSnapshot
@@ -1068,10 +1124,11 @@ describe("slice bundler", () => {
       target: productsModuleAddress,
       data: encodeSetProductType()
     })
-    const body = createBundlerBody("eth_sendUserOperation", callData, {
-      factory: sliceKernelAddresses.factory,
-      factoryData: canonicalKernelFactoryData
-    })
+    const body = createBundlerBody(
+      "eth_sendUserOperation",
+      callData,
+      canonicalStakerFactoryArgs
+    )
     const fetchBundler = mock(async () =>
       Response.json({
         jsonrpc: "2.0",
@@ -1086,6 +1143,7 @@ describe("slice bundler", () => {
         method: "POST"
       }),
       {
+        ...localChain,
         bundlerRpcUrl: bundlerUrl,
         fetchBundler,
         fetchSenderAccount: createSenderAccountFetch(

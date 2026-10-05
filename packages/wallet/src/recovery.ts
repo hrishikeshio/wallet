@@ -28,7 +28,9 @@ import { encodeSliceWalletRootValidatorData } from "./protocol/accountPrediction
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission,
+  type SliceKernelAccount,
   type SliceKernelClient,
+  type SliceKernelFactoryArgs,
   type SliceKernelPermission,
   type SliceKernelValidator,
   type SliceTimelockPolicyParameters,
@@ -187,7 +189,7 @@ const createRecoveryKernelAccount = ({
   client,
   enableSignature,
   factoryVersion,
-  getFactoryArgs,
+  getCounterfactualFactoryArgs,
   permission,
   rootValidator
 }: {
@@ -197,10 +199,7 @@ const createRecoveryKernelAccount = ({
   client: SliceKernelClient
   enableSignature?: Hex
   factoryVersion?: string
-  getFactoryArgs?: () => Promise<{
-    factory?: Address
-    factoryData?: Hex
-  }>
+  getCounterfactualFactoryArgs?: () => Promise<SliceKernelFactoryArgs>
   permission: SliceKernelPermission
   rootValidator: SliceKernelValidator
 }) => {
@@ -216,12 +215,15 @@ const createRecoveryKernelAccount = ({
           erc6492BootstrapFactory: deployment.erc6492BootstrapFactory
         }),
     factory: deployment.factory,
-    ...(getFactoryArgs === undefined ? {} : { getFactoryArgs }),
+    ...(getCounterfactualFactoryArgs === undefined
+      ? {}
+      : { getCounterfactualFactoryArgs }),
     implementation: deployment.implementation,
     nonce: accountIndex,
     permission,
     permissionPreinstalled: true,
-    rootValidator
+    rootValidator,
+    staker: deployment.staker
   })
 }
 
@@ -233,7 +235,7 @@ export const createRecoveryPermissionAccount = async ({
   credential,
   enableSignature,
   factoryVersion,
-  getFactoryArgs,
+  getCounterfactualFactoryArgs,
   recoveryPrivateKey,
   recoverySigner,
   recoverySignerAddress,
@@ -255,7 +257,9 @@ export const createRecoveryPermissionAccount = async ({
     chainId,
     client,
     ...(enableSignature === undefined ? {} : { enableSignature }),
-    ...(getFactoryArgs === undefined ? {} : { getFactoryArgs }),
+    ...(getCounterfactualFactoryArgs === undefined
+      ? {}
+      : { getCounterfactualFactoryArgs }),
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
     permission,
     rootValidator: createSliceWalletRootValidator({
@@ -294,7 +298,7 @@ export const createDeployedRecoveryPermissionAccount = async ({
     chainId,
     client,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
-    getFactoryArgs: async () => ({
+    getCounterfactualFactoryArgs: async () => ({
       factory: undefined,
       factoryData: undefined
     }),
@@ -628,18 +632,25 @@ export const executeRecovery = ({
     ...(paymaster === undefined ? {} : { paymaster })
   })
 
+/**
+ * A recovery operation its signer submits to EntryPoint itself
+ * (`submitRecoveryHandleOps`). An account not deployed yet deploys through
+ * KernelFactory directly: no bundler validates the operation, so it needs no
+ * staked factory, and recovery never depends on Slice's Staker being
+ * provisioned or approving KernelFactory on the chain.
+ */
 export const buildRecoveryUserOperation = async ({
   account,
   calls,
   chainId,
   gas
 }: {
-  account: SmartAccount
+  account: SliceKernelAccount
   calls: readonly SliceWalletRecoveryCall[]
   chainId: number
   gas: RecoveryUserOperationGas
 }) => {
-  const { factory, factoryData } = await account.getFactoryArgs()
+  const { factory, factoryData } = await account.getCounterfactualFactoryArgs()
   if (
     isDeployedRecoveryAccount(account) &&
     (factory !== undefined || factoryData !== undefined)
@@ -671,7 +682,7 @@ export const buildRecoveryProposalUserOperation = ({
   gas,
   nonce
 }: {
-  account: SmartAccount
+  account: SliceKernelAccount
   callData: Hex
   chainId: number
   gas: RecoveryUserOperationGas

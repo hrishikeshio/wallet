@@ -113,11 +113,23 @@ export type SliceKernelPermission = Omit<
   signer: SliceKernelModularSigner
 }
 
+/** A factory call that creates an account; empty once it is deployed. */
+export type SliceKernelFactoryArgs = {
+  factory?: Address | undefined
+  factoryData?: Hex | undefined
+}
+
 export type SliceKernelAccount = SmartAccount<
   SmartAccountImplementation<
     Abi,
     "0.9",
     {
+      /**
+       * The KernelFactory call that creates the account, which ERC-6492
+       * signatures and counterfactual proofs carry. `getFactoryArgs` is the
+       * UserOperation's deployment, through Slice's Staker.
+       */
+      getCounterfactualFactoryArgs: () => Promise<SliceKernelFactoryArgs>
       initialPackages: readonly SliceKernelInstall[]
       permission?: SliceKernelPermission
       rootValidator: SliceKernelValidator
