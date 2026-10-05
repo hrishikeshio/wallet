@@ -78,16 +78,6 @@
       "import": "./dist/esm/protocol/policy.js",
       "default": "./dist/esm/protocol/policy.js"
     },
-    "./argon2id": {
-      "development": {
-        "types": "./src/argon2id.ts",
-        "import": "./src/argon2id.ts",
-        "default": "./src/argon2id.ts"
-      },
-      "types": "./dist/esm/argon2id.d.ts",
-      "import": "./dist/esm/argon2id.js",
-      "default": "./dist/esm/argon2id.js"
-    },
     "./ceremony-routes": {
       "development": {
         "types": "./src/ceremonyRoutes.ts",
@@ -184,7 +174,6 @@
   "dependencies": {
     "zod": "catalog:",
     "@slicekit/abi": "workspace:*",
-    "hash-wasm": "catalog:",
     "ox": "catalog:",
     "viem": "catalog:"
   },

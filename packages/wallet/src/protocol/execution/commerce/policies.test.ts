@@ -282,7 +282,7 @@ describe("Slice store-management wallet policy", () => {
   })
 
   test("accepts management descriptors with narrowed slicer targets", () => {
-    const legacyPolicy = {
+    const narrowedPolicy = {
       ...policy,
       calls: policy.calls.map((rule) =>
         rule.target === walletPolicyWildcardTarget
@@ -292,7 +292,7 @@ describe("Slice store-management wallet policy", () => {
     }
 
     expect(() =>
-      assertSliceStoreManagementPolicyDescriptor(legacyPolicy)
+      assertSliceStoreManagementPolicyDescriptor(narrowedPolicy)
     ).not.toThrow()
   })
 

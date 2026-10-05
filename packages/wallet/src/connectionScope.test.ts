@@ -36,7 +36,7 @@ describe("connection-owned execution keys", () => {
       })
     ).toBe(true)
   })
-  it("binds proof of possession to the connection scope without changing legacy grants", async () => {
+  it("binds proof of possession to the connection scope without changing first-party grants", async () => {
     const account = "0x1111111111111111111111111111111111111111"
     const key = await generateSliceWalletP256KeyPair()
     const input = {

@@ -8,6 +8,7 @@ import {
   http,
   keccak256,
   parseTransaction,
+  toFunctionSelector,
   zeroAddress
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
@@ -15,8 +16,7 @@ import { privateKeyToAccount } from "viem/accounts"
 import { base, mainnet } from "viem/chains"
 import {
   createRecoveryCallPolicy,
-  predictSliceWalletKernelAccountAddress,
-  sliceWalletKernelAddresses
+  predictSliceWalletKernelAccountAddress
 } from "../protocol/index"
 import { sliceWalletKernelV4Ep09R1DeploymentProfileId } from "../protocol/kernel"
 import {
@@ -27,7 +27,6 @@ import { encodeSliceWalletRecoveryCode } from "../recoveryCode"
 import { getSliceWalletCredentialIdHash } from "../registry"
 import { parseSliceWalletUncompressedPublicKey } from "../rootValidator"
 import { parseJsonRpcPayload } from "../rpc/readPayload"
-import type { SliceWalletRecoveryBundlePayload } from "../types/recovery"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
   SliceWalletRecoveryRegistration,
@@ -45,31 +44,21 @@ import {
 } from "./runtime"
 import {
   parseSliceWalletRecoverySession,
+  saveSliceWalletRecoverySession,
   sliceWalletRecoverySessionStorageKey
 } from "./session"
 import { unlockSliceWalletRecoveryKey } from "./unlock"
 
 const recoveryPrivateKey = `0x${"33".repeat(32)}` as const
-const payload = {
-  account: "0x1111111111111111111111111111111111111111",
-  accountIndex: "0",
-  chainId: base.id,
-  credentialId: "AQIDBAUGBwgJCgsMDQ4PEA",
-  credentialPublicKey: `0x04${"22".repeat(64)}`,
-  factory: sliceWalletKernelAddresses.factory,
-  factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-  recoveryPermissionId: "0x12345678",
-  recoveryPrivateKey,
-  recoverySignerAddress: privateKeyToAccount(recoveryPrivateKey).address
-} as const satisfies SliceWalletRecoveryBundlePayload
+const recoverySignerAddress = privateKeyToAccount(recoveryPrivateKey).address
 const credential = {
-  credentialIdHash: getSliceWalletCredentialIdHash(payload.credentialId),
-  publicKey: payload.credentialPublicKey
-}
+  credentialIdHash: getSliceWalletCredentialIdHash("AQIDBAUGBwgJCgsMDQ4PEA"),
+  publicKey: `0x04${"22".repeat(64)}`
+} as const
 const recoveryAccount = await predictSliceWalletKernelAccountAddress({
   chainId: base.id,
   credential,
-  recoverySignerAddress: payload.recoverySignerAddress
+  recoverySignerAddress
 })
 const fixedRecoveryCode = encodeSliceWalletRecoveryCode({
   account: recoveryAccount,
@@ -96,6 +85,34 @@ const replacement = {
   id: "replacement-passkey",
   publicKey: `0x04${"55".repeat(64)}`
 } as const
+const replacementCredential = {
+  credentialId: replacement.id,
+  credentialIdHash: getSliceWalletCredentialIdHash(replacement.id),
+  credentialPublicKey: replacement.publicKey
+}
+
+/** The session after the recovery key's proposal for `account` executed. */
+const executedCheckpoint = (account: Hex): SliceWalletRecoverySession => ({
+  accounts: [
+    {
+      account,
+      accountIndex: 0,
+      phase: "rotation_executed",
+      proposal: {
+        callData: "0x1234",
+        nonce: "2",
+        permissionId: "0x12345678",
+        submissionHash: `0x${"66".repeat(32)}`
+      },
+      temporaryCredential: replacementCredential
+    }
+  ],
+  chainId: base.id,
+  credentialIdHash: credential.credentialIdHash,
+  credentialPublicKey: credential.publicKey,
+  idCredential: null,
+  recoverySignerAddress
+})
 
 const createStorage = () => {
   const values = new Map<string, string>()
@@ -207,7 +224,6 @@ describe("recovery execution", () => {
     const executionCalls = buildRecoveryRotationCalls(replacementCredential)
     await assertSliceWalletRecoveryProposalCallData({
       encodeCalls,
-      invalidationCall,
       proposedCallData,
       rotationCalls: executionCalls
     })
@@ -255,55 +271,35 @@ describe("recovery execution", () => {
     }
   })
 
-  it("requires obsolete batched proposals to be re-proposed", async () => {
-    const replacementCredential = {
-      credentialIdHash: `0x${"44".repeat(32)}` as const,
-      publicKey: `0x04${"55".repeat(64)}` as const
-    }
+  it("refuses a proposal that installs another credential", async () => {
     await expect(
       assertSliceWalletRecoveryProposalCallData({
-        encodeCalls: async (calls) =>
-          calls.length === 2 ? ("0x1234" as const) : ("0x5678" as const),
-        invalidationCall,
+        encodeCalls: async () => "0x1234",
         proposedCallData: "0x5678",
-        rotationCalls: buildRecoveryRotationCalls(replacementCredential)
+        rotationCalls: buildRecoveryRotationCalls({
+          credentialIdHash: `0x${"44".repeat(32)}`,
+          publicKey: `0x04${"55".repeat(64)}`
+        })
       })
-    ).rejects.toThrow("Re-propose recovery")
+    ).rejects.toThrow("does not match the proposal")
   })
 
   it("restores a session proposal", () => {
-    const sessionSubmissionHash = `0x${"66".repeat(32)}` as const
-    const session = {
-      accounts: [
-        {
-          account: payload.account,
-          accountIndex: 0,
-          phase: "rotation_executed",
-          proposal: {
-            callData: "0x1234",
-            nonce: "2",
-            permissionId: payload.recoveryPermissionId,
-            submissionHash: sessionSubmissionHash
-          }
-        }
-      ],
-      chainId: payload.chainId,
-      credentialIdHash: credential.credentialIdHash,
-      credentialPublicKey: credential.publicKey,
-      idCredential: null,
-      recoverySignerAddress: payload.recoverySignerAddress,
-      temporaryCredential: {
-        credentialId: "replacement-credential",
-        credentialIdHash: `0x${"44".repeat(32)}`,
-        credentialPublicKey: `0x04${"55".repeat(64)}`
-      }
-    } satisfies SliceWalletRecoverySession
-    const pending = restoreSliceWalletPendingRecovery({
-      account: payload.account,
-      accountIndex: 0,
-      session
+    expect(
+      restoreSliceWalletPendingRecovery({
+        account: recoveryAccount,
+        accountIndex: 0,
+        session: executedCheckpoint(recoveryAccount)
+      })
+    ).toEqual({
+      account: recoveryAccount,
+      callData: "0x1234",
+      credentialId: replacement.id,
+      credentialPublicKey: replacement.publicKey,
+      nonce: "2",
+      permissionId: "0x12345678",
+      submissionHash: `0x${"66".repeat(32)}`
     })
-    expect(pending?.submissionHash).toBe(sessionSubmissionHash)
   })
 
   it("executes only the proposed root rotation", async () => {
@@ -451,18 +447,6 @@ describe("recovery execution", () => {
 })
 
 describe("recovery runtime", () => {
-  it("rejects bundles for different wallet deployments before using RPC", async () => {
-    await expect(
-      createSliceWalletRecoveryRuntime({
-        ...runtimeOptions("https://rpc.invalid"),
-        source: {
-          kind: "bundle",
-          payload: { ...payload, factory: zeroAddress }
-        }
-      })
-    ).rejects.toThrow("unsupported wallet constants")
-  })
-
   it("rejects malformed and disallowed recovery keys before using RPC", async () => {
     const options = runtimeOptions("https://rpc.invalid")
     await expect(
@@ -600,16 +584,20 @@ describe("recovery runtime", () => {
           }
         })
         await expect(runtime.propose()).rejects.toThrow(
-          `Fund ${payload.recoverySignerAddress} with at least`
+          `Fund ${recoverySignerAddress} with at least`
         )
         expect(createReplacementCredential).not.toHaveBeenCalled()
       }
     )
   })
 
-  it("proposes with only the requests Slice's RPC accepts", async () => {
+  it("proposes with only the requests Slice's RPC accepts, and resumes after a reload", async () => {
     const refused: string[] = []
     const sent = new Map<Hex, Hex>()
+    const storage = createStorage()
+    let sessionAtReceipt: SliceWalletRecoverySession | null = null
+    // The timelock's status for the proposal: none until it is executed.
+    let proposalStatus = 0
     const receipt = (hash: Hex) => {
       const raw = sent.get(hash)
       if (raw === undefined) return null
@@ -618,6 +606,10 @@ describe("recovery runtime", () => {
         abi: entryPoint09Abi,
         data: transaction.data ?? "0x"
       })
+      if (call.functionName === "handleOps")
+        sessionAtReceipt ??= parseSliceWalletRecoverySession(
+          storage.getItem(sliceWalletRecoverySessionStorageKey)
+        )
       const operation =
         call.functionName === "handleOps"
           ? [
@@ -656,7 +648,7 @@ describe("recovery runtime", () => {
         contractAddress: null,
         cumulativeGasUsed: "0x1",
         effectiveGasPrice: "0x1",
-        from: payload.recoverySignerAddress,
+        from: recoverySignerAddress,
         gasUsed: "0x1",
         logs: operation,
         logsBloom: `0x${"00".repeat(256)}`,
@@ -691,7 +683,16 @@ describe("recovery runtime", () => {
           if (method === "eth_estimateGas") return "0x186a0"
           if (method === "eth_blockNumber") return "0x2"
           if (method === "eth_call")
-            return encodeAbiParameters([{ type: "uint256" }], [0n])
+            return (params as [{ data: Hex }])[0].data.startsWith(
+              toFunctionSelector(
+                "getProposal(address,bytes,uint256,bytes32,address)"
+              )
+            )
+              ? encodeAbiParameters(
+                  [{ type: "uint8" }, { type: "uint256" }, { type: "uint256" }],
+                  [proposalStatus, 0n, 0n]
+                )
+              : encodeAbiParameters([{ type: "uint256" }], [0n])
           if (method === "eth_sendRawTransaction") {
             const raw = (params as [Hex])[0]
             const hash = keccak256(raw)
@@ -705,8 +706,7 @@ describe("recovery runtime", () => {
         }
       },
       async (rpcUrl) => {
-        const storage = createStorage()
-        const runtime = await createSliceWalletRecoveryRuntime({
+        const options = {
           ...runtimeOptions(rpcUrl, {
             // As Slice ID connects: no `eth_fillTransaction` probe.
             connect: () => ({
@@ -724,11 +724,12 @@ describe("recovery runtime", () => {
             kind: "code",
             recoveryCode: fixedRecoveryCode
           }
-        })
+        } satisfies CreateSliceWalletRecoveryRuntimeParameters
+        const runtime = await createSliceWalletRecoveryRuntime(options)
         const pending = await runtime.propose()
         expect(pending.credentialId).toBe(replacement.id)
         // A deposit for the account, then the proposal itself.
-        expect(
+        const sentFunctions = () =>
           [...sent.values()].map(
             (raw) =>
               decodeFunctionData({
@@ -736,8 +737,64 @@ describe("recovery runtime", () => {
                 data: parseTransaction(raw).data ?? "0x"
               }).functionName
           )
-        ).toEqual(["depositTo", "handleOps"])
+        expect(sentFunctions()).toEqual(["depositTo", "handleOps"])
         expect(refused).toEqual([])
+
+        // The session is the proposal's only record, written once it was
+        // sent: a reload while it lands resumes the wait.
+        const { submissionHash, ...proposal } = pending
+        expect(sessionAtReceipt).toEqual(
+          parseSliceWalletRecoverySession(
+            storage.getItem(sliceWalletRecoverySessionStorageKey)
+          )
+        )
+        expect(sessionAtReceipt?.accounts).toEqual([
+          {
+            account: runtime.account,
+            accountIndex: 0,
+            phase: "rotation_proposed",
+            proposal: {
+              callData: proposal.callData,
+              nonce: proposal.nonce,
+              permissionId: proposal.permissionId,
+              submissionHash
+            },
+            temporaryCredential: replacementCredential
+          }
+        ])
+        expect(storage.length).toBe(1)
+
+        // After a reload, an executed proposal is recorded without sending it
+        // again.
+        proposalStatus = 2
+        expect(
+          restoreSliceWalletPendingRecovery({
+            account: runtime.account,
+            accountIndex: 0,
+            session: parseSliceWalletRecoverySession(
+              storage.getItem(sliceWalletRecoverySessionStorageKey)
+            )
+          })
+        ).toEqual(pending)
+        const reloaded = await createSliceWalletRecoveryRuntime(options)
+        await reloaded.execute()
+        expect(sentFunctions()).toEqual(["depositTo", "handleOps"])
+        expect(
+          parseSliceWalletRecoverySession(
+            storage.getItem(sliceWalletRecoverySessionStorageKey)
+          )?.accounts[0]?.phase
+        ).toBe("rotation_executed")
+        expect(
+          JSON.parse(
+            storage.getItem(
+              sliceWalletRecoveryStorageKeys.recoveredRoot(runtime.account)
+            ) ?? "null"
+          )
+        ).toEqual({
+          account: runtime.account,
+          credentialId: replacement.id,
+          credentialPublicKey: replacement.publicKey
+        })
       }
     )
   })
@@ -787,6 +844,14 @@ describe("recovery runtime", () => {
             credentialPublicKey: replacement.publicKey
           })
         )
+        // The session that recorded the proposal is the recovery's record.
+        await expect(runtime.completeInPlace(register)).rejects.toThrow(
+          "checkpoint does not match"
+        )
+        saveSliceWalletRecoverySession(
+          storage,
+          executedCheckpoint(runtime.account)
+        )
         // The rotation has not landed: the old root is still installed.
         await expect(runtime.completeInPlace(register)).rejects.toThrow(
           "not yet the account's root"
@@ -801,7 +866,7 @@ describe("recovery runtime", () => {
           chainId: base.id,
           credential: replacement,
           factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-          recoverySignerAddress: payload.recoverySignerAddress
+          recoverySignerAddress: recoverySignerAddress
         })
         const session = parseSliceWalletRecoverySession(
           storage.getItem(sliceWalletRecoverySessionStorageKey)
@@ -881,6 +946,10 @@ describe("recovery runtime", () => {
               recoveryCode: fixedRecoveryCode
             }
           })
+          saveSliceWalletRecoverySession(
+            storage,
+            executedCheckpoint(runtime.account)
+          )
           storage.setItem(
             sliceWalletRecoveryStorageKeys.recoveredRoot(runtime.account),
             JSON.stringify({

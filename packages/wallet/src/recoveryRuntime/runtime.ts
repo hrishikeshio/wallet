@@ -16,7 +16,6 @@ import {
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { privateKeyToAccount } from "viem/accounts"
-import { base } from "viem/chains"
 import { createSliceWalletKernelAccount } from "../account"
 import { registerRecoveredSliceWalletCredential } from "../ceremony/recoveryClient"
 import { createSliceWalletCeremonyKernelAccount } from "../ceremony/rootAccountClient"
@@ -54,8 +53,7 @@ import type {
   SliceWalletRecoveredRoot,
   SliceWalletRecoveryFunding,
   SliceWalletRecoveryRuntime,
-  SliceWalletRecoverySession,
-  SliceWalletRecoverySiblingPhase
+  SliceWalletRecoverySession
 } from "../types/recoveryRuntime"
 import {
   readSliceWalletRecoveryCompletion,
@@ -86,37 +84,10 @@ const outerGas = 7_000_000n
 
 /** Retry journals, kept beside the session so a reload resumes each step. */
 export const sliceWalletRecoveryStorageKeys = {
-  pending: (account: Address) =>
-    `slice-wallet-recovery:${account.toLowerCase()}`,
   pendingIdHandoff: (account: Address) =>
     `slice-wallet-id-handoff:${account.toLowerCase()}`,
   recoveredRoot: (account: Address) =>
     `slice-wallet-recovered-root:${account.toLowerCase()}`
-}
-
-export const parseSliceWalletPendingRecovery = (
-  value: string | null
-): SliceWalletPendingRecovery | null => {
-  if (value === null) return null
-  try {
-    const parsed = JSON.parse(value) as Partial<SliceWalletPendingRecovery>
-    if (
-      !isAddress(parsed.account ?? "") ||
-      !isHex(parsed.callData ?? "", { strict: true }) ||
-      typeof parsed.credentialId !== "string" ||
-      parsed.credentialId.length === 0 ||
-      !isHex(parsed.credentialPublicKey ?? "", { strict: true }) ||
-      typeof parsed.nonce !== "string" ||
-      !/^\d+$/.test(parsed.nonce) ||
-      !isHex(parsed.permissionId ?? "", { strict: true }) ||
-      !isHex(parsed.submissionHash ?? "", { strict: true })
-    ) {
-      return null
-    }
-    return parsed as SliceWalletPendingRecovery
-  } catch {
-    return null
-  }
 }
 
 export const restoreSliceWalletPendingRecovery = ({
@@ -135,19 +106,15 @@ export const restoreSliceWalletPendingRecovery = ({
     sibling?.proposal === null ||
     sibling === undefined ||
     sibling.phase === "verified" ||
-    sibling.account.toLowerCase() !== account.toLowerCase() ||
-    session === null
+    sibling.account.toLowerCase() !== account.toLowerCase()
   ) {
     return null
   }
   return {
     account,
     callData: sibling.proposal.callData,
-    credentialId: (sibling.temporaryCredential ?? session.temporaryCredential)
-      .credentialId,
-    credentialPublicKey: (
-      sibling.temporaryCredential ?? session.temporaryCredential
-    ).credentialPublicKey,
+    credentialId: sibling.temporaryCredential.credentialId,
+    credentialPublicKey: sibling.temporaryCredential.credentialPublicKey,
     nonce: sibling.proposal.nonce,
     permissionId: sibling.proposal.permissionId,
     submissionHash: sibling.proposal.submissionHash
@@ -219,7 +186,6 @@ export const createSliceWalletRecoveryRuntime = async ({
   let accountIndex: number
   let chainId: number
   let factoryVersion: string
-  let recoveryPermissionId: Hex | null
   let recoveryPrivateKey: Hex | null = null
   let recoverySignerAddress: Address
   let initialConfig: readonly SliceKernelInstall[]
@@ -227,47 +193,7 @@ export const createSliceWalletRecoveryRuntime = async ({
     credentialIdHash: Hex
     publicKey: Hex
   }
-  if (source.kind === "bundle") {
-    const deployment = resolveSliceWalletDeployment({
-      chainId: source.payload.chainId,
-      factoryVersion: source.payload.factoryVersion
-    })
-    if (
-      source.payload.chainId !== base.id ||
-      !/^\d+$/.test(source.payload.accountIndex) ||
-      source.payload.factory.toLowerCase() !== deployment.factory.toLowerCase()
-    ) {
-      throw new Error("The recovery bundle uses unsupported wallet constants.")
-    }
-    const encodedAccountIndex = assertSliceWalletAccountIndex(
-      Number(source.payload.accountIndex)
-    )
-    accountIndex = assertSliceWalletAccountIndex(
-      source.accountIndex ?? encodedAccountIndex
-    )
-    chainId = source.payload.chainId
-    factoryVersion = deployment.profile.id
-    recoveryPermissionId = source.payload.recoveryPermissionId
-    recoveryPrivateKey = source.payload.recoveryPrivateKey
-    recoverySignerAddress = source.payload.recoverySignerAddress
-    registeredRootCredential = {
-      credentialIdHash: getSliceWalletCredentialIdHash(
-        source.payload.credentialId
-      ),
-      publicKey: source.payload.credentialPublicKey
-    }
-    const resolved = await resolveSliceWalletRecoveryAccount({
-      account: source.payload.account,
-      accountIndex: encodedAccountIndex,
-      chainId,
-      credential: registeredRootCredential,
-      factoryVersion,
-      index: BigInt(accountIndex),
-      recoverySignerAddress
-    })
-    account = resolved.account
-    initialConfig = resolved.initConfig
-  } else if (source.kind === "wallet") {
+  if (source.kind === "wallet") {
     const identity = source.account
     if (!source.allowedChainIds.includes(identity.chainId)) {
       throw new Error(`Recovery is not enabled for chain ${identity.chainId}.`)
@@ -281,7 +207,6 @@ export const createSliceWalletRecoveryRuntime = async ({
       factoryVersion: identity.factoryVersion
     }).profile.id
     initialConfig = identity.initConfig
-    recoveryPermissionId = null
     recoverySignerAddress = getAddress(source.signerAddress)
     registeredRootCredential = {
       credentialIdHash: identity.credentialIdHash,
@@ -313,7 +238,6 @@ export const createSliceWalletRecoveryRuntime = async ({
     account = resolved.account
     initialConfig = resolved.initConfig
     chainId = code.chainId
-    recoveryPermissionId = null
     recoveryPrivateKey = code.recoveryPrivateKey
     recoverySignerAddress = recoverySigner
     registeredRootCredential = credential
@@ -384,7 +308,7 @@ export const createSliceWalletRecoveryRuntime = async ({
     initConfig: initialConfig
   })
   if (rootAccount.address.toLowerCase() !== account.toLowerCase()) {
-    throw new Error("The recovery bundle does not derive its wallet account.")
+    throw new Error("The recovery key does not derive its wallet account.")
   }
   const recoveryAccount = await createRecoveryPermissionAccount({
     address: account,
@@ -397,13 +321,12 @@ export const createSliceWalletRecoveryRuntime = async ({
     recoverySigner: recoveryEoa,
     recoverySignerAddress: recoveryEoa.address
   })
-  const permissionId = recoveryPermissionId ?? recoveryInit.permissionId
+  const permissionId = recoveryInit.permissionId
   if (recoveryAccount.recoveryPermissionId !== permissionId) {
     throw new Error("The recovery key does not match the installed permission.")
   }
 
   const keys = {
-    pending: sliceWalletRecoveryStorageKeys.pending(account),
     pendingIdHandoff: sliceWalletRecoveryStorageKeys.pendingIdHandoff(account),
     recoveredRoot: sliceWalletRecoveryStorageKeys.recoveredRoot(account)
   }
@@ -417,88 +340,45 @@ export const createSliceWalletRecoveryRuntime = async ({
     })
   const loadRecoveredRoot = () =>
     parseSliceWalletRecoveredRoot(storage.getItem(keys.recoveredRoot))
-  const loadPending = () => {
-    const session = loadSession()
-    if (
-      session?.accounts.some(
-        (candidate) =>
-          candidate.accountIndex === accountIndex &&
-          candidate.account.toLowerCase() === account.toLowerCase() &&
-          candidate.phase === "verified"
-      )
-    ) {
-      return null
-    }
-    const pending = restoreSliceWalletPendingRecovery({
+  const loadPending = () =>
+    restoreSliceWalletPendingRecovery({
       account,
       accountIndex,
-      session
+      session: loadSession()
     })
-    if (pending !== null) return pending
-    const legacy = parseSliceWalletPendingRecovery(
-      storage.getItem(keys.pending)
-    )
-    return legacy?.account.toLowerCase() === account.toLowerCase()
-      ? legacy
-      : null
-  }
-  const updateSessionPhase = (
-    session: SliceWalletRecoverySession,
-    phase: SliceWalletRecoverySiblingPhase,
-    proposal = session.accounts.find(
+  /** The session that recorded this account's proposal. */
+  const requireSession = () => {
+    const session = loadSession()
+    const checkpoint = session?.accounts.find(
       (candidate) => candidate.accountIndex === accountIndex
-    )?.proposal ?? null
+    )
+    if (session === null || checkpoint === undefined) {
+      throw new Error("The recovery checkpoint does not match this account.")
+    }
+    if (checkpoint.account.toLowerCase() !== account.toLowerCase()) {
+      throw new Error(
+        "The saved recovery checkpoint belongs to another account."
+      )
+    }
+    return session
+  }
+  const updateCheckpoint = (
+    update: Partial<
+      Pick<
+        SliceWalletRecoverySession["accounts"][number],
+        "invalidatedEpoch" | "phase"
+      >
+    >
   ) => {
-    const existing = session.accounts.find(
-      (candidate) => candidate.accountIndex === accountIndex
-    )
-    const next = {
+    const session = requireSession()
+    saveSliceWalletRecoverySession(storage, {
       ...session,
-      accounts: [
-        ...session.accounts.filter(
-          (candidate) => candidate.accountIndex !== accountIndex
-        ),
-        {
-          ...existing,
-          account,
-          accountIndex,
-          phase,
-          proposal
-        }
-      ].sort((left, right) => left.accountIndex - right.accountIndex)
-    } satisfies SliceWalletRecoverySession
-    saveSliceWalletRecoverySession(storage, next)
-    return next
-  }
-  const ensureRecoveredSession = (recoveredRoot: SliceWalletRecoveredRoot) => {
-    const session = loadSession() ?? {
-      accounts: [],
-      chainId,
-      credentialIdHash: registeredRootCredential.credentialIdHash,
-      credentialPublicKey: registeredRootCredential.publicKey,
-      recoverySignerAddress,
-      idCredential: null,
-      ...sessionSigner,
-      temporaryCredential: {
-        credentialId: recoveredRoot.credentialId,
-        credentialIdHash: getSliceWalletCredentialIdHash(
-          recoveredRoot.credentialId
-        ),
-        credentialPublicKey: recoveredRoot.credentialPublicKey
-      }
-    }
-    const existing = session.accounts.find(
-      (candidate) => candidate.accountIndex === accountIndex
-    )
-    if (existing !== undefined) {
-      if (existing.account.toLowerCase() !== account.toLowerCase()) {
-        throw new Error(
-          "The saved recovery checkpoint belongs to another account."
-        )
-      }
-      return session
-    }
-    return updateSessionPhase(session, "rotation_executed", null)
+      accounts: session.accounts.map((candidate) =>
+        candidate.accountIndex === accountIndex
+          ? { ...candidate, ...update }
+          : candidate
+      )
+    })
   }
 
   const getFunding = async (): Promise<SliceWalletRecoveryFunding> => {
@@ -568,7 +448,9 @@ export const createSliceWalletRecoveryRuntime = async ({
   const submit = async (
     userOperation: Parameters<
       typeof submitRecoveryHandleOps
-    >[0]["userOperation"]
+    >[0]["userOperation"],
+    /** Runs once the transaction is sent, before its receipt. */
+    onSent?: (hash: Hex) => void
   ) => {
     await prepareTransaction()
     const hash = await submitRecoveryHandleOps({
@@ -577,6 +459,7 @@ export const createSliceWalletRecoveryRuntime = async ({
       userOperation,
       walletClient
     })
+    onSent?.(hash)
     // Receipts only: a read-only RPC may not serve transactions by hash.
     const receipt = await publicClient.waitForTransactionReceipt({
       checkReplacement: false,
@@ -657,7 +540,7 @@ export const createSliceWalletRecoveryRuntime = async ({
     if (recoveredRoot === null) {
       throw new Error(`Execute recovery before ${action}.`)
     }
-    ensureRecoveredSession(recoveredRoot)
+    requireSession()
     if (
       recoveredRoot.invalidatedEpoch !== undefined &&
       (await readAuthorizationEpoch()) < recoveredRoot.invalidatedEpoch
@@ -682,10 +565,9 @@ export const createSliceWalletRecoveryRuntime = async ({
       accountIndex,
       credential,
       invalidatedEpoch: recoveredRoot.invalidatedEpoch,
-      session: ensureRecoveredSession(recoveredRoot),
+      session: requireSession(),
       storage
     })
-    storage.removeItem(keys.pending)
     storage.removeItem(keys.pendingIdHandoff)
     storage.removeItem(keys.recoveredRoot)
   }
@@ -757,7 +639,6 @@ export const createSliceWalletRecoveryRuntime = async ({
       await assertSliceWalletRecoveryProposalCallData({
         encodeCalls: (candidateCalls) =>
           recoveryAccount.encodeCalls(candidateCalls),
-        invalidationCall: authorizations.invalidationCall,
         proposedCallData: pending.callData,
         rotationCalls: calls
       })
@@ -782,9 +663,7 @@ export const createSliceWalletRecoveryRuntime = async ({
           credentialPublicKey: pending.credentialPublicKey
         } satisfies SliceWalletRecoveredRoot)
       )
-      storage.removeItem(keys.pending)
-      const session = loadSession()
-      if (session !== null) updateSessionPhase(session, "rotation_executed")
+      updateCheckpoint({ phase: "rotation_executed" })
     },
     factoryVersion,
     getStatus: async () => {
@@ -983,15 +862,7 @@ export const createSliceWalletRecoveryRuntime = async ({
         keys.recoveredRoot,
         JSON.stringify({ ...recoveredRoot, invalidatedEpoch })
       )
-      const session = ensureRecoveredSession(recoveredRoot)
-      saveSliceWalletRecoverySession(storage, {
-        ...session,
-        accounts: session.accounts.map((candidate) =>
-          candidate.accountIndex === accountIndex
-            ? { ...candidate, invalidatedEpoch }
-            : candidate
-        )
-      })
+      updateCheckpoint({ invalidatedEpoch })
       return invalidatedEpoch
     },
     propose: async () => {
@@ -1021,22 +892,13 @@ export const createSliceWalletRecoveryRuntime = async ({
         gas: toUserOperationGas(funding),
         nonce
       })
-      const submissionHash = await submit(userOperation)
-      const pending: SliceWalletPendingRecovery = {
-        account,
-        callData,
-        credentialId: credential.id,
-        credentialPublicKey: replacement.publicKey,
-        nonce: nonce.toString(),
-        permissionId,
-        submissionHash
-      }
-      storage.setItem(keys.pending, JSON.stringify(pending))
       const sessionCredential = {
         credentialId: credential.id,
         credentialIdHash: replacement.credentialIdHash,
         credentialPublicKey: replacement.publicKey
       }
+      // Read before sending, so a session saved for another recovery refuses
+      // the proposal before it exists.
       const session =
         loadSession() ??
         ({
@@ -1046,22 +908,34 @@ export const createSliceWalletRecoveryRuntime = async ({
           credentialPublicKey: registeredRootCredential.publicKey,
           recoverySignerAddress,
           idCredential: null,
-          ...sessionSigner,
-          temporaryCredential: sessionCredential
+          ...sessionSigner
         } satisfies SliceWalletRecoverySession)
-      checkpointSliceWalletRecoveryProposal({
+      // The session records the proposal once it is sent, before its receipt:
+      // a reload while it lands resumes the wait.
+      const submissionHash = await submit(userOperation, (hash) =>
+        checkpointSliceWalletRecoveryProposal({
+          account,
+          accountIndex,
+          credential: sessionCredential,
+          proposal: {
+            callData,
+            nonce: nonce.toString(),
+            permissionId,
+            submissionHash: hash
+          },
+          session,
+          storage
+        })
+      )
+      const pending: SliceWalletPendingRecovery = {
         account,
-        accountIndex,
-        credential: sessionCredential,
-        proposal: {
-          callData,
-          nonce: nonce.toString(),
-          permissionId,
-          submissionHash
-        },
-        session,
-        storage
-      })
+        callData,
+        credentialId: credential.id,
+        credentialPublicKey: replacement.publicKey,
+        nonce: nonce.toString(),
+        permissionId,
+        submissionHash
+      }
       return pending
     }
   }

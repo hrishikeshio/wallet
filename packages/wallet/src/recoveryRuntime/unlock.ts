@@ -6,19 +6,14 @@ import {
 } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { loadSliceWalletAccountActivity } from "../accountActivity"
-import { decryptSliceWalletRecoveryBundle } from "../recoveryBundle"
 import { parseSliceWalletRecoveryCode } from "../recoveryCode"
-import type { SliceWalletArgon2id } from "../types/recovery"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
   SliceWalletRecoveryAccount,
   SliceWalletRecoveryUnlock,
   SliceWalletRecoveryWalletAccount
 } from "../types/recoveryRuntime"
-import {
-  enumerateSliceWalletRecoveryBundleAccounts,
-  enumerateSliceWalletRecoveryCodeAccounts
-} from "./accounts"
+import { enumerateSliceWalletRecoveryCodeAccounts } from "./accounts"
 import { createSliceWalletRecoveryRuntime } from "./runtime"
 import { findSliceWalletRecoveryWalletAccounts } from "./walletAccounts"
 
@@ -78,57 +73,6 @@ export const unlockSliceWalletRecoveryKey = async ({
     defaultAccount: opened,
     signer: "key",
     signerAddress: privateKeyToAccount(parsed.recoveryPrivateKey).address
-  }
-}
-
-/** Unlocks an encrypted recovery file from an earlier version of setup. */
-export const unlockSliceWalletRecoveryBundle = async ({
-  allowedChainIds,
-  argon2id,
-  bundle,
-  passphrase,
-  showAll = false,
-  ...runtime
-}: UnlockParameters & {
-  argon2id: SliceWalletArgon2id
-  bundle: string
-  passphrase: string
-}): Promise<SliceWalletRecoveryUnlock> => {
-  const payload = await decryptSliceWalletRecoveryBundle({
-    argon2id,
-    bundle,
-    passphrase
-  })
-  if (!allowedChainIds.includes(payload.chainId)) {
-    throw new Error(
-      "This recovery file’s network is not supported by this tool."
-    )
-  }
-  const accounts = await enumerateSliceWalletRecoveryBundleAccounts({
-    batchFetch: runtime.connect(payload.chainId).batchFetch,
-    payload,
-    showAll
-  })
-  const opened = defaultAccount(
-    accounts,
-    payload.account,
-    Number(payload.accountIndex)
-  )
-  return {
-    accounts,
-    activate: (selection = opened) =>
-      createSliceWalletRecoveryRuntime({
-        ...runtime,
-        source: {
-          accountIndex: selection.accountIndex,
-          kind: "bundle",
-          payload
-        }
-      }),
-    chainId: payload.chainId,
-    defaultAccount: opened,
-    signer: "key",
-    signerAddress: payload.recoverySignerAddress
   }
 }
 

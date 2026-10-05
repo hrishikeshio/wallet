@@ -21,7 +21,7 @@ export type WalletExecutionPermissionPolicy = {
   budgetPeriodSec?: number
   coSignerAddress?: string
   limits?: SliceWalletCheckoutLimits
-  checkoutInstall?: { userOperationHash: Hex; grantNonce?: Hex }
+  checkoutInstall?: { userOperationHash: Hex; grantNonce: Hex }
   enableNonce: string
-  walletPolicy?: SerializedWalletPolicyDescriptor
+  walletPolicy: SerializedWalletPolicyDescriptor
 }

@@ -55,8 +55,8 @@ export type SliceWalletOwnerRequest =
 
 type SliceWalletOwnerPermissionBase = {
   appOrigin: string
-  /** Omitted for legacy first-party permissions. */
-  connectionScope?: string | null
+  /** The OAuth connection the permission belongs to; null for first-party ones. */
+  connectionScope: string | null
   chainId: number
   createdAt: string
   expiresAt: string

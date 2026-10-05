@@ -14,8 +14,6 @@ type RecoveryUserOperation = Awaited<
 
 const authorizationInvalidationRetryMessage =
   "Authorization invalidation could not be confirmed. Retry invalidating app authorizations."
-const obsoleteBatchedRecoveryProposalMessage =
-  "This recovery proposal includes a call outside the installed guardian policy and cannot be executed. Re-propose recovery to continue."
 
 const readAuthorizationEpochOrRetry = async (
   readAuthorizationEpoch: () => Promise<number>
@@ -30,28 +28,18 @@ const readAuthorizationEpochOrRetry = async (
 /** Refuses to execute anything but the rotation the proposal committed to. */
 export const assertSliceWalletRecoveryProposalCallData = async ({
   encodeCalls,
-  invalidationCall,
   proposedCallData,
   rotationCalls
 }: {
   encodeCalls: (calls: readonly SliceWalletRecoveryCall[]) => Promise<Hex>
-  /** The sign-out call an obsolete proposal batched with its rotation. */
-  invalidationCall: SliceWalletRecoveryCall
   proposedCallData: Hex
   rotationCalls: readonly SliceWalletRecoveryCall[]
 }) => {
-  if ((await encodeCalls(rotationCalls)) === proposedCallData) return
-
-  const obsoleteBatchedCallData = await encodeCalls([
-    ...rotationCalls,
-    invalidationCall
-  ])
-  if (obsoleteBatchedCallData === proposedCallData) {
-    throw new Error(obsoleteBatchedRecoveryProposalMessage)
+  if ((await encodeCalls(rotationCalls)) !== proposedCallData) {
+    throw new Error(
+      "The local replacement credential does not match the proposal."
+    )
   }
-  throw new Error(
-    "The local replacement credential does not match the proposal."
-  )
 }
 
 export const executeSliceWalletRecoveryRotation = async (

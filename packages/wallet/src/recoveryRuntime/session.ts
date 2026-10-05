@@ -20,8 +20,6 @@ const isCredential = (value: Partial<SliceWalletRecoverySessionCredential>) =>
 const phases: readonly SliceWalletRecoverySiblingPhase[] = [
   "rotation_proposed",
   "rotation_executed",
-  "id_credential_registered",
-  "id_rotation_proposed",
   "verified"
 ]
 const sessionKeys = new Set([
@@ -31,8 +29,7 @@ const sessionKeys = new Set([
   "credentialPublicKey",
   "idCredential",
   "recoverySignerAddress",
-  "signer",
-  "temporaryCredential"
+  "signer"
 ])
 
 export const parseSliceWalletRecoverySession = (
@@ -51,7 +48,6 @@ export const parseSliceWalletRecoverySession = (
       hexToBytes(parsed.credentialPublicKey as Hex).length !== 65 ||
       !isAddress(parsed.recoverySignerAddress ?? "") ||
       (parsed.signer !== undefined && parsed.signer !== "wallet") ||
-      !isCredential(parsed.temporaryCredential ?? {}) ||
       (parsed.idCredential !== null &&
         !isCredential(parsed.idCredential ?? {})) ||
       !Array.isArray(parsed.accounts) ||
@@ -72,11 +68,10 @@ export const parseSliceWalletRecoverySession = (
         (account.invalidatedEpoch !== undefined &&
           (!Number.isSafeInteger(account.invalidatedEpoch) ||
             account.invalidatedEpoch < 1)) ||
-        (account.temporaryCredential !== undefined &&
-          !isCredential(account.temporaryCredential)) ||
-        (account.verifiedRootPublicKey !== undefined &&
-          (account.phase !== "verified" ||
-            !/^0x04[\da-f]{128}$/i.test(account.verifiedRootPublicKey)))
+        !isCredential(account.temporaryCredential ?? {}) ||
+        (account.phase === "verified"
+          ? !/^0x04[\da-f]{128}$/i.test(account.verifiedRootPublicKey ?? "")
+          : account.verifiedRootPublicKey !== undefined)
       ) {
         return null
       }
@@ -123,7 +118,7 @@ export const loadSliceWalletRecoverySession = ({
     session.recoverySignerAddress.toLowerCase() !==
       recoverySignerAddress.toLowerCase()
   ) {
-    throw new Error("The saved recovery session belongs to another bundle.")
+    throw new Error("The saved recovery session belongs to another recovery.")
   }
   return session
 }
@@ -187,13 +182,9 @@ export const checkpointSliceWalletRecoveryProposal = ({
   const next = {
     ...session,
     accounts: [
-      ...session.accounts
-        .filter((candidate) => candidate.accountIndex !== accountIndex)
-        .map((candidate) => ({
-          ...candidate,
-          temporaryCredential:
-            candidate.temporaryCredential ?? session.temporaryCredential
-        })),
+      ...session.accounts.filter(
+        (candidate) => candidate.accountIndex !== accountIndex
+      ),
       {
         account,
         accountIndex,
@@ -201,8 +192,7 @@ export const checkpointSliceWalletRecoveryProposal = ({
         proposal,
         temporaryCredential: credential
       }
-    ].sort((left, right) => left.accountIndex - right.accountIndex),
-    temporaryCredential: credential
+    ].sort((left, right) => left.accountIndex - right.accountIndex)
   } satisfies SliceWalletRecoverySession
   saveSliceWalletRecoverySession(storage, next)
   return next

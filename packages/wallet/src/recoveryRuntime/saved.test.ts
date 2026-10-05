@@ -12,6 +12,11 @@ import { readSliceWalletSavedRecovery } from "./saved"
 import { sliceWalletRecoverySessionStorageKey } from "./session"
 
 const account = "0x1111111111111111111111111111111111111111" as const
+const temporaryCredential = {
+  credentialId: "replacement-passkey",
+  credentialIdHash: `0x${"44".repeat(32)}`,
+  credentialPublicKey: `0x04${"55".repeat(64)}`
+} as const
 const session = {
   accounts: [
     {
@@ -23,19 +28,15 @@ const session = {
         nonce: "2",
         permissionId: "0x12345678",
         submissionHash: `0x${"88".repeat(32)}`
-      }
+      },
+      temporaryCredential
     }
   ],
   chainId: base.id,
   credentialIdHash: `0x${"22".repeat(32)}`,
   credentialPublicKey: `0x04${"11".repeat(64)}`,
   idCredential: null,
-  recoverySignerAddress: "0x3333333333333333333333333333333333333333",
-  temporaryCredential: {
-    credentialId: "replacement-passkey",
-    credentialIdHash: `0x${"44".repeat(32)}`,
-    credentialPublicKey: `0x04${"55".repeat(64)}`
-  }
+  recoverySignerAddress: "0x3333333333333333333333333333333333333333"
 } satisfies SliceWalletRecoverySession
 
 const storageWith = (value: SliceWalletRecoverySession | null) => {
@@ -169,8 +170,8 @@ describe("saved recovery", () => {
               accountIndex: 2,
               phase: "verified",
               proposal: null,
-              verifiedRootPublicKey:
-                session.temporaryCredential.credentialPublicKey
+              temporaryCredential,
+              verifiedRootPublicKey: temporaryCredential.credentialPublicKey
             }
           ]
         })

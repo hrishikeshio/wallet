@@ -83,9 +83,6 @@ npm install @slicekit/wallet
   credential classification, registry proof, device, root, and recovery
   helpers plus the protocol server surface. It is not an application request
   verifier.
-- `@slicekit/wallet/argon2id`: the Argon2id implementation used to decrypt or
-  create advanced recovery bundles without loading it into the default entry
-  point.
 - `@slicekit/wallet/ceremony-routes`: the canonical embedded-dialog and
   broker-required ceremony route sets.
 
@@ -117,7 +114,7 @@ The retained `factoryVersion` field is a deployment-profile selector, not only a
 
 The Kernel contracts are built from `zerodevapp/kernel` commit `c960b42d2ed4adb0d5328f6e762962debdf8e57a` by `packages/contracts/scripts/build-kernel-release.sh`; see the wallet contracts README. Against that release, a permission's signer install data is `permissionId ‖ execute`, which grants the permission the ERC-7579 `execute` selector alone. ERC-1271 signatures lead with the one-byte validation type: `0x00 ‖ signature` for the passkey root and `0x02 ‖ permissionId ‖ signatures` for a permission, before any ERC-7739 appendix. Kernel and EntryPoint `0.9` accept a validity window strictly after `validAfter` and through `validUntil`, and the session signers refuse to sign at `validAfter`.
 
-Profiles are immutable. A future deployment is added under a new profile ID and new manifest facts; it does not edit r1 or reinterpret a persisted credential. New credentials and recovery bundles store the canonical profile ID. Fixed-format recovery codes have no selector field and therefore default to the current profile; this is defaulting, not alias resolution.
+Profiles are immutable. A future deployment is added under a new profile ID and new manifest facts; it does not edit r1 or reinterpret a persisted credential. New credentials store the canonical profile ID. Fixed-format recovery codes have no selector field and therefore default to the current profile; this is defaulting, not alias resolution.
 
 Recovery restores WebAuthn root authority through the existing timelocked uninstall/install lifecycle. It does not authorize account self-calls, arbitrary module administration, or implementation upgrades. Any future implementation upgrade requires a separate root-authorized ceremony and an independently audited, code-hash-pinned admission target.
 

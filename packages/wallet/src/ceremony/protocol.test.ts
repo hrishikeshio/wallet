@@ -302,9 +302,7 @@ describe("wallet ceremony protocol parser", () => {
       "io_v2_unsupported",
       "popup_blocked",
       "user_activation_expired",
-      "visibility_unstable",
-      "viewport_too_small",
-      "webauthn_unavailable"
+      "visibility_unstable"
     ]) {
       expect(
         parseSliceWalletCeremonyResponse({

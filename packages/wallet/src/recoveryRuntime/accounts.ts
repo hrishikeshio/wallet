@@ -6,14 +6,9 @@ import {
   resolveSliceWalletRecoveryAccount,
   type SliceKernelInstall
 } from "../protocol/index"
-import {
-  resolveSliceWalletDeployment,
-  sliceWalletKernelV4Ep09R1DeploymentProfileId
-} from "../protocol/kernel"
+import { sliceWalletKernelV4Ep09R1DeploymentProfileId } from "../protocol/kernel"
 import { parseSliceWalletRecoveryCode } from "../recoveryCode"
-import { getSliceWalletCredentialIdHash } from "../registry"
 import type { SliceWalletAccountActivity } from "../types/account"
-import type { SliceWalletRecoveryBundlePayload } from "../types/recovery"
 import type {
   SliceWalletRecoveryAccount,
   SliceWalletRecoveryAccountEnumeration
@@ -118,42 +113,6 @@ export const enumerateSliceWalletRecoveryCodeAccounts = async ({
     credentialIdHash: payload.credentialIdHash,
     credentialPublicKey: payload.credentialPublicKey,
     factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-    initConfig
-  })
-}
-
-export const enumerateSliceWalletRecoveryBundleAccounts = async ({
-  payload,
-  ...enumeration
-}: SliceWalletRecoveryAccountEnumeration & {
-  payload: SliceWalletRecoveryBundlePayload
-}) => {
-  const deployment = resolveSliceWalletDeployment({
-    chainId: payload.chainId,
-    factoryVersion: payload.factoryVersion
-  })
-  if (deployment.factory.toLowerCase() !== payload.factory.toLowerCase()) {
-    throw new Error("The recovery bundle factory does not match its profile.")
-  }
-  const credentialIdHash = getSliceWalletCredentialIdHash(payload.credentialId)
-  const { initConfig } = await resolveSliceWalletRecoveryAccount({
-    account: payload.account,
-    accountIndex: Number(payload.accountIndex),
-    chainId: payload.chainId,
-    credential: {
-      credentialIdHash,
-      publicKey: payload.credentialPublicKey
-    },
-    factoryVersion: deployment.profile.id,
-    index: BigInt(payload.accountIndex),
-    recoverySignerAddress: payload.recoverySignerAddress
-  })
-  return enumerate({
-    ...enumeration,
-    chainId: payload.chainId,
-    credentialIdHash,
-    credentialPublicKey: payload.credentialPublicKey,
-    factoryVersion: deployment.profile.id,
     initConfig
   })
 }

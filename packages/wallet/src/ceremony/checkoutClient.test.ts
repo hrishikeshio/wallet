@@ -49,7 +49,7 @@ const setup = (mode: "valid" | "missing" | "nonce" | "hash" | "popup") => {
               port.postMessage({
                 nonce: request.nonce,
                 type: "slice-wallet:popup-required",
-                reason: "webauthn_unavailable",
+                reason: "capability_unsupported",
                 version: 1
               })
               return
@@ -210,7 +210,7 @@ test("uses an explicit popup continuation with the same calls when embedded WebA
       })
     })
     expect(f.window.open).not.toHaveBeenCalled()
-    expect(f.broker.getPending()?.reason).toBe("webauthn_unavailable")
+    expect(f.broker.getPending()?.reason).toBe("capability_unsupported")
     const continuation = f.broker.continueInPopup()
     expect(f.broker.getActivePopup?.()?.kind).toBe("checkout")
     await continuation

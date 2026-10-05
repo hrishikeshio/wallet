@@ -21,6 +21,16 @@ const idCredential = {
   credentialIdHash: `0x${"66".repeat(32)}` as const,
   credentialPublicKey: `0x04${"77".repeat(64)}` as const
 }
+const localCredential = {
+  credentialId: "local-root-passkey",
+  credentialIdHash: `0x${"44".repeat(32)}`,
+  credentialPublicKey: `0x04${"55".repeat(64)}`
+} as const
+const siblingCredential = {
+  credentialId: "sibling-root-passkey",
+  credentialIdHash: `0x${"bb".repeat(32)}`,
+  credentialPublicKey: `0x04${"cc".repeat(64)}`
+} as const
 const session: SliceWalletRecoverySession = {
   accounts: [
     {
@@ -33,25 +43,22 @@ const session: SliceWalletRecoverySession = {
         nonce: "2",
         permissionId: "0x12345678",
         submissionHash: `0x${"88".repeat(32)}`
-      }
+      },
+      temporaryCredential: localCredential
     },
     {
       account: sibling,
       accountIndex: 1,
       phase: "rotation_proposed",
-      proposal: null
+      proposal: null,
+      temporaryCredential: siblingCredential
     }
   ],
   chainId: 8453,
   credentialIdHash: `0x${"22".repeat(32)}`,
   credentialPublicKey: originalKey,
   recoverySignerAddress: "0x3333333333333333333333333333333333333333",
-  idCredential: null,
-  temporaryCredential: {
-    credentialId: "local-root-passkey",
-    credentialIdHash: `0x${"44".repeat(32)}`,
-    credentialPublicKey: `0x04${"55".repeat(64)}`
-  }
+  idCredential: null
 }
 
 const createStorage = () => {
@@ -143,7 +150,7 @@ describe("verified recovery completion", () => {
         accountIndex: 1,
         session: next
       })?.credentialPublicKey
-    ).toBe(session.temporaryCredential.credentialPublicKey)
+    ).toBe(siblingCredential.credentialPublicKey)
     expect(
       parseSliceWalletRecoverySession(
         storage.getItem(sliceWalletRecoverySessionStorageKey)
@@ -175,6 +182,7 @@ describe("verified recovery completion", () => {
       invalidatedEpoch: 3,
       phase: "verified",
       proposal: null,
+      temporaryCredential: localCredential,
       verifiedRootPublicKey: idCredential.credentialPublicKey
     })
     expect(restored.accounts[1]).toEqual(session.accounts[1])
@@ -211,7 +219,7 @@ describe("verified recovery completion", () => {
     })
   })
 
-  it("does not borrow another account checkpoint or a legacy verified phase", async () => {
+  it("does not borrow another account checkpoint", async () => {
     const { restored } = savedCompletion()
     const readRootPublicKey = async () => {
       throw new Error("Unexpected root read")
@@ -226,28 +234,6 @@ describe("verified recovery completion", () => {
         readRootPublicKey,
         readAuthorizationEpoch,
         session: restored
-      })
-    ).toEqual({
-      completed: false,
-      authorizationInvalidationConfirmed: false
-    })
-    expect(
-      await readSliceWalletRecoveryCompletion({
-        account,
-        accountIndex: 0,
-        readRootPublicKey,
-        readAuthorizationEpoch,
-        session: {
-          ...session,
-          accounts: [
-            {
-              account,
-              accountIndex: 0,
-              phase: "verified",
-              proposal: session.accounts[0]?.proposal ?? null
-            }
-          ]
-        }
       })
     ).toEqual({
       completed: false,
@@ -288,7 +274,7 @@ describe("verified recovery completion", () => {
         recoverySignerAddress: session.recoverySignerAddress,
         storage
       })
-    ).toThrow("another bundle")
+    ).toThrow("another recovery")
     for (const invalidatedEpoch of [-1, 0, 1.5]) {
       expect(
         parseSliceWalletRecoverySession(

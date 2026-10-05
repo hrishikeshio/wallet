@@ -13,7 +13,6 @@ await buildPackage({
     "./src/protocol/kernel.ts",
     "./src/protocol/policy.ts",
     "./src/execution.ts",
-    "./src/argon2id.ts",
     "./src/ceremonyRoutes.ts",
     "./src/frame.ts",
     "./src/permissions.ts",

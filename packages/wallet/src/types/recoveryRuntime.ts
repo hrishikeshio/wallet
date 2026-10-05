@@ -19,15 +19,12 @@ import type { SliceWalletCeremonyMode } from "./ceremony"
 import type { SliceWalletCeremonyBroker } from "./pendingCeremony"
 import type {
   SliceRecoveryProposalStatus,
-  SliceWalletRecoveryBundlePayload,
   SliceWalletRecoveryCall
 } from "./recovery"
 
 export type SliceWalletRecoverySiblingPhase =
   | "rotation_proposed"
   | "rotation_executed"
-  | "id_credential_registered"
-  | "id_rotation_proposed"
   | "verified"
 
 export type SliceWalletRecoveryProposalRecord = {
@@ -54,7 +51,9 @@ export type SliceWalletRecoverySession = {
     invalidatedEpoch?: number
     phase: SliceWalletRecoverySiblingPhase
     proposal: SliceWalletRecoveryProposalRecord | null
-    temporaryCredential?: SliceWalletRecoverySessionCredential
+    /** The replacement passkey this account's proposal installs. */
+    temporaryCredential: SliceWalletRecoverySessionCredential
+    /** The root a verified recovery installed; set exactly when verified. */
     verifiedRootPublicKey?: Hex
   }[]
   chainId: number
@@ -64,7 +63,6 @@ export type SliceWalletRecoverySession = {
   idCredential: SliceWalletRecoverySessionCredential | null
   /** A wallet signs this recovery; absent for a recovery key. */
   signer?: "wallet"
-  temporaryCredential: SliceWalletRecoverySessionCredential
 }
 
 /** A started proposal: what to read its state with and what it installs. */
@@ -212,11 +210,6 @@ export type SliceWalletRecoveryRegistration = (input: {
 }) => Promise<void>
 
 export type SliceWalletRecoveryRuntimeSource =
-  | {
-      accountIndex?: number
-      kind: "bundle"
-      payload: SliceWalletRecoveryBundlePayload
-    }
   | {
       accountIndex?: number
       allowedChainIds: readonly number[]

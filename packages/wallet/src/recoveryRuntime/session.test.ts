@@ -18,8 +18,6 @@ const recoverySignerAddress =
 const phases: readonly SliceWalletRecoverySiblingPhase[] = [
   "rotation_proposed",
   "rotation_executed",
-  "id_credential_registered",
-  "id_rotation_proposed",
   "verified"
 ]
 
@@ -42,6 +40,12 @@ const createStorage = (initial?: string) => {
   } satisfies Storage
 }
 
+const temporaryCredential = {
+  credentialId: "temporary-recovery-credential",
+  credentialIdHash: `0x${"44".repeat(32)}`,
+  credentialPublicKey: `0x04${"55".repeat(64)}`
+} as const
+
 const createSession = (phase = phases[0]): SliceWalletRecoverySession => ({
   accounts: [
     {
@@ -53,19 +57,18 @@ const createSession = (phase = phases[0]): SliceWalletRecoverySession => ({
         nonce: "1",
         permissionId: "0x12345678",
         submissionHash: `0x${"33".repeat(32)}`
-      }
+      },
+      temporaryCredential,
+      ...(phase === "verified"
+        ? { verifiedRootPublicKey: temporaryCredential.credentialPublicKey }
+        : {})
     }
   ],
   chainId: 8453,
   credentialIdHash,
   credentialPublicKey,
   recoverySignerAddress,
-  idCredential: null,
-  temporaryCredential: {
-    credentialId: "temporary-recovery-credential",
-    credentialIdHash: `0x${"44".repeat(32)}`,
-    credentialPublicKey: `0x04${"55".repeat(64)}`
-  }
+  idCredential: null
 })
 
 describe("recovery session checkpoints", () => {
@@ -89,7 +92,7 @@ describe("recovery session checkpoints", () => {
     }
   })
 
-  it("refuses a session from another recovery bundle", () => {
+  it("refuses a session from another recovery key", () => {
     const serialized = JSON.stringify(createSession())
     const storage = createStorage(serialized)
     expect(() =>
@@ -100,7 +103,7 @@ describe("recovery session checkpoints", () => {
         recoverySignerAddress,
         storage
       })
-    ).toThrow("another bundle")
+    ).toThrow("another recovery")
   })
 
   it("refuses a session re-unlocked with a different recovery signer", () => {
@@ -114,7 +117,7 @@ describe("recovery session checkpoints", () => {
         recoverySignerAddress: "0x3333333333333333333333333333333333333333",
         storage
       })
-    ).toThrow("another bundle")
+    ).toThrow("another recovery")
   })
 
   it("reissues an expired registry challenge once while resuming registration", async () => {
@@ -164,5 +167,21 @@ describe("recovery session checkpoints", () => {
         JSON.stringify({ ...createSession(), version: 1 })
       )
     ).toBeNull()
+  })
+
+  it("requires each account's replacement passkey and a verified root's key", () => {
+    const [account] = createSession().accounts
+    const [verified] = createSession("verified").accounts
+    for (const accounts of [
+      [{ ...account, temporaryCredential: undefined }],
+      [{ ...verified, verifiedRootPublicKey: undefined }],
+      [{ ...account, verifiedRootPublicKey: credentialPublicKey }]
+    ]) {
+      expect(
+        parseSliceWalletRecoverySession(
+          JSON.stringify({ ...createSession(), accounts })
+        )
+      ).toBeNull()
+    }
   })
 })

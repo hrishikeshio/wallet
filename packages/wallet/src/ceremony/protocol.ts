@@ -133,9 +133,7 @@ const popupRequiredReasons = new Set([
   "io_v2_unsupported",
   "popup_blocked",
   "user_activation_expired",
-  "viewport_too_small",
-  "visibility_unstable",
-  "webauthn_unavailable"
+  "visibility_unstable"
 ])
 
 const stringArray = (

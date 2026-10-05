@@ -11,6 +11,27 @@ import {
 
 const account = "0x1000000000000000000000000000000000000001" as Address
 
+/** Writes records into the signer database at `version`, as a build would. */
+const putRawRecords = (
+  indexedDb: IDBFactory,
+  version: number,
+  records: readonly object[]
+) =>
+  new Promise<void>((resolve, reject) => {
+    const request = indexedDb.open("slice-wallet-signer", version)
+    request.addEventListener("upgradeneeded", () => {
+      const store = request.result.createObjectStore("sessions", {
+        keyPath: "id"
+      })
+      for (const record of records) store.put(record)
+    })
+    request.addEventListener("success", () => {
+      request.result.close()
+      resolve()
+    })
+    request.addEventListener("error", () => reject(request.error))
+  })
+
 describe("signer-frame session store", () => {
   it("partitions records by normalized app origin", async () => {
     const keyPair = await generateSliceWalletP256KeyPair()
@@ -147,96 +168,70 @@ describe("signer-frame session store", () => {
     ).resolves.toMatchObject({ session: { signerId: second.signerId } })
   })
 
-  it("reads legacy management records and collects expired IndexedDB sessions", async () => {
+  it("starts an older database version empty", async () => {
+    const indexedDb = new IDBFactory()
+    // An older version's store, holding a record in the current shape.
+    await putRawRecords(indexedDb, 1, [
+      {
+        id: `unlock:https://shop.example:${account.toLowerCase()}`,
+        recordType: "unlock",
+        schemaVersion: 2,
+        unlocked: true
+      }
+    ])
+    const store = createSliceWalletIndexedDbSessionStore(indexedDb)
+    await expect(
+      store.isAccountUnlocked("https://shop.example", account)
+    ).resolves.toBe(false)
+  })
+
+  it("collects expired IndexedDB sessions", async () => {
     const indexedDb = new IDBFactory()
     const keyPair = await generateSliceWalletP256KeyPair()
-    const legacyPolicy = {
+    const policy = {
       account,
-      chainId: 8453,
-      grantKind: "management",
       calls: [
         {
-          parameterRules: [
-            {
-              condition: "equal",
-              offset: 0,
-              params: [
-                "0x0000000000000000000000000000000000000000000000000000000000000000"
-              ]
-            }
-          ],
+          parameterRules: [],
           selector: "0x00000000",
           target: account,
           valueLimit: 0n
         }
       ],
+      chainId: 8453,
+      grantKind: "management",
       validAfter: 100,
-      validUntil: 4_000_000_000,
+      validUntil: 200,
       version: 1
     } as const
-    const legacySession = {
+    const session = {
       account,
       chainId: 8453,
-      expiresAt: 4_000_000_000,
+      expiresAt: policy.validUntil,
       grantKind: "management",
-      permissionId: getWalletPermissionId(legacyPolicy, keyPair.signerId),
-      policy: legacyPolicy,
+      permissionId: getWalletPermissionId(policy, keyPair.signerId),
+      policy,
       publicKey: keyPair.publicKeyHex,
       signerId: keyPair.signerId
-    } as const
-    await new Promise<void>((resolve, reject) => {
-      const request = indexedDb.open("slice-wallet-signer")
-      request.addEventListener("upgradeneeded", () => {
-        request.result.createObjectStore("sessions", { keyPath: "id" })
-      })
-      request.addEventListener("success", () => {
-        const database = request.result
-        const transaction = database.transaction("sessions", "readwrite")
-        transaction.objectStore("sessions").put({
-          appOrigin: "https://shop.example",
-          id: `https://shop.example:${account.toLowerCase()}:8453:management`,
-          privateKey: keyPair.privateKey,
-          session: legacySession
-        })
-        transaction.objectStore("sessions").put({
-          appOrigin: "https://shop.example",
-          id: `https://shop.example:${account.toLowerCase()}:8453:generic`,
-          privateKey: keyPair.privateKey,
-          session: {
-            ...legacySession,
-            expiresAt: 200,
-            grantKind: "generic",
-            policy: {
-              ...legacySession.policy,
-              grantKind: "generic",
-              validUntil: 200
-            }
-          }
-        })
-        transaction.addEventListener("complete", () => {
-          database.close()
-          resolve()
-        })
-        transaction.addEventListener("error", () => reject(transaction.error))
-      })
-      request.addEventListener("error", () => reject(request.error))
-    })
+    } as const satisfies SliceWalletFrameSession
+    await putRawRecords(indexedDb, 2, [
+      {
+        appOrigin: "https://shop.example",
+        id: `https://shop.example:${account.toLowerCase()}:8453:management`,
+        privateKey: keyPair.privateKey,
+        recordType: "session",
+        schemaVersion: 2,
+        session
+      }
+    ])
     const store = createSliceWalletIndexedDbSessionStore(indexedDb)
-
     await expect(
-      store.get("https://shop.example", {
-        account,
-        chainId: 8453,
-        grantKind: "management"
-      })
-    ).resolves.toMatchObject({ session: { grantKind: "management" } })
+      store.get("https://shop.example", session)
+    ).resolves.toMatchObject({ session: { signerId: keyPair.signerId } })
+    await new Promise((resolve) => setTimeout(resolve, 75))
     await expect(
-      store.get("https://shop.example", {
-        account,
-        chainId: 8453,
-        grantKind: "generic"
-      })
-    ).resolves.toBeNull()
+      store.getState("https://shop.example", session)
+    ).resolves.toEqual({ status: "missing" })
   })
 
   it("keeps the store usable when best-effort garbage collection fails", async () => {

@@ -1,19 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
-import {
-  predictSliceWalletKernelAccountAddress,
-  sliceWalletKernelAddresses
-} from "../protocol/index"
-import { sliceWalletKernelV4Ep09R1DeploymentProfileId } from "../protocol/kernel"
+import { predictSliceWalletKernelAccountAddress } from "../protocol/index"
 import { encodeSliceWalletRecoveryCode } from "../recoveryCode"
 import { getSliceWalletCredentialIdHash } from "../registry"
 import type { SliceWalletAccountActivityBatchRequest } from "../types/account"
-import type { SliceWalletRecoveryBundlePayload } from "../types/recovery"
-import {
-  enumerateSliceWalletRecoveryBundleAccounts,
-  enumerateSliceWalletRecoveryCodeAccounts
-} from "./accounts"
+import { enumerateSliceWalletRecoveryCodeAccounts } from "./accounts"
 
 const credentialId = "AQIDBAUGBwgJCgsMDQ4PEA"
 const credentialPublicKey = `0x04${"22".repeat(64)}` as const
@@ -41,42 +33,7 @@ const batchFetch =
     }))
 
 describe("recovery account enumeration", () => {
-  it("keeps inactive account index zero in the default result", async () => {
-    const account = await predictSliceWalletKernelAccountAddress({
-      chainId: base.id,
-      credential,
-      index: 0n,
-      recoverySignerAddress
-    })
-    const payload = {
-      account,
-      accountIndex: "0",
-      chainId: base.id,
-      credentialId,
-      credentialPublicKey,
-      factory: sliceWalletKernelAddresses.factory,
-      factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-      recoveryPermissionId: "0x12345678",
-      recoveryPrivateKey,
-      recoverySignerAddress
-    } satisfies SliceWalletRecoveryBundlePayload
-
-    const rows = await enumerateSliceWalletRecoveryBundleAccounts({
-      batchFetch: batchFetch(),
-      payload
-    })
-
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ account, accountIndex: 0 })
-    await expect(
-      enumerateSliceWalletRecoveryBundleAccounts({
-        batchFetch: batchFetch(),
-        payload: { ...payload, factoryVersion: "4.0" }
-      })
-    ).rejects.toThrow("Unknown Slice Wallet deployment profile")
-  })
-
-  it("lists every sibling a recovery key holds funds in, or all of them", async () => {
+  it("lists index zero and every sibling a recovery key holds funds in, or all of them", async () => {
     const account = await predictSliceWalletKernelAccountAddress({
       chainId: base.id,
       credential,

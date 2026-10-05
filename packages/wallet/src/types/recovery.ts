@@ -63,50 +63,11 @@ export type RecoveryUserOperationGas = {
   verificationGasLimit: bigint
 }
 
-export type SliceWalletRecoveryBundlePayload = {
-  account: Address
-  accountIndex: string
-  chainId: number
-  credentialId: string
-  credentialPublicKey: Hex
-  factory: Address
-  factoryVersion: string
-  recoveryPermissionId: Hex
-  recoveryPrivateKey: Hex
-  recoverySignerAddress: Address
-}
-
 export type SliceWalletRecoveryCall = {
   data: Hex
   to: Address
   value: bigint
 }
-
-export type SliceWalletRecoveryBundleEnvelope = {
-  account: Address
-  chainId: number
-  cipher: {
-    ciphertext: Hex
-    iv: Hex
-    name: "AES-256-GCM"
-    tagLength: 128
-  }
-  kdf: {
-    iterations: number
-    memoryKiB: number
-    name: "argon2id"
-    parallelism: number
-    salt: Hex
-  }
-}
-
-export type SliceWalletArgon2id = (input: {
-  iterations: number
-  memoryKiB: number
-  parallelism: number
-  passphrase: string
-  salt: Uint8Array
-}) => Promise<Uint8Array>
 
 export type SliceWalletRecoveryJsonValue =
   | boolean

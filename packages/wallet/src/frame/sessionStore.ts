@@ -47,7 +47,6 @@ type PersistedAccountUnlock = {
   schemaVersion: typeof recordSchemaVersion
   unlocked: true
 }
-type LegacyPersistedSession = SliceWalletStoredSession & { id: string }
 
 const requestResult = <T>(request: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
@@ -96,57 +95,14 @@ const grantMetadata = (
   signerId: record.session.signerId
 })
 
-const migrateLegacyRecords = (store: IDBObjectStore) => {
-  const request = store.openCursor()
-  request.addEventListener("success", () => {
-    const cursor = request.result
-    if (cursor === null) return
-    const value = cursor.value as
-      | LegacyPersistedSession
-      | PersistedAccountUnlock
-    try {
-      if ("session" in value && typeof value.id === "string") {
-        const record: PersistedSession = {
-          ...value,
-          appOrigin: normalizeOrigin(value.appOrigin),
-          recordType: "session",
-          schemaVersion: recordSchemaVersion
-        }
-        cursor.update(record)
-        if (!value.id.endsWith(":pending")) {
-          const metadata = grantMetadata(record, false)
-          store.put({
-            ...metadata,
-            id: getGrantRecordKey(record.appOrigin, record.session),
-            recordType: "grant",
-            schemaVersion: recordSchemaVersion
-          } satisfies PersistedGrant)
-        }
-      } else if ("unlocked" in value) {
-        cursor.update({
-          ...value,
-          recordType: "unlock",
-          schemaVersion: recordSchemaVersion
-        } satisfies PersistedAccountUnlock)
-      } else {
-        cursor.delete()
-      }
-    } catch {
-      cursor.delete()
-    }
-    cursor.continue()
-  })
-}
-
 const openDatabase = (indexedDb: IDBFactory) => {
   const request = indexedDb.open(databaseName, databaseVersion)
-  request.addEventListener("upgradeneeded", (event) => {
-    const store = request.result.objectStoreNames.contains(objectStoreName)
-      ? request.transaction?.objectStore(objectStoreName)
-      : request.result.createObjectStore(objectStoreName, { keyPath: "id" })
-    if (store !== undefined && event.oldVersion < databaseVersion) {
-      migrateLegacyRecords(store)
-    }
+  // Records of an older version are never read: its store starts empty.
+  request.addEventListener("upgradeneeded", () => {
+    const database = request.result
+    if (database.objectStoreNames.contains(objectStoreName))
+      database.deleteObjectStore(objectStoreName)
+    database.createObjectStore(objectStoreName, { keyPath: "id" })
   })
   return requestResult(request)
 }
@@ -161,21 +117,11 @@ const validPrivateKey = (key: CryptoKey) =>
   key.usages[0] === "sign"
 
 const parseSession = (
-  value: LegacyPersistedSession | PersistedSession | undefined,
+  record: PersistedSession | undefined,
   expectedId: string
 ) => {
-  const record =
-    value === undefined
-      ? null
-      : "recordType" in value
-        ? value
-        : ({
-            ...value,
-            recordType: "session",
-            schemaVersion: recordSchemaVersion
-          } satisfies PersistedSession)
   if (
-    record === null ||
+    record === undefined ||
     record.id !== expectedId ||
     record.recordType !== "session" ||
     record.schemaVersion !== recordSchemaVersion ||
@@ -229,7 +175,6 @@ const parseGrant = (value: PersistedGrant | undefined, expectedId: string) => {
 
 const readPersistedSession = async (store: IDBObjectStore, id: string) => {
   const direct = (await requestResult(store.get(id))) as
-    | LegacyPersistedSession
     | PersistedSession
     | undefined
   return parseSession(direct, id)
@@ -242,7 +187,7 @@ const readPersistedState = async (
 ): Promise<SliceWalletSessionState> => {
   const id = getRecordKey(appOrigin, key)
   const directRequest = requestResult(store.get(id)) as Promise<
-    LegacyPersistedSession | PersistedSession | undefined
+    PersistedSession | undefined
   >
   const metadataId = getGrantRecordKey(appOrigin, key)
   const metadataRequest = requestResult(store.get(metadataId)) as Promise<
@@ -254,19 +199,7 @@ const readPersistedState = async (
   ])
   const metadata = parseGrant(rawMetadata, metadataId)
   const record = parseSession(direct, id)
-  if (record !== null) {
-    if (direct !== undefined && !("recordType" in direct)) store.put(record)
-    if (metadata === null && !id.endsWith(":pending")) {
-      const restoredMetadata = grantMetadata(record, false)
-      store.put({
-        ...restoredMetadata,
-        id: metadataId,
-        recordType: "grant",
-        schemaVersion: recordSchemaVersion
-      } satisfies PersistedGrant)
-    }
-    return { record, status: "available" }
-  }
+  if (record !== null) return { record, status: "available" }
   if (direct !== undefined) store.delete(id)
   if (rawMetadata !== undefined && metadata === null) store.delete(metadataId)
   if (
