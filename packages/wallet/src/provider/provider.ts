@@ -49,7 +49,14 @@ type ProviderRuntime = Omit<
   requestExtension: (
     extension: Parameters<FullProviderRuntime["requestExtension"]>[0]
   ) => ReturnType<FullProviderRuntime["requestExtension"]>
-  switchAccount: () => Promise<{ rootAccount: { address: Address } }>
+  switchAccount: (
+    extension?: Parameters<FullProviderRuntime["switchAccount"]>[0]
+  ) => Promise<{
+    extension?: Awaited<
+      ReturnType<FullProviderRuntime["switchAccount"]>
+    >["extension"]
+    wallet: { rootAccount: { address: Address } }
+  }>
   waitForSuccessfulUserOperation: (
     hash: Hex,
     chainId?: number
@@ -440,10 +447,12 @@ export const createSliceWalletProviderInternal = (
     }
   }
 
-  const switchAccount = async () => {
+  const switchAccount: SliceWalletEip1193Provider["switchAccount"] = async (
+    extension
+  ) => {
     const before = await runtime.getAccounts()
-    const wallet = await runtime.switchAccount()
-    const account = wallet.rootAccount.address
+    const result = await runtime.switchAccount(extension)
+    const account = result.wallet.rootAccount.address
     if (
       before[0] === undefined ||
       before[0].toLowerCase() !== account.toLowerCase()
@@ -451,7 +460,10 @@ export const createSliceWalletProviderInternal = (
       emit("accountsChanged", [account])
     }
     syncAccountName()
-    return account
+    return {
+      account,
+      ...(result.extension === undefined ? {} : { extension: result.extension })
+    }
   }
 
   const connectWithExtension: SliceWalletEip1193Provider["connectWithExtension"] =
@@ -537,7 +549,7 @@ export const createSliceWalletProviderInternal = (
     }
     if (method === "wallet_switchAccount") {
       assertNoParams(params, method)
-      return switchAccount()
+      return (await switchAccount()).account
     }
     if (method === "wallet_requestPermissions") {
       assertEthAccountsRequest(params)

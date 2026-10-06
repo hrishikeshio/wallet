@@ -2492,22 +2492,34 @@ export const createSliceWalletProviderRuntime = (
     return failures
   }
 
-  const switchAccount = () =>
+  /**
+   * Opens the account chooser. With the app's session request, the chooser's
+   * ceremony also returns its result, so the chosen account ends signed in
+   * exactly as a connection does.
+   */
+  const switchAccount = (extension?: SliceWalletCeremonyExtensionInput) =>
     withSwitchMutex(async () => {
       accountGeneration += 1
       const generation = accountGeneration
       const { storage } = getBrowserDependencies(config)
       const snapshot = readStoredSliceWalletAccount(storage)
-      if (snapshot === null) return getChainRuntime().connect()
+      if (snapshot === null)
+        return extension === undefined
+          ? { extension: undefined, wallet: await getChainRuntime().connect() }
+          : getChainRuntime().connectWithExtension(extension)
 
       ceremonyBroker.cancel()
       destroyChainRuntimes()
       try {
         const runtime = getChainRuntime()
-        const selection = await runtime.chooseAccount()
+        const selection = await runtime.chooseAccount(extension)
         if (accountGeneration !== generation) {
           throw new Error("Wallet account switch was superseded.")
         }
+        const commit = () => ({
+          extension: selection.connected.extension,
+          wallet: runtime.commitAccount(selection)
+        })
         if (
           isAddressEqual(
             selection.connected.accountAddress,
@@ -2515,7 +2527,7 @@ export const createSliceWalletProviderRuntime = (
           ) &&
           selection.connected.accountIndex === snapshot.accountIndex
         ) {
-          return runtime.commitAccount(selection)
+          return commit()
         }
         const revocationResults = await Promise.allSettled(
           [...chainConfigs.keys()].map((chainId) =>
@@ -2540,7 +2552,7 @@ export const createSliceWalletProviderRuntime = (
             snapshot.accountAddress
           )
         }
-        return runtime.commitAccount(selection)
+        return commit()
       } catch (error) {
         destroyChainRuntimes()
         try {

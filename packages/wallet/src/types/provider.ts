@@ -92,7 +92,13 @@ export type SliceWalletEip1193Provider = {
   subscribePendingCeremony: (
     listener: (pending: SliceWalletPendingCeremony | null) => void
   ) => () => void
-  switchAccount: () => Promise<Address>
+  /**
+   * Opens the account chooser. With the app's session request, its result
+   * comes back with the chosen account, as `connectWithExtension` returns it.
+   */
+  switchAccount: (
+    extension?: SliceWalletCeremonyExtensionInput
+  ) => Promise<SliceWalletExtensionConnectResult>
 }
 
 export type SliceWalletTransportOverrides = {

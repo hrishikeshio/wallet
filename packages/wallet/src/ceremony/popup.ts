@@ -416,10 +416,7 @@ const createInlineIframeSurface = ({
   if (mount.className !== undefined) root.className = mount.className
 
   const iframe = document.createElement("iframe")
-  const funding = url.pathname === "/dialog/fund"
-  iframe.allow = funding
-    ? `clipboard-write ${origin}`
-    : `publickey-credentials-get ${origin}`
+  iframe.allow = `publickey-credentials-get ${origin}`
   iframe.referrerPolicy = "no-referrer"
   iframe.sandbox.add(
     "allow-forms",
@@ -430,7 +427,7 @@ const createInlineIframeSurface = ({
     sliceWalletStorageAccessSandboxToken
   )
   iframe.src = url.href
-  iframe.title = funding ? "Slice ID funding" : "Secure Slice checkout"
+  iframe.title = "Secure Slice checkout"
   Object.assign(iframe.style, {
     border: "0",
     display: "block",
@@ -462,9 +459,7 @@ const createInlineIframeSurface = ({
       closed = true
       onClose()
       root.inert = true
-      // The host funding dialog can finish its exit while its channel is already closed.
-      if (funding) setTimeout(() => root.remove(), 180)
-      else root.remove()
+      root.remove()
     },
     get closed() {
       if (closed || root.isConnected) return closed

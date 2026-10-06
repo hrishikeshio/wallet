@@ -2020,7 +2020,7 @@ describe("multichain provider runtime routing", () => {
     resolveHydration({ rootAccount: { address: account } })
     await staleHydration
 
-    expect(switched.rootAccount.address).toBe(secondAccount)
+    expect(switched.wallet.rootAccount.address).toBe(secondAccount)
     expect(readStoredSliceWalletAccount(storage)?.accountAddress).toBe(
       secondAccount
     )
@@ -2101,6 +2101,34 @@ describe("multichain provider runtime routing", () => {
     await runtime.switchAccount()
 
     await expect(pending).rejects.toThrow("cancelled")
+  })
+
+  test("the chooser carries the app's session request and returns its result with B", async () => {
+    const session = { pendingId: "switch", status: "granted" } as const
+    const selection = {
+      connected: {
+        ...storedAccount(secondAccount),
+        accountIndex: 1,
+        extension: session
+      }
+    }
+    const chooseAccount = mock(async () => selection as never)
+    const fixture = createRuntimeFixture(() => ({
+      chooseAccount,
+      commitAccount: mock(() => {
+        writeStoredSliceWalletAccount(storage, selection.connected)
+        return { rootAccount: { address: secondAccount } } as never
+      })
+    }))
+    const runtime = createSliceWalletProviderRuntime(config, fixture)
+    writeStoredSliceWalletAccount(storage, storedAccount(account))
+    const extension = { prepare: async () => ({ pendingId: "switch" }) }
+
+    const switched = await runtime.switchAccount(extension)
+
+    expect(chooseAccount).toHaveBeenCalledWith(extension)
+    expect(switched.extension).toEqual(session)
+    expect(switched.wallet.rootAccount.address).toBe(secondAccount)
   })
 
   test("keeps A when the account chooser is cancelled", async () => {

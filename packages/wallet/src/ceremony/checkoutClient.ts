@@ -39,6 +39,11 @@ export const signSliceWalletCheckout = async ({
 }: CreateSliceWalletCheckoutSignerParameters): Promise<SliceWalletSignedCheckout> => {
   const nonce = createSliceWalletCeremonyNonce(window)
   const run = async (mode: "iframe" | "popup") => {
+    // Only a frame mounted in the app's own page is the embedded checkout
+    // frame. Without one, the iframe is Slice ID's hosted dialog, which stays
+    // hidden until Slice ID reveals it: a trusted checkout it approves without
+    // review then shows nothing behind the passkey prompt.
+    const checkoutFrame = mode === "iframe" && inlineMount !== undefined
     const request = parseSliceWalletCheckoutRequest({
       account,
       calls: calls.map((call) => ({
@@ -50,7 +55,7 @@ export const signSliceWalletCheckout = async ({
       expiresAt,
       ...(fasterCheckout === undefined ? {} : { fasterCheckout }),
       nonce,
-      ...(mode === "iframe" ? { surface: "checkout_frame" } : {}),
+      ...(checkoutFrame ? { surface: "checkout_frame" } : {}),
       type: "slice-wallet:checkout-request",
       version: 1
     })
@@ -61,11 +66,12 @@ export const signSliceWalletCheckout = async ({
       ceremonyKind: "checkout",
       document,
       idOrigin,
-      ...(mode === "iframe" ? { inlineMount } : {}),
+      ...(checkoutFrame ? { inlineMount } : {}),
       mode,
       nonce,
-      path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}${mode === "iframe" ? "&checkoutFrame=1" : ""}`,
+      path: `/ceremony/root?account=${encodeURIComponent(account)}&chainId=${chainId}${checkoutFrame ? "&checkoutFrame=1" : ""}`,
       popupName: "slice-checkout",
+      revealOnReady: checkoutFrame,
       window
     })
     let prepared: SliceWalletSignedCheckout["userOperation"] | null = null

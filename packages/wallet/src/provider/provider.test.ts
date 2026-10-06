@@ -1,7 +1,11 @@
 import { describe, expect, mock, test } from "bun:test"
 import { type Address, numberToHex } from "viem"
 import { base, optimism } from "viem/chains"
-import type { SliceWalletProviderValue } from "../types"
+import type { SliceWalletProtocolValue } from "../protocol/index"
+import type {
+  SliceWalletCeremonyExtensionInput,
+  SliceWalletProviderValue
+} from "../types"
 import type { SliceWalletProviderConfig } from "../types/providerInternal"
 import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
 import { SliceWalletProviderRpcError } from "./errors"
@@ -133,7 +137,13 @@ const createRuntime = () => {
     signMessage: mock(async () => userOperationHash),
     signTypedData: mock(async () => userOperationHash),
     supportedChainIds: [base.id, optimism.id],
-    switchAccount: mock(async () => ({ rootAccount: { address: account } })),
+    switchAccount: mock(
+      async (_extension?: SliceWalletCeremonyExtensionInput) =>
+        ({ wallet: { rootAccount: { address: account } } }) as {
+          extension?: SliceWalletProtocolValue
+          wallet: { rootAccount: { address: Address } }
+        }
+    ),
     switchChain: mock((nextChainId: number) => {
       if (nextChainId !== base.id && nextChainId !== optimism.id) {
         throw new SliceWalletProviderRpcError(4902, "Unsupported chain.")
@@ -619,7 +629,7 @@ describe("Slice Wallet provider dispatch", () => {
 
     const next = "0x0000000000000000000000000000000000000003" as const
     runtime.switchAccount.mockImplementation(async () => ({
-      rootAccount: { address: next }
+      wallet: { rootAccount: { address: next } }
     }))
     expect(await request(provider, "wallet_switchAccount", [])).toBe(next)
     expect(events).toEqual([[next]])
@@ -631,6 +641,22 @@ describe("Slice Wallet provider dispatch", () => {
       "chooser cancelled"
     )
     expect(events).toEqual([[next]])
+  })
+
+  test("a switch carrying the app's session request returns its result with the chosen account", async () => {
+    const { provider, runtime } = createProvider()
+    const next = "0x0000000000000000000000000000000000000004" as const
+    const session = { status: "granted" } as const
+    runtime.switchAccount.mockImplementation(async () => ({
+      extension: session,
+      wallet: { rootAccount: { address: next } }
+    }))
+    const extension = { prepare: async () => ({ pendingId: "switch" }) }
+    expect(await provider.switchAccount(extension)).toEqual({
+      account: next,
+      extension: session
+    })
+    expect(runtime.switchAccount).toHaveBeenLastCalledWith(extension)
   })
 
   test("accepts configured add-chain requests and rejects unknown chains", async () => {

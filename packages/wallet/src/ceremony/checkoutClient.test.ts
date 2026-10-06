@@ -9,7 +9,18 @@ import {
   parseSliceWalletCheckoutRequest
 } from "./checkoutProtocol"
 
-const setup = (mode: "valid" | "missing" | "nonce" | "hash" | "popup") => {
+const setup = (
+  mode: "valid" | "missing" | "nonce" | "hash" | "popup",
+  {
+    inline = true,
+    reveal = false
+  }: {
+    /** The app mounts the checkout frame in its own page. */
+    inline?: boolean
+    /** Slice ID reveals the hosted dialog for review before signing. */
+    reveal?: boolean
+  } = {}
+) => {
   const {
     request: { account, calls },
     userOperation
@@ -54,6 +65,12 @@ const setup = (mode: "valid" | "missing" | "nonce" | "hash" | "popup") => {
               })
               return
             }
+            if (reveal)
+              port.postMessage({
+                nonce: request.nonce,
+                type: "slice-wallet:ceremony-reveal",
+                version: 1
+              })
             if (mode !== "missing")
               port.postMessage({
                 nonce: mode === "nonce" ? zeroHash : request.nonce,
@@ -109,6 +126,17 @@ const setup = (mode: "valid" | "missing" | "nonce" | "hash" | "popup") => {
     appendChild: () => iframe,
     remove: () => {
       surfaceRoot.isConnected = false
+    },
+    setAttribute: () => undefined
+  })
+  // Every visibility the hosted dialog's root took, in order.
+  const visibility: string[] = []
+  let shown = "hidden"
+  Object.defineProperty(surfaceRoot.style, "visibility", {
+    get: () => shown,
+    set: (value: string) => {
+      shown = value
+      visibility.push(value)
     }
   })
   const container = Object.assign({} as HTMLElement, {
@@ -119,7 +147,14 @@ const setup = (mode: "valid" | "missing" | "nonce" | "hash" | "popup") => {
     }
   })
   const document = Object.assign({} as Document, {
-    createElement: (tag: string) => (tag === "iframe" ? iframe : surfaceRoot)
+    body: {
+      appendChild: () => {
+        ready(embedded)
+        return surfaceRoot
+      }
+    },
+    createElement: (tag: string) => (tag === "iframe" ? iframe : surfaceRoot),
+    querySelector: () => null
   })
   const window = Object.assign({} as Window, {
     crypto: globalThis.crypto,
@@ -145,7 +180,7 @@ const setup = (mode: "valid" | "missing" | "nonce" | "hash" | "popup") => {
     expiresAt: Date.now() + 60_000,
     document,
     idOrigin: "https://id.slice.so",
-    inlineMount: { container },
+    ...(inline ? { inlineMount: { container } } : {}),
     window,
     ceremonyBroker: broker
   })
@@ -157,6 +192,7 @@ const setup = (mode: "valid" | "missing" | "nonce" | "hash" | "popup") => {
     result,
     sandboxTokens,
     userOperation,
+    visibility,
     window,
     close: () => {
       broker.cancel()
@@ -181,6 +217,35 @@ test("immediately mounts the native checkout and binds preparation to its final 
     expect(signed.signature).toBe("0x1234")
     expect(f.window.open).not.toHaveBeenCalled()
     expect(f.broker.getActivePopup?.()).toBeNull()
+  } finally {
+    f.close()
+  }
+})
+
+test("without a frame in the app's page, the hosted dialog stays hidden unless Slice ID reveals it", async () => {
+  const f = setup("valid", { inline: false })
+  try {
+    // Slice ID's own dialog, never the embedded checkout frame.
+    expect(f.iframe.src).toContain("/dialog/root?")
+    expect(f.iframe.src).not.toContain("checkoutFrame")
+    const signed = await f.result
+    expect(f.received).toHaveLength(1)
+    expect(f.received[0].surface).toBeUndefined()
+    expect(signed.signature).toBe("0x1234")
+    // A checkout approved without review shows nothing behind its passkey.
+    expect(f.visibility).not.toContain("visible")
+  } finally {
+    f.close()
+  }
+})
+
+test("Slice ID reveals the hosted dialog for a checkout it reviews", async () => {
+  const f = setup("valid", { inline: false, reveal: true })
+  try {
+    const signed = await f.result
+    expect(f.received[0].surface).toBeUndefined()
+    expect(f.visibility).toContain("visible")
+    expect(signed.signature).toBe("0x1234")
   } finally {
     f.close()
   }
