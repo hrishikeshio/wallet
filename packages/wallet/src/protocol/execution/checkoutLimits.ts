@@ -13,7 +13,7 @@ export const sliceWalletDefaultCheckoutLimits: SliceWalletCheckoutLimits = {
   monthlyUsdMicros: "250000000"
 }
 
-/** The single allowance figure older readers use: the monthly budget, else the daily one. */
+/** The allowance every checkout grant carries; with limits, the monthly budget, else the daily one. */
 export const getSliceWalletCheckoutAllowanceUsdMicros = (
   limits: SliceWalletCheckoutLimits
 ) => {
@@ -138,7 +138,6 @@ export const isSliceWalletCheckoutLimitUpdate = (
     session.checkout.coSignerAddress.toLowerCase() ===
       expected.checkout.coSignerAddress.toLowerCase() &&
     session.checkout.allowanceUsdMicros ===
-      getSliceWalletCheckoutAllowanceUsdMicros(limits) &&
-    session.checkout.budgetPeriodSec === undefined
+      getSliceWalletCheckoutAllowanceUsdMicros(limits)
   )
 }

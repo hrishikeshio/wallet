@@ -61,10 +61,7 @@ export const parseSliceWalletExecutionSessionDescriptor = (
       (descriptor.checkout !== undefined) ||
     (descriptor.checkout !== undefined &&
       (!/^\d+$/.test(descriptor.checkout.allowanceUsdMicros) ||
-        !isAddress(descriptor.checkout.coSignerAddress) ||
-        (descriptor.checkout.budgetPeriodSec !== undefined &&
-          (!Number.isSafeInteger(descriptor.checkout.budgetPeriodSec) ||
-            descriptor.checkout.budgetPeriodSec <= 0))))
+        !isAddress(descriptor.checkout.coSignerAddress)))
   ) {
     throw new Error("Slice wallet predecessor descriptor is invalid.")
   }

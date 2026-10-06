@@ -89,7 +89,6 @@ const createSession = (grantKind: WalletGrantKind) => {
       ? {
           checkout: {
             allowanceUsdMicros: "25000000",
-            budgetPeriodSec: 86_400,
             coSignerAddress: recoverySigner
           }
         }

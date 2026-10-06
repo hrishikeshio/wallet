@@ -18,7 +18,6 @@ export type WalletExecutionPermissionStatus =
 
 export type WalletExecutionPermissionPolicy = {
   allowanceUsdMicros?: string
-  budgetPeriodSec?: number
   coSignerAddress?: string
   limits?: SliceWalletCheckoutLimits
   checkoutInstall?: { userOperationHash: Hex; grantNonce: Hex }

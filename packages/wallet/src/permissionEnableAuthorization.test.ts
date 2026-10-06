@@ -394,7 +394,6 @@ type GrantBody = {
   accountIndex: number
   allowanceUsdMicros: string
   appOrigin: string
-  budgetPeriodSec?: number
   chainId: number
   coSignerAddress: Address
   enableNonce: string
@@ -439,9 +438,6 @@ const verifyLikeApi = async ({
     chainId: body.chainId,
     checkout: {
       allowanceUsdMicros: body.allowanceUsdMicros,
-      ...(body.budgetPeriodSec === undefined
-        ? {}
-        : { budgetPeriodSec: body.budgetPeriodSec }),
       coSignerAddress: lower(body.coSignerAddress)
     },
     expiresAt: Math.floor(new Date(body.expiresAt).getTime() / 1000),

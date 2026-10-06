@@ -19,7 +19,6 @@ export type SliceWalletCheckoutLimits = {
 export type SliceWalletCheckoutGrant = {
   limits?: SliceWalletCheckoutLimits
   allowanceUsdMicros: string
-  budgetPeriodSec?: number
   coSignerAddress: Address
 }
 

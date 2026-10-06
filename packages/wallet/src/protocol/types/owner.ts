@@ -68,12 +68,7 @@ export type SliceWalletOwnerPermission = SliceWalletOwnerPermissionBase & {
 
 export type SliceWalletOwnerSpendingUsagePeriod =
   | { kind: "lifetime" }
-  | {
-      budgetPeriodSec: 86_400
-      kind: "utc_day"
-      resetsAt: string
-      startsAt: string
-    }
+  | { kind: "utc_day"; resetsAt: string; startsAt: string }
   | { kind: "utc_month"; resetsAt: string; startsAt: string }
 
 export type SliceWalletOwnerSpendingUsageWindow = {
@@ -115,7 +110,6 @@ export type SliceWalletOwnerSpendingUsage =
             | "accounting_unavailable"
             | "permission_inactive"
             | "policy_mismatch"
-            | "unsupported_period"
             | "unsupported_policy"
         }
     )

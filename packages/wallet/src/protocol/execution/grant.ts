@@ -264,7 +264,6 @@ export const getSliceWalletExecutionSessionProofHash = ({
 export const resolveStoredSliceWalletCheckoutSession = ({
   account,
   allowanceUsdMicros,
-  budgetPeriodSec,
   chainId,
   coSignerAddress,
   expiresAt,
@@ -276,7 +275,6 @@ export const resolveStoredSliceWalletCheckoutSession = ({
 }: {
   account: Address
   allowanceUsdMicros: string
-  budgetPeriodSec?: number
   chainId: number
   coSignerAddress: Address
   expiresAt: number
@@ -296,7 +294,6 @@ export const resolveStoredSliceWalletCheckoutSession = ({
       chainId,
       checkout: {
         allowanceUsdMicros,
-        ...(budgetPeriodSec === undefined ? {} : { budgetPeriodSec }),
         coSignerAddress,
         ...(limits === undefined ? {} : { limits })
       },

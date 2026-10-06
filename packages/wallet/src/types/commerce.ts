@@ -14,7 +14,6 @@ import type { SliceWalletCheckoutCoSignerClient } from "./permission"
 export type SliceWalletCheckoutExecutionGrantRegistration = {
   allowanceUsdMicros: string
   limits?: SliceWalletCheckoutLimits
-  budgetPeriodSec?: number
   coSignerAddress: Address
   delegationId: string
   expiresAt: string
@@ -26,7 +25,6 @@ export type SliceWalletCheckoutExecutionGrantRegistration = {
 export type SliceWalletCheckoutExecutionDelegationSnapshot = {
   allowanceUsdMicros: string
   limits?: SliceWalletCheckoutLimits
-  budgetPeriodSec?: number
   coSignerAddress: Address
   delegationId: string
   expiresAt: string

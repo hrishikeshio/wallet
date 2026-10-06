@@ -208,7 +208,6 @@ export const formatSliceWalletExecutionGrantMessage = ({
           return [
             `Policy Co-signer: ${session.checkout.coSignerAddress.toLowerCase()}`,
             `Allowance USD Micros: ${session.checkout.allowanceUsdMicros}`,
-            `Budget Period Seconds: ${session.checkout.budgetPeriodSec ?? "one-time"}`,
             ...(session.checkout.limits === undefined
               ? []
               : [

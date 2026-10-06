@@ -36,7 +36,6 @@ const batchPolicyFingerprint = (session: SliceWalletFrameSession) =>
         ? null
         : {
             allowanceUsdMicros: session.checkout.allowanceUsdMicros,
-            budgetPeriodSec: session.checkout.budgetPeriodSec ?? null,
             coSignerAddress: session.checkout.coSignerAddress.toLowerCase(),
             limits: session.checkout.limits ?? null
           },
@@ -137,8 +136,6 @@ const isMatchingAuthorization = (
         (session.checkout !== undefined &&
           session.checkout.allowanceUsdMicros ===
             expected.checkout.allowanceUsdMicros &&
-          session.checkout.budgetPeriodSec ===
-            expected.checkout.budgetPeriodSec &&
           session.checkout.limits?.dailyUsdMicros ===
             expected.checkout.limits?.dailyUsdMicros &&
           session.checkout.limits?.monthlyUsdMicros ===

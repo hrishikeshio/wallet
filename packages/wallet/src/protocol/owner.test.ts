@@ -20,7 +20,6 @@ describe("wallet owner spending usage contracts", () => {
       expiresAt: "2030-01-01T00:00:00.000Z",
       pendingUsdMicros: "1500000",
       period: {
-        budgetPeriodSec: 86_400,
         kind: "utc_day",
         resetsAt: "2027-01-16T00:00:00.000Z",
         startsAt: "2027-01-15T00:00:00.000Z"
@@ -38,7 +37,7 @@ describe("wallet owner spending usage contracts", () => {
         BigInt(usage.pendingUsdMicros) +
         BigInt(usage.remainingUsdMicros)
     ).toBe(BigInt(usage.allowanceUsdMicros))
-    expect(usage.period.budgetPeriodSec).toBe(86_400)
+    expect(usage.period.kind).toBe("utc_day")
   })
 
   it("omits monetary totals when authoritative accounting is unavailable", () => {

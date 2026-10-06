@@ -102,24 +102,13 @@ export const parseSliceWalletCheckoutGrant = (
   value: SliceWalletProtocolValue
 ): SliceWalletCheckoutGrant => {
   const input = record(value, "Checkout grant")
-  assertKeys(
-    input,
-    ["allowanceUsdMicros", "coSignerAddress"],
-    ["budgetPeriodSec", "limits"]
-  )
+  assertKeys(input, ["allowanceUsdMicros", "coSignerAddress"], ["limits"])
   const allowanceUsdMicros = stringValue(
     input.allowanceUsdMicros,
     "Checkout allowance"
   )
   if (!/^\d+$/.test(allowanceUsdMicros) || BigInt(allowanceUsdMicros) <= 0n) {
     throw new Error("Checkout allowance must be a positive integer.")
-  }
-  const budgetPeriodSec =
-    input.budgetPeriodSec === undefined
-      ? undefined
-      : integerValue(input.budgetPeriodSec, "Checkout budget period")
-  if (budgetPeriodSec !== undefined && budgetPeriodSec <= 0) {
-    throw new Error("Checkout budget period must be positive.")
   }
   const coSignerAddress = addressValue(
     input.coSignerAddress,
@@ -133,7 +122,6 @@ export const parseSliceWalletCheckoutGrant = (
     ...(input.limits === undefined
       ? {}
       : { limits: parseSliceWalletCheckoutLimits(input.limits) }),
-    ...(budgetPeriodSec === undefined ? {} : { budgetPeriodSec }),
     coSignerAddress
   }
 }

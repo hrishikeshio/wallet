@@ -152,9 +152,6 @@ const parseRegistration = (
   if (
     typeof value.allowanceUsdMicros !== "string" ||
     !/^\d+$/.test(value.allowanceUsdMicros) ||
-    (value.budgetPeriodSec !== undefined &&
-      (!Number.isSafeInteger(value.budgetPeriodSec) ||
-        value.budgetPeriodSec <= 0)) ||
     !isAddress(value.coSignerAddress) ||
     typeof value.delegationId !== "string" ||
     value.delegationId.length === 0 ||
@@ -400,9 +397,6 @@ export const createSliceWalletCheckoutExecutionClient = ({
                   ? {}
                   : { limits: checkout.limits }),
                 appOrigin: authorization.appOrigin,
-                ...(checkout.budgetPeriodSec === undefined
-                  ? {}
-                  : { budgetPeriodSec: checkout.budgetPeriodSec }),
                 chainId: session.chainId,
                 coSignerAddress: checkout.coSignerAddress,
                 expiresAt: new Date(session.expiresAt * 1_000).toISOString(),
@@ -435,7 +429,6 @@ export const createSliceWalletCheckoutExecutionClient = ({
       const registration = parseRegistration(response)
       if (
         registration.allowanceUsdMicros !== checkout.allowanceUsdMicros ||
-        registration.budgetPeriodSec !== checkout.budgetPeriodSec ||
         registration.limits?.dailyUsdMicros !==
           checkout.limits?.dailyUsdMicros ||
         registration.limits?.monthlyUsdMicros !==
