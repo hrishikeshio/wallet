@@ -12,7 +12,10 @@ import {
   zeroAddress
 } from "viem"
 import { sliceWalletKernelAddresses } from "../../constants"
-import { kernelAccountAbi } from "../../kernel/abi"
+import {
+  kernelAccountAbi,
+  kernelCallPolicyPermissionsAbiParameter
+} from "../../kernel/abi"
 import { resolveSliceWalletDeployment } from "../../kernel/deploymentProfiles"
 import { encodeKernelInstallPackagesCall } from "../../kernel/permission"
 import { getSliceWalletP256SignerId } from "../../p256Server"
@@ -20,7 +23,10 @@ import { encodeSliceWalletCheckoutPermissionInstallCall } from "../../permission
 import { getWalletPermissionId } from "../../policy"
 import type { SliceCheckoutPermissionInstall } from "../../types/commerce"
 import type { SliceWalletFrameSession } from "../../types/frame"
-import { createSliceCheckoutPolicyDescriptor } from "./policies"
+import {
+  createSliceCheckoutPolicyDescriptor,
+  getSliceCheckoutPolicyTokenAddresses
+} from "./policies"
 
 const installModuleSelectors = new Set(
   kernelAccountAbi.flatMap((item) =>
@@ -30,7 +36,10 @@ const installModuleSelectors = new Set(
   )
 )
 
-/** Recognizes only the canonical checkout install; arbitrary account administration stays outside checkout. */
+/**
+ * Recognizes only a canonical checkout install, approving any token or a
+ * listed few; arbitrary account administration stays outside checkout.
+ */
 export const getSliceCheckoutPermissionInstall = (
   call: { data: Hex; target: Address; value: bigint },
   chainId: number
@@ -87,11 +96,27 @@ export const getSliceCheckoutPermissionInstall = (
       toHex(y, { size: 32 })
     ])
     const signerId = getSliceWalletP256SignerId(publicKey)
+    // The token list, if any, is read from the call policy; the exact
+    // calldata comparison below then binds every other rule.
+    const [permissions] = decodeAbiParameters(
+      [kernelCallPolicyPermissionsAbiParameter],
+      slice(callPolicy.moduleData, 32)
+    )
+    const tokenAddresses = getSliceCheckoutPolicyTokenAddresses({
+      calls: permissions.map((permission) => ({
+        parameterRules: [],
+        selector: permission.selector,
+        target: permission.target,
+        valueLimit: permission.valueLimit
+      })),
+      chainId
+    })
     const policy = createSliceCheckoutPolicyDescriptor({
       account: call.target,
       chainId,
       expiresAt: validUntil,
-      startsAt: validAfter
+      startsAt: validAfter,
+      ...(tokenAddresses === undefined ? {} : { tokenAddresses })
     })
     const permissionId = getWalletPermissionId(policy, signerId)
     const session: SliceWalletFrameSession = {
@@ -130,7 +155,8 @@ export const getSliceCheckoutPermissionInstall = (
       permissionId,
       policy,
       publicKey,
-      signerId
+      signerId,
+      ...(tokenAddresses === undefined ? {} : { tokenAddresses })
     }
   } catch {
     return null

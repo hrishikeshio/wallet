@@ -31,7 +31,12 @@ export type SliceCheckoutPurchase = {
 export type SliceCheckoutPermissionInstall = Pick<
   SliceWalletFrameSession,
   "permissionId" | "policy" | "publicKey" | "signerId"
-> & { coSignerAddress: Address; limitsHash: Hex }
+> & {
+  coSignerAddress: Address
+  limitsHash: Hex
+  /** The only tokens the key may approve; absent, it may approve any token. */
+  tokenAddresses?: readonly Address[]
+}
 
 export type SliceCheckoutSpendIntent = {
   permissionInstall?: SliceCheckoutPermissionInstall
@@ -67,7 +72,8 @@ export type CreateSliceCheckoutPolicyParameters = {
   startsAt?: number
   /**
    * Omitted: approvals of any token to Slice Products (the co-signer prices each one in dollars).
-   * A list, even empty: approvals of exactly these tokens.
+   * A list, even empty: approvals of exactly these tokens, at most
+   * `maximumSliceCheckoutTokenAddresses`; native payments stay allowed.
    */
   tokenAddresses?: readonly Address[]
 }

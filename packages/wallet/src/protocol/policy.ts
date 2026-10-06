@@ -16,6 +16,7 @@ import {
   maximumBrowserGenericGrantTtlSec,
   sliceWalletKernelAddresses
 } from "./constants"
+import { kernelCallPolicyPermissionsAbiParameter } from "./kernel/abi"
 import type { SliceKernelPolicy } from "./types/kernel"
 import type {
   SerializedWalletPolicyDescriptor,
@@ -549,27 +550,7 @@ export const toWalletPermissionPolicies = (
     {
       address: sliceWalletKernelAddresses.callPolicyV005,
       data: encodeAbiParameters(
-        [
-          {
-            components: [
-              { name: "callType", type: "bytes1" },
-              { name: "target", type: "address" },
-              { name: "selector", type: "bytes4" },
-              { name: "valueLimit", type: "uint256" },
-              {
-                components: [
-                  { name: "condition", type: "uint8" },
-                  { name: "offset", type: "uint64" },
-                  { name: "params", type: "bytes32[]" }
-                ],
-                name: "rules",
-                type: "tuple[]"
-              }
-            ],
-            name: "permissions",
-            type: "tuple[]"
-          }
-        ],
+        [kernelCallPolicyPermissionsAbiParameter],
         [
           normalized.calls.map((call) => ({
             callType: kernelCallType,

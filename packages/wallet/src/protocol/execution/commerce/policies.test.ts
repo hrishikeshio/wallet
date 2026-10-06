@@ -19,7 +19,9 @@ import {
   assertSliceCheckoutPolicyDescriptor,
   assertSliceStoreManagementPolicyDescriptor,
   createSliceCheckoutPolicyDescriptor,
-  createSliceStoreManagementPolicyDescriptor
+  createSliceStoreManagementPolicyDescriptor,
+  getSliceCheckoutPolicyTokenAddresses,
+  maximumSliceCheckoutTokenAddresses
 } from "./policies"
 
 const account: Address = "0x1111111111111111111111111111111111111111"
@@ -514,6 +516,41 @@ describe("Slice checkout wallet policy", () => {
     expect(approveTargets()).toEqual([walletPolicyWildcardTarget])
     expect(approveTargets([usdc, usdc])).toEqual([usdc])
     expect(approveTargets([])).toEqual([])
+  })
+
+  test("refuses a token list past the bound or naming the wildcard target", () => {
+    const tokens = Array.from(
+      { length: maximumSliceCheckoutTokenAddresses + 1 },
+      (_, index) => `0x${(index + 1).toString(16).padStart(40, "0")}` as Address
+    )
+    expect(approveTargets(tokens.slice(0, -1))).toHaveLength(
+      maximumSliceCheckoutTokenAddresses
+    )
+    expect(() => checkout(tokens)).toThrow("at most 16 token contracts")
+    expect(() => checkout([usdc, walletPolicyWildcardTarget])).toThrow(
+      "nonzero address"
+    )
+    // A policy holding more approvals than the bound is never canonical.
+    const listed = checkout(tokens.slice(0, -1))
+    expect(() =>
+      assertSliceCheckoutPolicyDescriptor({
+        ...listed,
+        calls: [
+          ...listed.calls,
+          ...listed.calls
+            .slice(-1)
+            .map((call) => ({ ...call, target: tokens[tokens.length - 1] }))
+        ]
+      })
+    ).toThrow("unsupported authority")
+  })
+
+  test("reads the listed tokens back from a policy", () => {
+    expect(getSliceCheckoutPolicyTokenAddresses(checkout())).toBeUndefined()
+    expect(getSliceCheckoutPolicyTokenAddresses(checkout([usdc]))).toEqual([
+      usdc
+    ])
+    expect(getSliceCheckoutPolicyTokenAddresses(checkout([]))).toEqual([])
   })
 
   test("accepts each canonical variant and rejects a mixed one", () => {

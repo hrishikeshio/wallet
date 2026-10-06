@@ -108,6 +108,9 @@ const uniqueAddresses = (values: readonly Address[]) => [
   ...new Map(values.map((value) => [value.toLowerCase(), value])).values()
 ]
 
+/** The most token contracts a checkout key's approvals may name. */
+export const maximumSliceCheckoutTokenAddresses = 16
+
 export const createSliceCheckoutPolicyDescriptor = ({
   account,
   chainId,
@@ -115,6 +118,21 @@ export const createSliceCheckoutPolicyDescriptor = ({
   startsAt = getWalletPermissionValidAfter(),
   tokenAddresses
 }: CreateSliceCheckoutPolicyParameters): WalletPolicyDescriptor => {
+  const tokens =
+    tokenAddresses === undefined ? undefined : uniqueAddresses(tokenAddresses)
+  // The zero address is the wildcard target: listing it would approve any token.
+  if (
+    tokens !== undefined &&
+    (tokens.length > maximumSliceCheckoutTokenAddresses ||
+      tokens.some(
+        (token) =>
+          !isAddress(token, { strict: false }) ||
+          isAddressEqual(token, walletPolicyWildcardTarget)
+      ))
+  )
+    throw new Error(
+      `A checkout key approves at most ${maximumSliceCheckoutTokenAddresses} token contracts, each a nonzero address.`
+    )
   const productsModuleAddress = getProductsModuleAddress(chainId)
   const approveRule = (target: Address): WalletPolicyCallRule => ({
     parameterRules: [
@@ -151,9 +169,9 @@ export const createSliceCheckoutPolicyDescriptor = ({
       },
       // No list: Slice Products may take any token (the co-signer prices every
       // approval in dollars). A list keeps approvals to exactly those tokens.
-      ...(tokenAddresses === undefined
+      ...(tokens === undefined
         ? [approveRule(walletPolicyWildcardTarget)]
-        : uniqueAddresses(tokenAddresses).map(approveRule))
+        : tokens.map(approveRule))
     ],
     chainId,
     grantKind: "checkout",
@@ -163,6 +181,30 @@ export const createSliceCheckoutPolicyDescriptor = ({
   }
 }
 
+/**
+ * The tokens a checkout policy's rules let Slice Products take: undefined for
+ * any token (the wildcard approval), else exactly these. Native payments are
+ * always allowed.
+ */
+export const getSliceCheckoutPolicyTokenAddresses = ({
+  calls,
+  chainId
+}: Pick<WalletPolicyDescriptor, "calls" | "chainId">):
+  | readonly Address[]
+  | undefined => {
+  const productsModuleAddress = getProductsModuleAddress(chainId)
+  const approvals = calls.filter(
+    (call) =>
+      call.selector.toLowerCase() === approveSelector &&
+      !isAddressEqual(call.target, productsModuleAddress)
+  )
+  return approvals.some((call) =>
+    isAddressEqual(call.target, walletPolicyWildcardTarget)
+  )
+    ? undefined
+    : approvals.map((call) => call.target)
+}
+
 export const assertSliceCheckoutPolicyDescriptor = (
   descriptor: WalletPolicyDescriptor
 ) => {
@@ -170,24 +212,19 @@ export const assertSliceCheckoutPolicyDescriptor = (
   if (normalized.grantKind !== "checkout") {
     throw new Error("Expected a checkout wallet policy.")
   }
-
-  const productsModuleAddress = getProductsModuleAddress(normalized.chainId)
-  const approvals = normalized.calls.filter(
-    (call) =>
-      call.selector === approveSelector &&
-      call.target.toLowerCase() !== productsModuleAddress.toLowerCase()
-  )
-  const expected = createSliceCheckoutPolicyDescriptor({
-    account: normalized.account,
-    chainId: normalized.chainId,
-    expiresAt: normalized.validUntil,
-    startsAt: normalized.validAfter,
-    ...(approvals.some((call) =>
-      isAddressEqual(call.target, walletPolicyWildcardTarget)
-    )
-      ? {}
-      : { tokenAddresses: approvals.map((call) => call.target) })
-  })
+  const tokenAddresses = getSliceCheckoutPolicyTokenAddresses(normalized)
+  let expected: WalletPolicyDescriptor
+  try {
+    expected = createSliceCheckoutPolicyDescriptor({
+      account: normalized.account,
+      chainId: normalized.chainId,
+      expiresAt: normalized.validUntil,
+      startsAt: normalized.validAfter,
+      ...(tokenAddresses === undefined ? {} : { tokenAddresses })
+    })
+  } catch {
+    throw new Error("Checkout wallet policy contains unsupported authority.")
+  }
   if (getWalletPolicyHash(normalized) !== getWalletPolicyHash(expected)) {
     throw new Error("Checkout wallet policy contains unsupported authority.")
   }

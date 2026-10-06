@@ -87,6 +87,60 @@ describe("checkout permission install recognition", () => {
       signerId: session.signerId
     })
   })
+  it("extracts an install that limits approvals to listed tokens", () => {
+    const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as const
+    for (const tokenAddresses of [[usdc], []]) {
+      const limitedPolicy = createSliceCheckoutPolicyDescriptor({
+        account,
+        chainId: 8453,
+        expiresAt: policy.validUntil,
+        startsAt: policy.validAfter,
+        tokenAddresses
+      })
+      const tokenSession = {
+        ...limitedSession,
+        permissionId: getWalletPermissionId(limitedPolicy, signerId),
+        policy: limitedPolicy
+      }
+      const intent = getSliceCheckoutSpendIntent(
+        [payment, encodeSliceWalletCheckoutPermissionInstallCall(tokenSession)],
+        8453,
+        account
+      )
+      expect(intent?.permissionInstall?.permissionId).toBe(
+        tokenSession.permissionId
+      )
+      expect(intent?.permissionInstall?.tokenAddresses).toEqual(tokenAddresses)
+    }
+  })
+  it("refuses an install whose call policy is not a canonical checkout", () => {
+    const mixedPolicy = createSliceCheckoutPolicyDescriptor({
+      account,
+      chainId: 8453,
+      expiresAt: policy.validUntil,
+      startsAt: policy.validAfter,
+      tokenAddresses: [recipient]
+    })
+    // Any token and a listed one at once: neither canonical form.
+    const broadened = {
+      ...mixedPolicy,
+      calls: [...mixedPolicy.calls, ...policy.calls.slice(-1)]
+    }
+    expect(
+      getSliceCheckoutSpendIntent(
+        [
+          payment,
+          encodeSliceWalletCheckoutPermissionInstallCall({
+            ...limitedSession,
+            permissionId: getWalletPermissionId(broadened, signerId),
+            policy: broadened
+          })
+        ],
+        8453,
+        account
+      )
+    ).toBeNull()
+  })
   it("refuses an install that does not commit to its dollar limits", () => {
     const unlimited = encodeSliceWalletCheckoutPermissionInstallCall(session)
     expect(
