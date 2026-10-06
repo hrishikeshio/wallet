@@ -1,9 +1,9 @@
-// SPDX-License-Identifier: MIT
-//
 // Vendored from the eth-infinitism/account-abstraction dependency pinned by
 // zerodevapp/kernel commit c960b42d2ed4adb0d5328f6e762962debdf8e57a:
 // https://github.com/eth-infinitism/account-abstraction/blob/86fcd84cf7263fe384d61d078ee747b16e69a496/contracts/interfaces/PackedUserOperation.sol
 // No source modifications below this header.
+
+// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
 /**

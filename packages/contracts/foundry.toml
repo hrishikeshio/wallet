@@ -5,8 +5,12 @@ optimizer_runs = 1000000
 solc = "0.8.36"
 dynamic_test_linking = true
 libs = ["dependencies"]
-# Tests read the Kernel release manifest and the deployment facts.
-fs_permissions = [{ access = "read", path = "./deployments" }]
+# Tests read the Kernel release manifest, the deployment facts and the
+# vendored upstream sources.
+fs_permissions = [
+  { access = "read", path = "./deployments" },
+  { access = "read", path = "./src" },
+]
 ignored_warnings_from = ["dependencies"]
 
 [profile.ci]

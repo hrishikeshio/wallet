@@ -161,9 +161,9 @@ describe("Slice Wallet chain manifest", () => {
     expect(local.contracts.kernelFactory.initCodeHash).not.toBeNull()
     // Seeding deploys Slice's Staker with Anvil's first account as its owner.
     expect(local.contracts.sliceStaker).toEqual({
-      address: "0x6433F0802584923d0220d28f421a7D349951dE3f",
+      address: "0x9D5Bf6104639B9B7Ea2a36e244b64C2C2b92a929",
       initCodeHash:
-        "0x6ffb884b23c3be963f1abfc136a547efa446cfcdbd0a1abe59bd3e999785c1bc",
+        "0x7b9879e21027005e86f379d1bf207de161e6ca7a01286a920e1eb4ae55b56cc5",
       owner: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
       runtimeCodeHash: null
     })

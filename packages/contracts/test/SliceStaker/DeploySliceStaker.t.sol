@@ -2,20 +2,11 @@
 pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
-import {DeploySliceStakerScript, ISliceStaker} from "../../script/DeploySliceStaker.s.sol";
+import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
+import {IStakeManager} from "account-abstraction/interfaces/IStakeManager.sol";
+import {DeploySliceStakerScript} from "../../script/DeploySliceStaker.s.sol";
+import {Staker} from "../../src/Staker.sol";
 import {DETERMINISTIC_DEPLOYER, ENTRY_POINT_V09, EntryPointV09} from "../utils/EntryPointV09.sol";
-
-interface IEntryPointDepositInfo {
-    struct DepositInfo {
-        uint256 deposit;
-        bool staked;
-        uint112 stake;
-        uint32 unstakeDelaySec;
-        uint48 withdrawTime;
-    }
-
-    function getDepositInfo(address account) external view returns (DepositInfo memory info);
-}
 
 contract MultisigDouble {}
 
@@ -24,7 +15,6 @@ contract MultisigDouble {}
 contract DeploySliceStakerTest is Test {
     address private constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
 
-    bytes private creationCode;
     DeploySliceStakerScript private script;
 
     function setUp() public {
@@ -37,29 +27,29 @@ contract DeploySliceStakerTest is Test {
             );
             assertTrue(success);
         }
-        creationCode = vm.parseJsonBytes(manifest, ".staker.bytecode");
         script = new DeploySliceStakerScript();
     }
 
-    function _run(address owner, uint256 stakeWei) private returns (address) {
-        return script.deploy(creationCode, owner, stakeWei, 1 days);
+    function _run(address owner, uint256 stakeWei) private returns (Staker) {
+        return script.deploy(owner, stakeWei, 1 days);
     }
 
-    function _stake(address staker) private view returns (IEntryPointDepositInfo.DepositInfo memory) {
-        return IEntryPointDepositInfo(ENTRY_POINT_V09).getDepositInfo(staker);
+    function _stake(Staker staker) private view returns (IStakeManager.DepositInfo memory) {
+        return IEntryPoint(ENTRY_POINT_V09).getDepositInfo(address(staker));
     }
 
     function testOwnerDeploysApprovesAndTopsUpTheStake() public {
         vm.deal(tx.origin, 3 ether);
-        address staker = _run(tx.origin, 1 ether);
+        Staker staker = _run(tx.origin, 1 ether);
 
-        assertEq(ISliceStaker(staker).owner(), tx.origin);
-        assertTrue(ISliceStaker(staker).approved(KERNEL_FACTORY));
+        assertEq(address(staker).code, vm.getDeployedCode("Staker.sol:Staker"));
+        assertEq(staker.owner(), tx.origin);
+        assertTrue(staker.approved(KERNEL_FACTORY));
         assertEq(_stake(staker).stake, 1 ether);
         assertEq(_stake(staker).unstakeDelaySec, 1 days);
 
         // Running again changes nothing; a larger target tops up the difference.
-        assertEq(_run(tx.origin, 1 ether), staker);
+        assertEq(address(_run(tx.origin, 1 ether)), address(staker));
         assertEq(_stake(staker).stake, 1 ether);
         _run(tx.origin, 2 ether);
         assertEq(_stake(staker).stake, 2 ether);
@@ -68,21 +58,22 @@ contract DeploySliceStakerTest is Test {
 
     function testAMultisigOwnerProvisionsItself() public {
         address multisig = address(new MultisigDouble());
-        address staker = _run(multisig, 1 ether);
+        Staker staker = _run(multisig, 1 ether);
 
-        assertEq(ISliceStaker(staker).owner(), multisig);
-        assertFalse(ISliceStaker(staker).approved(KERNEL_FACTORY));
+        assertEq(address(staker).code, vm.getDeployedCode("Staker.sol:Staker"));
+        assertEq(staker.owner(), multisig);
+        assertFalse(staker.approved(KERNEL_FACTORY));
         assertFalse(_stake(staker).staked);
     }
 
     function testRefusesAnOwnerNotYetDeployed() public {
         address multisig = makeAddr("undeployed multisig");
         vm.expectRevert(bytes("Deploy Slice's multisig on this chain before its Staker"));
-        script.deploy(creationCode, multisig, 1 ether, 1 days);
+        script.deploy(multisig, 1 ether, 1 days);
     }
 
     function testRefusesAnUnstakeDelayBelowOneDay() public {
         vm.expectRevert(bytes("Slice Staker unstake delay is below one day"));
-        script.deploy(creationCode, tx.origin, 1 ether, 1 days - 1);
+        script.deploy(tx.origin, 1 ether, 1 days - 1);
     }
 }

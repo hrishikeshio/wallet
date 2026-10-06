@@ -1,9 +1,9 @@
-// SPDX-License-Identifier: MIT
-//
 // Vendored from zerodevapp/kernel at commit
 // c960b42d2ed4adb0d5328f6e762962debdf8e57a:
 // https://github.com/zerodevapp/kernel/blob/c960b42d2ed4adb0d5328f6e762962debdf8e57a/src/interfaces/IERC7579Modules.sol
 // No source modifications below this header.
+
+// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.21;
 
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";

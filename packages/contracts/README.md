@@ -20,9 +20,9 @@ This project owns five deployed contracts:
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification.
 
-It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, built from
-the pinned commit and constructed with Slice's owner (see
-[Slice Staker](#slice-staker)).
+It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
+from the pinned commit without source changes, compiled with this project's
+settings and constructed with Slice's owner (see [Slice Staker](#slice-staker)).
 
 The project also owns `deployments/addresses.json`, the Kernel release
 manifest `deployments/kernel-v0.4.0.json`, Foundry deployment and
@@ -37,7 +37,7 @@ runtime hashes in the manifest, while the source remains upstream.
 
 - Kernel v4 is pinned to `zerodevapp/kernel` commit
   `c960b42d2ed4adb0d5328f6e762962debdf8e57a` (PR #152). The vendored
-  interfaces and constants come from that commit.
+  `Staker`, types and interfaces come from that commit.
 - ERC-4337 interfaces are pinned to the Account Abstraction 0.9 dependency at
   commit `86fcd84cf7263fe384d61d078ee747b16e69a496`, exactly as selected by that
   Kernel commit.
@@ -45,15 +45,22 @@ runtime hashes in the manifest, while the source remains upstream.
   `zerodevapp/kernel-7579-plugins` commit
   `332deed6eeef3d6279cde50aa1d51eff53728bd4`.
 
-Vendored files identify their upstream path and pin in the header. Exact copies
-state that there are no source modifications; adapted files enumerate every
-intentional deviation before the Solidity source.
+Vendored files identify their upstream path and pin in a header. Exact copies
+put it above the upstream file, which follows unchanged, and
+`test/Vendored/UpstreamSources.t.sol` checks each one against the SHA-256 of
+the upstream file, so any edit fails the tests. Adapted files enumerate every
+intentional deviation in the header, before the Solidity source.
+
+Kernel's `Staker` and the Kernel files it imports keep their upstream paths
+(`src/Staker.sol`, `src/types/`), so their relative imports resolve unchanged.
+The ERC-4337 interfaces sit in `src/account-abstraction/interfaces/`, which
+`remappings.txt` maps to upstream's `account-abstraction/` import prefix.
 
 ## Kernel release artifacts
 
 Upstream's `releases/v0.4.0.json` predates the audit fixes and does not match
 the pinned commit, so Slice builds the Kernel contracts it deploys
-(`KernelUUPS`, `KernelImmutableECDSA`, `KernelFactory`, and `Staker`) itself:
+(`KernelUUPS`, `KernelImmutableECDSA` and `KernelFactory`) itself:
 
 ```bash
 bash ../scripts/build-kernel-release.sh          # rewrite the manifest
@@ -67,8 +74,7 @@ Prague, no CBOR metadata), refusing any other resolved settings. It writes
 contract's creation code, constructor arguments, init code, and CREATE2 address
 under the canonical deployer with salt zero. Local seeding deploys exactly that
 init code, and `addresses.json` pins the resulting addresses and init-code
-hashes. The `Staker` entry is creation code alone: no Staker instance is pinned,
-because Slice constructs its own.
+hashes. The Staker is not part of the release: see [Slice Staker](#slice-staker).
 
 ## Slice Staker
 
@@ -81,18 +87,32 @@ The Staker forwards to factories its owner approved and holds the EntryPoint
 v0.9 stake. `KernelFactory` derives the account's address the same way
 whoever calls it, so going through the Staker changes no address.
 
-The Staker is upstream's `Staker` creation code (from the release manifest)
-with Slice's owner as its constructor argument, created through the canonical
-CREATE2 deployer with salt `keccak256("slice.kernel.staker.v1")`. The owner is
-part of the init code, so the owner, the salt and the code fix the Staker's
-address: the same on every chain for the same owner.
+The Staker is `src/Staker.sol`: upstream's `src/Staker.sol` at the pinned
+commit, vendored without source changes together with the files it imports. It
+is compiled with this project's `foundry.toml`, like the Slice contracts,
+rather than with upstream's settings, so its bytecode, and with it its address,
+differs from a build of upstream's repository. Nothing relies on upstream's
+build: the owner is part of the init code, so there is no shared upstream
+instance to match, and every owner has its own Staker. Compiled here, the
+Staker is built, deployed and tested from the source in this repository with
+one toolchain, like the Slice contracts, while the hash check keeps that source
+upstream's.
+
+Its init code is that creation code with Slice's owner as the constructor
+argument, sent to the canonical CREATE2 deployer with salt
+`keccak256("slice.kernel.staker.v1")`, so the owner, the salt and the code fix
+the Staker's address: the same on every chain for the same owner. The compiled
+runtime reads no immutable, so its code hash is the same on every chain and for
+every owner. `test/SliceStaker/SliceStaker.t.sol` checks that this init code
+creates exactly the compiled runtime, and that the recorded init-code hashes
+and runtime hashes in `addresses.json` are this build's.
 
 - **Owner.** Slice's multisig, at the same address on every chain. It does not
   exist yet, so `contracts.sliceStaker` in `addresses.json` records no owner,
   address or init-code hash, and no chain can be admitted until it does.
 - **Local Anvil.** `SeedKernel.s.sol` deploys the Staker with Anvil's first
   account (`0xf39F…2266`) as its owner, at
-  `0x6433F0802584923d0220d28f421a7D349951dE3f` (`development.sliceStaker`),
+  `0x9D5Bf6104639B9B7Ea2a36e244b64C2C2b92a929` (`development.sliceStaker`),
   approves `KernelFactory` and stakes 1 ETH for one day
   (`SLICE_STAKER_STAKE_WEI`, `SLICE_STAKER_UNSTAKE_DELAY_SEC`).
 - **Counterfactual verification.** ERC-6492 signatures and account proofs carry
@@ -103,8 +123,8 @@ address: the same on every chain for the same owner.
   submits to EntryPoint itself, also deploy through `KernelFactory` directly.
 
 `script/DeploySliceStaker.s.sol` deploys it (`SLICE_STAKER_OWNER`,
-`SLICE_STAKER_STAKE_WEI`, `SLICE_STAKER_UNSTAKE_DELAY_SEC` of at least one day,
-and `KERNEL_V4_RELEASE_MANIFEST_JSON` from `../scripts/kernel-release-manifest.sh`).
+`SLICE_STAKER_STAKE_WEI`, and `SLICE_STAKER_UNSTAKE_DELAY_SEC` of at least one
+day).
 When the broadcaster is the owner it also approves `KernelFactory` and tops up
 the stake; for the multisig it prints the two calls the multisig must send.
 `scripts/deploy-wallet-contracts.sh` runs it on every supported chain once

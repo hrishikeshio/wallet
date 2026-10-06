@@ -4,7 +4,6 @@ import {
   type Address,
   concatHex,
   createPublicClient,
-  encodeAbiParameters,
   getAddress,
   getContractAddress,
   type Hex,
@@ -18,7 +17,6 @@ import {
 import { entryPoint09Abi } from "viem/account-abstraction"
 import { getAlchemyRpcUrl } from "../../../scripts/lib/alchemyRpc"
 import deployments from "../../contracts/wallet/deployments/addresses.json"
-import kernelRelease from "../../contracts/wallet/deployments/kernel-v0.4.0.json"
 import policy from "../config/chains.policy.json"
 import { encodeSliceWalletRootValidatorData } from "../src/protocol/accountPrediction"
 import {
@@ -181,8 +179,9 @@ if (observedRuntimeCodeHashes.kernelFactory !== null) {
   )
 }
 
-// Slice's Staker: upstream's Staker constructed with Slice's multisig at the
-// CREATE2 address that owner, the salt and the release's creation code fix,
+// Slice's Staker: Kernel's Staker (vendored in the contracts project, whose
+// forge tests pin the recorded init-code hash to its build and this owner) at
+// the CREATE2 address that hash and the salt fix, owned by Slice's multisig,
 // with KernelFactory approved and a stake bundlers accept.
 const stakerFacts = deployments.contracts.sliceStaker
 const stakerRequirement = {
@@ -203,22 +202,18 @@ if (stakerFacts.owner === null) {
   failures.push(
     "No Slice Staker owner is recorded: deploy Slice's multisig, then its Staker."
   )
+} else if (stakerFacts.initCodeHash === null) {
+  failures.push("No Slice Staker init-code hash is recorded.")
 } else {
-  const initCode = concatHex([
-    kernelRelease.staker.bytecode as Hex,
-    encodeAbiParameters([{ type: "address" }], [getAddress(stakerFacts.owner)])
-  ])
   const staker = getContractAddress({
-    bytecodeHash: keccak256(initCode),
+    bytecodeHash: stakerFacts.initCodeHash as Hex,
     from: getAddress(deployments.kernelRelease.create2Factory),
     opcode: "CREATE2",
     salt: stakerFacts.salt as Hex
   })
   assert(
-    stakerFacts.initCodeHash === keccak256(initCode) &&
-      stakerFacts.address !== null &&
-      isAddressEqual(stakerFacts.address, staker),
-    `The Slice Staker facts do not derive ${staker} from its owner, salt and creation code.`
+    stakerFacts.address !== null && isAddressEqual(stakerFacts.address, staker),
+    `The Slice Staker facts do not derive ${staker} from its init-code hash and salt.`
   )
   if (observedRuntimeCodeHashes.sliceStaker !== null) {
     const [owner, kernelFactoryApproved, depositInfo] = await Promise.all([

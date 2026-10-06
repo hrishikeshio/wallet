@@ -2,37 +2,18 @@
 pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
+import {Ownable} from "solady/auth/Ownable.sol";
+import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
+import {IStakeManager} from "account-abstraction/interfaces/IStakeManager.sol";
+import {SliceStakerDeployment} from "../../script/DeploySliceStaker.s.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
+import {Staker} from "../../src/Staker.sol";
+import {NotApprovedFactory} from "../../src/types/Error.sol";
 import {DETERMINISTIC_DEPLOYER, ENTRY_POINT_V09, EntryPointV09} from "../utils/EntryPointV09.sol";
-
-interface IStaker {
-    function owner() external view returns (address);
-    function approved(address factory) external view returns (bool);
-    function approveFactory(address factory, bool approval) external payable;
-    function deployWithFactory(address factory, bytes calldata createData) external payable returns (address);
-    function stake(address entryPoint, uint32 unstakeDelay) external payable;
-    function unlockStake(address entryPoint) external payable;
-    function withdrawStake(address entryPoint, address payable recipient) external payable;
-}
 
 interface IKernelFactory {
     function deploy(KernelInstall[] calldata packages, uint256 nonce) external payable returns (address);
     function getAddress(KernelInstall[] calldata packages, uint256 nonce) external view returns (address);
-}
-
-interface IEntryPointV09 {
-    struct DepositInfo {
-        uint256 deposit;
-        bool staked;
-        uint112 stake;
-        uint32 unstakeDelaySec;
-        uint48 withdrawTime;
-    }
-
-    error SenderAddressResult(address sender);
-
-    function getDepositInfo(address account) external view returns (DepositInfo memory info);
-    function getSenderAddress(bytes calldata initCode) external;
 }
 
 /// @dev Accepts installation as a Kernel root validator.
@@ -40,23 +21,29 @@ contract RootValidatorDouble {
     function onInstall(bytes calldata) external payable {}
 }
 
-/// @dev Upstream's Staker is exercised from the creation code in the Kernel
-/// release manifest, constructed and deployed exactly as Slice deploys it.
+/// @dev The init code the deployment scripts send to the CREATE2 deployer.
+contract SliceStakerInitCode is SliceStakerDeployment {
+    function forOwner(address owner) external view returns (bytes memory) {
+        return _sliceStakerInitCode(owner);
+    }
+}
+
+/// @dev The vendored Staker, deployed from the init code the deployment
+/// scripts use.
 contract SliceStakerTest is Test {
     bytes32 private constant SALT = keccak256("slice.kernel.staker.v1");
     address private constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
     address private constant LOCAL_OWNER = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
-    address private constant LOCAL_STAKER = 0x6433F0802584923d0220d28f421a7D349951dE3f;
-    bytes4 private constant UNAUTHORIZED = 0x82b42900; // Solady Ownable Unauthorized()
-    bytes4 private constant NOT_APPROVED_FACTORY = bytes4(keccak256("NotApprovedFactory()"));
+    address private constant LOCAL_STAKER = 0x9D5Bf6104639B9B7Ea2a36e244b64C2C2b92a929;
+    IEntryPoint private constant ENTRY_POINT = IEntryPoint(ENTRY_POINT_V09);
 
-    string private manifest;
+    SliceStakerInitCode private initCode;
     address private owner = makeAddr("Slice multisig");
-    IStaker private staker;
+    Staker private staker;
     KernelInstall[] private packages;
 
     function setUp() public {
-        manifest = vm.readFile("deployments/kernel-v0.4.0.json");
+        string memory manifest = vm.readFile("deployments/kernel-v0.4.0.json");
         EntryPointV09.deploy();
         string[3] memory kernelPaths = [".contracts[0]", ".contracts[1]", ".contracts[2]"];
         for (uint256 i = 0; i < kernelPaths.length; i++) {
@@ -66,7 +53,8 @@ contract SliceStakerTest is Test {
             address expected = vm.parseJsonAddress(manifest, string.concat(kernelPaths[i], ".expected_address"));
             assertTrue(success && expected.code.length != 0);
         }
-        staker = IStaker(_deployStaker(owner));
+        initCode = new SliceStakerInitCode();
+        staker = Staker(_deployStaker(owner));
         packages.push(
             KernelInstall({
                 moduleType: 1, module: address(new RootValidatorDouble()), moduleData: hex"1234", internalData: hex""
@@ -74,14 +62,10 @@ contract SliceStakerTest is Test {
         );
     }
 
-    function _stakerInitCode(address stakerOwner) private view returns (bytes memory) {
-        return bytes.concat(vm.parseJsonBytes(manifest, ".staker.bytecode"), abi.encode(stakerOwner));
-    }
-
     function _deployStaker(address stakerOwner) private returns (address deployed) {
-        bytes memory initCode = _stakerInitCode(stakerOwner);
-        deployed = vm.computeCreate2Address(SALT, keccak256(initCode));
-        (bool success,) = DETERMINISTIC_DEPLOYER.call(bytes.concat(SALT, initCode));
+        bytes memory code = initCode.forOwner(stakerOwner);
+        deployed = vm.computeCreate2Address(SALT, keccak256(code));
+        (bool success,) = DETERMINISTIC_DEPLOYER.call(bytes.concat(SALT, code));
         assertTrue(success && deployed.code.length != 0);
     }
 
@@ -89,25 +73,68 @@ contract SliceStakerTest is Test {
         return abi.encodeCall(IKernelFactory.deploy, (packages, nonce));
     }
 
+    function testInitCodeIsTheVendoredStakerAndItsOwner() public view {
+        assertEq(initCode.forOwner(owner), bytes.concat(vm.getCode("Staker.sol:Staker"), abi.encode(owner)));
+    }
+
+    function testInitCodeCreatesTheVendoredRuntime() public {
+        bytes memory runtime = vm.getDeployedCode("Staker.sol:Staker");
+        assertEq(address(staker).code, runtime);
+        // The runtime reads no immutable, so it is the same for every owner
+        // and on every chain.
+        assertEq(_deployStaker(makeAddr("another owner")).code, runtime);
+        vm.chainId(8453);
+        assertEq(_deployStaker(makeAddr("a Base owner")).code, runtime);
+    }
+
     function testOwnerSaltAndCodeFixTheAddress() public {
         assertEq(staker.owner(), owner);
-        assertEq(address(staker), vm.computeCreate2Address(SALT, keccak256(_stakerInitCode(owner))));
+        assertEq(address(staker), vm.computeCreate2Address(SALT, keccak256(initCode.forOwner(owner))));
         // Another owner is another Staker.
         assertTrue(_deployStaker(makeAddr("another owner")) != address(staker));
+        assertEq(_deployStaker(LOCAL_OWNER), LOCAL_STAKER);
+    }
 
+    function testDeploymentFactsRecordTheVendoredStaker() public view {
         string memory deployments = vm.readFile("deployments/addresses.json");
         assertEq(vm.parseJsonBytes32(deployments, ".contracts.sliceStaker.salt"), SALT);
         assertEq(vm.parseJsonAddress(deployments, ".development.sliceStaker.owner"), LOCAL_OWNER);
         assertEq(vm.parseJsonAddress(deployments, ".development.sliceStaker.address"), LOCAL_STAKER);
         assertEq(
             vm.parseJsonBytes32(deployments, ".development.sliceStaker.initCodeHash"),
-            keccak256(_stakerInitCode(LOCAL_OWNER))
+            keccak256(initCode.forOwner(LOCAL_OWNER))
         );
-        assertEq(_deployStaker(LOCAL_OWNER), LOCAL_STAKER);
+
+        // Slice's multisig, the production owner, does not exist yet; once it is
+        // recorded, its Staker's facts derive from the same init code.
+        if (_isNull(deployments, ".contracts.sliceStaker.owner")) {
+            assertTrue(_isNull(deployments, ".contracts.sliceStaker.address"));
+            assertTrue(_isNull(deployments, ".contracts.sliceStaker.initCodeHash"));
+        } else {
+            bytes32 initCodeHash =
+                keccak256(initCode.forOwner(vm.parseJsonAddress(deployments, ".contracts.sliceStaker.owner")));
+            assertEq(vm.parseJsonBytes32(deployments, ".contracts.sliceStaker.initCodeHash"), initCodeHash);
+            assertEq(
+                vm.parseJsonAddress(deployments, ".contracts.sliceStaker.address"),
+                vm.computeCreate2Address(SALT, initCodeHash)
+            );
+        }
+
+        // Every chain's observed runtime is the vendored Staker's.
+        bytes32 runtimeHash = keccak256(vm.getDeployedCode("Staker.sol:Staker"));
+        uint256[] memory chainIds = vm.parseJsonUintArray(deployments, ".supportedChainIds");
+        for (uint256 i = 0; i < chainIds.length; i++) {
+            string memory key = string.concat(".chains.", vm.toString(chainIds[i]), ".runtimeCodeHashes.sliceStaker");
+            if (!_isNull(deployments, key)) assertEq(vm.parseJsonBytes32(deployments, key), runtimeHash);
+        }
+    }
+
+    function _isNull(string memory json, string memory key) private pure returns (bool) {
+        return keccak256(bytes(vm.parseJsonString(json, key))) == keccak256("null");
     }
 
     function testOnlyTheOwnerApprovesFactories() public {
-        vm.expectRevert(UNAUTHORIZED);
+        vm.expectRevert(Ownable.Unauthorized.selector);
         staker.approveFactory(KERNEL_FACTORY, true);
 
         vm.prank(owner);
@@ -132,23 +159,23 @@ contract SliceStakerTest is Test {
         vm.prank(owner);
         staker.approveFactory(KERNEL_FACTORY, true);
         address expected = IKernelFactory(KERNEL_FACTORY).getAddress(packages, 3);
-        bytes memory initCode = abi.encodePacked(
-            address(staker), abi.encodeCall(IStaker.deployWithFactory, (KERNEL_FACTORY, _kernelDeployment(3)))
+        bytes memory accountInitCode = abi.encodePacked(
+            address(staker), abi.encodeCall(Staker.deployWithFactory, (KERNEL_FACTORY, _kernelDeployment(3)))
         );
 
-        vm.expectRevert(abi.encodeWithSelector(IEntryPointV09.SenderAddressResult.selector, expected));
-        IEntryPointV09(ENTRY_POINT_V09).getSenderAddress(initCode);
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.SenderAddressResult.selector, expected));
+        ENTRY_POINT.getSenderAddress(accountInitCode);
     }
 
     function testRefusesFactoriesItHasNotApproved() public {
-        vm.expectRevert(NOT_APPROVED_FACTORY);
+        vm.expectRevert(NotApprovedFactory.selector);
         staker.deployWithFactory(KERNEL_FACTORY, _kernelDeployment(0));
 
         vm.startPrank(owner);
         staker.approveFactory(KERNEL_FACTORY, true);
         staker.approveFactory(KERNEL_FACTORY, false);
         vm.stopPrank();
-        vm.expectRevert(NOT_APPROVED_FACTORY);
+        vm.expectRevert(NotApprovedFactory.selector);
         staker.deployWithFactory(KERNEL_FACTORY, _kernelDeployment(0));
 
         address account = IKernelFactory(KERNEL_FACTORY).getAddress(packages, 0);
@@ -157,26 +184,26 @@ contract SliceStakerTest is Test {
 
     function testOwnerStakesOnEntryPoint() public {
         vm.deal(address(this), 1 ether);
-        vm.expectRevert(UNAUTHORIZED);
-        staker.stake{value: 1 ether}(ENTRY_POINT_V09, 1 days);
+        vm.expectRevert(Ownable.Unauthorized.selector);
+        staker.stake{value: 1 ether}(ENTRY_POINT, 1 days);
 
         vm.deal(owner, 1 ether);
         vm.prank(owner);
-        staker.stake{value: 1 ether}(ENTRY_POINT_V09, 1 days);
-        IEntryPointV09.DepositInfo memory info = IEntryPointV09(ENTRY_POINT_V09).getDepositInfo(address(staker));
+        staker.stake{value: 1 ether}(ENTRY_POINT, 1 days);
+        IStakeManager.DepositInfo memory info = ENTRY_POINT.getDepositInfo(address(staker));
         assertTrue(info.staked);
         assertEq(info.stake, 1 ether);
         assertEq(info.unstakeDelaySec, 1 days);
 
-        vm.expectRevert(UNAUTHORIZED);
-        staker.unlockStake(ENTRY_POINT_V09);
+        vm.expectRevert(Ownable.Unauthorized.selector);
+        staker.unlockStake(ENTRY_POINT);
         address payable recipient = payable(makeAddr("recipient"));
         vm.startPrank(owner);
-        staker.unlockStake(ENTRY_POINT_V09);
+        staker.unlockStake(ENTRY_POINT);
         vm.warp(block.timestamp + 1 days);
-        staker.withdrawStake(ENTRY_POINT_V09, recipient);
+        staker.withdrawStake(ENTRY_POINT, recipient);
         vm.stopPrank();
         assertEq(recipient.balance, 1 ether);
-        assertEq(IEntryPointV09(ENTRY_POINT_V09).getDepositInfo(address(staker)).stake, 0);
+        assertEq(ENTRY_POINT.getDepositInfo(address(staker)).stake, 0);
     }
 }
