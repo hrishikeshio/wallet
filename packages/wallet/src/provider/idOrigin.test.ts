@@ -8,9 +8,10 @@ import {
 describe("Slice Wallet ID origin", () => {
   it("defaults to production and accepts only official or loopback origins", () => {
     expect(resolveSliceWalletIdOrigin()).toBe(sliceWalletDefaultIdOrigin)
-    expect(resolveSliceWalletIdOrigin("https://staging-id.slice.so")).toBe(
-      "https://staging-id.slice.so"
-    )
+    // The hosted staging stack is gone, and its origin with it.
+    expect(() =>
+      resolveSliceWalletIdOrigin("https://staging-id.slice.so")
+    ).toThrow("official Slice ID or loopback")
     expect(resolveSliceWalletIdOrigin("http://localhost:3003")).toBe(
       "http://localhost:3003"
     )

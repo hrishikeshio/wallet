@@ -1,7 +1,5 @@
 export const sliceWalletDefaultIdOrigin = "https://id.slice.so"
 
-const sliceWalletStagingIdOrigin = "https://staging-id.slice.so"
-
 export const isSliceWalletLoopbackOrigin = (value: string) => {
   try {
     const url = new URL(value)
@@ -20,7 +18,6 @@ export const resolveSliceWalletIdOrigin = (
 ) => {
   if (
     value !== sliceWalletDefaultIdOrigin &&
-    value !== sliceWalletStagingIdOrigin &&
     !isSliceWalletLoopbackOrigin(value)
   ) {
     throw new Error(
