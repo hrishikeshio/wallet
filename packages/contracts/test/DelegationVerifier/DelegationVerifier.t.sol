@@ -38,12 +38,14 @@ contract SpoofingFactory {
 
 contract DelegationVerifierTest is Test {
     DelegationVerifier verifier;
-    address constant PINNED = 0x7271B48567f0dD8fAb1ee505b091f253B0528B40;
-    bytes32 constant CREATION_CODE_HASH = 0x5bbb62a29ff1ffe34c7eb99da7c0ebf18d5a631733d3f9ac24c14d5e8dcc40a8;
-    bytes32 constant RUNTIME_CODE_HASH = 0xe0c36f1c31c57ca71e049d89b06656462e619762be261e128084f23761456bf7;
+    address constant PINNED = 0x977fb719008a0f1194Dd74ABC8dcD72AD0Ea4f16;
+    bytes32 constant CREATION_CODE_HASH = 0x4730ede211adbc226df3bbd38e91abb22f40aa3c7f70cab41e758ee8ca24a97f;
+    bytes32 constant RUNTIME_CODE_HASH = 0xee37f2af66e3fa9c710992b451b4ae8f907d27c0022d4ca5f09dc5bede35dd17;
     // Computed independently by the TypeScript SDK (viem EIP-712) for grant(vm.addr(2)).
     bytes32 constant STRUCT_HASH_G0 = 0xf0d6cbe894222e9e0eca4a7a3ad0ba3dbe6bdf6ee96adb4d9f2bbbf7c69512fd;
-    bytes32 constant DIGEST_G0 = 0xe48128590cbd129cc281f51ffb3f032d698323e9935ed04239bb48dd2e56d5d3;
+    bytes32 constant DIGEST_G0 = 0xc0f5891552ee5ec8c223728ecfeccc709640745a5c949c9d3882db63adb12a08;
+    // The same grant signed for signing chain 8453, as an EOA on Base signs it.
+    bytes32 constant DIGEST_G0_SIGNING_CHAIN_8453 = 0xe1d79bcfdb115c353be69a88a6d486c9242661e3821a7057836627c8a63ee9ad;
     bytes32 constant STRUCT_HASH_EMPTY_ENTRY = 0x408df08af0f23c454f4e97922778ddbf69a66aea1942de83c77747192280b195;
     // Further g0 mutations from the ERC-8395 test vectors, also pinned by the TypeScript SDK.
     bytes32 constant STRUCT_HASH_THREE_ENTRIES = 0x664fc8f999bbfcc92afaf96d87544357e5998cf8008898705902c6a60d6c9c79;
@@ -90,7 +92,7 @@ contract DelegationVerifierTest is Test {
     }
 
     function sign(DelegationVerifier.Delegation memory g) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(2, verifier.hashGrant(g));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(2, verifier.hashGrant(g, 0));
         return abi.encodePacked(r, s, v);
     }
 
@@ -99,10 +101,10 @@ contract DelegationVerifierTest is Test {
         assertEq(deployer.computeAddress(), PINNED);
         assertEq(keccak256(type(DelegationVerifier).creationCode), CREATION_CODE_HASH);
         assertEq(PINNED.codehash, RUNTIME_CODE_HASH);
-        bytes32 domain = verifier.domainSeparator();
+        bytes32 domain = verifier.domainSeparator(0);
         vm.chainId(31337);
         assertEq(deployer.computeAddress(), PINNED);
-        assertNotEq(verifier.domainSeparator(), domain);
+        assertNotEq(verifier.domainSeparator(0), domain);
         DelegationVerifier another = new DelegationVerifier();
         assertEq(address(another).codehash, PINNED.codehash);
     }
@@ -110,11 +112,68 @@ contract DelegationVerifierTest is Test {
     function testIndependentTypescriptVector() public view {
         DelegationVerifier.Delegation memory g = grant(vm.addr(2));
         assertEq(verifier.hashGrantStruct(g), STRUCT_HASH_G0);
-        assertEq(verifier.hashGrant(g), DIGEST_G0);
-        assertEq(verifier.proofMessage(g).length, 66);
+        assertEq(verifier.hashGrant(g, 0), DIGEST_G0);
+        assertEq(verifier.proofMessage(g, 0).length, 66);
         // An Audience entry without tokens hashes its empty array as keccak256("").
         g.audiencePermissions[1].permissions = new string[](0);
         assertEq(verifier.hashGrantStruct(g), STRUCT_HASH_EMPTY_ENTRY);
+    }
+
+    function testSigningChainIdSelectsOnlyTheDomain() public {
+        DelegationVerifier.Delegation memory g = grant(vm.addr(2));
+        assertEq(verifier.domainSeparator(block.chainid), verifier.domainSeparator(0));
+        assertEq(verifier.hashGrant(g, 1), DIGEST_G0);
+        assertEq(verifier.hashGrant(g, 8453), DIGEST_G0_SIGNING_CHAIN_8453);
+        assertEq(verifier.proofMessage(g, 8453).length, 66);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(2, DIGEST_G0_SIGNING_CHAIN_8453);
+        bytes memory signature = abi.encodePacked(r, s, v);
+        assertTrue(verifier.verifyEthereumGrant(g, 8453, vm.addr(2), signature, false));
+        assertTrue(verifier.verifyEthereumGrant(g, 8453, vm.addr(2), signature, true));
+        // The signing chain ID is signed through the domain.
+        assertFalse(verifier.verifyEthereumGrant(g, 0, vm.addr(2), signature, false));
+        assertFalse(verifier.verifyEthereumGrant(g, 10, vm.addr(2), signature, false));
+        // It carries no authority: the issuer still names this chain.
+        g.issuer = "eip155:8453:0x2b5ad5c4795c026514f8317c7a215e218dccd6cf";
+        assertFalse(verifier.verifyEthereumGrant(g, 8453, vm.addr(2), signature, false));
+        vm.chainId(8453);
+        assertFalse(verifier.verifyEthereumGrant(grant(vm.addr(2)), 8453, vm.addr(2), signature, false));
+    }
+
+    function testSigningChainIdForContractAndP256Issuers() public {
+        Mock1271 account = new Mock1271();
+        DelegationVerifier.Delegation memory g = grant(address(account));
+        account.configure(verifier.hashGrant(g, 8453), hex"1234", true);
+        assertTrue(verifier.verifyEthereumGrant(g, 8453, address(account), hex"1234", false));
+        assertFalse(verifier.verifyEthereumGrant(g, 0, address(account), hex"1234", false));
+
+        (uint256 x, uint256 y) = vm.publicKeyP256(6);
+        bytes memory jwk = abi.encodePacked(
+            '{"crv":"P-256","kty":"EC","x":"',
+            Base64.encode(abi.encodePacked(x), true, true),
+            '","y":"',
+            Base64.encode(abi.encodePacked(y), true, true),
+            '"}'
+        );
+        g = grant(vm.addr(2));
+        g.issuer = string.concat(
+            "urn:ietf:params:oauth:jwk-thumbprint:sha-256:", Base64.encode(abi.encodePacked(sha256(jwk)), true, true)
+        );
+        (bytes32 r, bytes32 s) = vm.signP256(6, sha256(verifier.proofMessage(g, 8453)));
+        assertTrue(verifier.verifyP256Grant(g, 8453, bytes32(x), bytes32(y), abi.encodePacked(r, s)));
+        assertFalse(verifier.verifyP256Grant(g, 0, bytes32(x), bytes32(y), abi.encodePacked(r, s)));
+    }
+
+    function testEip712DomainIsTheDefaultDomain() public {
+        (bytes1 fields, string memory name, string memory version, uint256 chainId, address verifyingContract,,) =
+            verifier.eip712Domain();
+        assertEq(fields, bytes1(0x0f));
+        assertEq(name, "ERC-8128 Delegation");
+        assertEq(version, "1");
+        assertEq(chainId, 1);
+        assertEq(verifyingContract, PINNED);
+        vm.chainId(8453);
+        (,,, chainId,,,) = verifier.eip712Domain();
+        assertEq(chainId, 8453);
     }
 
     function testIndependentEntryOrderAndEmptyValueVectors() public view {
@@ -174,24 +233,24 @@ contract DelegationVerifierTest is Test {
 
     function testRejectsNonCanonicalEoaAndOtherVerifierDomain() public {
         DelegationVerifier.Delegation memory g = grant(vm.addr(2));
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(2, verifier.hashGrant(g));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(2, verifier.hashGrant(g, 0));
         uint256 n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141;
         assertFalse(
             verifier.verifyEthereumGrant(
-                g, vm.addr(2), abi.encodePacked(r, bytes32(n - uint256(s)), uint8(v == 27 ? 28 : 27)), false
+                g, 0, vm.addr(2), abi.encodePacked(r, bytes32(n - uint256(s)), uint8(v == 27 ? 28 : 27)), false
             )
         );
-        assertFalse(verifier.verifyEthereumGrant(g, vm.addr(2), abi.encodePacked(r, s, uint8(v - 27)), false));
-        assertFalse(verifier.verifyEthereumGrant(g, vm.addr(2), abi.encodePacked(r, s), false));
+        assertFalse(verifier.verifyEthereumGrant(g, 0, vm.addr(2), abi.encodePacked(r, s, uint8(v - 27)), false));
+        assertFalse(verifier.verifyEthereumGrant(g, 0, vm.addr(2), abi.encodePacked(r, s), false));
         DelegationVerifier other = new DelegationVerifier();
-        assertFalse(other.verifyEthereumGrant(g, vm.addr(2), abi.encodePacked(r, s, v), false));
+        assertFalse(other.verifyEthereumGrant(g, 0, vm.addr(2), abi.encodePacked(r, s, v), false));
     }
 
     function testEoaAndEverySignedFieldBound() public {
         DelegationVerifier.Delegation memory original = grant(vm.addr(2));
         bytes memory signature = sign(original);
-        assertTrue(verifier.verifyEthereumGrant(original, vm.addr(2), signature, false));
-        assertTrue(verifier.verifyEthereumGrant(original, vm.addr(2), signature, true));
+        assertTrue(verifier.verifyEthereumGrant(original, 0, vm.addr(2), signature, false));
+        assertTrue(verifier.verifyEthereumGrant(original, 0, vm.addr(2), signature, true));
         for (uint256 i; i < 17; ++i) {
             DelegationVerifier.Delegation memory g = grant(vm.addr(2));
             if (i == 0) g.issuer = "eip155:10:0x2b5ad5c4795c026514f8317c7a215e218dccd6cf";
@@ -219,27 +278,27 @@ contract DelegationVerifierTest is Test {
                 first[0] = g.audiencePermissions[0];
                 g.audiencePermissions = first;
             }
-            assertFalse(verifier.verifyEthereumGrant(g, vm.addr(2), signature, false));
+            assertFalse(verifier.verifyEthereumGrant(g, 0, vm.addr(2), signature, false));
         }
-        assertFalse(verifier.verifyEthereumGrant(original, vm.addr(3), signature, false));
-        assertFalse(verifier.verifyEthereumGrant(original, vm.addr(2), hex"00", false));
+        assertFalse(verifier.verifyEthereumGrant(original, 0, vm.addr(3), signature, false));
+        assertFalse(verifier.verifyEthereumGrant(original, 0, vm.addr(2), hex"00", false));
         vm.chainId(10);
-        assertFalse(verifier.verifyEthereumGrant(original, vm.addr(2), signature, false));
+        assertFalse(verifier.verifyEthereumGrant(original, 0, vm.addr(2), signature, false));
     }
 
     function testContractAndStrictEoaProfiles() public {
         Mock1271 account = new Mock1271();
         DelegationVerifier.Delegation memory g = grant(address(account));
-        account.configure(verifier.hashGrant(g), hex"1234", true);
-        assertTrue(verifier.verifyEthereumGrant(g, address(account), hex"1234", false));
-        assertFalse(verifier.verifyEthereumGrant(g, address(account), hex"1234", true));
+        account.configure(verifier.hashGrant(g, 0), hex"1234", true);
+        assertTrue(verifier.verifyEthereumGrant(g, 0, address(account), hex"1234", false));
+        assertFalse(verifier.verifyEthereumGrant(g, 0, address(account), hex"1234", true));
         account.configure(bytes32(0), hex"1234", true);
-        assertFalse(verifier.verifyEthereumGrant(g, address(account), hex"1234", false));
+        assertFalse(verifier.verifyEthereumGrant(g, 0, address(account), hex"1234", false));
         g = grant(vm.addr(2));
         bytes memory signature = sign(g);
         vm.etch(vm.addr(2), type(Mock1271).runtimeCode);
-        assertTrue(verifier.verifyEthereumGrant(g, vm.addr(2), signature, true));
-        assertFalse(verifier.verifyEthereumGrant(g, vm.addr(2), signature, false));
+        assertTrue(verifier.verifyEthereumGrant(g, 0, vm.addr(2), signature, true));
+        assertFalse(verifier.verifyEthereumGrant(g, 0, vm.addr(2), signature, false));
     }
 
     function testCounterfactualLeavesNoDeployment() public {
@@ -247,14 +306,14 @@ contract DelegationVerifierTest is Test {
         address account = factory.predicted();
         DelegationVerifier.Delegation memory g = grant(account);
         bytes memory wrapper = abi.encodePacked(
-            abi.encode(address(factory), abi.encodeCall(factory.deploy, (verifier.hashGrant(g), hex"1234")), hex"1234"),
+            abi.encode(address(factory), abi.encodeCall(factory.deploy, (verifier.hashGrant(g, 0), hex"1234")), hex"1234"),
             SUFFIX
         );
-        assertTrue(verifier.verifyEthereumGrant(g, account, wrapper, false));
+        assertTrue(verifier.verifyEthereumGrant(g, 0, account, wrapper, false));
         assertEq(account.code.length, 0);
-        assertTrue(verifier.verifyEthereumGrant(g, account, wrapper, false));
+        assertTrue(verifier.verifyEthereumGrant(g, 0, account, wrapper, false));
         assertEq(account.code.length, 0);
-        assertFalse(verifier.verifyEthereumGrant(g, account, wrapper, true));
+        assertFalse(verifier.verifyEthereumGrant(g, 0, account, wrapper, true));
         vm.expectRevert(DelegationVerifier.OnlySelf.selector);
         verifier.checkCounterfactual(account, bytes32(0), wrapper);
     }
@@ -264,8 +323,8 @@ contract DelegationVerifierTest is Test {
         DelegationVerifier.Delegation memory g = grant(address(0x1234));
         bytes memory wrapper =
             abi.encodePacked(abi.encode(address(factory), abi.encodeCall(factory.deploy, ()), hex""), SUFFIX);
-        assertFalse(verifier.verifyEthereumGrant(g, address(0x1234), wrapper, false));
-        assertFalse(verifier.verifyEthereumGrant(g, address(0x1234), abi.encodePacked(SUFFIX), false));
+        assertFalse(verifier.verifyEthereumGrant(g, 0, address(0x1234), wrapper, false));
+        assertFalse(verifier.verifyEthereumGrant(g, 0, address(0x1234), abi.encodePacked(SUFFIX), false));
     }
 
     function testP256SignsSha256OfBAndBindsIssuerKey() public view {
@@ -281,12 +340,12 @@ contract DelegationVerifierTest is Test {
         g.issuer = string.concat(
             "urn:ietf:params:oauth:jwk-thumbprint:sha-256:", Base64.encode(abi.encodePacked(sha256(jwk)), true, true)
         );
-        (bytes32 r, bytes32 s) = vm.signP256(6, sha256(verifier.proofMessage(g)));
-        assertTrue(verifier.verifyP256Grant(g, bytes32(x), bytes32(y), abi.encodePacked(r, s)));
+        (bytes32 r, bytes32 s) = vm.signP256(6, sha256(verifier.proofMessage(g, 0)));
+        assertTrue(verifier.verifyP256Grant(g, 0, bytes32(x), bytes32(y), abi.encodePacked(r, s)));
         uint256 n = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551;
-        assertTrue(verifier.verifyP256Grant(g, bytes32(x), bytes32(y), abi.encodePacked(r, bytes32(n - uint256(s)))));
-        assertFalse(verifier.verifyP256Grant(g, bytes32(x + 1), bytes32(y), abi.encodePacked(r, s)));
-        (r, s) = vm.signP256(6, verifier.hashGrant(g));
-        assertFalse(verifier.verifyP256Grant(g, bytes32(x), bytes32(y), abi.encodePacked(r, s)));
+        assertTrue(verifier.verifyP256Grant(g, 0, bytes32(x), bytes32(y), abi.encodePacked(r, bytes32(n - uint256(s)))));
+        assertFalse(verifier.verifyP256Grant(g, 0, bytes32(x + 1), bytes32(y), abi.encodePacked(r, s)));
+        (r, s) = vm.signP256(6, verifier.hashGrant(g, 0));
+        assertFalse(verifier.verifyP256Grant(g, 0, bytes32(x), bytes32(y), abi.encodePacked(r, s)));
     }
 }

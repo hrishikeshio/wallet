@@ -10,6 +10,9 @@ import {SignatureCheckerLib} from "solady/utils/SignatureCheckerLib.sol";
 /// @dev Callers must separately validate grant structure, parent/profile binding,
 /// attenuation, validity, revocation, request signatures and service permissions.
 /// No constructor arguments, storage or immutables: CREATE2 code is chain invariant.
+/// `signingChainId` is a grant's signing chain ID, the chain its domain names when
+/// it isn't the Revocation Account's; 0 means this chain. It selects only the
+/// domain separator: issuer key IDs and account checks always use this chain.
 contract DelegationVerifier {
     struct AudiencePermission {
         string audience;
@@ -47,17 +50,25 @@ contract DelegationVerifier {
     error OnlySelf();
     error ProofResult(bool valid);
 
-    function domainSeparator() public view returns (bytes32) {
-        return keccak256(abi.encode(DOMAIN_TYPEHASH, NAME_HASH, VERSION_HASH, block.chainid, address(this)));
+    function domainSeparator(uint256 signingChainId) public view returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                DOMAIN_TYPEHASH,
+                NAME_HASH,
+                VERSION_HASH,
+                signingChainId == 0 ? block.chainid : signingChainId,
+                address(this)
+            )
+        );
     }
 
-    function hashGrant(Delegation calldata grant) public view returns (bytes32) {
-        return keccak256(proofMessage(grant));
+    function hashGrant(Delegation calldata grant, uint256 signingChainId) public view returns (bytes32) {
+        return keccak256(proofMessage(grant, signingChainId));
     }
 
     /// @notice The 66-byte EIP-712 input B. Registered profiles sign B, not keccak256(B).
-    function proofMessage(Delegation calldata grant) public view returns (bytes memory) {
-        return abi.encodePacked(hex"1901", domainSeparator(), hashGrantStruct(grant));
+    function proofMessage(Delegation calldata grant, uint256 signingChainId) public view returns (bytes memory) {
+        return abi.encodePacked(hex"1901", domainSeparator(signingChainId), hashGrantStruct(grant));
     }
 
     function hashGrantStruct(Delegation calldata g) public pure returns (bytes32) {
@@ -80,17 +91,21 @@ contract DelegationVerifier {
         return keccak256(abi.encode(words));
     }
 
+    /// @param signingChainId The grant's signing chain ID, or 0 for this chain.
     /// @param eoaOnly True only when the PARENT selected erc8128-eoa; root uses false.
     /// @dev Non-view solely to simulate ERC-6492 deployment in an always-reverting
     /// self-call. Even a transaction cannot retain the simulated factory effects.
-    function verifyEthereumGrant(Delegation calldata grant, address issuer, bytes calldata signature, bool eoaOnly)
-        external
-        returns (bool)
-    {
+    function verifyEthereumGrant(
+        Delegation calldata grant,
+        uint256 signingChainId,
+        address issuer,
+        bytes calldata signature,
+        bool eoaOnly
+    ) external returns (bool) {
         string memory accountId =
             string.concat("eip155:", LibString.toString(block.chainid), ":", LibString.toHexString(issuer));
         if (issuer == address(0) || keccak256(bytes(grant.issuer)) != keccak256(bytes(accountId))) return false;
-        bytes32 digest = hashGrant(grant);
+        bytes32 digest = hashGrant(grant, signingChainId);
         if (eoaOnly) return _verifyEoa(issuer, digest, signature);
         bool wrapped = signature.length >= 32 && bytes32(signature[signature.length - 32:]) == ERC6492_SUFFIX;
         if (!wrapped) {
@@ -132,11 +147,13 @@ contract DelegationVerifier {
 
     /// @notice Verify an ecdsa-p256-sha256 issuer, binding its key to the issuer's
     /// RFC-9278 ID. The parent, not grant.delegateProfile, selects this algorithm.
-    function verifyP256Grant(Delegation calldata grant, bytes32 x, bytes32 y, bytes calldata signature)
-        external
-        view
-        returns (bool)
-    {
+    function verifyP256Grant(
+        Delegation calldata grant,
+        uint256 signingChainId,
+        bytes32 x,
+        bytes32 y,
+        bytes calldata signature
+    ) external view returns (bool) {
         if (signature.length != 64) return false;
         bytes memory jwk = abi.encodePacked(
             '{"crv":"P-256","kty":"EC","x":"',
@@ -150,10 +167,12 @@ contract DelegationVerifier {
         );
         if (keccak256(bytes(grant.issuer)) != keccak256(bytes(issuerId))) return false;
         return P256.verifySignatureAllowMalleability(
-            sha256(proofMessage(grant)), bytes32(signature[:32]), bytes32(signature[32:]), x, y
+            sha256(proofMessage(grant, signingChainId)), bytes32(signature[:32]), bytes32(signature[32:]), x, y
         );
     }
 
+    /// @notice EIP-5267: the default domain, for grants without a signing chain ID.
+    /// A grant carrying one is signed for the same domain with that chain ID.
     function eip712Domain()
         external
         view
