@@ -23,20 +23,18 @@ export const resolveSliceWalletAppLogo = (
 }
 
 /** Read the connected page, not a server-fetched copy of its home page.
- * Branding is untrusted decoration and never supplies the connected origin. */
+ * Branding is untrusted decoration and never supplies the connected origin.
+ * Icons may sit anywhere in the document: Next.js streams a dynamic page's
+ * metadata into `<body>`. The head's come first in document order. */
 export const discoverSliceWalletAppLogo = (page: {
   baseURI: string
-  head: {
-    querySelectorAll(selector: string): ArrayLike<{
-      rel: string
-      type: string
-      getAttribute(name: string): string | null
-    }>
-  } | null
+  querySelectorAll(selector: string): ArrayLike<{
+    rel: string
+    type: string
+    getAttribute(name: string): string | null
+  }>
 }): string | undefined => {
-  const candidates = Array.from(
-    page.head?.querySelectorAll("link[rel][href]") ?? []
-  )
+  const candidates = Array.from(page.querySelectorAll("link[rel][href]"))
     .filter((link) =>
       link.rel
         .toLowerCase()
