@@ -18,7 +18,6 @@ describe("root signer ceremony continuation", () => {
     const rootSigner = createSliceWalletCeremonyRootSigner({
       account,
       chainId: 8453,
-      idOrigin: "https://id.slice.so",
       window: Object.assign(Object.create(null) as Window, {
         crypto: globalThis.crypto,
         open
@@ -146,7 +145,6 @@ describe("root signer ceremony continuation", () => {
       account,
       ceremonyBroker: broker,
       chainId: 8453,
-      idOrigin: "https://id.slice.so",
       prepareRequest: async ({ chainId, expectedHash: preparedHash }) => {
         expect(chainId).toBe(8453)
         expect(preparedHash).toBe(expectedHash)
@@ -295,7 +293,6 @@ describe("root signer ceremony continuation", () => {
         ceremonyMode: "iframe",
         chainId: 8453,
         document,
-        idOrigin: "https://id.slice.so",
         prepareRequest,
         window
       })
@@ -424,7 +421,6 @@ describe("root signer ceremony continuation", () => {
       ceremonyBroker: createSliceWalletCeremonyBroker(),
       chainId: 8453,
       document,
-      idOrigin: "https://id.slice.so",
       inlineMount: {
         className: "merchant-checkout",
         container,
@@ -665,7 +661,6 @@ describe("root signer with a warm dialog", () => {
       brokerAvailable: true,
       chainId: 8453,
       document: host.document,
-      idOrigin: "https://id.slice.so",
       mode: "iframe" as const,
       window: host.window
     }
@@ -713,7 +708,6 @@ describe("root signer with a warm dialog", () => {
         ceremonyMode: "iframe",
         chainId: 8453,
         document: host.document,
-        idOrigin: "https://id.slice.so",
         surfaceCache: warm.cache,
         window: host.window
       })
@@ -758,7 +752,6 @@ describe("root signer with a warm dialog", () => {
         ceremonyMode: "iframe",
         chainId: 8453,
         document: host.document,
-        idOrigin: "https://id.slice.so",
         surfaceCache: warm.cache,
         window: host.window
       })
@@ -810,7 +803,6 @@ describe("root signer with a warm dialog", () => {
         ceremonyMode: "iframe",
         chainId: 8453,
         document: host.document,
-        idOrigin: "https://id.slice.so",
         surfaceCache: warm.cache,
         window: host.window
       })
@@ -856,7 +848,6 @@ describe("root signer with a warm dialog", () => {
       ceremonyMode: "popup",
       chainId: 8453,
       document: host.document,
-      idOrigin: "https://id.slice.so",
       surfaceCache,
       window: host.window
     })

@@ -114,6 +114,7 @@ const createBrowserFixture = (
   })
   return {
     document,
+    getFrameSource: () => iframe.src,
     getRemovedCount: () => removed,
     postFrameMessage: (message: SliceWalletProtocolValue) => {
       if (framePort === null) throw new Error("Signer frame is not connected.")
@@ -128,7 +129,6 @@ describe("shared signer frame leases", () => {
     const fixture = createBrowserFixture()
     const parameters = {
       document: fixture.document,
-      frameUrl: "https://id.slice.so/frame",
       window: fixture.window
     }
     const first = await acquireSliceWalletSignerFrame(parameters)
@@ -137,9 +137,22 @@ describe("shared signer frame leases", () => {
     first.destroy()
     const second = await secondPromise
 
+    expect(fixture.getFrameSource()).toBe("https://id.slice.so/frame")
     expect(fixture.getRemovedCount()).toBe(0)
     second.destroy()
     expect(fixture.getRemovedCount()).toBe(1)
+  })
+
+  it("loads only Slice ID's frame, whatever else the caller passes", async () => {
+    const fixture = createBrowserFixture()
+    const lease = await acquireSliceWalletSignerFrame({
+      document: fixture.document,
+      frameUrl: "https://evil.example/frame",
+      window: fixture.window
+    } as Parameters<typeof acquireSliceWalletSignerFrame>[0])
+
+    expect(fixture.getFrameSource()).toBe("https://id.slice.so/frame")
+    lease.destroy()
   })
 
   it("rejects a matched malformed response instead of leaving it pending", async () => {
@@ -162,7 +175,6 @@ describe("shared signer frame leases", () => {
       )
       const client = await connectSliceWalletSignerFrame({
         document: fixture.document,
-        frameUrl: "https://id.slice.so/frame",
         timeoutMs: 100,
         window: fixture.window
       })

@@ -59,19 +59,12 @@ const batchPolicyFingerprint = (session: SliceWalletFrameSession) =>
     }
   })
 
-const getCeremonyUrl = ({
-  idOrigin,
-  session
-}: {
-  idOrigin: string
-  session: SliceWalletFrameSession
-}) => {
-  const url = new URL("/ceremony/grant", new URL(idOrigin).origin)
-  url.searchParams.set("account", session.account)
-  url.searchParams.set("chainId", String(session.chainId))
-  url.searchParams.set("grantKind", session.grantKind)
-  return url
-}
+const getCeremonyPath = (session: SliceWalletFrameSession) =>
+  `/ceremony/grant?${new URLSearchParams({
+    account: session.account,
+    chainId: String(session.chainId),
+    grantKind: session.grantKind
+  })}`
 
 export const assertSliceWalletBatchSessions = (
   sessions: readonly SliceWalletFrameSession[]
@@ -105,22 +98,13 @@ export const assertSliceWalletBatchSessions = (
   return first
 }
 
-const getBatchCeremonyUrl = ({
-  idOrigin,
-  sessions
-}: {
-  idOrigin: string
-  sessions: readonly SliceWalletFrameSession[]
-}) => {
+const getBatchCeremonyPath = (sessions: readonly SliceWalletFrameSession[]) => {
   const first = assertSliceWalletBatchSessions(sessions)
-  const url = new URL("/ceremony/grants", new URL(idOrigin).origin)
-  url.searchParams.set("account", first.account)
-  url.searchParams.set(
-    "chainIds",
-    sessions.map(({ chainId }) => String(chainId)).join(",")
-  )
-  url.searchParams.set("grantKind", first.grantKind)
-  return url
+  return `/ceremony/grants?${new URLSearchParams({
+    account: first.account,
+    chainIds: sessions.map(({ chainId }) => String(chainId)).join(","),
+    grantKind: first.grantKind
+  })}`
 }
 
 const isMatchingAuthorization = (
@@ -167,13 +151,11 @@ export const authorizeSliceWalletSession = async ({
   ceremonyBroker,
   ceremonyMode = "popup",
   document,
-  idOrigin,
   popupReadyTimeoutMs = 10_000,
   session,
   timeoutMs = 5 * 60_000,
   window
 }: AuthorizeSliceWalletSessionParameters) => {
-  const normalizedIdOrigin = new URL(idOrigin).origin
   const nonce = randomNonce(window)
   const resolvedMode = resolveSliceWalletCeremonyMode({
     brokerAvailable: ceremonyBroker !== undefined,
@@ -199,13 +181,9 @@ export const authorizeSliceWalletSession = async ({
       ceremonyBroker,
       ceremonyKind: "grant",
       document,
-      idOrigin: normalizedIdOrigin,
       mode,
       nonce,
-      path: getCeremonyUrl({
-        idOrigin: normalizedIdOrigin,
-        session
-      }).href,
+      path: getCeremonyPath(session),
       popupName: "slice-wallet-grant",
       readyTimeoutMs: popupReadyTimeoutMs,
       window
@@ -258,14 +236,12 @@ export const authorizeSliceWalletSessions = async ({
   ceremonyBroker,
   ceremonyMode = "popup",
   document,
-  idOrigin,
   popupReadyTimeoutMs = 10_000,
   sessions,
   timeoutMs = 5 * 60_000,
   window
 }: AuthorizeSliceWalletSessionsParameters) => {
   assertSliceWalletBatchSessions(sessions)
-  const normalizedIdOrigin = new URL(idOrigin).origin
   const nonce = randomNonce(window)
   const resolvedMode = resolveSliceWalletCeremonyMode({
     brokerAvailable: ceremonyBroker !== undefined,
@@ -291,13 +267,9 @@ export const authorizeSliceWalletSessions = async ({
       ceremonyBroker,
       ceremonyKind: "grant",
       document,
-      idOrigin: normalizedIdOrigin,
       mode,
       nonce,
-      path: getBatchCeremonyUrl({
-        idOrigin: normalizedIdOrigin,
-        sessions
-      }).href,
+      path: getBatchCeremonyPath(sessions),
       popupName: "slice-wallet-grants",
       readyTimeoutMs: popupReadyTimeoutMs,
       window

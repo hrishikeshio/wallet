@@ -246,6 +246,80 @@ describe("waitForSliceWalletCeremonyMessage", () => {
 })
 
 describe("openSliceWalletCeremonyChannel", () => {
+  it.each([
+    "https://evil.example/ceremony/connect",
+    "//evil.example/ceremony/connect"
+  ])("keeps the ceremony path %s on Slice ID", (path) => {
+    expect(() =>
+      openSliceWalletCeremonyChannel({
+        nonce: `0x${"11".repeat(32)}`,
+        path,
+        window: Object.create(null) as Window
+      })
+    ).toThrow("Slice Wallet ceremony paths must stay on Slice ID.")
+  })
+
+  it("opens and pins Slice ID's origin when the ceremony starts", async () => {
+    const serviceOriginsHook = Symbol.for("slice.serviceOrigins")
+    const harnessOrigin = "https://localhost:3443"
+    const location = { href: "about:blank" }
+    const popup = Object.assign(Object.create(null) as WindowProxy, {
+      close: mock(() => undefined),
+      closed: false,
+      location,
+      postMessage: mock(() => undefined)
+    })
+    const listeners = new Set<(event: MessageEvent) => void>()
+    const window = Object.assign(Object.create(null) as Window, {
+      addEventListener: ((
+        _type: string,
+        listener: (event: MessageEvent) => void
+      ) => listeners.add(listener)) as Window["addEventListener"],
+      matchMedia: () => ({ matches: false }),
+      open: () => popup,
+      removeEventListener: ((
+        _type: string,
+        listener: (event: MessageEvent) => void
+      ) => listeners.delete(listener)) as Window["removeEventListener"]
+    })
+    const announce = (origin: string) => {
+      for (const listener of [...listeners])
+        listener(
+          Object.assign(Object.create(null) as MessageEvent, {
+            data: { type: "slice-wallet:ceremony-ready", version: 1 },
+            origin,
+            source: popup
+          })
+        )
+    }
+    Reflect.set(globalThis, serviceOriginsHook, { id: harnessOrigin })
+    try {
+      const opened = openSliceWalletCeremonyChannel({
+        nonce: `0x${"11".repeat(32)}`,
+        path: "/ceremony/connect",
+        readyTimeoutMs: 100,
+        window
+      })
+      expect(location.href).toMatch(
+        /^https:\/\/localhost:3443\/ceremony\/connect#nonce=/
+      )
+      // Production Slice ID is another origin for this harness.
+      announce("https://id.slice.so")
+      expect(popup.postMessage).not.toHaveBeenCalled()
+      announce(harnessOrigin)
+      const channel = await opened
+      expect(popup.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "slice-wallet:ceremony-connect" }),
+        harnessOrigin,
+        expect.any(Array)
+      )
+      channel.port.close()
+      channel.surface.close()
+    } finally {
+      Reflect.deleteProperty(globalThis, serviceOriginsHook)
+    }
+  })
+
   it("keeps the direct public opener enforcing broker-required routes", async () => {
     const location = { href: "about:blank" }
     const popup = Object.assign(Object.create(null) as WindowProxy, {
@@ -274,7 +348,6 @@ describe("openSliceWalletCeremonyChannel", () => {
 
     const channelPromise = openSliceWalletCeremonyChannel({
       document: Object.create(null) as Document,
-      idOrigin: "https://id.slice.so",
       mode: "iframe",
       nonce: `0x${"11".repeat(32)}`,
       path: "/ceremony/recovery",
@@ -383,7 +456,6 @@ describe("openSliceWalletCeremonyChannel", () => {
         origin: "http://localhost:3001",
         version: 1
       },
-      idOrigin: "https://id.slice.so",
       mode: "iframe",
       nonce,
       path: "/ceremony/grant",
@@ -493,7 +565,6 @@ describe("openSliceWalletCeremonyChannel", () => {
     })
     await expect(
       openSliceWalletCeremonyChannel({
-        idOrigin: "https://id.slice.so",
         nonce: `0x${"33".repeat(32)}`,
         path: "/ceremony/root",
         readyTimeoutMs: 1,
@@ -544,7 +615,6 @@ describe("openSliceWalletCeremonyChannel", () => {
     })
     const error = await openSliceWalletCeremonyChannel({
       document,
-      idOrigin: "https://id.slice.so",
       mode: "iframe",
       nonce: `0x${"44".repeat(32)}`,
       path: "/ceremony/root",
@@ -594,7 +664,6 @@ describe("ceremony binding", () => {
         } as MessageEvent)
     }
     const opened = openSliceWalletCeremonyChannel({
-      idOrigin: origin,
       nonce: `0x${"55".repeat(32)}`,
       path: "/ceremony/connect",
       window

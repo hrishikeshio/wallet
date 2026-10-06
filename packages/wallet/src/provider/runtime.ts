@@ -31,7 +31,7 @@ import { authorizeSliceWalletSessions } from "../ceremony/client"
 import { parseSliceWalletFrameSession } from "../ceremony/protocol"
 import { createSliceWalletCeremonyKernelAccount } from "../ceremony/rootAccountClient"
 import { createRootSurfaceCache } from "../ceremony/rootSurface"
-import { acquireSliceWalletSignerFrame } from "../frame/client"
+import { acquireSignerFrame } from "../frame/client"
 import { createSliceWalletPermissionAccount } from "../permissionAccount"
 import {
   assertSliceWalletAuthorityDeployment,
@@ -615,7 +615,7 @@ export const getSliceWalletPendingGrantPermissions = ({
 const createSliceWalletChainRuntime = (
   config: SliceWalletChainRuntimeConfig,
   dependencies: {
-    acquireFrame?: typeof acquireSliceWalletSignerFrame
+    acquireFrame?: typeof acquireSignerFrame
     connectAccount?: typeof connectSliceWalletAccount
     createRootSurface?: () => SliceWalletRootSurfaceCache
   } = {}
@@ -625,7 +625,6 @@ const createSliceWalletChainRuntime = (
   }
   const { browserDocument, browserWindow, storage } =
     getBrowserDependencies(config)
-  const idOrigin = new URL(config.idOrigin).origin
   const fetchImpl = config.fetch ?? fetch
   const publicClient = createPublicClient({
     chain: config.chain,
@@ -650,7 +649,6 @@ const createSliceWalletChainRuntime = (
     brokerAvailable: config.ceremonyBroker !== undefined,
     chainId: config.chain.id,
     document: browserDocument,
-    idOrigin,
     ...(config.ceremonyMode === undefined ? {} : { mode: config.ceremonyMode }),
     window: browserWindow
   })
@@ -710,7 +708,6 @@ const createSliceWalletChainRuntime = (
       },
       document: browserDocument,
       factoryVersion: credential.factoryVersion,
-      idOrigin,
       index: BigInt(credential.accountIndex),
       ...(initConfig === undefined ? {} : { initConfig }),
       ...(config.prepareRootRequest === undefined
@@ -766,7 +763,6 @@ const createSliceWalletChainRuntime = (
       }
       try {
         const credential = await createSliceWalletRegistryClient({
-          baseUrl: idOrigin,
           fetch: fetchImpl
         }).lookupCredential({
           accountAddress: metadata.accountAddress,
@@ -872,10 +868,13 @@ const createSliceWalletChainRuntime = (
     if (framePromise !== null) return framePromise
     const generation = config.getAccountGeneration()
     let pending!: Promise<SliceWalletSignerFrameClient>
-    pending = (dependencies.acquireFrame ?? acquireSliceWalletSignerFrame)({
+    pending = (dependencies.acquireFrame ?? acquireSignerFrame)({
       ...(config.origin === undefined ? {} : { appOrigin: config.origin }),
       document: browserDocument,
-      frameUrl: config.signerFrameUrl ?? new URL("/frame", idOrigin).href,
+      // A trusted environment's own frame; otherwise Slice ID's.
+      ...(config.signerFrameUrl === undefined
+        ? {}
+        : { frameUrl: config.signerFrameUrl }),
       window: browserWindow
     }).catch((error) => {
       if (
@@ -969,7 +968,6 @@ const createSliceWalletChainRuntime = (
       document: browserDocument,
       ...(extensionRoute === undefined ? {} : { extensionRoute }),
       fetch: fetchImpl,
-      idOrigin,
       ...(extension === undefined ? {} : { extension }),
       window: browserWindow
     })
@@ -1067,7 +1065,6 @@ const createSliceWalletChainRuntime = (
       document: browserDocument,
       ...(extensionRoute === undefined ? {} : { extensionRoute }),
       fetch: fetchImpl,
-      idOrigin,
       extension,
       window: browserWindow
     })
@@ -2078,7 +2075,6 @@ const createSliceWalletChainRuntime = (
         ceremonyBroker: config.ceremonyBroker,
         ceremonyMode: config.ceremonyMode,
         document: browserDocument,
-        idOrigin,
         sessions: [session],
         window: browserWindow
       })
@@ -2298,7 +2294,6 @@ const createSliceWalletChainRuntime = (
         chainId: config.chain.id,
         document: browserDocument,
         extensionRoute: getExtensionRoute(config, browserWindow),
-        idOrigin,
         window: browserWindow
       })
     },
@@ -2363,7 +2358,7 @@ type SliceWalletChainRuntime = ReturnType<typeof createSliceWalletChainRuntime>
 export const createSliceWalletProviderRuntime = (
   config: SliceWalletProviderConfig,
   dependencies: {
-    acquireFrame?: typeof acquireSliceWalletSignerFrame
+    acquireFrame?: typeof acquireSignerFrame
     connectAccount?: typeof connectSliceWalletAccount
     createChainRuntime?: typeof createSliceWalletChainRuntime
     createRootSurface?: () => SliceWalletRootSurfaceCache

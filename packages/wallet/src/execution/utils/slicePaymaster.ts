@@ -34,7 +34,6 @@ type SlicePaymasterConfig = {
   allowAcceptedPaymentTokens?: boolean
   eip7702DelegateAllowlist?: readonly Address[]
   fetchSenderAccount?: SliceSenderAccountFetch
-  policyBaseUrl?: string
   paymasterRpcUrl?: string
   requireVerifiedSender?: boolean
 }
@@ -51,7 +50,11 @@ type SlicePaymasterUpstreamErrorHandler = (
 
 type HandleSlicePaymasterRequestOptions = SlicePaymasterConfig & {
   fetchPaymaster?: PaymasterFetch
-  fetchSlicer: PaymasterFetch
+  /**
+   * Sponsors calls to targets the Slice API recognizes as slicers, asking it
+   * through this fetch. Without it, such calls are not sponsored.
+   */
+  fetchSlicer?: PaymasterFetch
   onUpstreamError?: SlicePaymasterUpstreamErrorHandler
 }
 
@@ -111,7 +114,6 @@ const isSponsorableSlicePaymasterRequest = async (
     eip7702DelegateAllowlist,
     fetchSenderAccount,
     fetchSlicer,
-    policyBaseUrl,
     requireVerifiedSender
   }: Pick<
     SlicePaymasterConfig,
@@ -121,10 +123,9 @@ const isSponsorableSlicePaymasterRequest = async (
     | "acceptUserOperation"
     | "eip7702DelegateAllowlist"
     | "fetchSenderAccount"
-    | "policyBaseUrl"
     | "requireVerifiedSender"
   > & {
-    fetchSlicer: PaymasterFetch
+    fetchSlicer?: PaymasterFetch
   }
 ) => {
   const [userOperation, entryPoint, chainId] = request.params
@@ -144,10 +145,9 @@ const isSponsorableSlicePaymasterRequest = async (
     eip7702DelegateAllowlist,
     entryPoint,
     ...(fetchSenderAccount === undefined ? {} : { fetchSenderAccount }),
-    isSlicerAddress: createSliceSlicerAddressResolver({
-      fetchSlicer,
-      policyBaseUrl
-    }),
+    ...(fetchSlicer === undefined
+      ? {}
+      : { isSlicerAddress: createSliceSlicerAddressResolver({ fetchSlicer }) }),
     ...(requireVerifiedSender === undefined ? {} : { requireVerifiedSender }),
     userOperation
   })
@@ -195,7 +195,6 @@ export const handleSlicePaymasterRequest = async (
     fetchSlicer,
     onUpstreamError,
     paymasterRpcUrl: paymasterRpcUrlOverride,
-    policyBaseUrl,
     requireVerifiedSender
   }: HandleSlicePaymasterRequestOptions
 ) => {
@@ -265,8 +264,7 @@ export const handleSlicePaymasterRequest = async (
       ...(acceptUserOperation === undefined ? {} : { acceptUserOperation }),
       eip7702DelegateAllowlist,
       ...(fetchSenderAccount === undefined ? {} : { fetchSenderAccount }),
-      fetchSlicer,
-      ...(policyBaseUrl === undefined ? {} : { policyBaseUrl }),
+      ...(fetchSlicer === undefined ? {} : { fetchSlicer }),
       ...(requireVerifiedSender === undefined ? {} : { requireVerifiedSender })
     }))
   ) {

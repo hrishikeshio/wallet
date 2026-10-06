@@ -179,7 +179,6 @@ const setup = (
     chainId: 31337,
     expiresAt: Date.now() + 60_000,
     document,
-    idOrigin: "https://id.slice.so",
     ...(inline ? { inlineMount: { container } } : {}),
     window,
     ceremonyBroker: broker

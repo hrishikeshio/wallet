@@ -41,7 +41,6 @@ type SliceBundlerConfig = SliceBundlerRpcUrlParameters & {
   authorizeUserOperation?: SliceBundlerUserOperationAuthorizer
   eip7702DelegateAllowlist?: readonly Address[]
   fetchSenderAccount?: SliceSenderAccountFetch
-  policyBaseUrl?: string
   requireVerifiedSender?: boolean
 }
 
@@ -59,7 +58,11 @@ type SliceBundlerUpstreamErrorHandler = (
 type HandleSliceBundlerRequestOptions = SliceBundlerConfig & {
   classifyUpstreamError?: SliceBundlerUpstreamErrorClassifier
   fetchBundler?: BundlerFetch
-  fetchSlicer: BundlerFetch
+  /**
+   * Accepts calls to targets the Slice API recognizes as slicers, asking it
+   * through this fetch. Without it, such calls are rejected.
+   */
+  fetchSlicer?: BundlerFetch
   onUpstreamError?: SliceBundlerUpstreamErrorHandler
 }
 
@@ -98,7 +101,6 @@ const isAcceptedBundlerUserOperationRequest = async (
     eip7702DelegateAllowlist,
     fetchSenderAccount,
     fetchSlicer,
-    policyBaseUrl,
     requireVerifiedSender
   }: Pick<
     SliceBundlerConfig,
@@ -109,11 +111,10 @@ const isAcceptedBundlerUserOperationRequest = async (
     | "authorizeUserOperation"
     | "eip7702DelegateAllowlist"
     | "fetchSenderAccount"
-    | "policyBaseUrl"
     | "requireVerifiedSender"
   > & {
     chainId: number
-    fetchSlicer: BundlerFetch
+    fetchSlicer?: BundlerFetch
   }
 ) => {
   const [userOperation, entryPoint] = request.params
@@ -134,10 +135,13 @@ const isAcceptedBundlerUserOperationRequest = async (
           eip7702DelegateAllowlist,
           entryPoint,
           ...(fetchSenderAccount === undefined ? {} : { fetchSenderAccount }),
-          isSlicerAddress: createSliceSlicerAddressResolver({
-            fetchSlicer,
-            policyBaseUrl
-          }),
+          ...(fetchSlicer === undefined
+            ? {}
+            : {
+                isSlicerAddress: createSliceSlicerAddressResolver({
+                  fetchSlicer
+                })
+              }),
           ...(requireVerifiedSender === undefined
             ? {}
             : { requireVerifiedSender }),
@@ -220,7 +224,6 @@ export const handleSliceBundlerRequest = async (
     fetchSenderAccount,
     fetchSlicer,
     onUpstreamError,
-    policyBaseUrl,
     requireVerifiedSender
   }: HandleSliceBundlerRequestOptions
 ) => {
@@ -282,8 +285,7 @@ export const handleSliceBundlerRequest = async (
       chainId,
       eip7702DelegateAllowlist,
       ...(fetchSenderAccount === undefined ? {} : { fetchSenderAccount }),
-      fetchSlicer,
-      ...(policyBaseUrl === undefined ? {} : { policyBaseUrl }),
+      ...(fetchSlicer === undefined ? {} : { fetchSlicer }),
       ...(requireVerifiedSender === undefined ? {} : { requireVerifiedSender })
     }))
   ) {

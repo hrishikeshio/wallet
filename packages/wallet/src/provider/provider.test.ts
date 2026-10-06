@@ -42,7 +42,6 @@ const config: SliceWalletProviderConfig = {
     }
   ],
   defaultChainId: base.id,
-  idOrigin: "https://id.slice.so",
   window: browserWindow
 }
 

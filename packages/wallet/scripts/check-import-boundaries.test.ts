@@ -70,4 +70,50 @@ describe("Slice wallet import boundaries", () => {
       'src/protocol/execution/fixture.ts imports browser integration module "wagmi"'
     ])
   })
+
+  it("reaches Slice's service origins only through their published entry", () => {
+    const check = (relativePath: string, sourceText: readonly string[]) =>
+      getSliceWalletSourceImportBoundaryViolations({
+        filePath: resolve(sourceRoot, relativePath),
+        packageRoot,
+        sourceRoot,
+        sourceText: sourceText.join("\n")
+      })
+
+    expect(
+      check("ceremony/fixture.ts", [
+        'import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"',
+        'import type { SliceService } from "../types/serviceOrigins"'
+      ])
+    ).toEqual([])
+    expect(
+      check("protocol/execution/fixture.ts", [
+        'import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"'
+      ])
+    ).toEqual([])
+    expect(
+      check("serviceOrigins/fixture.ts", [
+        'import { getSliceServiceOrigin } from "./production"'
+      ])
+    ).toEqual([])
+
+    expect(
+      check("ceremony/fixture.ts", [
+        'import { getSliceServiceOrigin } from "../serviceOrigins/environment"',
+        'const origins = import("../serviceOrigins/production")',
+        'import { createWallet } from "@slicekit/wallet/protocol"'
+      ])
+    ).toEqual([
+      'src/ceremony/fixture.ts imports Slice\'s service origins relatively via "../serviceOrigins/environment"; import "@slicekit/wallet/service-origins"',
+      'src/ceremony/fixture.ts imports Slice\'s service origins relatively via "../serviceOrigins/production"; import "@slicekit/wallet/service-origins"',
+      'src/ceremony/fixture.ts imports internal Slice package "@slicekit/wallet/protocol"'
+    ])
+    expect(
+      check("protocol/execution/fixture.ts", [
+        'import { getSliceServiceOrigin } from "../../serviceOrigins/production"'
+      ])
+    ).toEqual([
+      'src/protocol/execution/fixture.ts imports Slice\'s service origins relatively via "../../serviceOrigins/production"; import "@slicekit/wallet/service-origins"'
+    ])
+  })
 })

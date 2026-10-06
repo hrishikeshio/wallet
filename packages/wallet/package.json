@@ -147,6 +147,16 @@
       "types": "./dist/esm/server.d.ts",
       "import": "./dist/esm/server.js",
       "default": "./dist/esm/server.js"
+    },
+    "./service-origins": {
+      "development": {
+        "types": "./src/serviceOrigins/environment.ts",
+        "import": "./src/serviceOrigins/environment.ts",
+        "default": "./src/serviceOrigins/environment.ts"
+      },
+      "types": "./dist/esm/serviceOrigins/production.d.ts",
+      "import": "./dist/esm/serviceOrigins/production.js",
+      "default": "./dist/esm/serviceOrigins/production.js"
     }
   },
   "files": [

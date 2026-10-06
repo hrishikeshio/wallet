@@ -115,7 +115,6 @@ export type SliceWalletParameters = {
   grantPermissions?: SliceWalletGrantPermissionsRequest & {
     optional?: boolean
   }
-  idOrigin?: string
   transports?: Readonly<Record<number, SliceWalletTransportOverrides>>
 }
 

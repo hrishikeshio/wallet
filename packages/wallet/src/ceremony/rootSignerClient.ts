@@ -29,7 +29,6 @@ export const createSliceWalletCeremonyRootSigner =
     ceremonyMode = "popup",
     chainId,
     document,
-    idOrigin,
     inlineMount,
     prepareRequest,
     surfaceCache,
@@ -96,7 +95,6 @@ export const createSliceWalletCeremonyRootSigner =
               brokerAvailable: ceremonyBroker !== undefined,
               chainId,
               document,
-              idOrigin,
               mode: ceremonyMode,
               window
             })
@@ -118,7 +116,6 @@ export const createSliceWalletCeremonyRootSigner =
           ceremonyBroker,
           ceremonyKind: "root_sign",
           document,
-          idOrigin,
           ...(mode === "iframe" && inlineMount !== undefined
             ? { inlineMount }
             : {}),

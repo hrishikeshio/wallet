@@ -1,3 +1,4 @@
+import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import { anvil } from "viem/chains"
 import {
   getSliceWalletChainManifest,
@@ -7,16 +8,17 @@ import {
 import type { SliceWalletParameters } from "../types"
 import type { SliceWalletProviderConfig } from "../types/providerInternal"
 import { invalidProviderRequest } from "./errors"
-import {
-  isSliceWalletLoopbackOrigin,
-  resolveSliceWalletIdOrigin
-} from "./idOrigin"
 
 const defaultSliceWalletChainId = 8453
 
-const _isOrigin = (value: string) => {
+const isLoopbackOrigin = (value: string) => {
   try {
-    return new URL(value).origin === value
+    const url = new URL(value)
+    return (
+      url.origin === value &&
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+    )
   } catch {
     return false
   }
@@ -55,7 +57,6 @@ export const resolveCanonicalSliceWalletConfig = (
     "chainIds",
     "defaultChainId",
     "grantPermissions",
-    "idOrigin",
     "transports"
   ])
   if (Object.keys(parameters).some((key) => !allowedParameterKeys.has(key))) {
@@ -118,16 +119,6 @@ export const resolveCanonicalSliceWalletConfig = (
   }
 
   const transports = parameters.transports ?? {}
-  let idOrigin: string
-  try {
-    idOrigin = resolveSliceWalletIdOrigin(parameters.idOrigin)
-  } catch (error) {
-    throw invalidProviderRequest(
-      error instanceof Error
-        ? error.message
-        : "Slice Wallet idOrigin is invalid."
-    )
-  }
   if (
     typeof transports !== "object" ||
     transports === null ||
@@ -155,9 +146,11 @@ export const resolveCanonicalSliceWalletConfig = (
       )
     }
     if (chainId === anvil.id) {
-      if (!isSliceWalletLoopbackOrigin(idOrigin)) {
+      // Only a source build running against Slice's local services reaches
+      // a loopback Slice ID; the published package always reaches production.
+      if (!isLoopbackOrigin(getSliceServiceOrigin("id"))) {
         throw invalidProviderRequest(
-          "The Anvil Slice Wallet chain requires a loopback idOrigin."
+          "The Anvil Slice Wallet chain runs only against Slice's local services."
         )
       }
       if (
@@ -174,8 +167,8 @@ export const resolveCanonicalSliceWalletConfig = (
       )
       const rpcUrl = normalizeTransportUrl(overrides.rpcUrl, "RPC URL")
       if (
-        !isSliceWalletLoopbackOrigin(new URL(bundlerUrl).origin) ||
-        !isSliceWalletLoopbackOrigin(new URL(rpcUrl).origin)
+        !isLoopbackOrigin(new URL(bundlerUrl).origin) ||
+        !isLoopbackOrigin(new URL(rpcUrl).origin)
       ) {
         throw invalidProviderRequest(
           "The Anvil Slice Wallet chain requires loopback transports."
@@ -225,7 +218,6 @@ export const resolveCanonicalSliceWalletConfig = (
     ceremonyMode: parameters.ceremonyMode ?? "auto",
     chains,
     defaultChainId,
-    idOrigin,
     requireAdmittedChain: !chainIds.includes(anvil.id),
     ...(grantPermissions === undefined ? {} : { grantPermissions })
   }

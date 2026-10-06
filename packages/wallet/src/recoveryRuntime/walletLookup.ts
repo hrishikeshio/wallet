@@ -1,3 +1,4 @@
+import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import {
   type Address,
   getAddress,
@@ -78,13 +79,11 @@ const isRow = (
  * deriving its address from its creation, so the registry is not trusted.
  */
 export const lookupSliceWalletRecoveryWalletAccounts = async ({
-  baseUrl,
   chainId,
   fetch: fetchImpl = fetch,
   signMessage,
   signerAddress
 }: {
-  baseUrl: string
   chainId: number
   fetch?: typeof fetch
   signMessage: (message: string) => Promise<Hex>
@@ -92,7 +91,7 @@ export const lookupSliceWalletRecoveryWalletAccounts = async ({
 }): Promise<Omit<SliceWalletRecoveryWalletAccount, "activity">[]> => {
   const recoverySignerAddress = getAddress(signerAddress)
   const post = (path: string, body: object) =>
-    fetchImpl(new URL(path, baseUrl), {
+    fetchImpl(new URL(path, getSliceServiceOrigin("id")), {
       body: JSON.stringify(body),
       headers: { "content-type": "application/json" },
       method: "POST"

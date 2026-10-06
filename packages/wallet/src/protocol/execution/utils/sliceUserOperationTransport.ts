@@ -1,3 +1,4 @@
+import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import type { Address, Hex } from "viem"
 import type {
   JsonValue,
@@ -18,23 +19,14 @@ export const createSliceProxyResponse = (response: Response) => {
   return new Response(response.body, { headers, status: response.status })
 }
 
+/** Asks the Slice API whether an address is a slicer, through `fetchSlicer`. */
 export const createSliceSlicerAddressResolver = ({
-  fetchSlicer,
-  policyBaseUrl
+  fetchSlicer
 }: {
   fetchSlicer: SliceUserOperationPolicyFetch
-  policyBaseUrl: string | undefined
 }): SliceSlicerAddressResolver => {
   return async (address: Address) => {
-    if (policyBaseUrl === undefined) return false
-    const baseUrl = new URL(policyBaseUrl)
-    baseUrl.hash = ""
-    baseUrl.search = ""
-    if (!baseUrl.pathname.endsWith("/")) baseUrl.pathname += "/"
-    const url = new URL(
-      `slicers/validate-address/${encodeURIComponent(address)}`,
-      baseUrl
-    ).toString()
+    const url = `${getSliceServiceOrigin("api")}/v1/slicers/validate-address/${encodeURIComponent(address)}`
     let response: Response
     try {
       response = await fetchSlicer(url, { method: "GET" })

@@ -137,7 +137,6 @@ const config = {
   ],
   defaultChainId: base.id,
   document: Object.create(null) as Document,
-  idOrigin: "https://id.slice.so",
   storage,
   window: Object.assign(Object.create(null) as Window, {
     crypto: globalThis.crypto,

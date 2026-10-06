@@ -85,26 +85,40 @@ npm install @slicekit/wallet
   verifier.
 - `@slicekit/wallet/ceremony-routes`: the canonical embedded-dialog and
   broker-required ceremony route sets.
+- `@slicekit/wallet/service-origins`: `getSliceServiceOrigin`, the origins of
+  the Slice services the package reaches.
 
 Server and infrastructure consumers should import only the explicit
 `/protocol`, `/kernel`, `/policy`, `/execution`, or `/server` entry point they
 need. The package root is the client/account surface and is not an umbrella
 barrel for server runtimes.
 
-Bundler and paymaster helpers receive fully resolved upstream URLs. Wallet does
-not select or authenticate hosted providers. A host that supports token-funded
+Bundler and paymaster helpers receive fully resolved upstream bundler and
+paymaster URLs. Wallet does not select or authenticate hosted providers. Given
+a `fetchSlicer`, they also admit calls to targets the Slice API recognizes as
+slicers, asking it through that fetch. A host that supports token-funded
 sponsorship may pass that provider's approval addresses through
 `acceptedTokenApprovalSpenders`; Wallet treats those addresses as auxiliary
 approval targets only when the same operation also contains an accepted Slice
 intent.
 
+## Slice services
+
+The package always reaches Slice's hosted services: Slice ID
+(`https://id.slice.so`) for ceremonies, the signer frame and the credential
+registry, and the Slice API (`https://api.slice.so`) for checkout and
+store-management execution and slicer validation. Nothing configures that: no
+option, parameter or environment variable points the package at another
+deployment. Applications still choose their own RPC, bundler and paymaster
+transports.
+
 ## Provider
 
-Use `createSliceWalletProvider()` from `@slicekit/wallet/provider`. The canonical factory fixes the identity origin and all account security metadata; applications may select admitted chains and override only RPC and bundler transports. A request may supply its own ERC-7677 paymaster URL and canonical JSON-compatible context. Applications using Wagmi can adapt this public provider through a custom connector.
+Use `createSliceWalletProvider()` from `@slicekit/wallet/provider`. The canonical factory always uses Slice ID and fixes all account security metadata; applications may select admitted chains and override only RPC and bundler transports. A request may supply its own ERC-7677 paymaster URL and canonical JSON-compatible context. Applications using Wagmi can adapt this public provider through a custom connector.
 
 The provider exposes root-confirmed account, signature, and call methods plus Slice's versioned session-permission methods. Slice does not advertise ERC-7710 or ERC-7715 compatibility. Calls that do not match an active Slice permission are sent through the visible root ceremony.
 
-The generated manifests currently leave Ethereum, OP Mainnet, Base, and Arbitrum One **unadmitted** while their Kernel deployment facts and required hashes are pending, and while Slice's Staker, owned by a Slice multisig that does not exist yet, has no address. Anvil is admitted for local development. Configured chain IDs and intended address parity do not establish production support; resolve authoritative deployment inputs and regenerate/verify the profile before advertising it. Slice commerce contracts and policies remain Base-only.
+The generated manifests currently leave Ethereum, OP Mainnet, Base, and Arbitrum One **unadmitted** while their Kernel deployment facts and required hashes are pending, and while Slice's Staker, owned by a Slice multisig that does not exist yet, has no address. Anvil is admitted only for Slice's own development against its local services. Configured chain IDs and intended address parity do not establish production support; resolve authoritative deployment inputs and regenerate/verify the profile before advertising it. Slice commerce contracts and policies remain Base-only.
 
 The public provider remains a beta surface until the signer contract audit, Base deployment canary, real-browser bridge matrix, API security review, and external-origin rollout gate are complete.
 

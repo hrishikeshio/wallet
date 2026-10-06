@@ -47,27 +47,30 @@ describe("Slice user-operation transport", () => {
     ])
   })
 
-  it("resolves slicer addresses fail-closed", async () => {
+  it("resolves slicer addresses with the Slice API, fail-closed", async () => {
     const fetchSlicer = mock(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
         Response.json({ isSlicer: true })
     )
-    const resolve = createSliceSlicerAddressResolver({
-      fetchSlicer,
-      policyBaseUrl: "https://api.slice.so/v1"
-    })
+    const resolve = createSliceSlicerAddressResolver({ fetchSlicer })
 
     expect(await resolve(sender)).toBe(true)
     expect(fetchSlicer).toHaveBeenCalledWith(
       `https://api.slice.so/v1/slicers/validate-address/${sender}`,
       { method: "GET" }
     )
-    expect(
-      await createSliceSlicerAddressResolver({
-        fetchSlicer,
-        policyBaseUrl: undefined
-      })(sender)
-    ).toBe(false)
+    for (const answer of [
+      async () => Response.json({ isSlicer: false }),
+      async () => Response.json({ isSlicer: true }, { status: 404 }),
+      async () => new Response("not json"),
+      async () => {
+        throw new Error("offline")
+      }
+    ]) {
+      expect(
+        await createSliceSlicerAddressResolver({ fetchSlicer: answer })(sender)
+      ).toBe(false)
+    }
   })
 
   it("preserves only forwarding-safe response metadata", async () => {

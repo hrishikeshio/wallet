@@ -113,7 +113,6 @@ describe("Slice wallet ceremony account", () => {
       chainId: base.id,
       client,
       credential,
-      idOrigin: "https://id.slice.so",
       window
     })
 
@@ -228,7 +227,6 @@ describe("Slice wallet ceremony account", () => {
       client,
       credential,
       document,
-      idOrigin: "https://id.slice.so",
       window
     })
 

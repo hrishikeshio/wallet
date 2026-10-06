@@ -18,7 +18,6 @@ const fixture = () => {
     source: {} as Window
   }
   const input = {
-    idOrigin: "https://id.slice.so",
     path: "/ceremony/connect?chainId=8453",
     mode: "iframe" as const,
     nonce: `0x${"11".repeat(32)}` as const,

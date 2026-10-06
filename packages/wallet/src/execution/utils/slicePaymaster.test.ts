@@ -84,7 +84,6 @@ type TestUserOperationQuantityFields = Partial<
 >
 
 const paymasterUrl = "https://paymaster.example/rpc"
-const policyBaseUrl = "https://api.slice.so/v1"
 const sender = "0x0000000000000000000000000000000000000001"
 const arbitraryTokenAddress = "0x0000000000000000000000000000000000001234"
 const cdpEip7702ProxyAddress =
@@ -429,21 +428,10 @@ type HandleSlicePaymasterRequestOptions = Parameters<
   typeof handleSlicePaymasterRequest
 >[1]
 
-const unexpectedSlicerValidationFetch = () =>
-  mock(async () => {
-    throw new Error("Unexpected slicer validation lookup")
-  })
-
 const handleTestPaymasterRequest = (
   request: Request,
-  options: Omit<HandleSlicePaymasterRequestOptions, "fetchSlicer"> &
-    Partial<Pick<HandleSlicePaymasterRequestOptions, "fetchSlicer">>
-) =>
-  handleSlicePaymasterRequest(request, {
-    fetchSlicer: unexpectedSlicerValidationFetch(),
-    policyBaseUrl,
-    ...options
-  })
+  options: HandleSlicePaymasterRequestOptions
+) => handleSlicePaymasterRequest(request, options)
 
 describe("slice paymaster", () => {
   it("validates application-resolved paymaster URLs", () => {
@@ -696,7 +684,7 @@ describe("slice paymaster", () => {
     expect(fetchSlicer).toHaveBeenCalledTimes(1)
   })
 
-  it("disables indexed slicer lookup when the policy base URL is omitted", async () => {
+  it("looks up no slicer without a slicer fetch", async () => {
     const body = createPaymasterBody(
       encodeSmartWalletExecute({
         target: indexedSlicerAddress,
@@ -704,19 +692,17 @@ describe("slice paymaster", () => {
       })
     )
     const fetchPaymaster = mock<typeof fetch>()
-    const fetchSlicer = mock<typeof fetch>()
 
     const response = await handleSlicePaymasterRequest(
       new Request("https://shop.test/api/paymaster", {
         body: JSON.stringify(body),
         method: "POST"
       }),
-      { paymasterRpcUrl: paymasterUrl, fetchPaymaster, fetchSlicer }
+      { paymasterRpcUrl: paymasterUrl, fetchPaymaster }
     )
 
     expect(response.status).toBe(403)
     expect(fetchPaymaster).not.toHaveBeenCalled()
-    expect(fetchSlicer).not.toHaveBeenCalled()
   })
 
   it("rejects unknown contract calls when the API lookup does not find a slicer", async () => {

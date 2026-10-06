@@ -62,7 +62,6 @@ const fixture = ({
     account,
     chainId: 8453,
     document: document as unknown as Document,
-    idOrigin: "https://id.slice.so",
     mode: "iframe",
     window: window as unknown as Window
   } satisfies SliceWalletRootSurfaceInput
@@ -123,7 +122,6 @@ test("opens one hidden document per account and chain, activated for a single re
     expect(f.open).toHaveBeenCalledTimes(1)
     const opened = f.open.mock.calls[0]?.[0]
     expect(opened).toMatchObject({
-      idOrigin: "https://id.slice.so",
       mode: "iframe",
       path: `/ceremony/root?account=${account}&chainId=8453`,
       prewarm: true,

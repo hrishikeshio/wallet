@@ -563,9 +563,8 @@ export const createSliceWalletRecoveryRuntime = async ({
     },
     handoffToId: async () => {
       if (handoff === undefined) {
-        throw new Error("This recovery has no Slice ID origin to hand off to.")
+        throw new Error("This recovery has no Slice ID handoff.")
       }
-      const idOrigin = new URL(handoff.idOrigin).origin
       const ceremonyMode = handoff.ceremonyMode ?? "popup"
       const recoveredRoot = await requireRecoveredRoot(
         "moving the root to Slice ID"
@@ -588,7 +587,6 @@ export const createSliceWalletRecoveryRuntime = async ({
             chainId: authorizationChain.chainId,
             document: handoff.document,
             factoryVersion,
-            idOrigin,
             recoveryPermissionId: permissionId,
             recoverySignerAddress,
             signMessage: (message) => currentRoot.signMessage({ message }),
@@ -648,7 +646,6 @@ export const createSliceWalletRecoveryRuntime = async ({
         credential: idCredential,
         document: handoff.document,
         factoryVersion,
-        idOrigin,
         window: handoff.window
       })
       const funding = await walletChain.fundTransaction()

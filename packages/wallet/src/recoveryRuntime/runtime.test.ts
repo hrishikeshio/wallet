@@ -922,7 +922,7 @@ describe("recovery runtime", () => {
           "Execute recovery before finishing it."
         )
         await expect(runtime.handoffToId()).rejects.toThrow(
-          "no Slice ID origin"
+          "no Slice ID handoff"
         )
         storage.setItem(
           sliceWalletRecoveryStorageKeys.recoveredRoot(runtime.account),

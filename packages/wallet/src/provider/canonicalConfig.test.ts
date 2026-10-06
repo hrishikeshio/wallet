@@ -1,12 +1,24 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import type { SliceWalletParameters } from "../types"
 import { resolveCanonicalSliceWalletConfig } from "./canonicalConfig"
 
+const serviceOriginsHook = Symbol.for("slice.serviceOrigins")
+
 describe("canonical Slice Wallet config", () => {
+  // Anvil runs only against Slice's local services: a source build that the
+  // harness points at a loopback Slice ID.
+  beforeEach(() => {
+    Reflect.set(globalThis, serviceOriginsHook, {
+      id: "https://localhost:3003"
+    })
+  })
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, serviceOriginsHook)
+  })
+
   const localParameters = {
     chainIds: [31_337],
     defaultChainId: 31_337,
-    idOrigin: "http://localhost:3003",
     transports: {
       31337: {
         bundlerUrl: "http://localhost:3001/api/bundler",
@@ -35,9 +47,7 @@ describe("canonical Slice Wallet config", () => {
       resolveCanonicalSliceWalletConfig({
         idOrigin: "https://evil.example"
       } as SliceWalletParameters)
-    ).toThrow(
-      "idOrigin must use an official Slice ID or loopback development origin"
-    )
+    ).toThrow("unknown field")
   })
 
   test("rejects configured production chains that are not admitted", () => {
@@ -121,7 +131,7 @@ describe("canonical Slice Wallet config", () => {
     ).toThrow("RPC URL is not permitted")
   })
 
-  test("allows Anvil only with explicit loopback identity and transports", () => {
+  test("allows Anvil only against Slice's local services, with loopback transports", () => {
     const config = resolveCanonicalSliceWalletConfig(localParameters)
 
     expect(config.requireAdmittedChain).toBe(false)
@@ -129,7 +139,6 @@ describe("canonical Slice Wallet config", () => {
     expect(() =>
       resolveCanonicalSliceWalletConfig({
         chainIds: [31_337, 8453],
-        idOrigin: "http://localhost:3003",
         transports: {
           31337: {
             bundlerUrl: "http://localhost:3001/api/bundler",
@@ -140,20 +149,36 @@ describe("canonical Slice Wallet config", () => {
     ).toThrow("cannot be mixed")
   })
 
-  test("accepts the local HTTPS ID origin without weakening the Anvil transport boundary", () => {
-    const parameters = {
-      ...localParameters,
-      idOrigin: "https://localhost:3003"
+  test("rejects Anvil against Slice's hosted services", () => {
+    Reflect.deleteProperty(globalThis, serviceOriginsHook)
+    expect(() => resolveCanonicalSliceWalletConfig(localParameters)).toThrow(
+      "The Anvil Slice Wallet chain runs only against Slice's local services."
+    )
+    for (const id of [
+      "https://localhost.evil.example:3003",
+      "https://192.168.1.10:3003"
+    ]) {
+      Reflect.set(globalThis, serviceOriginsHook, { id })
+      expect(() => resolveCanonicalSliceWalletConfig(localParameters)).toThrow(
+        "runs only against Slice's local services"
+      )
     }
-    const config = resolveCanonicalSliceWalletConfig(parameters)
-    expect(config.idOrigin).toBe("https://localhost:3003")
-    expect(config.chains[0]?.chain.id).toBe(31_337)
+  })
+
+  test("keeps the Anvil transport boundary against Slice's local services", () => {
+    for (const id of ["http://localhost:3003", "https://127.0.0.1:3443"]) {
+      Reflect.set(globalThis, serviceOriginsHook, { id })
+      expect(
+        resolveCanonicalSliceWalletConfig(localParameters).chains[0]?.chain.id
+      ).toBe(31_337)
+    }
+    const config = resolveCanonicalSliceWalletConfig(localParameters)
     expect(config.chains[0]?.bundlerUrl).toBe(
       localParameters.transports[31337].bundlerUrl
     )
     expect(() =>
       resolveCanonicalSliceWalletConfig({
-        ...parameters,
+        ...localParameters,
         transports: {
           31337: {
             ...localParameters.transports[31337],

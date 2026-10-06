@@ -1,3 +1,4 @@
+import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import { type Address, type Hex, hexToBytes, isAddress, isHex } from "viem"
 import {
   parseSliceWalletExecutionSessionDescriptor,
@@ -21,10 +22,8 @@ import type {
 } from "../../types/commerce"
 import type { SliceWalletCheckoutCoSignerClient } from "../../types/permission"
 
-const sliceApiV1BaseUrl = "https://api.slice.so/v1/"
-
 const sliceApiV1Endpoint = (path: string) =>
-  new URL(path.replace(/^\/+/, ""), sliceApiV1BaseUrl)
+  new URL(path.replace(/^\/+/, ""), `${getSliceServiceOrigin("api")}/v1/`)
 
 export class SliceWalletExecutionRequestError extends Error {
   constructor(

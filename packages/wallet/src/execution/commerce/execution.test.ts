@@ -77,10 +77,33 @@ describe("Slice checkout execution client", () => {
       coSignerAddress: coSigner
     })
     const url = new URL(requestUrl)
+    expect(url.origin).toBe("https://api.slice.so")
     expect(url.pathname).toBe(
       "/v1/wallet-delegations/execution/p256/configuration"
     )
     expect(url.searchParams.get("chainId")).toBe("31337")
+  })
+
+  it("reaches the Slice API the harness selects when each request starts", async () => {
+    const serviceOriginsHook = Symbol.for("slice.serviceOrigins")
+    const requestUrls: string[] = []
+    const client = createSliceWalletCheckoutExecutionClient({
+      fetch: async (input) => {
+        requestUrls.push(input.toString())
+        return Response.json({ coSignerAddress: coSigner })
+      }
+    })
+    Reflect.set(globalThis, serviceOriginsHook, {
+      api: "http://127.0.0.1:18787"
+    })
+    try {
+      await client.getConfiguration(31337)
+    } finally {
+      Reflect.deleteProperty(globalThis, serviceOriginsHook)
+    }
+    expect(requestUrls.map((url) => new URL(url).origin)).toEqual([
+      "http://127.0.0.1:18787"
+    ])
   })
 
   it("requests and validates the one-use grant nonce", async () => {

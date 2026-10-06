@@ -1,5 +1,7 @@
+import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import type { SliceWalletProtocolValue } from "../protocol/index"
 import type {
+  ConnectSliceWalletSignerFrameParameters,
   SliceWalletFrameRequest,
   SliceWalletFrameResponse,
   SliceWalletSignerFrameClient
@@ -48,18 +50,18 @@ const sharedSignerFrames =
   new WeakMap<Document, Map<string, SharedSignerFrame>>()
 sharedSignerFrameGlobal[sharedSignerFramesSymbol] = sharedSignerFrames
 
-export const connectSliceWalletSignerFrame = async ({
+/** Slice ID's signer frame, the only frame the published clients load. */
+const getSliceIdSignerFrameUrl = () =>
+  new URL("/frame", getSliceServiceOrigin("id")).href
+
+const connectSignerFrame = async ({
   appOrigin,
   document,
   frameUrl,
   timeoutMs = 15_000,
   window
-}: {
-  appOrigin?: string
-  document: Document
+}: ConnectSliceWalletSignerFrameParameters & {
   frameUrl: string
-  timeoutMs?: number
-  window: Window
 }): Promise<SliceWalletSignerFrameClient> => {
   const url = new URL(frameUrl)
   const iframe = document.createElement("iframe")
@@ -222,22 +224,35 @@ export const connectSliceWalletSignerFrame = async ({
   }
 }
 
-/**
- * Shares one isolated signer frame across provider and React integrations in
- * the same document. Each caller owns a lease and must destroy it on teardown.
- */
-export const acquireSliceWalletSignerFrame = async ({
+/** Connects a dedicated client to Slice ID's isolated signer frame. */
+export const connectSliceWalletSignerFrame = ({
   appOrigin,
   document,
-  frameUrl,
   timeoutMs,
   window
-}: {
-  appOrigin?: string
-  document: Document
-  frameUrl: string
-  timeoutMs?: number
-  window: Window
+}: ConnectSliceWalletSignerFrameParameters): Promise<SliceWalletSignerFrameClient> =>
+  connectSignerFrame({
+    appOrigin,
+    document,
+    frameUrl: getSliceIdSignerFrameUrl(),
+    timeoutMs,
+    window
+  })
+
+/**
+ * Leases the document's shared signer frame: Slice ID's, or the `frameUrl`
+ * of the trusted environment a provider was created for (a browser
+ * extension's own frame). Internal to the package: the entry points export
+ * only the Slice ID clients.
+ */
+export const acquireSignerFrame = async ({
+  appOrigin,
+  document,
+  frameUrl = getSliceIdSignerFrameUrl(),
+  timeoutMs,
+  window
+}: ConnectSliceWalletSignerFrameParameters & {
+  frameUrl?: string
 }): Promise<SliceWalletSignerFrameClient> => {
   const normalizedFrameUrl = new URL(frameUrl).href
   const frameIdentity = `${normalizedFrameUrl}#app-origin=${appOrigin ?? "parent"}`
@@ -249,7 +264,7 @@ export const acquireSliceWalletSignerFrame = async ({
   let shared = documentFrames.get(frameIdentity)
   if (shared === undefined) {
     let created!: SharedSignerFrame
-    const client = connectSliceWalletSignerFrame({
+    const client = connectSignerFrame({
       ...(appOrigin === undefined ? {} : { appOrigin }),
       document,
       frameUrl: normalizedFrameUrl,
@@ -292,3 +307,16 @@ export const acquireSliceWalletSignerFrame = async ({
     request: (request) => client.request(request)
   }
 }
+
+/**
+ * Shares Slice ID's isolated signer frame across provider and React
+ * integrations in the same document. Each caller owns a lease and must
+ * destroy it on teardown.
+ */
+export const acquireSliceWalletSignerFrame = ({
+  appOrigin,
+  document,
+  timeoutMs,
+  window
+}: ConnectSliceWalletSignerFrameParameters): Promise<SliceWalletSignerFrameClient> =>
+  acquireSignerFrame({ appOrigin, document, timeoutMs, window })

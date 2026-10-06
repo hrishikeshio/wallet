@@ -246,12 +246,11 @@ export type SliceWalletRecoveryNetwork = {
   transport: Transport
 }
 
-/** The host's Slice ID origin, for the standalone tool's passkey handoff. */
+/** The host's browser surfaces for the standalone tool's passkey handoff to Slice ID. */
 export type SliceWalletRecoveryHandoff = {
   ceremonyBroker?: SliceWalletCeremonyBroker
   ceremonyMode?: SliceWalletCeremonyMode
   document?: Document
-  idOrigin: string
   window: Window
 }
 

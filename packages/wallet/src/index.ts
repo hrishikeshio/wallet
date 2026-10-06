@@ -21,7 +21,11 @@ export * from "./ceremony/sessionUnlock"
 export * from "./credential"
 export * from "./deviceValidator"
 export * from "./executionSafety"
-export * from "./frame/client"
+export {
+  acquireSliceWalletSignerFrame,
+  connectSliceWalletSignerFrame,
+  SliceWalletFrameRequestError
+} from "./frame/client"
 export * from "./frame/controller"
 export * from "./frame/protocol"
 export * from "./frame/sessionStore"
@@ -29,7 +33,6 @@ export * from "./p256"
 export * from "./permissionAccount"
 export * from "./permissionSigners"
 export { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
-export * from "./provider/idOrigin"
 export * from "./recovery"
 export * from "./recoveryCode"
 export * from "./registry"

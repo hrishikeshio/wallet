@@ -47,7 +47,7 @@ export const createAccountSurfaceCache = (
     pending.channel?.surface.close()
     pending = undefined
   }
-  const keyOf = (input: Input) => `${input.idOrigin}|${input.path}`
+  const keyOf = (input: Input) => input.path
   const warm = async (
     input: Input,
     extension?: ConnectSliceWalletAccountParameters["extension"],

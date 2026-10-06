@@ -23,7 +23,7 @@ import {
   parseSliceWalletCeremonyRootResponse
 } from "./protocol"
 
-/** Prepare at the ID origin, then use its existing root checkout ceremony. */
+/** Prepare at Slice ID, then use its existing root checkout ceremony. */
 export const signSliceWalletCheckout = async ({
   account,
   calls,
@@ -32,7 +32,6 @@ export const signSliceWalletCheckout = async ({
   document,
   expiresAt,
   fasterCheckout,
-  idOrigin,
   inlineMount,
   timeoutMs = 5 * 60_000,
   window
@@ -65,7 +64,6 @@ export const signSliceWalletCheckout = async ({
       ceremonyBroker,
       ceremonyKind: "checkout",
       document,
-      idOrigin,
       ...(checkoutFrame ? { inlineMount } : {}),
       mode,
       nonce,

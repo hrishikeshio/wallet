@@ -1,3 +1,4 @@
+import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import { bytesToHex, type Hex } from "viem"
 import {
   sliceWalletBrokerRequiredDialogRoutes,
@@ -482,7 +483,6 @@ export const openSliceWalletCeremonyChannel = ({
   ceremonyKind,
   document,
   extensionRoute,
-  idOrigin,
   inlineMount,
   mode = "popup",
   nonce,
@@ -495,7 +495,7 @@ export const openSliceWalletCeremonyChannel = ({
   window
 }: OpenSliceWalletCeremonyChannelParameters) => {
   signal?.throwIfAborted()
-  const origin = new URL(idOrigin).origin
+  const origin = getSliceServiceOrigin("id")
   const resolvedMode =
     inlineMount === undefined
       ? resolveSliceWalletCeremonyMode({
@@ -507,6 +507,9 @@ export const openSliceWalletCeremonyChannel = ({
         })
       : "iframe"
   const url = new URL(path, origin)
+  if (url.origin !== origin) {
+    throw new Error("Slice Wallet ceremony paths must stay on Slice ID.")
+  }
   if (resolvedMode === "iframe" && getCeremonyRoute(url.href) !== undefined) {
     url.pathname = url.pathname.replace(/^\/ceremony\//, "/dialog/")
   }

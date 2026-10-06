@@ -197,7 +197,6 @@ describe("authorizeSliceWalletSession", () => {
       })
     })
     const result = authorizeSliceWalletSession({
-      idOrigin: "https://id.slice.so",
       session,
       timeoutMs: 100,
       window: harness.window
@@ -236,7 +235,6 @@ describe("authorizeSliceWalletSession", () => {
         })
       })
       const attempt = authorizeSliceWalletSession({
-        idOrigin: "https://id.slice.so",
         session,
         timeoutMs: 100,
         window: rejected.window
@@ -261,7 +259,6 @@ describe("authorizeSliceWalletSession", () => {
       })
     })
     const resultPromise = authorizeSliceWalletSession({
-      idOrigin: "https://id.slice.so",
       session: managementSession,
       timeoutMs: 100,
       window: harness.window
@@ -284,7 +281,6 @@ describe("authorizeSliceWalletSession", () => {
   it("keeps the consent timeout separate from popup readiness", async () => {
     const harness = createPopupWindow()
     const resultPromise = authorizeSliceWalletSession({
-      idOrigin: "https://id.slice.so",
       popupReadyTimeoutMs: 5,
       session,
       timeoutMs: 1_000,
@@ -313,7 +309,6 @@ describe("authorizeSliceWalletSession", () => {
 
     const original = authorizeSliceWalletSession({
       ceremonyBroker: broker,
-      idOrigin: "https://id.slice.so",
       session,
       timeoutMs: 100,
       window: harness.window
@@ -355,7 +350,6 @@ describe("authorizeSliceWalletSession", () => {
     })
     const original = authorizeSliceWalletSession({
       ceremonyBroker: broker,
-      idOrigin: "https://id.slice.so",
       session,
       timeoutMs: 100,
       window: harness.window
@@ -403,7 +397,6 @@ describe("authorizeSliceWalletSession", () => {
     } as const
     await expect(
       authorizeSliceWalletSessions({
-        idOrigin: "https://id.slice.so",
         sessions: [
           session,
           {
@@ -430,7 +423,6 @@ describe("authorizeSliceWalletSession", () => {
     const result = authorizeSliceWalletSessions({
       ceremonyMode: "iframe",
       document: Object.create(null) as Document,
-      idOrigin: "https://id.slice.so",
       sessions: [session],
       timeoutMs: 100,
       window: harness.window

@@ -46,7 +46,6 @@ const runSliceWalletAccountCeremony = async ({
   document,
   extensionRoute,
   fetch,
-  idOrigin,
   extension,
   onReady,
   signal,
@@ -97,7 +96,6 @@ const runSliceWalletAccountCeremony = async ({
       ceremonyKind: "connect" as const,
       document,
       ...(extensionRoute === undefined ? {} : { extensionRoute }),
-      idOrigin,
       mode,
       nonce,
       path: accountCeremonyPath(
@@ -249,7 +247,6 @@ const runSliceWalletAccountCeremony = async ({
     })
   }
   const credential = await createSliceWalletRegistryClient({
-    baseUrl: new URL(idOrigin).origin,
     ...(fetch === undefined ? {} : { fetch })
   }).lookupCredential({
     accountAddress: account.account,
@@ -306,7 +303,6 @@ export const prewarmSliceWalletAccount = (
       brokerAvailable: parameters.ceremonyBroker !== undefined,
       document: parameters.document,
       extensionRoute: parameters.extensionRoute,
-      idOrigin: parameters.idOrigin,
       mode: parameters.ceremonyMode,
       nonce: createSliceWalletCeremonyNonce(window),
       path: accountCeremonyPath(chainId, logo, allowWalletSelection),

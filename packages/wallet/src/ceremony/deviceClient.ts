@@ -24,7 +24,6 @@ const manageSliceWalletDevice = async (
     chainId,
     credentialIdHash,
     document,
-    idOrigin,
     timeoutMs = 5 * 60_000,
     window
   }: ManageSliceWalletDeviceParameters
@@ -37,11 +36,9 @@ const manageSliceWalletDevice = async (
   const nonce = `0x${Array.from(nonceBytes, (byte) =>
     byte.toString(16).padStart(2, "0")
   ).join("")}` as Hex
-  const idUrl = new URL(`/ceremony/device-${action}`, new URL(idOrigin).origin)
-  idUrl.searchParams.set("account", account)
-  idUrl.searchParams.set("chainId", String(chainId))
+  const query = new URLSearchParams({ account, chainId: String(chainId) })
   if (credentialIdHash !== undefined) {
-    idUrl.searchParams.set("credentialIdHash", credentialIdHash)
+    query.set("credentialIdHash", credentialIdHash)
   }
   const resolvedMode = resolveSliceWalletCeremonyMode({
     brokerAvailable: ceremonyBroker !== undefined,
@@ -73,10 +70,9 @@ const manageSliceWalletDevice = async (
       ceremonyBroker,
       ceremonyKind: kind,
       document,
-      idOrigin,
       mode,
       nonce,
-      path: idUrl.href,
+      path: `/ceremony/device-${action}?${query}`,
       popupName: `slice-wallet-device-${action}`,
       window
     })

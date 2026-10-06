@@ -1,3 +1,4 @@
+import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import { type Hex, hexToBytes, isHex, keccak256, stringToHex } from "viem"
 import {
   assertSliceWalletAccountIndex,
@@ -123,14 +124,13 @@ const readJson = async <T>(
   return (await response.json()) as T
 }
 
+/** Slice ID's credential registry, reached through `fetch` (default: global). */
 export const createSliceWalletRegistryClient = ({
-  baseUrl,
   fetch: fetchImpl = fetch
 }: {
-  baseUrl: string
   fetch?: typeof fetch
-}) => {
-  const url = (path: string) => new URL(path, baseUrl)
+} = {}) => {
+  const url = (path: string) => new URL(path, getSliceServiceOrigin("id"))
   return {
     createCredentialListChallenge: (accountAddress: string, chainId: number) =>
       readJson<SliceWalletCredentialListChallenge>(

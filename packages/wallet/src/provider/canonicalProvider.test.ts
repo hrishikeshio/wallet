@@ -1,9 +1,21 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { numberToHex } from "viem"
 import { anvil } from "viem/chains"
 import { createSliceWalletProvider } from "./canonicalProvider"
 
+const serviceOriginsHook = Symbol.for("slice.serviceOrigins")
+
 describe("canonical Slice Wallet provider", () => {
+  // Anvil runs only against Slice's local services.
+  beforeEach(() => {
+    Reflect.set(globalThis, serviceOriginsHook, {
+      id: "http://localhost:3003"
+    })
+  })
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, serviceOriginsHook)
+  })
+
   test("passes the injected HTTP client through to RPC requests", async () => {
     const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
     const previousDocument = Object.getOwnPropertyDescriptor(
@@ -30,7 +42,6 @@ describe("canonical Slice Wallet provider", () => {
     const provider = createSliceWalletProvider(
       {
         chainIds: [anvil.id],
-        idOrigin: "http://localhost:3003",
         transports: {
           [anvil.id]: {
             rpcUrl: "http://localhost:8545",
@@ -61,7 +72,6 @@ describe("canonical Slice Wallet provider", () => {
     const provider = createSliceWalletProvider({
       chainIds: [anvil.id],
       defaultChainId: anvil.id,
-      idOrigin: "http://localhost:3003",
       transports: {
         [anvil.id]: {
           bundlerUrl: "http://localhost:3001/api/bundler",

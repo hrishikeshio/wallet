@@ -66,7 +66,6 @@ describe("device ceremony continuation", () => {
       account,
       ceremonyBroker: broker,
       chainId: 8453,
-      idOrigin: "https://id.slice.so",
       window
     })
     await Promise.resolve()

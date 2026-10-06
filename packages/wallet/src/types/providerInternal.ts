@@ -29,7 +29,6 @@ export type SliceWalletProviderConfig = {
   document?: Document
   fetch?: typeof fetch
   grantPermissions?: SliceWalletParameters["grantPermissions"]
-  idOrigin: string
   origin?: string
   prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]
   requireAdmittedChain?: boolean

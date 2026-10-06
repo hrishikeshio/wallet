@@ -15,7 +15,6 @@ export const createSliceWalletCeremonyKernelAccount = async ({
   credential,
   document,
   factoryVersion,
-  idOrigin,
   index,
   initConfig,
   prepareRootRequest,
@@ -41,7 +40,6 @@ export const createSliceWalletCeremonyKernelAccount = async ({
     ceremonyMode,
     chainId,
     document,
-    idOrigin,
     prepareRequest: prepareRootRequest,
     ...(surfaceCache === undefined ? {} : { surfaceCache }),
     window

@@ -32,7 +32,9 @@ describe("recovery wallet registry lookup", () => {
     const challenge = `0x${"0c".repeat(32)}` as const
     const requests: { body: Record<string, unknown>; path: string }[] = []
     const fetchImpl = (async (input: URL | RequestInfo, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname
+      const url = new URL(String(input))
+      expect(url.origin).toBe("https://id.slice.so")
+      const path = url.pathname
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       requests.push({ body, path })
       if (path.endsWith("/challenges")) return Response.json({ challenge })
@@ -58,7 +60,6 @@ describe("recovery wallet registry lookup", () => {
       })
     }) as typeof fetch
     const accounts = await lookupSliceWalletRecoveryWalletAccounts({
-      baseUrl: "https://id.slice.so",
       chainId: base.id,
       fetch: fetchImpl,
       signMessage: (message) => wallet.signMessage({ message }),

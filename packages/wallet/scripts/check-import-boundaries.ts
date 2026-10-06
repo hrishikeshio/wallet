@@ -77,6 +77,9 @@ export const getSliceWalletSourceImportBoundaryViolations = ({
       )
       return
     }
+    // Slice's service origins, by name: its source-only build reads the app's
+    // environment, so no module may bypass it with a relative import.
+    if (specifier === "@slicekit/wallet/service-origins") return
     if (specifier.startsWith("@slice/") || specifier.startsWith("@slicekit/")) {
       violations.push(
         `${relativePath} imports internal Slice package "${specifier}"`
@@ -92,6 +95,16 @@ export const getSliceWalletSourceImportBoundaryViolations = ({
     if (!specifier.startsWith(".")) return
 
     const resolvedImport = resolve(filePath, "..", specifier)
+    const serviceOriginsRoot = resolve(sourceRoot, "serviceOrigins")
+    if (
+      !relativePath.startsWith("src/serviceOrigins/") &&
+      resolvedImport.startsWith(`${serviceOriginsRoot}${sep}`)
+    ) {
+      violations.push(
+        `${relativePath} imports Slice's service origins relatively via "${specifier}"; import "@slicekit/wallet/service-origins"`
+      )
+      return
+    }
     const protocolRoot = resolve(sourceRoot, "protocol")
     if (
       isProtocol &&

@@ -237,19 +237,12 @@ type HandleSliceBundlerRequestOptions = Parameters<
   typeof handleSliceBundlerRequest
 >[1]
 
-const unexpectedSlicerValidationFetch = () =>
-  mock(async () => {
-    throw new Error("Unexpected slicer validation lookup")
-  })
-
 const handleTestBundlerRequest = (
   request: Request,
-  options: Omit<HandleSliceBundlerRequestOptions, "fetchSlicer"> &
-    Partial<Pick<HandleSliceBundlerRequestOptions, "fetchSlicer">>
+  options: HandleSliceBundlerRequestOptions
 ) =>
   handleSliceBundlerRequest(request, {
     bundlerRpcUrl: bundlerUrl,
-    fetchSlicer: unexpectedSlicerValidationFetch(),
     ...options
   })
 

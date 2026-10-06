@@ -62,7 +62,6 @@ const fixture = ({
     const channel = openSliceWalletCeremonyChannel({
       ceremonyBroker: broker,
       ceremonyKind: kind,
-      idOrigin: "https://id.slice.so",
       mode: "popup",
       nonce: `0x${"11".repeat(32)}`,
       path: "/ceremony/root",

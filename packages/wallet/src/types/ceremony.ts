@@ -49,7 +49,6 @@ export type OpenSliceWalletCeremonyChannelParameters = {
   ceremonyKind?: SliceWalletActivePopup["kind"]
   document?: Document
   extensionRoute?: SliceWalletExtensionRoute
-  idOrigin: string
   inlineMount?: SliceWalletCeremonyInlineMount
   mode?: SliceWalletCeremonyMode
   nonce: Hex
@@ -105,7 +104,6 @@ export type SliceWalletRootSurfaceInput = {
   brokerAvailable?: boolean
   chainId: number
   document?: Document
-  idOrigin: string
   mode?: SliceWalletCeremonyMode
   /** Bounds the document's handshake, and a request's wait for a loading one. */
   readyTimeoutMs?: number
@@ -302,7 +300,6 @@ export type AuthorizeSliceWalletSessionParameters = {
   ceremonyBroker?: SliceWalletCeremonyBroker
   ceremonyMode?: SliceWalletCeremonyMode
   document?: Document
-  idOrigin: string
   popupReadyTimeoutMs?: number
   session: SliceWalletFrameSession
   timeoutMs?: number
@@ -330,7 +327,6 @@ export type ConnectSliceWalletAccountParameters = {
   chainId: number
   document?: Document
   fetch?: typeof fetch
-  idOrigin: string
   extension?: SliceWalletCeremonyExtensionInput
   extensionRoute?: SliceWalletExtensionRoute
   timeoutMs?: number
@@ -351,7 +347,6 @@ export type CreateSliceWalletCeremonyRootSignerParameters = {
   ceremonyBroker?: SliceWalletCeremonyBroker
   chainId: number
   document?: Document
-  idOrigin: string
   inlineMount?: SliceWalletCeremonyInlineMount
   prepareRequest?: (input: {
     chainId: number
@@ -372,7 +367,6 @@ export type CreateSliceWalletCeremonyKernelAccountParameters = Omit<
   ceremonyBroker?: SliceWalletCeremonyBroker
   ceremonyMode?: SliceWalletCeremonyMode
   document?: Document
-  idOrigin: string
   prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]
   surfaceCache?: SliceWalletRootSurfaceCache
   window: Window
@@ -385,7 +379,6 @@ export type ManageSliceWalletDeviceParameters = {
   chainId: number
   credentialIdHash?: Hex
   document?: Document
-  idOrigin: string
   timeoutMs?: number
   window: Window
 }
@@ -398,7 +391,6 @@ export type RegisterRecoveredSliceWalletCredentialParameters = {
   chainId: number
   document?: Document
   factoryVersion: string
-  idOrigin: string
   recoveryPermissionId: Hex
   recoverySignerAddress: Address
   signMessage: (message: SignableMessage) => Promise<Hex>

@@ -150,7 +150,6 @@ describe("Slice wallet account ceremony-extension coordination", () => {
       const result = await connectSliceWalletAccount({
         chainId: 8453,
         fetch: registryFetch,
-        idOrigin: "https://id.slice.so",
         window
       })
       expect(result.accountAddress).toBe(account)
@@ -170,7 +169,6 @@ describe("Slice wallet account ceremony-extension coordination", () => {
       connectSliceWalletAccount({
         chainId: 8453,
         fetch: registryFetch,
-        idOrigin: "https://id.slice.so",
         signerReady: new Promise(() => {}),
         extension: { prepared: {} },
         window
@@ -190,7 +188,6 @@ describe("Slice wallet account ceremony-extension coordination", () => {
     const connected = await connectSliceWalletAccount({
       chainId: 8453,
       fetch: registryFetch,
-      idOrigin: "https://id.slice.so",
       signerReady,
       extension: { prepare: () => new Promise(() => {}) },
       timeoutMs: 1000,
@@ -214,7 +211,6 @@ describe("Slice wallet account ceremony-extension coordination", () => {
       connectSliceWalletAccount({
         chainId: 8453,
         fetch: registryFetch,
-        idOrigin: "https://id.slice.so",
         signerReady: new Promise(() => {}),
         timeoutMs: 1000,
         window
@@ -237,7 +233,6 @@ describe("Slice wallet account ceremony-extension coordination", () => {
     const connection = connectSliceWalletAccount({
       chainId: 8453,
       fetch: registryFetch,
-      idOrigin: "https://id.slice.so",
       signerReady,
       timeoutMs: 1000,
       window
@@ -260,7 +255,6 @@ describe("Slice wallet account ceremony-extension coordination", () => {
       connectSliceWalletAccount({
         chainId: 8453,
         fetch: registryFetch,
-        idOrigin: "https://id.slice.so",
         signerReady,
         timeoutMs: 1000,
         window
@@ -282,7 +276,6 @@ describe("Slice wallet account ceremony-extension coordination", () => {
           ...options,
           chainId: 8453,
           fetch: registryFetch,
-          idOrigin: "https://id.slice.so",
           extension: { prepare: () => new Promise(() => undefined) },
           timeoutMs: 100,
           window
@@ -313,7 +306,6 @@ describe("Slice wallet account ceremony-extension coordination", () => {
       appLogo: "/brand.svg",
       chainId: 8453,
       fetch: registryFetch,
-      idOrigin: "https://id.slice.so",
       extension: {
         prepare: () => new Promise(() => undefined)
       },
@@ -345,7 +337,6 @@ describe("Slice wallet account ceremony-extension coordination", () => {
     const connected = await connectSliceWalletAccount({
       chainId: 8453,
       fetch: registryFetch,
-      idOrigin: "https://id.slice.so",
       extension: {
         prepare: async () => {
           throw new Error("nonce service unavailable")
@@ -376,7 +367,6 @@ describe("Slice wallet account ceremony-extension coordination", () => {
     const connected = await connectSliceWalletAccount({
       chainId: 8453,
       fetch: registryFetch,
-      idOrigin: "https://id.slice.so",
       extension: {
         prepare: async () => {
           await Bun.sleep(15)

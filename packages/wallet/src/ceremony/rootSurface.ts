@@ -62,7 +62,7 @@ export const createRootSurfaceCache = (
   let removeLifecycle: (() => void) | undefined
 
   const keyOf = (input: SliceWalletRootSurfaceInput) =>
-    `${new URL(input.idOrigin).origin}|${input.account.toLowerCase()}|${input.chainId}`
+    `${input.account.toLowerCase()}|${input.chainId}`
   const usesHostedDialog = (input: SliceWalletRootSurfaceInput) =>
     resolveSliceWalletCeremonyMode({
       brokerAvailable: input.brokerAvailable,
@@ -137,7 +137,6 @@ export const createRootSurfaceCache = (
       entry.promise = openChannel({
         brokerAvailable: input.brokerAvailable,
         document: input.document,
-        idOrigin: input.idOrigin,
         mode: input.mode ?? "popup",
         nonce: entry.nonce,
         path: `/ceremony/root?account=${encodeURIComponent(input.account)}&chainId=${input.chainId}`,

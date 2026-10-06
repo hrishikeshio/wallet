@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { Hex } from "viem"
 import {
+  createSliceWalletRegistryClient,
   formatSliceWalletCredentialListAuthorization,
   formatSliceWalletExistingCredentialAuthorization,
   getSliceWalletRegistryProofChallenge,
@@ -146,5 +147,31 @@ describe("registry request failures", () => {
     expect(new SliceWalletRegistryRequestError(400, body).message).toBe(
       "Slice wallet registry request failed with status 400 (Credential registration payload is invalid.)."
     )
+  })
+})
+
+describe("registry client", () => {
+  test("reaches Slice ID's registry, read when each request starts", async () => {
+    const serviceOriginsHook = Symbol.for("slice.serviceOrigins")
+    const requestUrls: string[] = []
+    const client = createSliceWalletRegistryClient({
+      fetch: (async (input: URL | RequestInfo) => {
+        requestUrls.push(String(input))
+        return Response.json({ challenge: `0x${"11".repeat(32)}` })
+      }) as typeof fetch
+    })
+    await client.createCredentialAccountsChallenge(8453)
+    Reflect.set(globalThis, serviceOriginsHook, {
+      id: "https://localhost:3443"
+    })
+    try {
+      await client.createCredentialAccountsChallenge(8453)
+    } finally {
+      Reflect.deleteProperty(globalThis, serviceOriginsHook)
+    }
+    expect(requestUrls).toEqual([
+      "https://id.slice.so/v1/registry/credential-accounts/challenges",
+      "https://localhost:3443/v1/registry/credential-accounts/challenges"
+    ])
   })
 })
