@@ -23,7 +23,8 @@ import {
 } from "./kernel/permission"
 import {
   getKernelPermissionInstallState,
-  getKernelPermissionKeyState
+  getKernelPermissionKeyState,
+  getKernelPermissionKeyStates
 } from "./kernel/permissionState"
 import { buildKernelInstallTypedData } from "./kernel/typedData"
 import { getWalletPermissionId, toWalletPermissionPolicies } from "./policy"
@@ -174,6 +175,41 @@ export const getSliceWalletExecutionKeyState = ({
     ...(enableNonce === undefined ? {} : { enableNonce }),
     permission: createPermissionData(session)
   })
+
+/**
+ * Several execution keys of one account, read together at one block (the
+ * latest, or `blockNumber`): one code read and one multicall, each key as
+ * `getSliceWalletExecutionKeyState` reads it.
+ */
+export const getSliceWalletExecutionKeyStates = async ({
+  blockNumber,
+  client,
+  keys
+}: {
+  blockNumber?: bigint
+  client: BuildSliceWalletPermissionEnableTypedDataParameters["client"]
+  keys: readonly { enableNonce?: bigint; session: SliceWalletFrameSession }[]
+}) => {
+  const [first] = keys
+  if (first === undefined) return []
+  if (
+    keys.some(
+      ({ session }) =>
+        !isAddressEqual(session.account, first.session.account) ||
+        session.chainId !== first.session.chainId
+    )
+  )
+    throw new Error("Execution keys read together must share one account.")
+  return getKernelPermissionKeyStates({
+    account: first.session.account,
+    ...(blockNumber === undefined ? {} : { blockNumber }),
+    client,
+    keys: keys.map(({ enableNonce, session }) => ({
+      ...(enableNonce === undefined ? {} : { enableNonce }),
+      permission: createPermissionData(session)
+    }))
+  })
+}
 
 const buildInstallNonceCheckpoint = ({
   account,

@@ -2201,6 +2201,10 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
 
     // A payment installs the key with the root, without an enable approval;
     // the root later uninstalls it.
+    const beforeInstall = await getSliceWalletExecutionKeyState({
+      client: publicClient,
+      session
+    })
     expect(
       await submitUserOperation(
         await buildUserOperation({
@@ -2209,9 +2213,15 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
         })
       )
     ).toBe(true)
-    await expect(
-      getSliceWalletExecutionKeyState({ client: publicClient, session })
-    ).resolves.toMatchObject({ status: "installed" })
+    const afterInstall = await getSliceWalletExecutionKeyState({
+      client: publicClient,
+      session
+    })
+    // A root install spends no enable approval: the install nonce stays.
+    expect(afterInstall).toEqual({
+      installNonce: beforeInstall.installNonce,
+      status: "installed"
+    })
     const { calls: uninstall } = await buildSliceWalletPermissionUninstallCalls(
       { account: rootAccount.address, client: publicClient, session }
     )
@@ -2222,7 +2232,10 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     ).toBe(true)
     await expect(
       getSliceWalletExecutionKeyState({ client: publicClient, session })
-    ).resolves.toMatchObject({ status: "removed" })
+    ).resolves.toEqual({
+      installNonce: beforeInstall.installNonce,
+      status: "removed"
+    })
 
     const bundlerUrl = process.env.KERNEL_PASSKEY_FORK_BUNDLER_URL
     if (bundlerUrl === undefined) {

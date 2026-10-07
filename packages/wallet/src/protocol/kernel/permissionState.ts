@@ -120,6 +120,108 @@ export const getKernelPermissionInstallState = async ({
   }
 }
 
+const toKernelPermissionKeyState = ({
+  enableNonce,
+  installNonce,
+  installed
+}: {
+  enableNonce: bigint | undefined
+  installNonce: bigint
+  installed: boolean
+}): SliceWalletExecutionKeyState => ({
+  installNonce,
+  status: installed
+    ? "installed"
+    : installNonce === enableNonce
+      ? "enableable"
+      : "removed"
+})
+
+/**
+ * Several permission keys of one account (at `blockNumber` when given), each
+ * as `getKernelPermissionKeyState` reads one: one code read, then one
+ * multicall of the install nonce and every key's modules.
+ */
+export const getKernelPermissionKeyStates = async ({
+  account,
+  blockNumber,
+  client,
+  keys
+}: {
+  account: Address
+  blockNumber?: bigint
+  client: SliceKernelClient
+  keys: readonly {
+    enableNonce?: bigint
+    permission: SliceKernelPermissionData
+  }[]
+}): Promise<SliceWalletExecutionKeyState[]> => {
+  if (keys.length === 0) return []
+  const code = await getAction(
+    client,
+    getCode,
+    "getCode"
+  )({
+    address: account,
+    ...(blockNumber === undefined ? {} : { blockNumber })
+  })
+  if (code === undefined || code === "0x") {
+    return keys.map(({ enableNonce }) =>
+      toKernelPermissionKeyState({
+        enableNonce,
+        installNonce: 0n,
+        installed: false
+      })
+    )
+  }
+
+  const packages = keys.map(({ permission }) =>
+    getKernelPermissionInstalls(permission)
+  )
+  const contracts: readonly ContractFunctionParameters[] = [
+    {
+      abi: kernelAccountAbi,
+      address: account,
+      args: [0n],
+      functionName: "nonce"
+    },
+    ...keys.flatMap(({ permission }, index) =>
+      (packages[index] ?? []).map((install) => ({
+        abi: kernelAccountAbi,
+        address: account,
+        args: [install.moduleType, install.module, permission.id] as const,
+        functionName: "isModuleInstalled" as const
+      }))
+    )
+  ]
+  const [installNonce, ...moduleStates] = await getAction(
+    client,
+    multicall,
+    "multicall"
+  )({
+    allowFailure: false,
+    ...(blockNumber === undefined ? {} : { blockNumber }),
+    contracts
+  })
+  if (typeof installNonce !== "bigint") {
+    throw new Error("Kernel permission install nonce response is invalid.")
+  }
+  if (moduleStates.length !== contracts.length - 1) {
+    throw new Error("Kernel permission module responses are incomplete.")
+  }
+  let offset = 0
+  return keys.map(({ enableNonce }, index) => {
+    const count = packages[index]?.length ?? 0
+    const states = moduleStates.slice(offset, offset + count)
+    offset += count
+    return toKernelPermissionKeyState({
+      enableNonce,
+      installNonce,
+      installed: count > 0 && states.every((installed) => installed === true)
+    })
+  })
+}
+
 /**
  * A permission's key as the account holds it (at `blockNumber` when given):
  * `installed`; `enableable` when it is not, but the account's install nonce
@@ -140,18 +242,18 @@ export const getKernelPermissionKeyState = async ({
   enableNonce?: bigint
   permission: SliceKernelPermissionData
 }): Promise<SliceWalletExecutionKeyState> => {
-  const { installNonce, installed } = await getKernelPermissionInstallState({
+  const [state] = await getKernelPermissionKeyStates({
     account,
     ...(blockNumber === undefined ? {} : { blockNumber }),
     client,
-    permission
+    keys: [
+      {
+        ...(enableNonce === undefined ? {} : { enableNonce }),
+        permission
+      }
+    ]
   })
-  return {
-    installNonce,
-    status: installed
-      ? "installed"
-      : installNonce === enableNonce
-        ? "enableable"
-        : "removed"
-  }
+  if (state === undefined)
+    throw new Error("Kernel permission key state is unavailable.")
+  return state
 }

@@ -11,12 +11,16 @@ import {
   parseAbi
 } from "viem"
 import { base } from "viem/chains"
-import { createSliceCheckoutPolicyDescriptor } from "./execution/commerce/policies"
+import {
+  createSliceCheckoutPolicyDescriptor,
+  createSliceStoreManagementPolicyDescriptor
+} from "./execution/commerce/policies"
 import { kernelAccountAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
 import { getSliceWalletP256SignerId } from "./p256Server"
 import {
   getSliceWalletExecutionKeyState,
+  getSliceWalletExecutionKeyStates,
   isSliceWalletCheckoutPermissionInstalled
 } from "./permission"
 import { getWalletPermissionId } from "./policy"
@@ -227,5 +231,82 @@ describe("a checkout key's state", () => {
         session
       })
     ).resolves.toEqual({ installNonce: 1n, status: "removed" })
+  })
+
+  it("reads several keys of one account in one code read and one multicall", async () => {
+    const managementPublicKey = `0x04${"33".repeat(64)}` as const
+    const managementSignerId = getSliceWalletP256SignerId(managementPublicKey)
+    const managementPolicy = createSliceStoreManagementPolicyDescriptor({
+      account,
+      chainId: 8453,
+      expiresAt: 2_000_000_000,
+      startsAt: 1_900_000_000
+    })
+    const management = {
+      account,
+      chainId: 8453,
+      expiresAt: managementPolicy.validUntil,
+      grantKind: "management",
+      permissionId: getWalletPermissionId(managementPolicy, managementSignerId),
+      policy: managementPolicy,
+      publicKey: managementPublicKey,
+      signerId: managementSignerId
+    } satisfies SliceWalletFrameSession
+    const reads: string[] = []
+    // Only the checkout key's modules are installed; the install nonce is 3.
+    const client = {
+      getCode: async () => {
+        reads.push("code")
+        return "0x01"
+      },
+      multicall: async ({
+        contracts
+      }: {
+        contracts: readonly { args: readonly unknown[] }[]
+      }) => {
+        reads.push("multicall")
+        return [
+          3n,
+          ...contracts
+            .slice(1)
+            .map(({ args }) => args[2] === session.permissionId)
+        ]
+      }
+    } as unknown as SliceKernelClient
+
+    await expect(
+      getSliceWalletExecutionKeyStates({
+        client,
+        keys: [
+          { session },
+          // Approved at 3: still enableable. At 2: burned.
+          { enableNonce: 3n, session: management },
+          { enableNonce: 2n, session: management }
+        ]
+      })
+    ).resolves.toEqual([
+      { installNonce: 3n, status: "installed" },
+      { installNonce: 3n, status: "enableable" },
+      { installNonce: 3n, status: "removed" }
+    ])
+    expect(reads).toEqual(["code", "multicall"])
+    await expect(
+      getSliceWalletExecutionKeyStates({ client, keys: [] })
+    ).resolves.toEqual([])
+    await expect(
+      getSliceWalletExecutionKeyStates({
+        client,
+        keys: [
+          { session },
+          {
+            session: {
+              ...management,
+              account: coSigner,
+              policy: { ...managementPolicy, account: coSigner }
+            }
+          }
+        ]
+      })
+    ).rejects.toThrow("share one account")
   })
 })
