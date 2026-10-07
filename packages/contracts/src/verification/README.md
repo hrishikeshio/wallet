@@ -5,14 +5,6 @@ register a grant or authorize an HTTP request. `hashGrant` and `proofMessage`
 implement EIP-712; the latter returns the exact 66-byte B input used by registered
 HTTP signature algorithms.
 
-Every entry point takes the grant's signing chain ID: the chain its domain names
-when the issuer signed on a chain other than its Revocation Account's, or 0 for
-this chain. It selects only the domain separator. The issuer key ID, account
-checks and ERC-6492 simulation always use `block.chainid`, so callers run the
-helper on the Revocation Account's chain. `eip712Domain()` (EIP-5267) reports the
-default domain, for `block.chainid`; a grant carrying another signing chain ID is
-signed for the same domain with that chain ID.
-
 `verifyEthereumGrant` checks canonical CAIP-10 issuer/chain binding and either
 strict 65-byte low-s ECDSA, ERC-1271, or ERC-6492. `eoaOnly` comes from the parent
 grant's profile, not the grant's `delegateProfile`; root issuers use universal
