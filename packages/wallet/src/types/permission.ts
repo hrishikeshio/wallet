@@ -1,6 +1,7 @@
 import type { Address, Hex } from "viem"
 import type {
   SliceKernelFactoryArgs,
+  SliceWalletExecutionKeyState,
   SliceWalletFrameSession,
   SliceWalletRegisteredRootCredential
 } from "../protocol/index"
@@ -66,11 +67,19 @@ export type SliceWalletCheckoutCoSignerClient = {
   ) => Promise<SliceWalletCheckoutCoSignChallenge>
 }
 
+/** An execution key its account no longer holds, as its operation found it. */
+export type SliceWalletExecutionKeyRemoval = {
+  permissionId: Hex
+  state: SliceWalletExecutionKeyState
+}
+
 type SliceWalletPermissionAccountCommonParameters = {
   address: Address
   accountIndex: bigint
   client: SliceWalletPublicClient
   credential: SliceWalletRegisteredRootCredential
+  /** The install nonce `enableSignature` approves; without it the key is never enabled lazily. */
+  enableNonce?: bigint
   enableSignature?: Hex
   factoryVersion?: string
   /**
@@ -78,6 +87,13 @@ type SliceWalletPermissionAccountCommonParameters = {
    * `getCounterfactualFactoryArgs`), for a root not deployed yet.
    */
   getCounterfactualFactoryArgs?: () => Promise<SliceKernelFactoryArgs>
+  /**
+   * Runs once when an operation finds the key removed, before it rejects with
+   * `SliceWalletExecutionKeyRemovedError`: the place to retire the key.
+   */
+  onExecutionKeyRemoved?: (
+    removal: SliceWalletExecutionKeyRemoval
+  ) => Promise<void> | void
   rootSigner?: SliceWalletRootSigner
   session: SliceWalletFrameSession
 }

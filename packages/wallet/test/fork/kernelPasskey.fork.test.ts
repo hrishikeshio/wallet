@@ -40,10 +40,16 @@ import {
   toSliceWalletDeviceSigner
 } from "@slicekit/wallet"
 import {
+  getSliceWalletPermissionUnavailableReason,
+  SliceWalletExecutionKeyRemovedError
+} from "@slicekit/wallet/execution"
+import {
   encodeKernelInstallPackagesCall,
+  encodeKernelPermissionSignature,
   encodeKernelPermissionUninstallCalls,
   getKernelPermissionInstallState,
   getKernelPermissionInstalls,
+  getKernelPermissionNonceKey,
   getKernelPermissionValidationId,
   getKernelSelectorAllowanceSlot,
   kernelAccountAbi,
@@ -62,6 +68,7 @@ import {
   createPublicClient,
   createTestClient,
   createWalletClient,
+  custom,
   decodeFunctionData,
   defineChain,
   encodeAbiParameters,
@@ -108,14 +115,17 @@ import {
   buildSliceWalletPermissionRevocationCalls,
   buildSliceWalletPermissionUninstallCalls,
   createErc20ApproveCallRule,
+  createSliceCheckoutPolicyDescriptor,
   createSliceStoreManagementPolicyDescriptor,
   encodeSliceWalletPermissionInstallCall,
   getSliceWalletChainPolicy,
+  getSliceWalletExecutionKeyState,
   getWalletPermissionId,
   predictSliceWalletKernelAccountAddress,
   type SliceWalletFrameSession,
   sliceKernelConfig,
-  sliceWalletKernelAddresses
+  sliceWalletKernelAddresses,
+  toWalletPermissionPolicies
 } from "../../src/protocol/index"
 import {
   hashSliceWalletWeightedP256CoSign,
@@ -969,6 +979,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       client: publicClient,
       credential: rootCredential,
       delegationId: "kernel-v4-weighted-p256",
+      enableNonce: enableTypedData.message.nonce,
       enableSignature,
       frameClient,
       getCounterfactualFactoryArgs: () =>
@@ -1124,6 +1135,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       address: rootAccount.address,
       client: publicClient,
       credential: rootCredential,
+      enableNonce: enableTypedData.message.nonce,
       enableSignature,
       frameClient,
       getCounterfactualFactoryArgs: () =>
@@ -1203,24 +1215,23 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         session: secondSession
       })
     ).resolves.toMatchObject({ calls: [], revoked: true })
+    // Its approval is burned: the key is removed before anything is signed.
     await expect(
-      submitUserOperation(
-        await buildUserOperation({
-          account: permissionAccount,
-          calls: [
-            {
-              data: encodeFunctionData({
-                abi: erc20Abi,
-                args: [productsModule, 321n],
-                functionName: "approve"
-              }),
-              to: usdc,
-              value: 0n
-            }
-          ]
-        })
-      )
-    ).rejects.toThrow()
+      buildUserOperation({
+        account: permissionAccount,
+        calls: [
+          {
+            data: encodeFunctionData({
+              abi: erc20Abi,
+              args: [productsModule, 321n],
+              functionName: "approve"
+            }),
+            to: usdc,
+            value: 0n
+          }
+        ]
+      })
+    ).rejects.toBeInstanceOf(SliceWalletExecutionKeyRemovedError)
   }, 240_000)
 
   it("revokes several permissions with one root operation: their uninstalls, then the shared checkpoint", async () => {
@@ -1468,6 +1479,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       address: rootAccount.address,
       client: publicClient,
       credential: registeredCredential,
+      enableNonce: enableTypedData.message.nonce,
       enableSignature: await encodeSliceWalletSyntheticWebAuthnSignature({
         chainId: forkChain.id,
         challenge: hashTypedData(enableTypedData),
@@ -1562,14 +1574,13 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         })
       )
     ).toBe(true)
+    // Uninstalled, its approval spent installing it: removed before signing.
     await expect(
-      submitUserOperation(
-        await buildUserOperation({
-          account: executionAccount,
-          calls: [addProductCall]
-        })
-      )
-    ).rejects.toThrow()
+      buildUserOperation({
+        account: executionAccount,
+        calls: [addProductCall]
+      })
+    ).rejects.toBeInstanceOf(SliceWalletExecutionKeyRemovedError)
   }, 300_000)
 })
 
@@ -2148,5 +2159,171 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     ).toBe(false)
     expect(await validAt(validUntil)).toBe(true)
     expect(await validAt(validUntil + 1)).toBe(false)
+  }, 240_000)
+  it("finds an uninstalled checkout key removed before any bundler call; Kernel refuses its raw signature with InvalidVid", async () => {
+    const publicClient = createForkPublicClient()
+    const { account: rootAccount, credential: rootCredential } =
+      await deployForkAccount()
+    const sessionKey = await generateSliceWalletP256KeyPair()
+    const coSigner = privateKeyToAccount(generatePrivateKey())
+    const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" satisfies Address
+    const productsModule = getProductsModuleAddress(forkChain.id)
+    const blockTimestamp = Number((await publicClient.getBlock()).timestamp)
+    const policy = createSliceCheckoutPolicyDescriptor({
+      account: rootAccount.address,
+      chainId: forkChain.id,
+      expiresAt: blockTimestamp + 86_400,
+      startsAt: blockTimestamp - 60
+    })
+    const session = {
+      account: rootAccount.address,
+      chainId: forkChain.id,
+      checkout: {
+        allowanceUsdMicros: "1000000",
+        coSignerAddress: coSigner.address
+      },
+      expiresAt: policy.validUntil,
+      grantKind: "checkout",
+      permissionId: getWalletPermissionId(policy, sessionKey.signerId),
+      policy,
+      publicKey: sessionKey.publicKeyHex,
+      signerId: sessionKey.signerId
+    } satisfies SliceWalletFrameSession
+    const approve = {
+      data: encodeFunctionData({
+        abi: erc20Abi,
+        args: [productsModule, 1n],
+        functionName: "approve"
+      }),
+      to: usdc,
+      value: 0n
+    } as const
+
+    // A payment installs the key with the root, without an enable approval;
+    // the root later uninstalls it.
+    expect(
+      await submitUserOperation(
+        await buildUserOperation({
+          account: rootAccount,
+          calls: [encodeSliceWalletPermissionInstallCall(session)]
+        })
+      )
+    ).toBe(true)
+    await expect(
+      getSliceWalletExecutionKeyState({ client: publicClient, session })
+    ).resolves.toMatchObject({ status: "installed" })
+    const { calls: uninstall } = await buildSliceWalletPermissionUninstallCalls(
+      { account: rootAccount.address, client: publicClient, session }
+    )
+    expect(
+      await submitUserOperation(
+        await buildUserOperation({ account: rootAccount, calls: uninstall })
+      )
+    ).toBe(true)
+    await expect(
+      getSliceWalletExecutionKeyState({ client: publicClient, session })
+    ).resolves.toMatchObject({ status: "removed" })
+
+    const bundlerUrl = process.env.KERNEL_PASSKEY_FORK_BUNDLER_URL
+    if (bundlerUrl === undefined) {
+      throw new Error("KERNEL_PASSKEY_FORK_BUNDLER_URL is required.")
+    }
+    const bundlerRequests: string[] = []
+    const bundlerTransport = http(bundlerUrl)({ chain: forkChain })
+    const bundlerClient = createBundlerClient({
+      chain: forkChain,
+      client: publicClient,
+      transport: custom({
+        request: async (request) => {
+          bundlerRequests.push(request.method)
+          return bundlerTransport.request(request)
+        }
+      })
+    })
+    const frameRequests: string[] = []
+    const removals: unknown[] = []
+    const coSignerRequests: string[] = []
+    const executionAccount = await createSliceWalletPermissionAccount({
+      accountIndex: 0n,
+      address: rootAccount.address,
+      checkoutCoSigner: {
+        coSign: async () => {
+          coSignerRequests.push("coSign")
+          throw new Error("A removed key must not be co-signed.")
+        },
+        createChallenge: async () => {
+          coSignerRequests.push("createChallenge")
+          throw new Error("A removed key must not ask the co-signer.")
+        }
+      },
+      client: publicClient,
+      credential: rootCredential,
+      delegationId: "kernel-v4-removed-checkout",
+      frameClient: {
+        destroy: () => {},
+        request: async (request) => {
+          frameRequests.push(request.method)
+          throw new Error("A removed key must not be signed with.")
+        }
+      },
+      mode: "checkout",
+      onExecutionKeyRemoved: (removal) => {
+        removals.push(removal)
+      },
+      session
+    })
+    await expect(
+      bundlerClient.sendUserOperation({
+        account: executionAccount,
+        calls: [approve]
+      })
+    ).rejects.toBeInstanceOf(SliceWalletExecutionKeyRemovedError)
+    expect(bundlerRequests).toEqual([])
+    expect(frameRequests).toEqual([])
+    expect(coSignerRequests).toEqual([])
+    expect(removals).toEqual([
+      {
+        permissionId: session.permissionId,
+        state: { installNonce: expect.any(BigInt), status: "removed" }
+      }
+    ])
+
+    // The same key's raw signature, without enable mode: Kernel no longer
+    // knows its validation, and the bundler reports why.
+    const fees = await publicClient.estimateFeesPerGas()
+    const rawOperation = {
+      callData: await rootAccount.encodeCalls([approve]),
+      callGasLimit: 2_000_000n,
+      maxFeePerGas: fees.maxFeePerGas ?? parseGwei("1"),
+      maxPriorityFeePerGas: fees.maxPriorityFeePerGas ?? parseGwei("0.1"),
+      nonce:
+        getKernelPermissionNonceKey({ permissionId: session.permissionId }) <<
+        64n,
+      preVerificationGas: 250_000n,
+      sender: rootAccount.address,
+      signature: encodeKernelPermissionSignature({
+        policySignatures: toWalletPermissionPolicies(policy).map(() => "0x"),
+        signerSignature: `0x${"11".repeat(64)}${"22".repeat(65)}${"00".repeat(6)}`
+      }),
+      verificationGasLimit: 2_000_000n
+    } satisfies UserOperation<"0.9">
+    const rejection = await getHandleOpsRejection(rawOperation)
+    expect(rejection.errorName).toBe("FailedOpWithRevert")
+    expect(rejection.reason).toStartWith("AA23")
+    // InvalidVid(bytes21)
+    expect(rejection.inner?.slice(0, 10)).toBe("0x3ac16123")
+    const estimate = await bundlerTransport
+      .request({
+        method: "eth_estimateUserOperationGas",
+        params: [formatUserOperationRequest(rawOperation), entryPoint09Address]
+      })
+      .then(
+        () => null,
+        (error: Error) => error
+      )
+    expect(estimate?.message).toContain("AA23 reverted 0x3ac16123")
+    expect(getSliceWalletPermissionUnavailableReason(estimate as Error)).toBe(
+      "revoked"
+    )
   }, 240_000)
 })

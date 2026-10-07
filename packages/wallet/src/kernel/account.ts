@@ -13,6 +13,7 @@ import {
 } from "viem/account-abstraction"
 import { getChainId } from "viem/actions"
 import { getAction } from "viem/utils"
+import { SliceWalletExecutionKeyRemovedError } from "../execution/utils/slicePermissionErrors"
 import type {
   SliceKernelAccount,
   SliceKernelClient,
@@ -49,6 +50,7 @@ const getEffectiveChainId = async (client: SliceKernelClient) =>
 
 const wrapPermissionSignature = async ({
   account,
+  chainId,
   client,
   enableSignature,
   permission,
@@ -56,6 +58,7 @@ const wrapPermissionSignature = async ({
   signature
 }: {
   account: Address
+  chainId: number
   client: SliceKernelClient
   enableSignature?: Hex
   permission: SliceKernelPermission
@@ -69,10 +72,13 @@ const wrapPermissionSignature = async ({
     permission
   })
   if (state.installed) return signature
+  // Not installed, and nothing to enable it with: the account doesn't hold it.
   if (enableSignature === undefined) {
-    throw new Error(
-      "Kernel permission enable mode requires an enable signature."
-    )
+    throw new SliceWalletExecutionKeyRemovedError({
+      account,
+      chainId,
+      permissionId: permission.id
+    })
   }
   return encodeKernelEnableSignature({
     enableSignature,
@@ -256,6 +262,7 @@ export const createKernelV4Account = async ({
       })
       return wrapPermissionSignature({
         account: accountAddress,
+        chainId,
         client,
         ...(enableSignature === undefined ? {} : { enableSignature }),
         permission,
@@ -302,6 +309,7 @@ export const createKernelV4Account = async ({
       })
       return wrapPermissionSignature({
         account: accountAddress,
+        chainId,
         client,
         ...(enableSignature === undefined ? {} : { enableSignature }),
         permission,

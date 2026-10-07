@@ -195,6 +195,8 @@ describe("transport-neutral scoped signing", () => {
         credentialIdHash: `0x${"88".repeat(32)}`,
         publicKey: key.publicKeyHex
       },
+      // Lazily enabled: the undeployed account's install nonce is still 0.
+      enableNonce: 0n,
       enableSignature: "0x1234",
       mode: "management",
       scopedSigner,

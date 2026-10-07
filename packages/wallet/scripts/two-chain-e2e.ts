@@ -288,6 +288,7 @@ const results = await Promise.all(
       address: account.address,
       client: publicClient,
       credential: registeredRootCredential,
+      enableNonce: enableTypedData.message.nonce,
       enableSignature,
       frameClient,
       mode: "generic",

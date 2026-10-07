@@ -14,6 +14,7 @@ import type {
   SliceKernelClient,
   SliceKernelPermissionData
 } from "../types/kernel"
+import type { SliceWalletExecutionKeyState } from "../types/permission"
 import { kernelAccountAbi } from "./abi"
 import { kernelValidationType } from "./constants"
 import { getKernelPermissionInstalls } from "./permission"
@@ -116,5 +117,41 @@ export const getKernelPermissionInstallState = async ({
     installed:
       moduleStates.length === packages.length &&
       moduleStates.every((installed) => installed === true)
+  }
+}
+
+/**
+ * A permission's key as the account holds it (at `blockNumber` when given):
+ * `installed`; `enableable` when it is not, but the account's install nonce
+ * is still `enableNonce`, the one its enable approval signed; otherwise
+ * `removed`: uninstalled, its approval spent or burned, or a key installed
+ * without one.
+ */
+export const getKernelPermissionKeyState = async ({
+  account,
+  blockNumber,
+  client,
+  enableNonce,
+  permission
+}: {
+  account: Address
+  blockNumber?: bigint
+  client: SliceKernelClient
+  enableNonce?: bigint
+  permission: SliceKernelPermissionData
+}): Promise<SliceWalletExecutionKeyState> => {
+  const { installNonce, installed } = await getKernelPermissionInstallState({
+    account,
+    ...(blockNumber === undefined ? {} : { blockNumber }),
+    client,
+    permission
+  })
+  return {
+    installNonce,
+    status: installed
+      ? "installed"
+      : installNonce === enableNonce
+        ? "enableable"
+        : "removed"
   }
 }

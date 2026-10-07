@@ -27,6 +27,10 @@ import type {
   SliceKernelPasskeySendUserOperationParameters
 } from "../../types/accountClient"
 import { SliceAccountClientExecutionError } from "../utils/sliceAccountClient"
+import {
+  getSliceWalletPermissionUnavailableReason,
+  SliceWalletExecutionKeyRemovedError
+} from "../utils/slicePermissionErrors"
 import { createSliceKernelPasskeyTransport } from "./transport"
 
 const accountAddress =
@@ -261,6 +265,50 @@ describe("createSliceKernelPasskeyTransport", () => {
     expect(
       (error as SliceAccountClientExecutionError).fallbackReason
     ).toBeNull()
+    expect(sendPreparedUserOperation).not.toHaveBeenCalled()
+  })
+
+  it("reports a removed execution key as unsent, with the key's error as its cause", async () => {
+    const removed = new SliceWalletExecutionKeyRemovedError({
+      account: accountAddress,
+      chainId: base.id,
+      permissionId: "0x12345678"
+    })
+    const sendPreparedUserOperation = mock(
+      async (): Promise<Hex> => userOperationHash
+    )
+    const transport = createSliceKernelPasskeyTransport({
+      account: signingAccount,
+      beforeSubmitUserOperation: mock(async () => undefined),
+      bundlerUrl,
+      client,
+      createBundlerClient: () => ({
+        // viem's preparation asks the account for its stub signature first.
+        prepareUserOperation: mock(async () => {
+          throw removed
+        }),
+        sendPreparedUserOperation,
+        sendUserOperation: mock(async (): Promise<Hex> => userOperationHash),
+        waitForUserOperationReceipt: mock(async () => successfulBundlerReceipt)
+      })
+    })
+
+    const error = await transport
+      .submitCalls(createKernelUserOperationRequest())
+      .then(
+        () => null,
+        (caught: Error) => caught
+      )
+
+    expect(error).toBeInstanceOf(SliceAccountClientExecutionError)
+    expect(error).toMatchObject({
+      cause: removed,
+      fallbackReason: null,
+      wasBroadcast: false
+    })
+    expect(getSliceWalletPermissionUnavailableReason(error as Error)).toBe(
+      "revoked"
+    )
     expect(sendPreparedUserOperation).not.toHaveBeenCalled()
   })
 

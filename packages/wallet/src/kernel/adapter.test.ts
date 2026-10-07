@@ -19,6 +19,7 @@ import {
 import type { UserOperation } from "viem/account-abstraction"
 import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
+import { SliceWalletExecutionKeyRemovedError } from "../execution/utils/slicePermissionErrors"
 import {
   type SliceKernelPermission,
   type SliceKernelValidator,
@@ -286,7 +287,7 @@ describe("internal Kernel v4 adapter", () => {
     ])
   })
 
-  test("rejects permission enable mode without an enable signature", async () => {
+  test("rejects a permission it can neither use nor enable as a removed key", async () => {
     const permissionSigner = privateKeyToAccount(`0x${"55".repeat(32)}`)
     const permission = {
       id: "0x12345678",
@@ -317,9 +318,17 @@ describe("internal Kernel v4 adapter", () => {
       staker: null
     })
 
-    await expect(account.getStubSignature()).rejects.toThrow(
-      "Kernel permission enable mode requires an enable signature."
+    const error = await account.getStubSignature().then(
+      () => null,
+      (caught: Error) => caught
     )
+    expect(error).toBeInstanceOf(SliceWalletExecutionKeyRemovedError)
+    expect(error).toMatchObject({
+      account: accountAddress,
+      chainId: base.id,
+      code: "execution_key_removed",
+      permissionId: permission.id
+    })
   })
 
   test("signs the pinned EntryPoint v0.9 UserOperation hash", async () => {

@@ -3,9 +3,12 @@ import {
   type Address,
   createPublicClient,
   custom,
+  decodeFunctionData,
   encodeAbiParameters,
+  encodeFunctionResult,
   type Hex,
   keccak256,
+  multicall3Abi,
   numberToHex,
   RpcRequestError
 } from "viem"
@@ -17,10 +20,16 @@ import { base, optimism } from "viem/chains"
 import {
   buildRecoveryPermissionInitConfig,
   deserializeWalletPolicyDescriptor,
+  getSliceWalletChainPolicy,
   getSliceWalletP256SignerId,
   getWalletPermissionId,
   serializeWalletPolicyDescriptor
 } from "../protocol/index"
+import {
+  decodeKernelNonce,
+  kernelAccountAbi,
+  kernelEntryPointNonceAbi
+} from "../protocol/kernel"
 import { parseSliceWalletUncompressedPublicKey } from "../rootValidator"
 import type {
   SliceWalletCeremonyBroker,
@@ -55,8 +64,10 @@ import {
 import {
   deserializeStoredGenericGrantInstallationUserOperation,
   readStoredSliceWalletAccount,
+  readStoredSliceWalletGrant,
   readStoredSliceWalletGrantRotation,
   writeStoredSliceWalletAccount,
+  writeStoredSliceWalletGrant,
   writeStoredSliceWalletGrantRotation
 } from "./storage"
 
@@ -2367,5 +2378,211 @@ describe("hidden root dialog lifecycle", () => {
     released.resolve(undefined)
     await expect(signing).rejects.toThrow("The dialog was closed.")
     expect(surfaces.events).toEqual([])
+  })
+})
+
+describe("a generic grant whose key the account no longer holds", () => {
+  const chain = getSliceWalletChainPolicy(31337).chain
+  const rpcUrl = "https://rpc.example/anvil"
+  const bundlerUrl = "https://bundler.example/anvil"
+  const recipient = "0x0000000000000000000000000000000000008128" as const
+
+  test("forgets the grant and sends the calls with the passkey instead", async () => {
+    const seed = { ...storedAccount(account), accountAddress: account }
+    const derived = await deriveSliceWalletRegistryAccountAddress({
+      client: createPublicClient({
+        chain,
+        transport: custom({
+          request: async () => {
+            throw new Error("Unexpected RPC")
+          }
+        })
+      }),
+      credential: seed
+    })
+    const credential = { ...seed, accountAddress: derived.address }
+    const wallet = derived.address
+    const now = Math.floor(Date.now() / 1_000)
+    const { permissions, policy } = parseSliceWalletGrantPermissions({
+      account: wallet,
+      chainId: chain.id,
+      now,
+      params: [
+        {
+          expiry: now + 3_600,
+          permissions: [
+            {
+              data: {
+                maximumValue: "0x1",
+                recipient,
+                template: "native-transfer"
+              },
+              policies: [
+                { data: { count: 1, intervalSec: 3_600 }, type: "rate-limit" }
+              ],
+              type: "slice-call"
+            }
+          ]
+        }
+      ]
+    })
+    const publicKey = `0x04${"44".repeat(64)}` as const
+    const signerId = getSliceWalletP256SignerId(publicKey)
+    const grantPolicy = { ...policy, validAfter: now - 1 }
+    const permissionId = getWalletPermissionId(grantPolicy, signerId)
+    const grant = {
+      account: wallet,
+      chainId: chain.id,
+      createdAt: now,
+      // Approved at install nonce 2; an uninstall moved the account to 3.
+      enableNonce: "2",
+      enableSignature: "0x1234",
+      expiresAt: now + 3_600,
+      permissionId,
+      permissions,
+      policy: serializeWalletPolicyDescriptor(grantPolicy),
+      publicKey,
+      signerId
+    } satisfies StoredGenericGrant
+    expect(writeStoredSliceWalletGrant(storage, grant)).toBe(true)
+
+    const frameRequests: string[] = []
+    const acquireFrame = async () => ({
+      destroy: () => undefined,
+      request: async ({ method }: { method: string }) => {
+        frameRequests.push(method)
+        if (method === "getAccountLockState") return "unlocked"
+        if (method === "getSession")
+          return {
+            account: wallet,
+            chainId: chain.id,
+            expiresAt: grant.expiresAt,
+            grantKind: "generic" as const,
+            permissionId,
+            policy: grantPolicy,
+            publicKey,
+            signerId
+          }
+        return null
+      }
+    })
+    const keyStateReads: Hex[] = []
+    const estimated: { nonce: Hex; sender: Address }[] = []
+    const estimateRefused = "stop before the root passkey prompt"
+    const multicall = chain.contracts?.multicall3?.address
+    if (multicall === undefined)
+      throw new Error("Anvil's Multicall3 is missing.")
+    const answer = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : input.toString()
+      const body = JSON.parse(String(init?.body)) as {
+        id: number
+        method: string
+        params?: readonly unknown[]
+      }
+      const result = (value: unknown) =>
+        Response.json({ id: body.id, jsonrpc: "2.0", result: value })
+      if (url === bundlerUrl) {
+        if (body.method === "eth_estimateUserOperationGas") {
+          estimated.push(body.params?.[0] as { nonce: Hex; sender: Address })
+          return Response.json({
+            error: { code: -32_602, message: estimateRefused },
+            id: body.id,
+            jsonrpc: "2.0"
+          })
+        }
+        throw new Error(`Unexpected bundler request: ${body.method}`)
+      }
+      switch (body.method) {
+        case "eth_chainId":
+          return result(numberToHex(chain.id))
+        case "eth_getCode":
+          return result("0x01")
+        case "eth_maxPriorityFeePerGas":
+          return result("0x1")
+        case "eth_getBlockByNumber":
+          return result({ baseFeePerGas: "0x1", number: "0x10" })
+        case "eth_call": {
+          const [call] = body.params as [{ data: Hex; to: Address }]
+          if (call.to.toLowerCase() === multicall.toLowerCase()) {
+            keyStateReads.push(call.data)
+            const { args } = decodeFunctionData({
+              abi: multicall3Abi,
+              data: call.data
+            })
+            return result(
+              encodeFunctionResult({
+                abi: multicall3Abi,
+                functionName: "aggregate3",
+                result: (args[0] as readonly { callData: Hex }[]).map(
+                  ({ callData }) => ({
+                    returnData:
+                      decodeFunctionData({
+                        abi: kernelAccountAbi,
+                        data: callData
+                      }).functionName === "nonce"
+                        ? encodeAbiParameters([{ type: "uint256" }], [3n])
+                        : encodeAbiParameters([{ type: "bool" }], [false]),
+                    success: true
+                  })
+                )
+              })
+            )
+          }
+          // EntryPoint getNonce(sender, key): the key's first operation.
+          const { args } = decodeFunctionData({
+            abi: kernelEntryPointNonceAbi,
+            data: call.data
+          })
+          return result(numberToHex((args[1] as bigint) << 64n, { size: 32 }))
+        }
+      }
+      throw new Error(`Unexpected RPC request: ${body.method}`)
+    }
+    const fetch: typeof globalThis.fetch = Object.assign(answer, {
+      preconnect: () => {}
+    })
+    const events: string[] = []
+    const runtime = createSliceWalletProviderRuntime(
+      {
+        ...config,
+        chains: [{ bundlerUrl, chain, rpcUrl }],
+        defaultChainId: chain.id,
+        fetch
+      },
+      {
+        acquireFrame,
+        connectAccount: async () => credential,
+        createRootSurface: () => ({
+          destroy: () => undefined,
+          take: async () => undefined,
+          warm: (_input, options) => {
+            events.push(options?.idle === true ? "spare" : "root")
+          }
+        })
+      }
+    )
+    try {
+      await runtime.connect()
+      events.length = 0
+      await expect(
+        runtime.sendCalls([{ data: "0x", to: recipient, value: 1n }])
+      ).rejects.toThrow(estimateRefused)
+    } finally {
+      runtime.destroy()
+    }
+
+    // The grant's key was read once and found removed; it is forgotten here
+    // and in the signer frame.
+    expect(keyStateReads).toHaveLength(1)
+    expect(readStoredSliceWalletGrant(storage, chain.id, wallet)).toBeNull()
+    expect(frameRequests).toContain("clearSession")
+    // The calls went to the root: its dialog opened, and its operation, not
+    // the grant's, was prepared.
+    expect(events[0]).toBe("root")
+    expect(estimated).toHaveLength(1)
+    expect(estimated[0]?.sender.toLowerCase()).toBe(wallet.toLowerCase())
+    expect(
+      decodeKernelNonce(BigInt(estimated[0]?.nonce ?? "0x0"))
+    ).toMatchObject({ permissionId: undefined, validationType: 0 })
   })
 })

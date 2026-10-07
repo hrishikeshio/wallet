@@ -1,5 +1,38 @@
+import type { Address, Hex } from "viem"
+
+/**
+ * The account no longer holds this execution key: it was uninstalled, or its
+ * enable approval was spent or burned. Nothing was signed or sent with it;
+ * the operation needs the account's root authority.
+ */
+export class SliceWalletExecutionKeyRemovedError extends Error {
+  readonly code = "execution_key_removed"
+  readonly account: Address
+  readonly chainId: number
+  readonly permissionId: Hex
+
+  constructor({
+    account,
+    chainId,
+    permissionId
+  }: {
+    account: Address
+    chainId: number
+    permissionId: Hex
+  }) {
+    super(
+      `Wallet execution key ${permissionId} was removed from ${account} (execution_key_removed).`
+    )
+    this.name = "SliceWalletExecutionKeyRemovedError"
+    this.account = account
+    this.chainId = chainId
+    this.permissionId = permissionId
+  }
+}
+
+// Kernel v4 InvalidVid(bytes21), with or without its validation id.
 const permissionRevokedRejection =
-  /delegation_not_found|invalid_delegation|EnableNotApproved|AA23 reverted:?\s+0xc48cf8ee\b/i
+  /delegation_not_found|invalid_delegation|execution_key_removed|AA23 reverted:?\s+0x3ac16123(?:[0-9a-f]{64})?\b/i
 
 const permissionExpiredRejection = /AA22 expired or not due/i
 const permissionInstallRejection = /AA23 reverted:?\s+0x23a6725b\b/i // Kernel v4 ModuleInstallFailed().
@@ -10,9 +43,29 @@ const getPermissionErrorMessage = (
 ) =>
   typeof error === "string" ? error : `${error.message} ${error.details ?? ""}`
 
+type ErrorWithCause = Error & { cause: Error }
+
+const hasErrorCause = (error: Error): error is ErrorWithCause =>
+  "cause" in error && error.cause instanceof Error
+
+/** Whether a removed execution key failed this operation, at any depth of its causes. */
+export const isSliceWalletExecutionKeyRemovedError = <Value>(
+  error: Value
+): boolean => {
+  const seen = new Set<Error>()
+  let current: Error | null = error instanceof Error ? error : null
+  while (current !== null && !seen.has(current)) {
+    seen.add(current)
+    if (current instanceof SliceWalletExecutionKeyRemovedError) return true
+    current = hasErrorCause(current) ? current.cause : null
+  }
+  return false
+}
+
 export const getSliceWalletPermissionUnavailableReason = (
   error: string | (Error & { details?: string })
 ) => {
+  if (isSliceWalletExecutionKeyRemovedError(error)) return "revoked" as const
   const message = getPermissionErrorMessage(error)
   if (permissionRevokedRejection.test(message)) return "revoked" as const
   if (permissionExpiredRejection.test(message)) return "expired" as const

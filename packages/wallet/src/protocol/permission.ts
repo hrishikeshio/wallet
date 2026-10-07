@@ -21,7 +21,10 @@ import {
   encodeKernelPermissionUninstallCalls,
   getKernelPermissionInstalls
 } from "./kernel/permission"
-import { getKernelPermissionInstallState } from "./kernel/permissionState"
+import {
+  getKernelPermissionInstallState,
+  getKernelPermissionKeyState
+} from "./kernel/permissionState"
 import { buildKernelInstallTypedData } from "./kernel/typedData"
 import { getWalletPermissionId, toWalletPermissionPolicies } from "./policy"
 import type { SliceWalletFrameSession } from "./types/frame"
@@ -147,6 +150,31 @@ export const buildSliceWalletPermissionUninstallCalls = async ({
   }
 }
 
+/**
+ * A session's execution key as its account holds it (at `blockNumber` when
+ * given). A key enabled lazily is `enableable` while the approval signed for
+ * `enableNonce` is unspent; one installed without an approval, as a payment
+ * installs a checkout key, is `removed` once it is no longer installed.
+ */
+export const getSliceWalletExecutionKeyState = ({
+  blockNumber,
+  client,
+  enableNonce,
+  session
+}: {
+  blockNumber?: bigint
+  client: BuildSliceWalletPermissionEnableTypedDataParameters["client"]
+  enableNonce?: bigint
+  session: SliceWalletFrameSession
+}) =>
+  getKernelPermissionKeyState({
+    account: session.account,
+    ...(blockNumber === undefined ? {} : { blockNumber }),
+    client,
+    ...(enableNonce === undefined ? {} : { enableNonce }),
+    permission: createPermissionData(session)
+  })
+
 const buildInstallNonceCheckpoint = ({
   account,
   installNonce
@@ -184,12 +212,14 @@ export const buildSliceWalletPermissionRevocationCalls = async ({
   session: SliceWalletFrameSession
 }) => {
   const permission = createPermissionData(session)
-  const state = await getKernelPermissionInstallState({
+  const state = await getKernelPermissionKeyState({
     account,
     ...(blockNumber === undefined ? {} : { blockNumber }),
     client,
+    enableNonce,
     permission
   })
+  const installed = state.status === "installed"
   const checkpoint = buildInstallNonceCheckpoint({
     account,
     installNonce: state.installNonce
@@ -199,18 +229,18 @@ export const buildSliceWalletPermissionRevocationCalls = async ({
     checkpoint: [checkpoint],
     uninstall
   } as const
-  if (!state.installed && state.installNonce < enableNonce) {
+  if (!installed && state.installNonce < enableNonce) {
     throw new Error(
       "Kernel permission enable nonce is ahead of the account install nonce."
     )
   }
   // An install through the approval spends it; a root install doesn't.
   const approvalSpent = state.installNonce > enableNonce
-  const revoked = !state.installed && approvalSpent
+  const revoked = state.status === "removed"
   return {
     alternatives,
-    calls: revoked ? [] : state.installed ? uninstall : [checkpoint],
-    installed: state.installed,
+    calls: revoked ? [] : installed ? uninstall : [checkpoint],
+    installed,
     /**
      * The checkpoint must burn its still unspent approval, even once it is
      * uninstalled; it is shared by every permission of the account.

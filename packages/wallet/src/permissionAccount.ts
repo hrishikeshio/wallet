@@ -1,5 +1,6 @@
 import { concat, type Hex, isHex, slice, zeroAddress } from "viem"
 import type { UserOperation } from "viem/account-abstraction"
+import { SliceWalletExecutionKeyRemovedError } from "./execution/utils/slicePermissionErrors"
 import { createKernelV4Account } from "./kernel/account"
 import {
   toSliceWalletWebAuthnSessionSigner,
@@ -7,14 +8,17 @@ import {
 } from "./permissionSigners"
 import type {
   SliceKernelPermission,
+  SliceWalletExecutionKeyState,
   SliceWalletFrameSession,
   SliceWalletFrameSessionKey
 } from "./protocol/index"
 import {
   encodeKernelEnableSignature,
   encodeKernelPermissionSignature,
-  getKernelPermissionInstallState,
+  getKernelEntryPointNonce,
   getKernelPermissionInstalls,
+  getKernelPermissionKeyState,
+  getKernelPermissionNonceKey,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import {
@@ -93,10 +97,12 @@ export const createSliceWalletPermissionAccount = async (
 ) => {
   const {
     address,
+    enableNonce,
     enableSignature,
     frameClient,
     getCounterfactualFactoryArgs,
     mode,
+    onExecutionKeyRemoved,
     session
   } = parameters
   const permission = createPermission({ mode, session })
@@ -115,7 +121,6 @@ export const createSliceWalletPermissionAccount = async (
   const account = await createKernelV4Account({
     address,
     client: parameters.client,
-    ...(enableSignature === undefined ? {} : { enableSignature }),
     entryPoint: deployment.entryPoint,
     ...(deployment.erc6492BootstrapFactory === undefined
       ? {}
@@ -138,39 +143,97 @@ export const createSliceWalletPermissionAccount = async (
     grantKind: session.grantKind
   } satisfies SliceWalletFrameSessionKey
 
-  const wrapSignature = async (signerSignature: Hex) => {
-    const signature = encodeKernelPermissionSignature({
+  // The key's state at the latest operation nonce: one read serves the
+  // operation's nonce, its stub and its signature.
+  let latest: { nonce: bigint; state: SliceWalletExecutionKeyState } | null =
+    null
+  let removal: Promise<void> | null = null
+  const readKeyState = () =>
+    getKernelPermissionKeyState({
+      account: address,
+      client: parameters.client,
+      ...(enableNonce === undefined ? {} : { enableNonce }),
+      permission
+    })
+  /** Retires the key once, however many operations find it removed. */
+  const retireKey = (state: SliceWalletExecutionKeyState) => {
+    removal ??= Promise.resolve()
+      .then(() =>
+        onExecutionKeyRemoved?.({ permissionId: permission.id, state })
+      )
+      // Retiring it locally is best effort: the operation needs the root either way.
+      .catch(() => undefined)
+  }
+  const rejectRemovedKey = async () => {
+    await removal
+    throw new SliceWalletExecutionKeyRemovedError({
+      account: address,
+      chainId: session.chainId,
+      permissionId: permission.id
+    })
+  }
+
+  /**
+   * How an operation's signature carries the key: as is while installed, with
+   * its enable approval while that is unspent. A key the account no longer
+   * holds rejects the operation before anything is signed, and every later
+   * one without another read.
+   */
+  const assertUsable = async (nonce: bigint | undefined) => {
+    if (removal !== null) return rejectRemovedKey()
+    const state =
+      nonce !== undefined && latest?.nonce === nonce
+        ? latest.state
+        : await readKeyState()
+    if (nonce !== undefined) latest = { nonce, state }
+    if (state.status === "installed") return (signature: Hex) => signature
+    if (state.status === "enableable" && enableSignature !== undefined)
+      return (signature: Hex) =>
+        encodeKernelEnableSignature({
+          enableSignature,
+          installNonce: state.installNonce,
+          packages: getKernelPermissionInstalls(permission),
+          userOperationSignature: signature
+        })
+    retireKey(state)
+    return rejectRemovedKey()
+  }
+
+  const toPermissionSignature = (signerSignature: Hex) =>
+    encodeKernelPermissionSignature({
       policySignatures: permission.policies.map(() => "0x"),
       signerSignature
     })
-    const state = await getKernelPermissionInstallState({
+
+  const getNonce: typeof account.getNonce = async (nonceParameters) => {
+    if (nonceParameters?.key !== undefined && nonceParameters.key !== 0n)
+      return account.getNonce(nonceParameters)
+    if (removal !== null) return rejectRemovedKey()
+    const state = await readKeyState()
+    const nonce = await getKernelEntryPointNonce({
       account: address,
       client: parameters.client,
-      permission
+      key: getKernelPermissionNonceKey({
+        enable: state.status !== "installed",
+        permissionId: permission.id
+      })
     })
-    if (state.installed) return signature
-    if (enableSignature === undefined) {
-      throw new Error(
-        "Kernel permission enable mode requires an enable signature."
-      )
-    }
-    return encodeKernelEnableSignature({
-      enableSignature,
-      installNonce: state.installNonce,
-      packages: getKernelPermissionInstalls(permission),
-      userOperationSignature: signature
-    })
+    latest = { nonce, state }
+    return nonce
   }
 
   const getStubSignature: typeof account.getStubSignature = async (
     userOperation
   ) => {
+    const wrapSignature = await assertUsable(userOperation?.nonce)
     if (
       mode !== "checkout" ||
       userOperation?.callData === undefined ||
       userOperation.nonce === undefined
     ) {
-      return wrapSignature(permission.signer.stubSignature)
+      return wrapSignature(
+        toPermissionSignature(permission.signer.stubSignature)
+      )
     }
     const result =
       parameters.checkoutSigner !== undefined
@@ -194,7 +257,9 @@ export const createSliceWalletPermissionAccount = async (
             })
           )
     return wrapSignature(
-      concat([result.signature, slice(permission.signer.stubSignature, 64)])
+      toPermissionSignature(
+        concat([result.signature, slice(permission.signer.stubSignature, 64)])
+      )
     )
   }
 
@@ -214,6 +279,7 @@ export const createSliceWalletPermissionAccount = async (
       sender,
       signature: "0x"
     } as UserOperation<"0.9">)
+    const wrapSignature = await assertUsable(operation.nonce)
     if (mode !== "checkout") {
       if (parameters.scopedSigner !== undefined) {
         const signed = await signSliceWalletScopedUserOperation({
@@ -221,7 +287,7 @@ export const createSliceWalletPermissionAccount = async (
           signHash: parameters.scopedSigner,
           userOperation: unsigned
         })
-        return wrapSignature(signed.signature)
+        return wrapSignature(toPermissionSignature(signed.signature))
       }
       if (frameClient === undefined)
         throw new Error("Wallet scoped signer is unavailable.")
@@ -231,7 +297,7 @@ export const createSliceWalletPermissionAccount = async (
           params: { session: frameSessionKey, userOperation: unsigned }
         })
       )
-      return wrapSignature(result.signature)
+      return wrapSignature(toPermissionSignature(result.signature))
     }
 
     const challenge = await parameters.checkoutCoSigner.createChallenge(
@@ -284,13 +350,15 @@ export const createSliceWalletPermissionAccount = async (
       )
     }
     return wrapSignature(
-      concat([
-        result.signature,
-        coSigned.coSignature,
-        `0x${coSigned.validUntil.toString(16).padStart(12, "0")}` as Hex
-      ])
+      toPermissionSignature(
+        concat([
+          result.signature,
+          coSigned.coSignature,
+          `0x${coSigned.validUntil.toString(16).padStart(12, "0")}` as Hex
+        ])
+      )
     )
   }
 
-  return { ...account, getStubSignature, signUserOperation }
+  return { ...account, getNonce, getStubSignature, signUserOperation }
 }

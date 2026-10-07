@@ -15,9 +15,13 @@ import { createSliceCheckoutPolicyDescriptor } from "./execution/commerce/polici
 import { kernelAccountAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
 import { getSliceWalletP256SignerId } from "./p256Server"
-import { isSliceWalletCheckoutPermissionInstalled } from "./permission"
+import {
+  getSliceWalletExecutionKeyState,
+  isSliceWalletCheckoutPermissionInstalled
+} from "./permission"
 import { getWalletPermissionId } from "./policy"
 import type { SliceWalletFrameSession } from "./types/frame"
+import type { SliceKernelClient } from "./types/kernel"
 
 const account = "0x0000000000000000000000000000000000000001"
 const coSigner = "0x0000000000000000000000000000000000000003"
@@ -193,5 +197,35 @@ describe("installed checkout permission", () => {
         await isSliceWalletCheckoutPermissionInstalled({ client, session })
       ).toBe(false)
     }
+  })
+})
+
+describe("a checkout key's state", () => {
+  /** The account's own reads at `installNonce`, with the key's modules installed or not. */
+  const accountState = (installNonce: bigint, installed: boolean) => {
+    const modules: unknown[] = []
+    const client = {
+      getCode: async () => "0x01",
+      multicall: async ({ contracts }: { contracts: readonly unknown[] }) => {
+        modules.push(...contracts.slice(1))
+        return [installNonce, ...contracts.slice(1).map(() => installed)]
+      }
+    } as unknown as SliceKernelClient
+    return { client, modules }
+  }
+
+  it("is installed while every module is, and removed once it is not: a payment installed it without an approval", async () => {
+    const installed = accountState(0n, true)
+    await expect(
+      getSliceWalletExecutionKeyState({ client: installed.client, session })
+    ).resolves.toEqual({ installNonce: 0n, status: "installed" })
+    // Its call policy, timestamp policy and signer.
+    expect(installed.modules).toHaveLength(3)
+    await expect(
+      getSliceWalletExecutionKeyState({
+        client: accountState(1n, false).client,
+        session
+      })
+    ).resolves.toEqual({ installNonce: 1n, status: "removed" })
   })
 })

@@ -31,6 +31,7 @@ import { authorizeSliceWalletSessions } from "../ceremony/client"
 import { parseSliceWalletFrameSession } from "../ceremony/protocol"
 import { createSliceWalletCeremonyKernelAccount } from "../ceremony/rootAccountClient"
 import { createRootSurfaceCache } from "../ceremony/rootSurface"
+import { isSliceWalletExecutionKeyRemovedError } from "../execution/utils/slicePermissionErrors"
 import { acquireSignerFrame } from "../frame/client"
 import { createSliceWalletPermissionAccount } from "../permissionAccount"
 import {
@@ -1146,50 +1147,81 @@ const createSliceWalletChainRuntime = (
     return { session, stored }
   }
 
+  /**
+   * Forgets a grant whose key its account no longer holds, here and in the
+   * signer frame, unless another grant has replaced it since.
+   */
+  const retireGenericGrant = async (grant: StoredGenericGrant) => {
+    const current = readStoredSliceWalletGrant(
+      storage,
+      grant.chainId,
+      grant.account
+    )
+    if (
+      current === null ||
+      current.permissionId.toLowerCase() !== grant.permissionId.toLowerCase()
+    )
+      return
+    clearStoredSliceWalletGrant(storage, grant.chainId, grant.account)
+    await (await getFrame())
+      .request({
+        method: "clearSession",
+        params: {
+          account: grant.account,
+          chainId: grant.chainId,
+          grantKind: "generic"
+        }
+      })
+      .catch(() => undefined)
+  }
+
   const sendCallsWithBestAuthority = async (
     calls: readonly WalletCall[],
     paymasterService?: SliceWalletRequestPaymasterService
   ) => {
     const wallet = await requireActiveWallet()
+    const sendWithRootAuthority = () =>
+      withRootAuthority(wallet, () =>
+        createAccountBundler(
+          wallet.rootAccount,
+          paymasterService
+        ).sendUserOperation({ calls })
+      )
     const grant = await hydrateGrant()
-    if (grant !== null) {
-      try {
-        assertWalletCallsMatchPolicy(calls, grant.session.policy)
-      } catch {
-        return withRootAuthority(wallet, () =>
-          createAccountBundler(
-            wallet.rootAccount,
-            paymasterService
-          ).sendUserOperation({ calls })
-        )
-      }
-      const permissionAccount = await createSliceWalletPermissionAccount({
-        address: wallet.rootAccount.address,
-        accountIndex: BigInt(wallet.credential.accountIndex),
-        client: publicClient,
-        credential: {
-          credentialIdHash: wallet.credential.credentialIdHash,
-          publicKey: wallet.credential.publicKey
-        },
-        enableSignature: grant.stored.enableSignature,
-        factoryVersion: wallet.credential.factoryVersion,
-        frameClient: await getFrame(),
-        getCounterfactualFactoryArgs: () =>
-          wallet.rootAccount.getCounterfactualFactoryArgs(),
-        mode: "generic",
-        session: grant.session
-      })
-      return createAccountBundler(
+    if (grant === null) return sendWithRootAuthority()
+    try {
+      assertWalletCallsMatchPolicy(calls, grant.session.policy)
+    } catch {
+      return sendWithRootAuthority()
+    }
+    const permissionAccount = await createSliceWalletPermissionAccount({
+      address: wallet.rootAccount.address,
+      accountIndex: BigInt(wallet.credential.accountIndex),
+      client: publicClient,
+      credential: {
+        credentialIdHash: wallet.credential.credentialIdHash,
+        publicKey: wallet.credential.publicKey
+      },
+      enableNonce: BigInt(grant.stored.enableNonce),
+      enableSignature: grant.stored.enableSignature,
+      factoryVersion: wallet.credential.factoryVersion,
+      frameClient: await getFrame(),
+      getCounterfactualFactoryArgs: () =>
+        wallet.rootAccount.getCounterfactualFactoryArgs(),
+      mode: "generic",
+      onExecutionKeyRemoved: () => retireGenericGrant(grant.stored),
+      session: grant.session
+    })
+    try {
+      return await createAccountBundler(
         permissionAccount,
         paymasterService
       ).sendUserOperation({ calls })
+    } catch (error) {
+      // Nothing was signed with a removed key: the passkey authorizes it instead.
+      if (!isSliceWalletExecutionKeyRemovedError(error)) throw error
+      return sendWithRootAuthority()
     }
-    return withRootAuthority(wallet, () =>
-      createAccountBundler(
-        wallet.rootAccount,
-        paymasterService
-      ).sendUserOperation({ calls })
-    )
   }
 
   const callTracker = createSliceWalletCallTracker({
