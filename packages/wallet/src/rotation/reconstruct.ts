@@ -7,7 +7,8 @@ import {
   hexToBigInt,
   isAddressEqual,
   parseEventLogs,
-  slice
+  slice,
+  toHex
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import {
@@ -19,6 +20,7 @@ import {
   getTransactionReceipt
 } from "viem/actions"
 import { getAction } from "viem/utils"
+import { isAcceptedSliceRotationUserOperation } from "../protocol/execution/utils/sliceUserOperationPolicy"
 import {
   decodeKernelNonce,
   getKernelEntryPointNonce,
@@ -57,7 +59,7 @@ const unpack = (packed: Hex) => ({
 
 /**
  * The account's replayable operation at `nonce` in a `handleOps` call's
- * input, refused unless it is a rotation (no deployment, no paymaster).
+ * input, refused unless it is one of the account's changes.
  */
 /**
  * EntryPoint v0.9's hash of a packed operation, as `getUserOpHash` computes
@@ -112,7 +114,15 @@ const hashPackedUserOperation = ({
     }
   })
 
-const decodeRotationOperation = ({
+/**
+ * The replayable operation a transaction ran, bound to its event, and whose
+ * it is. The account's own changes are its root's, and the rotations its
+ * recovery and device permissions sign; anything another permission (an
+ * app's or an agent's key) runs in replayable mode is `foreign`: not a
+ * change of the account, never part of its log, and never allowed to stop
+ * a chain's history from being read.
+ */
+const decodeReplayableOperation = ({
   account,
   chainId,
   fail,
@@ -125,7 +135,7 @@ const decodeRotationOperation = ({
   transaction: { hash: Hex; input: Hex; to: Address | null }
   /** The event's hash: the operation decoded must be the one that ran. */
   userOperationHash: Hex
-}): SliceWalletReplayableUserOperation => {
+}): { foreign: boolean; userOperation: SliceWalletReplayableUserOperation } => {
   // Only a direct call to the canonical EntryPoint ran an operation as its
   // calldata says.
   if (
@@ -158,15 +168,9 @@ const decodeRotationOperation = ({
     return fail(
       `Transaction ${transaction.hash} doesn't hold the operation its event names.`
     )
-  // A rotation never deploys or names a paymaster: another replayable
-  // operation is foreign to the log.
-  if (op.initCode !== "0x" || op.paymasterAndData !== "0x")
-    return fail(
-      `The replayable operation at nonce ${op.nonce} isn't a rotation.`
-    )
   const accountGasLimits = unpack(op.accountGasLimits)
   const gasFees = unpack(op.gasFees)
-  return {
+  const userOperation: SliceWalletReplayableUserOperation = {
     callData: op.callData,
     callGasLimit: accountGasLimits.low,
     maxFeePerGas: gasFees.low,
@@ -176,6 +180,30 @@ const decodeRotationOperation = ({
     sender: op.sender,
     signature: op.signature,
     verificationGasLimit: accountGasLimits.high
+  }
+  // A change never deploys or names a paymaster (those bytes differ by
+  // chain). The root's every replayable operation is the account's change,
+  // so one that does breaks the history; a permission's is someone else's.
+  const portable = op.initCode === "0x" && op.paymasterAndData === "0x"
+  if (splitKernelNonce(op.nonce).key === getKernelReplayableRootNonceKey()) {
+    if (!portable)
+      return fail(
+        `The root's replayable operation at nonce ${op.nonce} isn't a change every chain can run.`
+      )
+    return { foreign: false, userOperation }
+  }
+  return {
+    foreign:
+      !portable ||
+      !isAcceptedSliceRotationUserOperation({
+        chainId,
+        userOperation: {
+          callData: op.callData,
+          nonce: toHex(op.nonce),
+          sender: op.sender
+        }
+      }),
+    userOperation
   }
 }
 
@@ -229,27 +257,30 @@ export const readSliceWalletRotationOperationFromTransaction = async ({
     return fail(
       `Transaction ${transactionHash} ran ${events.length} of the account's replayable operations, not one.`
     )
-  return {
-    success: event.args.success,
-    userOperation: decodeRotationOperation({
-      account,
-      chainId:
-        chainId ?? (await getAction(client, getChainId, "getChainId")({})),
-      fail,
-      transaction,
-      userOperationHash: event.args.userOpHash
-    })
-  }
+  const { foreign, userOperation } = decodeReplayableOperation({
+    account,
+    chainId: chainId ?? (await getAction(client, getChainId, "getChainId")({})),
+    fail,
+    transaction,
+    userOperationHash: event.args.userOpHash
+  })
+  if (foreign)
+    return fail(
+      `The replayable operation at nonce ${userOperation.nonce} isn't a change of the account.`
+    )
+  return { success: event.args.success, userOperation }
 }
 
 /**
- * The replayable operations a chain's EntryPoint ran for the account, in the
- * order it ran them, each read back from its `handleOps` calldata. Read
- * whole or not at all (`SliceWalletRotationHistoryError`): every window
- * must be read, an account with code must have a deployment to start from,
- * every replayable operation must be a rotation, and the EntryPoint's
- * nonces must count exactly what was read (each operation, and each burn an
- * operation that ran made) on every rotation key in `keys` or the history.
+ * The account's changes a chain's EntryPoint ran, in the order it ran them,
+ * each read back from its `handleOps` calldata: its root's replayable
+ * operations and its recovery and device permissions' rotations. Another
+ * key holder's replayable operation (an app's or an agent's) is left out.
+ * Read whole or not at all (`SliceWalletRotationHistoryError`): every
+ * window must be read, an account with code must have a deployment to
+ * start from, and the EntryPoint's nonces must count exactly what was read
+ * (each operation, and each burn an operation that ran made) on every
+ * rotation key in `keys` or the history.
  */
 export const readSliceWalletChainRotations = async (parameters: {
   account: Address
@@ -356,13 +387,15 @@ const readChainHistory = async ({
       getTransaction,
       "getTransaction"
     )({ hash: event.transactionHash })
-    const operation = decodeRotationOperation({
+    const { foreign, userOperation: operation } = decodeReplayableOperation({
       account,
       chainId: await chainIdOf(),
       fail,
       transaction,
       userOperationHash: event.args.userOpHash as Hex
     })
+    // Another key holder's operation: not the account's history.
+    if (foreign) continue
     operations.push(operation)
     count(splitKernelNonce(operation.nonce).key)
     // A burn moves its key only when the operation's calls ran.
