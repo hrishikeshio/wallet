@@ -11,6 +11,7 @@ import {
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { privateKeyToAccount } from "viem/accounts"
 import { sliceWalletKernelAddresses } from "../protocol/constants"
+import { kernelFactoryAbi } from "../protocol/kernel/abi"
 import { parseJsonRpcPayload } from "./readPayload"
 import {
   isSliceWalletRecoveryDiscoveryLogFilter,
@@ -76,6 +77,48 @@ describe("recovery transactions through Slice's RPC", () => {
         await signed({ data: handleOps, to: entryPoint09Address })
       ])
     ).not.toBeNull()
+  })
+
+  it("relays a value-free KernelFactory deploy of a Slice account", async () => {
+    const packages = [
+      {
+        internalData: "0x",
+        module: sliceWalletKernelAddresses.webAuthnRootValidator,
+        moduleData: "0x1234",
+        moduleType: 1n
+      }
+    ] as const
+    const deploy = encodeFunctionData({
+      abi: kernelFactoryAbi,
+      args: [packages, 0n],
+      functionName: "deploy"
+    })
+    const factory = sliceWalletKernelAddresses.factory
+    expect(
+      isSliceWalletRecoveryRawTransaction(
+        await signed({ data: deploy, to: factory })
+      )
+    ).toBe(true)
+    for (const transaction of [
+      // With value.
+      { data: deploy, to: factory, value: 1n },
+      // Trailing bytes.
+      { data: concat([deploy, "0x00"]), to: factory },
+      // Another root.
+      {
+        data: encodeFunctionData({
+          abi: kernelFactoryAbi,
+          args: [[{ ...packages[0], module: account }], 0n],
+          functionName: "deploy"
+        }),
+        to: factory
+      },
+      // The same call to another contract.
+      { data: deploy, to: account }
+    ])
+      expect(
+        isSliceWalletRecoveryRawTransaction(await signed(transaction))
+      ).toBe(false)
   })
 
   it("refuses every other transaction shape", async () => {
@@ -183,6 +226,91 @@ describe("finding a recovery wallet's accounts through Slice's RPC", () => {
     expect(
       request("eth_getTransactionByHash", [`0x${"0d".repeat(32)}`])
     ).not.toBeNull()
+  })
+
+  it("queries one account's operations, one operation and one direct deployment", () => {
+    const operations = {
+      address: entryPoint09Address,
+      fromBlock: "earliest",
+      toBlock: "latest",
+      topics: encodeEventTopics({
+        abi: [getAbiItem({ abi: entryPoint09Abi, name: "UserOperationEvent" })],
+        args: { sender: account }
+      })
+    }
+    const operation = {
+      ...operations,
+      topics: encodeEventTopics({
+        abi: [getAbiItem({ abi: entryPoint09Abi, name: "UserOperationEvent" })],
+        args: { userOpHash: `0x${"0e".repeat(32)}` }
+      })
+    }
+    const direct = {
+      address: sliceWalletKernelAddresses.factory,
+      fromBlock: "earliest",
+      toBlock: "latest",
+      topics: [
+        toEventSelector("KernelDeployed(address)"),
+        pad(account, { size: 32 })
+      ]
+    }
+    for (const filter of [operations, operation, direct])
+      expect(isSliceWalletRecoveryDiscoveryLogFilter(filter as never)).toBe(
+        true
+      )
+    for (const filter of [
+      // Every operation of every account.
+      { ...operations, topics: [operations.topics[0]] },
+      // Every account deployed by the factory.
+      { ...direct, topics: [direct.topics[0], null] },
+      // The factory's other events.
+      {
+        ...direct,
+        topics: [toEventSelector("Upgraded(address)"), direct.topics[1]]
+      }
+    ])
+      expect(isSliceWalletRecoveryDiscoveryLogFilter(filter as never)).toBe(
+        false
+      )
+  })
+
+  it("queries one guardian's additions to WeightedECDSASigner", () => {
+    const guardian = pad("0x4444444444444444444444444444444444444444", {
+      size: 32
+    })
+    const additions = {
+      address: sliceWalletKernelAddresses.weightedEcdsaSigner,
+      fromBlock: "earliest",
+      toBlock: "latest",
+      topics: [
+        toEventSelector("GuardianAdded(address,address,uint24)"),
+        guardian
+      ]
+    }
+    expect(isSliceWalletRecoveryDiscoveryLogFilter(additions)).toBe(true)
+    expect(
+      isSliceWalletRecoveryDiscoveryLogFilter({
+        ...additions,
+        topics: [...additions.topics, null]
+      })
+    ).toBe(true)
+    for (const filter of [
+      // Another event of the signer.
+      {
+        ...additions,
+        topics: [toEventSelector("GuardianRemoved(address,address)"), guardian]
+      },
+      // Every guardian.
+      { ...additions, topics: [additions.topics[0], null] },
+      { ...additions, topics: [additions.topics[0]] },
+      // A narrower topic is still more than the guardian alone.
+      { ...additions, topics: [...additions.topics, guardian] },
+      // The event at another contract.
+      { ...additions, address: account }
+    ])
+      expect(isSliceWalletRecoveryDiscoveryLogFilter(filter as never)).toBe(
+        false
+      )
   })
 
   it("refuses broader log queries", () => {
