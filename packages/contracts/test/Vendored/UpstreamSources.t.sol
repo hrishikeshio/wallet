@@ -11,6 +11,9 @@ import {Test} from "forge-std/Test.sol";
 contract UpstreamSourcesTest is Test {
     string private constant KERNEL_COMMIT = "c960b42d2ed4adb0d5328f6e762962debdf8e57a";
     string private constant ACCOUNT_ABSTRACTION_COMMIT = "86fcd84cf7263fe384d61d078ee747b16e69a496";
+    /// @dev zerodevapp/kernel-7579-plugins PR #61 (feat/batch2): the Trail of Bits
+    /// remediation snapshot of the plugin modules.
+    string private constant KERNEL_7579_PLUGINS_COMMIT = "a868ce8b83ec7022bed7e959453a17a12b2d4c4d";
 
     function testKernelFilesAreUnchanged() public view {
         _assertKernelFile("src/Staker.sol", 0x3c25c7b57ce9d54ce06da2e76e7be4bfd02e4e4ae0d95a846d1cfe53eaf80774);
@@ -20,6 +23,24 @@ contract UpstreamSourcesTest is Test {
         _assertKernelFile("src/types/Events.sol", 0xfa0c0baacc5e7ade52cf662b44dbe71d9c0ed13f5db528b8242e365f9852f421);
         _assertKernelFile(
             "src/interfaces/IERC7579Modules.sol", 0xf67c12ec4a940b2b280bad90b4253231d6e4f64a14f5daecad948632abb1f8d0
+        );
+    }
+
+    function testKernel7579PluginsFilesAreUnchanged() public view {
+        _assertKernel7579PluginsFile(
+            "src/base/SignerBase.sol", 0x6f9759f2524a7009c3423653090cc263b7e0fbda2205c5b943cdb385dc290bb6
+        );
+        _assertKernel7579PluginsFile(
+            "src/base/WeightedThresholdBase.sol", 0x2217e87b94c99597cdbca20a6c16a35ea6374f080826014c9c11562020b8cc9f
+        );
+        _assertKernel7579PluginsFile(
+            "src/interfaces/IERC7579Modules.sol", 0xe44059684e308c3e714e415eb35d5d213044026c18352d0bad44663fbda34540
+        );
+        _assertKernel7579PluginsFile(
+            "src/signers/WeightedECDSASigner.sol", 0x35e33121d877ac232d8bf118dd2be4e7fc798d68e8c56634e68ede0d1801d5c7
+        );
+        _assertKernel7579PluginsFile(
+            "src/types/Constants.sol", 0x12b590203b12c62e557fb4f2a767a8ef8b9ded4677e693e7529d9678d927f067
         );
     }
 
@@ -54,6 +75,25 @@ contract UpstreamSourcesTest is Test {
                 KERNEL_COMMIT,
                 ":\n// https://github.com/zerodevapp/kernel/blob/",
                 KERNEL_COMMIT,
+                "/",
+                path,
+                "\n// No source modifications below this header.\n\n"
+            ),
+            upstreamSha256
+        );
+    }
+
+    /// @dev kernel-7579-plugins files keep their upstream paths under
+    /// src/kernel-7579-plugins/, where context remappings resolve their `src/`
+    /// imports inside that tree.
+    function _assertKernel7579PluginsFile(string memory path, bytes32 upstreamSha256) private view {
+        _assertVendored(
+            string.concat("src/kernel-7579-plugins/", path),
+            string.concat(
+                "// Vendored from zerodevapp/kernel-7579-plugins at commit\n// ",
+                KERNEL_7579_PLUGINS_COMMIT,
+                " (PR #61):\n// https://github.com/zerodevapp/kernel-7579-plugins/blob/",
+                KERNEL_7579_PLUGINS_COMMIT,
                 "/",
                 path,
                 "\n// No source modifications below this header.\n\n"

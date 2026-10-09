@@ -1,3 +1,8 @@
 account-abstraction/=src/account-abstraction/
 forge-std/=dependencies/forge-std-1.9.7/src/
 solady/=dependencies/solady-0.1.26/src/
+src/kernel-7579-plugins/:src/base/=src/kernel-7579-plugins/src/base/
+src/kernel-7579-plugins/:src/interfaces/=src/kernel-7579-plugins/src/interfaces/
+src/kernel-7579-plugins/:src/types/=src/kernel-7579-plugins/src/types/
+src/kernel-7579-plugins/:src/utils/=src/kernel-7579-plugins/src/utils/
+src/kernel-7579-plugins-v3/:kernel/=src/kernel-v3/src/
