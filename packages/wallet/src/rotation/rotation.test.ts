@@ -46,7 +46,10 @@ import type {
 } from "../types/rotation"
 import { prepareSliceWalletRotation, signSliceWalletRotation } from "./change"
 import { getSliceWalletAccountCreation } from "./creation"
-import { SliceWalletRotationUnfundedError } from "./errors"
+import {
+  SliceWalletRotationHistoryError,
+  SliceWalletRotationUnfundedError
+} from "./errors"
 import {
   appendSliceWalletRotationEntry,
   assertSliceWalletRotationLog,
@@ -72,7 +75,10 @@ import {
   createSliceWalletEoaRotationPayer,
   SliceWalletRotationPayerRefusalError
 } from "./payers"
-import { reconstructSliceWalletRotationLog } from "./reconstruct"
+import {
+  readSliceWalletChainRotations,
+  reconstructSliceWalletRotationLog
+} from "./reconstruct"
 import { syncSliceWalletRotationLog } from "./sync"
 
 const creation: SliceWalletAccountCreation = getSliceWalletAccountCreation({
@@ -433,6 +439,11 @@ const createChain = (chainId: number) => {
   }[] = []
   let deployed = false
   let block = 1n
+  /** An RPC's faults, for the fail-closed tests. */
+  const faults = {
+    dropOperationLogs: false,
+    failOperationLogs: false
+  }
   const include = (operation: SliceWalletReplayableUserOperation) => {
     const { key, sequence } = splitKernelNonce(operation.nonce)
     const next = nonces.get(key) ?? 0n
@@ -531,6 +542,12 @@ const createChain = (chainId: number) => {
           // The relay's bound, as Slice's RPC enforces it.
           if (!isSliceWalletRecoveryDiscoveryLogFilter(params[0]))
             throw new Error("A log query outside the relay's bounds.")
+          const operationLogs =
+            params[0].address.toLowerCase() ===
+              entryPoint09Address.toLowerCase() && filter[1] === null
+          if (operationLogs && faults.failOperationLogs)
+            throw new Error("The node timed out.")
+          if (operationLogs && faults.dropOperationLogs) return []
           return events
             .filter(
               ({ address, blockNumber, topics }) =>
@@ -591,8 +608,15 @@ const createChain = (chainId: number) => {
     })
   }
   return {
+    /** The nonce moves with no operation anyone can read. */
+    bumpNonce: (key: bigint) => nonces.set(key, (nonces.get(key) ?? 0n) + 1n),
     chainId,
     client,
+    /** Code with no deployment log: another factory, or a pruned node. */
+    deployWithoutLog: () => {
+      deployed = true
+    },
+    faults,
     include,
     payer,
     setDeployed: () => setDeployed()
@@ -1182,5 +1206,125 @@ describe("a payer's key", () => {
     await refuses(() =>
       payer.submit({ ...operation, maxFeePerGas: 10n ** 18n })
     )
+  })
+})
+
+describe("a history read in part", () => {
+  const counting = (chain: ReturnType<typeof createChain>) => {
+    let submitted = 0
+    return {
+      count: () => submitted,
+      target: {
+        chainId: chain.chainId,
+        client: chain.client,
+        payer: {
+          deploy: async () => {
+            submitted += 1
+          },
+          submit: async (operation: SliceWalletReplayableUserOperation) => {
+            submitted += 1
+            return chain.payer.submit(operation)
+          }
+        }
+      }
+    }
+  }
+
+  test("an RPC that drops a window fails closed: no anchor, no send", async () => {
+    const log = await sign(await sign(emptyLog, "0x01"), "0x02")
+    const chain = createChain(8453)
+    chain.setDeployed()
+    for (const entry of log.entries) chain.include(operationFor(8453, entry))
+    chain.faults.dropOperationLogs = true
+    await expect(
+      reconstructSliceWalletRotationLog({
+        account,
+        anchorChainIds: [8453],
+        chains: targetsOf([chain]),
+        creation
+      })
+    ).rejects.toThrow(SliceWalletRotationHistoryError)
+    const asOther = await reconstructSliceWalletRotationLog({
+      account,
+      chains: targetsOf([chain]),
+      creation
+    })
+    expect(asOther.unreadable.map(({ chainId }) => chainId)).toEqual([8453])
+    const { count, target } = counting(chain)
+    const [outcome] = await syncSliceWalletRotationLog({
+      log: await sign(log, "0x03"),
+      targets: [target]
+    })
+    expect(outcome?.status).toBe("failed")
+    expect(count()).toBe(0)
+  })
+
+  test("a window that fails to read fails the chain, never a partial history", async () => {
+    const log = await sign(emptyLog, "0x01")
+    const chain = createChain(10)
+    chain.setDeployed()
+    chain.include(operationFor(10, log.entries[0]))
+    chain.faults.failOperationLogs = true
+    const { count, target } = counting(chain)
+    const [outcome] = await syncSliceWalletRotationLog({
+      log: await sign(log, "0x02"),
+      targets: [target]
+    })
+    expect(outcome?.status).toBe("failed")
+    expect(count()).toBe(0)
+  })
+
+  test("code with no deployment to read from fails closed", async () => {
+    const log = await sign(emptyLog, "0x01")
+    const chain = createChain(42_161)
+    chain.deployWithoutLog()
+    await expect(
+      readSliceWalletChainRotations({ account, client: chain.client })
+    ).rejects.toThrow(/no deployment/)
+    const { count, target } = counting(chain)
+    const [outcome] = await syncSliceWalletRotationLog({
+      log,
+      targets: [target]
+    })
+    expect(outcome?.status).toBe("failed")
+    expect(count()).toBe(0)
+  })
+
+  test("a nonce ahead of what was read fails closed, on any key a chain shows", async () => {
+    const log = await sign(emptyLog, "0x01")
+    const chain = createChain(1)
+    chain.setDeployed()
+    chain.include(operationFor(1, log.entries[0]))
+    // An operation on the root's key that no log query returns.
+    chain.bumpNonce(getKernelReplayableRootNonceKey())
+    await expect(
+      readSliceWalletChainRotations({ account, client: chain.client })
+    ).rejects.toThrow(/counts 2 operations on a rotation key where 1 were read/)
+    // Undeployed, but a recovery key's nonce moved: still refused.
+    const empty = createChain(10)
+    empty.bumpNonce(
+      getKernelPermissionNonceKey({
+        permissionId: recoveryPermissionId,
+        replayable: true
+      })
+    )
+    const other = createChain(8453)
+    other.setDeployed()
+    for (const entry of (await sign(emptyLog, "0x0b", recovery)).entries)
+      other.include(operationFor(8453, entry))
+    const rebuilt = await reconstructSliceWalletRotationLog({
+      account,
+      chains: targetsOf([empty, other]),
+      creation
+    })
+    // The recovery key Base shows is counted on Optimism too.
+    expect(rebuilt.unreadable.map(({ chainId }) => chainId)).toEqual([10])
+    const { count, target } = counting(chain)
+    const [outcome] = await syncSliceWalletRotationLog({
+      log: await sign(log, "0x02"),
+      targets: [target]
+    })
+    expect(outcome?.status).toBe("failed")
+    expect(count()).toBe(0)
   })
 })

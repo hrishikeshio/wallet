@@ -8,9 +8,15 @@ import {
   slice
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { getBlockNumber, getLogs, getTransaction } from "viem/actions"
+import { getBlockNumber, getCode, getLogs, getTransaction } from "viem/actions"
 import { getAction } from "viem/utils"
-import { decodeKernelNonce, kernelValidationMode } from "../protocol/kernel"
+import {
+  decodeKernelNonce,
+  getKernelEntryPointNonce,
+  getKernelReplayableRootNonceKey,
+  isKernelReplayableValidationMode,
+  splitKernelNonce
+} from "../protocol/kernel"
 import { sliceWalletRotationLogBlockSpan } from "../rpc/recoveryRpc"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
@@ -21,9 +27,11 @@ import type {
   SliceWalletRotationLog
 } from "../types/rotation"
 import { findSliceWalletAccountDeployment } from "./creation"
+import { SliceWalletRotationHistoryError } from "./errors"
 import {
   appendSliceWalletRotationEntry,
   assertSliceWalletRotationLog,
+  getSliceWalletRotationEntryBurns,
   mergeSliceWalletRotationLogs
 } from "./log"
 import { getSliceWalletRotationGroup } from "./operation"
@@ -40,28 +48,57 @@ const unpack = (packed: Hex) => ({
 
 /**
  * The replayable operations a chain's EntryPoint ran for the account, in the
- * order it ran them, each read back from its `handleOps` calldata.
+ * order it ran them, each read back from its `handleOps` calldata. Read
+ * whole or not at all (`SliceWalletRotationHistoryError`): every window
+ * must be read, an account with code must have a deployment to start from,
+ * every replayable operation must be a rotation, and the EntryPoint's
+ * nonces must count exactly what was read (each operation, and each burn an
+ * operation that ran made) on every rotation key in `keys` or the history.
  */
-export const readSliceWalletChainRotations = async ({
+export const readSliceWalletChainRotations = async (parameters: {
+  account: Address
+  /** For errors; the client's chain. */
+  chainId?: number
+  client: SliceWalletPublicClient
+  /** Rotation keys to count even when no operation on them was read. */
+  keys?: readonly bigint[]
+}): Promise<SliceWalletReplayableUserOperation[]> =>
+  (await readChainHistory(parameters)).operations
+
+const readChainHistory = async ({
   account,
+  chainId,
   client,
-  fromBlock
+  keys = []
 }: {
   account: Address
+  chainId?: number
   client: SliceWalletPublicClient
-  /** Where to start; the account's deployment when absent. */
-  fromBlock?: bigint
-}): Promise<SliceWalletReplayableUserOperation[]> => {
-  const start =
-    fromBlock ??
-    (await findSliceWalletAccountDeployment({ account, client }))?.blockNumber
-  // No deployment: no operation ever ran.
-  if (start === undefined) return []
+  keys?: readonly bigint[]
+}) => {
+  const fail = (message: string) => {
+    throw new SliceWalletRotationHistoryError(message, chainId)
+  }
+  const [code, deployment] = await Promise.all([
+    getAction(client, getCode, "getCode")({ address: account }),
+    findSliceWalletAccountDeployment({ account, client })
+  ])
+  const deployed = code !== undefined && code !== "0x"
+  if (!deployed) {
+    // No code: nothing ever ran, unless a nonce says otherwise.
+    const counts = new Map<bigint, bigint>()
+    await assertNonces({ account, client, counts, fail, keys })
+    return { counts, operations: [] }
+  }
+  if (deployment === null)
+    return fail(
+      "The account has code but no deployment to read its history from."
+    )
   const head = await getAction(client, getBlockNumber, "getBlockNumber")({})
-  // Window by window, each within the relay's bound.
+  // Window by window, each within the relay's bound; any failure fails all.
   const windows: { fromBlock: bigint; toBlock: bigint }[] = []
   for (
-    let from = start;
+    let from = deployment.blockNumber;
     from <= head;
     from += sliceWalletRotationLogBlockSpan
   ) {
@@ -88,8 +125,9 @@ export const readSliceWalletChainRotations = async ({
     .filter(
       ({ args }) =>
         args.nonce !== undefined &&
-        decodeKernelNonce(args.nonce).validationMode ===
-          kernelValidationMode.replayable
+        isKernelReplayableValidationMode(
+          decodeKernelNonce(args.nonce).validationMode
+        )
     )
     .sort((left, right) => {
       const leftBlock = left.blockNumber ?? 0n
@@ -101,8 +139,11 @@ export const readSliceWalletChainRotations = async ({
           : 1
     })
   const operations: SliceWalletReplayableUserOperation[] = []
+  const counts = new Map<bigint, bigint>()
+  const count = (key: bigint) => counts.set(key, (counts.get(key) ?? 0n) + 1n)
   for (const event of replayable) {
-    if (event.transactionHash === null) continue
+    if (event.transactionHash === null || event.blockNumber === null)
+      return fail("A replayable operation isn't mined yet.")
     const transaction = await getAction(
       client,
       getTransaction,
@@ -115,31 +156,33 @@ export const readSliceWalletChainRotations = async ({
         data: transaction.input
       })
     } catch {
-      throw new Error(
+      return fail(
         `Transaction ${event.transactionHash} ran the account's operation without calling handleOps directly.`
       )
     }
-    if (decoded.functionName !== "handleOps") {
-      throw new Error(
+    if (decoded.functionName !== "handleOps")
+      return fail(
         `Transaction ${event.transactionHash} is not a handleOps call.`
       )
-    }
     const [ops] = decoded.args
     const op = ops.find(
       (candidate) =>
         isAddressEqual(candidate.sender, account) &&
         candidate.nonce === event.args.nonce
     )
-    // A replayable operation never deploys or names a paymaster.
-    if (
-      op === undefined ||
-      op.initCode !== "0x" ||
-      op.paymasterAndData !== "0x"
-    )
-      continue
+    if (op === undefined)
+      return fail(
+        `Transaction ${event.transactionHash} doesn't hold the account's operation.`
+      )
+    // A rotation never deploys or names a paymaster: another replayable
+    // operation is foreign to the log.
+    if (op.initCode !== "0x" || op.paymasterAndData !== "0x")
+      return fail(
+        `The replayable operation at nonce ${op.nonce} isn't a rotation.`
+      )
     const accountGasLimits = unpack(op.accountGasLimits)
     const gasFees = unpack(op.gasFees)
-    operations.push({
+    const operation: SliceWalletReplayableUserOperation = {
       callData: op.callData,
       callGasLimit: accountGasLimits.low,
       maxFeePerGas: gasFees.low,
@@ -149,9 +192,55 @@ export const readSliceWalletChainRotations = async ({
       sender: op.sender,
       signature: op.signature,
       verificationGasLimit: accountGasLimits.high
-    })
+    }
+    operations.push(operation)
+    count(splitKernelNonce(op.nonce).key)
+    // A burn moves its key only when the operation's calls ran.
+    if (event.args.success === true)
+      for (const burned of getSliceWalletRotationEntryBurns({
+        callData: op.callData,
+        nonce: op.nonce,
+        operations: []
+      }))
+        count(burned)
   }
-  return operations
+  await assertNonces({ account, client, counts, fail, keys })
+  return { counts, operations }
+}
+
+/**
+ * Every rotation key's EntryPoint sequence equals what was read on it: one
+ * past it means an operation or burn that wasn't read.
+ */
+const assertNonces = async ({
+  account,
+  client,
+  counts,
+  fail,
+  keys
+}: {
+  account: Address
+  client: SliceWalletPublicClient
+  counts: ReadonlyMap<bigint, bigint>
+  fail: (message: string) => never
+  keys: readonly bigint[]
+}) => {
+  const checked = [...new Set([...keys, ...counts.keys()])]
+  const sequences = await Promise.all(
+    checked.map(
+      async (key) =>
+        splitKernelNonce(
+          await getKernelEntryPointNonce({ account, client, key })
+        ).sequence
+    )
+  )
+  checked.forEach((key, index) => {
+    const read = counts.get(key) ?? 0n
+    if (sequences[index] !== read)
+      fail(
+        `The EntryPoint counts ${sequences[index]} operations on a rotation key where ${read} were read.`
+      )
+  })
 }
 
 /**
@@ -333,42 +422,113 @@ export const resolveSliceWalletRotationLog = ({
  */
 export const reconstructSliceWalletRotationLog = async ({
   account,
-  anchorChainIds,
+  anchorChainIds = [],
   chains,
   creation,
   groupOf,
-  journal
+  journal = []
 }: {
   account: Address
   anchorChainIds?: readonly number[]
   chains: readonly {
     chainId: number
     client: SliceWalletPublicClient
-    fromBlock?: bigint
   }[]
   creation: SliceWalletAccountCreation
   groupOf?: (chainId: number) => string
   journal?: readonly SliceWalletRotationEntry[]
 }) => {
-  const histories = await Promise.all(
-    chains.map(async ({ chainId, client, fromBlock }) => ({
-      chainId,
-      operations: await readSliceWalletChainRotations({
-        account,
-        client,
-        ...(fromBlock === undefined ? {} : { fromBlock })
-      })
-    }))
+  // The keys any history should be counted on: the root's rotation key and
+  // the journal's, then any key some chain's history shows.
+  const baseKeys = [
+    ...new Set([
+      getKernelReplayableRootNonceKey(),
+      ...journal.map(({ nonce }) => splitKernelNonce(nonce).key)
+    ])
+  ]
+  const reads = await Promise.all(
+    chains.map(async ({ chainId, client }) => {
+      try {
+        return {
+          chainId,
+          client,
+          ...(await readChainHistory({
+            account,
+            chainId,
+            client,
+            keys: baseKeys
+          }))
+        }
+      } catch (error) {
+        return { chainId, error }
+      }
+    })
+  )
+  const keys = [
+    ...new Set([
+      ...baseKeys,
+      ...reads.flatMap((read) =>
+        "counts" in read ? [...read.counts.keys()] : []
+      )
+    ])
+  ]
+  // A key another chain shows must count exactly on this one too.
+  const checked = await Promise.all(
+    reads.map(async (read) => {
+      if (!("counts" in read)) return read
+      try {
+        await assertNonces({
+          account,
+          client: read.client,
+          counts: read.counts,
+          fail: (message) => {
+            throw new SliceWalletRotationHistoryError(message, read.chainId)
+          },
+          keys
+        })
+        return read
+      } catch (error) {
+        return { chainId: read.chainId, error }
+      }
+    })
+  )
+  const unreadable = checked.flatMap((read) =>
+    "error" in read
+      ? [
+          {
+            chainId: read.chainId,
+            reason:
+              read.error instanceof Error
+                ? read.error.message
+                : String(read.error)
+          }
+        ]
+      : []
+  )
+  // An anchor read in part can't anchor anything.
+  const unreadableAnchor = unreadable.find(({ chainId }) =>
+    anchorChainIds.includes(chainId)
+  )
+  if (unreadableAnchor !== undefined)
+    throw new SliceWalletRotationHistoryError(
+      `The account's history on chain ${unreadableAnchor.chainId} can't be read whole: ${unreadableAnchor.reason}`,
+      unreadableAnchor.chainId
+    )
+  const histories = checked.flatMap((read) =>
+    "operations" in read
+      ? [{ chainId: read.chainId, operations: read.operations }]
+      : []
   )
   return {
     ...resolveSliceWalletRotationLog({
       account,
-      ...(anchorChainIds === undefined ? {} : { anchorChainIds }),
+      anchorChainIds,
       creation,
       ...(groupOf === undefined ? {} : { groupOf }),
       histories,
-      ...(journal === undefined ? {} : { journal })
+      journal
     }),
-    histories
+    histories,
+    unreadable
   }
 }

@@ -17,3 +17,19 @@ export class SliceWalletRotationUnfundedError extends Error {
     this.shortfall = shortfall
   }
 }
+
+/**
+ * Raised when a chain's history of the account's replayable operations
+ * can't be read whole: a read failed, the account has code but no
+ * deployment to start from, an operation isn't a rotation, or the
+ * EntryPoint's nonces count more than was read. Nothing is trusted from, or
+ * sent to, that chain.
+ */
+export class SliceWalletRotationHistoryError extends Error {
+  readonly chainId: number | undefined
+  constructor(message: string, chainId?: number) {
+    super(message)
+    this.chainId = chainId
+    this.name = "SliceWalletRotationHistoryError"
+  }
+}

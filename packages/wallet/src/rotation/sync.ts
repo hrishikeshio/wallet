@@ -126,11 +126,23 @@ export const syncSliceWalletRotationChain = async ({
   // Nothing is sent on top of operations the log doesn't hold: a chain
   // that ran another operation in an entry's place, or more than the log,
   // follows another history.
+  let operations: readonly SliceWalletReplayableUserOperation[]
+  try {
+    // Read whole, cross-checked on every key the log uses, or not trusted.
+    operations =
+      history ??
+      (await readSliceWalletChainRotations({
+        account: log.account,
+        chainId,
+        client,
+        keys: getSliceWalletRotationLogKeys(log.entries)
+      }))
+  } catch (error) {
+    return { applied: 0, chainId, error: describe(error), status: "failed" }
+  }
   const standing = compareSliceWalletRotationHistory({
     entries: log.entries,
-    operations:
-      history ??
-      (await readSliceWalletChainRotations({ account: log.account, client }))
+    operations
   })
   if (standing !== "behind")
     return {
@@ -149,10 +161,13 @@ export const syncSliceWalletRotationChain = async ({
       client,
       entries: log.entries
     })
-  const plan = planSliceWalletRotationChain({
-    entries: log.entries,
-    state: await read()
-  })
+  let state: SliceWalletRotationChainState
+  try {
+    state = await read()
+  } catch (error) {
+    return { applied: 0, chainId, error: describe(error), status: "failed" }
+  }
+  const plan = planSliceWalletRotationChain({ entries: log.entries, state })
   if (plan.status === "synced")
     return { applied: log.entries.length, chainId, status: "synced" }
   if (plan.status === "diverged")
@@ -181,7 +196,11 @@ export const syncSliceWalletRotationChain = async ({
       await payer.deploy(log.creation)
     } catch (error) {
       // Someone else's deployment of the same creation counts.
-      if (!(await read()).deployed) return outcome("failed", describe(error))
+      const deployed = await read().then(
+        ({ deployed }) => deployed,
+        () => false
+      )
+      if (!deployed) return outcome("failed", describe(error))
     }
   }
   for (const [position, entry] of log.entries.entries()) {
@@ -201,10 +220,16 @@ export const syncSliceWalletRotationChain = async ({
     } catch (error) {
       if (error instanceof SliceWalletRotationUnfundedError)
         return outcome("unfunded", error.message)
-      const consumed = splitKernelNonce(
-        await getKernelEntryPointNonce({ account: log.account, client, key })
-      ).sequence
-      if (consumed <= sequence) return outcome("failed", describe(error))
+      const consumed = await getKernelEntryPointNonce({
+        account: log.account,
+        client,
+        key
+      }).then(
+        (nonce) => splitKernelNonce(nonce).sequence,
+        () => null
+      )
+      if (consumed === null || consumed <= sequence)
+        return outcome("failed", describe(error))
       // The nonce is used: by this entry (its confirmation was lost), or by
       // another operation, and then the chain no longer follows the log.
       const event = await findSliceWalletUserOperationEvent({
@@ -213,7 +238,9 @@ export const syncSliceWalletRotationChain = async ({
           chainId,
           userOperation: operation
         })
-      })
+      }).catch(() => undefined)
+      // Unreadable: whether it ran is unknown, so nothing more is sent.
+      if (event === undefined) return outcome("failed", describe(error))
       if (event === null)
         return outcome(
           "diverged",
