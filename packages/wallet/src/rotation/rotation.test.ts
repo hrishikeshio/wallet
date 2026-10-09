@@ -809,6 +809,30 @@ describe("a lost confirmation", () => {
 })
 
 describe("rebuilding the log from chain data", () => {
+  test("reads a history again right after a send, past any cached head", async () => {
+    const log = await sign(
+      await sign(await sign(emptyLog, "0x01"), "0x02"),
+      "0x03"
+    )
+    const chain = createChain(8453)
+    chain.setDeployed()
+    const read = () =>
+      reconstructSliceWalletRotationLog({
+        account,
+        chains: [{ chainId: chain.chainId, client: chain.client }],
+        creation
+      })
+    chain.include(operationFor(8453, log.entries[0]))
+    expect((await read()).log.entries).toHaveLength(1)
+    // Mined a moment later, blocks past the head read before: the same
+    // client, well within its cache time.
+    chain.include(operationFor(8453, log.entries[1]))
+    chain.include(operationFor(8453, log.entries[2]))
+    const again = await read()
+    expect(again.unreadable).toEqual([])
+    expect(again.log.entries).toHaveLength(3)
+  })
+
   test("joins each chain's handleOps history into the log", async () => {
     const log = await sign(
       await sign(await sign(emptyLog, "0x01"), "0x02", {

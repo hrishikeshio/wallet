@@ -295,7 +295,13 @@ const readChainHistory = async ({
     return fail(
       "The account has code but no deployment to read its history from."
     )
-  const head = await getAction(client, getBlockNumber, "getBlockNumber")({})
+  // The head as it is now, never a cached one: a history read right after a
+  // send must reach the block that included it.
+  const head = await getAction(
+    client,
+    getBlockNumber,
+    "getBlockNumber"
+  )({ cacheTime: 0 })
   // Window by window, each within the relay's bound; any failure fails all.
   const windows: { fromBlock: bigint; toBlock: bigint }[] = []
   for (
