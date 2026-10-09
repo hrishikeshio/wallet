@@ -14,6 +14,7 @@ import {
   parseSliceWalletCeremonyActivateMessage,
   parseSliceWalletCeremonyConnectMessage,
   parseSliceWalletCeremonyExtensionRequestMessage,
+  parseSliceWalletCeremonyLeaveWarningMessage,
   parseSliceWalletCeremonyResponse,
   parseSliceWalletCeremonyRevealMessage,
   parseSliceWalletCeremonyRootSignRequest,
@@ -165,6 +166,39 @@ describe("wallet ceremony protocol parser", () => {
         nonce,
         reason: "untrusted",
         type: "slice-wallet:ceremony-reveal",
+        version: 1
+      })
+    ).toThrow("unknown field")
+  })
+
+  it("strictly parses a ceremony's leave warning", () => {
+    expect(
+      parseSliceWalletCeremonyLeaveWarningMessage({
+        active: true,
+        nonce,
+        type: "slice-wallet:ceremony-leave-warning",
+        version: 1
+      })
+    ).toEqual({
+      active: true,
+      nonce,
+      type: "slice-wallet:ceremony-leave-warning",
+      version: 1
+    })
+    expect(() =>
+      parseSliceWalletCeremonyLeaveWarningMessage({
+        active: "yes",
+        nonce,
+        type: "slice-wallet:ceremony-leave-warning",
+        version: 1
+      })
+    ).toThrow("Ceremony leave warning is invalid")
+    expect(() =>
+      parseSliceWalletCeremonyLeaveWarningMessage({
+        active: true,
+        message: "Unsaved changes",
+        nonce,
+        type: "slice-wallet:ceremony-leave-warning",
         version: 1
       })
     ).toThrow("unknown field")

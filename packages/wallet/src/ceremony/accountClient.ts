@@ -25,6 +25,7 @@ import {
 } from "./popup"
 import {
   parseSliceWalletCeremonyAccountResponse,
+  parseSliceWalletCeremonyLeaveWarningMessage,
   parseSliceWalletCeremonyRevealMessage
 } from "./protocol"
 
@@ -121,18 +122,38 @@ const runSliceWalletAccountCeremony = async ({
       warm ?? (await openSliceWalletCeremonyChannel(channelInput))
     if (warm) nonce = warm.nonce
     if (warm?.ready) onReady?.()
-    const resultPromise = waitForSliceWalletCeremonyMessage({
-      handleIntermediateMessage: (value) => {
-        try {
-          if (parseSliceWalletCeremonyRevealMessage(value).nonce !== nonce)
-            return false
-          surface.reveal()
-          onReady?.()
-          return true
-        } catch {
+    // While the ceremony says leaving would lose its progress, this page asks
+    // before it unloads, until the ceremony says otherwise or ends.
+    let leaveWarning: ((event: BeforeUnloadEvent) => void) | null = null
+    const warnOnLeave = (active: boolean) => {
+      if (active === (leaveWarning !== null)) return
+      if (leaveWarning !== null) {
+        window.removeEventListener("beforeunload", leaveWarning)
+        leaveWarning = null
+        return
+      }
+      leaveWarning = (event) => event.preventDefault()
+      window.addEventListener("beforeunload", leaveWarning)
+    }
+    const handleMessage = (value: SliceWalletProtocolValue) => {
+      try {
+        if (parseSliceWalletCeremonyRevealMessage(value).nonce !== nonce)
           return false
-        }
-      },
+        surface.reveal()
+        onReady?.()
+        return true
+      } catch {}
+      try {
+        const warning = parseSliceWalletCeremonyLeaveWarningMessage(value)
+        if (warning.nonce !== nonce) return false
+        warnOnLeave(warning.active)
+        return true
+      } catch {
+        return false
+      }
+    }
+    const resultPromise = waitForSliceWalletCeremonyMessage({
+      handleIntermediateMessage: handleMessage,
       parse: (value: SliceWalletProtocolValue) => {
         const message = parseSliceWalletCeremonyAccountResponse(value)
         if (message.nonce !== nonce) {
@@ -154,7 +175,10 @@ const runSliceWalletAccountCeremony = async ({
       surface,
       timeoutMs
     })
-    void resultPromise.catch(() => undefined)
+    void resultPromise.then(
+      () => warnOnLeave(false),
+      () => warnOnLeave(false)
+    )
     const validateResult = (result: SliceWalletCeremonyAccountMessage) => {
       if (result.extension !== undefined && extension === undefined) {
         throw new Error(

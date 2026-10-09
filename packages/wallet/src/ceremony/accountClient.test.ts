@@ -13,8 +13,12 @@ const createWindow = (
     reply: (extension?: SliceWalletProtocolValue) => void,
     reject: () => void
   ) => void,
-  onHandshake?: (reply: (extension?: SliceWalletProtocolValue) => void) => void
+  onHandshake?: (
+    reply: (extension?: SliceWalletProtocolValue) => void,
+    post: (message: Record<string, SliceWalletProtocolValue>) => void
+  ) => void
 ) => {
+  const unloadListeners = new Set<EventListener>()
   let onWindowMessage:
     | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
     | null = null
@@ -62,7 +66,7 @@ const createWindow = (
           respond(event.data, reply, reject)
       )
       port.start()
-      onHandshake?.(reply)
+      onHandshake?.(reply, (value) => port.postMessage({ ...value, nonce }))
     }
   })
   const window = Object.assign(Object.create(null) as Window, {
@@ -72,6 +76,7 @@ const createWindow = (
           event: MessageEvent<SliceWalletProtocolValue>
         ) => void
       }
+      if (type === "beforeunload") unloadListeners.add(listener)
     },
     crypto: globalThis.crypto,
     location: { origin: "https://app.example" },
@@ -99,9 +104,16 @@ const createWindow = (
       if (type === "message" && onWindowMessage === listener) {
         onWindowMessage = null
       }
+      if (type === "beforeunload") unloadListeners.delete(listener)
     }
   })
-  return { window, popup }
+  return { popup, unloadListeners, window }
+}
+
+const settle = async (done: () => boolean) => {
+  for (let turn = 0; turn < 50 && !done(); turn += 1)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(done()).toBe(true)
 }
 
 const registryFetch = Object.assign(
@@ -123,6 +135,51 @@ const registryFetch = Object.assign(
   ),
   { preconnect: globalThis.fetch.preconnect }
 ) satisfies typeof fetch
+
+describe("Slice wallet account ceremony leave warning", () => {
+  it("asks the page before it unloads while the ceremony would lose progress, until it ends", async () => {
+    let post: (message: Record<string, SliceWalletProtocolValue>) => void =
+      () => {}
+    let reply: () => void = () => {}
+    const { unloadListeners, window } = createWindow(
+      () => {},
+      (answer, send) => {
+        reply = answer
+        post = send
+      }
+    )
+    const warning = (active: boolean) =>
+      post({
+        active,
+        type: "slice-wallet:ceremony-leave-warning",
+        version: 1
+      })
+    const connected = connectSliceWalletAccount({
+      chainId: 8453,
+      fetch: registryFetch,
+      window
+    })
+    await settle(() => reply !== undefined && unloadListeners.size === 0)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    warning(true)
+    await settle(() => unloadListeners.size === 1)
+    // The browser's own prompt: the listener cancels the unload.
+    const [listener] = unloadListeners
+    const event = new Event("beforeunload", { cancelable: true })
+    listener?.(event)
+    expect(event.defaultPrevented).toBe(true)
+    // Repeated warnings keep one listener; the ceremony lifts it.
+    warning(true)
+    warning(false)
+    await settle(() => unloadListeners.size === 0)
+    // Ending the ceremony lifts it too.
+    warning(true)
+    await settle(() => unloadListeners.size === 1)
+    reply()
+    await connected
+    expect(unloadListeners.size).toBe(0)
+  })
+})
 
 describe("Slice wallet account ceremony-extension coordination", () => {
   it("does not impose a deadline on interactive account approval", async () => {

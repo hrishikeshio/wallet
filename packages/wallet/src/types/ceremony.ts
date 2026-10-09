@@ -164,6 +164,18 @@ export type SliceWalletCeremonyRevealMessage = {
   version: 1
 }
 
+/**
+ * The ceremony holds progress that leaving the page would lose (sign-up's
+ * backup step), or no longer does: while it does, the host page asks before
+ * it unloads.
+ */
+export type SliceWalletCeremonyLeaveWarningMessage = {
+  active: boolean
+  nonce: Hex
+  type: "slice-wallet:ceremony-leave-warning"
+  version: 1
+}
+
 export type SliceWalletCeremonyActivateMessage = {
   nonce: Hex
   type: "slice-wallet:ceremony-activate"

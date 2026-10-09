@@ -24,6 +24,7 @@ import type {
   SliceWalletCeremonyActivateMessage,
   SliceWalletCeremonyConnectMessage,
   SliceWalletCeremonyExtensionRequestMessage,
+  SliceWalletCeremonyLeaveWarningMessage,
   SliceWalletCeremonyReadyMessage,
   SliceWalletCeremonyResponse,
   SliceWalletCeremonyRevealMessage,
@@ -343,6 +344,26 @@ export const parseSliceWalletCeremonyRevealMessage = (
   return {
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     type: "slice-wallet:ceremony-reveal",
+    version: 1
+  }
+}
+
+export const parseSliceWalletCeremonyLeaveWarningMessage = (
+  value: SliceWalletProtocolValue
+): SliceWalletCeremonyLeaveWarningMessage => {
+  const input = record(value, "Ceremony leave warning")
+  assertKeys(input, ["active", "nonce", "type", "version"])
+  if (
+    input.type !== "slice-wallet:ceremony-leave-warning" ||
+    input.version !== 1 ||
+    typeof input.active !== "boolean"
+  ) {
+    throw new Error("Ceremony leave warning is invalid.")
+  }
+  return {
+    active: input.active,
+    nonce: hexValue(input.nonce, "Ceremony nonce", 32),
+    type: "slice-wallet:ceremony-leave-warning",
     version: 1
   }
 }
