@@ -77,6 +77,7 @@ import {
 } from "./payers"
 import {
   readSliceWalletChainRotations,
+  readSliceWalletRotationOperationFromTransaction,
   reconstructSliceWalletRotationLog
 } from "./reconstruct"
 import { syncSliceWalletRotationLog } from "./sync"
@@ -442,7 +443,13 @@ const createChain = (chainId: number) => {
   /** An RPC's faults, for the fail-closed tests. */
   const faults = {
     dropOperationLogs: false,
-    failOperationLogs: false
+    failOperationLogs: false,
+    /** Transactions that reverted. */
+    reverted: false,
+    /** The calldata served holds another operation than the event's. */
+    tamperCallData: false,
+    /** Transactions served as sent to another contract. */
+    wrongTarget: false
   }
   const include = (operation: SliceWalletReplayableUserOperation) => {
     const { key, sequence } = splitKernelNonce(operation.nonce)
@@ -572,8 +579,61 @@ const createChain = (chainId: number) => {
               transactionIndex: "0x0"
             }))
         }
+        if (method === "eth_getTransactionReceipt") {
+          const hash = params[0] as Hex
+          if (!transactions.has(hash)) return null
+          return {
+            blockHash: pad("0x01", { size: 32 }),
+            blockNumber: "0x1",
+            contractAddress: null,
+            cumulativeGasUsed: "0x1",
+            effectiveGasPrice: "0x1",
+            from: account,
+            gasUsed: "0x1",
+            logs: events
+              .filter(({ transactionHash }) => transactionHash === hash)
+              .map((event, logIndex) => ({
+                address: event.address,
+                blockHash: pad("0x01", { size: 32 }),
+                blockNumber: numberToHex(event.blockNumber),
+                data: event.data,
+                logIndex: numberToHex(logIndex),
+                removed: false,
+                topics: event.topics,
+                transactionHash: event.transactionHash,
+                transactionIndex: "0x0"
+              })),
+            logsBloom: `0x${"00".repeat(256)}`,
+            status: faults.reverted ? "0x0" : "0x1",
+            to: entryPoint09Address,
+            transactionHash: hash,
+            transactionIndex: "0x0",
+            type: "0x0"
+          }
+        }
         if (method === "eth_getTransactionByHash") {
-          const input = transactions.get(params[0])
+          const served = transactions.get(params[0])
+          const input =
+            served === undefined || !faults.tamperCallData
+              ? served
+              : (() => {
+                  const { args } = decodeFunctionData({
+                    abi: entryPoint09Abi,
+                    data: served
+                  })
+                  const [ops, beneficiary] = args as unknown as [
+                    { callData: Hex }[],
+                    Address
+                  ]
+                  return encodeFunctionData({
+                    abi: entryPoint09Abi,
+                    args: [
+                      ops.map((op) => ({ ...op, callData: "0xdead" })) as never,
+                      beneficiary
+                    ],
+                    functionName: "handleOps"
+                  })
+                })()
           return input === undefined
             ? null
             : {
@@ -587,7 +647,9 @@ const createChain = (chainId: number) => {
                 nonce: "0x0",
                 r: pad("0x01", { size: 32 }),
                 s: pad("0x01", { size: 32 }),
-                to: entryPoint09Address,
+                to: faults.wrongTarget
+                  ? "0x3333333333333333333333333333333333333333"
+                  : entryPoint09Address,
                 transactionIndex: "0x0",
                 type: "0x0",
                 v: "0x1b",
@@ -1326,5 +1388,56 @@ describe("a history read in part", () => {
     })
     expect(outcome?.status).toBe("failed")
     expect(count()).toBe(0)
+  })
+})
+
+describe("an operation read back from its transaction", () => {
+  const recorded = async () => {
+    const log = await sign(emptyLog, "0x01")
+    const chain = createChain(8453)
+    chain.setDeployed()
+    const hash = chain.include(operationFor(8453, log.entries[0]))
+    return { chain, hash, log }
+  }
+
+  test("is the operation the event names, from a direct EntryPoint call", async () => {
+    const { chain, hash, log } = await recorded()
+    const read = await readSliceWalletRotationOperationFromTransaction({
+      account,
+      chainId: 8453,
+      client: chain.client,
+      transactionHash: hash
+    })
+    expect(read.success).toBe(true)
+    expect(read.userOperation).toEqual(operationFor(8453, log.entries[0]))
+  })
+
+  test("fails closed on another target, another operation or a revert", async () => {
+    for (const fault of [
+      "wrongTarget",
+      "tamperCallData",
+      "reverted"
+    ] as const) {
+      const { chain, hash } = await recorded()
+      chain.faults[fault] = true
+      await expect(
+        readSliceWalletRotationOperationFromTransaction({
+          account,
+          chainId: 8453,
+          client: chain.client,
+          transactionHash: hash
+        })
+      ).rejects.toThrow(SliceWalletRotationHistoryError)
+    }
+  })
+
+  test("a chain history with a tampered or misdirected transaction isn't read", async () => {
+    for (const fault of ["wrongTarget", "tamperCallData"] as const) {
+      const { chain } = await recorded()
+      chain.faults[fault] = true
+      await expect(
+        readSliceWalletChainRotations({ account, client: chain.client })
+      ).rejects.toThrow(SliceWalletRotationHistoryError)
+    }
   })
 })

@@ -3,12 +3,21 @@ import {
   decodeFunctionData,
   getAbiItem,
   type Hex,
+  hashTypedData,
   hexToBigInt,
   isAddressEqual,
+  parseEventLogs,
   slice
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { getBlockNumber, getCode, getLogs, getTransaction } from "viem/actions"
+import {
+  getBlockNumber,
+  getChainId,
+  getCode,
+  getLogs,
+  getTransaction,
+  getTransactionReceipt
+} from "viem/actions"
 import { getAction } from "viem/utils"
 import {
   decodeKernelNonce,
@@ -47,6 +56,193 @@ const unpack = (packed: Hex) => ({
 })
 
 /**
+ * The account's replayable operation at `nonce` in a `handleOps` call's
+ * input, refused unless it is a rotation (no deployment, no paymaster).
+ */
+/**
+ * EntryPoint v0.9's hash of a packed operation, as `getUserOpHash` computes
+ * it, for an operation with no EIP-7702 initCode and no paymaster
+ * signature: anything else hashes otherwise, so it is never matched.
+ */
+const hashPackedUserOperation = ({
+  chainId,
+  packed
+}: {
+  chainId: number
+  packed: {
+    accountGasLimits: Hex
+    callData: Hex
+    gasFees: Hex
+    initCode: Hex
+    nonce: bigint
+    paymasterAndData: Hex
+    preVerificationGas: bigint
+    sender: Address
+  }
+}) =>
+  hashTypedData({
+    domain: {
+      chainId,
+      name: "ERC4337",
+      verifyingContract: entryPoint09Address,
+      version: "1"
+    },
+    message: {
+      accountGasLimits: packed.accountGasLimits,
+      callData: packed.callData,
+      gasFees: packed.gasFees,
+      initCode: packed.initCode,
+      nonce: packed.nonce,
+      paymasterAndData: packed.paymasterAndData,
+      preVerificationGas: packed.preVerificationGas,
+      sender: packed.sender
+    },
+    primaryType: "PackedUserOperation",
+    types: {
+      PackedUserOperation: [
+        { name: "sender", type: "address" },
+        { name: "nonce", type: "uint256" },
+        { name: "initCode", type: "bytes" },
+        { name: "callData", type: "bytes" },
+        { name: "accountGasLimits", type: "bytes32" },
+        { name: "preVerificationGas", type: "uint256" },
+        { name: "gasFees", type: "bytes32" },
+        { name: "paymasterAndData", type: "bytes" }
+      ]
+    }
+  })
+
+const decodeRotationOperation = ({
+  account,
+  chainId,
+  fail,
+  transaction,
+  userOperationHash
+}: {
+  account: Address
+  chainId: number
+  fail: (message: string) => never
+  transaction: { hash: Hex; input: Hex; to: Address | null }
+  /** The event's hash: the operation decoded must be the one that ran. */
+  userOperationHash: Hex
+}): SliceWalletReplayableUserOperation => {
+  // Only a direct call to the canonical EntryPoint ran an operation as its
+  // calldata says.
+  if (
+    transaction.to === null ||
+    !isAddressEqual(transaction.to, entryPoint09Address)
+  )
+    return fail(
+      `Transaction ${transaction.hash} didn't call the EntryPoint directly.`
+    )
+  let decoded: ReturnType<typeof decodeFunctionData<typeof entryPoint09Abi>>
+  try {
+    decoded = decodeFunctionData({
+      abi: entryPoint09Abi,
+      data: transaction.input
+    })
+  } catch {
+    return fail(`Transaction ${transaction.hash} is not a handleOps call.`)
+  }
+  if (decoded.functionName !== "handleOps")
+    return fail(`Transaction ${transaction.hash} is not a handleOps call.`)
+  const [ops] = decoded.args
+  // The operation whose hash is the event's: the one that ran.
+  const op = ops.find(
+    (candidate) =>
+      isAddressEqual(candidate.sender, account) &&
+      hashPackedUserOperation({ chainId, packed: candidate }).toLowerCase() ===
+        userOperationHash.toLowerCase()
+  )
+  if (op === undefined)
+    return fail(
+      `Transaction ${transaction.hash} doesn't hold the operation its event names.`
+    )
+  // A rotation never deploys or names a paymaster: another replayable
+  // operation is foreign to the log.
+  if (op.initCode !== "0x" || op.paymasterAndData !== "0x")
+    return fail(
+      `The replayable operation at nonce ${op.nonce} isn't a rotation.`
+    )
+  const accountGasLimits = unpack(op.accountGasLimits)
+  const gasFees = unpack(op.gasFees)
+  return {
+    callData: op.callData,
+    callGasLimit: accountGasLimits.low,
+    maxFeePerGas: gasFees.low,
+    maxPriorityFeePerGas: gasFees.high,
+    nonce: op.nonce,
+    preVerificationGas: op.preVerificationGas,
+    sender: op.sender,
+    signature: op.signature,
+    verificationGasLimit: accountGasLimits.high
+  }
+}
+
+/**
+ * The account's one replayable operation a mined transaction ran, read back
+ * from its `handleOps` calldata and its receipt's `UserOperationEvent`: what
+ * a cache may record, since it validated onchain.
+ */
+export const readSliceWalletRotationOperationFromTransaction = async ({
+  account,
+  chainId,
+  client,
+  transactionHash
+}: {
+  account: Address
+  chainId?: number
+  client: SliceWalletPublicClient
+  transactionHash: Hex
+}) => {
+  const fail = (message: string): never => {
+    throw new SliceWalletRotationHistoryError(message, chainId)
+  }
+  const [transaction, receipt] = await Promise.all([
+    getAction(
+      client,
+      getTransaction,
+      "getTransaction"
+    )({ hash: transactionHash }),
+    getAction(
+      client,
+      getTransactionReceipt,
+      "getTransactionReceipt"
+    )({ hash: transactionHash })
+  ])
+  if (receipt.status !== "success")
+    return fail(`Transaction ${transactionHash} reverted.`)
+  const events = parseEventLogs({
+    abi: entryPoint09Abi,
+    eventName: "UserOperationEvent",
+    logs: receipt.logs
+  }).filter(
+    (log) =>
+      isAddressEqual(log.address, entryPoint09Address) &&
+      isAddressEqual(log.args.sender, account) &&
+      isKernelReplayableValidationMode(
+        decodeKernelNonce(log.args.nonce).validationMode
+      )
+  )
+  const [event] = events
+  if (event === undefined || events.length !== 1)
+    return fail(
+      `Transaction ${transactionHash} ran ${events.length} of the account's replayable operations, not one.`
+    )
+  return {
+    success: event.args.success,
+    userOperation: decodeRotationOperation({
+      account,
+      chainId:
+        chainId ?? (await getAction(client, getChainId, "getChainId")({})),
+      fail,
+      transaction,
+      userOperationHash: event.args.userOpHash
+    })
+  }
+}
+
+/**
  * The replayable operations a chain's EntryPoint ran for the account, in the
  * order it ran them, each read back from its `handleOps` calldata. Read
  * whole or not at all (`SliceWalletRotationHistoryError`): every window
@@ -78,6 +274,11 @@ const readChainHistory = async ({
 }) => {
   const fail = (message: string) => {
     throw new SliceWalletRotationHistoryError(message, chainId)
+  }
+  let knownChainId = chainId
+  const chainIdOf = async () => {
+    knownChainId ??= await getAction(client, getChainId, "getChainId")({})
+    return knownChainId
   }
   const [code, deployment] = await Promise.all([
     getAction(client, getCode, "getCode")({ address: account }),
@@ -149,57 +350,20 @@ const readChainHistory = async ({
       getTransaction,
       "getTransaction"
     )({ hash: event.transactionHash })
-    let decoded: ReturnType<typeof decodeFunctionData<typeof entryPoint09Abi>>
-    try {
-      decoded = decodeFunctionData({
-        abi: entryPoint09Abi,
-        data: transaction.input
-      })
-    } catch {
-      return fail(
-        `Transaction ${event.transactionHash} ran the account's operation without calling handleOps directly.`
-      )
-    }
-    if (decoded.functionName !== "handleOps")
-      return fail(
-        `Transaction ${event.transactionHash} is not a handleOps call.`
-      )
-    const [ops] = decoded.args
-    const op = ops.find(
-      (candidate) =>
-        isAddressEqual(candidate.sender, account) &&
-        candidate.nonce === event.args.nonce
-    )
-    if (op === undefined)
-      return fail(
-        `Transaction ${event.transactionHash} doesn't hold the account's operation.`
-      )
-    // A rotation never deploys or names a paymaster: another replayable
-    // operation is foreign to the log.
-    if (op.initCode !== "0x" || op.paymasterAndData !== "0x")
-      return fail(
-        `The replayable operation at nonce ${op.nonce} isn't a rotation.`
-      )
-    const accountGasLimits = unpack(op.accountGasLimits)
-    const gasFees = unpack(op.gasFees)
-    const operation: SliceWalletReplayableUserOperation = {
-      callData: op.callData,
-      callGasLimit: accountGasLimits.low,
-      maxFeePerGas: gasFees.low,
-      maxPriorityFeePerGas: gasFees.high,
-      nonce: op.nonce,
-      preVerificationGas: op.preVerificationGas,
-      sender: op.sender,
-      signature: op.signature,
-      verificationGasLimit: accountGasLimits.high
-    }
+    const operation = decodeRotationOperation({
+      account,
+      chainId: await chainIdOf(),
+      fail,
+      transaction,
+      userOperationHash: event.args.userOpHash as Hex
+    })
     operations.push(operation)
-    count(splitKernelNonce(op.nonce).key)
+    count(splitKernelNonce(operation.nonce).key)
     // A burn moves its key only when the operation's calls ran.
     if (event.args.success === true)
       for (const burned of getSliceWalletRotationEntryBurns({
-        callData: op.callData,
-        nonce: op.nonce,
+        callData: operation.callData,
+        nonce: operation.nonce,
         operations: []
       }))
         count(burned)
