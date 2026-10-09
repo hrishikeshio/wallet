@@ -1,15 +1,20 @@
 import { Base64 } from "ox"
 import {
+  type Account,
   type Address,
   bytesToHex,
   bytesToString,
+  type Chain,
   compactSignatureToSignature,
   concat,
+  encodeFunctionData,
   getAddress,
   type Hex,
   hexToBigInt,
   hexToBytes,
+  isAddress,
   isAddressEqual,
+  isHex,
   keccak256,
   numberToHex,
   parseCompactSignature,
@@ -20,10 +25,17 @@ import {
   signatureToCompactSignature,
   size,
   slice,
-  stringToBytes
+  stringToBytes,
+  type Transport,
+  toHex,
+  type WalletClient
 } from "viem"
-import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { readContract } from "viem/actions"
+import {
+  entryPoint09Abi,
+  entryPoint09Address,
+  toPackedUserOperation
+} from "viem/account-abstraction"
+import { call, readContract } from "viem/actions"
 import { getAction } from "viem/utils"
 import { encodeKernelCalls } from "./kernel/execution"
 import {
@@ -43,14 +55,17 @@ import { resolveSliceWalletDeployment } from "./protocol/kernel"
 import {
   buildRecoveryProposalCall,
   buildRecoveryRotationCalls,
+  getRecoveryConfig,
   getRecoveryState,
   getSliceWalletRecoveryNonceKey,
-  prepareSliceWalletRecoveryExecution
+  prepareSliceWalletRecoveryExecution,
+  sliceWalletRecoveryOperationGas
 } from "./recovery"
-import {
-  parseSliceWalletReplayableUserOperation,
-  serializeSliceWalletReplayableUserOperation
-} from "./rotation/serialization"
+import { getSliceWalletCredentialIdHash } from "./registry"
+import { toSliceWalletReplayableViemUserOperation } from "./rotation/operation"
+import { createSliceWalletEoaRotationPayer } from "./rotation/payers"
+import { serializeSliceWalletReplayableUserOperation } from "./rotation/serialization"
+import type { SliceWalletPublicClient } from "./types/account"
 import type {
   SliceWalletRecoveryApproval,
   SliceWalletRecoveryApprovalTally,
@@ -61,6 +76,8 @@ import type {
   SliceWalletRecoveryRequestCheck,
   SliceWalletRecoveryRequestOperations
 } from "./types/recoveryRequest"
+import type { SliceWalletPendingRecovery } from "./types/recoveryRuntime"
+import type { SliceWalletReplayableUserOperation } from "./types/rotation"
 
 /**
  * Guardian recovery's collection layer, the same wherever recovery runs.
@@ -249,28 +266,30 @@ export const getSliceWalletRecoveryRequestLink = ({
  * the permission's proposal. Nothing else can be approved through a request.
  * Both are one zero-fee operation for every chain.
  */
-export const getSliceWalletRecoveryRequestOperations = (
-  request: SliceWalletRecoveryRequest
-): SliceWalletRecoveryRequestOperations => {
-  assertRequest(request)
-  const deployments = request.chainIds.map((chainId) =>
-    resolveSliceWalletDeployment({
-      chainId,
-      factoryVersion: request.factoryVersion
-    })
-  )
+/**
+ * The root rotation to `replacement`, the same calls on every chain, and the
+ * guardian signer module they share.
+ */
+const rebuildRotation = ({
+  chainIds,
+  factoryVersion,
+  replacement
+}: Pick<
+  SliceWalletRecoveryRequest,
+  "chainIds" | "factoryVersion" | "replacement"
+>) => {
   const signerModules = new Set(
-    deployments.map(({ manifest }) =>
-      manifest.contracts.weightedEcdsaSigner.address.toLowerCase()
+    chainIds.map((chainId) =>
+      resolveSliceWalletDeployment({
+        chainId,
+        factoryVersion
+      }).manifest.contracts.weightedEcdsaSigner.address.toLowerCase()
     )
   )
   const rotations = new Set(
-    request.chainIds.map((chainId) =>
+    chainIds.map((chainId) =>
       encodeKernelCalls(
-        buildRecoveryRotationCalls(request.replacement, {
-          chainId,
-          factoryVersion: request.factoryVersion
-        })
+        buildRecoveryRotationCalls(replacement, { chainId, factoryVersion })
       ).toLowerCase()
     )
   )
@@ -283,7 +302,15 @@ export const getSliceWalletRecoveryRequestOperations = (
     rotation === undefined
   )
     throw new Error("The recovery request's chains don't share one recovery.")
-  const proposal = { callData: rotation as Hex, nonce: request.nonce + 1n }
+  return { rotation: rotation as Hex, signerModule: getAddress(signerModule) }
+}
+
+export const getSliceWalletRecoveryRequestOperations = (
+  request: SliceWalletRecoveryRequest
+): SliceWalletRecoveryRequestOperations => {
+  assertRequest(request)
+  const { rotation, signerModule } = rebuildRotation(request)
+  const proposal = { callData: rotation, nonce: request.nonce + 1n }
   const creationCallData = encodeKernelCalls([
     buildRecoveryProposalCall({
       ...proposal,
@@ -304,12 +331,7 @@ export const getSliceWalletRecoveryRequestOperations = (
   })
   if (creation === undefined || execution === undefined)
     throw new Error("The recovery request has no chain to run on.")
-  return {
-    creation,
-    execution,
-    proposal,
-    signerModule: getAddress(signerModule)
-  }
+  return { creation, execution, proposal, signerModule }
 }
 
 /** What an approving guardian signs: a `Proposal` for each operation. */
@@ -614,7 +636,7 @@ export const readSliceWalletRecoveryRequestState = async ({
 }): Promise<SliceWalletRecoveryRequestChainState> => {
   const operations = getSliceWalletRecoveryRequestOperations(request)
   const read = { account: request.account, client }
-  const [recoveryGuardians, configurationEpoch, sequence, proposal] =
+  const [recoveryGuardians, configurationEpoch, sequence, proposal, timelock] =
     await Promise.all([
       readSliceWalletRecoveryGuardians({
         ...read,
@@ -640,7 +662,8 @@ export const readSliceWalletRecoveryRequestState = async ({
         ...read,
         ...operations.proposal,
         permissionId: request.permissionId
-      }).then(({ status }) => status)
+      }).then(({ status }) => status),
+      getRecoveryConfig({ ...read, permissionId: request.permissionId })
     ])
   const status =
     proposal === "executed"
@@ -654,7 +677,9 @@ export const readSliceWalletRecoveryRequestState = async ({
             : "requested"
   return {
     chainId,
+    delaySec: timelock.initialized ? Number(timelock.delaySec) : null,
     epochMatches: configurationEpoch === request.configurationEpoch,
+    nonceMatches: sequence === request.nonce,
     proposal,
     recoveryGuardians,
     status
@@ -662,17 +687,33 @@ export const readSliceWalletRecoveryRequestState = async ({
 }
 
 /**
- * Reads the request on every chain it runs on. Anything past `requested` on
- * one chain decides: the recovery started, finished or was cancelled there,
- * so there is nothing left to approve. Guardians must agree wherever they
- * show, at the request's epoch, or the request is stale. A chain where the
- * account isn't deployed shows none; the others decide.
+ * Whether a request covers exactly `chainIds`, the checking page's chains
+ * (every chain of its environment): no fewer, no others.
+ */
+export const isSliceWalletRecoveryRequestScope = (
+  request: Pick<SliceWalletRecoveryRequest, "chainIds">,
+  chainIds: readonly number[]
+) =>
+  request.chainIds.length === chainIds.length &&
+  new Set(request.chainIds).size === request.chainIds.length &&
+  chainIds.every((chainId) => request.chainIds.includes(chainId))
+
+/**
+ * Reads the request on every chain of the checking page's environment
+ * (`chains`), which the request must cover exactly: an approval is
+ * replayable, valid on every chain where the account has these guardians at
+ * this nonce, so it is only checked where all of those are. Anything past
+ * `requested` on one chain decides: the recovery started, finished or was
+ * cancelled there. Guardians, waiting period and epoch must agree on every
+ * chain, and each must stand at the request's nonce, or there is nothing to
+ * approve yet.
  */
 export const checkSliceWalletRecoveryRequest = async ({
   chains,
   read = readSliceWalletRecoveryRequestState,
   request
 }: {
+  /** Every chain the checking page serves, each connected. */
   chains: readonly {
     chainId: number
     chainName: string
@@ -681,49 +722,59 @@ export const checkSliceWalletRecoveryRequest = async ({
   read?: typeof readSliceWalletRecoveryRequestState
   request: SliceWalletRecoveryRequest
 }): Promise<SliceWalletRecoveryRequestCheck> => {
+  if (
+    !isSliceWalletRecoveryRequestScope(
+      request,
+      chains.map(({ chainId }) => chainId)
+    )
+  )
+    return { kind: "scope" }
   const states = await Promise.all(
-    request.chainIds.map(async (chainId) => {
-      const chain = chains.find((candidate) => candidate.chainId === chainId)
-      if (chain === undefined)
-        throw new Error(`No connection to chain ${chainId}.`)
-      return {
-        ...(await read({ chainId, client: chain.client, request })),
-        chainName: chain.chainName
-      }
-    })
+    chains.map(async ({ chainId, chainName, client }) => ({
+      ...(await read({ chainId, client, request })),
+      chainName
+    }))
   )
   for (const kind of ["cancelled", "executed", "proposed"] as const)
     if (states.some(({ status }) => status === kind)) return { kind }
-  // The requester deploys the account everywhere before asking: a chain
-  // without guardians leaves who may approve, and who asked, unchecked.
-  const shown = states.flatMap(({ epochMatches, recoveryGuardians }) =>
-    recoveryGuardians === null ? [] : [{ epochMatches, recoveryGuardians }]
-  )
-  const [first] = shown
-  if (first === undefined || shown.length !== states.length)
-    return { kind: "unverifiable" }
+  // The requester brings every chain up to date before asking: a chain
+  // without guardians or a waiting period, or behind the request's nonce,
+  // can't be checked.
+  const [first, ...rest] = states
   if (
-    shown.some(
-      ({ epochMatches, recoveryGuardians }) =>
-        !epochMatches ||
+    first === undefined ||
+    states.some(
+      ({ delaySec, nonceMatches, recoveryGuardians }) =>
+        recoveryGuardians === null || delaySec === null || !nonceMatches
+    )
+  )
+    return { kind: "unverifiable" }
+  const guardians = first.recoveryGuardians as SliceWalletRecoveryGuardians
+  const delaySec = first.delaySec as number
+  if (
+    states.some(({ epochMatches }) => !epochMatches) ||
+    rest.some(
+      (state) =>
+        state.delaySec !== delaySec ||
         !isSameSliceWalletRecoveryGuardians(
-          recoveryGuardians,
-          first.recoveryGuardians
+          state.recoveryGuardians as SliceWalletRecoveryGuardians,
+          guardians
         )
     )
   )
     return { kind: "stale" }
   // Whoever the link says asked must be one of the account's guardians.
   if (
-    !first.recoveryGuardians.guardians.some(({ address }) =>
+    !guardians.guardians.some(({ address }) =>
       isAddressEqual(address, request.finalizer)
     )
   )
     return { kind: "foreign" }
   return {
     chains: states,
+    delaySec,
     kind: "open",
-    recoveryGuardians: first.recoveryGuardians,
+    recoveryGuardians: guardians,
     request
   }
 }
@@ -775,28 +826,161 @@ export const getSliceWalletRecoveryRequestCode = (
   return `${hex.slice(0, 4)}-${hex.slice(4)}`
 }
 
+const assertFinish = (finish: SliceWalletRecoveryFinish) => {
+  if (
+    finish.chainIds.length === 0 ||
+    finish.chainIds.length > 16 ||
+    new Set(finish.chainIds).size !== finish.chainIds.length ||
+    finish.chainIds.some(
+      (chainId) => !Number.isSafeInteger(chainId) || chainId <= 0
+    )
+  )
+    throw new Error("The recovery finish's chains are invalid.")
+  if (size(finish.permissionId) !== 4)
+    throw new Error("The recovery finish's permission is invalid.")
+  if (
+    nonceKeyOf(finish.nonce) !==
+    getSliceWalletRecoveryNonceKey(finish.permissionId)
+  )
+    throw new Error("The recovery finish's nonce isn't its permission's.")
+  if (
+    size(finish.replacement.credentialIdHash) !== 32 ||
+    size(finish.replacement.publicKey) !== 65 ||
+    !finish.replacement.publicKey.toLowerCase().startsWith("0x04")
+  )
+    throw new Error("The recovery finish's passkey is invalid.")
+  const factoryVersion = stringToBytes(finish.factoryVersion)
+  if (factoryVersion.length === 0 || factoryVersion.length > 64)
+    throw new Error("The recovery finish's account version is invalid.")
+  if (finish.signature === "0x" || size(finish.signature) > 4096)
+    throw new Error("The recovery finish isn't signed.")
+}
+
 /**
- * A recovery's finish, signed when it started: one replayable operation that
- * rotates the account's root on every chain of `chainIds` once the wait is
- * over. Anyone holding it can send it; it changes nothing but what the
- * guardians approved, and only after the delay the chain enforces.
+ * The finish's operation, rebuilt: the account's root rotation to the
+ * finish's passkey at its nonce, with the recovery's fixed zero-fee gas,
+ * and the finish's signature. Nothing else can be sent through a finish.
  */
+export const getSliceWalletRecoveryFinishOperation = (
+  finish: SliceWalletRecoveryFinish
+) => {
+  assertFinish(finish)
+  const { rotation } = rebuildRotation(finish)
+  const [execution] = prepareSliceWalletRecoveryExecution({
+    account: finish.account,
+    chainIds: finish.chainIds,
+    proposal: { callData: rotation, nonce: finish.nonce }
+  })
+  if (execution === undefined)
+    throw new Error("The recovery finish has no chain to run on.")
+  return { ...execution.userOperation, signature: finish.signature }
+}
+
+/**
+ * A finish from the signed execution a recovery holds, refused unless that
+ * operation is exactly the one the finish rebuilds (same account, calls,
+ * nonce and gas) and runs the recovery's recorded proposal.
+ */
+export const createSliceWalletRecoveryFinish = ({
+  chainIds,
+  factoryVersion,
+  permissionId,
+  proposal,
+  replacement,
+  userOperation
+}: Omit<SliceWalletRecoveryFinish, "account" | "nonce" | "signature"> & {
+  /** The proposal the recovery recorded: what the execution must run. */
+  proposal: { callData: Hex; nonce: bigint }
+  userOperation: SliceWalletReplayableUserOperation
+}): SliceWalletRecoveryFinish => {
+  if (
+    userOperation.nonce !== proposal.nonce ||
+    userOperation.callData.toLowerCase() !== proposal.callData.toLowerCase()
+  )
+    throw new Error("The signed finish doesn't run this recovery's proposal.")
+  const finish: SliceWalletRecoveryFinish = {
+    account: getAddress(userOperation.sender),
+    chainIds,
+    factoryVersion,
+    nonce: userOperation.nonce,
+    permissionId,
+    replacement,
+    signature: userOperation.signature
+  }
+  const rebuilt = serializeSliceWalletReplayableUserOperation(
+    getSliceWalletRecoveryFinishOperation(finish)
+  )
+  const given = serializeSliceWalletReplayableUserOperation(userOperation)
+  if (
+    Object.keys(rebuilt).length !== Object.keys(given).length ||
+    Object.entries(rebuilt).some(
+      ([field, value]) => given[field]?.toLowerCase() !== value.toLowerCase()
+    )
+  )
+    throw new Error("The signed finish isn't this recovery's rotation.")
+  return finish
+}
+
+/**
+ * The finish of a recovery this runtime started, from its pending proposal
+ * and the signed execution it holds; null when that execution isn't exactly
+ * the proposal's rotation, so no link can carry anything else.
+ */
+export const getSliceWalletPendingRecoveryFinish = ({
+  chainIds,
+  factoryVersion,
+  pending,
+  userOperation
+}: {
+  chainIds: readonly number[]
+  factoryVersion: string
+  pending: SliceWalletPendingRecovery
+  userOperation: SliceWalletReplayableUserOperation
+}): SliceWalletRecoveryFinish | null => {
+  try {
+    if (!isAddressEqual(pending.account, userOperation.sender)) return null
+    return createSliceWalletRecoveryFinish({
+      chainIds,
+      factoryVersion,
+      permissionId: pending.proposal.permissionId,
+      proposal: {
+        callData: pending.proposal.callData,
+        nonce: BigInt(pending.proposal.nonce)
+      },
+      replacement: {
+        credentialIdHash: getSliceWalletCredentialIdHash(pending.credentialId),
+        publicKey: pending.credentialPublicKey
+      },
+      userOperation
+    })
+  } catch {
+    return null
+  }
+}
+
 const finishVersion = 1
 
 /** The finish as a link fragment: versioned JSON in base64url. */
 export const encodeSliceWalletRecoveryFinish = (
   finish: SliceWalletRecoveryFinish
-) =>
-  toBase64Url(
+) => {
+  assertFinish(finish)
+  return toBase64Url(
     stringToBytes(
       JSON.stringify({
+        a: getAddress(finish.account),
         c: finish.chainIds,
-        o: serializeSliceWalletReplayableUserOperation(finish.userOperation),
+        f: finish.factoryVersion,
+        h: finish.replacement.credentialIdHash,
+        k: finish.replacement.publicKey,
+        n: toHex(finish.nonce),
         p: finish.permissionId,
+        s: finish.signature,
         v: finishVersion
       })
     )
   )
+}
 
 /** Reads a finish from a link fragment (with or without its `#`). */
 export const decodeSliceWalletRecoveryFinish = (
@@ -805,29 +989,106 @@ export const decodeSliceWalletRecoveryFinish = (
   try {
     const value = JSON.parse(
       bytesToString(fromBase64Url(fragment.replace(/^#/, "").trim()))
-    ) as { c?: unknown; o?: unknown; p?: unknown; v?: unknown }
+    ) as Record<string, unknown>
+    const hex = (field: string) => {
+      const entry = value[field]
+      if (typeof entry !== "string" || !isHex(entry, { strict: true }))
+        throw new Error(`Bad ${field}.`)
+      return entry
+    }
     if (
       value.v !== finishVersion ||
+      Object.keys(value).length !== 9 ||
       !Array.isArray(value.c) ||
-      value.c.length === 0 ||
-      value.c.length > 16 ||
-      !value.c.every(
-        (chainId) => Number.isSafeInteger(chainId) && (chainId as number) > 0
-      ) ||
-      typeof value.p !== "string" ||
-      !/^0x[0-9a-fA-F]{8}$/.test(value.p)
+      typeof value.f !== "string" ||
+      typeof value.a !== "string" ||
+      !isAddress(value.a)
     )
       throw new Error("Not a finish.")
-    const userOperation = parseSliceWalletReplayableUserOperation(value.o)
-    if (userOperation.signature === "0x") throw new Error("Unsigned.")
-    return {
+    const finish: SliceWalletRecoveryFinish = {
+      account: getAddress(value.a),
       chainIds: value.c as number[],
-      permissionId: value.p as Hex,
-      userOperation
+      factoryVersion: value.f,
+      nonce: hexToBigInt(hex("n")),
+      permissionId: hex("p"),
+      replacement: { credentialIdHash: hex("h"), publicKey: hex("k") },
+      signature: hex("s")
     }
+    getSliceWalletRecoveryFinishOperation(finish)
+    return finish
   } catch {
     throw new Error(
       "This finish link is damaged. Ask for the link again and open it whole."
     )
   }
+}
+
+/**
+ * The most gas sending a finish takes: its operation's fixed limits and
+ * EntryPoint's overhead around them. Whoever sends it pays at most this.
+ */
+export const sliceWalletRecoveryFinishGas =
+  sliceWalletRecoveryOperationGas.callGasLimit +
+  sliceWalletRecoveryOperationGas.verificationGasLimit +
+  sliceWalletRecoveryOperationGas.preVerificationGas +
+  300_000n
+
+/**
+ * Sends a finish on one of its chains from `walletClient`'s account, through
+ * the EOA rotation payer: bound to the finish's account, refusing anything
+ * outside the gas envelope, and capped at `sliceWalletRecoveryFinishGas`.
+ * The operation is the rebuilt one (zero fee, so nothing is deposited), and
+ * it is simulated first: one EntryPoint would refuse costs nothing.
+ */
+export const submitSliceWalletRecoveryFinish = async ({
+  chainId,
+  client,
+  finish,
+  walletClient
+}: {
+  chainId: number
+  client: SliceWalletPublicClient
+  finish: SliceWalletRecoveryFinish
+  walletClient: WalletClient<Transport, Chain, Account>
+}) => {
+  if (!finish.chainIds.includes(chainId))
+    throw new Error(`The recovery finish isn't for chain ${chainId}.`)
+  const userOperation = getSliceWalletRecoveryFinishOperation(finish)
+  const payer = createSliceWalletEoaRotationPayer({
+    account: finish.account,
+    chainId,
+    client,
+    gas: sliceWalletRecoveryFinishGas,
+    walletClient
+  })
+  const sender = walletClient.account.address
+  try {
+    await getAction(
+      client,
+      call,
+      "call"
+    )({
+      account: sender,
+      data: encodeFunctionData({
+        abi: entryPoint09Abi,
+        args: [
+          [
+            toPackedUserOperation(
+              toSliceWalletReplayableViemUserOperation(userOperation)
+            )
+          ],
+          sender
+        ],
+        functionName: "handleOps"
+      }),
+      gas: sliceWalletRecoveryFinishGas,
+      to: entryPoint09Address
+    })
+  } catch (error) {
+    throw new Error(
+      `The recovery’s finish wouldn’t go through on chain ${chainId}, so nothing was sent.`,
+      { cause: error }
+    )
+  }
+  return payer.submit(userOperation)
 }

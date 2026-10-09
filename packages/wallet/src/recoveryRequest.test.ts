@@ -18,21 +18,28 @@ import {
   assembleSliceWalletRecoverySignerSignatures,
   assertSliceWalletRecoveryApprover,
   checkSliceWalletRecoveryRequest,
+  createSliceWalletRecoveryFinish,
   decodeSliceWalletRecoveryFinish,
   decodeSliceWalletRecoveryRequest,
   encodeSliceWalletRecoveryApprovalCode,
   encodeSliceWalletRecoveryFinish,
   encodeSliceWalletRecoveryRequest,
+  getSliceWalletPendingRecoveryFinish,
   getSliceWalletRecoveryApprovalTypedDatas,
   getSliceWalletRecoveryFinalizationTypedDatas,
+  getSliceWalletRecoveryFinishOperation,
   getSliceWalletRecoveryRequestCode,
   getSliceWalletRecoveryRequestLink,
   getSliceWalletRecoveryRequestOperations,
+  isSliceWalletRecoveryRequestScope,
   parseSliceWalletRecoveryApprovalCode,
   readSliceWalletRecoveryRequestState,
   signSliceWalletRecoveryApproval,
+  sliceWalletRecoveryFinishGas,
+  submitSliceWalletRecoveryFinish,
   tallySliceWalletRecoveryApprovals
 } from "./recoveryRequest"
+import { getSliceWalletCredentialIdHash } from "./registry"
 import type {
   SliceWalletRecoveryRequest,
   SliceWalletRecoveryRequestChainState
@@ -365,10 +372,13 @@ describe("a request's chain state", () => {
     getSliceWalletRecoveryRequestOperations(request).signerModule
   /** A chain where the account's sequence stands at `sequence`. */
   const chain = ({
+    delay = 259_200,
     epoch = request.configurationEpoch,
     proposal = 0,
     sequence
   }: {
+    /** The timelock's delay; null when none is installed. */
+    delay?: number | null
     epoch?: bigint
     proposal?: number
     sequence: bigint
@@ -388,6 +398,8 @@ describe("a request's chain state", () => {
           return ((request.nonce >> 64n) << 64n) | sequence
         }
         if (functionName === "getProposal") return [proposal, 0n, 0n]
+        if (functionName === "timelockConfig")
+          return [delay ?? 0, 2_592_000, request.account, delay !== null]
         expect(address).toBe(signerModule)
         if (functionName === "configurationEpoch") return epoch
         if (functionName === "weightedStorage") return [2, 1, alice.address]
@@ -406,15 +418,23 @@ describe("a request's chain state", () => {
   it("tells waiting, proposed, executed and cancelled apart", async () => {
     const waiting = await state(chain({ sequence: 4n }))
     expect(waiting).toMatchObject({
+      delaySec: 259_200,
       epochMatches: true,
+      nonceMatches: true,
       proposal: "none",
       status: "requested"
     })
     expect(
       waiting.recoveryGuardians?.guardians.map(({ address }) => address)
     ).toEqual([alice.address, bob.address].sort())
-    // A chain behind the account's other changes still takes the request.
-    expect((await state(chain({ sequence: 2n }))).status).toBe("requested")
+    // A chain behind the account's other changes waits, and says so.
+    expect(await state(chain({ sequence: 2n }))).toMatchObject({
+      nonceMatches: false,
+      status: "requested"
+    })
+    expect((await state(chain({ delay: null, sequence: 4n }))).delaySec).toBe(
+      null
+    )
     expect((await state(chain({ proposal: 1, sequence: 5n }))).status).toBe(
       "proposed"
     )
@@ -443,18 +463,22 @@ describe("checking a request across its chains", () => {
     ) =>
     async ({ chainId }: { chainId: number }) => ({
       chainId,
+      delaySec: 259_200,
       epochMatches: true,
+      nonceMatches: true,
       proposal: "none" as const,
       recoveryGuardians: twoOfThree,
       status: "requested" as const,
       ...states[chainId]
     })
+  /** The checking page serves `home`: every chain of its environment. */
   const check = (
     read: ReturnType<typeof readAs>,
-    target: SliceWalletRecoveryRequest = request
+    target: SliceWalletRecoveryRequest = request,
+    home: readonly number[] = [1, 8453]
   ) =>
     checkSliceWalletRecoveryRequest({
-      chains: target.chainIds.map((chainId) => ({
+      chains: home.map((chainId) => ({
         chainId,
         chainName: `Chain ${chainId}`,
         client: {} as never
@@ -479,10 +503,43 @@ describe("checking a request across its chains", () => {
     expect((await check(readAs({ 8453: { epochMatches: false } }))).kind).toBe(
       "stale"
     )
-    // A chain that can't show the guardians leaves them unchecked.
+    // A chain that can't show the guardians or the waiting period, or that
+    // isn't at the request's nonce, leaves the request unchecked there.
+    for (const state of [
+      { recoveryGuardians: null },
+      { delaySec: null },
+      { nonceMatches: false }
+    ])
+      expect((await check(readAs({ 8453: state }))).kind).toBe("unverifiable")
+    // A different waiting period on one chain: not the recovery shown.
+    expect((await check(readAs({ 8453: { delaySec: 86_400 } }))).kind).toBe(
+      "stale"
+    )
+    expect(open.kind === "open" && open.delaySec).toBe(259_200)
+  })
+
+  it("is checked on exactly every chain the account lives on", async () => {
+    // An approval holds on every chain where the account has these
+    // guardians: a request naming fewer chains, or others, never opens.
+    const read = readAs()
+    expect((await check(read, { ...request, chainIds: [1] })).kind).toBe(
+      "scope"
+    )
     expect(
-      (await check(readAs({ 8453: { recoveryGuardians: null } }))).kind
-    ).toBe("unverifiable")
+      (await check(read, { ...request, chainIds: [1, 8453] }, [1, 8453, 10]))
+        .kind
+    ).toBe("scope")
+    expect(
+      (await check(read, { ...request, chainIds: [8453, 10] }, [1, 8453])).kind
+    ).toBe("scope")
+    // Order doesn't matter; the set does.
+    expect(
+      (await check(read, { ...request, chainIds: [8453, 1] }, [1, 8453])).kind
+    ).toBe("open")
+    expect(isSliceWalletRecoveryRequestScope(request, [8453, 1])).toBe(true)
+    expect(isSliceWalletRecoveryRequestScope(request, [1, 8453, 10])).toBe(
+      false
+    )
   })
 
   it("refuses a request whose asker isn't one of the guardians", async () => {
@@ -523,35 +580,177 @@ describe("checking a request across its chains", () => {
 
 describe("a recovery's finish", () => {
   const { execution } = getSliceWalletRecoveryRequestOperations(request)
-  const finish = {
-    chainIds: request.chainIds,
-    permissionId: request.permissionId,
-    userOperation: {
-      ...execution.userOperation,
-      signature: `0x${"ab".repeat(130)}` as const
-    }
+  const signed = {
+    ...execution.userOperation,
+    signature: `0x${"ab".repeat(130)}` as const
   }
+  const finish = createSliceWalletRecoveryFinish({
+    chainIds: request.chainIds,
+    factoryVersion: request.factoryVersion,
+    permissionId: request.permissionId,
+    proposal: { callData: signed.callData, nonce: signed.nonce },
+    replacement: request.replacement,
+    userOperation: signed
+  })
 
-  it("travels whole in a link fragment", () => {
+  it("travels in a link as what rebuilds it, and its signature", () => {
+    expect(finish).toEqual({
+      account: request.account,
+      chainIds: request.chainIds,
+      factoryVersion: request.factoryVersion,
+      nonce: request.nonce + 1n,
+      permissionId: request.permissionId,
+      replacement: request.replacement,
+      signature: signed.signature
+    })
     expect(
       decodeSliceWalletRecoveryFinish(
         `#${encodeSliceWalletRecoveryFinish(finish)}`
       )
     ).toEqual(finish)
+    expect(getSliceWalletRecoveryFinishOperation(finish)).toEqual(signed)
   })
 
-  it("refuses a damaged link, or a finish nobody signed", () => {
+  it("never carries calls, a target or gas of its own", () => {
+    // A signed operation that isn't exactly the rotation, at the recovery's
+    // fixed zero-fee gas, can't become a finish.
+    for (const forged of [
+      { ...signed, maxFeePerGas: 10n ** 12n, maxPriorityFeePerGas: 1n },
+      { ...signed, callGasLimit: signed.callGasLimit * 2n },
+      { ...signed, callData: "0xe9ae5c53" as const },
+      { ...signed, nonce: signed.nonce + 1n }
+    ])
+      expect(() =>
+        createSliceWalletRecoveryFinish({
+          chainIds: request.chainIds,
+          factoryVersion: request.factoryVersion,
+          permissionId: request.permissionId,
+          proposal: { callData: signed.callData, nonce: signed.nonce },
+          replacement: request.replacement,
+          userOperation: forged
+        })
+      ).toThrow()
+    // The rebuilt operation charges the account nothing.
+    expect(getSliceWalletRecoveryFinishOperation(finish).maxFeePerGas).toBe(0n)
+  })
+
+  it("is built from a runtime's pending recovery only when it runs that proposal", () => {
+    const pending = {
+      account: request.account,
+      credentialId: "AQIDBAUGBwgJCgsMDQ4PEA",
+      credentialPublicKey: request.replacement.publicKey,
+      proposal: {
+        callData: signed.callData,
+        nonce: signed.nonce.toString(),
+        permissionId: request.permissionId
+      }
+    }
+    const replacement = {
+      credentialIdHash: getSliceWalletCredentialIdHash(pending.credentialId),
+      publicKey: pending.credentialPublicKey
+    }
+    const { execution: forPending } = getSliceWalletRecoveryRequestOperations({
+      ...request,
+      replacement
+    })
+    const userOperation = {
+      ...forPending.userOperation,
+      signature: signed.signature
+    }
+    const built = getSliceWalletPendingRecoveryFinish({
+      chainIds: request.chainIds,
+      factoryVersion: request.factoryVersion,
+      pending: {
+        ...pending,
+        proposal: { ...pending.proposal, callData: userOperation.callData }
+      },
+      userOperation
+    })
+    expect(built?.replacement).toEqual(replacement)
+    // A held operation that isn't the pending proposal's rotation: no link.
+    expect(
+      getSliceWalletPendingRecoveryFinish({
+        chainIds: request.chainIds,
+        factoryVersion: request.factoryVersion,
+        pending,
+        userOperation: { ...userOperation, maxFeePerGas: 10n ** 12n }
+      })
+    ).toBeNull()
+  })
+
+  it("refuses a damaged link, another permission's nonce, or a finish nobody signed", () => {
     const fragment = encodeSliceWalletRecoveryFinish(finish)
+    const json = (patch: Record<string, unknown>) =>
+      Buffer.from(
+        JSON.stringify({
+          ...JSON.parse(
+            Buffer.from(
+              fragment.replaceAll("-", "+").replaceAll("_", "/"),
+              "base64"
+            ).toString()
+          ),
+          ...patch
+        })
+      ).toString("base64url")
     for (const input of [
       fragment.slice(0, -6),
       "nope",
-      encodeSliceWalletRecoveryFinish({
-        ...finish,
-        userOperation: { ...finish.userOperation, signature: "0x" }
-      })
+      json({ s: "0x" }),
+      json({ n: "0x5" }),
+      // A gas or calls field has no place in a finish.
+      json({ g: "0x1" })
     ])
       expect(() => decodeSliceWalletRecoveryFinish(input)).toThrow(
         "This finish link is damaged."
       )
+  })
+
+  it("is sent only after it simulates, by a payer bound to its account, at the capped gas", async () => {
+    const payer = privateKeyToAccount(toHex(0xfeen, { size: 32 }))
+    const calls: { gas?: bigint; to?: string }[] = []
+    const sent: unknown[] = []
+    const client = {
+      chain: { id: 8453 },
+      call: async (input: { gas?: bigint; to?: string }) => {
+        calls.push(input)
+        throw new Error("FailedOp(0, AA24 signature error)")
+      },
+      request: async () => {
+        throw new Error("Unexpected request.")
+      }
+    } as never
+    const walletClient = {
+      account: payer,
+      chain: { id: 8453, name: "Base" },
+      sendTransaction: async (input: unknown) => {
+        sent.push(input)
+        return "0x"
+      },
+      writeContract: async (input: unknown) => {
+        sent.push(input)
+        return "0x"
+      }
+    } as never
+    await expect(
+      submitSliceWalletRecoveryFinish({
+        chainId: 8453,
+        client,
+        finish,
+        walletClient
+      })
+    ).rejects.toThrow("wouldn’t go through on chain 8453, so nothing was sent")
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.gas).toBe(sliceWalletRecoveryFinishGas)
+    expect(sent).toEqual([])
+    // Not one of its chains.
+    await expect(
+      submitSliceWalletRecoveryFinish({
+        chainId: 10,
+        client,
+        finish,
+        walletClient
+      })
+    ).rejects.toThrow("isn't for chain 10")
+    expect(sliceWalletRecoveryFinishGas).toBeLessThan(5_000_000n)
   })
 })

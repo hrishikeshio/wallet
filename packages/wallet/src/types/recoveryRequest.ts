@@ -4,10 +4,7 @@ import type {
   SliceWalletRecoveryGuardians
 } from "../protocol/index"
 import type { SliceRecoveryProposalStatus } from "./recovery"
-import type {
-  SliceWalletReplayableOperationGroup,
-  SliceWalletReplayableUserOperation
-} from "./rotation"
+import type { SliceWalletReplayableOperationGroup } from "./rotation"
 
 /**
  * A guardian recovery waiting for approvals: everything an approving
@@ -89,8 +86,18 @@ export type SliceWalletRecoveryRequestStatus =
 
 export type SliceWalletRecoveryRequestChainState = {
   chainId: number
+  /**
+   * The recovery's waiting period there, from its TimelockPolicy; null when
+   * the permission has none installed there.
+   */
+  delaySec: number | null
   /** Whether the chain's guardian set is at the request's epoch. */
   epochMatches: boolean
+  /**
+   * Whether the account's recovery sequence there stands exactly at the
+   * request's nonce: the creation runs next, as approved.
+   */
+  nonceMatches: boolean
   /** The chain's guardian set; null when the account has none there. */
   recoveryGuardians: SliceWalletRecoveryGuardians | null
   /** The recorded proposal's own status, when the sequence reached it. */
@@ -101,11 +108,15 @@ export type SliceWalletRecoveryRequestChainState = {
 /**
  * Where a request stands across every chain it runs on: `open` to approve,
  * or why there is nothing to approve:
+ * - `scope`: the request doesn't cover exactly every chain of its
+ *   environment. Approvals are replayable, so they hold on every chain where
+ *   the account exists: one checked on fewer chains than that would be
+ *   consented to on fewer than it grants.
  * - `cancelled`, `executed`, `proposed`: as on any one chain.
- * - `stale`: the guardians changed since the request.
+ * - `stale`: the guardians or the waiting period changed since the request.
  * - `foreign`: the request names a non-guardian as asking.
- * - `unverifiable`: some chain shows no guardians, so neither who may
- *   approve nor who asked can be checked.
+ * - `unverifiable`: some chain shows no guardians or waiting period, or
+ *   isn't at the request's nonce, so it can't be checked there.
  */
 export type SliceWalletRecoveryRequestCheck =
   | {
@@ -113,6 +124,8 @@ export type SliceWalletRecoveryRequestCheck =
       chains: readonly (SliceWalletRecoveryRequestChainState & {
         chainName: string
       })[]
+      /** The waiting period, the same on every chain. */
+      delaySec: number
       /** The account's guardians, the same on every chain. */
       recoveryGuardians: SliceWalletRecoveryGuardians
       request: SliceWalletRecoveryRequest
@@ -123,6 +136,7 @@ export type SliceWalletRecoveryRequestCheck =
         | "executed"
         | "foreign"
         | "proposed"
+        | "scope"
         | "stale"
         | "unverifiable"
     }
@@ -156,11 +170,20 @@ export type SliceWalletRecoveryCollecting = {
 }
 
 /**
- * A recovery's finish, signed when it started: one replayable operation that
- * rotates the account's root on every chain once the wait is over.
+ * A recovery's finish, signed when it started: the execution that rotates
+ * the account's root to `replacement` once the wait is over, one replayable
+ * operation for every chain. It carries only what the operation is rebuilt
+ * from, and its signature: never its calls, target or gas, so whoever sends
+ * it pays for exactly the recovery's fixed, zero-fee operation.
  */
 export type SliceWalletRecoveryFinish = {
+  account: Address
   chainIds: readonly number[]
+  factoryVersion: string
+  /** The execution's replayable nonce: the proposal's. */
+  nonce: bigint
   permissionId: Hex
-  userOperation: SliceWalletReplayableUserOperation
+  replacement: { credentialIdHash: Hex; publicKey: Hex }
+  /** The operation's full signature, as Kernel reads it. */
+  signature: Hex
 }
