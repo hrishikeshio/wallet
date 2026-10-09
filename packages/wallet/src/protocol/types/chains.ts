@@ -41,6 +41,7 @@ export type SliceWalletContractDeployments = {
   readonly timestampPolicy: SliceWalletContractDeployment
   readonly webAuthnRootValidator: SliceWalletContractDeployment
   readonly webAuthnSigner: SliceWalletContractDeployment
+  readonly weightedEcdsaSigner: SliceWalletContractDeployment
   readonly weightedP256Signer: SliceWalletContractDeployment & {
     readonly version: "1"
   }

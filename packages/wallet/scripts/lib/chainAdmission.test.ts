@@ -27,6 +27,7 @@ const runtimeCodeHashes = {
   timestampPolicy: "0x1234",
   webAuthnRootValidator: "0x1234",
   webAuthnSigner: "0x1234",
+  weightedEcdsaSigner: "0x1234",
   weightedP256Signer: "0x1234"
 } as const
 const sliceStaker = {

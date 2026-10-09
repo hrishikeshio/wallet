@@ -6,6 +6,7 @@ import {Erc6492BootstrapFactory} from "../src/factories/Erc6492BootstrapFactory.
 import {SlicerRegistryPolicy} from "../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../src/policies/TimelockPolicy.sol";
 import {WeightedP256Signer} from "../src/signers/WeightedP256Signer.sol";
+import {WeightedECDSASigner} from "../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
 import {Staker} from "../src/Staker.sol";
 import {SliceStakerDeployment} from "./DeploySliceStaker.s.sol";
 
@@ -54,6 +55,7 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
     bytes32 private constant SLICE_SLICER_REGISTRY_POLICY_SALT = keccak256("slice.kernel.slicer-registry-policy.v1");
     bytes32 private constant SLICE_ERC6492_BOOTSTRAP_FACTORY_SALT =
         keccak256("slice.kernel.erc6492-bootstrap-factory.v1");
+    bytes32 private constant WEIGHTED_ECDSA_SIGNER_SALT = keccak256("slice.kernel.weighted-ecdsa-signer.v1");
 
     function _deployReleaseContract(string memory manifest, string memory path, address expected) private {
         if (expected.code.length != 0) return;
@@ -83,6 +85,8 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         address sliceErc6492BootstrapFactory = vm.computeCreate2Address(
             SLICE_ERC6492_BOOTSTRAP_FACTORY_SALT, keccak256(type(Erc6492BootstrapFactory).creationCode)
         );
+        address weightedEcdsaSigner =
+            vm.computeCreate2Address(WEIGHTED_ECDSA_SIGNER_SALT, keccak256(type(WeightedECDSASigner).creationCode));
         address[13] memory targets = [
             CREATE2_FACTORY,
             ENTRY_POINT,
@@ -134,6 +138,7 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
             type(Erc6492BootstrapFactory).creationCode,
             sliceErc6492BootstrapFactory
         );
+        _deployLocalContract(WEIGHTED_ECDSA_SIGNER_SALT, type(WeightedECDSASigner).creationCode, weightedEcdsaSigner);
 
         string memory manifest = vm.envString("KERNEL_V4_RELEASE_MANIFEST_JSON");
         _deployReleaseContract(manifest, ".contracts[0].init_code", KERNEL_IMPLEMENTATION);

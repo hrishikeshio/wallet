@@ -122,6 +122,9 @@ const canonicalContracts = {
     address: "0x963B1377e87701a94357b924c9C1cF2d9263FB06",
     version: "1"
   },
+  weightedEcdsaSigner: {
+    address: "0x092edb7a5cb65725e3e78452c1C79B13d7B4f32a"
+  },
   timelockPolicy: {
     address: "0x50D5667ced5Db7F67a3BcE741cd3471b313F9DC8"
   },
@@ -212,6 +215,7 @@ const deployments = [
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
+      weightedEcdsaSigner: null,
       timelockPolicy: null,
       slicerRegistryPolicy: null
     }
@@ -298,6 +302,7 @@ const deployments = [
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
+      weightedEcdsaSigner: null,
       timelockPolicy: null,
       slicerRegistryPolicy: null
     }
@@ -390,6 +395,7 @@ const deployments = [
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
+      weightedEcdsaSigner: null,
       timelockPolicy: null,
       slicerRegistryPolicy: null
     }
@@ -477,6 +483,7 @@ const deployments = [
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
+      weightedEcdsaSigner: null,
       timelockPolicy: null,
       slicerRegistryPolicy: null
     }
@@ -552,6 +559,10 @@ const buildContracts = (
     weightedP256Signer: {
       ...canonicalContracts.weightedP256Signer,
       runtimeCodeHash: runtimeCodeHashes.weightedP256Signer ?? null
+    },
+    weightedEcdsaSigner: {
+      ...canonicalContracts.weightedEcdsaSigner,
+      runtimeCodeHash: runtimeCodeHashes.weightedEcdsaSigner ?? null
     },
     timelockPolicy: {
       ...canonicalContracts.timelockPolicy,

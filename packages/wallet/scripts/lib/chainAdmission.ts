@@ -39,7 +39,8 @@ const requiredWalletContractNames = [
   "timelockPolicy",
   "timestampPolicy",
   "webAuthnRootValidator",
-  "webAuthnSigner"
+  "webAuthnSigner",
+  "weightedEcdsaSigner"
 ] as const
 
 const hasRuntime = (deployment: AdmissionEvidence, contractName: string) =>
