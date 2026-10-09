@@ -16,11 +16,16 @@ import { decodeKernelNonce, kernelValidationMode } from "../protocol/kernel"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
   SliceWalletAccountCreation,
+  SliceWalletChainRotationHistory,
   SliceWalletReplayableUserOperation,
   SliceWalletRotationEntry,
   SliceWalletRotationLog
 } from "../types/rotation"
-import { mergeSliceWalletRotationLogs } from "./log"
+import {
+  appendSliceWalletRotationEntry,
+  assertSliceWalletRotationLog,
+  mergeSliceWalletRotationLogs
+} from "./log"
 import { getSliceWalletRotationGroup } from "./operation"
 
 const userOperationEvent = getAbiItem({
@@ -128,19 +133,192 @@ export const readSliceWalletChainRotations = async ({
 }
 
 /**
- * An account's rotation log rebuilt from chain data alone: every chain ran
- * its entries in log order, so each chain's replayable operations are a
- * prefix of the log, and their union, with each group's operation from a
- * chain of that group, is the log as far as any chain applied it. A chain
- * whose history disagrees with the others is reported, not merged.
+ * Where a chain's own history stands against a log:
+ * - `behind`: a prefix of it (or all of it).
+ * - `ahead`: the whole log, then operations the log doesn't hold.
+ * - `forked`: an operation where the log has another.
+ */
+export const compareSliceWalletRotationHistory = ({
+  entries,
+  operations
+}: {
+  entries: readonly SliceWalletRotationEntry[]
+  operations: readonly SliceWalletReplayableUserOperation[]
+}) => {
+  for (const [position, operation] of operations.entries()) {
+    const entry = entries[position]
+    if (entry === undefined) return "ahead" as const
+    if (
+      entry.nonce !== operation.nonce ||
+      entry.callData.toLowerCase() !== operation.callData.toLowerCase()
+    )
+      return "forked" as const
+  }
+  return "behind" as const
+}
+
+const toEntries = (
+  { chainId, operations }: SliceWalletChainRotationHistory,
+  groupOf: (chainId: number) => string
+) =>
+  operations.map(
+    (userOperation): SliceWalletRotationEntry => ({
+      callData: userOperation.callData,
+      nonce: userOperation.nonce,
+      operations: [{ group: groupOf(chainId), userOperation }]
+    })
+  )
+
+/** Raised when the chains trusted to anchor the log disagree with each other. */
+export class SliceWalletRotationForkError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "SliceWalletRotationForkError"
+  }
+}
+
+/**
+ * The log a sync may apply, from what chains ran and what this device
+ * signed itself. Nothing else is trusted, a cache's entries included.
+ *
+ * - With `anchorChainIds` (chains where the acting key holds authority, so
+ *   whose history is the acting party's own): the longest anchor history is
+ *   the log, and every anchor must agree with it.
+ * - Without: only what every chain agrees on. When one chain ran an
+ *   operation another contradicts, the log stops before it.
+ *
+ * Other chains contribute only their operations for groups the log lacks,
+ * at positions where they agree. `journal`, entries this device signed,
+ * extends the log where it continues it exactly. Each chain is reported
+ * behind (to sync), ahead (it ran operations the log doesn't hold) or forked
+ * (it ran another operation in the log's place); a sync never sends on top
+ * of either.
+ */
+export const resolveSliceWalletRotationLog = ({
+  account,
+  anchorChainIds = [],
+  creation,
+  groupOf = getSliceWalletRotationGroup,
+  histories,
+  journal = []
+}: {
+  account: Address
+  anchorChainIds?: readonly number[]
+  creation: SliceWalletAccountCreation
+  groupOf?: (chainId: number) => string
+  histories: readonly SliceWalletChainRotationHistory[]
+  journal?: readonly SliceWalletRotationEntry[]
+}) => {
+  const byLength = [...histories].sort(
+    (left, right) => right.operations.length - left.operations.length
+  )
+  const anchors = byLength.filter(({ chainId }) =>
+    anchorChainIds.includes(chainId)
+  )
+  let trusted: SliceWalletRotationEntry[]
+  if (anchors.length > 0) {
+    const [longest] = anchors
+    trusted = longest === undefined ? [] : toEntries(longest, groupOf)
+    for (const anchor of anchors)
+      if (
+        compareSliceWalletRotationHistory({
+          entries: trusted,
+          operations: anchor.operations
+        }) !== "behind"
+      )
+        throw new SliceWalletRotationForkError(
+          `The account's history on chain ${anchor.chainId} disagrees with chain ${longest?.chainId}.`
+        )
+  } else {
+    // What every chain agrees on: the longest common prefix.
+    const [longest] = byLength
+    trusted = longest === undefined ? [] : toEntries(longest, groupOf)
+    for (const history of byLength) {
+      let agreed = 0
+      while (
+        agreed < history.operations.length &&
+        agreed < trusted.length &&
+        compareSliceWalletRotationHistory({
+          entries: trusted.slice(agreed, agreed + 1),
+          operations: history.operations.slice(agreed, agreed + 1)
+        }) === "behind"
+      )
+        agreed += 1
+      if (agreed < history.operations.length && agreed < trusted.length)
+        trusted = trusted.slice(0, agreed)
+    }
+  }
+  // Each chain's operation for its group, where it agrees with the log.
+  const entries = trusted.map((entry, position) => {
+    const operations = [...entry.operations]
+    for (const history of histories) {
+      const operation = history.operations[position]
+      const group = groupOf(history.chainId)
+      if (
+        operation === undefined ||
+        operations.some((candidate) => candidate.group === group) ||
+        compareSliceWalletRotationHistory({
+          entries: trusted,
+          operations: history.operations.slice(0, position + 1)
+        }) !== "behind"
+      )
+        continue
+      operations.push({ group, userOperation: operation })
+    }
+    return { ...entry, operations }
+  })
+  let log: SliceWalletRotationLog = { account, creation, entries }
+  assertSliceWalletRotationLog(log)
+  // This device's own entries: their operations for groups no chain ran yet,
+  // and those past every chain.
+  for (const [position, own] of journal.entries()) {
+    const known = log.entries[position]
+    if (known === undefined) {
+      if (position !== log.entries.length) break
+      try {
+        log = appendSliceWalletRotationEntry(log, own)
+      } catch {
+        break
+      }
+      continue
+    }
+    if (
+      known.nonce !== own.nonce ||
+      known.callData.toLowerCase() !== own.callData.toLowerCase()
+    )
+      break
+    log = mergeSliceWalletRotationLogs(log, {
+      ...log,
+      entries: [...log.entries.slice(0, position), own]
+    })
+  }
+  return {
+    chains: histories.map(({ chainId, operations }) => ({
+      chainId,
+      status: compareSliceWalletRotationHistory({
+        entries: log.entries,
+        operations
+      })
+    })),
+    log
+  }
+}
+
+/**
+ * Reads every chain's history of the account's replayable operations and
+ * resolves the log from them (`resolveSliceWalletRotationLog`): chain data
+ * alone, without any registry.
  */
 export const reconstructSliceWalletRotationLog = async ({
   account,
+  anchorChainIds,
   chains,
   creation,
-  groupOf = getSliceWalletRotationGroup
+  groupOf,
+  journal
 }: {
   account: Address
+  anchorChainIds?: readonly number[]
   chains: readonly {
     chainId: number
     client: SliceWalletPublicClient
@@ -148,6 +326,7 @@ export const reconstructSliceWalletRotationLog = async ({
   }[]
   creation: SliceWalletAccountCreation
   groupOf?: (chainId: number) => string
+  journal?: readonly SliceWalletRotationEntry[]
 }) => {
   const histories = await Promise.all(
     chains.map(async ({ chainId, client, fromBlock }) => ({
@@ -159,34 +338,15 @@ export const reconstructSliceWalletRotationLog = async ({
       })
     }))
   )
-  const candidates = histories
-    .map(({ chainId, operations }) => ({
-      chainId,
-      log: {
-        account,
-        creation,
-        entries: operations.map(
-          (userOperation): SliceWalletRotationEntry => ({
-            callData: userOperation.callData,
-            nonce: userOperation.nonce,
-            operations: [{ group: groupOf(chainId), userOperation }]
-          })
-        )
-      } satisfies SliceWalletRotationLog
-    }))
-    // The longest history first: every other must be its prefix.
-    .sort((left, right) => right.log.entries.length - left.log.entries.length)
-  let log: SliceWalletRotationLog = { account, creation, entries: [] }
-  const diverged: { chainId: number; reason: string }[] = []
-  for (const candidate of candidates) {
-    try {
-      log = mergeSliceWalletRotationLogs(log, candidate.log)
-    } catch (error) {
-      diverged.push({
-        chainId: candidate.chainId,
-        reason: error instanceof Error ? error.message : String(error)
-      })
-    }
+  return {
+    ...resolveSliceWalletRotationLog({
+      account,
+      ...(anchorChainIds === undefined ? {} : { anchorChainIds }),
+      creation,
+      ...(groupOf === undefined ? {} : { groupOf }),
+      histories,
+      ...(journal === undefined ? {} : { journal })
+    }),
+    histories
   }
-  return { diverged, log }
 }

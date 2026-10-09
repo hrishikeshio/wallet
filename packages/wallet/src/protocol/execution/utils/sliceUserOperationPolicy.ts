@@ -21,6 +21,7 @@ import {
   entryPoint06Address,
   entryPoint07Address,
   entryPoint08Address,
+  entryPoint09Abi,
   entryPoint09Address
 } from "viem/account-abstraction"
 import { sliceWalletChainManifests } from "../../chains"
@@ -868,10 +869,37 @@ const hasPaymaster = (userOperation: SliceUserOperation) =>
   ].some((value) => value !== undefined && value !== null && value !== "0x")
 
 /**
+ * The account burning the next sequence of one of its permission rotation
+ * keys (`EntryPoint.incrementNonce`, which only moves the caller's own
+ * nonces), so a cancelled recovery's signed operations die on every chain.
+ */
+const isAcceptedSliceRotationNonceBurnCall = (call: {
+  data: Hex
+  target: Address
+  value: bigint
+}) => {
+  if (call.value !== 0n || !isAddressEqual(call.target, entryPoint09Address))
+    return false
+  try {
+    const decoded = decodeFunctionData({
+      abi: entryPoint09Abi,
+      data: call.data
+    })
+    return (
+      decoded.functionName === "incrementNonce" &&
+      isKernelReplayablePermissionValidationNonce(decoded.args[0] << 64n)
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
  * A replayable rotation, signed once for every chain: a root or permission
  * rotation key, no deployment or paymaster (those bytes differ by chain), and
  * only calls that rotate the root, install or remove a recovery or device
- * permission, or cancel the account's own recovery proposal.
+ * permission, cancel the account's own recovery proposal, or burn one of
+ * its permission rotation keys' next sequence.
  */
 export const isAcceptedSliceRotationUserOperation = ({
   chainId,
@@ -901,11 +929,13 @@ export const isAcceptedSliceRotationUserOperation = ({
     calls !== null &&
     calls.length > 0 &&
     calls.length <= maxAcceptedSliceCallsPerBatch &&
-    calls.every((call) =>
-      isAcceptedSliceRotationCall(call, {
-        chainId: parsedChainId,
-        sender: userOperation.sender
-      })
+    calls.every(
+      (call) =>
+        isAcceptedSliceRotationNonceBurnCall(call) ||
+        isAcceptedSliceRotationCall(call, {
+          chainId: parsedChainId,
+          sender: userOperation.sender
+        })
     )
   )
 }

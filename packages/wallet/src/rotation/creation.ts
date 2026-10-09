@@ -1,10 +1,18 @@
-import { type Address, getAddress, isAddressEqual } from "viem"
+import {
+  type Address,
+  decodeFunctionData,
+  encodeFunctionData,
+  getAddress,
+  isAddressEqual
+} from "viem"
 import { encodeSliceWalletRootValidatorData } from "../protocol/accountPrediction"
 import {
   getKernelFactoryArgs,
+  kernelFactoryAbi,
   kernelModuleType,
   predictKernelAddress,
-  resolveSliceWalletDeployment
+  resolveSliceWalletDeployment,
+  sliceWalletDeploymentProfiles
 } from "../protocol/kernel"
 import type { SliceWalletRegisteredRootCredential } from "../protocol/types/account"
 import type { SliceKernelInstall } from "../protocol/types/kernel"
@@ -57,5 +65,98 @@ export const getSliceWalletAccountCreation = ({
       nonce: index,
       packages
     })
+  }
+}
+
+/** Raised for a creation that isn't the canonical deployment of its account. */
+export class SliceWalletAccountCreationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "SliceWalletAccountCreationError"
+  }
+}
+
+/**
+ * Refuses a creation unless it is exactly KernelFactory's `deploy` on this
+ * chain, for a Slice account whose root is the WebAuthn root validator, and
+ * derives the account it names. A log, cached or rebuilt, is not trusted:
+ * whoever sends this call signs it with their own key.
+ */
+export const assertSliceWalletAccountCreation = ({
+  account,
+  chainId,
+  creation
+}: {
+  /** The account the log belongs to. */
+  account: Address
+  chainId: number
+  creation: SliceWalletAccountCreation
+}) => {
+  if (!isAddressEqual(creation.account, account)) {
+    throw new SliceWalletAccountCreationError(
+      "The creation names another account."
+    )
+  }
+  const deployments = sliceWalletDeploymentProfiles.flatMap((profile) => {
+    try {
+      return [
+        resolveSliceWalletDeployment({ chainId, factoryVersion: profile.id })
+      ]
+    } catch {
+      return []
+    }
+  })
+  const deployment = deployments.find((candidate) =>
+    isAddressEqual(candidate.factory, creation.factory)
+  )
+  if (deployment === undefined) {
+    throw new SliceWalletAccountCreationError(
+      `The creation does not call Slice's KernelFactory on chain ${chainId}.`
+    )
+  }
+  let packages: Parameters<typeof predictKernelAddress>[0]["packages"]
+  let index: bigint
+  try {
+    const decoded = decodeFunctionData({
+      abi: kernelFactoryAbi,
+      data: creation.factoryData
+    })
+    if (decoded.functionName !== "deploy") throw new Error("Not deploy.")
+    ;[packages, index] = decoded.args
+    // The exact encoding: nothing appended to the call.
+    if (
+      encodeFunctionData({
+        abi: kernelFactoryAbi,
+        args: decoded.args,
+        functionName: "deploy"
+      }).toLowerCase() !== creation.factoryData.toLowerCase()
+    )
+      throw new Error("Not canonical.")
+  } catch {
+    throw new SliceWalletAccountCreationError(
+      "The creation is not KernelFactory's deploy call."
+    )
+  }
+  const root = packages[0]
+  if (
+    root === undefined ||
+    root.moduleType !== kernelModuleType.validator ||
+    root.internalData !== "0x" ||
+    !isAddressEqual(root.module, deployment.rootValidator)
+  ) {
+    throw new SliceWalletAccountCreationError(
+      "The creation's root is not Slice's WebAuthn root validator."
+    )
+  }
+  const derived = predictKernelAddress({
+    factory: deployment.factory,
+    implementation: deployment.implementation,
+    nonce: index,
+    packages
+  })
+  if (!isAddressEqual(derived, account)) {
+    throw new SliceWalletAccountCreationError(
+      "The creation does not derive the account."
+    )
   }
 }

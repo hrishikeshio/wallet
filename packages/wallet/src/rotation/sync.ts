@@ -5,6 +5,8 @@ import { getAction } from "viem/utils"
 import { getKernelEntryPointNonce, splitKernelNonce } from "../protocol/kernel"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
+  SliceWalletChainRotationHistory,
+  SliceWalletReplayableUserOperation,
   SliceWalletRotationApplied,
   SliceWalletRotationChainOutcome,
   SliceWalletRotationChainState,
@@ -12,8 +14,10 @@ import type {
   SliceWalletRotationLog,
   SliceWalletRotationTarget
 } from "../types/rotation"
+import { assertSliceWalletAccountCreation } from "./creation"
 import { SliceWalletRotationUnfundedError } from "./errors"
 import {
+  assertSliceWalletRotationLog,
   getSliceWalletRotationLogKeys,
   planSliceWalletRotationChain
 } from "./log"
@@ -22,6 +26,10 @@ import {
   getSliceWalletRotationGroup,
   getSliceWalletRotationOperation
 } from "./operation"
+import {
+  compareSliceWalletRotationHistory,
+  readSliceWalletChainRotations
+} from "./reconstruct"
 
 /** A chain's code and EntryPoint nonces for the keys the log uses. */
 export const readSliceWalletRotationChainState = async ({
@@ -99,16 +107,41 @@ const describe = (error: unknown) =>
  */
 export const syncSliceWalletRotationChain = async ({
   groupOf = getSliceWalletRotationGroup,
+  history,
   log,
   onApplied,
   target
 }: {
   groupOf?: (chainId: number) => string
+  /** The chain's own history, when already read; read here otherwise. */
+  history?: readonly SliceWalletReplayableUserOperation[]
   log: SliceWalletRotationLog
   onApplied?: (input: SliceWalletRotationApplied) => void
   target: SliceWalletRotationTarget
 }): Promise<SliceWalletRotationChainOutcome> => {
   const { chainId, client, payer } = target
+  // A cached or rebuilt log is not trusted: every operation must be the
+  // account's, and its creation the canonical deployment of that account.
+  assertSliceWalletRotationLog(log)
+  // Nothing is sent on top of operations the log doesn't hold: a chain
+  // that ran another operation in an entry's place, or more than the log,
+  // follows another history.
+  const standing = compareSliceWalletRotationHistory({
+    entries: log.entries,
+    operations:
+      history ??
+      (await readSliceWalletChainRotations({ account: log.account, client }))
+  })
+  if (standing !== "behind")
+    return {
+      applied: 0,
+      chainId,
+      error:
+        standing === "forked"
+          ? "The chain ran another operation in a log entry's place."
+          : "The chain ran operations the log doesn't hold.",
+      status: "diverged"
+    }
   const read = () =>
     readSliceWalletRotationChainState({
       account: log.account,
@@ -139,6 +172,11 @@ export const syncSliceWalletRotationChain = async ({
   if (payer === null) return outcome("unpaid")
   if (plan.deploy) {
     if (payer.deploy === undefined) return outcome("undeployed")
+    assertSliceWalletAccountCreation({
+      account: log.account,
+      chainId,
+      creation: log.creation
+    })
     try {
       await payer.deploy(log.creation)
     } catch (error) {
@@ -197,22 +235,29 @@ export const syncSliceWalletRotationChain = async ({
  */
 export const syncSliceWalletRotationLog = ({
   groupOf,
+  histories,
   log,
   onApplied,
   targets
 }: {
   groupOf?: (chainId: number) => string
+  /** Each chain's own history, when already read. */
+  histories?: readonly SliceWalletChainRotationHistory[]
   log: SliceWalletRotationLog
   onApplied?: (input: SliceWalletRotationApplied) => void
   targets: readonly SliceWalletRotationTarget[]
 }) =>
   Promise.all(
-    targets.map((target) =>
-      syncSliceWalletRotationChain({
+    targets.map((target) => {
+      const history = histories?.find(
+        ({ chainId }) => chainId === target.chainId
+      )?.operations
+      return syncSliceWalletRotationChain({
         ...(groupOf === undefined ? {} : { groupOf }),
+        ...(history === undefined ? {} : { history }),
         log,
         ...(onApplied === undefined ? {} : { onApplied }),
         target
       })
-    )
+    })
   )

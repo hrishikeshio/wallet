@@ -1,5 +1,7 @@
-import { getAddress, isAddressEqual } from "viem"
-import { splitKernelNonce } from "../protocol/kernel"
+import { decodeFunctionData, getAddress, isAddressEqual } from "viem"
+import { entryPoint09Abi } from "viem/account-abstraction"
+import { decodeKernelCalls } from "../kernel/execution"
+import { kernelEntryPoint, splitKernelNonce } from "../protocol/kernel"
 import type {
   SliceWalletRotationAuthority,
   SliceWalletRotationChainPlan,
@@ -12,15 +14,64 @@ import {
   getSliceWalletRotationNonceKey
 } from "./operation"
 
-/** The EntryPoint keys a log's entries use, in the order they first appear. */
-export const getSliceWalletRotationLogKeys = (
-  entries: readonly SliceWalletRotationEntry[]
-) => [...new Set(entries.map(({ nonce }) => splitKernelNonce(nonce).key))]
+/**
+ * The rotation keys an entry burns: its calls to EntryPoint's
+ * `incrementNonce`, which advance the account's own sequence on that key
+ * without an operation (a cancelled recovery's signed proposal dies so).
+ */
+export const getSliceWalletRotationEntryBurns = (
+  entry: SliceWalletRotationEntry
+): bigint[] => {
+  let calls: ReturnType<typeof decodeKernelCalls>
+  try {
+    calls = decodeKernelCalls(entry.callData)
+  } catch {
+    return []
+  }
+  return calls.flatMap((call) => {
+    if (!isAddressEqual(call.to, kernelEntryPoint.address)) return []
+    try {
+      const decoded = decodeFunctionData({
+        abi: entryPoint09Abi,
+        data: call.data ?? "0x"
+      })
+      return decoded.functionName === "incrementNonce" ? [decoded.args[0]] : []
+    } catch {
+      return []
+    }
+  })
+}
 
 /**
- * The nonce the account's next change signed by `authority` takes: one past
- * the log's last on its key. Each key's sequence starts at 0, and only the
- * log ever uses it.
+ * How far each key's sequence moves through the first `count` entries: one
+ * for each entry on the key, one for each burn of it.
+ */
+const getSliceWalletRotationSequences = (
+  entries: readonly SliceWalletRotationEntry[],
+  count = entries.length
+) => {
+  const sequences = new Map<bigint, bigint>()
+  for (const entry of entries.slice(0, count)) {
+    const { key } = splitKernelNonce(entry.nonce)
+    sequences.set(key, (sequences.get(key) ?? 0n) + 1n)
+    for (const burned of getSliceWalletRotationEntryBurns(entry))
+      sequences.set(burned, (sequences.get(burned) ?? 0n) + 1n)
+  }
+  return sequences
+}
+
+/**
+ * The EntryPoint keys a log's entries use or burn, in the order they first
+ * appear.
+ */
+export const getSliceWalletRotationLogKeys = (
+  entries: readonly SliceWalletRotationEntry[]
+) => [...getSliceWalletRotationSequences(entries).keys()]
+
+/**
+ * The nonce the account's next change signed by `authority` takes: the
+ * sequence its key reaches after the whole log. Each key's sequence starts
+ * at 0, and only the log ever moves it.
  */
 export const getSliceWalletRotationNextNonce = ({
   authority,
@@ -30,10 +81,9 @@ export const getSliceWalletRotationNextNonce = ({
   entries: readonly SliceWalletRotationEntry[]
 }) => {
   const key = getSliceWalletRotationNonceKey(authority)
-  const used = entries.filter(
-    ({ nonce }) => splitKernelNonce(nonce).key === key
-  ).length
-  return (key << 64n) | BigInt(used)
+  return (
+    (key << 64n) | (getSliceWalletRotationSequences(entries).get(key) ?? 0n)
+  )
 }
 
 /**
@@ -45,16 +95,15 @@ export const assertSliceWalletRotationLog = (log: SliceWalletRotationLog) => {
   if (!isAddressEqual(log.creation.account, log.account)) {
     throw new Error("The log's creation deploys another account.")
   }
-  const sequences = new Map<bigint, bigint>()
   log.entries.forEach((entry, position) => {
     const { key, sequence } = splitKernelNonce(entry.nonce)
-    const expected = sequences.get(key) ?? 0n
+    const expected =
+      getSliceWalletRotationSequences(log.entries, position).get(key) ?? 0n
     if (sequence !== expected) {
       throw new Error(
         `Log entry ${position} skips its key's sequence (${sequence}, expected ${expected}).`
       )
     }
-    sequences.set(key, expected + 1n)
     if (entry.operations.length === 0) {
       throw new Error(`Log entry ${position} has no operation.`)
     }
@@ -154,14 +203,18 @@ export const planSliceWalletRotationChain = ({
       status: "diverged"
     }
   }
+  // Every key stands exactly where the applied entries leave it: past it,
+  // another operation used it; short of it, an applied burn didn't run.
+  const reached = getSliceWalletRotationSequences(
+    entries,
+    next === -1 ? entries.length : next
+  )
   for (const key of getSliceWalletRotationLogKeys(entries)) {
-    const inLog = BigInt(
-      entries.filter(({ nonce }) => splitKernelNonce(nonce).key === key).length
-    )
-    if (consumed(key) > inLog) {
+    const expected = reached.get(key) ?? 0n
+    if (consumed(key) !== expected) {
       return {
         chainId,
-        reason: `The chain consumed ${consumed(key)} replayable nonces on a key the log holds ${inLog} of.`,
+        reason: `The chain's sequence on a rotation key is ${consumed(key)} where the log's applied entries leave ${expected}.`,
         status: "diverged"
       }
     }

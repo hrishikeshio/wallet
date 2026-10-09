@@ -13,8 +13,10 @@ import {
   getSliceWalletRotationNextNonce
 } from "./log"
 import {
+  combineSliceWalletRotationGas,
   createSliceWalletRotationEntry,
   getSliceWalletRotationGroup,
+  groupSliceWalletRotationChains,
   prepareSliceWalletReplayableOperationGroups
 } from "./operation"
 
@@ -51,6 +53,7 @@ export const prepareSliceWalletRotation = async ({
   callData,
   chainIds,
   estimateGas,
+  fallbackGas,
   groupOf = getSliceWalletRotationGroup,
   log
 }: {
@@ -58,7 +61,16 @@ export const prepareSliceWalletRotation = async ({
   authority: SliceWalletRotationAuthority
   callData: Hex
   chainIds: readonly number[]
-  estimateGas: (chainId: number) => Promise<SliceWalletRotationGas>
+  /**
+   * A chain's gas for the operation, or null when it can't estimate it yet
+   * (it is behind the log): it takes its group's highest instead.
+   */
+  estimateGas: (
+    chainId: number,
+    nonce: bigint
+  ) => Promise<SliceWalletRotationGas | null>
+  /** For a group none of whose chains could estimate. */
+  fallbackGas?: (chainId: number) => Promise<SliceWalletRotationGas>
   groupOf?: (chainId: number) => string
   log: SliceWalletRotationLog
 }) => {
@@ -66,12 +78,35 @@ export const prepareSliceWalletRotation = async ({
     authority,
     entries: log.entries
   })
-  const chainGas = await Promise.all(
+  const estimates = await Promise.all(
     chainIds.map(async (chainId) => ({
       chainId,
-      gas: await estimateGas(chainId)
+      gas: await estimateGas(chainId, nonce)
     }))
   )
+  const chainGas: { chainId: number; gas: SliceWalletRotationGas }[] = []
+  for (const { chainIds: members } of groupSliceWalletRotationChains(
+    chainIds,
+    groupOf
+  )) {
+    const known = estimates.filter(
+      (
+        estimate
+      ): estimate is { chainId: number; gas: SliceWalletRotationGas } =>
+        members.includes(estimate.chainId) && estimate.gas !== null
+    )
+    if (known.length > 0) {
+      const gas = combineSliceWalletRotationGas(known.map(({ gas }) => gas))
+      chainGas.push(...members.map((chainId) => ({ chainId, gas })))
+      continue
+    }
+    if (fallbackGas === undefined)
+      throw new Error(
+        `No chain of ${members.join(", ")} could estimate the change.`
+      )
+    for (const chainId of members)
+      chainGas.push({ chainId, gas: await fallbackGas(chainId) })
+  }
   return prepareSliceWalletReplayableOperationGroups({
     account,
     callData,

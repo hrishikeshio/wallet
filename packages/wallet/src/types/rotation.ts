@@ -70,6 +70,12 @@ export type SliceWalletRotationLog = {
   entries: readonly SliceWalletRotationEntry[]
 }
 
+/** A chain's replayable operations, in the order it ran them. */
+export type SliceWalletChainRotationHistory = {
+  chainId: number
+  operations: readonly SliceWalletReplayableUserOperation[]
+}
+
 /** A chain's position in the log, read from its EntryPoint. */
 export type SliceWalletRotationChainState = {
   chainId: number

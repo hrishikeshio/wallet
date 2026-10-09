@@ -5,6 +5,7 @@ import {
   decodeEventLog,
   formatEther,
   type Hex,
+  isAddressEqual,
   type Transport,
   type WalletClient
 } from "viem"
@@ -22,13 +23,18 @@ import {
   waitForTransactionReceipt
 } from "viem/actions"
 import { getAction } from "viem/utils"
+import { assertSliceWalletExecutionSafety } from "../executionSafety"
+import { resolveSliceWalletDeployment } from "../protocol/kernel"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
   SliceWalletAccountCreation,
+  SliceWalletReplayableUserOperation,
   SliceWalletRotationPayer
 } from "../types/rotation"
+import { assertSliceWalletAccountCreation } from "./creation"
 import { SliceWalletRotationUnfundedError } from "./errors"
 import {
+  assertSliceWalletReplayableUserOperation,
   getSliceWalletReplayableEntryPointHash,
   getSliceWalletReplayablePrefund,
   toSliceWalletReplayableViemUserOperation
@@ -46,20 +52,76 @@ const readDeposit = (client: SliceWalletPublicClient, account: Address) =>
     functionName: "balanceOf"
   })
 
+/** Raised before a payer signs anything outside what it pays for. */
+export class SliceWalletRotationPayerRefusalError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "SliceWalletRotationPayerRefusalError"
+  }
+}
+
 /**
- * An externally owned account pays: it sends KernelFactory's deploy call,
- * tops up the account's EntryPoint deposit to the operation's prefund and
- * submits `handleOps` itself, so no bundler or paymaster is involved and an
- * operation lands whatever its fees. Recovery pays this way, from the
- * recovery key or the recovery wallet.
+ * What a payer may be asked to submit: a replayable operation of its own
+ * account, within the chain's gas safety envelope, so a forged operation
+ * can't make it fund an outsized prefund.
+ */
+const assertPayableOperation = ({
+  account,
+  chainId,
+  userOperation
+}: {
+  account: Address
+  chainId: number
+  userOperation: SliceWalletReplayableUserOperation
+}) => {
+  try {
+    assertSliceWalletReplayableUserOperation(userOperation)
+    assertSliceWalletExecutionSafety({ chainId, userOperation })
+  } catch (error) {
+    throw new SliceWalletRotationPayerRefusalError(
+      error instanceof Error ? error.message : String(error)
+    )
+  }
+  if (!isAddressEqual(userOperation.sender, account)) {
+    throw new SliceWalletRotationPayerRefusalError(
+      "The operation is for another account than the payer pays for."
+    )
+  }
+}
+
+/** The chain's canonical EntryPoint: the only contract a payer calls. */
+const assertCanonicalEntryPoint = (chainId: number) => {
+  if (
+    !isAddressEqual(
+      resolveSliceWalletDeployment({ chainId }).entryPoint.address,
+      entryPoint09Address
+    )
+  ) {
+    throw new SliceWalletRotationPayerRefusalError(
+      `Chain ${chainId}'s EntryPoint is not the canonical v0.9 one.`
+    )
+  }
+}
+
+/**
+ * An externally owned account pays for one account's changes: it sends
+ * KernelFactory's deploy call, tops up the account's EntryPoint deposit to
+ * the operation's prefund and submits `handleOps` itself, so no bundler or
+ * paymaster is involved and an operation lands whatever its fees. Recovery
+ * pays this way, from the recovery key or the recovery wallet. Every call it
+ * signs goes to Slice's KernelFactory or the canonical EntryPoint, for
+ * `account` alone: a forged log can't direct its key elsewhere.
  */
 export const createSliceWalletEoaRotationPayer = ({
+  account,
   chainId,
   client,
   gas = 7_000_000n,
   prepareTransaction = async () => {},
   walletClient
 }: {
+  /** The account it pays for. */
+  account: Address
   chainId: number
   client: SliceWalletPublicClient
   /** The `handleOps` transaction's gas limit. */
@@ -68,6 +130,7 @@ export const createSliceWalletEoaRotationPayer = ({
   prepareTransaction?: () => Promise<void>
   walletClient: WalletClient<Transport, Chain, Account>
 }): SliceWalletRotationPayer => {
+  assertCanonicalEntryPoint(chainId)
   const payer = walletClient.account
   const confirm = async (hash: Hex) => {
     const receipt = await getAction(
@@ -81,6 +144,13 @@ export const createSliceWalletEoaRotationPayer = ({
   }
   return {
     deploy: async (creation: SliceWalletAccountCreation) => {
+      try {
+        assertSliceWalletAccountCreation({ account, chainId, creation })
+      } catch (error) {
+        throw new SliceWalletRotationPayerRefusalError(
+          error instanceof Error ? error.message : String(error)
+        )
+      }
       await prepareTransaction()
       await confirm(
         await walletClient.sendTransaction({
@@ -92,13 +162,14 @@ export const createSliceWalletEoaRotationPayer = ({
       )
     },
     submit: async (userOperation) => {
+      assertPayableOperation({ account, chainId, userOperation })
       const fees = await getAction(
         client,
         estimateFeesPerGas,
         "estimateFeesPerGas"
       )({ chain: client.chain }).catch(() => null)
       const gasPrice = fees?.maxFeePerGas ?? userOperation.maxFeePerGas
-      const deposit = await readDeposit(client, userOperation.sender)
+      const deposit = await readDeposit(client, account)
       const prefund = getSliceWalletReplayablePrefund(userOperation)
       const shortfall = prefund > deposit ? prefund - deposit : 0n
       const required = shortfall + gas * gasPrice
@@ -121,7 +192,7 @@ export const createSliceWalletEoaRotationPayer = ({
             abi: entryPoint09Abi,
             account: payer,
             address: entryPoint09Address,
-            args: [userOperation.sender],
+            args: [account],
             chain: walletClient.chain,
             functionName: "depositTo",
             value: shortfall
@@ -184,17 +255,22 @@ export const createSliceWalletEoaRotationPayer = ({
  * hash, so a chain without code waits for a payer that can.
  */
 export const createSliceWalletBundlerRotationPayer = ({
+  account,
   chainId,
   client,
   transport
 }: {
+  /** The account that pays its own changes. */
+  account: Address
   chainId: number
   client: SliceWalletPublicClient
   transport: Transport
 }): SliceWalletRotationPayer => {
+  assertCanonicalEntryPoint(chainId)
   const bundler = createBundlerClient({ client, transport })
   return {
     submit: async (userOperation) => {
+      assertPayableOperation({ account, chainId, userOperation })
       const [balance, deposit] = await Promise.all([
         getAction(
           client,

@@ -2,16 +2,19 @@ import {
   type Address,
   decodeAbiParameters,
   encodeAbiParameters,
+  encodeFunctionData,
   getAddress,
   type Hex,
   isAddressEqual
 } from "viem"
 import {
+  entryPoint09Abi,
   getUserOperationHash,
   type UserOperation
 } from "viem/account-abstraction"
 import { assertSliceWalletExecutionSafety } from "../executionSafety"
 import { isSliceWalletRip7212Available } from "../p256"
+import { sliceWalletDevelopmentChainIds } from "../protocol/chains"
 import {
   decodeKernelNonce,
   getKernelChainAgnosticUserOperationHash,
@@ -44,17 +47,53 @@ export const getSliceWalletRotationNonceKey = (
         replayable: true
       })
 
-/** Ethereum-priced chains: their fees would inflate every rollup's prefund. */
-const sliceWalletL1ChainIds = new Set([1, 11_155_111])
+/**
+ * The account burns the next sequence of one of its rotation keys on
+ * EntryPoint (`incrementNonce`, which only ever touches the caller's own
+ * nonces). An operation signed for that sequence and not yet run, anywhere,
+ * can then never run: a cancelled recovery's signed proposal can't be
+ * replayed on a chain it never reached.
+ */
+export const buildSliceWalletRotationNonceBurnCall = (
+  authority: SliceWalletRotationAuthority
+) => ({
+  data: encodeFunctionData({
+    abi: entryPoint09Abi,
+    args: [getSliceWalletRotationNonceKey(authority)],
+    functionName: "incrementNonce"
+  }),
+  to: kernelEntryPoint.address,
+  value: 0n
+})
 
 /**
  * The group a chain's operation is shared with. Gas fields are part of the
  * signed hash, so chains share an operation only where one set of fees and
- * limits suits them all: Ethereum apart, every rollup together. The number
- * of groups, and of signatures, stays the same however many chains there are.
+ * limits suits them all: Ethereum apart, every rollup together. Local
+ * development chains are a group of their own, so no signature ever spans
+ * a development chain and a production one. The number of groups, and of
+ * signatures, stays the same however many chains there are.
  */
 export const getSliceWalletRotationGroup = (chainId: number) =>
-  sliceWalletL1ChainIds.has(chainId) ? "l1" : "rollup"
+  (sliceWalletDevelopmentChainIds as readonly number[]).includes(chainId)
+    ? "development"
+    : chainId === 1
+      ? "l1"
+      : "rollup"
+
+/**
+ * One environment's chains only: a replayable signature is valid wherever
+ * the account exists at its nonce, so a change is never prepared for
+ * development and production chains together.
+ */
+const assertOneEnvironment = (chainIds: readonly number[]) => {
+  const development = chainIds.map((chainId) =>
+    (sliceWalletDevelopmentChainIds as readonly number[]).includes(chainId)
+  )
+  if (development.includes(true) && development.includes(false)) {
+    throw new Error("A change can't span development and production chains.")
+  }
+}
 
 /** Chains by group, in the order their first chain comes. */
 export const groupSliceWalletRotationChains = (
@@ -198,8 +237,9 @@ export const prepareSliceWalletReplayableOperationGroups = ({
   chainGas: readonly { chainId: number; gas: SliceWalletRotationGas }[]
   groupOf?: (chainId: number) => string
   nonce: bigint
-}): SliceWalletReplayableOperationGroup[] =>
-  groupSliceWalletRotationChains(
+}): SliceWalletReplayableOperationGroup[] => {
+  assertOneEnvironment(chainGas.map(({ chainId }) => chainId))
+  return groupSliceWalletRotationChains(
     chainGas.map(({ chainId }) => chainId),
     groupOf
   ).map(({ chainIds, group }) => {
@@ -225,6 +265,7 @@ export const prepareSliceWalletReplayableOperationGroups = ({
       userOperation
     }
   })
+}
 
 /**
  * The signed change. `signatures` holds each group's operation signature,

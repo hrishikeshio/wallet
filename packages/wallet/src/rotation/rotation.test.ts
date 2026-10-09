@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import {
   type Address,
   createPublicClient,
+  createWalletClient,
   custom,
   decodeAbiParameters,
   decodeFunctionData,
@@ -9,6 +10,7 @@ import {
   encodeEventTopics,
   encodeFunctionData,
   encodeFunctionResult,
+  erc20Abi,
   getAbiItem,
   type Hex,
   keccak256,
@@ -21,6 +23,9 @@ import {
   entryPoint09Address,
   toPackedUserOperation
 } from "viem/account-abstraction"
+import { privateKeyToAccount } from "viem/accounts"
+import { base } from "viem/chains"
+import { encodeKernelCalls } from "../kernel/execution"
 import { encodeSliceWalletWebAuthnAssertion } from "../p256"
 import {
   getKernelChainAgnosticUserOperationHash,
@@ -38,16 +43,19 @@ import type {
   SliceWalletRotationPayer
 } from "../types/rotation"
 import { prepareSliceWalletRotation, signSliceWalletRotation } from "./change"
+import { getSliceWalletAccountCreation } from "./creation"
 import { SliceWalletRotationUnfundedError } from "./errors"
 import {
   appendSliceWalletRotationEntry,
   assertSliceWalletRotationLog,
+  getSliceWalletRotationEntryBurns,
   getSliceWalletRotationNextNonce,
   mergeSliceWalletRotationLogs,
   planSliceWalletRotationChain
 } from "./log"
 import {
   adaptSliceWalletReplayableSignature,
+  buildSliceWalletRotationNonceBurnCall,
   combineSliceWalletRotationGas,
   createSliceWalletRotationEntry,
   getSliceWalletReplayableEntryPointHash,
@@ -58,15 +66,22 @@ import {
   prepareSliceWalletReplayableOperationGroups,
   toSliceWalletReplayableViemUserOperation
 } from "./operation"
+import {
+  createSliceWalletEoaRotationPayer,
+  SliceWalletRotationPayerRefusalError
+} from "./payers"
 import { reconstructSliceWalletRotationLog } from "./reconstruct"
 import { syncSliceWalletRotationLog } from "./sync"
 
-const account = "0x1111111111111111111111111111111111111111" as Address
-const creation: SliceWalletAccountCreation = {
-  account,
-  factory: "0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d",
-  factoryData: "0x1234"
-}
+const creation: SliceWalletAccountCreation = getSliceWalletAccountCreation({
+  chainId: 8453,
+  credential: {
+    credentialIdHash: pad("0x01", { size: 32 }),
+    publicKey: `0x04${"11".repeat(64)}`
+  },
+  index: 0n
+})
+const account: Address = creation.account
 const emptyLog: SliceWalletRotationLog = { account, creation, entries: [] }
 const recoveryPermissionId = "0xabcdef01"
 
@@ -108,7 +123,21 @@ describe("rotation groups", () => {
       { chainIds: [1], group: "l1" },
       { chainIds: [10, 8453, 42_161, 7_777_777], group: "rollup" }
     ])
-    expect(getSliceWalletRotationGroup(11_155_111)).toBe("l1")
+    expect(getSliceWalletRotationGroup(31_337)).toBe("development")
+  })
+
+  test("never prepares one change for development and production chains", () => {
+    expect(() =>
+      prepareSliceWalletReplayableOperationGroups({
+        account,
+        callData: "0xe9ae5c53",
+        chainGas: [
+          { chainId: 31_337, gas: gas(1n) },
+          { chainId: 8453, gas: gas(1n) }
+        ],
+        nonce: getKernelReplayableRootNonceKey() << 64n
+      })
+    ).toThrow(/development and production/)
   })
 
   test("a group's gas is the highest each chain needs", () => {
@@ -406,6 +435,13 @@ const createChain = (chainId: number) => {
     const next = nonces.get(key) ?? 0n
     if (sequence !== next) throw new Error("AA25 invalid account nonce")
     nonces.set(key, next + 1n)
+    // Executes the operation's burns, as EntryPoint.incrementNonce would.
+    for (const burned of getSliceWalletRotationEntryBurns({
+      callData: operation.callData,
+      nonce: operation.nonce,
+      operations: []
+    }))
+      nonces.set(burned, (nonces.get(burned) ?? 0n) + 1n)
     const viem = toSliceWalletReplayableViemUserOperation(operation)
     const transactionHash = keccak256(
       toHex(`${chainId}:${operation.nonce}:${block}`)
@@ -689,7 +725,11 @@ describe("rebuilding the log from chain data", () => {
       })),
       creation
     })
-    expect(rebuilt.diverged).toEqual([])
+    expect(rebuilt.chains.map(({ status }) => status)).toEqual([
+      "behind",
+      "behind",
+      "behind"
+    ])
     expect(rebuilt.log.entries).toHaveLength(3)
     expect(
       rebuilt.log.entries.map(({ operations }) =>
@@ -714,5 +754,405 @@ describe("rebuilding the log from chain data", () => {
       }))
     })
     expect(outcomes).toEqual([{ applied: 3, chainId: 10, status: "synced" }])
+  })
+})
+
+const root = { kind: "root" } as const
+const recovery = {
+  kind: "permission",
+  permissionId: recoveryPermissionId
+} as const
+
+/** A root change whose calls are `calls`, as Kernel executes them. */
+const callsData = (
+  calls: readonly { data: Hex; to: Address; value: bigint }[]
+) => encodeKernelCalls(calls)
+
+const targetsOf = (chains: readonly ReturnType<typeof createChain>[]) =>
+  chains.map(({ chainId, client, payer }) => ({ chainId, client, payer }))
+
+const operationFor = (
+  chainId: number,
+  entry: SliceWalletRotationLog["entries"][number] | undefined
+) => {
+  if (entry === undefined) throw new Error("missing entry")
+  return getSliceWalletRotationOperation({
+    chainId,
+    entry
+  }) as SliceWalletReplayableUserOperation
+}
+
+describe("a forged or stale log", () => {
+  test("never carries an attacker's branch to another chain", async () => {
+    const first = await sign(emptyLog, "0x01")
+    const user = await sign(first, "0x02")
+    // The stolen root signs another change in the user's second entry's place.
+    const attacker = await sign(first, "0xbad0")
+    const anchor = createChain(8453)
+    const forked = createChain(10)
+    const lagging = createChain(42_161)
+    for (const chain of [anchor, forked]) chain.setDeployed()
+    for (const entry of user.entries) anchor.include(operationFor(8453, entry))
+    for (const entry of attacker.entries)
+      forked.include(operationFor(10, entry))
+    lagging.setDeployed()
+    lagging.include(operationFor(42_161, first.entries[0]))
+
+    // The user's key holds authority on Base: its history is the log.
+    const anchored = await reconstructSliceWalletRotationLog({
+      account,
+      anchorChainIds: [8453],
+      chains: targetsOf([anchor, forked, lagging]),
+      creation
+    })
+    expect(anchored.log.entries.map(({ callData }) => callData)).toEqual([
+      "0x01",
+      "0x02"
+    ])
+    expect(anchored.chains).toEqual([
+      { chainId: 8453, status: "behind" },
+      { chainId: 10, status: "forked" },
+      { chainId: 42_161, status: "behind" }
+    ])
+    const outcomes = await syncSliceWalletRotationLog({
+      histories: anchored.histories,
+      log: anchored.log,
+      targets: targetsOf([anchor, forked, lagging])
+    })
+    expect(outcomes.map(({ status }) => status)).toEqual([
+      "synced",
+      "diverged",
+      "synced"
+    ])
+    const rebuilt = await reconstructSliceWalletRotationLog({
+      account,
+      chains: targetsOf([lagging]),
+      creation
+    })
+    expect(rebuilt.log.entries.map(({ callData }) => callData)).toEqual([
+      "0x01",
+      "0x02"
+    ])
+
+    // Without an anchor, a lone history can't be told from a forger's (flows
+    // always anchor on chains where the acting key holds authority); where
+    // histories contradict each other, only what they agree on is replayed.
+    const agreed = await reconstructSliceWalletRotationLog({
+      account,
+      chains: targetsOf([forked, createChain(1)]),
+      creation
+    })
+    expect(agreed.log.entries.map(({ callData }) => callData)).toEqual([
+      "0x01",
+      "0xbad0"
+    ])
+    const contested = await reconstructSliceWalletRotationLog({
+      account,
+      chains: targetsOf([anchor, forked]),
+      creation
+    })
+    expect(contested.log.entries.map(({ callData }) => callData)).toEqual([
+      "0x01"
+    ])
+  })
+
+  test("refuses anchors that disagree", async () => {
+    const first = await sign(emptyLog, "0x01")
+    const user = await sign(first, "0x02")
+    const attacker = await sign(first, "0xbad0")
+    const base = createChain(8453)
+    const optimism = createChain(10)
+    for (const [chain, log] of [
+      [base, user],
+      [optimism, attacker]
+    ] as const) {
+      chain.setDeployed()
+      for (const entry of log.entries)
+        chain.include(operationFor(chain.chainId, entry))
+    }
+    expect(
+      reconstructSliceWalletRotationLog({
+        account,
+        anchorChainIds: [8453, 10],
+        chains: targetsOf([base, optimism]),
+        creation
+      })
+    ).rejects.toThrow(/disagrees/)
+  })
+
+  test("sends nothing where the chain ran more than a stale log holds", async () => {
+    const first = await sign(emptyLog, "0x01")
+    const current = await sign(first, "0x02")
+    const chain = createChain(8453)
+    chain.setDeployed()
+    for (const entry of current.entries)
+      chain.include(operationFor(8453, entry))
+    let submitted = 0
+    const [outcome] = await syncSliceWalletRotationLog({
+      log: await sign(first, "0x03"),
+      targets: [
+        {
+          chainId: 8453,
+          client: chain.client,
+          payer: {
+            submit: async (operation) => {
+              submitted += 1
+              return chain.payer.submit(operation)
+            }
+          }
+        }
+      ]
+    })
+    expect(outcome?.status).toBe("diverged")
+    expect(submitted).toBe(0)
+  })
+
+  test("drops a stale journal and keeps one that continues the log", async () => {
+    const first = await sign(emptyLog, "0x01")
+    const second = await sign(first, "0x02")
+    const chain = createChain(8453)
+    chain.setDeployed()
+    chain.include(operationFor(8453, first.entries[0]))
+    const continued = await reconstructSliceWalletRotationLog({
+      account,
+      chains: targetsOf([chain]),
+      creation,
+      journal: second.entries
+    })
+    expect(continued.log.entries).toHaveLength(2)
+    // The device's own l1 operation joins the entry Base ran.
+    expect(
+      continued.log.entries[0]?.operations.map(({ group }) => group).sort()
+    ).toEqual(["l1", "rollup"])
+    const stale = await reconstructSliceWalletRotationLog({
+      account,
+      chains: targetsOf([chain]),
+      creation,
+      journal: (await sign(emptyLog, "0x99")).entries
+    })
+    expect(stale.log.entries.map(({ callData }) => callData)).toEqual(["0x01"])
+  })
+
+  test("refuses an operation of another account before any payer runs", async () => {
+    const log = await sign(emptyLog, "0x01")
+    const entry = log.entries[0]
+    if (entry === undefined) throw new Error("missing entry")
+    const forged: SliceWalletRotationLog = {
+      ...log,
+      entries: [
+        {
+          ...entry,
+          operations: entry.operations.map((operation) => ({
+            ...operation,
+            userOperation: {
+              ...operation.userOperation,
+              sender: "0x2222222222222222222222222222222222222222"
+            }
+          }))
+        }
+      ]
+    }
+    const chain = createChain(8453)
+    expect(
+      syncSliceWalletRotationLog({
+        log: forged,
+        targets: targetsOf([chain])
+      })
+    ).rejects.toThrow(/inconsistent/)
+  })
+})
+
+describe("cancelling a recovery everywhere", () => {
+  const proposal = (log: SliceWalletRotationLog) =>
+    sign(log, "0x0b0b", recovery)
+  const cancel = (log: SliceWalletRotationLog, withProposal: boolean) =>
+    sign(
+      log,
+      callsData([
+        ...(withProposal
+          ? [
+              {
+                data: "0xcafe" as Hex,
+                to: "0x3333333333333333333333333333333333333333" as Address,
+                value: 0n
+              }
+            ]
+          : []),
+        buildSliceWalletRotationNonceBurnCall(recovery)
+      ]),
+      root
+    )
+
+  test("a burn moves the recovery key's sequence and the log accounts for it", async () => {
+    const proposed = await proposal(emptyLog)
+    const cancelled = await cancel(proposed, true)
+    expect(
+      getSliceWalletRotationEntryBurns(cancelled.entries[1] as never)
+    ).toEqual([
+      getKernelPermissionNonceKey({
+        permissionId: recoveryPermissionId,
+        replayable: true
+      })
+    ])
+    // The next recovery proposal takes the sequence after the burn.
+    expect(
+      splitKernelNonce(
+        getSliceWalletRotationNextNonce({
+          authority: recovery,
+          entries: cancelled.entries
+        })
+      ).sequence
+    ).toBe(2n)
+    const later = await proposal(cancelled)
+    expect(splitKernelNonce(later.entries[2]?.nonce ?? 0n).sequence).toBe(2n)
+  })
+
+  test("a signed proposal can't start a recovery on a chain it never reached", async () => {
+    const proposed = await proposal(emptyLog)
+    const cancelled = await cancel(proposed, true)
+    const signedProposal = operationFor(10, proposed.entries[0])
+    // Base ran the proposal; Optimism never saw it.
+    const base = createChain(8453)
+    const optimism = createChain(10)
+    for (const chain of [base, optimism]) chain.setDeployed()
+    base.include(operationFor(8453, proposed.entries[0]))
+    const outcomes = await syncSliceWalletRotationLog({
+      log: cancelled,
+      targets: targetsOf([base, optimism])
+    })
+    expect(outcomes.map(({ status }) => status)).toEqual(["synced", "synced"])
+    // Replaying the signed proposal now finds its nonce used on both.
+    expect(() => optimism.include(signedProposal)).toThrow(/AA25/)
+    expect(() => base.include(operationFor(8453, proposed.entries[0]))).toThrow(
+      /AA25/
+    )
+  })
+
+  test("a proposal never sent anywhere dies with the burn", async () => {
+    const proposed = await proposal(emptyLog)
+    // The owner cancels knowing of no proposal: the burn alone.
+    const cancelled = await cancel(emptyLog, false)
+    const chain = createChain(42_161)
+    chain.setDeployed()
+    const [outcome] = await syncSliceWalletRotationLog({
+      log: cancelled,
+      targets: targetsOf([chain])
+    })
+    expect(outcome?.status).toBe("synced")
+    expect(() =>
+      chain.include(operationFor(42_161, proposed.entries[0]))
+    ).toThrow(/AA25/)
+  })
+
+  test("a chain whose burn didn't run is reported, not trusted", async () => {
+    const cancelled = await cancel(emptyLog, false)
+    const entry = cancelled.entries[0]
+    if (entry === undefined) throw new Error("missing entry")
+    const rootKey = getKernelReplayableRootNonceKey()
+    const recoveryKey = getKernelPermissionNonceKey({
+      permissionId: recoveryPermissionId,
+      replayable: true
+    })
+    // The cancel's nonce is used, but its calls (the burn) reverted.
+    expect(
+      planSliceWalletRotationChain({
+        entries: cancelled.entries,
+        state: {
+          chainId: 10,
+          deployed: true,
+          nonces: new Map([
+            [rootKey, (rootKey << 64n) | 1n],
+            [recoveryKey, recoveryKey << 64n]
+          ])
+        }
+      }).status
+    ).toBe("diverged")
+  })
+})
+
+describe("a payer's key", () => {
+  const signerKey =
+    "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
+  const recorded: string[] = []
+  const walletClient = createWalletClient({
+    account: privateKeyToAccount(signerKey),
+    chain: base,
+    transport: custom({
+      async request({ method }) {
+        recorded.push(method)
+        throw new Error(`The payer reached the network: ${method}.`)
+      }
+    })
+  })
+  const payer = createSliceWalletEoaRotationPayer({
+    account,
+    chainId: 8453,
+    client: createPublicClient({
+      chain: base,
+      transport: custom({
+        async request({ method }) {
+          recorded.push(method)
+          throw new Error(`The payer reached the network: ${method}.`)
+        }
+      })
+    }),
+    walletClient
+  })
+  const refuses = async (run: () => Promise<unknown>) => {
+    recorded.length = 0
+    await expect(run()).rejects.toThrow(SliceWalletRotationPayerRefusalError)
+    expect(recorded).toEqual([])
+  }
+
+  test("deploys only Slice's KernelFactory deploy of its own account", async () => {
+    const other = getSliceWalletAccountCreation({
+      chainId: 8453,
+      credential: {
+        credentialIdHash: pad("0x02", { size: 32 }),
+        publicKey: `0x04${"22".repeat(64)}`
+      },
+      index: 0n
+    })
+    const approve = encodeFunctionData({
+      abi: erc20Abi,
+      args: [account, 1n],
+      functionName: "approve"
+    })
+    const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as Address
+    // A forged factory.
+    await refuses(
+      () => payer.deploy?.({ ...creation, factory: usdc }) as Promise<void>
+    )
+    // Another selector at the factory.
+    await refuses(
+      () =>
+        payer.deploy?.({ ...creation, factoryData: approve }) as Promise<void>
+    )
+    // Another account's deployment, or this account named with it.
+    await refuses(() => payer.deploy?.(other) as Promise<void>)
+    await refuses(() => payer.deploy?.({ ...other, account }) as Promise<void>)
+    // Trailing bytes after the deploy call.
+    await refuses(
+      () =>
+        payer.deploy?.({
+          ...creation,
+          factoryData: `${creation.factoryData}00`
+        }) as Promise<void>
+    )
+  })
+
+  test("submits only its own account's replayable operation within the envelope", async () => {
+    const log = await sign(emptyLog, "0x01")
+    const operation = operationFor(8453, log.entries[0])
+    await refuses(() =>
+      payer.submit({
+        ...operation,
+        sender: "0x2222222222222222222222222222222222222222"
+      })
+    )
+    await refuses(() => payer.submit({ ...operation, nonce: 0n }))
+    await refuses(() =>
+      payer.submit({ ...operation, maxFeePerGas: 10n ** 18n })
+    )
   })
 })
