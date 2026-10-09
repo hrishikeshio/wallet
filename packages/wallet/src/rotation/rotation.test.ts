@@ -16,7 +16,9 @@ import {
   keccak256,
   numberToHex,
   pad,
-  toHex
+  slice,
+  toHex,
+  zeroAddress
 } from "viem"
 import {
   entryPoint09Abi,
@@ -37,8 +39,10 @@ import {
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
   getKernelReplayableRootNonceKey,
+  kernelAccountAbi,
   kernelEntryPoint,
   kernelEntryPointNonceAbi,
+  kernelValidationInfoAbi,
   splitKernelNonce
 } from "../protocol/kernel"
 import {
@@ -76,6 +80,7 @@ import {
   createSliceWalletRotationEntry,
   getSliceWalletReplayableOperationHash,
   getSliceWalletRotationGroup,
+  getSliceWalletRotationNonceKey,
   getSliceWalletRotationOperation,
   groupSliceWalletRotationChains,
   prepareSliceWalletReplayableOperationGroups,
@@ -88,7 +93,6 @@ import {
 } from "./payers"
 import {
   readSliceWalletChainRotations,
-  readSliceWalletRotationOperationFromTransaction,
   reconstructSliceWalletRotationLog
 } from "./reconstruct"
 import { syncSliceWalletRotationLog } from "./sync"
@@ -475,6 +479,11 @@ const createChain = (chainId: number) => {
   }[] = []
   let deployed = false
   let block = 1n
+  /** Permissions Kernel holds, by id: until a block, when later removed. */
+  const validations = new Map<
+    string,
+    { policies: readonly Address[]; signer: Address; until?: bigint }
+  >()
   /** An RPC's faults, for the fail-closed tests. */
   const faults = {
     dropOperationLogs: false,
@@ -581,6 +590,30 @@ const createChain = (chainId: number) => {
         if (method === "eth_chainId") return numberToHex(chainId)
         if (method === "eth_getCode") return deployed ? "0x01" : "0x"
         if (method === "eth_call") {
+          if (params[0].to.toLowerCase() === account.toLowerCase()) {
+            // Kernel's record of a permission, as of the block asked for.
+            const { args: validation } = decodeFunctionData({
+              abi: kernelValidationInfoAbi,
+              data: params[0].data
+            })
+            const permissionId = slice(validation[0], 1, 5).toLowerCase()
+            const installed = validations.get(permissionId)
+            const at = params[1] === "latest" ? block : BigInt(params[1])
+            const live =
+              installed !== undefined &&
+              (installed.until === undefined || at <= installed.until)
+            return encodeFunctionResult({
+              abi: kernelValidationInfoAbi,
+              functionName: "validationInfo",
+              result: {
+                installed: live,
+                nonce: 1,
+                policies: live ? [...(installed?.policies ?? [])] : [],
+                scopedExecutionHook: zeroAddress,
+                signer: live ? (installed?.signer ?? zeroAddress) : zeroAddress
+              }
+            })
+          }
           const { args } = decodeFunctionData({
             abi: kernelEntryPointNonceAbi,
             data: params[0].data
@@ -711,14 +744,15 @@ const createChain = (chainId: number) => {
       }
     })
   })
+  let submitted = 0
   const payer: SliceWalletRotationPayer = {
     deploy: async () => {
       setDeployed()
     },
-    submit: async (operation) => ({
-      success: true,
-      transactionHash: include(operation)
-    })
+    submit: async (operation) => {
+      submitted += 1
+      return { success: true, transactionHash: include(operation) }
+    }
   }
   return {
     /** The nonce moves with no operation anyone can read. */
@@ -732,6 +766,17 @@ const createChain = (chainId: number) => {
     faults,
     include,
     payer,
+    /** How many operations the chain's payer sent. */
+    sentCount: () => submitted,
+    /** Kernel holds a permission, until `until` when it was later removed. */
+    setValidation: (
+      permissionId: Hex,
+      validation: {
+        policies: readonly Address[]
+        signer: Address
+        until?: bigint
+      }
+    ) => validations.set(permissionId.toLowerCase(), validation),
     setDeployed: () => setDeployed()
   }
 }
@@ -756,11 +801,8 @@ describe("syncing the log", () => {
         entry: first
       }) as SliceWalletReplayableUserOperation
     )
-    const applied: string[] = []
     const outcomes = await syncSliceWalletRotationLog({
       log,
-      onApplied: ({ chainId, position }) =>
-        applied.push(`${chainId}:${position}`),
       targets: chains.map(({ chainId, client, payer }) => ({
         chainId,
         client,
@@ -772,10 +814,8 @@ describe("syncing the log", () => {
       { applied: 3, chainId: 10, status: "synced" },
       { applied: 3, chainId: 8453, status: "synced" }
     ])
-    expect(applied.filter((item) => item.startsWith("8453:"))).toEqual([
-      "8453:1",
-      "8453:2"
-    ])
+    // Base ran only the two entries it lacked.
+    expect(chains[2]?.sentCount()).toBe(2)
   })
 
   test("reports a chain it can't pay, deploy or follow", async () => {
@@ -1467,7 +1507,7 @@ describe("a history read in part", () => {
   })
 })
 
-describe("an operation read back from its transaction", () => {
+describe("a transaction a history is read from", () => {
   const recorded = async () => {
     const log = await sign(emptyLog, "0x01")
     const chain = createChain(8453)
@@ -1475,37 +1515,6 @@ describe("an operation read back from its transaction", () => {
     const hash = chain.include(operationFor(8453, log.entries[0]))
     return { chain, hash, log }
   }
-
-  test("is the operation the event names, from a direct EntryPoint call", async () => {
-    const { chain, hash, log } = await recorded()
-    const read = await readSliceWalletRotationOperationFromTransaction({
-      account,
-      chainId: 8453,
-      client: chain.client,
-      transactionHash: hash
-    })
-    expect(read.success).toBe(true)
-    expect(read.userOperation).toEqual(operationFor(8453, log.entries[0]))
-  })
-
-  test("fails closed on another target, another operation or a revert", async () => {
-    for (const fault of [
-      "wrongTarget",
-      "tamperCallData",
-      "reverted"
-    ] as const) {
-      const { chain, hash } = await recorded()
-      chain.faults[fault] = true
-      await expect(
-        readSliceWalletRotationOperationFromTransaction({
-          account,
-          chainId: 8453,
-          client: chain.client,
-          transactionHash: hash
-        })
-      ).rejects.toThrow(SliceWalletRotationHistoryError)
-    }
-  })
 
   test("a chain history with a tampered or misdirected transaction isn't read", async () => {
     for (const fault of ["wrongTarget", "tamperCallData"] as const) {
@@ -1652,15 +1661,30 @@ describe("another key holder's replayable operation", () => {
     sign(log, transfer, appKey).then(
       (signed) => operationFor(8453, signed.entries.at(-1)) as never
     )
+  /** An app's permission as Kernel holds it: scoped by CallPolicy. */
+  const appPermission = {
+    policies: [
+      sliceWalletKernelAddresses.callPolicy,
+      sliceWalletKernelAddresses.timestampPolicy
+    ],
+    signer: sliceWalletKernelAddresses.webAuthnSigner
+  }
+  const read = (chain: ReturnType<typeof createChain>) =>
+    reconstructSliceWalletRotationLog({
+      account,
+      chains: targetsOf([chain]),
+      creation
+    })
 
   test("stays out of the log and never stops a chain's history from being read", async () => {
     const log = await sign(emptyLog, "0x01")
     const base = createChain(8453)
     const optimism = createChain(10)
     base.setDeployed()
+    base.setValidation(appKey.permissionId, appPermission)
     base.include(operationFor(8453, log.entries[0]))
     // The app runs its own operations on Base, sponsored or not.
-    const appTransaction = base.include(await appOperation(emptyLog))
+    base.include(await appOperation(emptyLog))
     base.include(await appOperation(await sign(emptyLog, "0x01", appKey)), {
       paymaster: "0x4444444444444444444444444444444444444444"
     })
@@ -1680,14 +1704,152 @@ describe("another key holder's replayable operation", () => {
       targets: targetsOf([base, optimism])
     })
     expect(outcome).toMatchObject({ applied: 1, status: "synced" })
-    // A cache can't record it as a change either.
-    await expect(
-      readSliceWalletRotationOperationFromTransaction({
-        account,
-        client: base.client,
-        transactionHash: appTransaction
+  })
+
+  test("an app permission removed since is still told apart, from the chain's history", async () => {
+    const base = createChain(8453)
+    base.setDeployed()
+    // Installed when its operation ran (block 2), removed after.
+    base.setValidation(appKey.permissionId, { ...appPermission, until: 2n })
+    base.include(await appOperation(emptyLog))
+    expect((await read(base)).unreadable).toEqual([])
+  })
+
+  test("a key the chain can't prove an app's fails closed", async () => {
+    const base = createChain(8453)
+    base.setDeployed()
+    // Nothing installed under it now, and nothing the chain recorded.
+    base.include(await appOperation(emptyLog))
+    expect((await read(base)).unreadable.map(({ reason }) => reason)).toEqual([
+      expect.stringContaining("is the account's")
+    ])
+    // A permission that can change the account isn't an app's either.
+    const recoveryShaped = createChain(8453)
+    recoveryShaped.setDeployed()
+    recoveryShaped.setValidation(appKey.permissionId, {
+      policies: [
+        sliceWalletKernelAddresses.callPolicy,
+        sliceWalletKernelAddresses.timelockPolicy
+      ],
+      signer: sliceWalletKernelAddresses.weightedEcdsaSigner
+    })
+    recoveryShaped.include(await appOperation(emptyLog))
+    expect((await read(recoveryShaped)).unreadable).toHaveLength(1)
+  })
+
+  test("a recovery signer installed outside the log is tracked from its first change", async () => {
+    // Installed by enable mode, never in a replayable change: the chain
+    // shows its guardians' signer, so its key is the account's.
+    const enabled = { kind: "permission", permissionId: "0x77777777" } as const
+    const base = createChain(8453)
+    base.setDeployed()
+    base.setValidation(enabled.permissionId, {
+      policies: [
+        sliceWalletKernelAddresses.callPolicy,
+        sliceWalletKernelAddresses.timelockPolicy
+      ],
+      signer: sliceWalletKernelAddresses.weightedEcdsaSigner
+    })
+    const proposed = await sign(emptyLog, permissionChange(7), enabled)
+    base.include(operationFor(8453, proposed.entries[0]))
+    const tracked = await read(base)
+    expect(tracked.unreadable).toEqual([])
+    expect(tracked.log.entries).toHaveLength(1)
+    // From then on its key is cross-checked like any change key.
+    base.bumpNonce(getSliceWalletRotationNonceKey(enabled))
+    expect((await read(base)).unreadable).toHaveLength(1)
+  })
+
+  test("a permission installed in a batch is tracked, even with nothing run on it", async () => {
+    const devicePermissionId = getSliceWalletDevicePermissionId(
+      pad("0x0e", { size: 32 })
+    )
+    const install = {
+      data: encodeKernelInstallPackagesCall(
+        getKernelPermissionInstalls({
+          id: devicePermissionId,
+          policies: [
+            {
+              address: sliceWalletKernelAddresses.sudoPolicy,
+              data: "0x",
+              kind: "sudo"
+            }
+          ],
+          signer: {
+            address: sliceWalletKernelAddresses.webAuthnSigner,
+            data: encodeSliceWalletWebAuthnSignerData({
+              credentialIdHash: pad("0x0e", { size: 32 }),
+              publicKey: `0x04${"0e".repeat(64)}`
+            })
+          }
+        })
+      ),
+      to: account,
+      value: 0n
+    }
+    const base = createChain(8453)
+    base.setDeployed()
+    base.include(
+      operationFor(
+        8453,
+        (
+          await sign(
+            emptyLog,
+            encodeKernelCalls([
+              install,
+              ...buildRecoveryRotationCalls({
+                credentialIdHash: pad("0x0f", { size: 32 }),
+                publicKey: `0x04${"0f".repeat(64)}`
+              })
+            ])
+          )
+        ).entries[0]
+      )
+    )
+    expect((await read(base)).unreadable).toEqual([])
+    // The device key moved with no operation anyone can read: caught.
+    base.bumpNonce(
+      getSliceWalletRotationNonceKey({
+        kind: "permission",
+        permissionId: devicePermissionId
       })
-    ).rejects.toThrow("isn't a change of the account")
+    )
+    expect((await read(base)).unreadable).toHaveLength(1)
+  })
+
+  test("an install or execution the reader can't account for fails closed", async () => {
+    for (const callData of [
+      // A call on the account itself outside Kernel's install functions.
+      encodeKernelCalls([{ data: "0xdeadbeef", to: account, value: 0n }]),
+      // A delegatecall execution.
+      encodeFunctionData({
+        abi: kernelAccountAbi,
+        args: [pad("0xff", { dir: "right", size: 32 }), "0x"],
+        functionName: "execute"
+      }),
+      // A permission signer installed on its own, outside a permission.
+      encodeKernelCalls([
+        {
+          data: encodeFunctionData({
+            abi: kernelAccountAbi,
+            args: [6n, sliceWalletKernelAddresses.webAuthnSigner, "0x"],
+            functionName: "installModule"
+          }),
+          to: account,
+          value: 0n
+        }
+      ])
+    ]) {
+      const base = createChain(8453)
+      base.setDeployed()
+      base.include(
+        operationFor(8453, (await sign(emptyLog, callData)).entries[0])
+      )
+      expect(
+        (await read(base)).unreadable.map(({ reason }) => reason),
+        callData
+      ).toEqual([expect.stringContaining("account for")])
+    }
   })
 
   test("a sponsored recovery proposal breaks the history, never slips out of it", async () => {

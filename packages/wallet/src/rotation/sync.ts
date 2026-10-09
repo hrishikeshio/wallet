@@ -7,7 +7,6 @@ import type { SliceWalletPublicClient } from "../types/account"
 import type {
   SliceWalletChainRotationHistory,
   SliceWalletReplayableUserOperation,
-  SliceWalletRotationApplied,
   SliceWalletRotationChainOutcome,
   SliceWalletRotationChainState,
   SliceWalletRotationEntry,
@@ -112,14 +111,12 @@ export const syncSliceWalletRotationChain = async ({
   groupOf = getSliceWalletRotationGroup,
   history,
   log,
-  onApplied,
   target
 }: {
   groupOf?: (chainId: number) => string
   /** The chain's own history, when already read; read here otherwise. */
   history?: readonly SliceWalletReplayableUserOperation[]
   log: SliceWalletRotationLog
-  onApplied?: (input: SliceWalletRotationApplied) => void
   target: SliceWalletRotationTarget
 }): Promise<SliceWalletRotationChainOutcome> => {
   const { chainId, client, payer } = target
@@ -216,11 +213,9 @@ export const syncSliceWalletRotationChain = async ({
     })
     if (operation === null) return outcome("unsigned")
     const { key, sequence } = splitKernelNonce(entry.nonce)
-    let transactionHash: Hex
     try {
       const included = await payer.submit(operation)
       if (!included.success) reverted.push(position)
-      transactionHash = included.transactionHash
     } catch (error) {
       if (error instanceof SliceWalletRotationUnfundedError)
         return outcome("unfunded", error.message)
@@ -253,10 +248,8 @@ export const syncSliceWalletRotationChain = async ({
           `Entry ${position}'s nonce was consumed by another operation (${describe(error)}).`
         )
       if (!event.success) reverted.push(position)
-      transactionHash = event.transactionHash
     }
     applied = position + 1
-    onApplied?.({ chainId, position, transactionHash })
   }
   return outcome("synced")
 }
@@ -270,14 +263,12 @@ export const syncSliceWalletRotationLog = ({
   groupOf,
   histories,
   log,
-  onApplied,
   targets
 }: {
   groupOf?: (chainId: number) => string
   /** Each chain's own history, when already read. */
   histories?: readonly SliceWalletChainRotationHistory[]
   log: SliceWalletRotationLog
-  onApplied?: (input: SliceWalletRotationApplied) => void
   targets: readonly SliceWalletRotationTarget[]
 }) =>
   Promise.all(
@@ -289,7 +280,6 @@ export const syncSliceWalletRotationLog = ({
         ...(groupOf === undefined ? {} : { groupOf }),
         ...(history === undefined ? {} : { history }),
         log,
-        ...(onApplied === undefined ? {} : { onApplied }),
         target
       })
     })

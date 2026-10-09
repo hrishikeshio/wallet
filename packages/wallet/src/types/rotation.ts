@@ -152,26 +152,3 @@ export type SliceWalletRotationChainOutcome = {
     | "unpaid"
     | "unsigned"
 }
-
-/** An entry mined on a chain, with the transaction that carried it. */
-export type SliceWalletRotationApplied = {
-  chainId: number
-  position: number
-  transactionHash: Hex
-}
-
-/**
- * Where an account's log is kept between devices: a cache, never the source
- * of truth. It holds only operations it read back from a mined transaction,
- * so whatever it serves validated onchain; chains rebuild the log without it.
- */
-export type SliceWalletRotationLogStore = {
-  read: (account: Address) => Promise<SliceWalletRotationLog | null>
-  /** Records an entry mined on a chain, read back from its transaction. */
-  record: (
-    input: SliceWalletRotationApplied & {
-      account: Address
-      creation: SliceWalletAccountCreation
-    }
-  ) => Promise<void>
-}

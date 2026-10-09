@@ -22,17 +22,6 @@ export { createSliceWalletAccountBundler } from "./provider/accountBundler"
 export { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 export * from "./registry"
 export * from "./rootValidator"
-export { assertSliceWalletAccountCreation } from "./rotation/creation"
-export {
-  appendSliceWalletRotationEntry,
-  mergeSliceWalletRotationLogs
-} from "./rotation/log"
-export { getSliceWalletRotationGroup } from "./rotation/operation"
-export { readSliceWalletRotationOperationFromTransaction } from "./rotation/reconstruct"
-export {
-  parseSliceWalletRotationLog,
-  serializeSliceWalletRotationLog
-} from "./rotation/serialization"
 export { parseJsonRpcPayload } from "./rpc/readPayload"
 export { signSliceWalletScopedUserOperation } from "./scopedSigning"
 export {
@@ -58,10 +47,4 @@ export type {
   SliceWalletCredentialRowClassification,
   SliceWalletRegistryCredential
 } from "./types/registry"
-export type {
-  SliceWalletAccountCreation,
-  SliceWalletReplayableUserOperation,
-  SliceWalletRotationEntry,
-  SliceWalletRotationLog
-} from "./types/rotation"
 export type { SliceWalletRpcValue } from "./types/rpc"
