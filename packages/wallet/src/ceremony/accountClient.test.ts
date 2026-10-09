@@ -127,8 +127,8 @@ const registryFetch = Object.assign(
           credentialIdHash,
           factoryVersion: "slice-kernel-v4-ep09-r1",
           publicKey,
+          recoveryGuardians: null,
           recoveryPermissionId: null,
-          recoverySignerAddress: null,
           registrationKind: "initial"
         })
       )
