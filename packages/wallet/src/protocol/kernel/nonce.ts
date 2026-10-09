@@ -2,26 +2,61 @@ import { type Address, concat, type Hex, pad, slice, toHex } from "viem"
 import { readContract } from "viem/actions"
 import type { SliceKernelClient } from "../types/kernel"
 import { kernelEntryPointNonceAbi } from "./abi"
-import { kernelEntryPoint, kernelValidationType } from "./constants"
+import {
+  kernelEntryPoint,
+  kernelValidationMode,
+  kernelValidationType
+} from "./constants"
 
 export const getKernelRootNonceKey = (customKey = 0n) => {
   assertKernelCustomKey(customKey)
   return customKey
 }
 
+/**
+ * The root's replayable key: Kernel hands the root validator the
+ * chain-agnostic UserOperation hash (mode bit 0x40), so one signature covers
+ * every chain whose operation is byte-identical. A key apart from the root's
+ * ordinary key 0, so the two sequences never interleave.
+ */
+export const getKernelReplayableRootNonceKey = (customKey = 0n) => {
+  assertKernelCustomKey(customKey)
+  return toKernelNonceKey(
+    concat([
+      toHex(kernelValidationMode.replayable, { size: 1 }),
+      toHex(kernelValidationType.root, { size: 1 }),
+      pad("0x", { size: 20 }),
+      toHex(customKey, { size: 2 })
+    ])
+  )
+}
+
+const getKernelValidationModeByte = ({
+  enable,
+  replayable
+}: {
+  enable: boolean
+  replayable: boolean
+}) =>
+  (enable ? kernelValidationMode.enable : kernelValidationMode.normal) |
+  (replayable ? kernelValidationMode.replayable : kernelValidationMode.normal)
+
 export const getKernelValidatorNonceKey = ({
   customKey = 0n,
   enable = false,
+  replayable = false,
   validator
 }: {
   customKey?: bigint
   enable?: boolean
+  /** The validator checks the chain-agnostic UserOperation hash. */
+  replayable?: boolean
   validator: Address
 }) => {
   assertKernelCustomKey(customKey)
   return toKernelNonceKey(
     concat([
-      toHex(enable ? 0x08 : 0x00, { size: 1 }),
+      toHex(getKernelValidationModeByte({ enable, replayable }), { size: 1 }),
       toHex(kernelValidationType.validator, { size: 1 }),
       validator,
       toHex(customKey, { size: 2 })
@@ -32,11 +67,14 @@ export const getKernelValidatorNonceKey = ({
 export const getKernelPermissionNonceKey = ({
   customKey = 0n,
   enable = false,
-  permissionId
+  permissionId,
+  replayable = false
 }: {
   customKey?: bigint
   enable?: boolean
   permissionId: Hex
+  /** The permission's signer checks the chain-agnostic UserOperation hash. */
+  replayable?: boolean
 }) => {
   assertKernelCustomKey(customKey)
   if (sizePermissionId(permissionId) !== 4) {
@@ -44,7 +82,7 @@ export const getKernelPermissionNonceKey = ({
   }
   return toKernelNonceKey(
     concat([
-      toHex(enable ? 0x08 : 0x00, { size: 1 }),
+      toHex(getKernelValidationModeByte({ enable, replayable }), { size: 1 }),
       toHex(kernelValidationType.permission, { size: 1 }),
       pad(permissionId, { dir: "right", size: 20 }),
       toHex(customKey, { size: 2 })
@@ -81,6 +119,16 @@ export const decodeKernelNonce = (nonce: bigint) => {
         : undefined
   }
 }
+
+/** Kernel's `isReplayable`: the operation is signed over the chain-agnostic hash. */
+export const isKernelReplayableValidationMode = (validationMode: number) =>
+  (validationMode & kernelValidationMode.replayable) !== 0
+
+/** The 192-bit EntryPoint key and the 64-bit sequence of a full nonce. */
+export const splitKernelNonce = (nonce: bigint) => ({
+  key: nonce >> 64n,
+  sequence: nonce & 0xffffffffffffffffn
+})
 
 export const getKernelEntryPointNonce = ({
   account,

@@ -6,11 +6,7 @@ import {
   type SignableMessage,
   type TypedDataDefinition
 } from "viem"
-import {
-  getUserOperationHash,
-  toSmartAccount,
-  type UserOperation
-} from "viem/account-abstraction"
+import { toSmartAccount, type UserOperation } from "viem/account-abstraction"
 import { getChainId } from "viem/actions"
 import { getAction } from "viem/utils"
 import { SliceWalletExecutionKeyRemovedError } from "../execution/utils/slicePermissionErrors"
@@ -32,6 +28,7 @@ import {
   getKernelPermissionNonceKey,
   getKernelRootNonceKey,
   getKernelStakerFactoryArgs,
+  getKernelUserOperationSigningHash,
   kernelEntryPoint,
   kernelModuleType,
   predictKernelAddress
@@ -289,10 +286,10 @@ export const createKernelV4Account = async ({
         sender: unsigned.sender ?? accountAddress,
         signature: "0x"
       } as UserOperation<"0.9">
-      const hash = getUserOperationHash({
+      // A replayable nonce makes Kernel check the chain-agnostic hash.
+      const hash = getKernelUserOperationSigningHash({
         chainId,
         entryPointAddress: entryPoint.address,
-        entryPointVersion: entryPoint.version,
         userOperation: operation
       })
       if (permission === undefined) {

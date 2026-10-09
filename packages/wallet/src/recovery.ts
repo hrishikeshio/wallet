@@ -48,14 +48,24 @@ import {
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import { createSliceWalletRootValidator } from "./rootValidator"
+import { getSliceWalletRotationNextNonce } from "./rotation/log"
+import {
+  getSliceWalletRotationNonceKey,
+  prepareSliceWalletReplayableOperationGroups
+} from "./rotation/operation"
 import type {
   CreateDeployedRecoveryPermissionAccountParameters,
   CreateRecoveryPermissionAccountParameters,
   RecoveryUserOperationGas,
   SliceRecoveryProposalStatus,
-  SliceWalletRecoveryCall
+  SliceWalletRecoveryCall,
+  SliceWalletRecoveryProposal
 } from "./types/recovery"
 import type { SliceWalletRegistryCredential } from "./types/registry"
+import type {
+  SliceWalletReplayableUserOperation,
+  SliceWalletRotationLog
+} from "./types/rotation"
 
 const timelockPolicySignatureIndex = 1
 
@@ -575,6 +585,117 @@ export const withRecoveryProposalSignature = <
       signature: await account.signUserOperation(userOperation)
     })
 })
+
+/**
+ * The recovery permission's replayable nonce key: every chain's proposals
+ * and executions share its sequence, so each is signed once for all of them.
+ */
+export const getSliceWalletRecoveryNonceKey = (permissionId: Hex) =>
+  getSliceWalletRotationNonceKey({ kind: "permission", permissionId })
+
+/**
+ * The operations that propose a recovery on every chain: one per group, a
+ * no-op at the permission's next replayable nonce that proposes `calls` at
+ * the nonce after it. Each group's `hash` is what the recovery signer (every
+ * guardian) signs once; `attachSliceWalletRecoverySignature` then completes
+ * the operation with `proposal`.
+ */
+export const prepareSliceWalletRecoveryProposal = ({
+  account,
+  calls,
+  chainGas,
+  groupOf,
+  log,
+  permissionId
+}: {
+  account: Address
+  /** What the execution will run: the rotation of the root. */
+  calls: readonly SliceWalletRecoveryCall[]
+  chainGas: readonly { chainId: number; gas: RecoveryUserOperationGas }[]
+  groupOf?: (chainId: number) => string
+  log: SliceWalletRotationLog
+  permissionId: Hex
+}) => {
+  const nonce = getSliceWalletRotationNextNonce({
+    authority: { kind: "permission", permissionId },
+    entries: log.entries
+  })
+  const proposal: SliceWalletRecoveryProposal = {
+    callData: encodeKernelCalls(calls),
+    nonce: nonce + 1n
+  }
+  return {
+    groups: prepareSliceWalletReplayableOperationGroups({
+      account,
+      callData: buildRecoveryNoOpCallData(),
+      chainGas,
+      ...(groupOf === undefined ? {} : { groupOf }),
+      nonce
+    }),
+    proposal
+  }
+}
+
+/**
+ * The operations that execute a matured proposal, one per group: exactly
+ * the callData and nonce the proposal committed to.
+ */
+export const prepareSliceWalletRecoveryExecution = ({
+  account,
+  chainGas,
+  groupOf,
+  proposal
+}: {
+  account: Address
+  chainGas: readonly { chainId: number; gas: RecoveryUserOperationGas }[]
+  groupOf?: (chainId: number) => string
+  proposal: SliceWalletRecoveryProposal
+}) =>
+  prepareSliceWalletReplayableOperationGroups({
+    account,
+    callData: proposal.callData,
+    chainGas,
+    ...(groupOf === undefined ? {} : { groupOf }),
+    nonce: proposal.nonce
+  })
+
+/**
+ * A recovery operation's full signature: the recovery permission's call
+ * policy slot (empty), its timelock slot (the proposal for a proposal, empty
+ * for an execution) and the signer's signature over the group's `hash`, as
+ * the signer module verifies it (one ECDSA signature, or M guardians'
+ * encoded by their signer). The timelock encoding lives here alone.
+ */
+export const attachSliceWalletRecoverySignature = ({
+  proposal,
+  signerSignature,
+  userOperation
+}: {
+  /** Set for a proposal: what it proposes. */
+  proposal?: SliceWalletRecoveryProposal
+  signerSignature: Hex
+  userOperation: SliceWalletReplayableUserOperation
+}): SliceWalletReplayableUserOperation => {
+  if (
+    proposal !== undefined &&
+    (userOperation.callData.toLowerCase() !==
+      buildRecoveryNoOpCallData().toLowerCase() ||
+      proposal.nonce !== userOperation.nonce + 1n)
+  ) {
+    throw new Error("A recovery proposal is a no-op proposing the next nonce.")
+  }
+  const policySignatures: Hex[] = ["0x", "0x"]
+  if (proposal !== undefined)
+    policySignatures[timelockPolicySignatureIndex] =
+      encodeRecoveryProposalSignature(proposal)
+  return {
+    ...userOperation,
+    signature: encodeKernelPermissionSignature({
+      policySignatures,
+      signerSignature
+    })
+  }
+}
 
 export const buildRecoveryCancelCall = ({
   account,

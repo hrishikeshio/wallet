@@ -1,0 +1,245 @@
+import { describe, expect, test } from "bun:test"
+import { type Address, encodeFunctionData, type Hex, numberToHex } from "viem"
+import { encodeKernelCalls } from "../kernel/execution"
+import { sliceWalletKernelAddresses } from "../protocol/constants"
+import { sliceKernelTimelockPolicyAddress } from "../protocol/execution/utils/sliceKernelAddresses"
+import { kernelTimelockPolicyCancelAbi } from "../protocol/execution/utils/slicePaymasterAbis"
+import {
+  isAcceptedSliceRecoveryCancellationUserOperation,
+  isAcceptedSliceRotationUserOperation,
+  isKernelReplayableNonce,
+  isKernelReplayablePermissionValidationNonce,
+  isKernelReplayableRootValidationNonce,
+  isKernelRootValidationNonce
+} from "../protocol/execution/utils/sliceUserOperationPolicy"
+import {
+  encodeKernelInstallPackagesCall,
+  encodeKernelPermissionUninstallCalls,
+  getKernelPermissionInstalls,
+  getKernelPermissionNonceKey,
+  getKernelReplayableRootNonceKey,
+  getKernelRootNonceKey
+} from "../protocol/kernel"
+import { kernelWebAuthnValidatorLifecycleAbi } from "../protocol/kernel/abi"
+import { createRecoveryPermission } from "../protocol/recovery"
+import type { SliceKernelPermission } from "../protocol/types/kernel"
+
+const sender = "0x7100000000000000000000000000000000000001" as Address
+const chainId = 8453
+const recovery = createRecoveryPermission({
+  chainId,
+  recoverySignerAddress: "0x5555555555555555555555555555555555555555"
+})
+const device: SliceKernelPermission = {
+  id: "0x0a0b0c0d",
+  policies: [
+    { address: sliceWalletKernelAddresses.sudoPolicy, data: "0x", kind: "sudo" }
+  ],
+  signer: {
+    ...recovery.signer,
+    address: sliceWalletKernelAddresses.webAuthnSignerV004,
+    data: "0x1234"
+  }
+}
+/** An app's session key: never a replayable change. */
+const session: SliceKernelPermission = {
+  ...device,
+  id: "0x01020304",
+  policies: [
+    {
+      address: sliceWalletKernelAddresses.rateLimitPolicy,
+      data: "0x",
+      kind: "sudo"
+    }
+  ],
+  signer: {
+    ...device.signer,
+    address: sliceWalletKernelAddresses.weightedP256Signer
+  }
+}
+
+const rootRotation = [
+  {
+    data: encodeFunctionData({
+      abi: kernelWebAuthnValidatorLifecycleAbi,
+      args: ["0x"],
+      functionName: "onUninstall"
+    }),
+    to: sliceWalletKernelAddresses.webAuthnRootValidator,
+    value: 0n
+  },
+  {
+    data: encodeFunctionData({
+      abi: kernelWebAuthnValidatorLifecycleAbi,
+      args: [`0x${"11".repeat(96)}`],
+      functionName: "onInstall"
+    }),
+    to: sliceWalletKernelAddresses.webAuthnRootValidator,
+    value: 0n
+  }
+]
+const install = (permission: SliceKernelPermission) => ({
+  data: encodeKernelInstallPackagesCall(
+    getKernelPermissionInstalls(permission)
+  ),
+  to: sender,
+  value: 0n
+})
+const cancel = {
+  data: encodeFunctionData({
+    abi: kernelTimelockPolicyCancelAbi,
+    args: [`0x${"ab".repeat(32)}`, sender, "0x", 1n],
+    functionName: "cancelProposal"
+  }),
+  to: sliceKernelTimelockPolicyAddress,
+  value: 0n
+}
+
+const rootKey = getKernelReplayableRootNonceKey()
+const replayableRoot = rootKey << 64n
+const replayableRecovery =
+  getKernelPermissionNonceKey({
+    permissionId: recovery.id,
+    replayable: true
+  }) << 64n
+
+const operation = (
+  calls: readonly { data: Hex; to: Address; value: bigint }[],
+  nonce: bigint,
+  extra: Record<string, Hex> = {}
+) => ({
+  callData: encodeKernelCalls(calls),
+  nonce: numberToHex(nonce),
+  sender,
+  ...extra
+})
+
+const accepts = (
+  calls: readonly { data: Hex; to: Address; value: bigint }[],
+  nonce = replayableRoot,
+  extra?: Record<string, Hex>
+) =>
+  isAcceptedSliceRotationUserOperation({
+    chainId,
+    userOperation: operation(calls, nonce, extra)
+  })
+
+describe("replayable rotation nonces", () => {
+  test("only the canonical rotation keys count", () => {
+    expect(isKernelReplayableRootValidationNonce(replayableRoot | 5n)).toBe(
+      true
+    )
+    expect(isKernelRootValidationNonce(replayableRoot)).toBe(false)
+    expect(isKernelReplayableRootValidationNonce(getKernelRootNonceKey())).toBe(
+      false
+    )
+    // Root ignores the validator bytes: any but the all-zero key is refused.
+    expect(isKernelReplayableRootValidationNonce((rootKey | 1n) << 64n)).toBe(
+      false
+    )
+    expect(
+      isKernelReplayablePermissionValidationNonce(replayableRecovery)
+    ).toBe(true)
+    expect(
+      isKernelReplayablePermissionValidationNonce(
+        getKernelPermissionNonceKey({ permissionId: recovery.id }) << 64n
+      )
+    ).toBe(false)
+    expect(
+      isKernelReplayablePermissionValidationNonce(
+        getKernelPermissionNonceKey({
+          customKey: 1n,
+          permissionId: recovery.id,
+          replayable: true
+        }) << 64n
+      )
+    ).toBe(false)
+    expect(isKernelReplayableNonce(replayableRecovery)).toBe(true)
+    expect(isKernelReplayableNonce(0n)).toBe(false)
+  })
+})
+
+describe("replayable rotation admission", () => {
+  test("accepts root rotation, recovery and device changes, and cancellation", () => {
+    expect(accepts(rootRotation)).toBe(true)
+    expect(accepts(rootRotation, replayableRecovery)).toBe(true)
+    expect(accepts([install(recovery)])).toBe(true)
+    expect(
+      accepts([
+        install(recovery),
+        ...encodeKernelPermissionUninstallCalls(sender, device)
+      ])
+    ).toBe(true)
+    expect(accepts([install(device)])).toBe(true)
+    expect(accepts([cancel])).toBe(true)
+  })
+
+  test("refuses anything an app is granted, or any other call", () => {
+    expect(accepts([install(session)])).toBe(false)
+    expect(accepts(encodeKernelPermissionUninstallCalls(sender, session))).toBe(
+      false
+    )
+    expect(
+      accepts([
+        {
+          data: "0x",
+          to: "0x9999999999999999999999999999999999999999",
+          value: 1n
+        }
+      ])
+    ).toBe(false)
+    // A recovery whose call policy allows more than rotation.
+    expect(
+      accepts([
+        install({
+          ...recovery,
+          policies: [
+            { ...recovery.policies[0], data: "0x1234" } as never,
+            recovery.policies[1] as never
+          ]
+        })
+      ])
+    ).toBe(false)
+  })
+
+  test("refuses a chain-bound or non-canonical key, a deployment or a paymaster", () => {
+    expect(accepts(rootRotation, 0n)).toBe(false)
+    expect(
+      accepts(
+        rootRotation,
+        getKernelPermissionNonceKey({
+          enable: true,
+          permissionId: recovery.id,
+          replayable: true
+        }) << 64n
+      )
+    ).toBe(false)
+    expect(
+      accepts(rootRotation, replayableRoot, {
+        factory: sliceWalletKernelAddresses.factory,
+        factoryData: "0x1234"
+      })
+    ).toBe(false)
+    expect(
+      accepts(rootRotation, replayableRoot, {
+        paymaster: "0x2222222222222222222222222222222222222222"
+      })
+    ).toBe(false)
+  })
+
+  test("a cancellation may be replayable, never sponsored", () => {
+    const cancellation = (nonce: bigint, extra?: Record<string, Hex>) =>
+      isAcceptedSliceRecoveryCancellationUserOperation({
+        chainId,
+        userOperation: operation([cancel], nonce, extra)
+      })
+    expect(cancellation(0n)).toBe(true)
+    expect(cancellation(replayableRoot)).toBe(true)
+    expect(
+      cancellation(replayableRoot, {
+        paymaster: "0x2222222222222222222222222222222222222222"
+      })
+    ).toBe(false)
+    expect(cancellation(replayableRecovery)).toBe(false)
+  })
+})

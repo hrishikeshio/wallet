@@ -34,6 +34,7 @@ import {
   kernelWebAuthnValidatorLifecycleAbi
 } from "../../kernel/abi"
 import { kernelPermissionExecuteSelector } from "../../kernel/permission"
+import { createRecoveryCallPolicy } from "../../recovery"
 import type {
   SliceCallsBatchClassification,
   SliceCallsBatchClassified,
@@ -296,6 +297,102 @@ const isAcceptedRecoveryTimelockCancelCall = ({
     return false
   }
 }
+
+/**
+ * The permissions a replayable change may install or remove: recovery (its
+ * rotation-only call policy and timelock, an ECDSA signer) and a device
+ * passkey (sudo, a WebAuthn signer). Nothing an app is granted.
+ */
+const rotationPermissionShapes = [
+  {
+    policies: [
+      sliceWalletKernelAddresses.callPolicyV005,
+      sliceWalletKernelAddresses.timelockPolicy
+    ],
+    signer: sliceWalletKernelAddresses.ecdsaSigner
+  },
+  {
+    policies: [sliceWalletKernelAddresses.sudoPolicy],
+    signer: sliceWalletKernelAddresses.webAuthnSignerV004
+  }
+] as const
+const rotationPermissionModules = rotationPermissionShapes.flatMap(
+  ({ policies, signer }) => [...policies, signer]
+)
+
+const isAcceptedRotationPermissionCall = ({
+  call,
+  chainId,
+  sender
+}: {
+  call: SliceSmartAccountCall
+  chainId: number
+  sender: Address
+}) => {
+  if (call.value !== 0n || !isAddressEqual(call.target, sender)) return false
+  try {
+    const decoded = decodeFunctionData({
+      abi: kernelValidationManagementAbi,
+      data: call.data
+    })
+    if (decoded.functionName === "uninstallModule") {
+      const [moduleType, module] = decoded.args
+      return (
+        (moduleType === 5n || moduleType === 6n) &&
+        rotationPermissionModules.some((candidate) =>
+          isAddressEqual(candidate, module)
+        )
+      )
+    }
+    if (decoded.functionName !== "installModule") return false
+    const [packages] = decoded.args
+    const signer = packages.at(-1)
+    const shape = rotationPermissionShapes.find(
+      (candidate) =>
+        signer !== undefined && isAddressEqual(candidate.signer, signer.module)
+    )
+    if (
+      shape === undefined ||
+      packages.length !== shape.policies.length + 1 ||
+      !packages.every(isAcceptedKernelInstall) ||
+      !shape.policies.every((policy, index) => {
+        const install = packages[index]
+        return (
+          install !== undefined &&
+          install.moduleType === 5n &&
+          isAddressEqual(install.module, policy)
+        )
+      })
+    )
+      return false
+    // A recovery's call policy is the rotation-only one, nothing broader.
+    const callPolicy = packages.find((install) =>
+      isAddressEqual(install.module, sliceWalletKernelAddresses.callPolicyV005)
+    )
+    return (
+      callPolicy === undefined ||
+      (size(callPolicy.moduleData) > 32 &&
+        slice(callPolicy.moduleData, 32).toLowerCase() ===
+          createRecoveryCallPolicy({ chainId }).data.toLowerCase())
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether a call may run in Kernel's replayable mode, signed once for every
+ * chain: rotating the WebAuthn root, installing or removing a recovery or
+ * device permission, or cancelling the account's own recovery proposal.
+ * Every other call stays chain-bound.
+ */
+export const isAcceptedSliceRotationCall = (
+  call: SliceSmartAccountCall,
+  { chainId, sender }: { chainId: number; sender: Address }
+) =>
+  isAcceptedWebAuthnRootLifecycleCall({ call }) ||
+  isAcceptedRecoveryTimelockCancelCall({ call, sender }) ||
+  isAcceptedRotationPermissionCall({ call, chainId, sender })
 
 /**
  * Classifies a call against the static Slice policy. Dynamic slicer-address

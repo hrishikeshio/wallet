@@ -25,13 +25,22 @@ import {
 } from "viem/account-abstraction"
 import { sliceWalletChainManifests } from "../../chains"
 import { kernelFactoryAbi } from "../../kernel/abi"
-import { kernelValidationType } from "../../kernel/constants"
+import {
+  kernelValidationMode,
+  kernelValidationType
+} from "../../kernel/constants"
 import {
   sliceWalletDeploymentProfiles,
   sliceWalletKernelV4Ep09R1DeploymentProfileId
 } from "../../kernel/deploymentProfiles"
 import { decodeKernelStakerFactoryArgs } from "../../kernel/factory"
-import { decodeKernelNonce } from "../../kernel/nonce"
+import {
+  decodeKernelNonce,
+  getKernelPermissionNonceKey,
+  getKernelReplayableRootNonceKey,
+  isKernelReplayableValidationMode,
+  splitKernelNonce
+} from "../../kernel/nonce"
 import type { SliceCheckoutSpendIntent } from "../../types/commerce"
 import type {
   JsonObject,
@@ -49,7 +58,8 @@ import {
   classifySliceSmartAccountCall,
   classifySliceSmartAccountCallsBatch,
   getSliceCheckoutSpendIntentFromCalls,
-  isAcceptedSliceCallsOutcome
+  isAcceptedSliceCallsOutcome,
+  isAcceptedSliceRotationCall
 } from "./sliceCallPolicy"
 import { sliceKernelTimelockPolicyAddress } from "./sliceKernelAddresses"
 import {
@@ -822,8 +832,88 @@ export const isKernelRootValidationNonce = (nonce: bigint) => {
 }
 
 /**
+ * The root's replayable rotation key, exactly: Kernel checks the
+ * chain-agnostic hash (mode 0x40), so the signature serves every chain. Root
+ * ignores the validator bytes, so only the canonical all-zero key is taken.
+ */
+export const isKernelReplayableRootValidationNonce = (nonce: bigint) =>
+  splitKernelNonce(nonce).key === getKernelReplayableRootNonceKey()
+
+/** A permission's replayable rotation key, exactly (its canonical form). */
+export const isKernelReplayablePermissionValidationNonce = (nonce: bigint) => {
+  const { permissionId, validationMode, validationType } =
+    getKernelNonceValidation(nonce)
+  return (
+    validationMode === kernelValidationMode.replayable &&
+    validationType === kernelValidationType.permission &&
+    permissionId !== undefined &&
+    splitKernelNonce(nonce).key ===
+      getKernelPermissionNonceKey({ permissionId, replayable: true })
+  )
+}
+
+/** Any replayable validation mode, canonical or not. */
+export const isKernelReplayableNonce = (nonce: bigint) =>
+  isKernelReplayableValidationMode(
+    getKernelNonceValidation(nonce).validationMode
+  )
+
+const hasPaymaster = (userOperation: SliceUserOperation) =>
+  [
+    userOperation.paymaster,
+    userOperation.paymasterData,
+    userOperation.paymasterAndData,
+    userOperation.paymasterVerificationGasLimit,
+    userOperation.paymasterPostOpGasLimit
+  ].some((value) => value !== undefined && value !== null && value !== "0x")
+
+/**
+ * A replayable rotation, signed once for every chain: a root or permission
+ * rotation key, no deployment or paymaster (those bytes differ by chain), and
+ * only calls that rotate the root, install or remove a recovery or device
+ * permission, or cancel the account's own recovery proposal.
+ */
+export const isAcceptedSliceRotationUserOperation = ({
+  chainId,
+  userOperation
+}: {
+  chainId: string | number
+  userOperation: SliceUserOperation
+}) => {
+  const parsedChainId = parseSliceChainId(chainId)
+  const nonce = parseUserOperationNonce(userOperation.nonce)
+  if (
+    parsedChainId === null ||
+    nonce === null ||
+    !(
+      isKernelReplayableRootValidationNonce(nonce) ||
+      isKernelReplayablePermissionValidationNonce(nonce)
+    ) ||
+    hasDeploymentArgs(userOperation) ||
+    userOperation.factoryData !== undefined ||
+    userOperation.eip7702Auth !== undefined ||
+    hasPaymaster(userOperation)
+  ) {
+    return false
+  }
+  const calls = getSliceSmartAccountCalls(userOperation.callData)
+  return (
+    calls !== null &&
+    calls.length > 0 &&
+    calls.length <= maxAcceptedSliceCallsPerBatch &&
+    calls.every((call) =>
+      isAcceptedSliceRotationCall(call, {
+        chainId: parsedChainId,
+        sender: userOperation.sender
+      })
+    )
+  )
+}
+
+/**
  * Narrow policy for the ID recovery surface. It accepts only root-authorized,
- * zero-value cancellations of recovery proposals for the sender itself.
+ * zero-value cancellations of recovery proposals for the sender itself:
+ * chain-bound, or replayable on the root's rotation key without a paymaster.
  */
 export const isAcceptedSliceRecoveryCancellationUserOperation = ({
   chainId,
@@ -835,7 +925,16 @@ export const isAcceptedSliceRecoveryCancellationUserOperation = ({
   const parsedChainId = parseSliceChainId(chainId)
   if (parsedChainId === null) return false
   const nonce = parseUserOperationNonce(userOperation.nonce)
-  if (nonce === null || !isKernelRootValidationNonce(nonce)) {
+  if (
+    nonce === null ||
+    !(
+      isKernelRootValidationNonce(nonce) ||
+      isKernelReplayableRootValidationNonce(nonce)
+    ) ||
+    // A replayable cancellation is one operation for every chain.
+    (isKernelReplayableRootValidationNonce(nonce) &&
+      hasPaymaster(userOperation))
+  ) {
     return false
   }
 

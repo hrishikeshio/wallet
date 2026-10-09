@@ -29,8 +29,10 @@ import {
 import {
   decodeKernelNonce,
   encodeKernelPermissionUninstallCalls,
+  getKernelChainAgnosticUserOperationHash,
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
+  getKernelReplayableRootNonceKey,
   getKernelValidatorNonceKey,
   kernelAccountAbi,
   kernelEntryPoint,
@@ -364,6 +366,41 @@ describe("internal Kernel v4 adapter", () => {
       "0x1bc322d0c27ca2860eb220ef149ef71573a526b9c8d3f945f512398ef65de99f"
     )
     expect(account.entryPoint).toEqual(kernelEntryPoint)
+  })
+
+  test("signs a replayable nonce over the chain-agnostic hash", async () => {
+    const signed: `0x${string}`[] = []
+    const validator = createValidator(async (hash) => {
+      signed.push(hash)
+      return "0x1234"
+    })
+    const account = await createKernelV4Account({
+      address: accountAddress,
+      client,
+      factory: sliceWalletKernelAddresses.factory,
+      implementation: sliceWalletKernelAddresses.implementation,
+      rootValidator: validator,
+      staker: null
+    })
+    const operation = {
+      callData: "0x",
+      callGasLimit: 100_000n,
+      maxFeePerGas: 2_000_000_000n,
+      maxPriorityFeePerGas: 1_000_000_000n,
+      nonce: getKernelReplayableRootNonceKey() << 64n,
+      preVerificationGas: 30_000n,
+      sender: accountAddress,
+      signature: "0x",
+      verificationGasLimit: 200_000n
+    } satisfies UserOperation<"0.9">
+
+    await account.signUserOperation({ ...operation, chainId: base.id })
+    expect(signed).toEqual([
+      getKernelChainAgnosticUserOperationHash({
+        entryPointAddress: kernelEntryPoint.address,
+        userOperation: operation
+      })
+    ])
   })
 
   test("matches Kernel ERC-1271 personal-sign and ERC-7739 vectors", async () => {

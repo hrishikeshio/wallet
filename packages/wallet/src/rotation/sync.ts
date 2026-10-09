@@ -1,0 +1,218 @@
+import { type Address, getAbiItem, type Hex } from "viem"
+import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
+import { getCode, getLogs } from "viem/actions"
+import { getAction } from "viem/utils"
+import { getKernelEntryPointNonce, splitKernelNonce } from "../protocol/kernel"
+import type { SliceWalletPublicClient } from "../types/account"
+import type {
+  SliceWalletRotationApplied,
+  SliceWalletRotationChainOutcome,
+  SliceWalletRotationChainState,
+  SliceWalletRotationEntry,
+  SliceWalletRotationLog,
+  SliceWalletRotationTarget
+} from "../types/rotation"
+import { SliceWalletRotationUnfundedError } from "./errors"
+import {
+  getSliceWalletRotationLogKeys,
+  planSliceWalletRotationChain
+} from "./log"
+import {
+  getSliceWalletReplayableEntryPointHash,
+  getSliceWalletRotationGroup,
+  getSliceWalletRotationOperation
+} from "./operation"
+
+/** A chain's code and EntryPoint nonces for the keys the log uses. */
+export const readSliceWalletRotationChainState = async ({
+  account,
+  chainId,
+  client,
+  entries
+}: {
+  account: Address
+  chainId: number
+  client: SliceWalletPublicClient
+  entries: readonly SliceWalletRotationEntry[]
+}): Promise<SliceWalletRotationChainState> => {
+  const keys = getSliceWalletRotationLogKeys(entries)
+  const [code, nonces] = await Promise.all([
+    getAction(client, getCode, "getCode")({ address: account }),
+    Promise.all(
+      keys.map(
+        async (key) =>
+          [
+            key,
+            await getKernelEntryPointNonce({ account, client, key })
+          ] as const
+      )
+    )
+  ])
+  return {
+    chainId,
+    deployed: code !== undefined && code !== "0x",
+    nonces: new Map(nonces)
+  }
+}
+
+const userOperationEvent = getAbiItem({
+  abi: entryPoint09Abi,
+  name: "UserOperationEvent"
+})
+
+/** The EntryPoint's record of an operation by its hash, if it was mined. */
+export const findSliceWalletUserOperationEvent = async ({
+  client,
+  userOperationHash
+}: {
+  client: SliceWalletPublicClient
+  userOperationHash: Hex
+}) => {
+  const [log] = await getAction(
+    client,
+    getLogs,
+    "getLogs"
+  )({
+    address: entryPoint09Address,
+    args: { userOpHash: userOperationHash },
+    event: userOperationEvent,
+    fromBlock: "earliest",
+    toBlock: "latest"
+  })
+  return log === undefined || log.transactionHash === null
+    ? null
+    : {
+        success: log.args.success === true,
+        transactionHash: log.transactionHash
+      }
+}
+
+const describe = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
+
+/**
+ * Brings one chain up to the log: deploys the account's creation where it
+ * has no code, then sends each missing entry in order, one mined operation
+ * at a time. EntryPoint validates every operation of a bundle before running
+ * any, so an entry whose signer the previous one installed can't share its
+ * bundle. Stops at the first entry the chain can't take.
+ */
+export const syncSliceWalletRotationChain = async ({
+  groupOf = getSliceWalletRotationGroup,
+  log,
+  onApplied,
+  target
+}: {
+  groupOf?: (chainId: number) => string
+  log: SliceWalletRotationLog
+  onApplied?: (input: SliceWalletRotationApplied) => void
+  target: SliceWalletRotationTarget
+}): Promise<SliceWalletRotationChainOutcome> => {
+  const { chainId, client, payer } = target
+  const read = () =>
+    readSliceWalletRotationChainState({
+      account: log.account,
+      chainId,
+      client,
+      entries: log.entries
+    })
+  const plan = planSliceWalletRotationChain({
+    entries: log.entries,
+    state: await read()
+  })
+  if (plan.status === "synced")
+    return { applied: log.entries.length, chainId, status: "synced" }
+  if (plan.status === "diverged")
+    return { applied: 0, chainId, error: plan.reason, status: "diverged" }
+  let applied = plan.next
+  const reverted: number[] = []
+  const outcome = (
+    status: SliceWalletRotationChainOutcome["status"],
+    error?: string
+  ): SliceWalletRotationChainOutcome => ({
+    applied,
+    chainId,
+    ...(error === undefined ? {} : { error }),
+    ...(reverted.length === 0 ? {} : { reverted }),
+    status
+  })
+  if (payer === null) return outcome("unpaid")
+  if (plan.deploy) {
+    if (payer.deploy === undefined) return outcome("undeployed")
+    try {
+      await payer.deploy(log.creation)
+    } catch (error) {
+      // Someone else's deployment of the same creation counts.
+      if (!(await read()).deployed) return outcome("failed", describe(error))
+    }
+  }
+  for (const [position, entry] of log.entries.entries()) {
+    if (position < applied) continue
+    const operation = getSliceWalletRotationOperation({
+      chainId,
+      entry,
+      groupOf
+    })
+    if (operation === null) return outcome("unsigned")
+    const { key, sequence } = splitKernelNonce(entry.nonce)
+    let transactionHash: Hex
+    try {
+      const included = await payer.submit(operation)
+      if (!included.success) reverted.push(position)
+      transactionHash = included.transactionHash
+    } catch (error) {
+      if (error instanceof SliceWalletRotationUnfundedError)
+        return outcome("unfunded", error.message)
+      const consumed = splitKernelNonce(
+        await getKernelEntryPointNonce({ account: log.account, client, key })
+      ).sequence
+      if (consumed <= sequence) return outcome("failed", describe(error))
+      // The nonce is used: by this entry (its confirmation was lost), or by
+      // another operation, and then the chain no longer follows the log.
+      const event = await findSliceWalletUserOperationEvent({
+        client,
+        userOperationHash: getSliceWalletReplayableEntryPointHash({
+          chainId,
+          userOperation: operation
+        })
+      })
+      if (event === null)
+        return outcome(
+          "diverged",
+          `Entry ${position}'s nonce was consumed by another operation (${describe(error)}).`
+        )
+      if (!event.success) reverted.push(position)
+      transactionHash = event.transactionHash
+    }
+    applied = position + 1
+    onApplied?.({ chainId, position, transactionHash })
+  }
+  return outcome("synced")
+}
+
+/**
+ * Applies the log on every chain at once: each chain gets its missing
+ * entries right away, so an old key loses its power everywhere as soon as
+ * each chain can include the change.
+ */
+export const syncSliceWalletRotationLog = ({
+  groupOf,
+  log,
+  onApplied,
+  targets
+}: {
+  groupOf?: (chainId: number) => string
+  log: SliceWalletRotationLog
+  onApplied?: (input: SliceWalletRotationApplied) => void
+  targets: readonly SliceWalletRotationTarget[]
+}) =>
+  Promise.all(
+    targets.map((target) =>
+      syncSliceWalletRotationChain({
+        ...(groupOf === undefined ? {} : { groupOf }),
+        log,
+        ...(onApplied === undefined ? {} : { onApplied }),
+        target
+      })
+    )
+  )

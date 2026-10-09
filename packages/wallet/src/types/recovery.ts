@@ -71,6 +71,16 @@ export type SliceWalletRecoveryCall = {
   value: bigint
 }
 
+/**
+ * What a recovery proposal commits to: the execution's callData and the
+ * nonce it runs at, the proposal's own nonce plus one, on the recovery
+ * permission's replayable key.
+ */
+export type SliceWalletRecoveryProposal = {
+  callData: Hex
+  nonce: bigint
+}
+
 export type SliceWalletRecoveryJsonValue =
   | boolean
   | null
