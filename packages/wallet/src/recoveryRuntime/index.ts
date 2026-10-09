@@ -1,5 +1,6 @@
 export * from "./accounts"
 export * from "./completion"
+export * from "./errors"
 export * from "./execution"
 export * from "./flow"
 export * from "./progress"

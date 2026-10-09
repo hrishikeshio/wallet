@@ -178,39 +178,12 @@ export const getSliceWalletRecoveryStepFunding = ({
 }
 
 /**
- * Which chains starting proposes on. A recovery whose live proposals reached
- * only some chains resumes: its passkey is reused for the rest. Otherwise
- * (none was sent, or one was cancelled or expired) it starts over on every
- * chain. `proposal` is the state of the proposal recorded for a chain.
- */
-export const planSliceWalletRecoveryStart = (
-  chains: readonly Pick<
-    SliceWalletRecoveryChainStatus,
-    "blockTimestamp" | "chainId" | "proposal"
-  >[]
-) => {
-  const live = ({ blockTimestamp, proposal }: (typeof chains)[number]) =>
-    proposal?.status === "executed" ||
-    (proposal?.status === "pending" &&
-      (proposal.validUntil === 0n || blockTimestamp <= proposal.validUntil))
-  const ended = (chain: (typeof chains)[number]) =>
-    chain.proposal?.status === "cancelled" ||
-    (chain.proposal?.status === "pending" && !live(chain))
-  const resume = chains.some(live) && !chains.some(ended)
-  return {
-    chainIds: chains
-      .filter((chain) => !resume || !live(chain))
-      .map(({ chainId }) => chainId),
-    resume
-  }
-}
-
-/**
  * The transactions each chain sends from the payer's address in `stage`.
- * Starting proposes on every chain still without a live proposal. Finishing
- * rotates the root wherever it hasn't landed, signs every app out on the
- * authorization chain when requested and not yet confirmed, and adds any
- * the host's own completion sends there.
+ * Starting deploys the account where it has no code and records the
+ * proposal wherever it isn't yet. Finishing runs the rotation wherever it
+ * hasn't, signs every app out on the authorization chain when requested and
+ * not yet confirmed, and adds any the host's own completion sends there.
+ * Replays of the account's earlier changes on a chain behind come on top.
  */
 export const countSliceWalletRecoveryStepOperations = ({
   completionOperations = () => 0,
@@ -227,14 +200,15 @@ export const countSliceWalletRecoveryStepOperations = ({
     chain,
     operations:
       stage === "start"
-        ? planSliceWalletRecoveryStart(status.chains).chainIds.includes(
-            chain.chainId
-          )
-          ? 1
+        ? chain.request === null ||
+          chain.request === "requested" ||
+          chain.request === "cancelled" ||
+          chain.request === "expired"
+          ? (chain.deployed ? 0 : 1) + 1
           : 0
         : stage === "finish"
           ? (status.recoveredRoot === null &&
-            chain.proposal?.status !== "executed" &&
+            chain.request !== "executed" &&
             !chain.recovered
               ? 1
               : 0) +

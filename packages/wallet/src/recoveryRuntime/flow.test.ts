@@ -9,6 +9,7 @@ import type {
 import {
   createSliceWalletRecoveryFlow,
   createSliceWalletRecoveryNotice,
+  createSliceWalletRecoveryUnavailableNotice,
   describeSliceWalletRecoveryEndedProposal,
   describeSliceWalletRecoveryError,
   isSliceWalletRecoveryPollDue
@@ -20,13 +21,7 @@ const pending = {
   account,
   credentialId: "replacement-passkey",
   credentialPublicKey: key,
-  proposals: [1, 8453].map((chainId) => ({
-    callData: key,
-    chainId,
-    nonce: "1",
-    permissionId: key,
-    submissionHash: key
-  }))
+  proposal: { callData: key, nonce: "1", permissionId: key }
 } satisfies SliceWalletPendingRecovery
 const root = {
   account,
@@ -51,9 +46,7 @@ const chain = (
   },
   deployed: true,
   funding: {
-    depositShortfall: 0n,
     maxFeePerGas: 1n,
-    maxPriorityFeePerGas: 1n,
     operationGas: {
       callGasLimit: 1n,
       preVerificationGas: 1n,
@@ -63,11 +56,13 @@ const chain = (
   },
   proposal: null,
   recovered: false,
+  request: null,
   ...overrides
 })
 const initial = (): SliceWalletRecoveryRuntimeStatus => ({
   authorizationInvalidationConfirmed: false,
   blockTimestamp: 100n,
+  cancelled: false,
   chains: [chain(1), chain(8453)],
   completed: false,
   config: { delaySec: 100, initialized: true },
@@ -75,6 +70,7 @@ const initial = (): SliceWalletRecoveryRuntimeStatus => ({
   proposal: null,
   recoveredRoot: null,
   guardianAddress: account,
+  payerAddress: account,
   signer: "key"
 })
 const ready = (): SliceWalletRecoveryRuntimeStatus => ({
@@ -347,6 +343,32 @@ describe("guided recovery flow", () => {
         blockTimestamp: 401n
       })
     ).toContain("expired")
+    // A burned nonce ends it too, with no proposal state to show it.
+    expect(
+      describeSliceWalletRecoveryEndedProposal({
+        ...ready(),
+        cancelled: true,
+        proposal: { status: "none", validAfter: 0n, validUntil: 0n }
+      })
+    ).toContain("cancelled")
+  })
+
+  test("starts over only once a recovery ended, and says so", async () => {
+    const ended = fixture({ ...ready(), cancelled: true, proposal: null })
+    await ended.flow.start()
+    expect(ended.runtime.propose).toHaveBeenCalledWith({ restart: true })
+    const fresh = fixture()
+    await fresh.flow.start()
+    expect(fresh.runtime.propose).toHaveBeenCalledWith(undefined)
+    expect(
+      createSliceWalletRecoveryUnavailableNotice([
+        "Ethereum",
+        "OP Mainnet",
+        "Base"
+      ]).message
+    ).toBe(
+      "Recovery isn’t set up on Ethereum, OP Mainnet and Base for this account, so it can’t be recovered with this key or wallet."
+    )
   })
 
   test("reports passkey cancellations and timeouts as cancellations, not network failures", () => {

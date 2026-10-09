@@ -57,8 +57,7 @@ const credential = {
 /** A wallet whose provider signs with a local key, as an extension would. */
 const providerFor = (
   account = wallet,
-  calls: { method: string; params?: unknown }[] = [],
-  chain: { id: number; known: boolean } = { id: base.id, known: true }
+  calls: { method: string; params?: unknown }[] = []
 ) =>
   ({
     request: async ({
@@ -69,7 +68,7 @@ const providerFor = (
       params?: readonly unknown[]
     }) => {
       calls.push({ method, params })
-      if (method === "eth_chainId") return `0x${chain.id.toString(16)}`
+      if (method === "eth_chainId") return `0x${base.id.toString(16)}`
       if (method === "eth_requestAccounts" || method === "eth_accounts")
         return [account.address]
       if (method === "personal_sign") {
@@ -86,21 +85,6 @@ const providerFor = (
           primaryType,
           types: messageTypes
         })
-      }
-      if (method === "wallet_switchEthereumChain") {
-        if (!chain.known)
-          throw Object.assign(new Error("Unrecognized chain ID"), {
-            code: 4902
-          })
-        chain.id = Number.parseInt(
-          (params as [{ chainId: Hex }])[0].chainId,
-          16
-        )
-        return null
-      }
-      if (method === "wallet_addEthereumChain") {
-        chain.known = true
-        return null
       }
       throw new Error(`Unexpected wallet request ${method}`)
     }
@@ -128,25 +112,28 @@ describe("recovery wallet signer", () => {
     )
   })
 
-  it("moves the wallet to the recovery's network, adding it when unknown", async () => {
+  it("signs a replayable finalization with no chain in its domain, and never transacts", async () => {
     const calls: { method: string }[] = []
-    const chain = { id: 1, known: false }
     const signer = createSliceWalletRecoveryWalletSigner({
       address: wallet.address,
       chain: base,
-      provider: providerFor(wallet, calls, chain)
+      provider: providerFor(wallet, calls)
     })
-    await signer.prepareTransaction()
-    expect(chain.id).toBe(base.id)
-    expect(calls.map(({ method }) => method)).toEqual([
-      "eth_chainId",
-      "wallet_switchEthereumChain",
-      "wallet_addEthereumChain",
-      "wallet_switchEthereumChain"
-    ])
-    calls.length = 0
-    await signer.prepareTransaction()
-    expect(calls.map(({ method }) => method)).toEqual(["eth_chainId"])
+    const typedData = getSliceWalletRecoveryFinalizationTypedData({
+      configurationEpoch: 1n,
+      replayable: true,
+      signerModule: deployment.manifest.contracts.weightedEcdsaSigner.address,
+      userOperationHash: `0x${"cd".repeat(32)}`
+    })
+    expect("chainId" in typedData.domain).toBe(false)
+    const signature = await signer.account.signTypedData(typedData)
+    expect(await recoverTypedDataAddress({ ...typedData, signature })).toBe(
+      wallet.address
+    )
+    await expect(
+      signer.account.signTransaction({ to: wallet.address })
+    ).rejects.toThrow("doesn’t transact")
+    expect(calls.map(({ method }) => method)).toEqual(["eth_signTypedData_v4"])
   })
 
   it("lists the browser's wallets, falling back to the injected one", async () => {

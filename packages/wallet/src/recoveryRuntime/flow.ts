@@ -40,7 +40,7 @@ export const describeSliceWalletRecoveryEndedProposal = (
 ) =>
   status.pending === null
     ? null
-    : status.proposal?.status === "cancelled"
+    : status.cancelled || status.proposal?.status === "cancelled"
       ? "Your recovery was cancelled with one of the account’s passkeys. You can start it again."
       : status.proposal?.status === "pending" &&
           status.proposal.validUntil !== 0n &&
@@ -106,7 +106,11 @@ export const createSliceWalletRecoveryUnavailableNotice = (
   chainNames: readonly string[]
 ) =>
   createSliceWalletRecoveryNotice(
-    `Recovery isn’t set up on ${chainNames.join(" and ")} for this account, so it can’t be recovered with this key or wallet.`
+    `Recovery isn’t set up on ${
+      chainNames.length <= 1
+        ? (chainNames[0] ?? "")
+        : `${chainNames.slice(0, -1).join(", ")} and ${chainNames.at(-1)}`
+    } for this account, so it can’t be recovered with this key or wallet.`
   )
 
 /** A failure in words, with the original message kept as its detail. */
@@ -300,7 +304,13 @@ export const createSliceWalletRecoveryFlow = ({
             missing.map(({ chainName }) => chainName)
           )
         if (getSliceWalletRecoveryStage(status) !== "start") return
-        await runtime.propose()
+        // Starting again after a cancelled or expired recovery is the
+        // person's choice, made here: only then is the old request dropped.
+        await runtime.propose(
+          describeSliceWalletRecoveryEndedProposal(status) === null
+            ? undefined
+            : { restart: true }
+        )
         await read()
       })
   }

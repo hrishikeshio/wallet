@@ -39,7 +39,8 @@ const readAddress = (value: unknown, field: string) => {
   return getAddress(value)
 }
 
-const serializeOperation = (
+/** One replayable operation as JSON: quantities as hex strings. */
+export const serializeSliceWalletReplayableUserOperation = (
   userOperation: SliceWalletReplayableUserOperation
 ) =>
   Object.fromEntries([
@@ -49,7 +50,10 @@ const serializeOperation = (
     ...quantityFields.map((field) => [field, toHex(userOperation[field])])
   ]) as Record<string, string>
 
-const parseOperation = (value: unknown): SliceWalletReplayableUserOperation => {
+/** One replayable operation read back from JSON, its fields checked. */
+export const parseSliceWalletReplayableUserOperation = (
+  value: unknown
+): SliceWalletReplayableUserOperation => {
   if (!isRecord(value))
     throw new Error("A rotation operation is not an object.")
   const quantities = Object.fromEntries(
@@ -77,7 +81,7 @@ export const serializeSliceWalletRotationLog = (
     nonce: toHex(entry.nonce),
     operations: entry.operations.map(({ group, userOperation }) => ({
       group,
-      userOperation: serializeOperation(userOperation)
+      userOperation: serializeSliceWalletReplayableUserOperation(userOperation)
     }))
   }))
 })
@@ -110,7 +114,9 @@ export const parseSliceWalletRotationLog = (
             throw new Error("A rotation entry's operation is not an object.")
           return {
             group: operation.group,
-            userOperation: parseOperation(operation.userOperation)
+            userOperation: parseSliceWalletReplayableUserOperation(
+              operation.userOperation
+            )
           }
         })
       }

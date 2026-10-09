@@ -13,27 +13,11 @@ import type {
   SliceWalletRecoveryWalletSigner
 } from "../types/recoveryRuntime"
 
-/** A wallet answers 4902 for a network it does not know yet. */
-const isUnknownChain = (error: unknown) => {
-  const seen = new Set<unknown>()
-  for (
-    let current = error;
-    typeof current === "object" && current !== null && !seen.has(current);
-    current = (current as { cause?: unknown }).cause
-  ) {
-    seen.add(current)
-    if ((current as { code?: unknown }).code === 4902) return true
-    if (current instanceof Error && /unrecognized chain/i.test(current.message))
-      return true
-  }
-  return false
-}
-
 /**
- * A recovery wallet as the signing guardian: it signs typed data with its
- * own key (`eth_signTypedData_v4`), as WeightedECDSASigner checks guardians,
- * signs the registry lookup as a personal message, and sends the recovery
- * transactions itself, on the recovery's network.
+ * A recovery wallet as a guardian: it signs typed data with its own key
+ * (`eth_signTypedData_v4`), as WeightedECDSASigner checks guardians, and
+ * signs the registry lookup as a personal message. It never transacts: the
+ * host's payer sends every recovery transaction.
  */
 export const createSliceWalletRecoveryWalletSigner = ({
   address,
@@ -50,32 +34,23 @@ export const createSliceWalletRecoveryWalletSigner = ({
     chain,
     transport: custom(provider)
   })
-  const account = toAccount({
-    address: signerAddress,
-    signMessage: ({ message }) =>
-      walletClient.signMessage({ account: signerAddress, message }),
-    signTransaction: async () => {
-      throw new Error("The recovery wallet sends its own transactions.")
-    },
-    signTypedData: (typedData) =>
-      walletClient.signTypedData({
-        ...(typedData as unknown as Parameters<
-          WalletClient["signTypedData"]
-        >[0]),
-        account: signerAddress
-      })
-  })
-  const prepareTransaction = async () => {
-    if ((await walletClient.getChainId()) === chain.id) return
-    try {
-      await walletClient.switchChain({ id: chain.id })
-    } catch (error) {
-      if (!isUnknownChain(error)) throw error
-      await walletClient.addChain({ chain })
-      await walletClient.switchChain({ id: chain.id })
-    }
+  return {
+    account: toAccount({
+      address: signerAddress,
+      signMessage: ({ message }) =>
+        walletClient.signMessage({ account: signerAddress, message }),
+      signTransaction: async () => {
+        throw new Error("A recovery wallet signs; it doesn’t transact.")
+      },
+      signTypedData: (typedData) =>
+        walletClient.signTypedData({
+          ...(typedData as unknown as Parameters<
+            WalletClient["signTypedData"]
+          >[0]),
+          account: signerAddress
+        })
+    })
   }
-  return { account, prepareTransaction, walletClient }
 }
 
 /**

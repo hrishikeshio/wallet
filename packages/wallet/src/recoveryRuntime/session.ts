@@ -1,8 +1,9 @@
 import { type Address, type Hex, hexToBytes, isAddress, isHex } from "viem"
+import { parseSliceWalletReplayableUserOperation } from "../rotation/serialization"
 import type {
-  SliceWalletRecoveryProposalRecord,
   SliceWalletRecoverySession,
   SliceWalletRecoverySessionCredential,
+  SliceWalletRecoverySessionRequest,
   SliceWalletRecoverySiblingPhase
 } from "../types/recoveryRuntime"
 
@@ -18,6 +19,7 @@ const isCredential = (value: Partial<SliceWalletRecoverySessionCredential>) =>
   hexToBytes(value.credentialPublicKey as Hex).length === 65
 
 const phases: readonly SliceWalletRecoverySiblingPhase[] = [
+  "requested",
   "rotation_proposed",
   "rotation_executed",
   "verified"
@@ -32,6 +34,45 @@ const sessionKeys = new Set([
   "signer"
 ])
 
+/** Every chain a session may name: far more than any environment has. */
+const maxSessionChains = 16
+
+/**
+ * A journaled request, checked as the runtime relies on it: both operations
+ * well formed, for the same account and permission key, the creation's
+ * nonce just before the execution's, and the execution exactly the
+ * proposal the creation records.
+ */
+const isRequest = (
+  value: Partial<SliceWalletRecoverySessionRequest>,
+  account: Address
+) => {
+  try {
+    if (
+      typeof value !== "object" ||
+      value === null ||
+      !/^\d+$/.test(value.configurationEpoch ?? "") ||
+      value.proposal === undefined ||
+      !isHex(value.proposal.callData, { strict: true }) ||
+      !/^\d+$/.test(value.proposal.nonce) ||
+      !isHex(value.proposal.permissionId, { strict: true })
+    )
+      return false
+    const creation = parseSliceWalletReplayableUserOperation(value.creation)
+    const execution = parseSliceWalletReplayableUserOperation(value.execution)
+    return (
+      creation.sender.toLowerCase() === account.toLowerCase() &&
+      execution.sender.toLowerCase() === account.toLowerCase() &&
+      creation.nonce + 1n === execution.nonce &&
+      creation.nonce >> 64n === execution.nonce >> 64n &&
+      execution.nonce === BigInt(value.proposal.nonce) &&
+      execution.callData.toLowerCase() === value.proposal.callData.toLowerCase()
+    )
+  } catch {
+    return false
+  }
+}
+
 export const parseSliceWalletRecoverySession = (
   value: string | null
 ): SliceWalletRecoverySession | null => {
@@ -42,7 +83,7 @@ export const parseSliceWalletRecoverySession = (
       Object.keys(parsed).some((key) => !sessionKeys.has(key)) ||
       !Array.isArray(parsed.chainIds) ||
       parsed.chainIds.length === 0 ||
-      parsed.chainIds.length > 2 ||
+      parsed.chainIds.length > maxSessionChains ||
       new Set(parsed.chainIds).size !== parsed.chainIds.length ||
       parsed.chainIds.some(
         (chainId) => !Number.isSafeInteger(chainId) || chainId <= 0
@@ -81,34 +122,14 @@ export const parseSliceWalletRecoverySession = (
         return null
       }
       indexes.add(account.accountIndex)
-      const proposals: readonly Partial<SliceWalletRecoveryProposalRecord>[] =
-        Array.isArray(account.proposals) ? account.proposals : []
+      // A verified recovery keeps no request; every other phase has one.
       if (
-        !Array.isArray(account.proposals) ||
-        (account.phase === "verified" && proposals.length > 0) ||
-        new Set(proposals.map((proposal) => proposal?.chainId)).size !==
-          proposals.length
+        account.phase === "verified"
+          ? account.request !== undefined
+          : account.request === undefined ||
+            !isRequest(account.request, account.account)
       ) {
         return null
-      }
-      for (const proposal of proposals) {
-        if (
-          typeof proposal !== "object" ||
-          proposal === null ||
-          proposal.chainId === undefined ||
-          !parsed.chainIds.includes(proposal.chainId) ||
-          proposal.callData === undefined ||
-          proposal.nonce === undefined ||
-          proposal.permissionId === undefined ||
-          proposal.submissionHash === undefined ||
-          !isHex(proposal.callData, { strict: true }) ||
-          !/^\d+$/.test(proposal.nonce) ||
-          !isHex(proposal.permissionId, { strict: true }) ||
-          !isHex(proposal.submissionHash, { strict: true }) ||
-          hexToBytes(proposal.submissionHash).length !== 32
-        ) {
-          return null
-        }
       }
     }
     return parsed as SliceWalletRecoverySession
@@ -179,22 +200,24 @@ export const saveSliceWalletRecoverySession = (
 }
 
 /**
- * Records one chain's proposal for `account`. A proposal for the same
- * replacement passkey joins the ones already sent on other chains; one for
- * another passkey starts the account's recovery over.
+ * Journals `account`'s request, before anyone signs it or anything is sent:
+ * a retry reuses it, its passkey and its hashes. A request for another
+ * passkey replaces the account's earlier one.
  */
-export const checkpointSliceWalletRecoveryProposal = ({
+export const checkpointSliceWalletRecoveryRequest = ({
   account,
   accountIndex,
   credential,
-  proposal,
+  phase = "requested",
+  request,
   session,
   storage
 }: {
   account: Address
   accountIndex: number
   credential: SliceWalletRecoverySessionCredential
-  proposal: SliceWalletRecoveryProposalRecord
+  phase?: Exclude<SliceWalletRecoverySiblingPhase, "verified">
+  request: SliceWalletRecoverySessionRequest
   session: SliceWalletRecoverySession
   storage: Storage
 }) => {
@@ -207,11 +230,6 @@ export const checkpointSliceWalletRecoveryProposal = ({
   ) {
     throw new Error("The saved recovery checkpoint belongs to another account.")
   }
-  const joins =
-    existing !== undefined &&
-    existing.phase === "rotation_proposed" &&
-    existing.temporaryCredential.credentialIdHash.toLowerCase() ===
-      credential.credentialIdHash.toLowerCase()
   const next = {
     ...session,
     accounts: [
@@ -221,19 +239,8 @@ export const checkpointSliceWalletRecoveryProposal = ({
       {
         account,
         accountIndex,
-        phase: "rotation_proposed" as const,
-        proposals: [
-          ...(joins
-            ? existing.proposals.filter(
-                ({ chainId }) => chainId !== proposal.chainId
-              )
-            : []),
-          proposal
-        ].sort(
-          (left, right) =>
-            session.chainIds.indexOf(left.chainId) -
-            session.chainIds.indexOf(right.chainId)
-        ),
+        phase,
+        request,
         temporaryCredential: credential
       }
     ].sort((left, right) => left.accountIndex - right.accountIndex)

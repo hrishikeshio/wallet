@@ -33,42 +33,46 @@ export const readSliceWalletSavedRecovery = async ({
     return null
   const sibling = session.accounts.find(
     (candidate) =>
-      candidate.phase !== "verified" && candidate.proposals.length > 0
+      candidate.phase !== "verified" && candidate.request !== undefined
   )
-  if (sibling === undefined) return null
+  const proposal = sibling?.request?.proposal
+  if (sibling === undefined || proposal === undefined) return null
+  // One proposal for every chain, read on each.
   const chains = await Promise.all(
-    sibling.proposals.map(
-      async ({ callData, chainId, nonce, permissionId }) => {
-        const network = connect(chainId)
-        const client = createPublicClient({
-          chain: network.chain,
-          transport: network.transport
-        })
-        const [proposal, config, block] = await Promise.all([
-          getRecoveryState({
-            account: sibling.account,
-            callData,
-            client,
-            nonce: BigInt(nonce),
-            permissionId
-          }),
-          getRecoveryConfig({ account: sibling.account, client, permissionId }),
-          client.getBlock()
-        ])
-        return { blockTimestamp: block.timestamp, chainId, config, proposal }
+    session.chainIds.map(async (chainId) => {
+      const network = connect(chainId)
+      const client = createPublicClient({
+        chain: network.chain,
+        transport: network.transport
+      })
+      const [state, config, block] = await Promise.all([
+        getRecoveryState({
+          account: sibling.account,
+          callData: proposal.callData,
+          client,
+          nonce: BigInt(proposal.nonce),
+          permissionId: proposal.permissionId
+        }),
+        getRecoveryConfig({
+          account: sibling.account,
+          client,
+          permissionId: proposal.permissionId
+        }),
+        client.getBlock()
+      ])
+      return {
+        blockTimestamp: block.timestamp,
+        chainId,
+        config,
+        proposal: state
       }
-    )
+    })
   )
   return {
     ...combineSliceWalletRecoveryTiming(
-      // A chain the recovery hasn't reached yet has no proposal to wait on.
-      session.chainIds.map(
-        (chainId) =>
-          chains.find((chain) => chain.chainId === chainId) ?? {
-            blockTimestamp: 0n,
-            config: { delaySec: 0 },
-            proposal: null
-          }
+      // A chain the proposal hasn't reached yet has none to wait on.
+      chains.map((chain) =>
+        chain.proposal.status === "none" ? { ...chain, proposal: null } : chain
       )
     ),
     account: sibling.account,

@@ -2,7 +2,8 @@ import {
   type Address,
   createPublicClient,
   type EIP1193Provider,
-  isAddressEqual
+  isAddressEqual,
+  type LocalAccount
 } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { loadSliceWalletAccountActivity } from "../accountActivity"
@@ -80,11 +81,13 @@ export const unlockSliceWalletRecoveryKey = async ({
  * Connects a recovery wallet: finds the accounts it recovers on the first
  * allowed network where it recovers any, from the chain; when the chain shows
  * none, `lookup` may find accounts it was set up for that were never deployed.
- * Null when it recovers none.
+ * Null when it recovers none. The wallet only signs; `payer`, a key the host
+ * keeps in the page, sends every transaction.
  */
 export const unlockSliceWalletRecoveryWallet = async ({
   allowedChainIds,
   lookup,
+  payer,
   provider,
   signerAddress,
   ...runtime
@@ -94,6 +97,7 @@ export const unlockSliceWalletRecoveryWallet = async ({
     chainId: number
     signerAddress: Address
   }) => Promise<readonly Omit<SliceWalletRecoveryWalletAccount, "activity">[]>
+  payer: LocalAccount
   provider: EIP1193Provider
   signerAddress: Address
 }): Promise<SliceWalletRecoveryUnlock | null> => {
@@ -117,6 +121,7 @@ export const unlockSliceWalletRecoveryWallet = async ({
             account,
             allowedChainIds,
             kind: "wallet",
+            payer,
             provider,
             signerAddress
           }

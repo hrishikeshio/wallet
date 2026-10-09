@@ -12,8 +12,7 @@ import {
   getSliceWalletRecoveryPollDelayMs,
   getSliceWalletRecoveryStage,
   getSliceWalletRecoveryStepFunding,
-  getSliceWalletRecoveryWaitProgress,
-  planSliceWalletRecoveryStart
+  getSliceWalletRecoveryWaitProgress
 } from "./progress"
 
 const account = "0x0000000000000000000000000000000000000001" as const
@@ -35,9 +34,7 @@ const chain = (
   },
   deployed: true,
   funding: {
-    depositShortfall: 0n,
     maxFeePerGas: 1n,
-    maxPriorityFeePerGas: 1n,
     operationGas: {
       callGasLimit: 1n,
       preVerificationGas: 1n,
@@ -47,6 +44,7 @@ const chain = (
   },
   proposal: null,
   recovered: false,
+  request: null,
   ...overrides
 })
 const status = (
@@ -54,6 +52,7 @@ const status = (
 ): SliceWalletRecoveryRuntimeStatus => ({
   authorizationInvalidationConfirmed: false,
   blockTimestamp: 100n,
+  cancelled: false,
   chains: [chain(1), chain(8453)],
   completed: false,
   config: { delaySec: 100, initialized: true },
@@ -61,6 +60,7 @@ const status = (
   proposal: null,
   recoveredRoot: null,
   guardianAddress: account,
+  payerAddress: account,
   signer: "key",
   ...overrides
 })
@@ -68,13 +68,7 @@ const pending = {
   account,
   credentialId: "replacement",
   credentialPublicKey: "0x34",
-  proposals: [1, 8453].map((chainId) => ({
-    callData: "0x12" as const,
-    chainId,
-    nonce: "1",
-    permissionId: "0x56" as const,
-    submissionHash: "0x78" as const
-  }))
+  proposal: { callData: "0x12", nonce: "1", permissionId: "0x56" }
 } satisfies SliceWalletPendingRecovery
 
 describe("recovery progress", () => {
@@ -203,7 +197,10 @@ describe("recovery progress", () => {
       validUntil: 0n
     } as const
     const ready = status({
-      chains: [chain(1, { proposal }), chain(8453, { proposal })],
+      chains: [
+        chain(1, { proposal, request: "executable" }),
+        chain(8453, { proposal, request: "executable" })
+      ],
       pending,
       proposal
     })
@@ -235,7 +232,10 @@ describe("recovery progress", () => {
         {
           ...ready,
           authorizationInvalidationConfirmed: true,
-          chains: [chain(1, { proposal: executed }), chain(8453, { proposal })]
+          chains: [
+            chain(1, { proposal: executed, request: "executed" }),
+            chain(8453, { proposal, request: "executable" })
+          ]
         },
         (chainId) => (chainId === 8453 ? 2 : 1)
       )
@@ -243,14 +243,14 @@ describe("recovery progress", () => {
       [1, 1],
       [8453, 3]
     ])
-    // Starting proposes on both chains.
+    // Starting proposes on both chains, deploying first where missing.
     expect(
       countSliceWalletRecoveryStepOperations({
         signOutEveryApp: true,
         stage: "start",
-        status: status()
+        status: status({ chains: [chain(1), chain(8453, { deployed: false })] })
       }).map(({ operations }) => operations)
-    ).toEqual([1, 1])
+    ).toEqual([1, 2])
   })
 
   test("one waiting period: executable once every chain's proposal is", () => {
@@ -317,35 +317,21 @@ describe("recovery progress", () => {
     ).toBeNull()
   })
 
-  test("starting resumes the chains a recovery hasn't reached, and restarts an ended one everywhere", () => {
-    const live = {
-      blockTimestamp: 100n,
-      chainId: 1,
-      proposal: { status: "pending", validAfter: 200n, validUntil: 400n }
-    } as const
-    expect(
-      planSliceWalletRecoveryStart([
-        live,
-        { ...live, chainId: 8453, proposal: null }
-      ])
-    ).toEqual({ chainIds: [8453], resume: true })
-    expect(
-      planSliceWalletRecoveryStart([
-        { ...live, proposal: { ...live.proposal, status: "cancelled" } },
-        { ...live, chainId: 8453, proposal: null }
-      ])
-    ).toEqual({ chainIds: [1, 8453], resume: false })
-    expect(
-      planSliceWalletRecoveryStart([
-        { ...live, blockTimestamp: 401n },
-        { ...live, chainId: 8453, proposal: null }
-      ])
-    ).toEqual({ chainIds: [1, 8453], resume: false })
-    expect(
-      planSliceWalletRecoveryStart([
-        { ...live, proposal: null },
-        { ...live, chainId: 8453, proposal: null }
-      ])
-    ).toEqual({ chainIds: [1, 8453], resume: false })
+  test("starting sends the proposal only where it isn't recorded yet, or ended", () => {
+    const counts = (
+      requests: readonly SliceWalletRecoveryChainStatus["request"][]
+    ) =>
+      countSliceWalletRecoveryStepOperations({
+        signOutEveryApp: false,
+        stage: "start",
+        status: status({
+          chains: requests.map((request, index) =>
+            chain(index === 0 ? 1 : 8453, { request })
+          )
+        })
+      }).map(({ operations }) => operations)
+    expect(counts(["proposed", "requested"])).toEqual([0, 1])
+    expect(counts(["executable", "executed"])).toEqual([0, 0])
+    expect(counts(["cancelled", "expired"])).toEqual([1, 1])
   })
 })

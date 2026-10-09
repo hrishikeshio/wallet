@@ -1,10 +1,17 @@
 import { describe, expect, it } from "bun:test"
+import {
+  buildRecoveryRotationCalls,
+  prepareSliceWalletRecoveryExecution,
+  prepareSliceWalletRecoveryProposal
+} from "../recovery"
+import { serializeSliceWalletReplayableUserOperation } from "../rotation/serialization"
 import type {
   SliceWalletRecoverySession,
+  SliceWalletRecoverySessionRequest,
   SliceWalletRecoverySiblingPhase
 } from "../types/recoveryRuntime"
 import {
-  checkpointSliceWalletRecoveryProposal,
+  checkpointSliceWalletRecoveryRequest,
   loadSliceWalletRecoverySession,
   parseSliceWalletRecoverySession,
   retryExpiredRegistryChallenge,
@@ -15,7 +22,10 @@ import {
 const credentialIdHash = `0x${"11".repeat(32)}` as const
 const credentialPublicKey = `0x04${"22".repeat(64)}` as const
 const guardianAddress = "0x2222222222222222222222222222222222222222" as const
+const account = "0x1111111111111111111111111111111111111111" as const
+const permissionId = "0x12345678" as const
 const phases: readonly SliceWalletRecoverySiblingPhase[] = [
+  "requested",
   "rotation_proposed",
   "rotation_executed",
   "verified"
@@ -46,22 +56,55 @@ const temporaryCredential = {
   credentialPublicKey: `0x04${"55".repeat(64)}`
 } as const
 
+/** A request as the runtime journals it: both operations, unsigned. */
+const createRequest = (
+  replacement: { credentialIdHash: `0x${string}`; publicKey: `0x${string}` } = {
+    credentialIdHash: temporaryCredential.credentialIdHash,
+    publicKey: temporaryCredential.credentialPublicKey
+  }
+): SliceWalletRecoverySessionRequest => {
+  const { groups, proposal } = prepareSliceWalletRecoveryProposal({
+    account,
+    calls: buildRecoveryRotationCalls(replacement),
+    chainIds: [1, 8453],
+    log: {
+      account,
+      creation: { account, factory: account, factoryData: "0x00" },
+      entries: []
+    },
+    permissionId
+  })
+  const [execution] = prepareSliceWalletRecoveryExecution({
+    account,
+    chainIds: [1, 8453],
+    proposal
+  })
+  const [creation] = groups
+  if (creation === undefined || execution === undefined)
+    throw new Error("Expected both operations.")
+  return {
+    configurationEpoch: "1",
+    creation: serializeSliceWalletReplayableUserOperation(
+      creation.userOperation
+    ),
+    execution: serializeSliceWalletReplayableUserOperation(
+      execution.userOperation
+    ),
+    proposal: {
+      callData: proposal.callData,
+      nonce: proposal.nonce.toString(),
+      permissionId
+    }
+  }
+}
+
 const createSession = (phase = phases[0]): SliceWalletRecoverySession => ({
   accounts: [
     {
-      account: "0x1111111111111111111111111111111111111111",
+      account,
       accountIndex: 0,
       phase,
-      proposals:
-        phase === "verified"
-          ? []
-          : [1, 8453].map((chainId) => ({
-              callData: "0x1234",
-              chainId,
-              nonce: "1",
-              permissionId: "0x12345678",
-              submissionHash: `0x${"33".repeat(32)}`
-            })),
+      ...(phase === "verified" ? {} : { request: createRequest() }),
       temporaryCredential,
       ...(phase === "verified"
         ? { verifiedRootPublicKey: temporaryCredential.credentialPublicKey }
@@ -148,93 +191,130 @@ describe("recovery session checkpoints", () => {
     expect(attempts).toBe(2)
   })
 
-  it("rejects malformed persisted proposal fields", () => {
-    const malformed = {
-      ...createSession(),
-      accounts: [
-        {
-          ...createSession().accounts[0],
-          proposals: [
-            {
-              ...createSession().accounts[0]?.proposals[0],
-              submissionHash: "0x12"
-            }
-          ]
-        }
-      ]
-    }
-    expect(
-      parseSliceWalletRecoverySession(JSON.stringify(malformed))
-    ).toBeNull()
+  it("rejects a request whose operations aren't the recovery's", () => {
+    const [entry] = createSession().accounts
+    const request = createRequest()
+    const otherAccount = "0x3333333333333333333333333333333333333333"
+    for (const broken of [
+      // The execution isn't the proposal the creation records.
+      { ...request, proposal: { ...request.proposal, callData: "0x1234" } },
+      { ...request, proposal: { ...request.proposal, nonce: "7" } },
+      // Another account's operation.
+      { ...request, execution: { ...request.execution, sender: otherAccount } },
+      // The creation isn't just before the execution.
+      { ...request, creation: request.execution },
+      // Not an operation at all.
+      { ...request, creation: { callData: "0x" } },
+      { ...request, configurationEpoch: "one" }
+    ])
+      expect(
+        parseSliceWalletRecoverySession(
+          JSON.stringify({
+            ...createSession(),
+            accounts: [{ ...entry, request: broken }]
+          })
+        )
+      ).toBeNull()
   })
 
-  it("refuses proposals on chains outside the recovery, twice on one chain, or on a verified account", () => {
-    const [account] = createSession().accounts
+  it("keeps a request exactly while the account isn't verified, on any number of chains", () => {
+    const [entry] = createSession().accounts
     const [verified] = createSession("verified").accounts
-    const proposal = account?.proposals[0]
     for (const accounts of [
-      [{ ...account, proposals: [{ ...proposal, chainId: 10 }] }],
-      [{ ...account, proposals: [proposal, proposal] }],
-      [{ ...verified, proposals: [proposal] }]
+      [{ ...entry, request: undefined }],
+      [{ ...verified, request: createRequest() }]
     ])
       expect(
         parseSliceWalletRecoverySession(
           JSON.stringify({ ...createSession(), accounts })
         )
       ).toBeNull()
-    for (const chainIds of [[], [1, 1], [1, 8453, 10], [0]])
+    for (const chainIds of [
+      [],
+      [1, 1],
+      [0],
+      Array.from({ length: 17 }, (_, index) => index + 1)
+    ])
       expect(
         parseSliceWalletRecoverySession(
           JSON.stringify({ ...createSession("verified"), chainIds })
         )
       ).toBeNull()
+    expect(
+      parseSliceWalletRecoverySession(
+        JSON.stringify({ ...createSession(), chainIds: [1, 10, 8453, 42161] })
+      )
+    ).not.toBeNull()
   })
 
-  it("joins one chain's proposal to the others sent for the same passkey", () => {
+  it("journals one request per account, a new passkey's replacing the last", () => {
     const storage = createStorage()
-    const [account] = createSession().accounts
-    if (account === undefined) throw new Error("Missing fixture account.")
-    const proposal = (chainId: number, nonce: string) => ({
-      callData: "0x1234" as const,
-      chainId,
-      nonce,
-      permissionId: "0x12345678" as const,
-      submissionHash: `0x${"33".repeat(32)}` as const
-    })
-    const first = checkpointSliceWalletRecoveryProposal({
-      account: account.account,
+    const first = checkpointSliceWalletRecoveryRequest({
+      account,
       accountIndex: 0,
       credential: temporaryCredential,
-      proposal: proposal(8453, "1"),
+      request: createRequest(),
       session: { ...createSession(), accounts: [] },
       storage
     })
-    const both = checkpointSliceWalletRecoveryProposal({
-      account: account.account,
-      accountIndex: 0,
+    expect(first.accounts).toHaveLength(1)
+    expect(first.accounts[0]?.phase).toBe("requested")
+    const sibling = checkpointSliceWalletRecoveryRequest({
+      account: "0x4444444444444444444444444444444444444444",
+      accountIndex: 1,
       credential: temporaryCredential,
-      proposal: proposal(1, "2"),
+      request: {
+        ...createRequest(),
+        creation: {
+          ...createRequest().creation,
+          sender: "0x4444444444444444444444444444444444444444"
+        },
+        execution: {
+          ...createRequest().execution,
+          sender: "0x4444444444444444444444444444444444444444"
+        }
+      },
       session: first,
       storage
     })
-    // Ordered as the recovery runs: Ethereum first.
-    expect(both.accounts[0]?.proposals).toEqual([
-      proposal(1, "2"),
-      proposal(8453, "1")
-    ])
-    // Another passkey starts over.
-    const other = checkpointSliceWalletRecoveryProposal({
-      account: account.account,
+    const replacement = {
+      credentialIdHash: `0x${"77".repeat(32)}`,
+      publicKey: `0x04${"88".repeat(64)}`
+    } as const
+    const replaced = checkpointSliceWalletRecoveryRequest({
+      account,
       accountIndex: 0,
       credential: {
-        ...temporaryCredential,
-        credentialIdHash: `0x${"77".repeat(32)}`
+        credentialId: "another-passkey",
+        credentialIdHash: replacement.credentialIdHash,
+        credentialPublicKey: replacement.publicKey
       },
-      proposal: proposal(1, "3"),
-      session: both,
+      request: createRequest(replacement),
+      session: sibling,
       storage
     })
-    expect(other.accounts[0]?.proposals).toEqual([proposal(1, "3")])
+    expect(replaced.accounts.map(({ accountIndex }) => accountIndex)).toEqual([
+      0, 1
+    ])
+    expect(replaced.accounts[0]?.temporaryCredential.credentialId).toBe(
+      "another-passkey"
+    )
+    expect(replaced.accounts[0]?.request).toEqual(createRequest(replacement))
+    expect(
+      parseSliceWalletRecoverySession(
+        storage.getItem(sliceWalletRecoverySessionStorageKey)
+      )
+    ).toEqual(replaced)
+    expect(() =>
+      checkpointSliceWalletRecoveryRequest({
+        account: "0x5555555555555555555555555555555555555555",
+        accountIndex: 0,
+        credential: temporaryCredential,
+        request: createRequest(),
+        session: replaced,
+        storage
+      })
+    ).toThrow("belongs to another account")
   })
 
   it("rejects fields outside the current session shape", () => {

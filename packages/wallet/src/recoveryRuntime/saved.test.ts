@@ -7,7 +7,16 @@ import {
   zeroAddress
 } from "viem"
 import { base, mainnet } from "viem/chains"
-import type { SliceWalletRecoverySession } from "../types/recoveryRuntime"
+import {
+  buildRecoveryRotationCalls,
+  prepareSliceWalletRecoveryExecution,
+  prepareSliceWalletRecoveryProposal
+} from "../recovery"
+import { serializeSliceWalletReplayableUserOperation } from "../rotation/serialization"
+import type {
+  SliceWalletRecoverySession,
+  SliceWalletRecoverySessionRequest
+} from "../types/recoveryRuntime"
 import { readSliceWalletSavedRecovery } from "./saved"
 import { sliceWalletRecoverySessionStorageKey } from "./session"
 
@@ -17,19 +26,52 @@ const temporaryCredential = {
   credentialIdHash: `0x${"44".repeat(32)}`,
   credentialPublicKey: `0x04${"55".repeat(64)}`
 } as const
+/** The request the runtime journaled: one proposal for both chains. */
+const request = ((): SliceWalletRecoverySessionRequest => {
+  const { groups, proposal } = prepareSliceWalletRecoveryProposal({
+    account,
+    calls: buildRecoveryRotationCalls({
+      credentialIdHash: temporaryCredential.credentialIdHash,
+      publicKey: temporaryCredential.credentialPublicKey
+    }),
+    chainIds: [mainnet.id, base.id],
+    log: {
+      account,
+      creation: { account, factory: account, factoryData: "0x00" },
+      entries: []
+    },
+    permissionId: "0x12345678"
+  })
+  const [execution] = prepareSliceWalletRecoveryExecution({
+    account,
+    chainIds: [mainnet.id, base.id],
+    proposal
+  })
+  const [creation] = groups
+  if (creation === undefined || execution === undefined)
+    throw new Error("Expected both operations.")
+  return {
+    configurationEpoch: "1",
+    creation: serializeSliceWalletReplayableUserOperation(
+      creation.userOperation
+    ),
+    execution: serializeSliceWalletReplayableUserOperation(
+      execution.userOperation
+    ),
+    proposal: {
+      callData: proposal.callData,
+      nonce: proposal.nonce.toString(),
+      permissionId: "0x12345678"
+    }
+  }
+})()
 const session = {
   accounts: [
     {
       account,
       accountIndex: 2,
       phase: "rotation_proposed",
-      proposals: [mainnet.id, base.id].map((chainId) => ({
-        callData: "0x1234",
-        chainId,
-        nonce: "2",
-        permissionId: "0x12345678",
-        submissionHash: `0x${"88".repeat(32)}`
-      })),
+      request,
       temporaryCredential
     }
   ],
@@ -186,7 +228,6 @@ describe("saved recovery", () => {
               account,
               accountIndex: 2,
               phase: "verified",
-              proposals: [],
               temporaryCredential,
               verifiedRootPublicKey: temporaryCredential.credentialPublicKey
             }

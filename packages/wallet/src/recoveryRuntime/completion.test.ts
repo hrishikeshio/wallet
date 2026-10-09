@@ -1,13 +1,23 @@
 import { describe, expect, it } from "bun:test"
+import type { Address, Hex } from "viem"
+import {
+  buildRecoveryRotationCalls,
+  prepareSliceWalletRecoveryExecution,
+  prepareSliceWalletRecoveryProposal
+} from "../recovery"
 import { parseSliceWalletUncompressedPublicKey } from "../rootValidator"
-import type { SliceWalletRecoverySession } from "../types/recoveryRuntime"
+import { serializeSliceWalletReplayableUserOperation } from "../rotation/serialization"
+import type {
+  SliceWalletRecoverySession,
+  SliceWalletRecoverySessionRequest
+} from "../types/recoveryRuntime"
 import {
   readSliceWalletRecoveryCompletion,
   recordSliceWalletRecoveryCompletion
 } from "./completion"
 import { restoreSliceWalletPendingRecovery } from "./runtime"
 import {
-  checkpointSliceWalletRecoveryProposal,
+  checkpointSliceWalletRecoveryRequest,
   loadSliceWalletRecoverySession,
   parseSliceWalletRecoverySession,
   sliceWalletRecoverySessionStorageKey
@@ -31,6 +41,48 @@ const siblingCredential = {
   credentialIdHash: `0x${"bb".repeat(32)}`,
   credentialPublicKey: `0x04${"cc".repeat(64)}`
 } as const
+/** A request as the runtime journals it, for `owner`'s replacement. */
+const createRequest = (
+  owner: Address,
+  replacement: { credentialIdHash: Hex; credentialPublicKey: Hex }
+): SliceWalletRecoverySessionRequest => {
+  const { groups, proposal } = prepareSliceWalletRecoveryProposal({
+    account: owner,
+    calls: buildRecoveryRotationCalls({
+      credentialIdHash: replacement.credentialIdHash,
+      publicKey: replacement.credentialPublicKey
+    }),
+    chainIds: [1, 8453],
+    log: {
+      account: owner,
+      creation: { account: owner, factory: owner, factoryData: "0x00" },
+      entries: []
+    },
+    permissionId: "0x12345678"
+  })
+  const [execution] = prepareSliceWalletRecoveryExecution({
+    account: owner,
+    chainIds: [1, 8453],
+    proposal
+  })
+  const [creation] = groups
+  if (creation === undefined || execution === undefined)
+    throw new Error("Expected both operations.")
+  return {
+    configurationEpoch: "1",
+    creation: serializeSliceWalletReplayableUserOperation(
+      creation.userOperation
+    ),
+    execution: serializeSliceWalletReplayableUserOperation(
+      execution.userOperation
+    ),
+    proposal: {
+      callData: proposal.callData,
+      nonce: proposal.nonce.toString(),
+      permissionId: "0x12345678"
+    }
+  }
+}
 const session: SliceWalletRecoverySession = {
   accounts: [
     {
@@ -38,29 +90,14 @@ const session: SliceWalletRecoverySession = {
       accountIndex: 0,
       invalidatedEpoch: 3,
       phase: "rotation_executed",
-      proposals: [
-        {
-          callData: "0x1234",
-          chainId: 1,
-          nonce: "2",
-          permissionId: "0x12345678",
-          submissionHash: `0x${"87".repeat(32)}`
-        },
-        {
-          callData: "0x1234",
-          chainId: 8453,
-          nonce: "2",
-          permissionId: "0x12345678",
-          submissionHash: `0x${"88".repeat(32)}`
-        }
-      ],
+      request: createRequest(account, localCredential),
       temporaryCredential: localCredential
     },
     {
       account: sibling,
       accountIndex: 1,
       phase: "rotation_proposed",
-      proposals: [],
+      request: createRequest(sibling, siblingCredential),
       temporaryCredential: siblingCredential
     }
   ],
@@ -121,36 +158,28 @@ const status = (restored: SliceWalletRecoverySession) =>
   })
 
 describe("verified recovery completion", () => {
-  it("starts another recovery with its new passkey while preserving a sibling proposal's key", async () => {
+  it("starts another recovery with its new passkey while preserving a sibling request's key", async () => {
     const { storage, restored } = savedCompletion()
-    const proposal = session.accounts[0]?.proposals[1]
-    if (proposal === undefined) throw new Error("Missing fixture proposal")
     const credential = {
       credentialId: "new-local-root-passkey",
       credentialIdHash: `0x${"99".repeat(32)}` as const,
       credentialPublicKey: `0x04${"aa".repeat(64)}` as const
     }
-    const next = checkpointSliceWalletRecoveryProposal({
+    const request = createRequest(account, credential)
+    const next = checkpointSliceWalletRecoveryRequest({
       account,
       accountIndex: 0,
       credential,
-      proposal: { ...proposal, nonce: "3" },
-      session: {
-        ...restored,
-        accounts: restored.accounts.map((candidate) =>
-          candidate.accountIndex === 1
-            ? { ...candidate, proposals: [proposal] }
-            : candidate
-        )
-      },
+      request,
+      session: restored,
       storage
     })
     expect(next.accounts[0]).toEqual({
       account,
       accountIndex: 0,
-      phase: "rotation_proposed",
       // Another passkey starts the account's recovery over.
-      proposals: [{ ...proposal, nonce: "3" }],
+      phase: "requested",
+      request,
       temporaryCredential: credential
     })
     expect(
@@ -197,7 +226,6 @@ describe("verified recovery completion", () => {
       accountIndex: 0,
       invalidatedEpoch: 3,
       phase: "verified",
-      proposals: [],
       temporaryCredential: localCredential,
       verifiedRootPublicKey: idCredential.credentialPublicKey
     })

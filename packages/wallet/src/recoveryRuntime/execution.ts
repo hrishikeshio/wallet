@@ -42,38 +42,6 @@ export const assertSliceWalletRecoveryProposalCallData = async ({
   }
 }
 
-export const executeSliceWalletRecoveryRotation = async (
-  {
-    chainId,
-    gas,
-    recoveryAccount,
-    rotationCalls,
-    rotationPending,
-    submit
-  }: {
-    chainId: number
-    gas: RecoveryUserOperationGas
-    recoveryAccount: RecoveryUserOperationAccount
-    rotationCalls: readonly SliceWalletRecoveryCall[]
-    rotationPending: boolean
-    submit: (userOperation: RecoveryUserOperation) => Promise<Hex>
-  },
-  {
-    buildUserOperation = buildRecoveryUserOperation
-  }: { buildUserOperation?: typeof buildRecoveryUserOperation } = {}
-) => {
-  if (!rotationPending) return
-
-  await submit(
-    await buildUserOperation({
-      account: recoveryAccount,
-      calls: rotationCalls,
-      chainId,
-      gas
-    })
-  )
-}
-
 /** Advances the account's authorization epoch with the recovered root. */
 export const invalidateSliceWalletRecoveredRootAuthorizations = async (
   {

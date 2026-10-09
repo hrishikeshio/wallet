@@ -62,17 +62,17 @@ export const recordSliceWalletRecoveryCompletion = ({
   }
   const next = {
     ...session,
-    accounts: session.accounts.map((candidate) =>
-      candidate === existing
-        ? {
-            ...candidate,
-            ...(invalidatedEpoch === undefined ? {} : { invalidatedEpoch }),
-            phase: "verified" as const,
-            proposals: [],
-            verifiedRootPublicKey: credential.credentialPublicKey
-          }
-        : candidate
-    ),
+    accounts: session.accounts.map((candidate) => {
+      if (candidate !== existing) return candidate
+      // A verified recovery keeps no request.
+      const { request: _request, ...rest } = candidate
+      return {
+        ...rest,
+        ...(invalidatedEpoch === undefined ? {} : { invalidatedEpoch }),
+        phase: "verified" as const,
+        verifiedRootPublicKey: credential.credentialPublicKey
+      }
+    }),
     idCredential: credential
   } satisfies SliceWalletRecoverySession
   saveSliceWalletRecoverySession(storage, next)

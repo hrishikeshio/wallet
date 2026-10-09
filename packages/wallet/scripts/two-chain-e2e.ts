@@ -16,7 +16,7 @@ import {
   entryPoint09Abi,
   getUserOperationHash
 } from "viem/account-abstraction"
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts"
+import { privateKeyToAccount } from "viem/accounts"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
@@ -35,14 +35,7 @@ import {
   sliceWalletKernelAddresses
 } from "../src/protocol/index"
 import { kernelFactoryAbi } from "../src/protocol/kernel"
-import { encodeSliceWalletRecoveryCode } from "../src/recoveryCode"
-import { createSliceWalletRecoveryRuntime } from "../src/recoveryRuntime/runtime"
-import { getSliceWalletCredentialIdHash } from "../src/registry"
-import {
-  createSliceWalletRegisteredKernelAccount,
-  getSliceWalletRootValidatorPublicKey,
-  parseSliceWalletUncompressedPublicKey
-} from "../src/rootValidator"
+import { createSliceWalletRegisteredKernelAccount } from "../src/rootValidator"
 import type { SliceWalletSignerFrameClient } from "../src/types/frame"
 
 const broadcaster = privateKeyToAccount(
@@ -70,7 +63,7 @@ const configurations = [
   }
 ] as const
 
-const localChain = (chainId: number, rpcUrl: string) =>
+const _localChain = (chainId: number, rpcUrl: string) =>
   defineChain({
     id: chainId,
     name: `Slice Wallet Anvil ${chainId}`,
@@ -333,221 +326,6 @@ if (results[0]?.account !== results[1]?.account) {
 }
 console.log(JSON.stringify(results, null, 2))
 
-/**
- * One recovery across both chains, as Slice ID runs it: chain 10 stands for
- * the authorization chain, where the account was never deployed, and 31337
- * for the wallet chain, where it was. The recovery key proposes on both (the
- * proposal deploys the account on chain 10 with its recovery), waits out one
- * timelock and executes both rotations together.
- */
-const [walletConfiguration, authorizationConfiguration] = configurations
-const recoveryKey = generatePrivateKey()
-const recoverySigner = privateKeyToAccount(recoveryKey)
-const recoveryRootKey = await generateSliceWalletP256KeyPair()
-const recoveryRootCredentialId = Buffer.from(
-  crypto.getRandomValues(new Uint8Array(16))
-).toString("base64url")
-const recoveryRootCredential = {
-  credentialIdHash: getSliceWalletCredentialIdHash(recoveryRootCredentialId),
-  publicKey: recoveryRootKey.publicKeyHex
-}
-const walletChain = localChain(
-  walletConfiguration.chainId,
-  walletConfiguration.rpcUrl
-)
-const walletPublicClient = createPublicClient({
-  chain: walletChain,
-  transport: http(walletConfiguration.rpcUrl)
-})
-const recoveryInit = await buildRecoveryPermissionInitConfig({
-  chainId: walletConfiguration.chainId,
-  client: walletPublicClient,
-  recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-    recoverySigner.address
-  )
-})
-const recoverableAccount = await createSliceWalletRegisteredKernelAccount({
-  chainId: walletConfiguration.chainId,
-  client: walletPublicClient,
-  credential: recoveryRootCredential,
-  initConfig: recoveryInit.initConfig,
-  rootSigner: (challenge) =>
-    encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId: walletConfiguration.chainId,
-      challenge,
-      key: recoveryRootKey.privateKey,
-      origin: "http://localhost",
-      rpId: "localhost",
-      usePrecompiled: false
-    })
-})
-// Deployed on the wallet chain only.
-const recoverableDeposit = await createWalletClient({
-  account: broadcaster,
-  chain: walletChain,
-  transport: http(walletConfiguration.rpcUrl)
-}).writeContract({
-  abi: entryPoint09Abi,
-  address: sliceWalletEntryPoint.address,
-  args: [recoverableAccount.address],
-  functionName: "depositTo",
-  value: depositValue
-})
-await walletPublicClient.waitForTransactionReceipt({ hash: recoverableDeposit })
-const recoverableDeployment = createBundlerClient({
-  account: recoverableAccount,
-  chain: walletChain,
-  client: walletPublicClient,
-  transport: http(walletConfiguration.bundlerUrl)
-})
-const recoverableReceipt =
-  await recoverableDeployment.waitForUserOperationReceipt({
-    hash: await recoverableDeployment.sendUserOperation({
-      calls: [{ data: "0x", to: recipient, value: 0n }]
-    })
-  })
-if (!recoverableReceipt.success)
-  throw new Error("The recoverable account did not deploy on the wallet chain.")
-const recoveryClients = new Map(
-  configurations.map(({ chainId, rpcUrl }) => [
-    chainId,
-    createPublicClient({
-      chain: localChain(chainId, rpcUrl),
-      transport: http(rpcUrl)
-    })
-  ])
-)
-const authorizationClient = recoveryClients.get(
-  authorizationConfiguration.chainId
-)
-if (authorizationClient === undefined)
-  throw new Error("The authorization chain's client is missing.")
-if (
-  (await authorizationClient.getCode({
-    address: recoverableAccount.address
-  })) !== undefined
-)
-  throw new Error("The recoverable account must start undeployed on chain 10.")
-// The recovery key pays every recovery transaction on both chains.
-for (const client of recoveryClients.values())
-  await client.request({
-    method: "anvil_setBalance" as never,
-    params: [recoverySigner.address, "0x56bc75e2d63100000"] as never
-  })
-const recoveryStorage = (() => {
-  const values = new Map<string, string>()
-  return {
-    clear: () => values.clear(),
-    getItem: (key: string) => values.get(key) ?? null,
-    get length() {
-      return values.size
-    },
-    key: (index: number) => [...values.keys()][index] ?? null,
-    removeItem: (key: string) => {
-      values.delete(key)
-    },
-    setItem: (key: string, value: string) => {
-      values.set(key, value)
-    }
-  } satisfies Storage
-})()
-const replacementKey = await generateSliceWalletP256KeyPair()
-const recovery = await createSliceWalletRecoveryRuntime({
-  authorizations: {
-    chainId: authorizationConfiguration.chainId,
-    invalidationCall: { data: "0x", to: recipient, value: 0n },
-    readEpoch: async () => 0
-  },
-  connect: (chainId) => {
-    const configuration = configurations.find(
-      (candidate) => candidate.chainId === chainId
-    )
-    if (configuration === undefined)
-      throw new Error(`No local chain ${chainId}.`)
-    return {
-      batchFetch: async () => [],
-      chain: localChain(chainId, configuration.rpcUrl),
-      transport: http(configuration.rpcUrl)
-    }
-  },
-  createReplacementCredential: async () => ({
-    id: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString(
-      "base64url"
-    ),
-    publicKey: replacementKey.publicKeyHex
-  }),
-  rpId: "localhost",
-  source: {
-    allowedChainIds: configurations.map(({ chainId }) => chainId),
-    kind: "code",
-    recoveryCode: encodeSliceWalletRecoveryCode({
-      account: recoverableAccount.address,
-      accountIndex: 0,
-      chainId: walletConfiguration.chainId,
-      credentialIdHash: recoveryRootCredential.credentialIdHash,
-      credentialPublicKey: recoveryRootCredential.publicKey,
-      recoveryPrivateKey: recoveryKey
-    })
-  },
-  storage: recoveryStorage,
-  walletChainId: walletConfiguration.chainId
-})
-if (
-  recovery.chainIds.join(",") !==
-  `${authorizationConfiguration.chainId},${walletConfiguration.chainId}`
-)
-  throw new Error("Recovery must run on the authorization chain first.")
-await recovery.propose()
-const proposed = await recovery.getStatus()
-if (
-  proposed.chains.some(({ proposal }) => proposal?.status !== "pending") ||
-  !proposed.chains.every(({ deployed }) => deployed)
-)
-  throw new Error(
-    `Recovery did not propose on both chains: ${JSON.stringify(
-      proposed.chains.map(({ chainId, deployed, proposal }) => ({
-        chainId,
-        deployed,
-        status: proposal?.status
-      }))
-    )}`
-  )
-// One timelock, waited out on both chains together.
-for (const client of recoveryClients.values()) {
-  await client.request({
-    method: "evm_increaseTime" as never,
-    params: [proposed.config.delaySec + 60] as never
-  })
-  await client.request({ method: "evm_mine" as never, params: [] as never })
-}
-await recovery.execute()
-const replacementRoot = parseSliceWalletUncompressedPublicKey(
-  replacementKey.publicKeyHex
-)
-for (const [chainId, client] of recoveryClients) {
-  const root = await getSliceWalletRootValidatorPublicKey({
-    account: recoverableAccount.address,
-    chainId,
-    client
-  })
-  if (root?.x !== replacementRoot.x || root.y !== replacementRoot.y)
-    throw new Error(`Recovery did not rotate the root on chain ${chainId}.`)
-}
-const recovered = await recovery.getStatus()
-if (!recovered.chains.every(({ recovered: rotated }) => rotated))
-  throw new Error("The recovery status does not report both rotations.")
-console.log(
-  JSON.stringify(
-    {
-      recovery: {
-        account: recoverableAccount.address,
-        chains: recovered.chains.map(({ chainId, proposal }) => ({
-          chainId,
-          status: proposal?.status
-        }))
-      }
-    },
-    null,
-    2
-  )
-)
+// Recovery runs in replayable mode, one operation for every chain of an
+// environment, so it can't span this drill's development and production
+// chains: scripts/recovery-two-chain-e2e.ts covers it on chains 10 and 8453.
