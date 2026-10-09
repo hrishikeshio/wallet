@@ -182,7 +182,7 @@ const encodeInstallPermission = () =>
         },
         {
           internalData: concat(["0x12345678", kernelPermissionExecuteSelector]),
-          module: sliceWalletKernelAddresses.ecdsaSigner,
+          module: sliceWalletKernelAddresses.weightedEcdsaSigner,
           moduleData: "0x",
           moduleType: 6n
         }
@@ -201,7 +201,7 @@ const encodeUninstallPermission = () =>
   encodeFunctionData({
     abi: kernelValidationManagementAbi,
     functionName: "uninstallModule",
-    args: [6n, sliceWalletKernelAddresses.ecdsaSigner, "0x"]
+    args: [6n, sliceWalletKernelAddresses.weightedEcdsaSigner, "0x"]
   })
 
 const encodeCancelRecoveryProposal = (account: Address) =>

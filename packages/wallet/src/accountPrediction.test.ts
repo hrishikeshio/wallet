@@ -10,6 +10,7 @@ import {
 } from "viem"
 import {
   buildRecoveryPermissionInitConfig,
+  createSliceWalletRecoveryKeyGuardians,
   getSliceWalletChainPolicy,
   predictSliceWalletKernelAccountAddress,
   resolveSliceWalletRecoveryAccount,
@@ -26,15 +27,17 @@ const parameters = {
       "0x0102030400000000000000000000000000000000000000000000000000000000",
     publicKey:
       "0x04000000000000000000000000000000000000000000000000000000000000007b00000000000000000000000000000000000000000000000000000000000001c8"
-  },
-  recoverySignerAddress: "0x0000000000000000000000000000000000000001"
-} as const
+  } as const,
+  recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+    "0x0000000000000000000000000000000000000001"
+  )
+}
 
 const vectors = [
-  [0n, "0xC483315A7cee24c9A17Edf1376422794Bb6Ab520"],
-  [1n, "0x21974C478644690a2f738fF3d890c32e2c8861d9"],
-  [7n, "0x26363446967Ff5d1c9eDAC0618121a1C899145de"],
-  [31n, "0x95CbD8e22c7f26191246152FDF475E8DbC29a3AC"]
+  [0n, "0x44AF525758D914f69FdF3e4b861D1124E67660A3"],
+  [1n, "0x0A28422adA1bF8B59716a53f4B10CbF8Fe33d86E"],
+  [7n, "0x79c56CE3Ac7bDDC1fc1b8D66887d3082ecB0e97D"],
+  [31n, "0x35e53cdeA5B35417eEC29FD9aECb8420Eb9e13d7"]
 ] as const
 
 const client = createPublicClient({
@@ -77,7 +80,7 @@ describe("KernelUUPS v4 account prediction", () => {
     const predicted = await predictSliceWalletKernelAccountAddress({
       chainId: parameters.chainId,
       credential: parameters.credential,
-      recoverySignerAddress: null
+      recoveryGuardians: null
     })
     expect(predicted).toBe(account.address)
     expect(predicted).not.toBe(vectors[0][1])
@@ -137,7 +140,7 @@ describe("KernelUUPS v4 account prediction", () => {
 
   test("returns official KernelFactory deploy calldata", async () => {
     const recovery = await buildRecoveryPermissionInitConfig({
-      recoverySignerAddress: parameters.recoverySignerAddress
+      recoveryGuardians: parameters.recoveryGuardians
     })
     const account = await createSliceWalletRegisteredKernelAccount({
       chainId: parameters.chainId,
@@ -208,7 +211,7 @@ describe("KernelUUPS v4 account prediction", () => {
         const recovery = await buildRecoveryPermissionInitConfig({
           chainId: parameters.chainId,
           ...(factoryVersion === undefined ? {} : { factoryVersion }),
-          recoverySignerAddress: parameters.recoverySignerAddress
+          recoveryGuardians: parameters.recoveryGuardians
         })
         const account = await createSliceWalletRegisteredKernelAccount({
           chainId: parameters.chainId,
@@ -240,7 +243,7 @@ describe("KernelUUPS v4 account prediction", () => {
 
   test("wraps an undeployed account's signatures in the KernelFactory call", async () => {
     const recovery = await buildRecoveryPermissionInitConfig({
-      recoverySignerAddress: parameters.recoverySignerAddress
+      recoveryGuardians: parameters.recoveryGuardians
     })
     const account = await createSliceWalletRegisteredKernelAccount({
       chainId: parameters.chainId,
@@ -267,7 +270,7 @@ describe("KernelUUPS v4 account prediction", () => {
   test("reduces a real Kernel v4 counterfactual signature on development chains", async () => {
     const recovery = await buildRecoveryPermissionInitConfig({
       chainId: 31337,
-      recoverySignerAddress: parameters.recoverySignerAddress
+      recoveryGuardians: parameters.recoveryGuardians
     })
     const account = await createSliceWalletRegisteredKernelAccount({
       chainId: 31337,
@@ -300,7 +303,7 @@ describe("KernelUUPS v4 account prediction", () => {
       sliceWalletKernelAddresses.erc6492BootstrapFactory
     )
     expect(factoryArgs.factory).toBe(sliceWalletKernelAddresses.factory)
-    expect(hexToBytes(standardSignature).length).toBe(2_464)
-    expect(hexToBytes(compactSignature).length).toBe(608)
+    expect(hexToBytes(standardSignature).length).toBe(2_656)
+    expect(hexToBytes(compactSignature).length).toBe(640)
   })
 })

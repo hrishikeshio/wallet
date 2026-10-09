@@ -2,7 +2,8 @@ import type { Address, Hex, SignableMessage } from "viem"
 import type {
   SliceWalletFrameSession,
   SliceWalletPermissionAuthorization,
-  SliceWalletProtocolValue
+  SliceWalletProtocolValue,
+  SliceWalletRecoveryGuardians
 } from "../protocol/index"
 import type {
   CreateSliceWalletRegisteredKernelAccountParameters,
@@ -403,8 +404,8 @@ export type RegisterRecoveredSliceWalletCredentialParameters = {
   chainId: number
   document?: Document
   factoryVersion: string
+  recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryPermissionId: Hex
-  recoverySignerAddress: Address
   signMessage: (message: SignableMessage) => Promise<Hex>
   timeoutMs?: number
   window: Window

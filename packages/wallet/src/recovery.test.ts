@@ -21,6 +21,8 @@ import {
   assertRecoveryPermissionInitConfig,
   buildRecoveryPermissionInitConfig,
   createRecoveryCallPolicy,
+  encodeSliceWalletRecoveryGuardians,
+  normalizeSliceWalletRecoveryGuardians,
   sliceRecoveryTimelockDelaySec,
   sliceRecoveryTimelockExpirationSec,
   sliceWalletKernelAddresses,
@@ -109,9 +111,15 @@ const recoveryCallPolicyParameter = {
 
 describe("Kernel v4 recovery permission", () => {
   test("round-trips the canonical policy and signer packages", async () => {
-    const recoverySignerAddress = "0x0000000000000000000000000000000000000001"
+    const recoveryGuardians = normalizeSliceWalletRecoveryGuardians({
+      guardians: [
+        { address: "0x0000000000000000000000000000000000000002", weight: 1 },
+        { address: "0x0000000000000000000000000000000000000001", weight: 2 }
+      ],
+      threshold: 2
+    })
     const recovery = await buildRecoveryPermissionInitConfig({
-      recoverySignerAddress
+      recoveryGuardians
     })
     expect(recovery.initConfig.map((install) => install.moduleType)).toEqual([
       5n,
@@ -124,8 +132,31 @@ describe("Kernel v4 recovery permission", () => {
       })
     ).resolves.toEqual({
       permissionId: recovery.permissionId,
-      recoverySignerAddress
+      recoveryGuardians
     })
+    // The signer is WeightedECDSASigner, its install data the guardian set.
+    const signer = recovery.initConfig[2]
+    expect(signer?.module).toBe(sliceWalletKernelAddresses.weightedEcdsaSigner)
+    expect(slice(signer?.moduleData ?? "0x", 32)).toBe(
+      encodeSliceWalletRecoveryGuardians(recoveryGuardians)
+    )
+    // Another guardian set is another permission.
+    const other = await buildRecoveryPermissionInitConfig({
+      recoveryGuardians: { ...recoveryGuardians, threshold: 3 }
+    })
+    expect(other.permissionId).not.toBe(recovery.permissionId)
+    // Installed data that isn't the canonical encoding is refused.
+    await expect(
+      assertRecoveryPermissionInitConfig({
+        initConfig: [
+          ...recovery.initConfig.slice(0, 2),
+          {
+            ...(signer as NonNullable<typeof signer>),
+            moduleData: `${signer?.moduleData}00`
+          }
+        ]
+      })
+    ).rejects.toThrow("canonical")
     await expect(
       assertRecoveryPermissionInitConfig({ initConfig: [] })
     ).rejects.toThrow("canonical")

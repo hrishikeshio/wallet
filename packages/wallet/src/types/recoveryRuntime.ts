@@ -9,7 +9,11 @@ import type {
   WalletClient
 } from "viem"
 import type { UserOperation } from "viem/account-abstraction"
-import type { SliceKernelAccount, SliceKernelInstall } from "../protocol/index"
+import type {
+  SliceKernelAccount,
+  SliceKernelInstall,
+  SliceWalletRecoveryGuardians
+} from "../protocol/index"
 import type {
   SliceWalletAccountActivity,
   SliceWalletAccountActivityBatchRequest,
@@ -68,7 +72,8 @@ export type SliceWalletRecoverySession = {
   chainIds: readonly number[]
   credentialIdHash: Hex
   credentialPublicKey: Hex
-  recoverySignerAddress: Address
+  /** The guardian that signs: the recovery key's address, or the wallet's. */
+  guardianAddress: Address
   idCredential: SliceWalletRecoverySessionCredential | null
   /** A wallet signs this recovery; absent for a recovery key. */
   signer?: "wallet"
@@ -204,10 +209,11 @@ export type SliceWalletRecoveryRuntimeStatus = SliceWalletRecoveryTiming & {
   completed: boolean
   /** Combined: initialized only when recovery is set up on every chain. */
   config: Pick<SliceWalletRecoveryConfig, "delaySec" | "initialized">
+  /** The guardian that signs: the recovery key's address, or the wallet's. */
+  guardianAddress: Address
   pending: SliceWalletPendingRecovery | null
   recoveredRoot: SliceWalletRecoveredRoot | null
-  recoverySignerAddress: Address
-  /** Who signs and pays: the recovery key's address, or the user's wallet. */
+  /** Who signs and pays: the recovery key, or the user's wallet. */
   signer: "key" | "wallet"
 }
 
@@ -262,8 +268,8 @@ export type SliceWalletRecoveryRegistration = (input: {
   chainId: number
   credential: SliceWalletRecoveryReplacementCredential
   factoryVersion: string
+  recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryPermissionId: Hex
-  recoverySignerAddress: Address
   signMessage: (message: string) => Promise<Hex>
 }) => Promise<void>
 
@@ -353,6 +359,8 @@ export type SliceWalletRecoveryWalletAccount = SliceWalletRecoveryAccount & {
   factoryVersion: string
   /** The installs the account was created with, read from its deployment. */
   initConfig: readonly SliceKernelInstall[]
+  /** The account's guardians, among them the wallet that found it. */
+  recoveryGuardians: SliceWalletRecoveryGuardians
 }
 
 export type SliceWalletRecoveryAccountEnumeration = {
@@ -420,8 +428,9 @@ export type SliceWalletSavedRecovery = SliceWalletRecoveryTiming & {
     chainId: number
     proposal: SliceWalletRecoveryProposalState
   }[]
+  /** The guardian that signed: the recovery key's address, or the wallet's. */
+  guardianAddress: Address
   phase: SliceWalletRecoverySiblingPhase
-  recoverySignerAddress: Address
   /** What finishing asks for again: the recovery key, or the same wallet. */
   signer: "key" | "wallet"
 }

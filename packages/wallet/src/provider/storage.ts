@@ -20,6 +20,8 @@ import {
   assertSliceWalletAccountIndex,
   getSliceWalletP256SignerId,
   maximumBrowserGenericGrantTtlSec,
+  parseSliceWalletRecoveryGuardians,
+  type SliceWalletRecoveryGuardians,
   type WalletPolicyJsonValue
 } from "../protocol/index"
 import { resolveSliceWalletDeploymentProfileId } from "../protocol/kernel"
@@ -60,8 +62,8 @@ type StoredAccount = Pick<
   | "credentialIdHash"
   | "factoryVersion"
   | "publicKey"
+  | "recoveryGuardians"
   | "recoveryPermissionId"
-  | "recoverySignerAddress"
   | "registrationKind"
 > & {
   /** The account's name in Slice ID when it connected; null when unnamed. */
@@ -126,6 +128,16 @@ const isAccountName = (value: SliceWalletProviderValue | undefined) => {
   }
 }
 
+const readRecoveryGuardians = (
+  value: SliceWalletProviderValue | undefined
+): SliceWalletRecoveryGuardians | null => {
+  try {
+    return parseSliceWalletRecoveryGuardians(value)
+  } catch {
+    return null
+  }
+}
+
 export const readStoredSliceWalletAccount = (
   storage: Storage | null
 ): StoredAccount | null => {
@@ -141,8 +153,8 @@ export const readStoredSliceWalletAccount = (
       "factoryVersion",
       "name",
       "publicKey",
+      "recoveryGuardians",
       "recoveryPermissionId",
-      "recoverySignerAddress",
       "registrationKind"
     ]) ||
     !isAccountName(value.name) ||
@@ -164,11 +176,10 @@ export const readStoredSliceWalletAccount = (
     (value.recoveryPermissionId !== null &&
       (typeof value.recoveryPermissionId !== "string" ||
         !/^0x[0-9a-fA-F]{8}$/.test(value.recoveryPermissionId))) ||
-    (value.recoverySignerAddress !== null &&
-      (typeof value.recoverySignerAddress !== "string" ||
-        !isAddress(value.recoverySignerAddress))) ||
+    (value.recoveryGuardians !== null &&
+      readRecoveryGuardians(value.recoveryGuardians) === null) ||
     (value.recoveryPermissionId === null) !==
-      (value.recoverySignerAddress === null) ||
+      (value.recoveryGuardians === null) ||
     (value.registrationKind !== "device" &&
       value.registrationKind !== "existing_account" &&
       value.registrationKind !== "initial" &&
@@ -185,8 +196,11 @@ export const readStoredSliceWalletAccount = (
     factoryVersion: resolveSliceWalletDeploymentProfileId(value.factoryVersion),
     name: value.name as string | null,
     publicKey: value.publicKey as Hex,
+    recoveryGuardians:
+      value.recoveryGuardians === null
+        ? null
+        : readRecoveryGuardians(value.recoveryGuardians),
     recoveryPermissionId: value.recoveryPermissionId as Hex | null,
-    recoverySignerAddress: value.recoverySignerAddress as Address | null,
     registrationKind: value.registrationKind
   }
 }

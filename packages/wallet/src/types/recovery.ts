@@ -2,6 +2,7 @@ import type { Address, Hex, LocalAccount } from "viem"
 import type {
   SliceKernelFactoryArgs,
   SliceTimelockPolicyParameters,
+  SliceWalletRecoveryGuardians,
   SliceWalletRegisteredRootCredential
 } from "../protocol/index"
 import type { SliceWalletPublicClient } from "./account"
@@ -22,14 +23,21 @@ export type CreateRecoveryPermissionAccountParameters = {
   enableSignature?: Hex
   factoryVersion?: string
   /**
+   * The signer's configuration epoch for this permission, which every
+   * guardian signature binds: 1 for an account its first operation deploys.
+   */
+  getConfigurationEpoch: () => Promise<bigint>
+  /**
    * The root account's KernelFactory deployment (its
    * `getCounterfactualFactoryArgs`), for a root not deployed yet.
    */
   getCounterfactualFactoryArgs?: () => Promise<SliceKernelFactoryArgs>
-  recoveryPrivateKey?: Hex
-  /** Signs instead of `recoveryPrivateKey`: a wallet that owns the signer address. */
-  recoverySigner?: LocalAccount
-  recoverySignerAddress: Address
+  /**
+   * The guardian that signs: the recovery key or a wallet, whose weight
+   * alone must reach the threshold. It signs typed data with its own key.
+   */
+  guardian: LocalAccount
+  recoveryGuardians: SliceWalletRecoveryGuardians
   /** Must match the policy originally installed on an already-deployed account. Registry-created counterfactual accounts use the canonical default. */
   recoveryTimelock?: SliceTimelockPolicyParameters
 }
@@ -40,10 +48,9 @@ export type CreateDeployedRecoveryPermissionAccountParameters = {
   chainId: number
   client: SliceWalletPublicClient
   factoryVersion?: string
-  recoveryPrivateKey?: Hex
-  /** Signs instead of `recoveryPrivateKey`: a wallet that owns the signer address. */
-  recoverySigner?: LocalAccount
-  recoverySignerAddress: Address
+  getConfigurationEpoch: () => Promise<bigint>
+  guardian: LocalAccount
+  recoveryGuardians: SliceWalletRecoveryGuardians
   /** Must match the policy originally installed on the account. */
   recoveryTimelock?: SliceTimelockPolicyParameters
 }
@@ -105,8 +112,8 @@ export type SliceWalletRecoveryHandoffAuthorizationRequest = {
 
 export type SliceWalletRecoveryHandoffAuthorizationResponse = {
   nonce: Hex
+  recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryPermissionId: Hex
-  recoverySignerAddress: Address
   rootSignature: Hex
   type: "slice-wallet:recovery-root-signature"
   version: 1

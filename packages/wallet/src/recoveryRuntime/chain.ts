@@ -16,10 +16,13 @@ import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { privateKeyToAccount } from "viem/accounts"
 import {
   buildRecoveryPermissionInitConfig,
+  readSliceWalletRecoveryConfigurationEpoch,
   type SliceKernelInstall,
+  type SliceWalletRecoveryGuardians,
   sliceRecoveryTimelockDelaySec,
   sliceRecoveryTimelockExpirationSec
 } from "../protocol/index"
+import { resolveSliceWalletDeployment } from "../protocol/kernel"
 import {
   createRecoveryPermissionAccount,
   depositRecoveryEntryPoint,
@@ -79,9 +82,10 @@ export const connectSliceWalletRecoveryChain = async ({
   chainId,
   connect,
   factoryVersion,
+  guardianAddress,
   initialConfig,
+  recoveryGuardians,
   recoveryPrivateKey,
-  recoverySignerAddress,
   registeredRootCredential,
   wallet
 }: {
@@ -90,9 +94,12 @@ export const connectSliceWalletRecoveryChain = async ({
   chainId: number
   connect: CreateSliceWalletRecoveryRuntimeParameters["connect"]
   factoryVersion: string
+  /** The guardian that signs and pays: the recovery key, or a wallet. */
+  guardianAddress: Address
   initialConfig: readonly SliceKernelInstall[]
+  /** The account's guardians; the signing one must reach the threshold alone. */
+  recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryPrivateKey: Hex | null
-  recoverySignerAddress: Address
   registeredRootCredential: { credentialIdHash: Hex; publicKey: Hex }
   /** The user's own wallet, when it signs and pays instead of a key. */
   wallet:
@@ -109,14 +116,14 @@ export const connectSliceWalletRecoveryChain = async ({
       `The RPC for ${network.chain.name} does not serve chain ${chainId}.`
     )
   }
-  // The recovery signer signs every recovery operation and pays for it: the
+  // The guardian signs every recovery operation and pays for it: the
   // recovery key in this page, or the user's own wallet.
   let recoveryEoa: LocalAccount
   let walletClient: WalletClient
   let prepareTransaction = async () => {}
   if (wallet !== null) {
     const signer = createSliceWalletRecoveryWalletSigner({
-      address: recoverySignerAddress,
+      address: guardianAddress,
       chain: network.chain,
       provider: wallet
     })
@@ -136,14 +143,14 @@ export const connectSliceWalletRecoveryChain = async ({
       transport: network.transport
     })
   }
-  if (!isAddressEqual(recoveryEoa.address, recoverySignerAddress)) {
+  if (!isAddressEqual(recoveryEoa.address, guardianAddress)) {
     throw new Error("The recovery signer does not match its private key.")
   }
   const recoveryInit = await buildRecoveryPermissionInitConfig({
     chainId,
     client: publicClient,
     factoryVersion,
-    recoverySignerAddress: recoveryEoa.address
+    recoveryGuardians
   })
   const rootAccount = await createSliceWalletRegisteredKernelAccount({
     address: account,
@@ -157,6 +164,9 @@ export const connectSliceWalletRecoveryChain = async ({
   if (rootAccount.address.toLowerCase() !== account.toLowerCase()) {
     throw new Error("The recovery key does not derive its wallet account.")
   }
+  const permissionId = recoveryInit.permissionId
+  const signerModule = resolveSliceWalletDeployment({ chainId, factoryVersion })
+    .manifest.contracts.weightedEcdsaSigner.address
   const recoveryAccount = await createRecoveryPermissionAccount({
     address: account,
     accountIndex: BigInt(accountIndex),
@@ -164,12 +174,24 @@ export const connectSliceWalletRecoveryChain = async ({
     client: publicClient,
     credential: registeredRootCredential,
     factoryVersion,
+    // An account its first operation deploys installs the guardians then,
+    // at epoch 1; a deployed one holds its current epoch.
+    getConfigurationEpoch: async () => {
+      const code = await publicClient.getCode({ address: account })
+      return code === undefined || code === "0x"
+        ? 1n
+        : readSliceWalletRecoveryConfigurationEpoch({
+            account,
+            client: publicClient,
+            permissionId,
+            signerModule
+          })
+    },
     getCounterfactualFactoryArgs: () =>
       rootAccount.getCounterfactualFactoryArgs(),
-    recoverySigner: recoveryEoa,
-    recoverySignerAddress: recoveryEoa.address
+    guardian: recoveryEoa,
+    recoveryGuardians
   })
-  const permissionId = recoveryInit.permissionId
   if (recoveryAccount.recoveryPermissionId !== permissionId) {
     throw new Error("The recovery key does not match the installed permission.")
   }

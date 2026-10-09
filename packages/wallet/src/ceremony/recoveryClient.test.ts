@@ -1,6 +1,9 @@
 import { describe, expect, it, mock } from "bun:test"
 import type { Hex } from "viem"
-import type { SliceWalletProtocolValue } from "../protocol/index"
+import {
+  createSliceWalletRecoveryKeyGuardians,
+  type SliceWalletProtocolValue
+} from "../protocol/index"
 import { formatSliceWalletExistingCredentialAuthorization } from "../registry"
 import type {
   SliceWalletRecoveryHandoffAuthorizationRequest,
@@ -13,8 +16,9 @@ import {
 
 const account = "0x1111111111111111111111111111111111111111" as const
 const recoveryPermissionId = "0x12345678" as const
-const recoverySignerAddress =
-  "0x2222222222222222222222222222222222222222" as const
+const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
+  "0x2222222222222222222222222222222222222222"
+)
 const credentialIdHash = `0x${"33".repeat(32)}` as Hex
 const publicKey = `0x04${"44".repeat(64)}` as Hex
 const challenge = `0x${"55".repeat(32)}` as Hex
@@ -102,8 +106,8 @@ const createRecoveryWindow = (
               credentialIdHash: authorization.credentialIdHash,
               factoryVersion: authorization.factoryVersion,
               publicKey: authorization.publicKey,
+              recoveryGuardians,
               recoveryPermissionId,
-              recoverySignerAddress,
               registrationKind: "existing_account"
             },
             type: "slice-wallet:recovery-credential",
@@ -185,8 +189,8 @@ describe("recovery credential handoff", () => {
         accountIndex: 7,
         chainId: 8453,
         factoryVersion: "slice-kernel-v4-ep09-r1",
+        recoveryGuardians,
         recoveryPermissionId,
-        recoverySignerAddress,
         signMessage,
         timeoutMs: 100,
         window: createRecoveryWindow("4.0")
@@ -206,8 +210,8 @@ describe("recovery credential handoff", () => {
       accountIndex: 7,
       chainId: 8453,
       factoryVersion: "slice-kernel-v4-ep09-r1",
+      recoveryGuardians,
       recoveryPermissionId,
-      recoverySignerAddress,
       signMessage,
       timeoutMs: 100,
       window: createRecoveryWindow()

@@ -78,8 +78,8 @@ export const readSliceWalletSavedRecovery = async ({
       chainId,
       proposal
     })),
+    guardianAddress: session.guardianAddress,
     phase: sibling.phase,
-    recoverySignerAddress: session.recoverySignerAddress,
     signer: session.signer ?? "key"
   }
 }

@@ -5,6 +5,7 @@ import {
   decodeFunctionResult,
   encodeFunctionData,
   type Hex,
+  isAddressEqual,
   isHex,
   numberToHex,
   pad,
@@ -20,6 +21,7 @@ import {
   toPackedUserOperation,
   type UserOperation
 } from "viem/account-abstraction"
+import { toAccount } from "viem/accounts"
 import { getCode, multicall, readContract } from "viem/actions"
 import { getAction } from "viem/utils"
 import { createKernelV4Account } from "./kernel/account"
@@ -28,12 +30,16 @@ import { encodeSliceWalletRootValidatorData } from "./protocol/accountPrediction
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission,
+  getSliceWalletRecoveryFinalizationTypedData,
+  normalizeSliceWalletRecoveryGuardians,
   type SliceKernelAccount,
   type SliceKernelClient,
   type SliceKernelFactoryArgs,
   type SliceKernelPermission,
+  type SliceKernelPermissionData,
   type SliceKernelValidator,
   type SliceTimelockPolicyParameters,
+  type SliceWalletRecoveryGuardians,
   type SliceWalletRegisteredRootCredential,
   sliceWalletTimelockPolicyAddress
 } from "./protocol/index"
@@ -44,6 +50,7 @@ import {
   encodeKernelPermissionUninstallCalls,
   getKernelPermissionInstalls,
   kernelAccountAbi,
+  kernelDummyEcdsaSignature,
   kernelWebAuthnValidatorLifecycleAbi,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
@@ -150,7 +157,7 @@ export const getSliceWalletRegistryRecoveryInitConfig = async ({
 }) => {
   if (
     credential.recoveryPermissionId === null ||
-    credential.recoverySignerAddress === null
+    credential.recoveryGuardians === null
   ) {
     return undefined
   }
@@ -158,7 +165,7 @@ export const getSliceWalletRegistryRecoveryInitConfig = async ({
     chainId: chainId ?? client.chain?.id ?? 8453,
     factoryVersion: credential.factoryVersion,
     client,
-    recoverySignerAddress: credential.recoverySignerAddress
+    recoveryGuardians: credential.recoveryGuardians
   })
   if (
     recovery.permissionId.toLowerCase() !==
@@ -237,6 +244,78 @@ const createRecoveryKernelAccount = ({
   })
 }
 
+/**
+ * The recovery permission with one guardian as its Kernel signer: a
+ * guardian whose weight alone reaches the threshold (the recovery key, or a
+ * wallet set up alone), finalizing each chain-bound operation by itself.
+ * Recoveries that need several guardians collect their approvals and attach
+ * them with `attachSliceWalletRecoverySignature` instead.
+ */
+const createRecoveryGuardianPermission = ({
+  chainId,
+  factoryVersion,
+  getConfigurationEpoch,
+  guardian,
+  recoveryGuardians,
+  recoveryTimelock
+}: Pick<
+  CreateRecoveryPermissionAccountParameters,
+  | "chainId"
+  | "factoryVersion"
+  | "getConfigurationEpoch"
+  | "guardian"
+  | "recoveryGuardians"
+  | "recoveryTimelock"
+>): SliceKernelPermission => {
+  const permission = createRecoveryPermission({
+    chainId,
+    ...(factoryVersion === undefined ? {} : { factoryVersion }),
+    recoveryGuardians,
+    ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
+  })
+  const { guardians, threshold } =
+    normalizeSliceWalletRecoveryGuardians(recoveryGuardians)
+  const weight =
+    guardians.find(({ address }) => isAddressEqual(address, guardian.address))
+      ?.weight ?? 0
+  if (weight < threshold) {
+    throw new Error(
+      "This guardian can't recover the account alone: the other guardians must approve."
+    )
+  }
+  const signerModule = permission.signer.address
+  return {
+    ...permission,
+    signer: {
+      ...permission.signer,
+      account: toAccount({
+        address: guardian.address,
+        // Kernel's permission signer signs the operation hash; this guardian
+        // finalizes it as WeightedECDSASigner reads it, under the chain-bound
+        // domain these operations use.
+        async signMessage({ message }) {
+          if (typeof message === "string" || typeof message.raw !== "string")
+            throw new Error("A recovery guardian signs operation hashes only.")
+          return guardian.signTypedData(
+            getSliceWalletRecoveryFinalizationTypedData({
+              chainId,
+              configurationEpoch: await getConfigurationEpoch(),
+              replayable: false,
+              signerModule,
+              userOperationHash: message.raw
+            })
+          )
+        },
+        async signTransaction() {
+          throw new Error("A recovery guardian does not sign transactions.")
+        },
+        signTypedData: (typedData) => guardian.signTypedData(typedData)
+      }),
+      stubSignature: kernelDummyEcdsaSignature
+    }
+  }
+}
+
 export const createRecoveryPermissionAccount = async ({
   address,
   accountIndex,
@@ -245,21 +324,19 @@ export const createRecoveryPermissionAccount = async ({
   credential,
   enableSignature,
   factoryVersion,
+  getConfigurationEpoch,
   getCounterfactualFactoryArgs,
-  recoveryPrivateKey,
-  recoverySigner,
-  recoverySignerAddress,
+  guardian,
+  recoveryGuardians,
   recoveryTimelock
 }: CreateRecoveryPermissionAccountParameters) => {
-  const permission = createRecoveryPermission({
+  const permission = createRecoveryGuardianPermission({
     chainId,
-    delaySec: recoveryTimelock?.delaySec,
-    expirationSec: recoveryTimelock?.expirationSec,
-    guardian: recoveryTimelock?.guardian,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
-    recoveryPrivateKey,
-    ...(recoverySigner === undefined ? {} : { recoverySigner }),
-    recoverySignerAddress
+    getConfigurationEpoch,
+    guardian,
+    recoveryGuardians,
+    ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
   })
   const account = await createRecoveryKernelAccount({
     address,
@@ -287,20 +364,18 @@ export const createDeployedRecoveryPermissionAccount = async ({
   chainId,
   client,
   factoryVersion,
-  recoveryPrivateKey,
-  recoverySigner,
-  recoverySignerAddress,
+  getConfigurationEpoch,
+  guardian,
+  recoveryGuardians,
   recoveryTimelock
 }: CreateDeployedRecoveryPermissionAccountParameters) => {
-  const permission = createRecoveryPermission({
+  const permission = createRecoveryGuardianPermission({
     chainId,
-    delaySec: recoveryTimelock?.delaySec,
-    expirationSec: recoveryTimelock?.expirationSec,
-    guardian: recoveryTimelock?.guardian,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
-    recoveryPrivateKey,
-    ...(recoverySigner === undefined ? {} : { recoverySigner }),
-    recoverySignerAddress
+    getConfigurationEpoch,
+    guardian,
+    recoveryGuardians,
+    ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
   })
   const account = await createRecoveryKernelAccount({
     address,
@@ -329,7 +404,7 @@ type BuildRecoveryPermissionCallsParameters = {
   chainId?: number
   client: SliceKernelClient
   factoryVersion?: string
-  recoverySignerAddress: Address
+  recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryTimelock?: SliceTimelockPolicyParameters
 }
 
@@ -340,7 +415,7 @@ const getRecoveryPermissionInstalled = async ({
 }: {
   account: Address
   client: SliceKernelClient
-  permission: SliceKernelPermission
+  permission: SliceKernelPermissionData
 }) => {
   const code = await getAction(client, getCode, "getCode")({ address: account })
   if (code === undefined || code === "0x") return false
@@ -365,7 +440,7 @@ export const buildRecoveryPermissionInstallCalls = async ({
   chainId,
   client,
   factoryVersion,
-  recoverySignerAddress,
+  recoveryGuardians,
   recoveryTimelock
 }: BuildRecoveryPermissionCallsParameters): Promise<{
   calls: SliceWalletRecoveryCall[]
@@ -373,11 +448,9 @@ export const buildRecoveryPermissionInstallCalls = async ({
 }> => {
   const permission = createRecoveryPermission({
     ...(chainId === undefined ? {} : { chainId }),
-    delaySec: recoveryTimelock?.delaySec,
-    expirationSec: recoveryTimelock?.expirationSec,
-    guardian: recoveryTimelock?.guardian,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
-    recoverySignerAddress
+    recoveryGuardians,
+    ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
   })
   const installed = await getRecoveryPermissionInstalled({
     account,
@@ -405,7 +478,7 @@ export const buildRecoveryPermissionUninstallCalls = async ({
   chainId,
   client,
   factoryVersion,
-  recoverySignerAddress,
+  recoveryGuardians,
   recoveryTimelock
 }: BuildRecoveryPermissionCallsParameters): Promise<{
   calls: SliceWalletRecoveryCall[]
@@ -413,11 +486,9 @@ export const buildRecoveryPermissionUninstallCalls = async ({
 }> => {
   const permission = createRecoveryPermission({
     ...(chainId === undefined ? {} : { chainId }),
-    delaySec: recoveryTimelock?.delaySec,
-    expirationSec: recoveryTimelock?.expirationSec,
-    guardian: recoveryTimelock?.guardian,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
-    recoverySignerAddress
+    recoveryGuardians,
+    ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
   })
   const installed = await getRecoveryPermissionInstalled({
     account,
@@ -436,20 +507,20 @@ export const buildRecoveryEnableTypedData = async (
   parameters: Omit<
     CreateRecoveryPermissionAccountParameters,
     | "enableSignature"
-    | "getFactoryArgs"
-    | "recoveryPrivateKey"
-    | "recoverySigner"
+    | "getConfigurationEpoch"
+    | "getCounterfactualFactoryArgs"
+    | "guardian"
   >
 ) => {
   const permission = createRecoveryPermission({
     chainId: parameters.chainId,
-    delaySec: parameters.recoveryTimelock?.delaySec,
-    expirationSec: parameters.recoveryTimelock?.expirationSec,
-    guardian: parameters.recoveryTimelock?.guardian,
     ...(parameters.factoryVersion === undefined
       ? {}
       : { factoryVersion: parameters.factoryVersion }),
-    recoverySignerAddress: parameters.recoverySignerAddress
+    recoveryGuardians: parameters.recoveryGuardians,
+    ...(parameters.recoveryTimelock === undefined
+      ? {}
+      : { recoveryTimelock: parameters.recoveryTimelock })
   })
   const code = await getAction(
     parameters.client,

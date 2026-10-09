@@ -26,6 +26,7 @@ import {
   buildRecoveryPermissionInitConfig,
   buildSliceWalletPermissionEnableTypedData,
   createNativeTransferCallRule,
+  createSliceWalletRecoveryKeyGuardians,
   getSliceWalletChainPolicy,
   getWalletPermissionId,
   getWalletPermissionValidAfter,
@@ -101,7 +102,9 @@ const results = await Promise.all(
     }
     const recovery = await buildRecoveryPermissionInitConfig({
       client: publicClient,
-      recoverySignerAddress: broadcaster.address
+      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+        broadcaster.address
+      )
     })
     const account = await createSliceWalletRegisteredKernelAccount({
       chainId,
@@ -359,7 +362,9 @@ const walletPublicClient = createPublicClient({
 const recoveryInit = await buildRecoveryPermissionInitConfig({
   chainId: walletConfiguration.chainId,
   client: walletPublicClient,
-  recoverySignerAddress: recoverySigner.address
+  recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+    recoverySigner.address
+  )
 })
 const recoverableAccount = await createSliceWalletRegisteredKernelAccount({
   chainId: walletConfiguration.chainId,

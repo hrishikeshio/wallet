@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
-import { predictSliceWalletKernelAccountAddress } from "../protocol/index"
+import {
+  createSliceWalletRecoveryKeyGuardians,
+  predictSliceWalletKernelAccountAddress
+} from "../protocol/index"
 import { encodeSliceWalletRecoveryCode } from "../recoveryCode"
 import { getSliceWalletCredentialIdHash } from "../registry"
 import type { SliceWalletAccountActivityBatchRequest } from "../types/account"
@@ -10,7 +13,9 @@ import { enumerateSliceWalletRecoveryCodeAccounts } from "./accounts"
 const credentialId = "AQIDBAUGBwgJCgsMDQ4PEA"
 const credentialPublicKey = `0x04${"22".repeat(64)}` as const
 const recoveryPrivateKey = `0x${"33".repeat(32)}` as const
-const recoverySignerAddress = privateKeyToAccount(recoveryPrivateKey).address
+const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
+  privateKeyToAccount(recoveryPrivateKey).address
+)
 const credential = {
   credentialIdHash: getSliceWalletCredentialIdHash(credentialId),
   publicKey: credentialPublicKey
@@ -38,7 +43,7 @@ describe("recovery account enumeration", () => {
       chainId: base.id,
       credential,
       index: 0n,
-      recoverySignerAddress
+      recoveryGuardians
     })
     const recoveryCode = encodeSliceWalletRecoveryCode({
       account,

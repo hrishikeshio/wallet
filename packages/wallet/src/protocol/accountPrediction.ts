@@ -15,7 +15,10 @@ import {
 import { buildRecoveryPermissionInitConfig } from "./recovery"
 import type { SliceWalletRegisteredRootCredential } from "./types/account"
 import type { SliceKernelInstall } from "./types/kernel"
-import type { PredictSliceWalletKernelAccountAddressParameters } from "./types/recovery"
+import type {
+  PredictSliceWalletKernelAccountAddressParameters,
+  SliceWalletRecoveryGuardians
+} from "./types/recovery"
 
 export const encodeSliceWalletRootValidatorData = (
   credential: SliceWalletRegisteredRootCredential
@@ -94,13 +97,13 @@ export const deriveSliceWalletRecoveryBootstrap = async ({
   credential,
   factoryVersion,
   index = 0n,
-  recoverySignerAddress
+  recoveryGuardians
 }: PredictSliceWalletKernelAccountAddressParameters) => {
   assertSliceWalletAccountIndex(Number(index))
   const recovery = await buildRecoveryPermissionInitConfig({
     chainId,
     factoryVersion,
-    recoverySignerAddress
+    recoveryGuardians
   })
   return {
     account: predictSliceWalletKernelAccountAddressFromInitConfig({
@@ -117,15 +120,15 @@ export const deriveSliceWalletRecoveryBootstrap = async ({
 export const predictSliceWalletKernelAccountAddress = async (
   parameters: Omit<
     PredictSliceWalletKernelAccountAddressParameters,
-    "recoverySignerAddress"
-  > & { recoverySignerAddress: Address | null }
+    "recoveryGuardians"
+  > & { recoveryGuardians: SliceWalletRecoveryGuardians | null }
 ) =>
-  parameters.recoverySignerAddress === null
+  parameters.recoveryGuardians === null
     ? predictSliceWalletKernelAccountAddressFromInitConfig(parameters)
     : (
         await deriveSliceWalletRecoveryBootstrap({
           ...parameters,
-          recoverySignerAddress: parameters.recoverySignerAddress
+          recoveryGuardians: parameters.recoveryGuardians
         })
       ).account
 

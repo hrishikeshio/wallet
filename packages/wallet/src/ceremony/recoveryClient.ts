@@ -1,4 +1,7 @@
-import type { SliceWalletProtocolValue } from "../protocol/index"
+import {
+  isSameSliceWalletRecoveryGuardians,
+  type SliceWalletProtocolValue
+} from "../protocol/index"
 import { resolveSliceWalletDeploymentProfileId } from "../protocol/kernel"
 import { formatSliceWalletExistingCredentialAuthorization } from "../registry"
 import type {
@@ -42,8 +45,8 @@ export const registerRecoveredSliceWalletCredential = async ({
   chainId,
   document,
   factoryVersion,
+  recoveryGuardians,
   recoveryPermissionId,
-  recoverySignerAddress,
   signMessage,
   timeoutMs = 5 * 60_000,
   window
@@ -168,8 +171,8 @@ export const registerRecoveredSliceWalletCredential = async ({
               phase = "result"
               const response = {
                 nonce,
+                recoveryGuardians,
                 recoveryPermissionId,
-                recoverySignerAddress,
                 rootSignature,
                 type: "slice-wallet:recovery-root-signature",
                 version: 1
@@ -201,8 +204,11 @@ export const registerRecoveredSliceWalletCredential = async ({
               ) !== requestedFactoryVersion ||
               result.registry.recoveryPermissionId?.toLowerCase() !==
                 recoveryPermissionId.toLowerCase() ||
-              result.registry.recoverySignerAddress?.toLowerCase() !==
-                recoverySignerAddress.toLowerCase()
+              result.registry.recoveryGuardians === null ||
+              !isSameSliceWalletRecoveryGuardians(
+                result.registry.recoveryGuardians,
+                recoveryGuardians
+              )
             ) {
               throw new Error(
                 "Recovered credential does not match the authorized credential."

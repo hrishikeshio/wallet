@@ -48,6 +48,7 @@ import { kernelAccountAbi } from "./protocol/kernel/abi"
 import { sliceWalletCurrentDeploymentProfileId } from "./protocol/kernel/deploymentProfiles"
 import { buildSliceWalletPermissionEnableTypedData } from "./protocol/permission"
 import { getWalletPermissionId } from "./protocol/policy"
+import { createSliceWalletRecoveryKeyGuardians } from "./protocol/recovery"
 import type { SliceWalletPermissionAuthorization } from "./protocol/types/frame"
 import { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 import { getSliceWalletCredentialIdHash } from "./registry"
@@ -60,8 +61,9 @@ const localIdOrigin = "https://localhost:3003"
 const productionIdOrigin = "https://id.slice.so"
 const shopOrigin = "http://localhost:3001"
 const coSignerAddress = "0x7300000000000000000000000000000000000003" as Address
-const recoverySignerAddress =
-  "0x7200000000000000000000000000000000000002" as Address
+const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
+  "0x7200000000000000000000000000000000000002"
+)
 const deployedCode = "0x6080604052" as Hex
 
 type ChainState = {
@@ -211,7 +213,7 @@ const createWallet = async ({
     ? await deriveSliceWalletRecoveryBootstrap({
         chainId,
         credential,
-        recoverySignerAddress
+        recoveryGuardians
       })
     : {
         account: predictSliceWalletKernelAccountAddressFromInitConfig({
@@ -227,8 +229,8 @@ const createWallet = async ({
     credentialIdHash: credential.credentialIdHash,
     factoryVersion: sliceWalletCurrentDeploymentProfileId,
     publicKey: credential.publicKey,
+    recoveryGuardians: withRecovery ? recoveryGuardians : null,
     recoveryPermissionId: bootstrap.permissionId,
-    recoverySignerAddress: withRecovery ? recoverySignerAddress : null,
     registrationKind: "initial"
   }
   const { x, y } = PublicKey.fromHex(passkey.publicKey)

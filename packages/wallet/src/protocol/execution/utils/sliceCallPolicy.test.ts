@@ -127,7 +127,7 @@ const encodeKernelAdministration = (
           },
           {
             internalData: signerInternalData,
-            module: sliceWalletKernelAddresses.ecdsaSigner,
+            module: sliceWalletKernelAddresses.weightedEcdsaSigner,
             moduleData: "0x",
             moduleType: 6n
           }
@@ -138,7 +138,7 @@ const encodeKernelAdministration = (
   }
   return encodeFunctionData({
     abi: kernelValidationManagementAbi,
-    args: [6n, sliceWalletKernelAddresses.ecdsaSigner, "0x"],
+    args: [6n, sliceWalletKernelAddresses.weightedEcdsaSigner, "0x"],
     functionName
   })
 }

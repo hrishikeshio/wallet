@@ -15,7 +15,10 @@ import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "./p256"
-import { buildRecoveryPermissionInitConfig } from "./protocol/index"
+import {
+  buildRecoveryPermissionInitConfig,
+  createSliceWalletRecoveryKeyGuardians
+} from "./protocol/index"
 import {
   decodeSliceWalletWebAuthnAssertion,
   predictSliceWalletKernelAccountAddress,
@@ -118,13 +121,14 @@ describe("Slice Wallet root authorization", () => {
       credentialIdHash,
       publicKey: key.publicKeyHex
     }
-    const recoverySignerAddress =
-      "0x7200000000000000000000000000000000000002" as Address
+    const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
+      "0x7200000000000000000000000000000000000002"
+    )
     const predictedAccount = await predictSliceWalletKernelAccountAddress({
       chainId: base.id,
       credential: rootCredential,
       index: 2n,
-      recoverySignerAddress
+      recoveryGuardians
     })
     const client = createPublicClient({
       chain: base,
@@ -155,7 +159,7 @@ describe("Slice Wallet root authorization", () => {
     })
     const recovery = await buildRecoveryPermissionInitConfig({
       client,
-      recoverySignerAddress
+      recoveryGuardians
     })
     const counterfactual = await createSliceWalletRegisteredKernelAccount({
       address: predictedAccount,

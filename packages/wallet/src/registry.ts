@@ -2,9 +2,11 @@ import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import { type Hex, hexToBytes, isHex, keccak256, stringToHex } from "viem"
 import {
   assertSliceWalletAccountIndex,
+  encodeSliceWalletRecoveryGuardians,
   type RegisterSliceWalletCredentialInput,
   type SliceWalletCredentialProof,
-  type SliceWalletCredentialRegistrationKind
+  type SliceWalletCredentialRegistrationKind,
+  type SliceWalletRecoveryGuardians
 } from "./protocol/index"
 import type {
   SliceWalletCredentialAccountsChallenge,
@@ -245,7 +247,7 @@ export const getSliceWalletRegistryProofChallenge = ({
   credentialIdHash,
   accountIndex,
   publicKey,
-  recoverySignerAddress,
+  recoveryGuardians,
   registrationKind
 }: {
   challenge: Hex
@@ -253,7 +255,7 @@ export const getSliceWalletRegistryProofChallenge = ({
   chainId: number
   credentialIdHash: Hex
   publicKey: Hex
-  recoverySignerAddress?: `0x${string}`
+  recoveryGuardians?: SliceWalletRecoveryGuardians
   registrationKind: SliceWalletCredentialRegistrationKind
 }) =>
   // This commits the assertion to the submitted credential tuple. WebAuthn
@@ -270,7 +272,9 @@ export const getSliceWalletRegistryProofChallenge = ({
         credentialIdHash,
         String(assertSliceWalletAccountIndex(accountIndex)),
         keccak256(publicKey),
-        recoverySignerAddress?.toLowerCase() ?? "none"
+        recoveryGuardians === undefined
+          ? "none"
+          : keccak256(encodeSliceWalletRecoveryGuardians(recoveryGuardians))
       ].join("\n")
     )
   )

@@ -21,6 +21,7 @@ import policy from "../config/chains.policy.json"
 import { encodeSliceWalletRootValidatorData } from "../src/protocol/accountPrediction"
 import {
   buildRecoveryPermissionInitConfig,
+  createSliceWalletRecoveryKeyGuardians,
   predictSliceWalletKernelAccountAddress
 } from "../src/protocol/index"
 import {
@@ -145,11 +146,12 @@ const predictionCredential = {
     "0x0102030400000000000000000000000000000000000000000000000000000000" as const,
   publicKey: `0x04${"01".repeat(32)}${"02".repeat(32)}` as const
 }
-const predictionRecoverySigner =
-  "0x1111111111111111111111111111111111111111" as const
+const predictionRecoveryGuardians = createSliceWalletRecoveryKeyGuardians(
+  "0x1111111111111111111111111111111111111111"
+)
 const predictionNonce = 0n
 const predictionRecovery = await buildRecoveryPermissionInitConfig({
-  recoverySignerAddress: predictionRecoverySigner
+  recoveryGuardians: predictionRecoveryGuardians
 })
 const predictionPackages = [
   {
@@ -164,7 +166,7 @@ const predictedAccount = await predictSliceWalletKernelAccountAddress({
   chainId: requestedChainId,
   credential: predictionCredential,
   index: predictionNonce,
-  recoverySignerAddress: predictionRecoverySigner
+  recoveryGuardians: predictionRecoveryGuardians
 })
 if (observedRuntimeCodeHashes.kernelFactory !== null) {
   const factoryAccount = await client.readContract({

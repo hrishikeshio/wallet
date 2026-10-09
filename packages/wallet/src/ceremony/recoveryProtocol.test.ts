@@ -53,13 +53,36 @@ describe("recovery handoff protocol", () => {
     expect(
       parseSliceWalletRecoveryHandoffAuthorizationResponse({
         nonce,
+        recoveryGuardians: {
+          guardians: [{ address: account, weight: 1 }],
+          threshold: 1
+        },
         recoveryPermissionId: "0x01020304",
-        recoverySignerAddress: account,
         rootSignature: "0x01",
         type: "slice-wallet:recovery-root-signature",
         version: 1
       })
-    ).toMatchObject({ nonce, recoverySignerAddress: account })
+    ).toMatchObject({
+      nonce,
+      recoveryGuardians: {
+        guardians: [{ address: account, weight: 1 }],
+        threshold: 1
+      }
+    })
+    // A guardian set nobody can use is refused.
+    expect(() =>
+      parseSliceWalletRecoveryHandoffAuthorizationResponse({
+        nonce,
+        recoveryGuardians: {
+          guardians: [{ address: account, weight: 1 }],
+          threshold: 2
+        },
+        recoveryPermissionId: "0x01020304",
+        rootSignature: "0x01",
+        type: "slice-wallet:recovery-root-signature",
+        version: 1
+      })
+    ).toThrow("reachable")
 
     const result = {
       credentialId: "credential-id-with-entropy",
@@ -71,8 +94,8 @@ describe("recovery handoff protocol", () => {
         credentialIdHash,
         factoryVersion,
         publicKey,
+        recoveryGuardians: null,
         recoveryPermissionId: null,
-        recoverySignerAddress: null,
         registrationKind: "existing_account"
       },
       type: "slice-wallet:recovery-credential",

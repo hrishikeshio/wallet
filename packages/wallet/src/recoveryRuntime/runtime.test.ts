@@ -16,6 +16,7 @@ import { privateKeyToAccount } from "viem/accounts"
 import { base, mainnet } from "viem/chains"
 import {
   createRecoveryCallPolicy,
+  createSliceWalletRecoveryKeyGuardians,
   predictSliceWalletKernelAccountAddress
 } from "../protocol/index"
 import { sliceWalletKernelV4Ep09R1DeploymentProfileId } from "../protocol/kernel"
@@ -50,7 +51,8 @@ import {
 import { unlockSliceWalletRecoveryKey } from "./unlock"
 
 const recoveryPrivateKey = `0x${"33".repeat(32)}` as const
-const recoverySignerAddress = privateKeyToAccount(recoveryPrivateKey).address
+const guardianAddress = privateKeyToAccount(recoveryPrivateKey).address
+const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(guardianAddress)
 const credential = {
   credentialIdHash: getSliceWalletCredentialIdHash("AQIDBAUGBwgJCgsMDQ4PEA"),
   publicKey: `0x04${"22".repeat(64)}`
@@ -58,7 +60,7 @@ const credential = {
 const recoveryAccount = await predictSliceWalletKernelAccountAddress({
   chainId: base.id,
   credential,
-  recoverySignerAddress
+  recoveryGuardians
 })
 const fixedRecoveryCode = encodeSliceWalletRecoveryCode({
   account: recoveryAccount,
@@ -112,8 +114,8 @@ const executedCheckpoint = (account: Hex): SliceWalletRecoverySession => ({
   chainIds: [mainnet.id, base.id],
   credentialIdHash: credential.credentialIdHash,
   credentialPublicKey: credential.publicKey,
-  idCredential: null,
-  recoverySignerAddress
+  guardianAddress,
+  idCredential: null
 })
 
 const createStorage = () => {
@@ -477,7 +479,7 @@ const receiptFor = (hash: Hex, raw: Hex) => {
     contractAddress: null,
     cumulativeGasUsed: "0x1",
     effectiveGasPrice: "0x1",
-    from: recoverySignerAddress,
+    from: guardianAddress,
     gasUsed: "0x1",
     logs:
       call.functionName === "handleOps"
@@ -619,7 +621,7 @@ describe("recovery runtime", () => {
     const account = await predictSliceWalletKernelAccountAddress({
       chainId: base.id,
       credential,
-      recoverySignerAddress: null
+      recoveryGuardians: null
     })
     const code = encodeSliceWalletRecoveryCode({
       account,
@@ -685,7 +687,7 @@ describe("recovery runtime", () => {
         })
         await expect(runtime.propose()).rejects.toThrow(
           new RegExp(
-            `^Fund ${recoverySignerAddress} with at least [\\d.]+ ETH on Ethereum\\.$`
+            `^Fund ${guardianAddress} with at least [\\d.]+ ETH on Ethereum\\.$`
           )
         )
         expect(createReplacementCredential).not.toHaveBeenCalled()
@@ -955,7 +957,7 @@ describe("recovery runtime", () => {
           chainId: mainnet.id,
           credential: replacement,
           factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-          recoverySignerAddress: recoverySignerAddress
+          recoveryGuardians
         })
         const session = parseSliceWalletRecoverySession(
           storage.getItem(sliceWalletRecoverySessionStorageKey)

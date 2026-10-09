@@ -73,7 +73,7 @@ export const assertSliceWalletFactoryArgs = async ({
   // other package must be exactly the canonical recovery permission.
   const recovery =
     initConfig.length === 0
-      ? { permissionId: null, recoverySignerAddress: null }
+      ? { permissionId: null, recoveryGuardians: null }
       : await assertRecoveryPermissionInitConfig({
           chainId: chainId ?? client.chain?.id ?? 8453,
           client,
@@ -93,8 +93,8 @@ export const assertSliceWalletFactoryArgs = async ({
       toHex(webAuthnData.x, { size: 32 }),
       toHex(webAuthnData.y, { size: 32 })
     ]),
-    recoveryPermissionId: recovery.permissionId,
-    recoverySignerAddress: recovery.recoverySignerAddress
+    recoveryGuardians: recovery.recoveryGuardians,
+    recoveryPermissionId: recovery.permissionId
   }
 }
 

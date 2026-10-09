@@ -21,28 +21,32 @@ import {
   getKernelRootNonceKey
 } from "../protocol/kernel"
 import { kernelWebAuthnValidatorLifecycleAbi } from "../protocol/kernel/abi"
-import { createRecoveryPermission } from "../protocol/recovery"
-import type { SliceKernelPermission } from "../protocol/types/kernel"
+import {
+  createRecoveryPermission,
+  createSliceWalletRecoveryKeyGuardians
+} from "../protocol/recovery"
+import type { SliceKernelPermissionData } from "../protocol/types/kernel"
 
 const sender = "0x7100000000000000000000000000000000000001" as Address
 const chainId = 8453
 const recovery = createRecoveryPermission({
   chainId,
-  recoverySignerAddress: "0x5555555555555555555555555555555555555555"
+  recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+    "0x5555555555555555555555555555555555555555"
+  )
 })
-const device: SliceKernelPermission = {
+const device: SliceKernelPermissionData = {
   id: "0x0a0b0c0d",
   policies: [
     { address: sliceWalletKernelAddresses.sudoPolicy, data: "0x", kind: "sudo" }
   ],
   signer: {
-    ...recovery.signer,
     address: sliceWalletKernelAddresses.webAuthnSignerV004,
     data: "0x1234"
   }
 }
 /** An app's session key: never a replayable change. */
-const session: SliceKernelPermission = {
+const session: SliceKernelPermissionData = {
   ...device,
   id: "0x01020304",
   policies: [
@@ -78,7 +82,7 @@ const rootRotation = [
     value: 0n
   }
 ]
-const install = (permission: SliceKernelPermission) => ({
+const install = (permission: SliceKernelPermissionData) => ({
   data: encodeKernelInstallPackagesCall(
     getKernelPermissionInstalls(permission)
   ),

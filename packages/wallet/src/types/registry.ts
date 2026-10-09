@@ -1,5 +1,8 @@
 import type { Address, Hex } from "viem"
-import type { SliceWalletCredentialRegistrationKind } from "../protocol/index"
+import type {
+  SliceWalletCredentialRegistrationKind,
+  SliceWalletRecoveryGuardians
+} from "../protocol/index"
 
 export type SliceWalletRegistryCredential = {
   accountAddress: Address
@@ -8,8 +11,8 @@ export type SliceWalletRegistryCredential = {
   credentialIdHash: Hex
   factoryVersion: string
   publicKey: Hex
+  recoveryGuardians: SliceWalletRecoveryGuardians | null
   recoveryPermissionId: Hex | null
-  recoverySignerAddress: Address | null
   registrationKind: SliceWalletCredentialRegistrationKind
 }
 

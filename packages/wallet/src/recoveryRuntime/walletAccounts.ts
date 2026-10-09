@@ -5,10 +5,11 @@ import {
   type Hex,
   isAddressEqual,
   pad,
+  slice,
   toFunctionSelector
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { getLogs, getTransaction, readContract } from "viem/actions"
+import { getLogs, getTransaction, getTransactionReceipt } from "viem/actions"
 import { getAction } from "viem/utils"
 import { loadSliceWalletAccountActivity } from "../accountActivity"
 import { predictSliceWalletKernelAccountAddressFromInitConfig } from "../protocol/accountPrediction"
@@ -17,6 +18,10 @@ import { kernelFactoryAbi, kernelStakerAbi } from "../protocol/kernel/abi"
 import { resolveSliceWalletDeployment } from "../protocol/kernel/deploymentProfiles"
 import { decodeKernelStakerFactoryArgs } from "../protocol/kernel/factory"
 import { buildRecoveryPermissionInitConfig } from "../protocol/recovery"
+import {
+  readSliceWalletRecoveryGuardians,
+  weightedEcdsaSignerAbi
+} from "../protocol/recoveryGuardians"
 import type { SliceKernelClient } from "../protocol/types/kernel"
 import { getRecoveryConfig } from "../recovery"
 import type {
@@ -24,32 +29,10 @@ import type {
   SliceWalletRecoveryWalletAccount
 } from "../types/recoveryRuntime"
 
-const timelockConfigUpdatedEvent = {
-  anonymous: false,
-  inputs: [
-    { indexed: true, name: "wallet", type: "address" },
-    { indexed: true, name: "id", type: "bytes32" },
-    { indexed: false, name: "delay", type: "uint256" },
-    { indexed: false, name: "expirationPeriod", type: "uint256" },
-    { indexed: false, name: "guardian", type: "address" },
-    { indexed: false, name: "epoch", type: "uint256" }
-  ],
-  name: "TimelockConfigUpdated",
-  type: "event"
-} as const
-
-const ecdsaSignerAbi = [
-  {
-    inputs: [
-      { name: "id", type: "bytes32" },
-      { name: "wallet", type: "address" }
-    ],
-    name: "signer",
-    outputs: [{ name: "", type: "address" }],
-    stateMutability: "view",
-    type: "function"
-  }
-] as const
+const guardianAddedEvent = getAbiItem({
+  abi: weightedEcdsaSignerAbi,
+  name: "GuardianAdded"
+})
 
 const accountDeployedEvent = getAbiItem({
   abi: entryPoint09Abi,
@@ -164,10 +147,13 @@ export const readSliceWalletAccountCreation = async ({
 }
 
 /**
- * The Slice accounts a wallet can recover: those whose installed recovery
- * permission names it as the signer. Installs are found from the timelock
- * policy's events and confirmed live onchain; each account's creation gives
- * its index and original passkey, as a recovery key would.
+ * The Slice accounts a wallet guards: those whose installed recovery
+ * permission lists it among its guardians. WeightedECDSASigner logs every
+ * guardian it adds; the transaction that added this one names the
+ * permission through the timelock policy's logs for the same account. Each
+ * permission is confirmed live and canonical onchain, its guardians read
+ * back, and each account's creation gives its index and original passkey,
+ * as a recovery key would.
  */
 export const findSliceWalletRecoveryWalletAccounts = async ({
   batchFetch,
@@ -181,65 +167,101 @@ export const findSliceWalletRecoveryWalletAccounts = async ({
   signerAddress: Address
 }): Promise<SliceWalletRecoveryWalletAccount[]> => {
   const deployment = resolveSliceWalletDeployment({ chainId })
-  const signer = getAddress(signerAddress)
-  const { permissionId } = await buildRecoveryPermissionInitConfig({
-    chainId,
-    factoryVersion: deployment.profile.id,
-    recoverySignerAddress: signer
-  })
-  const id = pad(permissionId, { dir: "right", size: 32 })
+  const guardian = getAddress(signerAddress)
+  const signerModule = deployment.manifest.contracts.weightedEcdsaSigner.address
+  const timelockPolicy = deployment.manifest.contracts.timelockPolicy.address
   const logs = await getAction(
     client,
     getLogs,
     "getLogs"
   )({
-    address: deployment.manifest.contracts.timelockPolicy.address,
-    args: { id },
-    event: timelockConfigUpdatedEvent,
+    address: signerModule,
+    args: { guardian },
+    event: guardianAddedEvent,
     fromBlock: "earliest",
     toBlock: "latest"
   })
-  const candidates = [
-    ...new Set(
-      logs
-        .map(({ args }) => args.wallet?.toLowerCase())
-        .filter((wallet): wallet is Lowercase<Address> => wallet !== undefined)
+  const installs = new Map<Lowercase<Address>, Set<Hex>>()
+  for (const { args, transactionHash } of logs) {
+    const kernel = args.kernel?.toLowerCase() as Lowercase<Address> | undefined
+    if (kernel === undefined || transactionHash === null) continue
+    if (!installs.has(kernel) && installs.size === maxWalletAccounts) continue
+    installs.set(
+      kernel,
+      (installs.get(kernel) ?? new Set()).add(transactionHash)
     )
-  ]
-    .slice(0, maxWalletAccounts)
-    .map((wallet) => getAddress(wallet))
+  }
   const found = await Promise.all(
-    candidates.map(async (account) => {
-      const [owner, config] = await Promise.all([
-        getAction(
+    [...installs].map(async ([kernel, transactions]) => {
+      const account = getAddress(kernel)
+      const walletTopic = pad(kernel, { size: 32 }).toLowerCase()
+      // The permission ids the timelock policy logged for this account in
+      // the transactions that added the guardian.
+      const ids = new Set<Hex>()
+      for (const hash of transactions) {
+        const receipt = await getAction(
           client,
-          readContract,
-          "readContract"
-        )({
-          abi: ecdsaSignerAbi,
-          address: deployment.manifest.contracts.ecdsaSigner.address,
-          args: [id, account],
-          functionName: "signer"
-        }),
-        getRecoveryConfig({ account, client, permissionId })
-      ])
-      // A later removal, or the same id for another signer, recovers nothing.
-      if (!config.initialized || !isAddressEqual(owner, signer)) return null
-      const creation = await readSliceWalletAccountCreation({
-        account,
-        chainId,
-        client
-      })
-      if (creation === null) return null
-      return {
-        account,
-        accountIndex: creation.accountIndex,
-        chainId,
-        credentialIdHash: creation.credentialIdHash,
-        credentialPublicKey: creation.publicKey,
-        factoryVersion: creation.factoryVersion,
-        initConfig: creation.initConfig
+          getTransactionReceipt,
+          "getTransactionReceipt"
+        )({ hash })
+        for (const log of receipt.logs) {
+          const [, wallet, id] = log.topics
+          if (
+            isAddressEqual(log.address, timelockPolicy) &&
+            wallet?.toLowerCase() === walletTopic &&
+            id !== undefined
+          )
+            ids.add(id.toLowerCase() as Hex)
+        }
       }
+      for (const id of ids) {
+        const permissionId = slice(id, 0, 4)
+        const recoveryGuardians = await readSliceWalletRecoveryGuardians({
+          account,
+          client,
+          permissionId,
+          signerModule
+        })
+        // A later removal, or a permission this wallet left, recovers nothing.
+        if (
+          recoveryGuardians === null ||
+          !recoveryGuardians.guardians.some(({ address }) =>
+            isAddressEqual(address, guardian)
+          )
+        )
+          continue
+        // Only Slice's canonical recovery permission for these guardians.
+        const canonical = await buildRecoveryPermissionInitConfig({
+          chainId,
+          factoryVersion: deployment.profile.id,
+          recoveryGuardians
+        })
+        if (canonical.permissionId.toLowerCase() !== permissionId.toLowerCase())
+          continue
+        const config = await getRecoveryConfig({
+          account,
+          client,
+          permissionId
+        })
+        if (!config.initialized) continue
+        const creation = await readSliceWalletAccountCreation({
+          account,
+          chainId,
+          client
+        })
+        if (creation === null) return null
+        return {
+          account,
+          accountIndex: creation.accountIndex,
+          chainId,
+          credentialIdHash: creation.credentialIdHash,
+          credentialPublicKey: creation.publicKey,
+          factoryVersion: creation.factoryVersion,
+          initConfig: creation.initConfig,
+          recoveryGuardians
+        }
+      }
+      return null
     })
   )
   const accounts = found

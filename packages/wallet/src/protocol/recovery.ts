@@ -1,9 +1,12 @@
 import {
   type Address,
   concat,
+  decodeAbiParameters,
   encodeAbiParameters,
   getAddress,
   type Hex,
+  hexToBigInt,
+  isAddress,
   isAddressEqual,
   keccak256,
   size,
@@ -11,25 +14,20 @@ import {
   toFunctionSelector,
   zeroAddress
 } from "viem"
-import {
-  type LocalAccount,
-  privateKeyToAccount,
-  toAccount
-} from "viem/accounts"
 import { sliceWalletKernelAddresses } from "./constants"
 import { kernelWebAuthnValidatorLifecycleAbi } from "./kernel/abi"
-import { kernelDummyEcdsaSignature } from "./kernel/constants"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
 import { getKernelPermissionInstalls } from "./kernel/permission"
 import type {
   SliceKernelClient,
   SliceKernelInstall,
-  SliceKernelPermission,
+  SliceKernelPermissionData,
   SliceKernelPolicy
 } from "./types/kernel"
 import type {
   SliceTimelockPolicy,
-  SliceTimelockPolicyParameters
+  SliceTimelockPolicyParameters,
+  SliceWalletRecoveryGuardians
 } from "./types/recovery"
 
 export const sliceRecoveryTimelockDelaySec = 3 * 24 * 60 * 60
@@ -130,13 +128,192 @@ export const createRecoveryCallPolicy = ({
   }
 }
 
+/** The most guardians a recovery names. */
+export const sliceWalletRecoveryGuardianLimit = 16
+
+// WeightedECDSASigner keeps weights, their total and the threshold in uint24.
+const maxRecoveryWeight = 0xffffff
+
+const recoveryGuardiansParameters = [
+  { name: "guardians", type: "address[]" },
+  { name: "weights", type: "uint24[]" },
+  { name: "threshold", type: "uint24" }
+] as const
+
+/**
+ * The canonical form of a guardian set: checksummed addresses in ascending
+ * order, integer weights, and a threshold the guardians can reach together.
+ * Refuses an empty or oversized set, the zero address and a guardian listed
+ * twice.
+ */
+export const normalizeSliceWalletRecoveryGuardians = ({
+  guardians,
+  threshold
+}: SliceWalletRecoveryGuardians): SliceWalletRecoveryGuardians => {
+  if (
+    guardians.length === 0 ||
+    guardians.length > sliceWalletRecoveryGuardianLimit
+  ) {
+    throw new Error(
+      `A recovery names between 1 and ${sliceWalletRecoveryGuardianLimit} guardians.`
+    )
+  }
+  const normalized = guardians
+    .map(({ address, weight }) => {
+      const checksummed = getAddress(address)
+      if (isAddressEqual(checksummed, zeroAddress)) {
+        throw new Error("A recovery guardian cannot be the zero address.")
+      }
+      if (
+        !Number.isSafeInteger(weight) ||
+        weight < 1 ||
+        weight > maxRecoveryWeight
+      ) {
+        throw new Error(
+          "A recovery guardian's weight must be a positive integer."
+        )
+      }
+      return { address: checksummed, weight }
+    })
+    .sort((left, right) => compareAddresses(left.address, right.address))
+  for (let index = 1; index < normalized.length; index += 1) {
+    const previous = normalized[index - 1]
+    const current = normalized[index]
+    if (
+      previous !== undefined &&
+      current !== undefined &&
+      isAddressEqual(previous.address, current.address)
+    ) {
+      throw new Error("A recovery guardian is listed twice.")
+    }
+  }
+  const totalWeight = normalized.reduce(
+    (total, { weight }) => total + weight,
+    0
+  )
+  if (
+    !Number.isSafeInteger(threshold) ||
+    threshold < 1 ||
+    threshold > totalWeight ||
+    totalWeight > maxRecoveryWeight
+  ) {
+    throw new Error("A recovery threshold must be reachable by its guardians.")
+  }
+  return { guardians: normalized, threshold }
+}
+
+/**
+ * A guardian set read from JSON (storage, messages, a registry answer):
+ * exactly `{ guardians: [{ address, weight }], threshold }`, normalized.
+ */
+export const parseSliceWalletRecoveryGuardians = (
+  value: unknown
+): SliceWalletRecoveryGuardians => {
+  const isRecord = (input: unknown): input is Record<string, unknown> =>
+    typeof input === "object" && input !== null && !Array.isArray(input)
+  const hasOnly = (input: Record<string, unknown>, keys: readonly string[]) =>
+    Object.keys(input).every((key) => keys.includes(key))
+  if (
+    !isRecord(value) ||
+    !hasOnly(value, ["guardians", "threshold"]) ||
+    !Array.isArray(value.guardians) ||
+    typeof value.threshold !== "number"
+  )
+    throw new Error("Recovery guardians are invalid.")
+  return normalizeSliceWalletRecoveryGuardians({
+    guardians: value.guardians.map((guardian: unknown) => {
+      if (
+        !isRecord(guardian) ||
+        !hasOnly(guardian, ["address", "weight"]) ||
+        typeof guardian.address !== "string" ||
+        !isAddress(guardian.address) ||
+        typeof guardian.weight !== "number"
+      )
+        throw new Error("Recovery guardians are invalid.")
+      return { address: guardian.address, weight: guardian.weight }
+    }),
+    threshold: value.threshold
+  })
+}
+
+/** A recovery key created in the browser: the one guardian, enough alone. */
+export const createSliceWalletRecoveryKeyGuardians = (
+  address: Address
+): SliceWalletRecoveryGuardians =>
+  normalizeSliceWalletRecoveryGuardians({
+    guardians: [{ address, weight: 1 }],
+    threshold: 1
+  })
+
+/** WeightedECDSASigner's install data: guardians, their weights, the threshold. */
+export const encodeSliceWalletRecoveryGuardians = (
+  recoveryGuardians: SliceWalletRecoveryGuardians
+) => {
+  const { guardians, threshold } =
+    normalizeSliceWalletRecoveryGuardians(recoveryGuardians)
+  return encodeAbiParameters(recoveryGuardiansParameters, [
+    guardians.map(({ address }) => address),
+    guardians.map(({ weight }) => weight),
+    threshold
+  ])
+}
+
+/** Reads install data back, refusing any but the canonical encoding. */
+export const decodeSliceWalletRecoveryGuardians = (
+  data: Hex
+): SliceWalletRecoveryGuardians => {
+  let recoveryGuardians: SliceWalletRecoveryGuardians
+  try {
+    const [addresses, weights, threshold] = decodeAbiParameters(
+      recoveryGuardiansParameters,
+      data
+    )
+    if (addresses.length !== weights.length) throw new Error()
+    recoveryGuardians = normalizeSliceWalletRecoveryGuardians({
+      guardians: addresses.map((address, index) => ({
+        address,
+        weight: weights[index] ?? 0
+      })),
+      threshold
+    })
+  } catch {
+    throw new Error("Recovery guardian data is not canonical.")
+  }
+  if (
+    encodeSliceWalletRecoveryGuardians(recoveryGuardians).toLowerCase() !==
+    data.toLowerCase()
+  ) {
+    throw new Error("Recovery guardian data is not canonical.")
+  }
+  return recoveryGuardians
+}
+
+/** Whether two guardian sets are the same guardians, weights and threshold. */
+export const isSameSliceWalletRecoveryGuardians = (
+  left: SliceWalletRecoveryGuardians,
+  right: SliceWalletRecoveryGuardians
+) =>
+  encodeSliceWalletRecoveryGuardians(left).toLowerCase() ===
+  encodeSliceWalletRecoveryGuardians(right).toLowerCase()
+
+/** The guardians' total weight: what a threshold can be at most. */
+export const getSliceWalletRecoveryGuardianWeight = ({
+  guardians
+}: Pick<SliceWalletRecoveryGuardians, "guardians">) =>
+  guardians.reduce((total, { weight }) => total + weight, 0)
+
+const compareAddresses = (left: Address, right: Address) => {
+  const difference = hexToBigInt(left) - hexToBigInt(right)
+  return difference < 0n ? -1 : difference > 0n ? 1 : 0
+}
+
 const getRecoveryPermissionId = ({
   policies,
-  recoverySignerAddress,
+  signerData,
   signerModule
 }: {
   policies: readonly SliceKernelPolicy[]
-  recoverySignerAddress: Address
+  signerData: Hex
   signerModule: Address
 }) =>
   slice(
@@ -145,12 +322,12 @@ const getRecoveryPermissionId = ({
         [
           { name: "policies", type: "bytes[]" },
           { name: "signerModule", type: "address" },
-          { name: "signer", type: "address" }
+          { name: "signerData", type: "bytes" }
         ],
         [
           policies.map((policy) => concat([policy.address, policy.data])),
           signerModule,
-          recoverySignerAddress
+          signerData
         ]
       )
     ),
@@ -158,78 +335,39 @@ const getRecoveryPermissionId = ({
     4
   )
 
-const toEmptyRecoveryAccount = (address: Address) =>
-  toAccount({
-    address,
-    async signMessage() {
-      throw new Error("The recovery private key is required for signing.")
-    },
-    async signTransaction() {
-      throw new Error("A recovery signer does not sign transactions.")
-    },
-    async signTypedData() {
-      throw new Error("The recovery private key is required for signing.")
-    }
-  })
-
+/**
+ * The recovery permission: the call policy (the root validator's rotation
+ * alone), the timelock, and WeightedECDSASigner holding the guardians. Its
+ * id derives from all three, so each guardian set is its own permission.
+ */
 export const createRecoveryPermission = ({
   chainId = 8453,
-  delaySec,
-  expirationSec,
   factoryVersion,
-  guardian,
-  recoveryPrivateKey,
-  recoverySigner,
-  recoverySignerAddress
+  recoveryGuardians,
+  recoveryTimelock
 }: {
   chainId?: number
-  delaySec?: number
-  expirationSec?: number
   factoryVersion?: string
-  guardian?: Address
-  recoveryPrivateKey?: Hex
-  /**
-   * Signs for the recovery signer instead of a private key: a wallet that
-   * signs the user operation hash as a personal message.
-   */
-  recoverySigner?: LocalAccount
-  recoverySignerAddress: Address
-}): SliceKernelPermission => {
-  const account =
-    recoverySigner ??
-    (recoveryPrivateKey === undefined
-      ? toEmptyRecoveryAccount(recoverySignerAddress)
-      : privateKeyToAccount(recoveryPrivateKey))
-  if (!isAddressEqual(account.address, recoverySignerAddress)) {
-    throw new Error("Recovery private key does not match its signer address.")
-  }
+  recoveryGuardians: SliceWalletRecoveryGuardians
+  recoveryTimelock?: SliceTimelockPolicyParameters
+}): SliceKernelPermissionData => {
   const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
-  const signerModule = deployment.manifest.contracts.ecdsaSigner.address
+  const signerModule = deployment.manifest.contracts.weightedEcdsaSigner.address
   const policies = [
     createRecoveryCallPolicy({
       chainId,
       factoryVersion: deployment.profile.id
     }),
     toSliceTimelockPolicy({
-      delaySec,
-      expirationSec,
-      guardian,
+      ...recoveryTimelock,
       policyAddress: deployment.manifest.contracts.timelockPolicy.address
     })
   ]
+  const signerData = encodeSliceWalletRecoveryGuardians(recoveryGuardians)
   return {
-    id: getRecoveryPermissionId({
-      policies,
-      recoverySignerAddress,
-      signerModule
-    }),
+    id: getRecoveryPermissionId({ policies, signerData, signerModule }),
     policies,
-    signer: {
-      account,
-      address: signerModule,
-      data: recoverySignerAddress,
-      stubSignature: kernelDummyEcdsaSignature
-    }
+    signer: { address: signerModule, data: signerData }
   }
 }
 
@@ -237,23 +375,21 @@ type BuildRecoveryPermissionInitConfigParameters = {
   chainId?: number
   client?: SliceKernelClient
   factoryVersion?: string
-  recoverySignerAddress: Address
+  recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryTimelock?: SliceTimelockPolicyParameters
 }
 
 export const buildRecoveryPermissionInitConfig = async ({
   chainId,
   factoryVersion,
-  recoverySignerAddress,
+  recoveryGuardians,
   recoveryTimelock
 }: BuildRecoveryPermissionInitConfigParameters) => {
   const permission = createRecoveryPermission({
     ...(chainId === undefined ? {} : { chainId }),
-    delaySec: recoveryTimelock?.delaySec,
-    expirationSec: recoveryTimelock?.expirationSec,
-    guardian: recoveryTimelock?.guardian,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
-    recoverySignerAddress
+    recoveryGuardians,
+    ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
   })
   return {
     initConfig: getKernelPermissionInstalls(permission),
@@ -261,6 +397,10 @@ export const buildRecoveryPermissionInitConfig = async ({
   }
 }
 
+/**
+ * Reads the guardians from an account's recovery install packages, refusing
+ * anything but the canonical recovery permission for them.
+ */
 export const assertRecoveryPermissionInitConfig = async ({
   chainId,
   client: _client,
@@ -282,17 +422,24 @@ export const assertRecoveryPermissionInitConfig = async ({
     signer === undefined ||
     !isAddressEqual(
       signer.module,
-      deployment.manifest.contracts.ecdsaSigner.address
+      deployment.manifest.contracts.weightedEcdsaSigner.address
     ) ||
-    size(signer.moduleData) !== 52
+    size(signer.moduleData) <= 32
   ) {
     throw new Error("Wallet recovery init config is not canonical.")
   }
-  const recoverySignerAddress = getAddress(slice(signer.moduleData, 32, 52))
+  let recoveryGuardians: SliceWalletRecoveryGuardians
+  try {
+    recoveryGuardians = decodeSliceWalletRecoveryGuardians(
+      slice(signer.moduleData, 32)
+    )
+  } catch {
+    throw new Error("Wallet recovery init config is not canonical.")
+  }
   const expected = await buildRecoveryPermissionInitConfig({
     chainId: chainId ?? 8453,
     factoryVersion: deployment.profile.id,
-    recoverySignerAddress
+    recoveryGuardians
   })
   const canonical = expected.initConfig.every((install, index) => {
     const received = initConfig[index]
@@ -307,5 +454,5 @@ export const assertRecoveryPermissionInitConfig = async ({
   if (!canonical) {
     throw new Error("Wallet recovery init config is not canonical.")
   }
-  return { permissionId: expected.permissionId, recoverySignerAddress }
+  return { permissionId: expected.permissionId, recoveryGuardians }
 }

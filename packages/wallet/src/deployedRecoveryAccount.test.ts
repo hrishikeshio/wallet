@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { createPublicClient, custom } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
+import { createSliceWalletRecoveryKeyGuardians } from "./protocol/index"
 import {
   buildRecoveryUserOperation,
   createDeployedRecoveryPermissionAccount
@@ -25,8 +26,11 @@ describe("deployed recovery permission account", () => {
       accountIndex: 0n,
       chainId: base.id,
       client,
-      recoveryPrivateKey,
-      recoverySignerAddress: privateKeyToAccount(recoveryPrivateKey).address
+      getConfigurationEpoch: async () => 1n,
+      guardian: privateKeyToAccount(recoveryPrivateKey),
+      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+        privateKeyToAccount(recoveryPrivateKey).address
+      )
     })
 
     expect(account.address).toBe("0x1111111111111111111111111111111111111111")

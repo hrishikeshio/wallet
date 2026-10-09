@@ -15,7 +15,10 @@ import {
   getSliceWalletUserOperationFactoryArgs
 } from "./factoryValidation"
 import { decodeKernelStakerFactoryArgs } from "./kernel/factory"
-import { buildRecoveryPermissionInitConfig } from "./recovery"
+import {
+  buildRecoveryPermissionInitConfig,
+  createSliceWalletRecoveryKeyGuardians
+} from "./recovery"
 import type { SliceWalletRegisteredRootCredential } from "./types/account"
 
 const kernelFactoryAbi = [
@@ -50,9 +53,8 @@ const client = createPublicClient({
 })
 const recoverySigner =
   "0x0000000000000000000000000000000000000001" satisfies Address
-const recovery = await buildRecoveryPermissionInitConfig({
-  recoverySignerAddress: recoverySigner
-})
+const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(recoverySigner)
+const recovery = await buildRecoveryPermissionInitConfig({ recoveryGuardians })
 const rootInstall = {
   internalData: "0x" as Hex,
   module: sliceWalletKernelAddresses.webAuthnRootValidator,
@@ -93,8 +95,8 @@ describe("Slice Wallet counterfactual factory validation", () => {
         accountIndex,
         credentialIdHash: credential.credentialIdHash,
         publicKey: credential.publicKey,
-        recoveryPermissionId: recovery.permissionId,
-        recoverySignerAddress: recoverySigner
+        recoveryGuardians,
+        recoveryPermissionId: recovery.permissionId
       })
       expect(result.initConfig).toEqual([...recovery.initConfig])
     }
@@ -111,8 +113,8 @@ describe("Slice Wallet counterfactual factory validation", () => {
       credentialIdHash: credential.credentialIdHash,
       initConfig: [],
       publicKey: credential.publicKey,
-      recoveryPermissionId: null,
-      recoverySignerAddress: null
+      recoveryGuardians: null,
+      recoveryPermissionId: null
     })
   })
 

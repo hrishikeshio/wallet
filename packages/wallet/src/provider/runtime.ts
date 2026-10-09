@@ -40,6 +40,7 @@ import {
   buildSliceWalletPermissionRevocationCalls,
   getSliceWalletChainManifest,
   getSliceWalletP256SignerId,
+  isSameSliceWalletRecoveryGuardians,
   predictSliceWalletKernelAccountAddressFromInitConfig,
   type SliceWalletFrameSession,
   type SliceWalletPermissionAuthorization,
@@ -781,8 +782,14 @@ const createSliceWalletChainRuntime = (
             metadata.factoryVersion ||
           credential.recoveryPermissionId?.toLowerCase() !==
             metadata.recoveryPermissionId?.toLowerCase() ||
-          credential.recoverySignerAddress?.toLowerCase() !==
-            metadata.recoverySignerAddress?.toLowerCase() ||
+          (credential.recoveryGuardians === null) !==
+            (metadata.recoveryGuardians === null) ||
+          (credential.recoveryGuardians !== null &&
+            metadata.recoveryGuardians !== null &&
+            !isSameSliceWalletRecoveryGuardians(
+              credential.recoveryGuardians,
+              metadata.recoveryGuardians
+            )) ||
           credential.registrationKind !== metadata.registrationKind
         ) {
           clearInvalidSnapshot()
@@ -996,8 +1003,8 @@ const createSliceWalletChainRuntime = (
       factoryVersion: connected.factoryVersion,
       name: connected.name,
       publicKey: connected.publicKey,
+      recoveryGuardians: connected.recoveryGuardians,
       recoveryPermissionId: connected.recoveryPermissionId,
-      recoverySignerAddress: connected.recoverySignerAddress,
       registrationKind: connected.registrationKind
     })
     return wallet

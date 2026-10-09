@@ -1,5 +1,8 @@
 import { type Address, type Hex, hexToBytes, isAddress, isHex } from "viem"
-import type { SliceWalletProtocolValue } from "../protocol/index"
+import {
+  parseSliceWalletRecoveryGuardians,
+  type SliceWalletProtocolValue
+} from "../protocol/index"
 import { resolveSliceWalletDeploymentProfileId } from "../protocol/kernel"
 import type {
   SliceWalletRecoveryHandoffAuthorizationRequest,
@@ -75,8 +78,8 @@ const parseRegistryCredential = (
     "credentialIdHash",
     "factoryVersion",
     "publicKey",
+    "recoveryGuardians",
     "recoveryPermissionId",
-    "recoverySignerAddress",
     "registrationKind"
   ])
   if (input.registrationKind !== "existing_account") {
@@ -99,14 +102,14 @@ const parseRegistryCredential = (
       stringValue(input.factoryVersion, "Credential factory version")
     ),
     publicKey: hexValue(input.publicKey, "Credential public key", 65),
+    recoveryGuardians:
+      input.recoveryGuardians === null
+        ? null
+        : parseSliceWalletRecoveryGuardians(input.recoveryGuardians),
     recoveryPermissionId:
       input.recoveryPermissionId === null
         ? null
         : hexValue(input.recoveryPermissionId, "Recovery permission id", 4),
-    recoverySignerAddress:
-      input.recoverySignerAddress === null
-        ? null
-        : addressValue(input.recoverySignerAddress, "Recovery signer"),
     registrationKind: "existing_account"
   }
 }
@@ -163,8 +166,8 @@ export const parseSliceWalletRecoveryHandoffAuthorizationResponse = (
   const input = record(value, "Recovery authorization response")
   assertKeys(input, [
     "nonce",
+    "recoveryGuardians",
     "recoveryPermissionId",
-    "recoverySignerAddress",
     "rootSignature",
     "type",
     "version"
@@ -177,14 +180,13 @@ export const parseSliceWalletRecoveryHandoffAuthorizationResponse = (
   }
   return {
     nonce: hexValue(input.nonce, "Recovery handoff nonce", 32),
+    recoveryGuardians: parseSliceWalletRecoveryGuardians(
+      input.recoveryGuardians
+    ),
     recoveryPermissionId: hexValue(
       input.recoveryPermissionId,
       "Recovery permission id",
       4
-    ),
-    recoverySignerAddress: addressValue(
-      input.recoverySignerAddress,
-      "Recovery signer"
     ),
     rootSignature: hexValue(input.rootSignature, "Root signature"),
     type: "slice-wallet:recovery-root-signature",

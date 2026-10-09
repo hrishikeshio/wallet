@@ -246,7 +246,7 @@ const encodeInstallPermission = () =>
         },
         {
           internalData: concat(["0x12345678", kernelPermissionExecuteSelector]),
-          module: sliceWalletKernelAddresses.ecdsaSigner,
+          module: sliceWalletKernelAddresses.weightedEcdsaSigner,
           moduleData: "0x",
           moduleType: 6n
         }

@@ -4,7 +4,8 @@ import {
   createWalletClient,
   custom,
   type EIP1193Provider,
-  getAddress
+  getAddress,
+  type WalletClient
 } from "viem"
 import { toAccount } from "viem/accounts"
 import type {
@@ -29,9 +30,10 @@ const isUnknownChain = (error: unknown) => {
 }
 
 /**
- * A recovery wallet as the recovery signer: it signs each recovery operation's
- * hash as a personal message (the ECDSA signer accepts that form) and sends
- * the recovery transactions itself, on the recovery's network.
+ * A recovery wallet as the signing guardian: it signs typed data with its
+ * own key (`eth_signTypedData_v4`), as WeightedECDSASigner checks guardians,
+ * signs the registry lookup as a personal message, and sends the recovery
+ * transactions itself, on the recovery's network.
  */
 export const createSliceWalletRecoveryWalletSigner = ({
   address,
@@ -55,9 +57,13 @@ export const createSliceWalletRecoveryWalletSigner = ({
     signTransaction: async () => {
       throw new Error("The recovery wallet sends its own transactions.")
     },
-    signTypedData: async () => {
-      throw new Error("The recovery wallet signs only recovery operations.")
-    }
+    signTypedData: (typedData) =>
+      walletClient.signTypedData({
+        ...(typedData as unknown as Parameters<
+          WalletClient["signTypedData"]
+        >[0]),
+        account: signerAddress
+      })
   })
   const prepareTransaction = async () => {
     if ((await walletClient.getChainId()) === chain.id) return

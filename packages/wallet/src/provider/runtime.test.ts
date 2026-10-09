@@ -19,6 +19,7 @@ import {
 import { base, optimism } from "viem/chains"
 import {
   buildRecoveryPermissionInitConfig,
+  createSliceWalletRecoveryKeyGuardians,
   deserializeWalletPolicyDescriptor,
   getSliceWalletChainPolicy,
   getSliceWalletP256SignerId,
@@ -117,8 +118,8 @@ const storedAccount = (
   factoryVersion: "slice-kernel-v4-ep09-r1",
   name: null,
   publicKey: rootPublicKey,
+  recoveryGuardians: null,
   recoveryPermissionId: null,
-  recoverySignerAddress: null,
   registrationKind: "initial" as const
 })
 const storageValues = new Map<string, string>()
@@ -1416,8 +1417,8 @@ describe("registry-outage account identity", () => {
       credentialIdHash,
       factoryVersion: "slice-kernel-v4-ep09-r1",
       publicKey: rootPublicKey,
+      recoveryGuardians: null,
       recoveryPermissionId: null,
-      recoverySignerAddress: null,
       registrationKind: "initial" as const,
       ...overrides
     }
@@ -1465,22 +1466,25 @@ describe("registry-outage account identity", () => {
       ).rejects.toThrow("does not match its root")
     }
 
-    const recoverySignerAddress =
-      "0x0000000000000000000000000000000000000011" as const
+    const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
+      "0x0000000000000000000000000000000000000011"
+    )
     const recovery = await buildRecoveryPermissionInitConfig({
       client: offlineClient,
-      recoverySignerAddress
+      recoveryGuardians
     })
     const recovered = await createCredential({
-      recoveryPermissionId: recovery.permissionId,
-      recoverySignerAddress
+      recoveryGuardians,
+      recoveryPermissionId: recovery.permissionId
     })
     await expect(
       assertSliceWalletRegistryAccountIdentity({
         client: offlineClient,
         credential: {
           ...recovered,
-          recoverySignerAddress: "0x0000000000000000000000000000000000000012"
+          recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+            "0x0000000000000000000000000000000000000012"
+          )
         }
       })
     ).rejects.toThrow("recovery metadata is inconsistent")
@@ -1716,8 +1720,8 @@ describe("multichain provider runtime routing", () => {
     expect(readStoredSliceWalletAccount(storage)).toMatchObject({
       accountAddress: credential.accountAddress,
       name: "Personal - Groceries",
-      recoveryPermissionId: null,
-      recoverySignerAddress: null
+      recoveryGuardians: null,
+      recoveryPermissionId: null
     })
     expect(runtime.getAccountName()).toBe("Personal - Groceries")
     runtime.destroy()

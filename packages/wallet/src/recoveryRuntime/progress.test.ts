@@ -60,7 +60,7 @@ const status = (
   pending: null,
   proposal: null,
   recoveredRoot: null,
-  recoverySignerAddress: account,
+  guardianAddress: account,
   signer: "key",
   ...overrides
 })

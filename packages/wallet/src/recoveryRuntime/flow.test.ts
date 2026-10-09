@@ -74,7 +74,7 @@ const initial = (): SliceWalletRecoveryRuntimeStatus => ({
   pending: null,
   proposal: null,
   recoveredRoot: null,
-  recoverySignerAddress: account,
+  guardianAddress: account,
   signer: "key"
 })
 const ready = (): SliceWalletRecoveryRuntimeStatus => ({

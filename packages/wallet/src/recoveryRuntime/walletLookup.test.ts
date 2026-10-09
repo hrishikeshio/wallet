@@ -4,23 +4,35 @@ import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
 import { predictSliceWalletKernelAccountAddressFromInitConfig } from "../protocol/accountPrediction"
 import { sliceWalletKernelV4Ep09R1DeploymentProfileId } from "../protocol/kernel"
-import { buildRecoveryPermissionInitConfig } from "../protocol/recovery"
+import {
+  buildRecoveryPermissionInitConfig,
+  normalizeSliceWalletRecoveryGuardians
+} from "../protocol/recovery"
 import {
   formatSliceWalletRecoveryWalletLookup,
   lookupSliceWalletRecoveryWalletAccounts
 } from "./walletLookup"
 
 const wallet = privateKeyToAccount(`0x${"77".repeat(32)}`)
+const friend = privateKeyToAccount(`0x${"78".repeat(32)}`)
+// The wallet is one guardian of two needed.
+const recoveryGuardians = normalizeSliceWalletRecoveryGuardians({
+  guardians: [
+    { address: wallet.address, weight: 1 },
+    { address: friend.address, weight: 1 }
+  ],
+  threshold: 2
+})
 const credential = {
   credentialIdHash: `0x${"44".repeat(32)}` as const,
   publicKey: `0x04${"55".repeat(64)}` as const
 }
 
 describe("recovery wallet registry lookup", () => {
-  it("signs a fresh challenge and keeps only accounts its recovery derives", async () => {
+  it("signs a fresh challenge and keeps only accounts its guardians derive", async () => {
     const { initConfig } = await buildRecoveryPermissionInitConfig({
       chainId: base.id,
-      recoverySignerAddress: wallet.address
+      recoveryGuardians
     })
     // Never deployed: only its creation gives its address.
     const account = predictSliceWalletKernelAccountAddressFromInitConfig({
@@ -45,15 +57,29 @@ describe("recovery wallet registry lookup", () => {
             accountIndex: 1,
             credentialIdHash: credential.credentialIdHash,
             factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-            publicKey: credential.publicKey
+            publicKey: credential.publicKey,
+            recoveryGuardians
           },
-          // Not derived from this wallet's recovery: dropped.
+          // Not derived from these guardians: dropped.
           {
             accountAddress: "0x00000000000000000000000000000000000000aa",
             accountIndex: 0,
             credentialIdHash: credential.credentialIdHash,
             factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-            publicKey: credential.publicKey
+            publicKey: credential.publicKey,
+            recoveryGuardians
+          },
+          // Derived, but this wallet isn't among its guardians: dropped.
+          {
+            accountAddress: account,
+            accountIndex: 1,
+            credentialIdHash: credential.credentialIdHash,
+            factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
+            publicKey: credential.publicKey,
+            recoveryGuardians: {
+              guardians: [{ address: friend.address, weight: 1 }],
+              threshold: 1
+            }
           },
           { accountAddress: "malformed" }
         ]
@@ -73,7 +99,8 @@ describe("recovery wallet registry lookup", () => {
         credentialIdHash: credential.credentialIdHash,
         credentialPublicKey: credential.publicKey,
         factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-        initConfig
+        initConfig,
+        recoveryGuardians
       }
     ])
     expect(requests.map(({ path }) => path)).toEqual([
@@ -82,12 +109,13 @@ describe("recovery wallet registry lookup", () => {
     ])
     const lookup = requests[1]?.body
     expect(lookup?.challenge).toBe(challenge)
+    expect(lookup?.guardianAddress).toBe(wallet.address)
     expect(
       await recoverMessageAddress({
         message: formatSliceWalletRecoveryWalletLookup({
           chainId: base.id,
           challenge,
-          recoverySignerAddress: wallet.address
+          guardianAddress: wallet.address
         }),
         signature: lookup?.signature as Hex
       })

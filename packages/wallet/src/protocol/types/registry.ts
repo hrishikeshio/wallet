@@ -1,4 +1,5 @@
 import type { Address, Hex } from "viem"
+import type { SliceWalletRecoveryGuardians } from "./recovery"
 
 export type SliceWalletCredentialRegistrationKind =
   | "device"
@@ -25,7 +26,7 @@ export type RegisterSliceWalletCredentialInput = {
   credentialProof: SliceWalletCredentialProof
   factoryVersion?: string
   publicKey: Hex
-  recoverySignerAddress?: Address
+  recoveryGuardians?: SliceWalletRecoveryGuardians
   registrationKind: SliceWalletCredentialRegistrationKind
   rootSignature?: Hex
 }

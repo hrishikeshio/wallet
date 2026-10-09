@@ -68,7 +68,7 @@ const session: SliceWalletRecoverySession = {
   chainIds: [1, 8453],
   credentialIdHash: `0x${"22".repeat(32)}`,
   credentialPublicKey: originalKey,
-  recoverySignerAddress: "0x3333333333333333333333333333333333333333",
+  guardianAddress: "0x3333333333333333333333333333333333333333",
   idCredential: null
 }
 
@@ -102,7 +102,7 @@ const savedCompletion = () => {
     chainIds: session.chainIds,
     credentialIdHash: session.credentialIdHash,
     credentialPublicKey: session.credentialPublicKey,
-    recoverySignerAddress: session.recoverySignerAddress,
+    guardianAddress: session.guardianAddress,
     storage
   })
   if (restored === null) throw new Error("Checkpoint must survive reload.")
@@ -311,7 +311,7 @@ describe("verified recovery completion", () => {
         chainIds: [8453],
         credentialIdHash: session.credentialIdHash,
         credentialPublicKey: session.credentialPublicKey,
-        recoverySignerAddress: session.recoverySignerAddress,
+        guardianAddress: session.guardianAddress,
         storage
       })
     ).toThrow("another recovery")

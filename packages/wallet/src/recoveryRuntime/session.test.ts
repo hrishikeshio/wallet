@@ -14,8 +14,7 @@ import {
 
 const credentialIdHash = `0x${"11".repeat(32)}` as const
 const credentialPublicKey = `0x04${"22".repeat(64)}` as const
-const recoverySignerAddress =
-  "0x2222222222222222222222222222222222222222" as const
+const guardianAddress = "0x2222222222222222222222222222222222222222" as const
 const phases: readonly SliceWalletRecoverySiblingPhase[] = [
   "rotation_proposed",
   "rotation_executed",
@@ -73,7 +72,7 @@ const createSession = (phase = phases[0]): SliceWalletRecoverySession => ({
   chainIds: [1, 8453],
   credentialIdHash,
   credentialPublicKey,
-  recoverySignerAddress,
+  guardianAddress,
   idCredential: null
 })
 
@@ -91,7 +90,7 @@ describe("recovery session checkpoints", () => {
           chainIds: session.chainIds,
           credentialIdHash,
           credentialPublicKey,
-          recoverySignerAddress,
+          guardianAddress,
           storage
         })
       ).toEqual(session)
@@ -106,7 +105,7 @@ describe("recovery session checkpoints", () => {
         chainIds: [1, 8453],
         credentialIdHash: `0x${"99".repeat(32)}`,
         credentialPublicKey,
-        recoverySignerAddress,
+        guardianAddress,
         storage
       })
     ).toThrow("another recovery")
@@ -120,7 +119,7 @@ describe("recovery session checkpoints", () => {
         chainIds: session.chainIds,
         credentialIdHash,
         credentialPublicKey,
-        recoverySignerAddress: "0x3333333333333333333333333333333333333333",
+        guardianAddress: "0x3333333333333333333333333333333333333333",
         storage
       })
     ).toThrow("another recovery")
@@ -134,7 +133,7 @@ describe("recovery session checkpoints", () => {
         chainIds: session.chainIds,
         credentialIdHash,
         credentialPublicKey,
-        recoverySignerAddress,
+        guardianAddress,
         storage
       })?.accounts[0]?.phase
     ).toBe("rotation_executed")

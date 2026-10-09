@@ -157,8 +157,8 @@ describe("portable wallet provider storage", () => {
       factoryVersion: "slice-kernel-v4-ep09-r1",
       name: "Work",
       publicKey,
+      recoveryGuardians: null,
       recoveryPermissionId: null,
-      recoverySignerAddress: null,
       registrationKind: "initial"
     } as const
     writeStoredSliceWalletAccount(storage, stored)
@@ -191,8 +191,8 @@ describe("portable wallet provider storage", () => {
         factoryVersion: "4.0",
         name: null,
         publicKey,
+        recoveryGuardians: null,
         recoveryPermissionId: null,
-        recoverySignerAddress: null,
         registrationKind: "initial"
       })
     ).toThrow("Unknown Slice Wallet deployment profile")

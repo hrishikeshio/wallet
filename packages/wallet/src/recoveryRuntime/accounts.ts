@@ -2,6 +2,7 @@ import type { Hex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { loadSliceWalletAccountActivity } from "../accountActivity"
 import {
+  createSliceWalletRecoveryKeyGuardians,
   predictSliceWalletKernelAccountAddressFromInitConfig,
   resolveSliceWalletRecoveryAccount,
   type SliceKernelInstall
@@ -92,9 +93,9 @@ export const enumerateSliceWalletRecoveryCodeAccounts = async ({
   ...enumeration
 }: SliceWalletRecoveryAccountEnumeration & { recoveryCode: string }) => {
   const payload = parseSliceWalletRecoveryCode(recoveryCode)
-  const recoverySignerAddress = privateKeyToAccount(
-    payload.recoveryPrivateKey
-  ).address
+  const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
+    privateKeyToAccount(payload.recoveryPrivateKey).address
+  )
   const { initConfig } = await resolveSliceWalletRecoveryAccount({
     account: payload.account,
     accountIndex: payload.accountIndex,
@@ -105,7 +106,7 @@ export const enumerateSliceWalletRecoveryCodeAccounts = async ({
     },
     factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
     index: BigInt(payload.accountIndex),
-    recoverySignerAddress
+    recoveryGuardians
   })
   return enumerate({
     ...enumeration,

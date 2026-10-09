@@ -27,8 +27,8 @@ const sessionKeys = new Set([
   "chainIds",
   "credentialIdHash",
   "credentialPublicKey",
+  "guardianAddress",
   "idCredential",
-  "recoverySignerAddress",
   "signer"
 ])
 
@@ -51,7 +51,7 @@ export const parseSliceWalletRecoverySession = (
       hexToBytes(parsed.credentialIdHash as Hex).length !== 32 ||
       !isHex(parsed.credentialPublicKey ?? "", { strict: true }) ||
       hexToBytes(parsed.credentialPublicKey as Hex).length !== 65 ||
-      !isAddress(parsed.recoverySignerAddress ?? "") ||
+      !isAddress(parsed.guardianAddress ?? "") ||
       (parsed.signer !== undefined && parsed.signer !== "wallet") ||
       (parsed.idCredential !== null &&
         !isCredential(parsed.idCredential ?? {})) ||
@@ -121,13 +121,13 @@ export const loadSliceWalletRecoverySession = ({
   chainIds,
   credentialIdHash,
   credentialPublicKey,
-  recoverySignerAddress,
+  guardianAddress,
   storage
 }: {
   chainIds: readonly number[]
   credentialIdHash: Hex
   credentialPublicKey: Hex
-  recoverySignerAddress: Address
+  guardianAddress: Address
   storage: Storage
 }) => {
   const session = parseSliceWalletRecoverySession(
@@ -139,8 +139,7 @@ export const loadSliceWalletRecoverySession = ({
     session.credentialIdHash.toLowerCase() !== credentialIdHash.toLowerCase() ||
     session.credentialPublicKey.toLowerCase() !==
       credentialPublicKey.toLowerCase() ||
-    session.recoverySignerAddress.toLowerCase() !==
-      recoverySignerAddress.toLowerCase()
+    session.guardianAddress.toLowerCase() !== guardianAddress.toLowerCase()
   ) {
     throw new Error("The saved recovery session belongs to another recovery.")
   }

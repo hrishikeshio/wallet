@@ -13,7 +13,7 @@ import {
   type Hex,
   isAddressEqual,
   pad,
-  recoverMessageAddress,
+  recoverTypedDataAddress,
   toFunctionSelector
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
@@ -28,8 +28,12 @@ import { resolveSliceWalletDeployment } from "../protocol/kernel/deploymentProfi
 import { getKernelStakerFactoryArgs } from "../protocol/kernel/factory"
 import {
   buildRecoveryPermissionInitConfig,
-  createRecoveryPermission
+  normalizeSliceWalletRecoveryGuardians
 } from "../protocol/recovery"
+import {
+  getSliceWalletRecoveryFinalizationTypedData,
+  weightedEcdsaSignerAbi
+} from "../protocol/recoveryGuardians"
 import { parseJsonRpcPayload } from "../rpc/readPayload"
 import type { SliceWalletAccountActivityBatchRequest } from "../types/account"
 import {
@@ -72,6 +76,17 @@ const providerFor = (
         const [data] = params as [Hex, Address]
         return account.signMessage({ message: { raw: data } })
       }
+      if (method === "eth_signTypedData_v4") {
+        const [, json] = params as [Address, string]
+        const { domain, message, primaryType, types } = JSON.parse(json)
+        const { EIP712Domain: _domain, ...messageTypes } = types
+        return account.signTypedData({
+          domain,
+          message,
+          primaryType,
+          types: messageTypes
+        })
+      }
       if (method === "wallet_switchEthereumChain") {
         if (!chain.known)
           throw Object.assign(new Error("Unrecognized chain ID"), {
@@ -92,30 +107,24 @@ const providerFor = (
   }) as EIP1193Provider
 
 describe("recovery wallet signer", () => {
-  it("signs the operation hash exactly as the recovery key would", async () => {
-    const hash = `0x${"ab".repeat(32)}` as const
+  it("signs typed data with its own key, as a guardian finalizes an operation", async () => {
     const signer = createSliceWalletRecoveryWalletSigner({
       address: wallet.address,
       chain: base,
       provider: providerFor()
     })
-    const permission = createRecoveryPermission({
-      recoverySigner: signer.account,
-      recoverySignerAddress: wallet.address
+    const typedData = getSliceWalletRecoveryFinalizationTypedData({
+      chainId: base.id,
+      configurationEpoch: 1n,
+      replayable: false,
+      signerModule: deployment.manifest.contracts.weightedEcdsaSigner.address,
+      userOperationHash: `0x${"ab".repeat(32)}`
     })
-    const signature = await permission.signer.account.signMessage({
-      message: { raw: hash }
-    })
-    // The ECDSA signer accepts the personal-message form of the hash.
-    expect(signature).toBe(await wallet.signMessage({ message: { raw: hash } }))
-    expect(
-      await recoverMessageAddress({ message: { raw: hash }, signature })
-    ).toBe(wallet.address)
-    expect(permission.id).toBe(
-      createRecoveryPermission({
-        recoveryPrivateKey: walletKey,
-        recoverySignerAddress: wallet.address
-      }).id
+    const signature = await signer.account.signTypedData(typedData)
+
+    expect(signature).toBe(await wallet.signTypedData(typedData))
+    expect(await recoverTypedDataAddress({ ...typedData, signature })).toBe(
+      wallet.address
     )
   })
 
@@ -175,10 +184,19 @@ describe("recovery wallet signer", () => {
 })
 
 describe("recovery wallet accounts", () => {
-  it("finds the deployed accounts a wallet recovers, with how they were created", async () => {
+  it("finds the deployed accounts a wallet guards, with how they were created", async () => {
+    // Two of three guardians, the wallet among them.
+    const recoveryGuardians = normalizeSliceWalletRecoveryGuardians({
+      guardians: [
+        wallet,
+        otherWallet,
+        privateKeyToAccount(`0x${"79".repeat(32)}`)
+      ].map(({ address }) => ({ address, weight: 1 })),
+      threshold: 2
+    })
     const recovery = await buildRecoveryPermissionInitConfig({
       chainId: base.id,
-      recoverySignerAddress: wallet.address
+      recoveryGuardians
     })
     const id = pad(recovery.permissionId, { dir: "right", size: 32 })
     const rootInstall = {
@@ -193,8 +211,10 @@ describe("recovery wallet accounts", () => {
       index: 2n,
       initConfig: recovery.initConfig
     })
-    // Installed the same permission id, but for another signer.
-    const stranger = "0x9999999999999999999999999999999999999999" as const
+    // Guarded once, then the guardian set changed: the permission it was in
+    // holds other guardians now.
+    const formerlyGuarded =
+      "0x9999999999999999999999999999999999999999" as const
     const factoryData = encodeFunctionData({
       abi: kernelFactoryAbi,
       args: [[rootInstall, ...recovery.initConfig], 2n],
@@ -208,20 +228,19 @@ describe("recovery wallet accounts", () => {
       factoryData,
       pad("0x02")
     ])
-    const configUpdated = {
-      anonymous: false,
-      inputs: [
-        { indexed: true, name: "wallet", type: "address" },
-        { indexed: true, name: "id", type: "bytes32" },
-        { indexed: false, name: "delay", type: "uint256" },
-        { indexed: false, name: "expirationPeriod", type: "uint256" },
-        { indexed: false, name: "guardian", type: "address" },
-        { indexed: false, name: "epoch", type: "uint256" }
-      ],
-      name: "TimelockConfigUpdated",
-      type: "event"
-    } as const
-    const log = (address: Address, topics: Hex[], data: Hex = "0x") => ({
+    const signerModule =
+      deployment.manifest.contracts.weightedEcdsaSigner.address
+    const timelockPolicy = deployment.manifest.contracts.timelockPolicy.address
+    const transactionFor = (kernel: Address) =>
+      isAddressEqual(kernel, account)
+        ? (`0x${"0d".repeat(32)}` as const)
+        : (`0x${"0f".repeat(32)}` as const)
+    const log = (
+      address: Address,
+      topics: readonly Hex[],
+      data: Hex = "0x",
+      transactionHash: Hex = `0x${"0d".repeat(32)}`
+    ) => ({
       address,
       blockHash: `0x${"01".repeat(32)}`,
       blockNumber: "0x1",
@@ -229,18 +248,39 @@ describe("recovery wallet accounts", () => {
       logIndex: "0x0",
       removed: false,
       topics,
-      transactionHash: `0x${"0d".repeat(32)}`,
+      transactionHash,
       transactionIndex: "0x0"
     })
-    const configData = encodeAbiParameters(
-      [
-        { type: "uint256" },
-        { type: "uint256" },
-        { type: "address" },
-        { type: "uint256" }
-      ],
-      [259_200n, 2_592_000n, "0x0000000000000000000000000000000000000000", 1n]
-    )
+    const guardianAdded = (kernel: Address) =>
+      log(
+        signerModule,
+        encodeEventTopics({
+          abi: weightedEcdsaSignerAbi,
+          args: { guardian: wallet.address, kernel },
+          eventName: "GuardianAdded"
+        }) as Hex[],
+        encodeAbiParameters([{ type: "uint24" }], [1]),
+        transactionFor(kernel)
+      )
+    // The timelock policy's log for the account, in the same transaction:
+    // only its indexed wallet and id are read.
+    const timelockLog = (kernel: Address) =>
+      log(
+        timelockPolicy,
+        [`0x${"aa".repeat(32)}`, pad(kernel, { size: 32 }), id],
+        "0x",
+        transactionFor(kernel)
+      )
+    const guardianSlot = (target: Address, guardian: Address) => {
+      if (!isAddressEqual(target, account)) return { next: target, weight: 0 }
+      const ordered = recoveryGuardians.guardians.map(({ address }) => address)
+      const at = ordered.findIndex((address) =>
+        isAddressEqual(address, guardian)
+      )
+      return at === -1
+        ? { next: target, weight: 0 }
+        : { next: ordered[at + 1] ?? account, weight: 1 }
+    }
     const refused: string[] = []
     const request = async ({
       method,
@@ -281,16 +321,28 @@ describe("recovery wallet accounts", () => {
               )
             )
           ]
-        return [account, stranger].map((wallet) =>
-          log(
-            deployment.manifest.contracts.timelockPolicy.address,
-            encodeEventTopics({
-              abi: [configUpdated],
-              args: { id, wallet }
-            }) as Hex[],
-            configData
-          )
-        )
+        return [account, formerlyGuarded].map(guardianAdded)
+      }
+      if (method === "eth_getTransactionReceipt") {
+        const [hash] = params as [Hex]
+        const kernel =
+          hash === transactionFor(account) ? account : formerlyGuarded
+        return {
+          blockHash: `0x${"01".repeat(32)}`,
+          blockNumber: "0x1",
+          contractAddress: null,
+          cumulativeGasUsed: "0x1",
+          effectiveGasPrice: "0x1",
+          from: otherWallet.address,
+          gasUsed: "0x1",
+          logs: [guardianAdded(kernel), timelockLog(kernel)],
+          logsBloom: `0x${"00".repeat(256)}`,
+          status: "0x1",
+          to: entryPoint09Address,
+          transactionHash: hash,
+          transactionIndex: "0x0",
+          type: "0x0"
+        }
       }
       if (method === "eth_getTransactionByHash")
         return {
@@ -312,27 +364,42 @@ describe("recovery wallet accounts", () => {
         }
       if (method === "eth_call") {
         const [call] = params as [{ data: Hex; to: Address }]
-        const owner = (target: Address) =>
-          isAddressEqual(target, account) ? wallet.address : otherWallet.address
-        if (
-          isAddressEqual(
-            call.to,
-            deployment.manifest.contracts.ecdsaSigner.address
-          )
-        ) {
-          const { args } = decodeFunctionData({
-            abi: [
-              {
-                inputs: [{ type: "bytes32" }, { type: "address" }],
-                name: "signer",
-                outputs: [{ type: "address" }],
-                stateMutability: "view",
-                type: "function"
-              }
-            ],
+        if (isAddressEqual(call.to, signerModule)) {
+          const decoded = decodeFunctionData({
+            abi: weightedEcdsaSignerAbi,
             data: call.data
           })
-          return encodeAbiParameters([{ type: "address" }], [owner(args[1])])
+          if (decoded.functionName === "weightedStorage") {
+            const [, target] = decoded.args
+            return isAddressEqual(target, account)
+              ? encodeAbiParameters(
+                  [{ type: "uint24" }, { type: "uint24" }, { type: "address" }],
+                  [3, 2, recoveryGuardians.guardians[0]?.address as Address]
+                )
+              : encodeAbiParameters(
+                  [{ type: "uint24" }, { type: "uint24" }, { type: "address" }],
+                  [1, 1, "0x0000000000000000000000000000000000000077"]
+                )
+          }
+          if (decoded.functionName === "guardian") {
+            const [guardian, , target] = decoded.args
+            if (
+              !isAddressEqual(target, account) &&
+              isAddressEqual(
+                guardian,
+                "0x0000000000000000000000000000000000000077"
+              )
+            )
+              return encodeAbiParameters(
+                [{ type: "uint24" }, { type: "address" }],
+                [1, target]
+              )
+            const slot = guardianSlot(target, guardian)
+            return encodeAbiParameters(
+              [{ type: "uint24" }, { type: "address" }],
+              [slot.weight, slot.next]
+            )
+          }
         }
         return encodeAbiParameters(
           [
@@ -375,7 +442,8 @@ describe("recovery wallet accounts", () => {
       chainId: base.id,
       credentialIdHash: credential.credentialIdHash,
       credentialPublicKey: credential.publicKey,
-      factoryVersion: deployment.profile.id
+      factoryVersion: deployment.profile.id,
+      recoveryGuardians
     })
     // The same installs; decoded bytes come back in lowercase hex.
     const lower = (

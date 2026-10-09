@@ -81,8 +81,8 @@ const acceptedKernelPolicyModules = [
   sliceWalletKernelAddresses.timestampPolicy
 ] as const
 const acceptedKernelSignerModules = [
-  sliceWalletKernelAddresses.ecdsaSigner,
   sliceWalletKernelAddresses.webAuthnSignerV004,
+  sliceWalletKernelAddresses.weightedEcdsaSigner,
   sliceWalletKernelAddresses.weightedP256Signer
 ] as const
 const normalizeAddress = (address: string) => address.toLowerCase()
@@ -309,7 +309,7 @@ const rotationPermissionShapes = [
       sliceWalletKernelAddresses.callPolicyV005,
       sliceWalletKernelAddresses.timelockPolicy
     ],
-    signer: sliceWalletKernelAddresses.ecdsaSigner
+    signer: sliceWalletKernelAddresses.weightedEcdsaSigner
   },
   {
     policies: [sliceWalletKernelAddresses.sudoPolicy],

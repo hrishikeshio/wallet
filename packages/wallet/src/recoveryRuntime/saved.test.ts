@@ -38,7 +38,7 @@ const session = {
   credentialIdHash: `0x${"22".repeat(32)}`,
   credentialPublicKey: `0x04${"11".repeat(64)}`,
   idCredential: null,
-  recoverySignerAddress: "0x3333333333333333333333333333333333333333"
+  guardianAddress: "0x3333333333333333333333333333333333333333"
 } satisfies SliceWalletRecoverySession
 
 const storageWith = (value: SliceWalletRecoverySession | null) => {
@@ -161,7 +161,7 @@ describe("saved recovery", () => {
       config: { delaySec: 100 },
       phase: "rotation_proposed",
       proposal: { status: "pending", validAfter: 230n, validUntil: 0n },
-      recoverySignerAddress: session.recoverySignerAddress,
+      guardianAddress: session.guardianAddress,
       signer: "key"
     })
   })

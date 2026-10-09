@@ -5,8 +5,10 @@ import { registerRecoveredSliceWalletCredential } from "../ceremony/recoveryClie
 import { createSliceWalletCeremonyKernelAccount } from "../ceremony/rootAccountClient"
 import {
   assertSliceWalletAccountIndex,
+  createSliceWalletRecoveryKeyGuardians,
   resolveSliceWalletRecoveryAccount,
-  type SliceKernelInstall
+  type SliceKernelInstall,
+  type SliceWalletRecoveryGuardians
 } from "../protocol/index"
 import {
   resolveSliceWalletDeployment,
@@ -160,7 +162,8 @@ export const createSliceWalletRecoveryRuntime = async ({
   let accountIndex: number
   let factoryVersion: string
   let recoveryPrivateKey: Hex | null = null
-  let recoverySignerAddress: Address
+  let guardianAddress: Address
+  let recoveryGuardians: SliceWalletRecoveryGuardians
   let initialConfig: readonly SliceKernelInstall[]
   let registeredRootCredential: {
     credentialIdHash: Hex
@@ -180,7 +183,8 @@ export const createSliceWalletRecoveryRuntime = async ({
       factoryVersion: identity.factoryVersion
     }).profile.id
     initialConfig = identity.initConfig
-    recoverySignerAddress = getAddress(source.signerAddress)
+    guardianAddress = getAddress(source.signerAddress)
+    recoveryGuardians = identity.recoveryGuardians
     registeredRootCredential = {
       credentialIdHash: identity.credentialIdHash,
       publicKey: identity.credentialPublicKey
@@ -194,7 +198,8 @@ export const createSliceWalletRecoveryRuntime = async ({
       source.accountIndex ?? code.accountIndex
     )
     factoryVersion = sliceWalletKernelV4Ep09R1DeploymentProfileId
-    const recoverySigner = privateKeyToAccount(code.recoveryPrivateKey).address
+    const recoveryKey = privateKeyToAccount(code.recoveryPrivateKey).address
+    const keyGuardians = createSliceWalletRecoveryKeyGuardians(recoveryKey)
     const credential = {
       credentialIdHash: code.credentialIdHash,
       publicKey: code.credentialPublicKey
@@ -206,12 +211,13 @@ export const createSliceWalletRecoveryRuntime = async ({
       credential,
       factoryVersion,
       index: BigInt(accountIndex),
-      recoverySignerAddress: recoverySigner
+      recoveryGuardians: keyGuardians
     })
     account = resolved.account
     initialConfig = resolved.initConfig
     recoveryPrivateKey = code.recoveryPrivateKey
-    recoverySignerAddress = recoverySigner
+    guardianAddress = recoveryKey
+    recoveryGuardians = keyGuardians
     registeredRootCredential = credential
   }
 
@@ -225,9 +231,10 @@ export const createSliceWalletRecoveryRuntime = async ({
         chainId,
         connect,
         factoryVersion,
+        guardianAddress,
         initialConfig,
+        recoveryGuardians,
         recoveryPrivateKey,
-        recoverySignerAddress,
         registeredRootCredential,
         wallet: source.kind === "wallet" ? source.provider : null
       })
@@ -239,9 +246,7 @@ export const createSliceWalletRecoveryRuntime = async ({
     throw new Error("Recovery needs a chain to run on.")
   }
   const permissionId = authorizationChain.permissionId
-  if (
-    chains.some((chain) => chain.recoveryEoa.address !== recoverySignerAddress)
-  ) {
+  if (chains.some((chain) => chain.recoveryEoa.address !== guardianAddress)) {
     throw new Error("The recovery signer does not match its private key.")
   }
   const signerKind = source.kind === "wallet" ? "wallet" : "key"
@@ -257,7 +262,7 @@ export const createSliceWalletRecoveryRuntime = async ({
       chainIds,
       credentialIdHash: registeredRootCredential.credentialIdHash,
       credentialPublicKey: registeredRootCredential.publicKey,
-      recoverySignerAddress,
+      guardianAddress,
       storage
     })
   const loadRecoveredRoot = () =>
@@ -423,8 +428,8 @@ export const createSliceWalletRecoveryRuntime = async ({
             publicKey: recoveredRoot.credentialPublicKey
           },
           factoryVersion,
+          recoveryGuardians,
           recoveryPermissionId: permissionId,
-          recoverySignerAddress,
           signMessage: (message) => root.signMessage({ message })
         })
       )
@@ -555,9 +560,9 @@ export const createSliceWalletRecoveryRuntime = async ({
           delaySec: timing.config.delaySec,
           initialized: chainStatuses.every(({ config }) => config.initialized)
         },
+        guardianAddress,
         pending,
         recoveredRoot: completion.completed ? null : recoveredRoot,
-        recoverySignerAddress,
         signer: signerKind
       }
     },
@@ -587,8 +592,8 @@ export const createSliceWalletRecoveryRuntime = async ({
             chainId: authorizationChain.chainId,
             document: handoff.document,
             factoryVersion,
+            recoveryGuardians,
             recoveryPermissionId: permissionId,
-            recoverySignerAddress,
             signMessage: (message) => currentRoot.signMessage({ message }),
             window: handoff.window
           })
@@ -742,7 +747,7 @@ export const createSliceWalletRecoveryRuntime = async ({
           chainIds,
           credentialIdHash: registeredRootCredential.credentialIdHash,
           credentialPublicKey: registeredRootCredential.publicKey,
-          recoverySignerAddress,
+          guardianAddress,
           idCredential: null,
           ...sessionSigner
         } satisfies SliceWalletRecoverySession)

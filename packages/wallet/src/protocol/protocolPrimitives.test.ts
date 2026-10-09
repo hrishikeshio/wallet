@@ -5,7 +5,10 @@ import { predictSliceWalletKernelAccountAddressFromInitConfig } from "./accountP
 import { encodeKernelInstall } from "./kernel/factory"
 import { buildSliceWalletPermissionEnableTypedData } from "./permission"
 import { createNativeTransferCallRule, getWalletPermissionId } from "./policy"
-import { buildRecoveryPermissionInitConfig } from "./recovery"
+import {
+  buildRecoveryPermissionInitConfig,
+  createSliceWalletRecoveryKeyGuardians
+} from "./recovery"
 import type {
   SliceKernelInstall,
   SliceWalletFrameSession,
@@ -137,13 +140,13 @@ describe("Kernel v4 protocol primitive vectors", () => {
 
   it("pins recovery initialization packages and permission id", async () => {
     const recovery = await buildRecoveryPermissionInitConfig({
-      recoverySignerAddress: recoverySigner
+      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(recoverySigner)
     })
-    expect(recovery.permissionId).toBe("0xebddbf3e")
+    expect(recovery.permissionId).toBe("0x58aadd6c")
     expect(hashInstalls(recovery.initConfig)).toEqual([
-      "0x678dd386651684f1bed282b7d2428991d88a182bd320f03474a2619f466cc7d6",
-      "0x8358e245092f713e580d8e2482e2c20ef90d87619456a0c2036720cf3e14a1d8",
-      "0xf0452c41f40ed3a938f464a5446dc5831c2c2e3c35e88a1f613a904135685850"
+      "0xabf35ae702180136e5586ab593ddc7b654526cbbc8863d112d183a16ca5a36cf",
+      "0xe6e73922265e2dc02f2ee27c3785348f7d6e75c4c452504aa45a1705f61c8389",
+      "0xd0e342579bbf6ea818fb3d3b53a0795f8e341f4184c36681f116b9b72728b375"
     ])
   })
 
@@ -153,7 +156,7 @@ describe("Kernel v4 protocol primitive vectors", () => {
       publicKey: `0x04${"55".repeat(64)}`
     } satisfies SliceWalletRegisteredRootCredential
     const recovery = await buildRecoveryPermissionInitConfig({
-      recoverySignerAddress: recoverySigner
+      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(recoverySigner)
     })
 
     expect(
@@ -175,7 +178,7 @@ describe("Kernel v4 protocol primitive vectors", () => {
         credential,
         initConfig: recovery.initConfig
       })
-    ).toBe("0x71AD5954A3149BFc3f4e4AE3Fd7B692E3d7A74F6")
+    ).toBe("0x0Bf346a5B39c68DCe38DFF74A5ef95E7fAe47a11")
     expect(
       predictSliceWalletKernelAccountAddressFromInitConfig({
         chainId: base.id,
@@ -183,6 +186,6 @@ describe("Kernel v4 protocol primitive vectors", () => {
         index: 3n,
         initConfig: recovery.initConfig
       })
-    ).toBe("0x63EF70CA06599690D2E83aEb324239c99Ab18e7c")
+    ).toBe("0x172fe81d48D7eE12c18624E9443c8AC7C0186f92")
   })
 })

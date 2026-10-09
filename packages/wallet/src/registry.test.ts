@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Hex } from "viem"
+import { createSliceWalletRecoveryKeyGuardians } from "./protocol/index"
 import {
   createSliceWalletRegistryClient,
   formatSliceWalletCredentialListAuthorization,
@@ -14,14 +15,16 @@ const base = {
   chainId: 8453,
   credentialIdHash: `0x${"22".repeat(32)}` as Hex,
   publicKey: `0x04${"33".repeat(64)}` as Hex,
-  recoverySignerAddress: "0x0000000000000000000000000000000000000001" as const,
+  recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+    "0x0000000000000000000000000000000000000001"
+  ),
   registrationKind: "initial" as const
 }
 
 describe("registry proof challenge commitment", () => {
   test("is deterministic for identical inputs", () => {
     expect(getSliceWalletRegistryProofChallenge(base)).toBe(
-      "0x95cdbcfd6543bc8080f2a158e60d63dd16378cdcd31f910a58f403b760c0a6f8"
+      "0x4b766f06f7cc9ebfe8fc2b14ea95882659aaab0ed8702e612863659bf4359ad9"
     )
   })
 
@@ -67,11 +70,34 @@ describe("registry proof challenge commitment", () => {
     ).not.toBe(getSliceWalletRegistryProofChallenge(base))
   })
 
-  test("changes when the recovery signer changes", () => {
+  test("changes when the recovery guardians change", () => {
     expect(
       getSliceWalletRegistryProofChallenge({
         ...base,
-        recoverySignerAddress: "0x0000000000000000000000000000000000000002"
+        recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+          "0x0000000000000000000000000000000000000002"
+        )
+      })
+    ).not.toBe(getSliceWalletRegistryProofChallenge(base))
+    expect(
+      getSliceWalletRegistryProofChallenge({
+        ...base,
+        recoveryGuardians: {
+          ...base.recoveryGuardians,
+          guardians: [
+            ...base.recoveryGuardians.guardians,
+            {
+              address: "0x0000000000000000000000000000000000000002",
+              weight: 1
+            }
+          ]
+        }
+      })
+    ).not.toBe(getSliceWalletRegistryProofChallenge(base))
+    expect(
+      getSliceWalletRegistryProofChallenge({
+        ...base,
+        recoveryGuardians: undefined
       })
     ).not.toBe(getSliceWalletRegistryProofChallenge(base))
   })
