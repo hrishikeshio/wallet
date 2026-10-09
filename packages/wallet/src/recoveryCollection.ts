@@ -1,0 +1,188 @@
+import { type Address, getAddress, isAddressEqual } from "viem"
+import type { SliceWalletRecoveryGuardians } from "./protocol/index"
+import {
+  assembleSliceWalletRecoverySignerSignatures,
+  getSliceWalletRecoveryFinalizationTypedDatas,
+  getSliceWalletRecoveryRequestCode,
+  getSliceWalletRecoveryRequestOperations,
+  parseSliceWalletRecoveryApprovalCode,
+  tallySliceWalletRecoveryApprovals
+} from "./recoveryRequest"
+import type {
+  SliceWalletRecoveryApproval,
+  SliceWalletRecoveryCollecting,
+  SliceWalletRecoveryCollection,
+  SliceWalletRecoveryCollectionStorage,
+  SliceWalletRecoveryFinalizations,
+  SliceWalletRecoveryRequest
+} from "./types/recoveryRequest"
+import type { SliceWalletRecoveryApprove } from "./types/recoveryRuntime"
+
+/**
+ * Collecting approvals for a recovery this browser asked for, wherever it
+ * runs. Codes are kept per request (only signatures, never keys), so a
+ * reload or a day's wait loses none; each is checked again when read.
+ */
+
+const storageKey = (request: SliceWalletRecoveryRequest) =>
+  `slice-wallet-recovery-approvals:${getSliceWalletRecoveryRequestOperations(
+    request
+  ).creation.hash.toLowerCase()}`
+
+const readCodes = (
+  storage: SliceWalletRecoveryCollectionStorage,
+  key: string
+): string[] => {
+  try {
+    const saved: unknown = JSON.parse(storage.getItem(key) ?? "[]")
+    return Array.isArray(saved)
+      ? saved.filter((code): code is string => typeof code === "string")
+      : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The approvals collected for `request`, checked against its guardians, and
+ * how to add or drop one. A saved code that no longer checks out is dropped.
+ */
+export const openSliceWalletRecoveryCollection = async ({
+  recoveryGuardians,
+  request,
+  storage
+}: {
+  recoveryGuardians: SliceWalletRecoveryGuardians
+  request: SliceWalletRecoveryRequest
+  storage: SliceWalletRecoveryCollectionStorage
+}): Promise<SliceWalletRecoveryCollection> => {
+  const key = storageKey(request)
+  const parse = (code: string) =>
+    parseSliceWalletRecoveryApprovalCode({ code, recoveryGuardians, request })
+  const entries: { approval: SliceWalletRecoveryApproval; code: string }[] = []
+  const has = (guardian: Address) =>
+    entries.some((entry) => isAddressEqual(entry.approval.guardian, guardian))
+  for (const code of readCodes(storage, key)) {
+    const approval = await parse(code).catch(() => null)
+    if (approval !== null && !has(approval.guardian))
+      entries.push({ approval, code })
+  }
+  const save = () => {
+    try {
+      storage.setItem(key, JSON.stringify(entries.map(({ code }) => code)))
+    } catch (error) {
+      console.error("[slice-wallet] Unable to keep the approval codes.", error)
+    }
+  }
+  save()
+  return {
+    add: async (code) => {
+      const approval = await parse(code)
+      if (has(approval.guardian))
+        throw new Error("That wallet’s approval is already here.")
+      entries.push({ approval, code: code.replace(/\s+/g, "") })
+      save()
+      return approval
+    },
+    approvals: () => entries.map(({ approval }) => approval),
+    clear: () => {
+      try {
+        storage.removeItem(key)
+      } catch {
+        // Nothing kept.
+      }
+    },
+    remove: (guardian) => {
+      const index = entries.findIndex((entry) =>
+        isAddressEqual(entry.approval.guardian, guardian)
+      )
+      if (index === -1) return
+      entries.splice(index, 1)
+      save()
+    },
+    tally: () =>
+      tallySliceWalletRecoveryApprovals({
+        approvals: entries.map(({ approval }) => approval),
+        recoveryGuardians,
+        request
+      })
+  }
+}
+
+/**
+ * The runtime's `approve` hook, for a recovery wallet below the threshold.
+ * It rebuilds the request from what the runtime prepared and refuses
+ * operations that differ; `collect` then shows the collection and resolves
+ * once enough approvals are in and the user chose to sign (or rejects to
+ * stop). The requester's wallet signs last, once per operation still
+ * unsigned, and each operation's signer signature is assembled.
+ */
+export const createSliceWalletRecoveryApprove =
+  ({
+    collect,
+    link,
+    storage
+  }: {
+    collect: (collecting: SliceWalletRecoveryCollecting) => Promise<void>
+    /** The link the other guardians open for `request`. */
+    link: (request: SliceWalletRecoveryRequest) => string
+    /** Read only when the hook runs, never when it is created. */
+    storage: () => SliceWalletRecoveryCollectionStorage
+  }): SliceWalletRecoveryApprove =>
+  async ({ finalize, groups, proposal, request: prepared }) => {
+    const { recoveryGuardians, ...fields } = prepared
+    const request: SliceWalletRecoveryRequest = {
+      ...fields,
+      finalizer: getAddress(fields.finalizer),
+      nonce: proposal.nonce - 1n
+    }
+    const operations = getSliceWalletRecoveryRequestOperations(request)
+    if (
+      groups.execution.hash.toLowerCase() !==
+        operations.execution.hash.toLowerCase() ||
+      (groups.creation !== undefined &&
+        groups.creation.hash.toLowerCase() !==
+          operations.creation.hash.toLowerCase())
+    )
+      throw new Error("The recovery’s operations don’t match its request.")
+    const collection = await openSliceWalletRecoveryCollection({
+      recoveryGuardians,
+      request,
+      storage: storage()
+    })
+    await collect({
+      collection,
+      link: link(request),
+      recoveryGuardians,
+      request,
+      requestCode: getSliceWalletRecoveryRequestCode(request)
+    })
+    const typedData = getSliceWalletRecoveryFinalizationTypedDatas(
+      request,
+      operations
+    )
+    const finalizations: SliceWalletRecoveryFinalizations = {}
+    if (groups.creation !== undefined)
+      finalizations.creation = {
+        guardian: request.finalizer,
+        signature: await finalize(typedData.creation)
+      }
+    finalizations.execution = {
+      guardian: request.finalizer,
+      signature: await finalize(typedData.execution)
+    }
+    const signatures = await assembleSliceWalletRecoverySignerSignatures({
+      approvals: collection.approvals(),
+      finalizations,
+      recoveryGuardians,
+      request
+    })
+    if (signatures.execution === undefined)
+      throw new Error("The recovery’s finish wasn’t signed.")
+    return {
+      ...(signatures.creation === undefined
+        ? {}
+        : { creation: signatures.creation }),
+      execution: signatures.execution
+    }
+  }

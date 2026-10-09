@@ -35,6 +35,8 @@ import {
   buildRecoveryPermissionInitConfig,
   createRecoveryCallPolicy,
   createSliceWalletRecoveryKeyGuardians,
+  encodeSliceWalletRecoveryGuardianSignature,
+  getSliceWalletRecoveryApprovalTypedData,
   getSliceWalletRecoveryFinalizationTypedData,
   normalizeSliceWalletRecoveryGuardians,
   predictSliceWalletKernelAccountAddress,
@@ -68,14 +70,13 @@ import {
 import {
   buildSliceWalletRotationNonceBurnCall,
   getSliceWalletReplayableEntryPointHash,
-  getSliceWalletReplayableOperationHash,
   toSliceWalletReplayableViemUserOperation
 } from "../rotation/operation"
-import { parseSliceWalletReplayableUserOperation } from "../rotation/serialization"
 import { parseJsonRpcPayload } from "../rpc/readPayload"
 import { isSliceWalletRecoveryDiscoveryLogFilter } from "../rpc/recoveryRpc"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
+  SliceWalletRecoveryApprove,
   SliceWalletRecoveryRegistration,
   SliceWalletRecoverySession
 } from "../types/recoveryRuntime"
@@ -1063,12 +1064,7 @@ describe("recovery runtime", () => {
     for (const chain of chains) {
       expect(chain.refused).toEqual([])
     }
-    // The execution was signed with the proposal and journaled.
-    const journaled = readSession(storage)?.accounts[0]?.request?.execution
-    const execution =
-      journaled === undefined
-        ? undefined
-        : parseSliceWalletReplayableUserOperation(journaled)
+    const execution = runtime.getSignedExecution()
     expect(execution?.signature).not.toBe("0x")
     expect(execution?.callData).toBe(pending.proposal.callData)
     expect(execution?.nonce).toBe(BigInt(pending.proposal.nonce))
@@ -1256,14 +1252,12 @@ describe("recovery runtime", () => {
       ...runtimeOptions(chains, { storage }),
       source: keySource
     })
-    const { proposal } = await runtime.propose()
+    await runtime.propose()
     // One of the account's passkeys stops it: cancels the proposal and
     // burns the recovery key's next nonce, on both chains.
     const permissionId = await permissionIdOf(keyGuardians)
-    const pending = {
-      callData: proposal.callData,
-      nonce: BigInt(proposal.nonce)
-    }
+    const pending = runtime.getSignedExecution()
+    if (pending === null) throw new Error("Expected a signed execution.")
     const cancel = createRootChanges(keyAccount)({
       calls: [
         cancelProposalCall({
@@ -1493,17 +1487,16 @@ describe("recovery runtime", () => {
   })
 })
 
-// A wallet enough alone, and a pair that needs both, which recovery refuses.
+// Two guardians of weight 1, threshold 2: a wallet asks, another approves.
 const walletKey = `0x${"44".repeat(32)}` as const
-const otherKey = `0x${"45".repeat(32)}` as const
+const approverKey = `0x${"45".repeat(32)}` as const
 const payerKey = `0x${"46".repeat(32)}` as const
 const wallet = privateKeyToAccount(walletKey)
-const other = privateKeyToAccount(otherKey)
-const walletGuardians = createSliceWalletRecoveryKeyGuardians(wallet.address)
+const approver = privateKeyToAccount(approverKey)
 const pairGuardians = normalizeSliceWalletRecoveryGuardians({
   guardians: [
     { address: wallet.address, weight: 1 },
-    { address: other.address, weight: 1 }
+    { address: approver.address, weight: 1 }
   ],
   threshold: 2
 })
@@ -1554,16 +1547,63 @@ const createWalletProvider = () => {
   return { methods, provider }
 }
 
-const walletAccountOf = async (
-  recoveryGuardians: SliceWalletRecoveryGuardians
-) => {
+/** The approving guardian's hook: its approval, then the wallet finalizes. */
+const createApprove = () => {
+  const calls: Parameters<SliceWalletRecoveryApprove>[0][] = []
+  const approve: SliceWalletRecoveryApprove = async (input) => {
+    calls.push(input)
+    const signerSignature = async (
+      group: NonNullable<typeof input.groups.creation>
+    ) => {
+      const approvalTypedData = getSliceWalletRecoveryApprovalTypedData({
+        configurationEpoch: input.request.configurationEpoch,
+        operation: group.userOperation,
+        permissionId: input.request.permissionId,
+        signerModule
+      })
+      const finalizationTypedData = getSliceWalletRecoveryFinalizationTypedData(
+        {
+          configurationEpoch: input.request.configurationEpoch,
+          replayable: true,
+          signerModule,
+          userOperationHash: group.hash
+        }
+      )
+      const approval = {
+        guardian: approver.address,
+        signature: await approver.signTypedData(approvalTypedData)
+      }
+      // The requester signs last.
+      const finalization = {
+        guardian: input.request.finalizer,
+        signature: await input.finalize(finalizationTypedData as never)
+      }
+      return encodeSliceWalletRecoveryGuardianSignature({
+        approvalTypedData,
+        approvals: [approval],
+        finalization,
+        finalizationTypedData,
+        recoveryGuardians: input.request.recoveryGuardians
+      })
+    }
+    return {
+      ...(input.groups.creation === undefined
+        ? {}
+        : { creation: await signerSignature(input.groups.creation) }),
+      execution: await signerSignature(input.groups.execution)
+    }
+  }
+  return { approve, calls }
+}
+
+const walletAccountOf = async () => {
   const { initConfig } = await buildRecoveryPermissionInitConfig({
-    recoveryGuardians
+    recoveryGuardians: pairGuardians
   })
   const account = await predictSliceWalletKernelAccountAddress({
     chainId: base.id,
     credential,
-    recoveryGuardians
+    recoveryGuardians: pairGuardians
   })
   return {
     account,
@@ -1579,124 +1619,211 @@ const walletAccountOf = async (
     credentialPublicKey: credential.publicKey,
     factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
     initConfig,
-    recoveryGuardians
+    recoveryGuardians: pairGuardians
   } as const
 }
 
-const walletSource = (
-  walletAccount: Awaited<ReturnType<typeof walletAccountOf>>,
-  provider: EIP1193Provider
-) =>
-  ({
-    account: walletAccount as never,
-    allowedChainIds: [base.id],
-    kind: "wallet",
-    payer: privateKeyToAccount(payerKey),
-    provider,
-    signerAddress: wallet.address
-  }) as const
-
-describe("recovery by one wallet", () => {
-  it("signs both operations when it starts, the wallet only signing and never paying, then finishes asking nothing", async () => {
-    const walletAccount = await walletAccountOf(walletGuardians)
-    const chains = await createChains({
-      account: walletAccount.account,
-      creationGuardians: walletGuardians
-    })
-    chains[0].deploy()
-    const storage = createStorage()
-    const { methods, provider } = createWalletProvider()
-    const order: string[] = []
-    const createReplacementCredential = mock(async () => {
-      order.push(`passkey:${methods.length}`)
-      return replacement
-    })
-    const runtime = await createSliceWalletRecoveryRuntime({
-      ...runtimeOptions(chains, { createReplacementCredential, storage }),
-      source: walletSource(walletAccount, provider)
-    })
-    await runtime.propose()
-    // The passkey first, then two typed-data signatures: the proposal's
-    // creation and its execution, each once for every chain.
-    expect(order).toEqual(["passkey:0"])
-    expect(methods).toEqual(["eth_signTypedData_v4", "eth_signTypedData_v4"])
-    // The signer's part is the wallet's own signature of the operation.
-    const [sent] = chains[0].operations
-    if (sent === undefined) throw new Error("Expected the proposal.")
-    const unsigned = { ...sent, signature: "0x" as Hex }
-    expect(sent.signature).toBe(
-      attachSliceWalletRecoverySignature({
-        signerSignature: await wallet.signTypedData(
-          getSliceWalletRecoveryFinalizationTypedData({
-            configurationEpoch: 1n,
-            replayable: true,
-            signerModule,
-            userOperationHash: getSliceWalletReplayableOperationHash(unsigned)
-          })
-        ),
-        userOperation: unsigned
-      }).signature
-    )
-    // The page's key sent every transaction.
-    const status = await runtime.getStatus()
-    expect(status.payerAddress).toBe(privateKeyToAccount(payerKey).address)
-    expect(status.signer).toBe("wallet")
-    expect(chains[1].sent).toEqual(["deploy", "handleOps"])
-    // Finishing sends the execution signed at the start: no wallet prompt.
-    advanceAll(chains, delay + 10n)
-    await runtime.execute()
-    expect(methods).toHaveLength(2)
-    const recoveredKey = parseSliceWalletUncompressedPublicKey(
-      replacement.publicKey
-    )
-    expect(chains[0].root).toEqual(recoveredKey)
-    expect(chains[1].root).toEqual(recoveredKey)
-  })
-
-  it("refuses a wallet that can't recover alone, before any passkey and before anything is sent", async () => {
-    const walletAccount = await walletAccountOf(pairGuardians)
+describe("recovery by several guardians", () => {
+  it("collects approvals after the passkey and the journal, the wallet signing last and never paying", async () => {
+    const walletAccount = await walletAccountOf()
     const chains = await createChains({
       account: walletAccount.account,
       creationGuardians: pairGuardians
     })
     chains[0].deploy()
     const storage = createStorage()
+    const { approve, calls } = createApprove()
     const { methods, provider } = createWalletProvider()
-    const createReplacementCredential = mock(async () => replacement)
+    const payer = privateKeyToAccount(payerKey)
+    const order: string[] = []
+    const createReplacementCredential = mock(async () => {
+      order.push("passkey")
+      return replacement
+    })
     const runtime = await createSliceWalletRecoveryRuntime({
       ...runtimeOptions(chains, { createReplacementCredential, storage }),
-      source: walletSource(walletAccount, provider)
+      approve: async (input) => {
+        // The request is journaled before anyone is asked to sign.
+        order.push(
+          `approve:${readSession(storage)?.accounts[0]?.phase ?? "none"}`
+        )
+        return approve(input)
+      },
+      source: {
+        account: walletAccount as never,
+        allowedChainIds: [base.id],
+        kind: "wallet",
+        payer,
+        provider,
+        signerAddress: wallet.address
+      }
     })
-    const refusal = await runtime.propose().then(
-      () => null,
-      (error: unknown) => error
+    const pending = await runtime.propose()
+    expect(order).toEqual(["passkey", "approve:requested"])
+    const [input] = calls
+    expect(input?.request).toMatchObject({
+      account: walletAccount.account,
+      accountIndex: 0,
+      chainIds: [mainnet.id, base.id],
+      configurationEpoch: 1n,
+      factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
+      finalizer: wallet.address,
+      permissionId: await permissionIdOf(pairGuardians),
+      recoveryGuardians: pairGuardians,
+      replacement: {
+        credentialIdHash: replacementCredential.credentialIdHash,
+        publicKey: replacement.publicKey
+      }
+    })
+    expect(input?.proposal).toEqual({
+      callData: pending.proposal.callData,
+      nonce: BigInt(pending.proposal.nonce)
+    })
+    expect(input?.groups.creation?.chainIds).toEqual([mainnet.id, base.id])
+    // The bytes the hook returned, attached as they are.
+    const [sent] = chains[0].operations
+    const hookSignatures = await approve(input as never)
+    expect(sent?.signature).toBe(
+      attachSliceWalletRecoverySignature({
+        signerSignature: hookSignatures.creation as Hex,
+        userOperation: input?.groups.creation?.userOperation as never
+      }).signature
     )
-    expect(refusal).toMatchObject({
-      message:
-        "This wallet can’t recover the account by itself, and recovering with more than one wallet isn’t supported yet.",
-      name: "SliceWalletRecoveryNotice"
-    })
-    expect(createReplacementCredential).not.toHaveBeenCalled()
-    expect(methods).toEqual([])
-    for (const chain of chains) expect(chain.sent).toEqual([])
-    expect(readSession(storage)).toBeNull()
+    // The wallet only signed: two finalizations per hook run. The page's
+    // key sent every transaction.
+    expect(new Set(methods)).toEqual(new Set(["eth_signTypedData_v4"]))
+    expect((await runtime.getStatus()).payerAddress).toBe(payer.address)
+    expect(chains[1].sent).toEqual(["deploy", "handleOps"])
   })
 
-  it("signs the execution alone when this browser lost its signature", async () => {
-    const walletAccount = await walletAccountOf(walletGuardians)
+  it("asks again for the same hashes after a failed collection, and never without approvals", async () => {
+    const walletAccount = await walletAccountOf()
     const chains = await createChains({
       account: walletAccount.account,
-      creationGuardians: walletGuardians
+      creationGuardians: pairGuardians
     })
     chains[0].deploy()
     chains[1].deploy()
     const storage = createStorage()
-    const { methods, provider } = createWalletProvider()
+    const { approve, calls } = createApprove()
+    const { provider } = createWalletProvider()
+    const source = {
+      account: walletAccount as never,
+      allowedChainIds: [base.id],
+      kind: "wallet",
+      payer: privateKeyToAccount(payerKey),
+      provider,
+      signerAddress: wallet.address
+    } as const
+    // Without the hook, a guardian below the threshold can't start.
+    const createReplacementCredential = mock(async () => replacement)
+    const alone = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { createReplacementCredential, storage }),
+      source
+    })
+    await expect(alone.propose()).rejects.toThrow(
+      "the other guardians must approve"
+    )
+    expect(createReplacementCredential).not.toHaveBeenCalled()
+    // The first collection fails; the request stays journaled.
+    let attempts = 0
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { createReplacementCredential, storage }),
+      approve: async (input) => {
+        attempts += 1
+        if (attempts === 1) {
+          calls.push(input)
+          throw new Error("Not every guardian approved yet.")
+        }
+        return approve(input)
+      },
+      source
+    })
+    await expect(runtime.propose()).rejects.toThrow("Not every guardian")
+    expect(chains[0].sent).toEqual([])
+    expect(
+      (await runtime.getStatus()).chains.map(({ request }) => request)
+    ).toEqual(["requested", "requested"])
+    await runtime.propose()
+    expect(createReplacementCredential).toHaveBeenCalledTimes(1)
+    const [first, second] = calls
+    expect(second?.groups.creation?.hash).toBe(
+      first?.groups.creation?.hash as Hex
+    )
+    expect(second?.groups.execution.hash).toBe(first?.groups.execution.hash)
+    expect(second?.request).toEqual(first?.request as never)
+  })
+
+  it("deploys every chain before the hook runs, and asks no one when a deployment fails", async () => {
+    const walletAccount = await walletAccountOf()
+    const chains = await createChains({
+      account: walletAccount.account,
+      creationGuardians: pairGuardians
+    })
+    const [ethereum, baseChain] = chains
+    ethereum.deploy()
+    baseChain.faults.unreachableDeploys = 1
+    const { approve } = createApprove()
+    const { provider } = createWalletProvider()
+    const deployedWhenAsked: boolean[] = []
+    const asked = mock(
+      async (input: Parameters<SliceWalletRecoveryApprove>[0]) => {
+        deployedWhenAsked.push(baseChain.deployed)
+        return approve(input)
+      }
+    )
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains),
+      approve: asked,
+      source: {
+        account: walletAccount as never,
+        allowedChainIds: [base.id],
+        kind: "wallet",
+        payer: privateKeyToAccount(payerKey),
+        provider,
+        signerAddress: wallet.address
+      }
+    })
+    const failure = await runtime.propose().then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(failure).toBeInstanceOf(SliceWalletRecoveryIncompleteError)
+    expect(
+      (failure as SliceWalletRecoveryIncompleteError).chains
+    ).toMatchObject([{ chainId: base.id, status: "undeployed" }])
+    expect(asked).not.toHaveBeenCalled()
+    // The retry deploys Base, then asks: the guardians are readable there.
+    await runtime.propose()
+    expect(deployedWhenAsked).toEqual([true])
+    expect(baseChain.sent).toEqual(["deploy", "handleOps"])
+  })
+
+  it("asks the hook for the execution alone when none is stored", async () => {
+    const walletAccount = await walletAccountOf()
+    const chains = await createChains({
+      account: walletAccount.account,
+      creationGuardians: pairGuardians
+    })
+    chains[0].deploy()
+    chains[1].deploy()
+    const storage = createStorage()
+    const { approve, calls } = createApprove()
+    const { provider } = createWalletProvider()
     const runtime = await createSliceWalletRecoveryRuntime({
       ...runtimeOptions(chains, { storage }),
-      source: walletSource(walletAccount, provider)
+      approve,
+      source: {
+        account: walletAccount as never,
+        allowedChainIds: [base.id],
+        kind: "wallet",
+        payer: privateKeyToAccount(payerKey),
+        provider,
+        signerAddress: wallet.address
+      }
     })
     await runtime.propose()
+    // This browser lost the execution's signature.
     const session = readSession(storage)
     const account = session?.accounts[0]
     if (session === null || account?.request === undefined)
@@ -1713,11 +1840,12 @@ describe("recovery by one wallet", () => {
         }
       ]
     })
+    expect(runtime.getSignedExecution()).toBeNull()
     advanceAll(chains, delay + 10n)
     await runtime.execute()
-    // One more signature: the execution's, never the creation's again.
-    expect(methods).toHaveLength(3)
-    expect(chains[0].operations[1]?.nonce).toBe(
+    const last = calls.at(-1)
+    expect(last?.groups.creation).toBeUndefined()
+    expect(last?.groups.execution.userOperation.nonce).toBe(
       BigInt(account.request.proposal.nonce)
     )
     expect(chains[0].root).toEqual(

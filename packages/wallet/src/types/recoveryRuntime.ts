@@ -5,7 +5,8 @@ import type {
   Hex,
   LocalAccount,
   PublicClient,
-  Transport
+  Transport,
+  TypedDataDefinition
 } from "viem"
 import type { UserOperation } from "viem/account-abstraction"
 import type {
@@ -22,14 +23,19 @@ import type { SliceWalletCeremonyMode } from "./ceremony"
 import type { SliceWalletCeremonyBroker } from "./pendingCeremony"
 import type {
   SliceRecoveryProposalStatus,
-  SliceWalletRecoveryCall
+  SliceWalletRecoveryCall,
+  SliceWalletRecoveryProposal
 } from "./recovery"
-import type { SliceWalletRotationPayer } from "./rotation"
+import type {
+  SliceWalletReplayableOperationGroup,
+  SliceWalletReplayableUserOperation,
+  SliceWalletRotationPayer
+} from "./rotation"
 
 /**
  * Where this browser's recovery of an account stands: its request journaled
- * (prepared, maybe signed), its proposal recorded on every chain, its
- * rotation executed on every chain, then verified.
+ * (prepared, maybe awaiting approvals), its proposal recorded on every
+ * chain, its rotation executed on every chain, then verified.
  */
 export type SliceWalletRecoverySiblingPhase =
   | "requested"
@@ -350,7 +356,46 @@ export type SliceWalletRecoveryRuntimeSource =
       signerAddress: Address
     }
 
+/**
+ * What the other guardians approve, for a requester whose weight alone
+ * doesn't reach the threshold. Both operations rebuild from it.
+ */
+export type SliceWalletRecoveryApprovalRequest = {
+  account: Address
+  accountIndex: number
+  /** Every chain both operations run on, the authorization chain first. */
+  chainIds: readonly number[]
+  /** Checked equal on every chain. */
+  configurationEpoch: bigint
+  factoryVersion: string
+  /** The requester, who signs after the approvals. */
+  finalizer: Address
+  permissionId: Hex
+  recoveryGuardians: SliceWalletRecoveryGuardians
+  /** The passkey the recovery installs as the account's root. */
+  replacement: { credentialIdHash: Hex; publicKey: Hex }
+}
+
+/**
+ * Collects the other guardians' approvals and assembles each operation's
+ * signer signature (`attachSliceWalletRecoverySignature` completes it).
+ * `finalize` is the requester's own signer, called last. Without
+ * `creation`, only the execution needs signing (its proposal is recorded).
+ */
+export type SliceWalletRecoveryApprove = (input: {
+  finalize: (typedData: TypedDataDefinition) => Promise<Hex>
+  groups: {
+    creation?: SliceWalletReplayableOperationGroup
+    execution: SliceWalletReplayableOperationGroup
+  }
+  /** What the creation records: the execution's callData at its nonce. */
+  proposal: SliceWalletRecoveryProposal
+  request: SliceWalletRecoveryApprovalRequest
+}) => Promise<{ creation?: Hex; execution: Hex }>
+
 export type CreateSliceWalletRecoveryRuntimeParameters = {
+  /** Required when the requester can't recover alone. */
+  approve?: SliceWalletRecoveryApprove
   authorizations: SliceWalletRecoveryAuthorizations
   connect: (chainId: number) => SliceWalletRecoveryNetwork
   createReplacementCredential: (input: {
@@ -382,6 +427,11 @@ export type SliceWalletRecoveryRuntime = {
   completeInPlace: (register: SliceWalletRecoveryRegistration) => Promise<void>
   execute: () => Promise<void>
   factoryVersion: string
+  /**
+   * The recovery's execution, fully signed, when this browser holds it:
+   * anyone may send it on any chain once the delay passed.
+   */
+  getSignedExecution: () => SliceWalletReplayableUserOperation | null
   getStatus: () => Promise<SliceWalletRecoveryRuntimeStatus>
   /** Hands the recovered root to a new Slice ID passkey (standalone tool). */
   handoffToId: () => Promise<void>

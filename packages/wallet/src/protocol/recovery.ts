@@ -243,10 +243,7 @@ export const parseSliceWalletRecoveryGuardians = (
   })
 }
 
-/**
- * The guardian set recovery setup installs: one guardian, weight 1, enough
- * alone. A recovery key created in the browser, or one wallet.
- */
+/** A recovery key created in the browser: the one guardian, enough alone. */
 export const createSliceWalletRecoveryKeyGuardians = (
   address: Address
 ): SliceWalletRecoveryGuardians =>
