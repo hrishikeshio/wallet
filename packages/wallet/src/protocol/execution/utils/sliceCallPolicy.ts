@@ -24,6 +24,7 @@ import {
   type Hex,
   isAddress,
   isAddressEqual,
+  pad,
   size,
   slice,
   zeroAddress
@@ -33,6 +34,7 @@ import {
   kernelValidationManagementAbi,
   kernelWebAuthnValidatorLifecycleAbi
 } from "../../kernel/abi"
+import { decodeKernelNonce } from "../../kernel/nonce"
 import { kernelPermissionExecuteSelector } from "../../kernel/permission"
 import { createRecoveryCallPolicy } from "../../recovery"
 import type {
@@ -43,7 +45,11 @@ import type {
 } from "../../types/commerce"
 import { getSliceCheckoutPermissionInstall } from "../commerce/checkoutInstall"
 import { sliceKernelTimelockPolicyAddress } from "./sliceKernelAddresses"
-import { kernelTimelockPolicyCancelAbi } from "./slicePaymasterAbis"
+import {
+  kernelTimelockPolicyCancelAbi,
+  kernelTimelockPolicyCreateProposalAbi
+} from "./slicePaymasterAbis"
+import { getSliceSmartAccountCalls } from "./sliceSmartAccountCalls"
 import { maxAcceptedSliceCallsPerBatch } from "./sliceUserOperationLimits"
 
 type SmartAccountCallClassification =
@@ -73,7 +79,7 @@ const acceptedKernelValidationManagementFunctions = [
 ] as const
 
 const acceptedKernelPolicyModules = [
-  sliceWalletKernelAddresses.callPolicyV005,
+  sliceWalletKernelAddresses.callPolicy,
   sliceWalletKernelAddresses.rateLimitPolicy,
   sliceWalletKernelAddresses.slicerRegistryPolicy,
   sliceWalletKernelAddresses.sudoPolicy,
@@ -81,7 +87,7 @@ const acceptedKernelPolicyModules = [
   sliceWalletKernelAddresses.timestampPolicy
 ] as const
 const acceptedKernelSignerModules = [
-  sliceWalletKernelAddresses.webAuthnSignerV004,
+  sliceWalletKernelAddresses.webAuthnSigner,
   sliceWalletKernelAddresses.weightedEcdsaSigner,
   sliceWalletKernelAddresses.weightedP256Signer
 ] as const
@@ -306,14 +312,14 @@ const isAcceptedRecoveryTimelockCancelCall = ({
 const rotationPermissionShapes = [
   {
     policies: [
-      sliceWalletKernelAddresses.callPolicyV005,
+      sliceWalletKernelAddresses.callPolicy,
       sliceWalletKernelAddresses.timelockPolicy
     ],
     signer: sliceWalletKernelAddresses.weightedEcdsaSigner
   },
   {
     policies: [sliceWalletKernelAddresses.sudoPolicy],
-    signer: sliceWalletKernelAddresses.webAuthnSignerV004
+    signer: sliceWalletKernelAddresses.webAuthnSigner
   }
 ] as const
 const rotationPermissionModules = rotationPermissionShapes.flatMap(
@@ -367,13 +373,56 @@ const isAcceptedRotationPermissionCall = ({
       return false
     // A recovery's call policy is the rotation-only one, nothing broader.
     const callPolicy = packages.find((install) =>
-      isAddressEqual(install.module, sliceWalletKernelAddresses.callPolicyV005)
+      isAddressEqual(install.module, sliceWalletKernelAddresses.callPolicy)
     )
     return (
       callPolicy === undefined ||
       (size(callPolicy.moduleData) > 32 &&
         slice(callPolicy.moduleData, 32).toLowerCase() ===
           createRecoveryCallPolicy({ chainId }).data.toLowerCase())
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A recovery proposal, signed once for every chain: the account's own
+ * `createProposal` on TimelockPolicy, for the permission whose key signs the
+ * operation (at `nonce`), proposing the operation at that key's next nonce,
+ * which may only rotate the WebAuthn root.
+ */
+export const isAcceptedSliceRecoveryProposalCall = (
+  call: SliceSmartAccountCall,
+  { nonce }: { nonce: bigint }
+) => {
+  const { permissionId } = decodeKernelNonce(nonce)
+  if (
+    permissionId === undefined ||
+    call.value !== 0n ||
+    !isAddressEqual(call.target, sliceKernelTimelockPolicyAddress)
+  )
+    return false
+  try {
+    const decoded = decodeFunctionData({
+      abi: kernelTimelockPolicyCreateProposalAbi,
+      data: call.data
+    })
+    const [id, proposalCallData, proposalNonce] = decoded.args
+    if (
+      id.toLowerCase() !==
+        pad(permissionId, { dir: "right", size: 32 }).toLowerCase() ||
+      proposalNonce !== nonce + 1n
+    )
+      return false
+    const proposed = getSliceSmartAccountCalls(proposalCallData)
+    return (
+      proposed !== null &&
+      proposed.length > 0 &&
+      proposed.length <= maxAcceptedSliceCallsPerBatch &&
+      proposed.every((proposedCall) =>
+        isAcceptedWebAuthnRootLifecycleCall({ call: proposedCall })
+      )
     )
   } catch {
     return false

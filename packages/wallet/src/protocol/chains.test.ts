@@ -97,8 +97,13 @@ describe("Slice Wallet chain manifest", () => {
       generic: false,
       management: false
     })
-    expect(base.contracts.timestampPolicy.runtimeCodeHash).not.toBeNull()
-    expect(base.contracts.rateLimitPolicy.runtimeCodeHash).not.toBeNull()
+    // The ZeroDev modules Slice builds from source have no runtime until
+    // Slice deploys them.
+    expect(base.contracts.timestampPolicy.runtimeCodeHash).toBeNull()
+    expect(base.contracts.rateLimitPolicy.runtimeCodeHash).toBeNull()
+    expect(base.contracts.callPolicy.runtimeCodeHash).toBeNull()
+    expect(base.contracts.webAuthnRootValidator.runtimeCodeHash).toBeNull()
+    expect(base.contracts.weightedEcdsaSigner.runtimeCodeHash).toBeNull()
     expect(base.contracts.weightedP256Signer.runtimeCodeHash).toBeNull()
     expect(base.contracts.timelockPolicy.runtimeCodeHash).toBeNull()
     expect(base.contracts.slicerRegistryPolicy.runtimeCodeHash).toBeNull()

@@ -8,6 +8,12 @@ import {SlicerRegistryPolicy} from "../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../src/policies/TimelockPolicy.sol";
 import {WeightedP256Signer} from "../src/signers/WeightedP256Signer.sol";
 import {WeightedECDSASigner} from "../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
+import {WebAuthnSigner} from "../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
+import {WebAuthnValidator} from "../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
+import {SudoPolicy} from "../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
+import {CallPolicy} from "../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {RateLimitPolicy} from "../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
+import {TimestampPolicy} from "../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {DeployDelegationVerifierScript} from "./DeployDelegationVerifier.s.sol";
 
 /// @notice Idempotently deploys the wallet contracts Slice builds from source,
@@ -23,7 +29,13 @@ contract DeploySliceWalletContractsScript is Script {
     uint256 private constant ERC6492_BOOTSTRAP_FACTORY = 1 << 4;
     uint256 private constant DELEGATION_VERIFIER = 1 << 5;
     uint256 private constant WEIGHTED_ECDSA_SIGNER = 1 << 6;
-    uint256 private constant ALL_CONTRACTS = (1 << 7) - 1;
+    uint256 private constant WEBAUTHN_VALIDATOR = 1 << 7;
+    uint256 private constant WEBAUTHN_SIGNER = 1 << 8;
+    uint256 private constant SUDO_POLICY = 1 << 9;
+    uint256 private constant CALL_POLICY = 1 << 10;
+    uint256 private constant TIMESTAMP_POLICY = 1 << 11;
+    uint256 private constant RATE_LIMIT_POLICY = 1 << 12;
+    uint256 private constant ALL_CONTRACTS = (1 << 13) - 1;
 
     bytes32 private constant AUTHORIZATION_REGISTRY_SALT =
         keccak256("slice.kernel.authorization-revocation-registry.v1");
@@ -32,8 +44,14 @@ contract DeploySliceWalletContractsScript is Script {
     bytes32 private constant WEIGHTED_P256_SIGNER_SALT = keccak256("slice.kernel.weighted-p256-signer.v1");
     bytes32 private constant ERC6492_BOOTSTRAP_FACTORY_SALT = keccak256("slice.kernel.erc6492-bootstrap-factory.v1");
     bytes32 private constant WEIGHTED_ECDSA_SIGNER_SALT = keccak256("slice.kernel.weighted-ecdsa-signer.v1");
+    bytes32 private constant WEBAUTHN_VALIDATOR_SALT = keccak256("slice.kernel.webauthn-validator.v1");
+    bytes32 private constant WEBAUTHN_SIGNER_SALT = keccak256("slice.kernel.webauthn-signer.v1");
+    bytes32 private constant SUDO_POLICY_SALT = keccak256("slice.kernel.sudo-policy.v1");
+    bytes32 private constant CALL_POLICY_SALT = keccak256("slice.kernel.call-policy.v1");
+    bytes32 private constant TIMESTAMP_POLICY_SALT = keccak256("slice.kernel.timestamp-policy.v1");
+    bytes32 private constant RATE_LIMIT_POLICY_SALT = keccak256("slice.kernel.rate-limit-policy.v1");
 
-    function run() external returns (address[7] memory deployed) {
+    function run() external returns (address[13] memory deployed) {
         uint256 deploymentMask = vm.envOr("SLICE_WALLET_DEPLOYMENT_MASK", ALL_CONTRACTS);
         require(deploymentMask <= ALL_CONTRACTS, "Invalid Slice wallet deployment mask");
 
@@ -44,6 +62,12 @@ contract DeploySliceWalletContractsScript is Script {
         if (deploymentMask & ERC6492_BOOTSTRAP_FACTORY != 0) deployed[4] = _deployErc6492BootstrapFactory();
         if (deploymentMask & DELEGATION_VERIFIER != 0) deployed[5] = (new DeployDelegationVerifierScript()).run();
         if (deploymentMask & WEIGHTED_ECDSA_SIGNER != 0) deployed[6] = _deployWeightedEcdsaSigner();
+        if (deploymentMask & WEBAUTHN_VALIDATOR != 0) deployed[7] = _deployWebAuthnValidator();
+        if (deploymentMask & WEBAUTHN_SIGNER != 0) deployed[8] = _deployWebAuthnSigner();
+        if (deploymentMask & SUDO_POLICY != 0) deployed[9] = _deploySudoPolicy();
+        if (deploymentMask & CALL_POLICY != 0) deployed[10] = _deployCallPolicy();
+        if (deploymentMask & TIMESTAMP_POLICY != 0) deployed[11] = _deployTimestampPolicy();
+        if (deploymentMask & RATE_LIMIT_POLICY != 0) deployed[12] = _deployRateLimitPolicy();
     }
 
     function _deployAuthorizationRegistry() private returns (address deployed) {
@@ -98,5 +122,53 @@ contract DeploySliceWalletContractsScript is Script {
         vm.broadcast();
         address created = address(new WeightedECDSASigner{salt: WEIGHTED_ECDSA_SIGNER_SALT}());
         require(created == deployed, "WeightedECDSASigner deployed to unexpected address");
+    }
+
+    function _deployWebAuthnValidator() private returns (address deployed) {
+        deployed = vm.computeCreate2Address(WEBAUTHN_VALIDATOR_SALT, keccak256(type(WebAuthnValidator).creationCode));
+        if (deployed.code.length > 0) return deployed;
+        vm.broadcast();
+        address created = address(new WebAuthnValidator{salt: WEBAUTHN_VALIDATOR_SALT}());
+        require(created == deployed, "WebAuthnValidator deployed to unexpected address");
+    }
+
+    function _deployWebAuthnSigner() private returns (address deployed) {
+        deployed = vm.computeCreate2Address(WEBAUTHN_SIGNER_SALT, keccak256(type(WebAuthnSigner).creationCode));
+        if (deployed.code.length > 0) return deployed;
+        vm.broadcast();
+        address created = address(new WebAuthnSigner{salt: WEBAUTHN_SIGNER_SALT}());
+        require(created == deployed, "WebAuthnSigner deployed to unexpected address");
+    }
+
+    function _deploySudoPolicy() private returns (address deployed) {
+        deployed = vm.computeCreate2Address(SUDO_POLICY_SALT, keccak256(type(SudoPolicy).creationCode));
+        if (deployed.code.length > 0) return deployed;
+        vm.broadcast();
+        address created = address(new SudoPolicy{salt: SUDO_POLICY_SALT}());
+        require(created == deployed, "SudoPolicy deployed to unexpected address");
+    }
+
+    function _deployCallPolicy() private returns (address deployed) {
+        deployed = vm.computeCreate2Address(CALL_POLICY_SALT, keccak256(type(CallPolicy).creationCode));
+        if (deployed.code.length > 0) return deployed;
+        vm.broadcast();
+        address created = address(new CallPolicy{salt: CALL_POLICY_SALT}());
+        require(created == deployed, "CallPolicy deployed to unexpected address");
+    }
+
+    function _deployTimestampPolicy() private returns (address deployed) {
+        deployed = vm.computeCreate2Address(TIMESTAMP_POLICY_SALT, keccak256(type(TimestampPolicy).creationCode));
+        if (deployed.code.length > 0) return deployed;
+        vm.broadcast();
+        address created = address(new TimestampPolicy{salt: TIMESTAMP_POLICY_SALT}());
+        require(created == deployed, "TimestampPolicy deployed to unexpected address");
+    }
+
+    function _deployRateLimitPolicy() private returns (address deployed) {
+        deployed = vm.computeCreate2Address(RATE_LIMIT_POLICY_SALT, keccak256(type(RateLimitPolicy).creationCode));
+        if (deployed.code.length > 0) return deployed;
+        vm.broadcast();
+        address created = address(new RateLimitPolicy{salt: RATE_LIMIT_POLICY_SALT}());
+        require(created == deployed, "RateLimitPolicy deployed to unexpected address");
     }
 }

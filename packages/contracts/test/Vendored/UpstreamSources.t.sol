@@ -14,6 +14,12 @@ contract UpstreamSourcesTest is Test {
     /// @dev zerodevapp/kernel-7579-plugins PR #61 (feat/batch2): the Trail of Bits
     /// remediation snapshot of the plugin modules.
     string private constant KERNEL_7579_PLUGINS_COMMIT = "a868ce8b83ec7022bed7e959453a17a12b2d4c4d";
+    /// @dev The last kernel-7579-plugins master commit carrying the per-module projects that
+    /// ZeroDev's CallPolicy (v0.0.4), RateLimitPolicy and TimestampPolicy come from.
+    string private constant KERNEL_7579_PLUGINS_V3_COMMIT = "00746ff559ada1c730d0a860287c3f3b0dec31e4";
+    /// @dev zerodevapp/kernel release/v3.1: the SDK base those policies build on (their
+    /// projects' `lib/kernel_v3` submodule).
+    string private constant KERNEL_V3_COMMIT = "379417c7d4932537ec0781fe83d97239244bd11a";
 
     function testKernelFilesAreUnchanged() public view {
         _assertKernelFile("src/Staker.sol", 0x3c25c7b57ce9d54ce06da2e76e7be4bfd02e4e4ae0d95a846d1cfe53eaf80774);
@@ -28,6 +34,9 @@ contract UpstreamSourcesTest is Test {
 
     function testKernel7579PluginsFilesAreUnchanged() public view {
         _assertKernel7579PluginsFile(
+            "src/base/PolicyBase.sol", 0x79ce029083018d41608e2d2892950469b691f21ac145cccc377a351ff7c32357
+        );
+        _assertKernel7579PluginsFile(
             "src/base/SignerBase.sol", 0x6f9759f2524a7009c3423653090cc263b7e0fbda2205c5b943cdb385dc290bb6
         );
         _assertKernel7579PluginsFile(
@@ -37,31 +46,94 @@ contract UpstreamSourcesTest is Test {
             "src/interfaces/IERC7579Modules.sol", 0xe44059684e308c3e714e415eb35d5d213044026c18352d0bad44663fbda34540
         );
         _assertKernel7579PluginsFile(
+            "src/policies/SudoPolicy.sol", 0x4a36389a815bd2c0a9c6a6cef17bc6c76e16e66a172608333180d7b780424cfe
+        );
+        _assertKernel7579PluginsFile(
+            "src/signers/WebAuthnSigner.sol", 0x77d1e06a40001ffa5d048341df7cb965833ceb56477858cb6624b37ed7839dcb
+        );
+        _assertKernel7579PluginsFile(
             "src/signers/WeightedECDSASigner.sol", 0x35e33121d877ac232d8bf118dd2be4e7fc798d68e8c56634e68ede0d1801d5c7
         );
         _assertKernel7579PluginsFile(
             "src/types/Constants.sol", 0x12b590203b12c62e557fb4f2a767a8ef8b9ded4677e693e7529d9678d927f067
         );
+        _assertKernel7579PluginsFile(
+            "src/types/Types.sol", 0x4c62845ad61a0bbfaddbcf6da5e12593976630f1d30c21f4e687fa1ae350d44f
+        );
+        _assertKernel7579PluginsFile(
+            "src/utils/P256Validation.sol", 0xf3faa9d03988ccd24960fed36e2f2790e0ad9d77655479d52af93cb928a01b8c
+        );
+        _assertKernel7579PluginsFile(
+            "src/utils/WebAuthnValidation.sol", 0x34e03ffded516bc727867f36e09bbe2af6b0d257f1afbb36ca8d723af0388eb8
+        );
+        _assertKernel7579PluginsFile(
+            "src/validators/WebAuthnValidator.sol", 0x130ed8a834c68393bdb9d62a681930a77be084b59cd944cc509ed94fb67e0311
+        );
+    }
+
+    function testKernel7579PluginsV3FilesAreUnchanged() public view {
+        _assertKernel7579PluginsV3File(
+            "policies/call-policy/src/CallPolicy.sol",
+            0xedab8e71ef0d9acce5faeb25f95a46a7059cc562f89da6cd64c1f216d227c880
+        );
+        _assertKernel7579PluginsV3File(
+            "policies/ratelimit/src/RateLimitPolicy.sol",
+            0xf888d1d548869ecc276cde7350cd54a90095b3181cc62b9dc9086bd691cda4bb
+        );
+        _assertKernel7579PluginsV3File(
+            "policies/timestamp/src/TimestampPolicy.sol",
+            0x32b3d66e4ea46914ef9962738db1746e21623af22b6822724b87e0e5b9e57563
+        );
+    }
+
+    function testKernelV3FilesAreUnchanged() public view {
+        _assertKernelV3File(
+            "src/interfaces/IERC7579Account.sol", 0x183a3dd10d0f5822d339025d4cf49137f0dc16470ef78bb81cf4206e0b1966ad
+        );
+        _assertKernelV3File(
+            "src/interfaces/IERC7579Modules.sol", 0xeda06155fdde6be768d47d751c039a52875645998cf18fd12d77744dcbdfb51b
+        );
+        _assertKernelV3File(
+            "src/interfaces/PackedUserOperation.sol", 0xda71298af29edd1d470f4ab120e6725b82bef18c30c71ef08a28980af9ef7c0f
+        );
+        _assertKernelV3File(
+            "src/sdk/moduleBase/PolicyBase.sol", 0xe79dc69086b2c890698f80c2d17410309fe0d4fadfa97f014f133d832baab989
+        );
+        _assertKernelV3File(
+            "src/types/Constants.sol", 0x35b0606f528a213b18548d091f9a421a79032db8f28637428552f8bf59fffed5
+        );
+        _assertKernelV3File("src/types/Structs.sol", 0x35c0621c2972e74f14cb39fb106c672bfab5d782a017707038d18a1aaa115c54);
+        _assertKernelV3File("src/types/Types.sol", 0xa30b6879f631fc1b90f5b33e937e6df15fbf054117f92cc37bfdeba375df16e2);
+        _assertKernelV3File("src/utils/ExecLib.sol", 0xb1b5dde23c1116fba0a743995a123c45447790541b5c745105366596d0863a71);
     }
 
     function testAccountAbstractionFilesAreUnchanged() public view {
         _assertAccountAbstractionFile(
-            "IEntryPoint.sol", 0x2c16a292138cd8e9e8c1cc845bdf23ca117e3f1f34092340ef2bf92969a7b550
+            "core/Helpers.sol", 0x928900c23f3ed648d2ac6995ddbfbf100f3da05e812a9d7fc1171b1372965abc
         );
         _assertAccountAbstractionFile(
-            "IStakeManager.sol", 0x0543d1407b61cf2a304d4f76ed57a30e1036dbd9981c27885847f6d0be898804
+            "core/UserOperationLib.sol", 0x2dbf6820f4b1ca4ce9783c6c1770fe393b2a5fcb13630262bb2fe91d36a55617
         );
         _assertAccountAbstractionFile(
-            "IAggregator.sol", 0xf2986a91e9b3c694241af5803d6657c985af962620a0646e4fdaea95ddc4d35e
+            "interfaces/IAccountExecute.sol", 0x2fe4601d013ae48c9960aba8918843abe0ff11391a71c7d1d167f5f0aff72a20
         );
         _assertAccountAbstractionFile(
-            "INonceManager.sol", 0x46717d66cbde8176989a4a320f6d8a937fddae42abc772a8e22abe22c62f57b5
+            "interfaces/IEntryPoint.sol", 0x2c16a292138cd8e9e8c1cc845bdf23ca117e3f1f34092340ef2bf92969a7b550
         );
         _assertAccountAbstractionFile(
-            "ISenderCreator.sol", 0xa1448e8754f7a1e9f2fd97cba36a951b55c6ab422164250913904bd587c905a2
+            "interfaces/IStakeManager.sol", 0x0543d1407b61cf2a304d4f76ed57a30e1036dbd9981c27885847f6d0be898804
         );
         _assertAccountAbstractionFile(
-            "PackedUserOperation.sol", 0x1383f58064023ed6806e4a6cb056f276d7507763de616d4c78f5747cbcd24528
+            "interfaces/IAggregator.sol", 0xf2986a91e9b3c694241af5803d6657c985af962620a0646e4fdaea95ddc4d35e
+        );
+        _assertAccountAbstractionFile(
+            "interfaces/INonceManager.sol", 0x46717d66cbde8176989a4a320f6d8a937fddae42abc772a8e22abe22c62f57b5
+        );
+        _assertAccountAbstractionFile(
+            "interfaces/ISenderCreator.sol", 0xa1448e8754f7a1e9f2fd97cba36a951b55c6ab422164250913904bd587c905a2
+        );
+        _assertAccountAbstractionFile(
+            "interfaces/PackedUserOperation.sol", 0x1383f58064023ed6806e4a6cb056f276d7507763de616d4c78f5747cbcd24528
         );
     }
 
@@ -102,18 +174,53 @@ contract UpstreamSourcesTest is Test {
         );
     }
 
-    /// @dev The ERC-4337 interfaces Kernel's commit selects, under
-    /// src/account-abstraction/interfaces/ (remapped as `account-abstraction/`).
-    function _assertAccountAbstractionFile(string memory name, bytes32 upstreamSha256) private view {
+    /// @dev CallPolicy, RateLimitPolicy and TimestampPolicy keep their upstream per-project paths
+    /// under src/kernel-7579-plugins-v3/, where a context remapping resolves their `kernel/`
+    /// imports to the Kernel v3.1 SDK files in src/kernel-v3/.
+    function _assertKernel7579PluginsV3File(string memory path, bytes32 upstreamSha256) private view {
         _assertVendored(
-            string.concat("src/account-abstraction/interfaces/", name),
+            string.concat("src/kernel-7579-plugins-v3/", path),
+            string.concat(
+                "// Vendored from zerodevapp/kernel-7579-plugins at commit\n// ",
+                KERNEL_7579_PLUGINS_V3_COMMIT,
+                ":\n// https://github.com/zerodevapp/kernel-7579-plugins/blob/",
+                KERNEL_7579_PLUGINS_V3_COMMIT,
+                "/",
+                path,
+                "\n// No source modifications below this header.\n\n"
+            ),
+            upstreamSha256
+        );
+    }
+
+    function _assertKernelV3File(string memory path, bytes32 upstreamSha256) private view {
+        _assertVendored(
+            string.concat("src/kernel-v3/", path),
+            string.concat(
+                "// Vendored from zerodevapp/kernel at commit\n// ",
+                KERNEL_V3_COMMIT,
+                " (release/v3.1):\n// https://github.com/zerodevapp/kernel/blob/",
+                KERNEL_V3_COMMIT,
+                "/",
+                path,
+                "\n// No source modifications below this header.\n\n"
+            ),
+            upstreamSha256
+        );
+    }
+
+    /// @dev The ERC-4337 files Kernel's commit selects, at their paths under contracts/ in
+    /// src/account-abstraction/ (remapped as `account-abstraction/`).
+    function _assertAccountAbstractionFile(string memory path, bytes32 upstreamSha256) private view {
+        _assertVendored(
+            string.concat("src/account-abstraction/", path),
             string.concat(
                 "// Vendored from the eth-infinitism/account-abstraction dependency pinned by\n// zerodevapp/kernel commit ",
                 KERNEL_COMMIT,
                 ":\n// https://github.com/eth-infinitism/account-abstraction/blob/",
                 ACCOUNT_ABSTRACTION_COMMIT,
-                "/contracts/interfaces/",
-                name,
+                "/contracts/",
+                path,
                 "\n// No source modifications below this header.\n\n"
             ),
             upstreamSha256

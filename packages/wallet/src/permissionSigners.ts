@@ -106,7 +106,7 @@ export const toSliceWalletWebAuthnSigner = ({
   publicKey: Hex
 }): SliceKernelModularSigner => ({
   account,
-  address: sliceWalletKernelAddresses.webAuthnSignerV004,
+  address: sliceWalletKernelAddresses.webAuthnSigner,
   data: encodeSliceWalletWebAuthnSignerData({ credentialIdHash, publicKey }),
   stubSignature: sliceWalletWebAuthnDummySignature
 })

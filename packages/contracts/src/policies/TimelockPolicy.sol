@@ -1,28 +1,43 @@
 // SPDX-License-Identifier: MIT
 //
 // Vendored from zerodevapp/kernel-7579-plugins at commit
-// 332deed6eeef3d6279cde50aa1d51eff53728bd4:
-// https://github.com/zerodevapp/kernel-7579-plugins/blob/332deed6eeef3d6279cde50aa1d51eff53728bd4/src/policies/TimelockPolicy.sol
+// a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61):
+// https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/policies/TimelockPolicy.sol
 // Source modifications below this header:
-// - Remapped IAccountExecute and IERC7579Account imports to local vendored
-//   selector interfaces because this repo vendors only the Kernel subset used
-//   by Slice.
-// - Split proposal creation storage writes into an internal helper to avoid
-//   stack-too-deep under the non-IR Solidity compiler.
-// - Made proposal and configuration lifecycle events self-contained for
-//   offchain indexers, and allow stale-epoch proposal keys to be overwritten.
-// - Removed stateless-validator module modes that are not used by Slice's
-//   installed Kernel v4 permission flow.
-// - Uses PolicyBase's local lifecycle errors because Kernel v4's IModule does
-//   not declare them.
+// - Imports the plugin base, interfaces and constants from the vendored plugin
+//   tree, and Kernel's ERC-7579 execute selector instead of OpenZeppelin's copy;
+//   the IAccountExecute import the executeUserOp form needed is dropped.
+// - Proposal creation is the account's plain execute(single) call to
+//   createProposal, not the executeUserOp form: Kernel v4 requires that wrapper
+//   only for permissions with a scoped execution hook, and the CallPolicy that
+//   restricts Slice's recovery permission reads execute calldata only.
+// - Proposal creation also passes when it charges the account nothing (a zero
+//   maxFeePerGas, no paymaster), so the recovery signer can submit it to
+//   EntryPoint itself and pay for the transaction.
+// - Proposal creation may deploy the account through any initCode except an
+//   EIP-7702 one, whose EntryPoint hash overrides the initCode hash.
+// - Proposal and configuration lifecycle events are self-contained for
+//   offchain indexers: ProposalCreated carries the proposal and its epoch,
+//   TimelockConfigUpdated the epoch, and uninstalling emits TimelockConfigRemoved.
 pragma solidity ^0.8.0;
 
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
-import {IAccountExecute} from "src/interfaces/IAccountExecute.sol";
+import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
+import {UserOperationLib} from "account-abstraction/core/UserOperationLib.sol";
 import {IERC7579Account} from "src/interfaces/IERC7579Account.sol";
 import {LibERC7579} from "solady/accounts/LibERC7579.sol";
-import {PolicyBase} from "src/base/PolicyBase.sol";
-import {SIG_VALIDATION_FAILED_UINT} from "src/types/Constants.sol";
+import {
+    IModule,
+    IStatelessValidator,
+    IStatelessValidatorWithSender
+} from "src/kernel-7579-plugins/src/interfaces/IERC7579Modules.sol";
+import {PolicyBase} from "src/kernel-7579-plugins/src/base/PolicyBase.sol";
+import {
+    MODULE_TYPE_POLICY,
+    MODULE_TYPE_STATELESS_VALIDATOR,
+    MODULE_TYPE_STATELESS_VALIDATOR_WITH_SENDER,
+    SIG_VALIDATION_FAILED_UINT
+} from "src/kernel-7579-plugins/src/types/Constants.sol";
 
 /**
  * @title TimelockPolicy
@@ -32,7 +47,7 @@ import {SIG_VALIDATION_FAILED_UINT} from "src/types/Constants.sol";
  *      SECURITY: Signer Trust Assumption
  *      This policy trusts whichever signer module is configured on the permission.
  *      It does NOT independently verify who signed the UserOp — that responsibility
- *      belongs to the signer module (e.g., ECDSASigner, WeightedP256Signer).
+ *      belongs to the signer module (e.g., ECDSASigner, WeightedECDSASigner).
  *      The signer validates the signature; this policy only enforces the timelock.
  *
  *      SECURITY: Nonce Isolation
@@ -49,7 +64,19 @@ import {SIG_VALIDATION_FAILED_UINT} from "src/types/Constants.sol";
  *      time and persists until uninstall. Setting guardian to address(0) disables the
  *      guardian feature, meaning only the account itself can cancel proposals.
  */
-contract TimelockPolicy is PolicyBase {
+contract TimelockPolicy is PolicyBase, IStatelessValidator, IStatelessValidatorWithSender {
+    using UserOperationLib for PackedUserOperation;
+
+    /// @dev Canonical EntryPoint v0.9 deployment used when legacy install data omits an EntryPoint.
+    address public constant DEFAULT_ENTRYPOINT_V09 = 0x433709009B8330FDa32311DF1C2AFA402eD8D009;
+
+    bytes32 private constant _EIP712_DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+    bytes32 private constant _ENTRYPOINT_NAME_HASH = keccak256("ERC4337");
+    bytes32 private constant _ENTRYPOINT_VERSION_HASH = keccak256("1");
+    bytes32 private constant _PROPOSAL_COMMITMENT_NAMESPACE =
+        keccak256("kernel.7579.plugins.TimelockPolicy.proposalCommitment");
+
     enum ProposalStatus {
         None, // Proposal doesn't exist
         Pending, // Clock started, waiting for timelock
@@ -77,6 +104,10 @@ contract TimelockPolicy is PolicyBase {
     // Storage: id => wallet => epoch (persists across uninstall/reinstall)
     mapping(bytes32 => mapping(address => uint256)) public currentEpoch;
 
+    // Storage: id => wallet => EntryPoint v0.9 used by that Kernel account.
+    // Kept separate from TimelockConfig so the existing public getter ABI remains stable.
+    mapping(bytes32 => mapping(address => address)) public configuredEntryPoint;
+
     // Storage: userOpKey => id => wallet => proposal
     // userOpKey = keccak256(abi.encode(account, keccak256(callData), nonce))
     mapping(bytes32 => mapping(bytes32 => mapping(address => Proposal))) public proposals;
@@ -96,6 +127,14 @@ contract TimelockPolicy is PolicyBase {
 
     event ProposalCancelled(address indexed wallet, bytes32 indexed id, bytes32 indexed proposalHash);
 
+    event ProposalCommitted(
+        address indexed wallet,
+        bytes32 indexed id,
+        bytes32 indexed proposalHash,
+        bytes32 creationUserOpHash,
+        uint256 epoch
+    );
+
     event TimelockConfigUpdated(
         address indexed wallet,
         bytes32 indexed id,
@@ -113,30 +152,46 @@ contract TimelockPolicy is PolicyBase {
     error OnlyAccount();
     error ParametersTooLarge();
     error SignatureValidationNotSupported();
+    error StatelessValidationNotSupported();
+    error MissingProposalCommitment();
+    error InvalidInstallData();
+    error InvalidEntryPoint();
+    error UnsupportedCreationInitCode();
 
     /**
      * @notice Install the timelock policy
-     * @param _data Encoded: (uint48 delay, uint48 expirationPeriod, address guardian)
+     * @param _data Legacy encoding: (uint48 delay, uint48 expirationPeriod, address guardian).
+     *              Extended encoding appends an EntryPoint v0.9 address.
      */
     function _policyOninstall(bytes32 id, bytes calldata _data) internal override {
-        (uint48 delay, uint48 expirationPeriod, address guardian) = abi.decode(_data, (uint48, uint48, address));
+        uint48 delay;
+        uint48 expirationPeriod;
+        address guardian;
+        address entryPoint;
+        if (_data.length == 96) {
+            (delay, expirationPeriod, guardian) = abi.decode(_data, (uint48, uint48, address));
+            entryPoint = DEFAULT_ENTRYPOINT_V09;
+        } else if (_data.length == 128) {
+            (delay, expirationPeriod, guardian, entryPoint) = abi.decode(_data, (uint48, uint48, address, address));
+        } else {
+            revert InvalidInstallData();
+        }
 
         if (timelockConfig[id][msg.sender].initialized) {
-            revert AlreadyInitialized(msg.sender);
+            revert IModule.AlreadyInitialized(msg.sender);
         }
 
         if (delay == 0) revert InvalidDelay();
         if (expirationPeriod == 0) revert InvalidExpirationPeriod();
-        // Prevent uint48 overflow: uint48(block.timestamp) + delay + expirationPeriod
-        if (uint256(delay) + uint256(expirationPeriod) > type(uint48).max - block.timestamp) {
-            revert ParametersTooLarge();
-        }
+        if (entryPoint == address(0)) revert InvalidEntryPoint();
+        if (uint256(delay) + uint256(expirationPeriod) > type(uint48).max) revert ParametersTooLarge();
 
         // Increment epoch to invalidate any proposals from previous installations
         currentEpoch[id][msg.sender]++;
 
         timelockConfig[id][msg.sender] =
             TimelockConfig({delay: delay, expirationPeriod: expirationPeriod, guardian: guardian, initialized: true});
+        configuredEntryPoint[id][msg.sender] = entryPoint;
 
         emit TimelockConfigUpdated(msg.sender, id, delay, expirationPeriod, guardian, currentEpoch[id][msg.sender]);
     }
@@ -146,12 +201,20 @@ contract TimelockPolicy is PolicyBase {
      */
     function _policyOnUninstall(bytes32 id, bytes calldata) internal override {
         if (!timelockConfig[id][msg.sender].initialized) {
-            revert NotInitialized(msg.sender);
+            revert IModule.NotInitialized(msg.sender);
         }
 
         delete timelockConfig[id][msg.sender];
-
+        delete configuredEntryPoint[id][msg.sender];
         emit TimelockConfigRemoved(msg.sender, id, currentEpoch[id][msg.sender]);
+    }
+
+    /**
+     * @notice Check if this module is a specific type
+     * @dev Stateless validation is deliberately not advertised: the matching functions always reject.
+     */
+    function isModuleType(uint256 moduleTypeId) external pure override(IModule, PolicyBase) returns (bool) {
+        return moduleTypeId == MODULE_TYPE_POLICY;
     }
 
     /**
@@ -168,7 +231,7 @@ contract TimelockPolicy is PolicyBase {
         if (msg.sender != account && (guardianAddr == address(0) || msg.sender != guardianAddr)) revert OnlyAccount();
 
         TimelockConfig storage config = timelockConfig[id][account];
-        if (!config.initialized) revert NotInitialized(account);
+        if (!config.initialized) revert IModule.NotInitialized(account);
 
         // Create userOp key to look up the proposal
         bytes32 userOpKey = keccak256(abi.encode(account, keccak256(callData), nonce));
@@ -185,9 +248,8 @@ contract TimelockPolicy is PolicyBase {
 
     /**
      * @notice Check user operation against timelock policy
-     * @dev Called by the smart account during validation phase
-     *      If calldata is a no-op and signature contains proposal data, creates a proposal
-     *      Otherwise, executes an existing proposal
+     * @dev Called by the smart account during validation. Canonical creation calldata that charges
+     *      the account nothing records a one-use commitment; all other calldata must match a pending proposal.
      * @param id The policy ID
      * @param userOp The user operation to validate
      * @return validationData Packed validation data (ERC-4337 format)
@@ -200,98 +262,106 @@ contract TimelockPolicy is PolicyBase {
         override
         returns (uint256)
     {
-        return _validateUserOpPolicy(id, userOp, userOp.signature, msg.sender);
+        return _validateUserOpPolicy(id, userOp, msg.sender);
     }
 
     /**
-     * @notice Handle proposal creation from a no-op UserOp
-     * @dev Called when the session key holder submits a no-op UserOp with proposal data in the signature.
-     *      Creates a new Pending proposal with the timelock clock started.
-     *      Signature format: [callDataLength(32)][callData][nonce(32)][remaining sig data]
+     * @notice Create a proposal during the execution phase of an authenticated creation UserOperation.
+     * @dev The creation call is part of userOp.callData, so the permission signer authenticates every
+     *      proposal field. Validation writes a one-use commitment and requires a paymaster or a zero fee; execution
+     *      consumes it and only then reads block.timestamp to start the full delay.
      */
-    function _handleProposalCreationInternal(
-        bytes32 id,
-        PackedUserOperation calldata userOp,
-        TimelockConfig storage config,
-        bytes calldata sig,
-        address account
-    ) internal returns (uint256) {
-        uint48 validAfter = uint48(block.timestamp) + config.delay;
-        return
-            _handleProposalSignature(id, userOp.sender, sig, account, validAfter, validAfter + config.expirationPeriod);
-    }
+    function createProposal(bytes32 id, bytes calldata proposalCallData, uint256 proposalNonce) external {
+        TimelockConfig storage config = timelockConfig[id][msg.sender];
+        if (!config.initialized) revert IModule.NotInitialized(msg.sender);
 
-    function _handleProposalSignature(
-        bytes32 id,
-        address sender,
-        bytes calldata sig,
-        address account,
-        uint48 validAfter,
-        uint48 validUntil
-    ) internal returns (uint256) {
-        // Decode proposal data from signature
-        uint256 callDataLength = uint256(bytes32(sig[0:32]));
+        bytes32 userOpKey = keccak256(abi.encode(msg.sender, keccak256(proposalCallData), proposalNonce));
+        uint256 epoch = currentEpoch[id][msg.sender];
+        address entryPoint = configuredEntryPoint[id][msg.sender];
+        if (entryPoint == address(0)) revert InvalidEntryPoint();
+        bytes32 creationUserOpHash = IEntryPoint(entryPoint).getCurrentUserOpHash();
+        if (
+            creationUserOpHash == bytes32(0)
+                || !_consumeProposalCommitment(creationUserOpHash, userOpKey, id, msg.sender, epoch)
+        ) revert MissingProposalCommitment();
 
-        // Validate signature has enough data (check callDataLength first to prevent overflow)
-        if (callDataLength > sig.length || sig.length < 64 + callDataLength) {
-            return SIG_VALIDATION_FAILED_UINT;
-        }
+        Proposal storage proposal = proposals[userOpKey][id][msg.sender];
+        if (proposal.status != ProposalStatus.None) revert ProposalNotPending();
 
-        bytes calldata proposalCallData = sig[32:32 + callDataLength];
-        uint256 proposalNonce = uint256(bytes32(sig[32 + callDataLength:64 + callDataLength]));
+        uint256 validAfter256 = block.timestamp + uint256(config.delay);
+        uint256 validUntil256 = validAfter256 + uint256(config.expirationPeriod);
+        if (validUntil256 > type(uint48).max) revert ParametersTooLarge();
 
-        return _createProposal(id, sender, proposalCallData, proposalNonce, account, validAfter, validUntil);
-    }
-
-    function _createProposal(
-        bytes32 id,
-        address sender,
-        bytes calldata proposalCallData,
-        uint256 proposalNonce,
-        address account,
-        uint48 validAfter,
-        uint48 validUntil
-    ) internal returns (uint256) {
-        // Create userOp key for storage lookup (using PROPOSAL calldata and nonce, not current userOp)
-        bytes32 userOpKey = keccak256(abi.encode(sender, keccak256(proposalCallData), proposalNonce));
-
-        Proposal storage proposal = proposals[userOpKey][id][account];
-
-        if (proposal.status != ProposalStatus.None && proposal.epoch == currentEpoch[id][account]) {
-            return SIG_VALIDATION_FAILED_UINT;
-        }
-
-        // Re-proposing an old-epoch Executed key is inert: its full ERC-4337 nonce
-        // was already consumed by EntryPoint, so the recreated proposal cannot execute.
-        // Create proposal with current epoch
-        proposals[userOpKey][id][account] = Proposal({
+        proposals[userOpKey][id][msg.sender] = Proposal({
             status: ProposalStatus.Pending,
-            validAfter: validAfter,
-            validUntil: validUntil,
-            epoch: currentEpoch[id][account]
+            validAfter: uint48(validAfter256),
+            validUntil: uint48(validUntil256),
+            epoch: epoch
         });
 
-        _emitProposalCreated(id, account, userOpKey, proposalCallData, proposalNonce);
-        return _packValidationData(0, 0);
+        emit ProposalCreated(
+            msg.sender, id, userOpKey, proposalCallData, proposalNonce, epoch, validAfter256, validUntil256
+        );
     }
 
-    function _emitProposalCreated(
-        bytes32 id,
+    /// @notice Tell DefaultSecurityHook whether a proposal-creation module call is authorized.
+    /// @dev Authorization is live only while EntryPoint executes the exact UserOp that this policy
+    ///      validated. The hook still requires this target and createProposal selector to be
+    ///      explicitly allowlisted by the account.
+    function isProposalCreationAuthorized(address account, bytes calldata createProposalCalldata)
+        external
+        view
+        returns (bytes4 magicValue)
+    {
+        (bool valid, bytes32 id, bytes32 proposalCallDataHash, uint256 proposalNonce) =
+            _decodeCreateProposalCall(createProposalCalldata);
+        if (!valid) return bytes4(0);
+        if (!timelockConfig[id][account].initialized) return bytes4(0);
+        address entryPoint = configuredEntryPoint[id][account];
+        if (entryPoint == address(0)) return bytes4(0);
+
+        if (!_hasLiveProposalCommitment(account, id, proposalCallDataHash, proposalNonce, entryPoint)) {
+            return bytes4(0);
+        }
+        return this.isProposalCreationAuthorized.selector;
+    }
+
+    function _hasLiveProposalCommitment(
         address account,
-        bytes32 userOpKey,
-        bytes calldata proposalCallData,
-        uint256 proposalNonce
-    ) internal {
-        Proposal storage proposal = proposals[userOpKey][id][account];
-        emit ProposalCreated(
-            account,
-            id,
-            userOpKey,
-            proposalCallData,
-            proposalNonce,
-            proposal.epoch,
-            proposal.validAfter,
-            proposal.validUntil
+        bytes32 id,
+        bytes32 proposalCallDataHash,
+        uint256 proposalNonce,
+        address entryPoint
+    ) internal view returns (bool) {
+        bytes32 creationUserOpHash;
+        try IEntryPoint(entryPoint).getCurrentUserOpHash() returns (bytes32 currentHash) {
+            creationUserOpHash = currentHash;
+        } catch {
+            return false;
+        }
+        if (creationUserOpHash == bytes32(0)) return false;
+
+        bytes32 userOpKey = keccak256(abi.encode(account, proposalCallDataHash, proposalNonce));
+        bytes32 slot = _proposalCommitmentSlot(creationUserOpHash, userOpKey, id, account);
+        uint256 committedEpoch;
+        assembly ("memory-safe") {
+            committedEpoch := tload(slot)
+        }
+        return committedEpoch == currentEpoch[id][account];
+    }
+
+    /// @notice Canonical Kernel calldata for a proposal-creation UserOperation.
+    function getProposalCreationCallData(bytes32 id, bytes calldata proposalCallData, uint256 proposalNonce)
+        external
+        view
+        returns (bytes memory)
+    {
+        bytes32 mode = LibERC7579.encodeMode(
+            LibERC7579.CALLTYPE_SINGLE, LibERC7579.EXECTYPE_DEFAULT, bytes4(0), bytes22(0)
+        );
+        bytes memory inner = abi.encodeCall(this.createProposal, (id, proposalCallData, proposalNonce));
+        return abi.encodeWithSelector(
+            IERC7579Account.execute.selector, mode, abi.encodePacked(address(this), uint256(0), inner)
         );
     }
 
@@ -324,72 +394,6 @@ contract TimelockPolicy is PolicyBase {
     }
 
     /**
-     * @notice Check if calldata is a no-op operation
-     * @dev Recognizes 4 forms of no-op:
-     *      1. Empty calldata
-     *      2. ERC-7579 execute(mode=0x00, abi.encodePacked(address(0), uint256(0))) — single-call, zero-target, zero-value, no inner calldata
-     *      3. executeUserOp + empty inner calldata (just the 4-byte selector)
-     *      4. executeUserOp + ERC-7579 execute no-op (selector + form 2)
-     */
-    function _isNoOpCalldata(bytes calldata callData) internal pure returns (bool) {
-        uint256 len = callData.length;
-
-        // Case 1: Empty calldata
-        if (len == 0) return true;
-
-        // Case 2: ERC-7579 execute with minimal no-op execution data
-        if (_isNoOpERC7579Execute(callData)) return true;
-
-        // Cases 3 & 4: executeUserOp wrapper
-        if (len >= 4 && bytes4(callData[0:4]) == IAccountExecute.executeUserOp.selector) {
-            // Case 3: executeUserOp + empty (just the selector, no inner data)
-            if (len == 4) return true;
-            // Case 4: executeUserOp + ERC-7579 execute no-op
-            if (_isNoOpERC7579Execute(callData[4:])) return true;
-        }
-
-        return false;
-    }
-
-    /**
-     * @notice Check if calldata is an ERC-7579 execute call that performs a zero-value no-op
-     * @dev execute(bytes32 mode, bytes calldata executionCalldata) where:
-     *      - mode is CALLTYPE_SINGLE (not batch/delegatecall)
-     *      - executionCalldata decodes via LibERC7579.decodeSingle() to (address(0), 0, empty)
-     *      - target is address(0) (a non-zero target could trigger receive()/fallback() side effects)
-     *      - value is 0 (no ETH transfer)
-     *      - no inner calldata
-     */
-    function _isNoOpERC7579Execute(bytes calldata callData) internal pure returns (bool) {
-        // Minimum: selector(4) + mode(32) + ABI bytes header: offset(32) + length(32) = 100
-        if (callData.length < 100) return false;
-        if (bytes4(callData[0:4]) != IERC7579Account.execute.selector) return false;
-
-        // Decode mode and check call type via LibERC7579
-        bytes32 mode = bytes32(callData[4:36]);
-        if (LibERC7579.getCallType(mode) != LibERC7579.CALLTYPE_SINGLE) return false;
-
-        // Extract executionCalldata from ABI-encoded bytes parameter
-        uint256 offset = uint256(bytes32(callData[36:68]));
-        uint256 lenPos = 4 + offset;
-        if (callData.length < lenPos + 32) return false;
-        uint256 dataLen = uint256(bytes32(callData[lenPos:lenPos + 32]));
-        uint256 dataPos = lenPos + 32;
-        if (callData.length < dataPos + dataLen) return false;
-
-        bytes calldata executionCalldata = callData[dataPos:dataPos + dataLen];
-
-        // decodeSingle requires length > 0x33 (target(20) + value(32) minimum)
-        if (executionCalldata.length <= 0x33) return false;
-
-        // Use LibERC7579 to decode — same decoding path the account uses
-        (address target, uint256 val, bytes calldata innerCalldata) = LibERC7579.decodeSingle(executionCalldata);
-
-        // No-op: zero target, zero value, and no inner calldata
-        return target == address(0) && val == 0 && innerCalldata.length == 0;
-    }
-
-    /**
      * @notice Pack validAfter and validUntil into validation data (ERC-4337 format)
      * @dev Format: <validAfter (6 bytes)><validUntil (6 bytes)><authorizer/result (20 bytes)>
      *      Bits 0-159:   authorizer (address) or 0 for success, 1 for failure
@@ -411,26 +415,211 @@ contract TimelockPolicy is PolicyBase {
         revert SignatureValidationNotSupported();
     }
 
+    function validateSignatureWithData(bytes32, bytes calldata, bytes calldata)
+        external
+        pure
+        override(IStatelessValidator)
+        returns (bool)
+    {
+        revert StatelessValidationNotSupported();
+    }
+
+    function validateSignatureWithDataWithSender(address, bytes32, bytes calldata, bytes calldata)
+        external
+        pure
+        override(IStatelessValidatorWithSender)
+        returns (bool)
+    {
+        revert StatelessValidationNotSupported();
+    }
+
     // ==================== Internal Shared Logic ====================
 
     /**
      * @notice Internal function to validate user operation policy
-     * @dev Shared logic for installed Kernel v4 policy validation
+     * @dev Shared validation logic for the installed policy path.
      */
-    function _validateUserOpPolicy(bytes32 id, PackedUserOperation calldata userOp, bytes calldata sig, address account)
+    function _validateUserOpPolicy(bytes32 id, PackedUserOperation calldata userOp, address account)
         internal
         returns (uint256)
     {
         TimelockConfig storage config = timelockConfig[id][account];
         if (!config.initialized) return SIG_VALIDATION_FAILED_UINT;
+        if (userOp.sender != account) return SIG_VALIDATION_FAILED_UINT;
 
-        // Check if this is a proposal creation request (no-op calldata with proposal data in sig)
-        if (_isNoOpCalldata(userOp.callData)) {
-            return _handleProposalCreationInternal(id, userOp, config, sig, account);
+        (bool creation, bytes32 creationId, bytes32 proposalCallDataHash, uint256 proposalNonce) =
+            _decodeProposalCreation(userOp.callData);
+        if (creation) {
+            if (creationId != id || _chargesAccount(userOp)) return SIG_VALIDATION_FAILED_UINT;
+            if (_isEip7702InitCode(userOp.initCode)) return SIG_VALIDATION_FAILED_UINT;
+            bytes32 userOpKey = keccak256(abi.encode(account, proposalCallDataHash, proposalNonce));
+            if (proposals[userOpKey][id][account].status != ProposalStatus.None) return SIG_VALIDATION_FAILED_UINT;
+            address entryPoint = configuredEntryPoint[id][account];
+            if (entryPoint == address(0)) return SIG_VALIDATION_FAILED_UINT;
+            bytes32 creationUserOpHash = _entryPointUserOpHash(userOp, entryPoint);
+            uint256 epoch = currentEpoch[id][account];
+            _storeProposalCommitment(creationUserOpHash, userOpKey, id, account, epoch);
+            emit ProposalCommitted(account, id, userOpKey, creationUserOpHash, epoch);
+            return _packValidationData(0, 0);
         }
 
-        // Otherwise, this is a proposal execution request
         return _handleProposalExecutionInternal(id, userOp, account);
+    }
+
+    function _hasPaymaster(bytes calldata paymasterAndData) internal pure returns (bool) {
+        return paymasterAndData.length >= 52 && address(bytes20(paymasterAndData[0:20])) != address(0);
+    }
+
+    /// @dev Creation must not charge the account: a paymaster pays, or a zero maxFeePerGas makes
+    ///      the operation cost nothing (its submitter pays for the transaction).
+    function _chargesAccount(PackedUserOperation calldata userOp) internal pure returns (bool) {
+        return !_hasPaymaster(userOp.paymasterAndData) && uint128(uint256(userOp.gasFees)) != 0;
+    }
+
+    /// @dev EntryPoint v0.9 hashes an EIP-7702 initCode (0x7702, zero-padded to 20 bytes) with the
+    ///      sender's delegate in place of the initCode, which the local hash below does not model.
+    function _isEip7702InitCode(bytes calldata initCode) internal pure returns (bool) {
+        // Like EntryPoint, compare the initCode's first 20 bytes, zero-padded when shorter.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return initCode.length >= 2 && bytes20(initCode) == bytes20(bytes2(0x7702));
+    }
+
+    /// @notice Compute the exact EntryPoint v0.9 hash used for a proposal-creation UserOperation.
+    /// @dev This is computed locally because ERC-7562 forbids calling EntryPoint.getUserOpHash during validation.
+    function getEntryPointUserOpHash(bytes32 id, address account, PackedUserOperation calldata userOp)
+        external
+        view
+        returns (bytes32)
+    {
+        if (_isEip7702InitCode(userOp.initCode)) revert UnsupportedCreationInitCode();
+        address entryPoint = configuredEntryPoint[id][account];
+        if (entryPoint == address(0)) revert InvalidEntryPoint();
+        return _entryPointUserOpHash(userOp, entryPoint);
+    }
+
+    function _entryPointUserOpHash(PackedUserOperation calldata userOp, address entryPoint)
+        internal
+        view
+        returns (bytes32)
+    {
+        bytes32 domainSeparator = keccak256(
+            abi.encode(
+                _EIP712_DOMAIN_TYPEHASH, _ENTRYPOINT_NAME_HASH, _ENTRYPOINT_VERSION_HASH, block.chainid, entryPoint
+            )
+        );
+        return keccak256(abi.encodePacked(hex"1901", domainSeparator, userOp.hash(bytes32(0))));
+    }
+
+    /// @notice Read a transaction-local proposal commitment.
+    /// @dev The signature matches the former mapping getter to keep integrations and tests source-compatible.
+    function proposalCommitments(bytes32 creationUserOpHash, bytes32 userOpKey, bytes32 id, address account)
+        external
+        view
+        returns (uint256 epoch)
+    {
+        bytes32 slot = _proposalCommitmentSlot(creationUserOpHash, userOpKey, id, account);
+        assembly ("memory-safe") {
+            epoch := tload(slot)
+        }
+    }
+
+    function _storeProposalCommitment(
+        bytes32 creationUserOpHash,
+        bytes32 userOpKey,
+        bytes32 id,
+        address account,
+        uint256 epoch
+    ) internal {
+        bytes32 slot = _proposalCommitmentSlot(creationUserOpHash, userOpKey, id, account);
+        assembly ("memory-safe") {
+            tstore(slot, epoch)
+        }
+    }
+
+    function _consumeProposalCommitment(
+        bytes32 creationUserOpHash,
+        bytes32 userOpKey,
+        bytes32 id,
+        address account,
+        uint256 epoch
+    ) internal returns (bool consumed) {
+        bytes32 slot = _proposalCommitmentSlot(creationUserOpHash, userOpKey, id, account);
+        uint256 storedEpoch;
+        assembly ("memory-safe") {
+            storedEpoch := tload(slot)
+        }
+        if (storedEpoch != epoch) return false;
+        assembly ("memory-safe") {
+            tstore(slot, 0)
+        }
+        return true;
+    }
+
+    /// @dev ERC-7562 recognizes an external slot as account-associated only when its outer
+    ///      preimage is exactly `account || bytes32`. Hash every other discriminator into that
+    ///      second word so canonical bundlers permit this shared module's transient access.
+    function _proposalCommitmentSlot(bytes32 creationUserOpHash, bytes32 userOpKey, bytes32 id, address account)
+        internal
+        pure
+        returns (bytes32)
+    {
+        bytes32 subkey = keccak256(abi.encode(_PROPOSAL_COMMITMENT_NAMESPACE, creationUserOpHash, userOpKey, id));
+        return keccak256(abi.encode(account, subkey));
+    }
+
+    /// @dev Decode only the canonical execute(single, policy.createProposal(...)) representation.
+    ///      Every offset, padded length, target and value is checked before any slice is read.
+    function _decodeProposalCreation(bytes calldata callData)
+        internal
+        view
+        returns (bool valid, bytes32 id, bytes32 proposalCallDataHash, uint256 proposalNonce)
+    {
+        bytes calldata accountCallData = callData;
+        if (accountCallData.length < 100 || bytes4(accountCallData[0:4]) != IERC7579Account.execute.selector) {
+            return (false, 0, 0, 0);
+        }
+        bytes32 mode = bytes32(accountCallData[4:36]);
+        if (
+            LibERC7579.getCallType(mode) != LibERC7579.CALLTYPE_SINGLE
+                || LibERC7579.getExecType(mode) != LibERC7579.EXECTYPE_DEFAULT
+                || uint256(bytes32(accountCallData[36:68])) != 64
+        ) return (false, 0, 0, 0);
+
+        uint256 executionLength = uint256(bytes32(accountCallData[68:100]));
+        if (executionLength > type(uint256).max - 31) return (false, 0, 0, 0);
+        uint256 paddedExecutionLength = (executionLength + 31) & ~uint256(31);
+        if (paddedExecutionLength != accountCallData.length - 100 || executionLength < 184) return (false, 0, 0, 0);
+
+        bytes calldata executionData = accountCallData[100:100 + executionLength];
+        if (address(bytes20(executionData[0:20])) != address(this) || uint256(bytes32(executionData[20:52])) != 0) {
+            return (false, 0, 0, 0);
+        }
+
+        return _decodeCreateProposalCall(executionData[52:]);
+    }
+
+    /// @dev Decode the one canonical createProposal(bytes32,bytes,uint256) representation used by
+    ///      both UserOp validation and the hook authorization view.
+    function _decodeCreateProposalCall(bytes calldata callData)
+        internal
+        pure
+        returns (bool valid, bytes32 id, bytes32 proposalCallDataHash, uint256 proposalNonce)
+    {
+        if (
+            callData.length < 132 || bytes4(callData[0:4]) != bytes4(keccak256("createProposal(bytes32,bytes,uint256)"))
+        ) {
+            return (false, 0, 0, 0);
+        }
+        if (uint256(bytes32(callData[36:68])) != 96) return (false, 0, 0, 0);
+
+        id = bytes32(callData[4:36]);
+        proposalNonce = uint256(bytes32(callData[68:100]));
+        uint256 proposalLength = uint256(bytes32(callData[100:132]));
+        if (proposalLength > type(uint256).max - 31) return (false, 0, 0, 0);
+        uint256 paddedProposalLength = (proposalLength + 31) & ~uint256(31);
+        if (paddedProposalLength != callData.length - 132) return (false, 0, 0, 0);
+        proposalCallDataHash = keccak256(callData[132:132 + proposalLength]);
+        return (true, id, proposalCallDataHash, proposalNonce);
     }
 
     /**

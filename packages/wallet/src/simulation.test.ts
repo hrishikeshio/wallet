@@ -78,7 +78,7 @@ const preparedEnableSimulationSignature = encodeKernelEnableSignature({
   packages: [
     {
       internalData: simulationPermissionId,
-      module: sliceWalletKernelAddresses.callPolicyV005,
+      module: sliceWalletKernelAddresses.callPolicy,
       moduleData: simulationPermissionModuleData,
       moduleType: kernelModuleType.policy
     },
@@ -109,7 +109,7 @@ const preparedExecutionEnableSignature = encodeKernelEnableSignature({
   packages: [
     {
       internalData: simulationPermissionId,
-      module: sliceWalletKernelAddresses.callPolicyV005,
+      module: sliceWalletKernelAddresses.callPolicy,
       moduleData: simulationPermissionModuleData,
       moduleType: kernelModuleType.policy
     },
@@ -487,7 +487,7 @@ describe("exact wallet call simulation", () => {
       getSliceWalletSimulationSignature(permissionNonce, 3)
     )
     expect(discovery?.stateOverrides).toEqual({
-      [sliceWalletKernelAddresses.webAuthnSignerV004]: {
+      [sliceWalletKernelAddresses.webAuthnSigner]: {
         code: sliceWalletSimulationValidatorCode
       },
       [sliceWalletKernelAddresses.weightedP256Signer]: {

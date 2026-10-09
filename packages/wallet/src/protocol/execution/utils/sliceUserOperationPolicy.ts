@@ -60,6 +60,7 @@ import {
   classifySliceSmartAccountCallsBatch,
   getSliceCheckoutSpendIntentFromCalls,
   isAcceptedSliceCallsOutcome,
+  isAcceptedSliceRecoveryProposalCall,
   isAcceptedSliceRotationCall
 } from "./sliceCallPolicy"
 import { sliceKernelTimelockPolicyAddress } from "./sliceKernelAddresses"
@@ -899,7 +900,8 @@ const isAcceptedSliceRotationNonceBurnCall = (call: {
  * rotation key, no deployment or paymaster (those bytes differ by chain), and
  * only calls that rotate the root, install or remove a recovery or device
  * permission, cancel the account's own recovery proposal, or burn one of
- * its permission rotation keys' next sequence.
+ * its permission rotation keys' next sequence; or, alone, the recovery
+ * permission's proposal of the root's rotation at its next nonce.
  */
 export const isAcceptedSliceRotationUserOperation = ({
   chainId,
@@ -925,9 +927,16 @@ export const isAcceptedSliceRotationUserOperation = ({
     return false
   }
   const calls = getSliceSmartAccountCalls(userOperation.callData)
+  if (calls === null || calls.length === 0) return false
+  // A recovery proposal is its operation's one call.
+  const [proposal] = calls
+  if (
+    calls.length === 1 &&
+    proposal !== undefined &&
+    isAcceptedSliceRecoveryProposalCall(proposal, { nonce })
+  )
+    return true
   return (
-    calls !== null &&
-    calls.length > 0 &&
     calls.length <= maxAcceptedSliceCallsPerBatch &&
     calls.every(
       (call) =>

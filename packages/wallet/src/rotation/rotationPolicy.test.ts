@@ -26,6 +26,7 @@ import {
   createSliceWalletRecoveryKeyGuardians
 } from "../protocol/recovery"
 import type { SliceKernelPermissionData } from "../protocol/types/kernel"
+import { buildRecoveryProposalCall } from "../recovery"
 
 const sender = "0x7100000000000000000000000000000000000001" as Address
 const chainId = 8453
@@ -41,7 +42,7 @@ const device: SliceKernelPermissionData = {
     { address: sliceWalletKernelAddresses.sudoPolicy, data: "0x", kind: "sudo" }
   ],
   signer: {
-    address: sliceWalletKernelAddresses.webAuthnSignerV004,
+    address: sliceWalletKernelAddresses.webAuthnSigner,
     data: "0x1234"
   }
 }
@@ -127,6 +128,16 @@ const accepts = (
     chainId,
     userOperation: operation(calls, nonce, extra)
   })
+
+const propose = ({
+  callData = encodeKernelCalls(rootRotation),
+  nonce = replayableRecovery + 1n,
+  permissionId = recovery.id
+}: {
+  callData?: Hex
+  nonce?: bigint
+  permissionId?: Hex
+} = {}) => buildRecoveryProposalCall({ callData, nonce, permissionId })
 
 describe("replayable rotation nonces", () => {
   test("only the canonical rotation keys count", () => {
@@ -226,6 +237,54 @@ describe("replayable rotation admission", () => {
     ).toBe(false)
     expect(
       accepts(rootRotation, replayableRoot, {
+        paymaster: "0x2222222222222222222222222222222222222222"
+      })
+    ).toBe(false)
+  })
+
+  test("accepts the recovery permission's proposal of the root's rotation at its next nonce", () => {
+    expect(accepts([propose()], replayableRecovery)).toBe(true)
+  })
+
+  test("refuses any other proposal", () => {
+    // Not the operation's own permission, or not its next nonce.
+    expect(
+      accepts([propose({ permissionId: "0x0a0b0c0d" })], replayableRecovery)
+    ).toBe(false)
+    expect(
+      accepts([propose({ nonce: replayableRecovery + 2n })], replayableRecovery)
+    ).toBe(false)
+    expect(accepts([propose()], replayableRoot)).toBe(false)
+    // Proposing anything but the root's rotation.
+    expect(
+      accepts(
+        [propose({ callData: encodeKernelCalls([install(device)]) })],
+        replayableRecovery
+      )
+    ).toBe(false)
+    expect(
+      accepts(
+        [
+          propose({
+            callData: encodeKernelCalls([
+              {
+                data: "0x",
+                to: "0x9999999999999999999999999999999999999999",
+                value: 1n
+              }
+            ])
+          })
+        ],
+        replayableRecovery
+      )
+    ).toBe(false)
+    // A proposal is its operation's one call, with no value.
+    expect(accepts([propose(), cancel], replayableRecovery)).toBe(false)
+    expect(accepts([{ ...propose(), value: 1n }], replayableRecovery)).toBe(
+      false
+    )
+    expect(
+      accepts([propose()], replayableRecovery, {
         paymaster: "0x2222222222222222222222222222222222222222"
       })
     ).toBe(false)

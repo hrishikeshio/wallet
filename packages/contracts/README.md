@@ -1,8 +1,9 @@
 # Slice Wallet Contracts
 
 The onchain enforcement layer of Slice Wallet. This project contains
-the Slice-owned Kernel modules and registry, their deployment facts, and the
-tests and scripts needed to reproduce them.
+the Slice-owned Kernel modules and registry, the ZeroDev modules Slice builds
+and deploys itself, their deployment facts, and the tests and scripts needed
+to reproduce them.
 
 ## Scope
 
@@ -14,7 +15,8 @@ This project owns five deployed contracts:
   store-management targets to canonical Slicer contracts and rejects role
   mutation paths.
 - `TimelockPolicy`: delayed, guardian-cancellable recovery proposals and
-  execution windows.
+  execution windows. It is kernel-7579-plugins PR #61's TimelockPolicy, adapted
+  as its header lists.
 - `WeightedP256Signer`: fixed-role 2-of-2 checkout authority combining an
   origin-bound P-256 session key with Slice's ECDSA policy co-signer.
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
@@ -24,14 +26,30 @@ It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
 from the pinned commit without source changes, compiled with this project's
 settings and constructed with Slice's owner (see [Slice Staker](#slice-staker)).
 
+Every ZeroDev module the wallet uses is vendored here without source changes,
+compiled with this project's settings and deployed by Slice under its own
+CREATE2 salt (`slice.kernel.<module>.v1`), never taken from an earlier
+deployment:
+
+- From `zerodevapp/kernel-7579-plugins` PR #61 (the Trail of Bits remediation
+  snapshot), in `src/kernel-7579-plugins/`: `WebAuthnValidator` (the root
+  validator), `WebAuthnSigner`, `SudoPolicy` and `WeightedECDSASigner`.
+- From the last kernel-7579-plugins master commit carrying them, in
+  `src/kernel-7579-plugins-v3/`: `CallPolicy` (v0.0.4), `RateLimitPolicy` and
+  `TimestampPolicy`, which PR #61 drops or redesigns. They build on the Kernel
+  v3.1 SDK base in `src/kernel-v3/`.
+
+`test/Deployments/ManifestAddresses.t.sol` checks that each one, like every
+Slice contract, sits at the address its init code and salt give.
+
 The project also owns `deployments/addresses.json`, the Kernel release
 manifest `deployments/kernel-v0.4.0.json`, Foundry deployment and
 local-seeding scripts, invariant/unit tests, and the pinned third-party
 Solidity dependencies needed to build the contracts.
 
-It does not own Kernel, EntryPoint, the WebAuthn root validator, or other
-upstream account infrastructure. Slice Wallet pins those deployments and
-runtime hashes in the manifest, while the source remains upstream.
+It does not own Kernel, EntryPoint or the P-256 verifiers. Slice Wallet pins
+those deployments and runtime hashes in the manifest, while the source remains
+upstream.
 
 ## Upstream source pins
 
@@ -41,9 +59,17 @@ runtime hashes in the manifest, while the source remains upstream.
 - ERC-4337 interfaces are pinned to the Account Abstraction 0.9 dependency at
   commit `86fcd84cf7263fe384d61d078ee747b16e69a496`, exactly as selected by that
   Kernel commit.
-- Policy and signer extension baselines are pinned to
-  `zerodevapp/kernel-7579-plugins` commit
-  `332deed6eeef3d6279cde50aa1d51eff53728bd4`.
+- ZeroDev's plugin modules are pinned to `zerodevapp/kernel-7579-plugins`
+  commit `a868ce8b83ec7022bed7e959453a17a12b2d4c4d` (PR #61), and CallPolicy,
+  RateLimitPolicy and TimestampPolicy to commit
+  `00746ff559ada1c730d0a860287c3f3b0dec31e4`, with the Kernel v3.1 SDK base
+  their projects pinned, `zerodevapp/kernel` commit
+  `379417c7d4932537ec0781fe83d97239244bd11a`. ZeroDev validated PR #61 against
+  Kernel `a836274`; the Kernel v4 tests here run every module on `c960b42`
+  through EntryPoint v0.9 `handleOps`.
+- `SlicerRegistryPolicy` and `WeightedP256Signer` build on the policy and
+  signer bases of kernel-7579-plugins commit
+  `332deed6eeef3d6279cde50aa1d51eff53728bd4`, adapted in `src/base/`.
 
 Vendored files identify their upstream path and pin in a header. Exact copies
 put it above the upstream file, which follows unchanged, and
@@ -53,8 +79,11 @@ intentional deviation in the header, before the Solidity source.
 
 Kernel's `Staker` and the Kernel files it imports keep their upstream paths
 (`src/Staker.sol`, `src/types/`), so their relative imports resolve unchanged.
-The ERC-4337 interfaces sit in `src/account-abstraction/interfaces/`, which
-`remappings.txt` maps to upstream's `account-abstraction/` import prefix.
+The ERC-4337 files sit in `src/account-abstraction/`, which `remappings.txt`
+maps to upstream's `account-abstraction/` import prefix. The plugin trees keep
+their upstream paths too: context remappings resolve the `src/...` imports of
+files under `src/kernel-7579-plugins/` inside that tree, and the `kernel/...`
+imports of files under `src/kernel-7579-plugins-v3/` to `src/kernel-v3/src/`.
 
 ## Kernel release artifacts
 
@@ -139,16 +168,17 @@ In this order, on every supported chain:
    `contracts.sliceStaker.owner`.
 2. **The Kernel release**: `KernelUUPS`, `KernelImmutableECDSA`, then
    `KernelFactory`, each by sending salt zero followed by its manifest
-   `init_code` to the CREATE2 deployer. EntryPoint v0.9 and the upstream
-   modules must already be there.
+   `init_code` to the CREATE2 deployer. EntryPoint v0.9 must already be
+   there.
 3. **The Slice Staker** (`bun run deploy:wallet-contracts` from the repository
    root does this before step 4): deploy it, then have the multisig call
    `approveFactory(KernelFactory, true)` and `stake(EntryPoint v0.9, delay)`
    with at least the chain policy's `sliceStaker.minimumStakeWei`, for at least
    its `minimumUnstakeDelaySec` (never under a day). Rerun the command, or
    `verify:chains`, to record the observed owner, approval and stake.
-4. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
-   missing and records their runtime hashes.
+4. **The Slice contracts and the ZeroDev modules Slice builds**:
+   `bun run deploy:wallet-contracts` deploys the ones missing and records their
+   runtime hashes.
 
 A chain is admitted only with all of it recorded: `chainAdmission.ts` in
 `@slicekit/wallet` requires the Staker's runtime code, its recorded owner,

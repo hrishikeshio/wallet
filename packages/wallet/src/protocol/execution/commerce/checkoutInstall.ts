@@ -67,7 +67,7 @@ export const getSliceCheckoutPermissionInstall = (
       !signer ||
       !isAddressEqual(
         callPolicy.module,
-        sliceWalletKernelAddresses.callPolicyV005
+        sliceWalletKernelAddresses.callPolicy
       ) ||
       !isAddressEqual(
         timestamp.module,

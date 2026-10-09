@@ -132,6 +132,8 @@ Profiles are immutable. A future deployment is added under a new profile ID and 
 
 Recovery restores WebAuthn root authority through the existing timelocked uninstall/install lifecycle. It does not authorize account self-calls, arbitrary module administration, or implementation upgrades. Any future implementation upgrade requires a separate root-authorized ceremony and an independently audited, code-hash-pinned admission target.
 
+A recovery proposal is the account's own call to TimelockPolicy's `createProposal` (`buildRecoveryProposalCall`), inside the calldata the recovery signer signs, and its delay starts when the operation runs. Both the proposal and its execution carry no fee and fixed gas limits (`sliceWalletRecoveryOperationGas`): they charge the account nothing, which TimelockPolicy requires of a proposal without a paymaster, and whoever sends them to EntryPoint pays for the transaction, so an execution signed with its proposal can be sent by anyone once the delay passes. The recovery permission's CallPolicy admits only that proposal and the root validator's uninstall and install.
+
 `createSliceKernelPasskeyAccount` intentionally remains a current-profile convenience surface for `SliceAccountClient`. Durable credential reconstruction uses the registered-account APIs and passes the persisted `factoryVersion` selector explicitly.
 
 ### Account deployment and the Slice Staker

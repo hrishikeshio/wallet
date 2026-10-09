@@ -35,8 +35,6 @@ export const sliceRecoveryTimelockExpirationSec = 30 * 24 * 60 * 60
 export const sliceWalletTimelockPolicyAddress =
   sliceWalletKernelAddresses.timelockPolicy
 
-const emptyCallSelector = "0x00000000" as const
-
 export const toSliceTimelockPolicy = ({
   delaySec = sliceRecoveryTimelockDelaySec,
   expirationSec = sliceRecoveryTimelockExpirationSec,
@@ -82,6 +80,13 @@ const recoveryCallPolicyParameter = {
   type: "tuple[]"
 } as const
 
+/**
+ * The recovery permission's CallPolicy: the account may record a proposal
+ * with TimelockPolicy's `createProposal`, and its execution may only rotate
+ * the root, uninstalling and installing the WebAuthn root validator. The
+ * timelock checks the proposal's id against its own and refuses a
+ * `createProposal` outside the operation it validated.
+ */
 export const createRecoveryCallPolicy = ({
   chainId = 8453,
   factoryVersion
@@ -99,8 +104,10 @@ export const createRecoveryCallPolicy = ({
           {
             callType: "0x00",
             rules: [],
-            selector: emptyCallSelector,
-            target: zeroAddress,
+            selector: toFunctionSelector(
+              "createProposal(bytes32,bytes,uint256)"
+            ),
+            target: deployment.manifest.contracts.timelockPolicy.address,
             valueLimit: 0n
           },
           {

@@ -154,7 +154,7 @@ export const isSliceWalletDevicePermissionIdAvailable = async (parameters: {
     address: parameters.account,
     args: [
       kernelModuleType.signer,
-      sliceWalletKernelAddresses.webAuthnSignerV004,
+      sliceWalletKernelAddresses.webAuthnSigner,
       getSliceWalletDevicePermissionId(parameters.credentialIdHash)
     ],
     functionName: "isModuleInstalled"

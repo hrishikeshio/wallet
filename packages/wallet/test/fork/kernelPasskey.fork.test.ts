@@ -737,8 +737,8 @@ runForkTests("KernelUUPS v4 Base fork", () => {
             account: recoveryAccount,
             callData,
             chainId: forkChain.id,
-            gas: recoveryGas,
-            nonce: firstNonce
+            nonce: firstNonce,
+            permissionId: recoveryAccount.recoveryPermissionId
           })
         )
       ).toBe(true)
@@ -796,8 +796,8 @@ runForkTests("KernelUUPS v4 Base fork", () => {
             account: recoveryAccount,
             callData,
             chainId: forkChain.id,
-            gas: recoveryGas,
-            nonce: secondNonce
+            nonce: secondNonce,
+            permissionId: recoveryAccount.recoveryPermissionId
           })
         )
       ).toBe(true)
@@ -2072,7 +2072,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
             throw new Error("Permissions sign Kernel hashes only.")
           }
         }),
-        address: sliceWalletKernelAddresses.webAuthnSignerV004,
+        address: sliceWalletKernelAddresses.webAuthnSigner,
         data: encodeAbiParameters(
           [
             {

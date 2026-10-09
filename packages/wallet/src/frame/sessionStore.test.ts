@@ -10,6 +10,8 @@ import {
 } from "./sessionStore"
 
 const account = "0x1000000000000000000000000000000000000001" as Address
+// A policy rule may not target the account itself.
+const recipient = "0x1000000000000000000000000000000000000002" as Address
 
 /** Writes records into the signer database at `version`, as a build would. */
 const putRawRecords = (
@@ -47,7 +49,7 @@ describe("signer-frame session store", () => {
           {
             parameterRules: [],
             selector: "0x00000000",
-            target: account,
+            target: recipient,
             valueLimit: 1n
           }
         ],
@@ -194,7 +196,7 @@ describe("signer-frame session store", () => {
         {
           parameterRules: [],
           selector: "0x00000000",
-          target: account,
+          target: recipient,
           valueLimit: 0n
         }
       ],
@@ -280,7 +282,7 @@ describe("signer-frame session store", () => {
         {
           parameterRules: [],
           selector: "0x00000000",
-          target: account,
+          target: recipient,
           valueLimit: 0n
         }
       ],

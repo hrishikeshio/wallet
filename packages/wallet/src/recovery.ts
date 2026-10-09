@@ -1,15 +1,10 @@
 import {
   type Address,
-  concat,
-  decodeAbiParameters,
   decodeFunctionResult,
   encodeFunctionData,
   type Hex,
   isAddressEqual,
-  isHex,
-  numberToHex,
   pad,
-  size,
   type WalletClient,
   zeroAddress
 } from "viem"
@@ -74,9 +69,18 @@ import type {
   SliceWalletRotationLog
 } from "./types/rotation"
 
-const timelockPolicySignatureIndex = 1
-
 const timelockPolicyAbi = [
+  {
+    inputs: [
+      { name: "id", type: "bytes32" },
+      { name: "proposalCallData", type: "bytes" },
+      { name: "proposalNonce", type: "uint256" }
+    ],
+    name: "createProposal",
+    outputs: [],
+    stateMutability: "nonpayable",
+    type: "function"
+  },
   {
     inputs: [
       { name: "id", type: "bytes32" },
@@ -589,72 +593,41 @@ export const buildRecoveryNoOpCall = (): SliceWalletRecoveryCall => ({
 export const buildRecoveryNoOpCallData = () =>
   encodeKernelCalls([buildRecoveryNoOpCall()])
 
-export const encodeRecoveryProposalSignature = ({
-  callData,
-  nonce
-}: {
-  callData: Hex
-  nonce: bigint
-}) =>
-  concat([
-    numberToHex(size(callData), { size: 32 }),
-    callData,
-    numberToHex(nonce, { size: 32 })
-  ])
+/**
+ * Every recovery operation's gas, the same on every chain. No fee: the
+ * operation charges the account nothing (TimelockPolicy refuses a proposal
+ * that would) and whoever sends it to EntryPoint pays for the transaction.
+ * Limits that cover every chain's worst case, at no cost, so an operation
+ * signed now still runs after the delay.
+ */
+export const sliceWalletRecoveryOperationGas = {
+  callGasLimit: 2_000_000n,
+  maxFeePerGas: 0n,
+  maxPriorityFeePerGas: 0n,
+  preVerificationGas: 100_000n,
+  verificationGasLimit: 2_000_000n
+} as const satisfies RecoveryUserOperationGas
 
-export const encodeRecoveryProposalUserOperationSignature = ({
+/**
+ * The call that proposes a recovery: the account records `callData` at
+ * `nonce` with TimelockPolicy's `createProposal`, for the recovery
+ * permission's own id. The proposal is part of the operation the recovery
+ * signer signs, and starts its delay when the operation runs.
+ */
+export const buildRecoveryProposalCall = ({
   callData,
   nonce,
-  signature
-}: {
-  callData: Hex
-  nonce: bigint
-  signature: Hex
-}) => {
-  if (!isHex(signature)) {
-    throw new Error("Recovery proposal signature is invalid.")
-  }
-  let decodedSignatures: readonly Hex[]
-  try {
-    ;[decodedSignatures] = decodeAbiParameters(
-      [{ name: "signatures", type: "bytes[]" }],
-      signature
-    )
-  } catch {
-    throw new Error("Recovery proposal signatures require permission mode.")
-  }
-  if (decodedSignatures.length !== 3) {
-    throw new Error("Recovery proposal signatures require permission mode.")
-  }
-  const signatures = [...decodedSignatures]
-  signatures[timelockPolicySignatureIndex] = encodeRecoveryProposalSignature({
-    callData,
-    nonce
-  })
-  return encodeKernelPermissionSignature({
-    policySignatures: signatures.slice(0, -1),
-    signerSignature: signatures.at(-1) ?? "0x"
-  })
-}
-
-export const withRecoveryProposalSignature = <
-  const TAccount extends SmartAccount
->({
-  account,
-  callData,
-  nonce
-}: {
-  account: TAccount
-  callData: Hex
-  nonce: bigint
-}): TAccount => ({
-  ...account,
-  signUserOperation: async (userOperation) =>
-    encodeRecoveryProposalUserOperationSignature({
-      callData,
-      nonce,
-      signature: await account.signUserOperation(userOperation)
-    })
+  permissionId
+}: SliceWalletRecoveryProposal & {
+  permissionId: Hex
+}): SliceWalletRecoveryCall => ({
+  data: encodeFunctionData({
+    abi: timelockPolicyAbi,
+    args: [toTimelockPolicyId(permissionId), callData, nonce],
+    functionName: "createProposal"
+  }),
+  to: sliceWalletTimelockPolicyAddress,
+  value: 0n
 })
 
 /**
@@ -664,26 +637,47 @@ export const withRecoveryProposalSignature = <
 export const getSliceWalletRecoveryNonceKey = (permissionId: Hex) =>
   getSliceWalletRotationNonceKey({ kind: "permission", permissionId })
 
+/** One replayable operation for every chain, with the recovery gas. */
+const prepareSliceWalletRecoveryOperationGroups = ({
+  account,
+  callData,
+  chainIds,
+  nonce
+}: {
+  account: Address
+  callData: Hex
+  chainIds: readonly number[]
+  nonce: bigint
+}) =>
+  prepareSliceWalletReplayableOperationGroups({
+    account,
+    callData,
+    chainGas: chainIds.map((chainId) => ({
+      chainId,
+      gas: sliceWalletRecoveryOperationGas
+    })),
+    groupOf: () => "all",
+    nonce
+  })
+
 /**
- * The operations that propose a recovery on every chain: one per group, a
- * no-op at the permission's next replayable nonce that proposes `calls` at
- * the nonce after it. Each group's `hash` is what the recovery signer (every
- * guardian) signs once; `attachSliceWalletRecoverySignature` then completes
- * the operation with `proposal`.
+ * The operation that proposes a recovery on every chain of `chainIds`: at
+ * the permission's next replayable nonce, the account's `createProposal` of
+ * `calls` at the nonce after it. Its one group's `hash` is what the recovery
+ * signer (every guardian) signs once; `attachSliceWalletRecoverySignature`
+ * then completes it.
  */
 export const prepareSliceWalletRecoveryProposal = ({
   account,
   calls,
-  chainGas,
-  groupOf,
+  chainIds,
   log,
   permissionId
 }: {
   account: Address
   /** What the execution will run: the rotation of the root. */
   calls: readonly SliceWalletRecoveryCall[]
-  chainGas: readonly { chainId: number; gas: RecoveryUserOperationGas }[]
-  groupOf?: (chainId: number) => string
+  chainIds: readonly number[]
   log: SliceWalletRotationLog
   permissionId: Hex
 }) => {
@@ -696,11 +690,12 @@ export const prepareSliceWalletRecoveryProposal = ({
     nonce: nonce + 1n
   }
   return {
-    groups: prepareSliceWalletReplayableOperationGroups({
+    groups: prepareSliceWalletRecoveryOperationGroups({
       account,
-      callData: buildRecoveryNoOpCallData(),
-      chainGas,
-      ...(groupOf === undefined ? {} : { groupOf }),
+      callData: encodeKernelCalls([
+        buildRecoveryProposalCall({ ...proposal, permissionId })
+      ]),
+      chainIds,
       nonce
     }),
     proposal
@@ -708,65 +703,45 @@ export const prepareSliceWalletRecoveryProposal = ({
 }
 
 /**
- * The operations that execute a matured proposal, one per group: exactly
- * the callData and nonce the proposal committed to.
+ * The operation that executes a matured proposal on every chain of
+ * `chainIds`: exactly the callData and nonce the proposal committed to. It
+ * can be signed with the proposal and sent by anyone once the delay passes.
  */
 export const prepareSliceWalletRecoveryExecution = ({
   account,
-  chainGas,
-  groupOf,
+  chainIds,
   proposal
 }: {
   account: Address
-  chainGas: readonly { chainId: number; gas: RecoveryUserOperationGas }[]
-  groupOf?: (chainId: number) => string
+  chainIds: readonly number[]
   proposal: SliceWalletRecoveryProposal
 }) =>
-  prepareSliceWalletReplayableOperationGroups({
+  prepareSliceWalletRecoveryOperationGroups({
     account,
     callData: proposal.callData,
-    chainGas,
-    ...(groupOf === undefined ? {} : { groupOf }),
+    chainIds,
     nonce: proposal.nonce
   })
 
 /**
  * A recovery operation's full signature: the recovery permission's call
- * policy slot (empty), its timelock slot (the proposal for a proposal, empty
- * for an execution) and the signer's signature over the group's `hash`, as
- * the signer module verifies it (one ECDSA signature, or M guardians'
- * encoded by their signer). The timelock encoding lives here alone.
+ * policy and timelock slots (both empty: a proposal travels in the signed
+ * callData) and the signer's signature over the group's `hash`, as the
+ * signer module verifies it (M guardians, encoded by their signer).
  */
 export const attachSliceWalletRecoverySignature = ({
-  proposal,
   signerSignature,
   userOperation
 }: {
-  /** Set for a proposal: what it proposes. */
-  proposal?: SliceWalletRecoveryProposal
   signerSignature: Hex
   userOperation: SliceWalletReplayableUserOperation
-}): SliceWalletReplayableUserOperation => {
-  if (
-    proposal !== undefined &&
-    (userOperation.callData.toLowerCase() !==
-      buildRecoveryNoOpCallData().toLowerCase() ||
-      proposal.nonce !== userOperation.nonce + 1n)
-  ) {
-    throw new Error("A recovery proposal is a no-op proposing the next nonce.")
-  }
-  const policySignatures: Hex[] = ["0x", "0x"]
-  if (proposal !== undefined)
-    policySignatures[timelockPolicySignatureIndex] =
-      encodeRecoveryProposalSignature(proposal)
-  return {
-    ...userOperation,
-    signature: encodeKernelPermissionSignature({
-      policySignatures,
-      signerSignature
-    })
-  }
-}
+}): SliceWalletReplayableUserOperation => ({
+  ...userOperation,
+  signature: encodeKernelPermissionSignature({
+    policySignatures: ["0x", "0x"],
+    signerSignature
+  })
+})
 
 export const buildRecoveryCancelCall = ({
   account,
@@ -788,23 +763,32 @@ export const buildRecoveryCancelCall = ({
   value: 0n
 })
 
+/**
+ * Proposes a recovery through a bundler. A bundler charges the operation a
+ * fee, which only a paymaster may pay: TimelockPolicy refuses a proposal
+ * that charges the account.
+ */
 export const proposeRecovery = ({
   account,
   bundlerClient,
   callData,
   nonce,
-  paymaster
+  paymaster,
+  permissionId
 }: {
   account: SmartAccount
   bundlerClient: BundlerClient
   callData: Hex
   nonce: bigint
-  paymaster?: Parameters<BundlerClient["sendUserOperation"]>[0]["paymaster"]
+  paymaster: NonNullable<
+    Parameters<BundlerClient["sendUserOperation"]>[0]["paymaster"]
+  >
+  permissionId: Hex
 }) =>
   bundlerClient.sendUserOperation({
-    account: withRecoveryProposalSignature({ account, callData, nonce }),
-    calls: [buildRecoveryNoOpCall()],
-    ...(paymaster === undefined ? {} : { paymaster })
+    account,
+    calls: [buildRecoveryProposalCall({ callData, nonce, permissionId })],
+    paymaster
   })
 
 export const executeRecovery = ({
@@ -867,24 +851,29 @@ export const buildRecoveryUserOperation = async ({
   } satisfies UserOperation<"0.9">
 }
 
+/**
+ * The operation that proposes `callData` at `nonce`, for its signer to send
+ * to EntryPoint itself: the account's `createProposal`, with the recovery
+ * gas, so it charges the account nothing.
+ */
 export const buildRecoveryProposalUserOperation = ({
   account,
   callData,
   chainId,
-  gas,
-  nonce
+  nonce,
+  permissionId
 }: {
   account: SliceKernelAccount
   callData: Hex
   chainId: number
-  gas: RecoveryUserOperationGas
   nonce: bigint
+  permissionId: Hex
 }) =>
   buildRecoveryUserOperation({
-    account: withRecoveryProposalSignature({ account, callData, nonce }),
-    calls: [buildRecoveryNoOpCall()],
+    account,
+    calls: [buildRecoveryProposalCall({ callData, nonce, permissionId })],
     chainId,
-    gas
+    gas: sliceWalletRecoveryOperationGas
   })
 
 export const depositRecoveryEntryPoint = ({

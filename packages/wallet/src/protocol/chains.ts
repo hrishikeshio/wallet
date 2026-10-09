@@ -86,12 +86,10 @@ const canonicalContracts = {
       "0x0aded6c617c56c2613afd7361d232d74dc937d78662f38c14e1848d891437070"
   },
   webAuthnRootValidator: {
-    address: "0x7ab16Ff354AcB328452F1D445b3Ddee9a91e9e69",
-    version: "0.0.3"
+    address: "0xBe35d48B4656e2B708BfaA81A9fd39FEe9652e03"
   },
   webAuthnSigner: {
-    address: "0x65DEeC8fEe717dc044D0CFD63cCf55F02cCaC2b3",
-    version: "0.0.4"
+    address: "0x7829d99a4aB98f61d2170f69d386A1f452141fc1"
   },
   ecdsaSigner: {
     address: "0x6A6F069E2a08c2468e7724Ab3250CdBFBA14D4FF"
@@ -100,17 +98,17 @@ const canonicalContracts = {
     address: "0xFCd047fd83cC5860764E37De1e13Bf4202Cb1816"
   },
   callPolicy: {
-    address: "0x85770b902D1e503D5f5141d9eaC16d0d08eEaDd2",
-    version: "0.0.5"
+    address: "0x365266C4Df59dFe384b076192489E82c47A6422b",
+    version: "0.0.4"
   },
   timestampPolicy: {
-    address: "0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F"
+    address: "0xCac601D9A33447a687dF4277EE453609BFcBD0Be"
   },
   rateLimitPolicy: {
-    address: "0xf63d4139B25c836334edD76641356c6b74C86873"
+    address: "0xe923B824FD97450D593b6c9e44AaBefFbe4fe17F"
   },
   sudoPolicy: {
-    address: "0x67b436caD8a6D025DF6C82C5BB43fbF11fC5B9B7"
+    address: "0xb58fB922198a436c0C8f1119129B477FC4Bddb1D"
   },
   p256Verifier: {
     address: "0xc2b78104907F722DABAc4C69f826a522B2754De4"
@@ -126,7 +124,7 @@ const canonicalContracts = {
     address: "0x092edb7a5cb65725e3e78452c1C79B13d7B4f32a"
   },
   timelockPolicy: {
-    address: "0x50D5667ced5Db7F67a3BcE741cd3471b313F9DC8"
+    address: "0xF1294269053831D58c7e6384B8f598Fa35900D4f"
   },
   slicerRegistryPolicy: {
     address: "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
@@ -195,21 +193,15 @@ const deployments = [
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
-      webAuthnRootValidator:
-        "0x726d987ac55574f77f5184326631c5c51142f94c16c9b9281b751f97519c9eea",
-      webAuthnSigner:
-        "0x62b28fd017f103166adc173fd9c173ff3f74238bcf1646fcca69bed4630f7380",
+      webAuthnRootValidator: null,
+      webAuthnSigner: null,
       ecdsaSigner:
         "0x510a0a1ab8b3f256a5c90b5fff51a9fd98656bd1c8a29fbd7857faa70c400ccd",
       erc6492BootstrapFactory: null,
-      callPolicy:
-        "0x5934c38b0fac23319486e13370cfb9835a1b70cd10c6821351c669dfac74b356",
-      timestampPolicy:
-        "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
-      rateLimitPolicy:
-        "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
-      sudoPolicy:
-        "0x7be56b30ee64b743005cf51ac4a63f14a9045f68243d8fb275ed36038ba4e1a4",
+      callPolicy: null,
+      timestampPolicy: null,
+      rateLimitPolicy: null,
+      sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
@@ -282,21 +274,15 @@ const deployments = [
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
-      webAuthnRootValidator:
-        "0x726d987ac55574f77f5184326631c5c51142f94c16c9b9281b751f97519c9eea",
-      webAuthnSigner:
-        "0x62b28fd017f103166adc173fd9c173ff3f74238bcf1646fcca69bed4630f7380",
+      webAuthnRootValidator: null,
+      webAuthnSigner: null,
       ecdsaSigner:
         "0x510a0a1ab8b3f256a5c90b5fff51a9fd98656bd1c8a29fbd7857faa70c400ccd",
       erc6492BootstrapFactory: null,
-      callPolicy:
-        "0x5934c38b0fac23319486e13370cfb9835a1b70cd10c6821351c669dfac74b356",
-      timestampPolicy:
-        "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
-      rateLimitPolicy:
-        "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
-      sudoPolicy:
-        "0x7be56b30ee64b743005cf51ac4a63f14a9045f68243d8fb275ed36038ba4e1a4",
+      callPolicy: null,
+      timestampPolicy: null,
+      rateLimitPolicy: null,
+      sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
@@ -375,21 +361,15 @@ const deployments = [
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
-      webAuthnRootValidator:
-        "0x726d987ac55574f77f5184326631c5c51142f94c16c9b9281b751f97519c9eea",
-      webAuthnSigner:
-        "0x62b28fd017f103166adc173fd9c173ff3f74238bcf1646fcca69bed4630f7380",
+      webAuthnRootValidator: null,
+      webAuthnSigner: null,
       ecdsaSigner:
         "0x510a0a1ab8b3f256a5c90b5fff51a9fd98656bd1c8a29fbd7857faa70c400ccd",
       erc6492BootstrapFactory: null,
-      callPolicy:
-        "0x5934c38b0fac23319486e13370cfb9835a1b70cd10c6821351c669dfac74b356",
-      timestampPolicy:
-        "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
-      rateLimitPolicy:
-        "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
-      sudoPolicy:
-        "0x7be56b30ee64b743005cf51ac4a63f14a9045f68243d8fb275ed36038ba4e1a4",
+      callPolicy: null,
+      timestampPolicy: null,
+      rateLimitPolicy: null,
+      sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
@@ -463,21 +443,15 @@ const deployments = [
       kernelImplementation: null,
       kernelImmutableEcdsa: null,
       kernelFactory: null,
-      webAuthnRootValidator:
-        "0x726d987ac55574f77f5184326631c5c51142f94c16c9b9281b751f97519c9eea",
-      webAuthnSigner:
-        "0x62b28fd017f103166adc173fd9c173ff3f74238bcf1646fcca69bed4630f7380",
+      webAuthnRootValidator: null,
+      webAuthnSigner: null,
       ecdsaSigner:
         "0x510a0a1ab8b3f256a5c90b5fff51a9fd98656bd1c8a29fbd7857faa70c400ccd",
       erc6492BootstrapFactory: null,
-      callPolicy:
-        "0x5934c38b0fac23319486e13370cfb9835a1b70cd10c6821351c669dfac74b356",
-      timestampPolicy:
-        "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
-      rateLimitPolicy:
-        "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
-      sudoPolicy:
-        "0x7be56b30ee64b743005cf51ac4a63f14a9045f68243d8fb275ed36038ba4e1a4",
+      callPolicy: null,
+      timestampPolicy: null,
+      rateLimitPolicy: null,
+      sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:

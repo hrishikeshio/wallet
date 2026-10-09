@@ -7,6 +7,12 @@ import {SlicerRegistryPolicy} from "../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../src/policies/TimelockPolicy.sol";
 import {WeightedP256Signer} from "../src/signers/WeightedP256Signer.sol";
 import {WeightedECDSASigner} from "../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
+import {WebAuthnSigner} from "../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
+import {WebAuthnValidator} from "../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
+import {SudoPolicy} from "../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
+import {CallPolicy} from "../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {RateLimitPolicy} from "../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
+import {TimestampPolicy} from "../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {Staker} from "../src/Staker.sol";
 import {SliceStakerDeployment} from "./DeploySliceStaker.s.sol";
 
@@ -25,8 +31,11 @@ abstract contract SeedHelpers is Script {
 /// @notice Reproduces the Kernel v4 release Slice pins on local Anvil chains.
 /// Core initcode is read from the release manifest that
 /// packages/contracts/scripts/build-kernel-release.sh builds from ZeroDev's
-/// commit c960b42d2ed4adb0d5328f6e762962debdf8e57a. Existing Slice modules are
-/// copied from Base and Slice-owned modules are seeded from local bytecode.
+/// commit c960b42d2ed4adb0d5328f6e762962debdf8e57a. Every module Slice builds,
+/// its own and the vendored ZeroDev ones, is deployed from this project's
+/// source under the salts the deployment script uses. Infrastructure Slice
+/// does not build (EntryPoint, its SenderCreator, Multicall3, the CREATE2
+/// deployer and the P-256 verifiers) is copied from Base.
 /// Slice's Staker (the vendored src/Staker.sol) is deployed with Anvil's first
 /// account as its owner, which approves KernelFactory and stakes, as on a
 /// public chain.
@@ -39,23 +48,10 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
     address private constant LOCAL_SLICE_STAKER_OWNER = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
     address private constant LOCAL_SLICE_STAKER = 0x9D5Bf6104639B9B7Ea2a36e244b64C2C2b92a929;
 
-    address private constant KERNEL_WEBAUTHN_VALIDATOR = 0x7ab16Ff354AcB328452F1D445b3Ddee9a91e9e69;
-    address private constant KERNEL_WEBAUTHN_SIGNER = 0x65DEeC8fEe717dc044D0CFD63cCf55F02cCaC2b3;
-    address private constant KERNEL_SUDO_POLICY = 0x67b436caD8a6D025DF6C82C5BB43fbF11fC5B9B7;
     address private constant P256_VERIFIER = 0xc2b78104907F722DABAc4C69f826a522B2754De4;
     address private constant SOLADY_P256_VERIFIER = 0x000000000000D01eA45F9eFD5c54f037Fa57Ea1a;
     address private constant KERNEL_ECDSA_SIGNER = 0x6A6F069E2a08c2468e7724Ab3250CdBFBA14D4FF;
-    address private constant KERNEL_CALL_POLICY_V5 = 0x85770b902D1e503D5f5141d9eaC16d0d08eEaDd2;
-    address private constant KERNEL_TIMESTAMP_POLICY = 0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F;
-    address private constant KERNEL_RATE_LIMIT_POLICY = 0xf63d4139B25c836334edD76641356c6b74C86873;
     address private constant AUTHORIZATION_REVOCATION_REGISTRY = 0xB2A9330825D6AabBf7Cc7004Bc0916291C3322AD;
-
-    bytes32 private constant SLICE_WEIGHTED_P256_SIGNER_SALT = keccak256("slice.kernel.weighted-p256-signer.v1");
-    bytes32 private constant SLICE_TIMELOCK_POLICY_SALT = keccak256("slice.kernel.timelock-policy.v1");
-    bytes32 private constant SLICE_SLICER_REGISTRY_POLICY_SALT = keccak256("slice.kernel.slicer-registry-policy.v1");
-    bytes32 private constant SLICE_ERC6492_BOOTSTRAP_FACTORY_SALT =
-        keccak256("slice.kernel.erc6492-bootstrap-factory.v1");
-    bytes32 private constant WEIGHTED_ECDSA_SIGNER_SALT = keccak256("slice.kernel.weighted-ecdsa-signer.v1");
 
     function _deployReleaseContract(string memory manifest, string memory path, address expected) private {
         if (expected.code.length != 0) return;
@@ -66,7 +62,10 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         require(success && expected.code.length != 0, "Kernel v4 CREATE2 deployment failed");
     }
 
-    function _deployLocalContract(bytes32 salt, bytes memory initCode, address expected) private {
+    /// @dev Deploys `initCode` under `keccak256(saltLabel)`, as DeploySliceWalletContracts does.
+    function _deployLocalContract(string memory saltLabel, bytes memory initCode) private {
+        bytes32 salt = keccak256(bytes(saltLabel));
+        address expected = vm.computeCreate2Address(salt, keccak256(initCode));
         if (expected.code.length != 0) return;
         vm.startBroadcast();
         (bool success,) = CREATE2_FACTORY.call(bytes.concat(salt, initCode));
@@ -75,32 +74,14 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
     }
 
     function run() external {
-        address sliceWeightedP256Signer =
-            vm.computeCreate2Address(SLICE_WEIGHTED_P256_SIGNER_SALT, keccak256(type(WeightedP256Signer).creationCode));
-        address sliceTimelockPolicy =
-            vm.computeCreate2Address(SLICE_TIMELOCK_POLICY_SALT, keccak256(type(TimelockPolicy).creationCode));
-        address sliceSlicerRegistryPolicy = vm.computeCreate2Address(
-            SLICE_SLICER_REGISTRY_POLICY_SALT, keccak256(type(SlicerRegistryPolicy).creationCode)
-        );
-        address sliceErc6492BootstrapFactory = vm.computeCreate2Address(
-            SLICE_ERC6492_BOOTSTRAP_FACTORY_SALT, keccak256(type(Erc6492BootstrapFactory).creationCode)
-        );
-        address weightedEcdsaSigner =
-            vm.computeCreate2Address(WEIGHTED_ECDSA_SIGNER_SALT, keccak256(type(WeightedECDSASigner).creationCode));
-        address[13] memory targets = [
+        address[7] memory targets = [
             CREATE2_FACTORY,
             ENTRY_POINT,
             ENTRY_POINT_SENDER_CREATOR,
             MULTICALL3,
-            KERNEL_WEBAUTHN_VALIDATOR,
-            KERNEL_WEBAUTHN_SIGNER,
-            KERNEL_SUDO_POLICY,
             P256_VERIFIER,
             SOLADY_P256_VERIFIER,
-            KERNEL_ECDSA_SIGNER,
-            KERNEL_CALL_POLICY_V5,
-            KERNEL_TIMESTAMP_POLICY,
-            KERNEL_RATE_LIMIT_POLICY
+            KERNEL_ECDSA_SIGNER
         ];
 
         bool seedFromActiveFork = vm.envOr("SEED_KERNEL_FROM_ACTIVE_FORK", false);
@@ -126,19 +107,18 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
             _setCode(targets[i], runtimeCodes[i]);
         }
         if (revocationRegistryCode.length != 0) _setCode(AUTHORIZATION_REVOCATION_REGISTRY, revocationRegistryCode);
-        _deployLocalContract(
-            SLICE_WEIGHTED_P256_SIGNER_SALT, type(WeightedP256Signer).creationCode, sliceWeightedP256Signer
-        );
-        _deployLocalContract(SLICE_TIMELOCK_POLICY_SALT, type(TimelockPolicy).creationCode, sliceTimelockPolicy);
-        _deployLocalContract(
-            SLICE_SLICER_REGISTRY_POLICY_SALT, type(SlicerRegistryPolicy).creationCode, sliceSlicerRegistryPolicy
-        );
-        _deployLocalContract(
-            SLICE_ERC6492_BOOTSTRAP_FACTORY_SALT,
-            type(Erc6492BootstrapFactory).creationCode,
-            sliceErc6492BootstrapFactory
-        );
-        _deployLocalContract(WEIGHTED_ECDSA_SIGNER_SALT, type(WeightedECDSASigner).creationCode, weightedEcdsaSigner);
+
+        _deployLocalContract("slice.kernel.weighted-p256-signer.v1", type(WeightedP256Signer).creationCode);
+        _deployLocalContract("slice.kernel.timelock-policy.v1", type(TimelockPolicy).creationCode);
+        _deployLocalContract("slice.kernel.slicer-registry-policy.v1", type(SlicerRegistryPolicy).creationCode);
+        _deployLocalContract("slice.kernel.erc6492-bootstrap-factory.v1", type(Erc6492BootstrapFactory).creationCode);
+        _deployLocalContract("slice.kernel.weighted-ecdsa-signer.v1", type(WeightedECDSASigner).creationCode);
+        _deployLocalContract("slice.kernel.webauthn-validator.v1", type(WebAuthnValidator).creationCode);
+        _deployLocalContract("slice.kernel.webauthn-signer.v1", type(WebAuthnSigner).creationCode);
+        _deployLocalContract("slice.kernel.sudo-policy.v1", type(SudoPolicy).creationCode);
+        _deployLocalContract("slice.kernel.call-policy.v1", type(CallPolicy).creationCode);
+        _deployLocalContract("slice.kernel.timestamp-policy.v1", type(TimestampPolicy).creationCode);
+        _deployLocalContract("slice.kernel.rate-limit-policy.v1", type(RateLimitPolicy).creationCode);
 
         string memory manifest = vm.envString("KERNEL_V4_RELEASE_MANIFEST_JSON");
         _deployReleaseContract(manifest, ".contracts[0].init_code", KERNEL_IMPLEMENTATION);

@@ -1,0 +1,42 @@
+// Vendored from zerodevapp/kernel-7579-plugins at commit
+// a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61):
+// https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/base/PolicyBase.sol
+// No source modifications below this header.
+
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.0;
+
+import {IPolicy} from "src/interfaces/IERC7579Modules.sol";
+import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+
+abstract contract PolicyBase is IPolicy {
+    function onInstall(bytes calldata data) external payable {
+        bytes32 id = bytes32(data[0:32]);
+        bytes calldata _data = data[32:];
+        _policyOninstall(id, _data);
+    }
+
+    function onUninstall(bytes calldata data) external payable {
+        bytes32 id = bytes32(data[0:32]);
+        bytes calldata _data = data[32:];
+        _policyOnUninstall(id, _data);
+    }
+
+    function isModuleType(uint256 id) external pure virtual returns (bool) {
+        return id == 5;
+    }
+
+    function checkUserOpPolicy(bytes32 id, PackedUserOperation calldata userOp)
+        external
+        payable
+        virtual
+        returns (uint256);
+    function checkSignaturePolicy(bytes32 id, address sender, bytes32 hash, bytes calldata sig)
+        external
+        view
+        virtual
+        returns (uint256);
+
+    function _policyOninstall(bytes32 id, bytes calldata _data) internal virtual;
+    function _policyOnUninstall(bytes32 id, bytes calldata _data) internal virtual;
+}

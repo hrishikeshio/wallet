@@ -761,8 +761,8 @@ export const createSliceWalletRecoveryRuntime = async ({
           account: chain.recoveryAccount,
           callData,
           chainId: chain.chainId,
-          gas: chain.toUserOperationGas(funding),
-          nonce
+          nonce,
+          permissionId: chain.permissionId
         })
         // The session records each proposal once it is sent, before its
         // receipt: a reload while it lands resumes the wait.

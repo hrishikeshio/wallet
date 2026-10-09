@@ -289,17 +289,26 @@ contract WeightedECDSASignerKernelTest is Test {
             _permissionSignature("", _signerSlot(execute, replayable, executeApprovers, executeFinalizer));
     }
 
-    /// @dev Today's TimelockPolicy proposal: a no-op operation whose policy signature slot carries
-    /// the execution's calldata and nonce. kernel-7579-plugins PR #61's TimelockPolicy moves the
-    /// proposal into signed calldata; only this helper changes then.
+    /// @dev The proposal: the account's own call to TimelockPolicy.createProposal, inside the
+    /// signed calldata, with an empty timelock signature slot (kernel-7579-plugins PR #61's
+    /// TimelockPolicy, as Slice adapts it).
     function _proposal(bytes memory executionCallData, uint256 executionNonce)
         private
-        pure
+        view
         returns (bytes memory proposeCallData, bytes memory timelockSignature)
     {
-        proposeCallData =
-            abi.encodeCall(IKernelExecute.execute, (SINGLE_MODE, abi.encodePacked(address(0), uint256(0))));
-        timelockSignature = abi.encodePacked(executionCallData.length, executionCallData, executionNonce);
+        proposeCallData = abi.encodeCall(
+            IKernelExecute.execute,
+            (
+                SINGLE_MODE,
+                abi.encodePacked(
+                    address(timelock),
+                    uint256(0),
+                    abi.encodeCall(TimelockPolicy.createProposal, (ID, executionCallData, executionNonce))
+                )
+            )
+        );
+        timelockSignature = "";
     }
 
     function _rotationCallData() private view returns (bytes memory) {
@@ -360,7 +369,8 @@ contract WeightedECDSASignerKernelTest is Test {
             callData: callData,
             accountGasLimits: bytes32(uint256(3_000_000) << 128 | 700_000),
             preVerificationGas: 150_000,
-            gasFees: bytes32(uint256(1 gwei) << 128 | 2 gwei),
+            // Zero fees: recovery operations charge the account nothing; their submitter pays.
+            gasFees: bytes32(0),
             paymasterAndData: "",
             signature: ""
         });

@@ -437,7 +437,7 @@ describe("Slice Wallet provider dispatch", () => {
         {
           data: {
             maximumValue: "0x1",
-            recipient: account,
+            recipient: "0x0000000000000000000000000000000000000002",
             template: "native-transfer"
           },
           policies: [

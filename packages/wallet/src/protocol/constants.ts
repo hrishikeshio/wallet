@@ -46,7 +46,7 @@ export const sliceWalletSimulationStaticCallCode =
   "0x608060405236601f190180602080375f5f8260205f355afa90503d5f5f3e8080156027573d5ff35b3d5ffdfea26469706673582212208c02c51193c444effa7247b70ae3357d3c875d7302a9665d3ce6c91ebac55e3e64736f6c634300081c0033" as const
 
 export const sliceWalletKernelAddresses = {
-  callPolicyV005: baseManifest.contracts.callPolicy.address,
+  callPolicy: baseManifest.contracts.callPolicy.address,
   ecdsaSigner: baseManifest.contracts.ecdsaSigner.address,
   erc6492BootstrapFactory:
     baseManifest.contracts.erc6492BootstrapFactory.address,
@@ -61,7 +61,7 @@ export const sliceWalletKernelAddresses = {
   timelockPolicy: baseManifest.contracts.timelockPolicy.address,
   timestampPolicy: baseManifest.contracts.timestampPolicy.address,
   webAuthnRootValidator: baseManifest.contracts.webAuthnRootValidator.address,
-  webAuthnSignerV004: baseManifest.contracts.webAuthnSigner.address,
+  webAuthnSigner: baseManifest.contracts.webAuthnSigner.address,
   weightedEcdsaSigner: baseManifest.contracts.weightedEcdsaSigner.address,
   weightedP256Signer: baseManifest.contracts.weightedP256Signer.address
 } as const

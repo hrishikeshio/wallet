@@ -28,6 +28,7 @@ import type {
   WalletPolicyParameterCondition,
   WalletPolicyParameterRule
 } from "./types/policy"
+import { isSliceWalletInfrastructureCall } from "./walletInfrastructure"
 
 export type {
   SerializedWalletPolicyDescriptor,
@@ -464,6 +465,18 @@ export const normalizeWalletPolicyDescriptor = (
     .sort(compareCallRules)
 
   for (const call of calls) {
+    if (
+      isSliceWalletInfrastructureCall({
+        account: descriptor.account,
+        selector: call.selector,
+        target: call.target,
+        wildcard: walletPolicyWildcardTarget
+      })
+    ) {
+      throw new Error(
+        "Wallet policy rules cannot reach the account or its wallet contracts."
+      )
+    }
     if (!isAddressEqual(call.target, walletPolicyWildcardTarget)) continue
     if (call.selector === "0x00000000") {
       throw new Error(
@@ -548,7 +561,7 @@ export const toWalletPermissionPolicies = (
   const normalized = normalizeWalletPolicyDescriptor(descriptor)
   const policies: SliceKernelPolicy[] = [
     {
-      address: sliceWalletKernelAddresses.callPolicyV005,
+      address: sliceWalletKernelAddresses.callPolicy,
       data: encodeAbiParameters(
         [kernelCallPolicyPermissionsAbiParameter],
         [

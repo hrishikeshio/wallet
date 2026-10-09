@@ -274,3 +274,17 @@ export const kernelTimelockPolicyCancelAbi = [
     stateMutability: "nonpayable"
   }
 ] as const
+
+export const kernelTimelockPolicyCreateProposalAbi = [
+  {
+    type: "function",
+    name: "createProposal",
+    inputs: [
+      { name: "id", type: "bytes32" },
+      { name: "proposalCallData", type: "bytes" },
+      { name: "proposalNonce", type: "uint256" }
+    ],
+    outputs: [],
+    stateMutability: "nonpayable"
+  }
+] as const

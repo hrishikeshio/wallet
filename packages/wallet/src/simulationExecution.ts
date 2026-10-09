@@ -62,7 +62,7 @@ export const getSliceWalletSimulationValidatorAddresses = (nonce: bigint) => {
   }
   return [
     sliceWalletKernelAddresses.weightedP256Signer,
-    sliceWalletKernelAddresses.webAuthnSignerV004
+    sliceWalletKernelAddresses.webAuthnSigner
   ] as const
 }
 
@@ -92,7 +92,7 @@ const parseSliceWalletEnableSimulationSignature = (
     const policyPackages = packages.slice(0, -1)
     const signerPackage = packages.at(-1)
     const expectedPolicyModules = [
-      sliceWalletKernelAddresses.callPolicyV005,
+      sliceWalletKernelAddresses.callPolicy,
       sliceWalletKernelAddresses.timestampPolicy,
       ...(policyPackages.length === 3
         ? [sliceWalletKernelAddresses.rateLimitPolicy]

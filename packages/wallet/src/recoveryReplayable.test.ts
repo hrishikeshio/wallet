@@ -4,12 +4,12 @@ import { encodeKernelCalls } from "./kernel/execution"
 import { getKernelPermissionNonceKey } from "./protocol/kernel"
 import {
   attachSliceWalletRecoverySignature,
-  buildRecoveryNoOpCallData,
+  buildRecoveryProposalCall,
   buildRecoveryRotationCalls,
-  encodeRecoveryProposalSignature,
   getSliceWalletRecoveryNonceKey,
   prepareSliceWalletRecoveryExecution,
-  prepareSliceWalletRecoveryProposal
+  prepareSliceWalletRecoveryProposal,
+  sliceWalletRecoveryOperationGas
 } from "./recovery"
 import { getSliceWalletReplayableOperationHash } from "./rotation/operation"
 import type { SliceWalletRotationLog } from "./types/rotation"
@@ -25,19 +25,7 @@ const log: SliceWalletRotationLog = {
   },
   entries: []
 }
-const gas = (fee: bigint) => ({
-  callGasLimit: 700_000n,
-  maxFeePerGas: fee,
-  maxPriorityFeePerGas: 1_000n,
-  preVerificationGas: 150_000n,
-  verificationGasLimit: 3_000_000n
-})
-const chainGas = [
-  { chainId: 1, gas: gas(10_000_000_000n) },
-  { chainId: 10, gas: gas(1_000_000n) },
-  { chainId: 8453, gas: gas(2_000_000n) },
-  { chainId: 42_161, gas: gas(10_000_000n) }
-]
+const chainIds = [1, 10, 8453, 42_161]
 const calls = buildRecoveryRotationCalls({
   credentialIdHash: pad("0x01", { size: 32 }),
   publicKey: `0x04${"11".repeat(64)}`
@@ -48,11 +36,11 @@ const decodeSignature = (signature: Hex) =>
   decodeAbiParameters([{ type: "bytes[]" }], signature)[0]
 
 describe("replayable recovery", () => {
-  test("a proposal is a no-op at the next nonce proposing the one after", () => {
+  test("a proposal is the account's createProposal of the next nonce, at the next nonce", () => {
     const { groups, proposal } = prepareSliceWalletRecoveryProposal({
       account,
       calls,
-      chainGas,
+      chainIds,
       log,
       permissionId
     })
@@ -62,84 +50,89 @@ describe("replayable recovery", () => {
       callData: encodeKernelCalls(calls),
       nonce: (key << 64n) | 1n
     })
-    // Two signatures for four chains: Ethereum, then every rollup.
-    expect(groups.map(({ chainIds }) => chainIds)).toEqual([
-      [1],
-      [10, 8453, 42_161]
-    ])
-    for (const group of groups) {
-      expect(group.userOperation.nonce).toBe(key << 64n)
-      expect(group.userOperation.callData).toBe(buildRecoveryNoOpCallData())
-      expect(group.hash).toBe(
-        getSliceWalletReplayableOperationHash(group.userOperation)
-      )
-    }
+    // One signature for every chain, Ethereum included.
+    expect(groups.map(({ chainIds }) => chainIds)).toEqual([chainIds])
+    const [group] = groups
+    if (group === undefined) throw new Error("missing group")
+    expect(group.userOperation.nonce).toBe(key << 64n)
+    expect(group.userOperation.callData).toBe(
+      encodeKernelCalls([
+        buildRecoveryProposalCall({ ...proposal, permissionId })
+      ])
+    )
+    expect(group.hash).toBe(
+      getSliceWalletReplayableOperationHash(group.userOperation)
+    )
   })
 
-  test("attaching fills the timelock slot for a proposal and leaves the hash alone", () => {
+  test("both operations are free for the account, with fixed limits", () => {
     const { groups, proposal } = prepareSliceWalletRecoveryProposal({
       account,
       calls,
-      chainGas,
+      chainIds,
       log,
       permissionId
     })
-    const group = groups[1]
+    const executions = prepareSliceWalletRecoveryExecution({
+      account,
+      chainIds,
+      proposal
+    })
+    for (const { userOperation } of [...groups, ...executions]) {
+      expect(userOperation).toMatchObject(sliceWalletRecoveryOperationGas)
+    }
+  })
+
+  test("attaching leaves both policy slots empty and the hash alone", () => {
+    const { groups } = prepareSliceWalletRecoveryProposal({
+      account,
+      calls,
+      chainIds,
+      log,
+      permissionId
+    })
+    const [group] = groups
     if (group === undefined) throw new Error("missing group")
     const signed = attachSliceWalletRecoverySignature({
-      proposal,
       signerSignature,
       userOperation: group.userOperation
     })
     expect(decodeSignature(signed.signature)).toEqual([
       "0x",
-      encodeRecoveryProposalSignature(proposal),
+      "0x",
       signerSignature
     ])
     expect(getSliceWalletReplayableOperationHash(signed)).toBe(group.hash)
-    // A proposal must propose the operation's next nonce.
-    expect(() =>
-      attachSliceWalletRecoverySignature({
-        proposal: { ...proposal, nonce: proposal.nonce + 1n },
-        signerSignature,
-        userOperation: group.userOperation
-      })
-    ).toThrow()
   })
 
-  test("an execution runs exactly the proposal, with an empty timelock slot", () => {
+  test("an execution runs exactly the proposal", () => {
     const { proposal } = prepareSliceWalletRecoveryProposal({
       account,
       calls,
-      chainGas,
+      chainIds,
       log,
       permissionId
     })
     const groups = prepareSliceWalletRecoveryExecution({
       account,
-      chainGas,
+      chainIds,
       proposal
     })
+    expect(groups).toHaveLength(1)
     for (const group of groups) {
       expect(group.userOperation.callData).toBe(proposal.callData)
       expect(group.userOperation.nonce).toBe(proposal.nonce)
     }
-    const group = groups[0]
-    if (group === undefined) throw new Error("missing group")
-    expect(
-      decodeSignature(
-        attachSliceWalletRecoverySignature({
-          signerSignature,
-          userOperation: group.userOperation
-        }).signature
-      )
-    ).toEqual(["0x", "0x", signerSignature])
-    // An execution is not a no-op: it can't carry a proposal.
+  })
+
+  test("development and production chains never share an operation", () => {
     expect(() =>
-      attachSliceWalletRecoverySignature({
-        proposal,
-        signerSignature,
-        userOperation: group.userOperation
+      prepareSliceWalletRecoveryProposal({
+        account,
+        calls,
+        chainIds: [8453, 31_337],
+        log,
+        permissionId
       })
     ).toThrow()
   })

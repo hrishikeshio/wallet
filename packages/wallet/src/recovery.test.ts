@@ -5,6 +5,7 @@ import {
   decodeAbiParameters,
   decodeFunctionData,
   encodeAbiParameters,
+  encodeFunctionData,
   hexToBigInt,
   size,
   slice,
@@ -16,6 +17,7 @@ import {
   buildDevicePromotionCalls,
   toSliceWalletDeviceSigner
 } from "./deviceValidator"
+import { encodeKernelCalls } from "./kernel/execution"
 import { encodeSliceWalletRootValidatorData } from "./protocol/accountPrediction"
 import {
   assertRecoveryPermissionInitConfig,
@@ -35,9 +37,9 @@ import {
 import {
   buildRecoveryCancelCall,
   buildRecoveryNoOpCallData,
+  buildRecoveryProposalCall,
   buildRecoveryRotationCalls,
-  encodeRecoveryProposalSignature,
-  encodeRecoveryProposalUserOperationSignature
+  sliceWalletRecoveryOperationGas
 } from "./recovery"
 
 const account = "0x1111111111111111111111111111111111111111"
@@ -84,6 +86,17 @@ const timelockAbi = [
       { name: "nonce", type: "uint256" }
     ],
     name: "cancelProposal",
+    outputs: [],
+    stateMutability: "nonpayable",
+    type: "function"
+  },
+  {
+    inputs: [
+      { name: "id", type: "bytes32" },
+      { name: "proposalCallData", type: "bytes" },
+      { name: "proposalNonce", type: "uint256" }
+    ],
+    name: "createProposal",
     outputs: [],
     stateMutability: "nonpayable",
     type: "function"
@@ -182,18 +195,21 @@ describe("Kernel v4 recovery permission", () => {
     )
   })
 
-  test("limits recovery authority to the no-op and exact root rotation selectors", () => {
+  test("limits recovery authority to proposing and the exact root rotation selectors", () => {
     const policy = createRecoveryCallPolicy()
     const [permissions] = decodeAbiParameters(
       [recoveryCallPolicyParameter],
       policy.data
     )
     expect(permissions).toHaveLength(3)
-    expect(permissions[0]).toMatchObject({
-      selector: "0x00000000",
-      target: zeroAddress,
+    expect(permissions[0]).toEqual({
+      callType: "0x00",
+      rules: [],
+      selector: toFunctionSelector("createProposal(bytes32,bytes,uint256)"),
+      target: sliceWalletKernelAddresses.timelockPolicy,
       valueLimit: 0n
     })
+    expect(permissions.some(({ target }) => target === zeroAddress)).toBe(false)
     expect(permissions.slice(1)).toEqual([
       {
         callType: "0x00",
@@ -293,36 +309,53 @@ describe("Kernel v4 recovery calldata", () => {
   })
 })
 
-describe("Kernel v4 recovery proposal signatures", () => {
-  test("places the proposal in the timelock policy signature slot", () => {
-    const ecdsaSignature = `0x${"aa".repeat(65)}` as const
-    const baseSignature = encodeAbiParameters(
-      [{ name: "signatures", type: "bytes[]" }],
-      [["0x", "0x", ecdsaSignature]]
-    )
-    const signature = encodeRecoveryProposalUserOperationSignature({
+describe("Kernel v4 recovery proposals", () => {
+  test("proposes through the account's own createProposal call", () => {
+    const call = buildRecoveryProposalCall({
       callData: "0x12345678",
       nonce: 42n,
-      signature: baseSignature
+      permissionId: "0x11223344"
     })
-    const [signatures] = decodeAbiParameters(
-      [{ name: "signatures", type: "bytes[]" }],
-      signature
-    )
-    expect(signatures).toEqual([
-      "0x",
-      encodeRecoveryProposalSignature({ callData: "0x12345678", nonce: 42n }),
-      ecdsaSignature
+    expect(call.to).toBe(sliceWalletKernelAddresses.timelockPolicy)
+    expect(call.value).toBe(0n)
+    const decoded = decodeFunctionData({
+      abi: timelockAbi,
+      data: call.data
+    })
+    expect(decoded.functionName).toBe("createProposal")
+    expect(decoded.args).toEqual([
+      `0x11223344${"00".repeat(28)}`,
+      "0x12345678",
+      42n
     ])
   })
 
-  test("rejects signatures outside permission mode", () => {
-    expect(() =>
-      encodeRecoveryProposalUserOperationSignature({
-        callData: "0x12345678",
-        nonce: 42n,
-        signature: concat(["0x00", `0x${"aa".repeat(65)}`])
+  test("is TimelockPolicy's canonical creation calldata", () => {
+    const call = buildRecoveryProposalCall({
+      callData: "0x12345678",
+      nonce: 42n,
+      permissionId: "0x11223344"
+    })
+    // TimelockPolicy.getProposalCreationCallData: execute(single, policy, 0, createProposal(...)).
+    expect(encodeKernelCalls([call])).toBe(
+      encodeFunctionData({
+        abi: executeAbi,
+        args: [
+          `0x${"00".repeat(32)}`,
+          concat([call.to, `0x${"00".repeat(32)}`, call.data])
+        ],
+        functionName: "execute"
       })
-    ).toThrow("permission mode")
+    )
+  })
+
+  test("charges the account nothing, with limits for every chain", () => {
+    expect(sliceWalletRecoveryOperationGas).toEqual({
+      callGasLimit: 2_000_000n,
+      maxFeePerGas: 0n,
+      maxPriorityFeePerGas: 0n,
+      preVerificationGas: 100_000n,
+      verificationGasLimit: 2_000_000n
+    })
   })
 })

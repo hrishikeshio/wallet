@@ -45,7 +45,7 @@ describe("root-equivalent device validator", () => {
       signer.data
     )
 
-    expect(signer.address).toBe(sliceWalletKernelAddresses.webAuthnSignerV004)
+    expect(signer.address).toBe(sliceWalletKernelAddresses.webAuthnSigner)
     expect(publicKey).toEqual({ pubKeyX: 1n, pubKeyY: 2n })
     expect(authenticatorIdHash).toBe(credential.credentialIdHash)
   })
