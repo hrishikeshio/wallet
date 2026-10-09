@@ -59,6 +59,7 @@ import type {
   SliceWalletRotationPayer
 } from "../types/rotation"
 import { prepareSliceWalletRotation, signSliceWalletRotation } from "./change"
+import { createSliceWalletRotationCheckpoints } from "./checkpoint"
 import { getSliceWalletAccountCreation } from "./creation"
 import {
   SliceWalletRotationHistoryError,
@@ -98,6 +99,10 @@ import {
 import { syncSliceWalletRotationLog } from "./sync"
 
 const recoveryPermissionId = "0xabcdef01"
+const userOperationEventTopic = encodeEventTopics({
+  abi: entryPoint09Abi,
+  eventName: "UserOperationEvent"
+})[0]
 /**
  * The account, created with recovery: its guardians' permission, whose key
  * can change the account from the start.
@@ -479,6 +484,10 @@ const createChain = (chainId: number) => {
   }[] = []
   let deployed = false
   let block = 1n
+  /** How far behind the head the chain's finalized block is. */
+  let finalizedLag = 0n
+  /** Where each read of the account's operations started. */
+  const operationLogsFrom: bigint[] = []
   /** Permissions Kernel holds, by id: until a block, when later removed. */
   const validations = new Map<
     string,
@@ -626,10 +635,33 @@ const createChain = (chainId: number) => {
           })
         }
         if (method === "eth_blockNumber") return numberToHex(block)
+        if (method === "eth_getBlockByNumber") {
+          // Only "finalized" is asked for: `finalizedLag` blocks behind the
+          // last complete one (`block` is the one being built).
+          const number =
+            params[0] === "finalized" ? block - 1n - finalizedLag : block
+          return {
+            baseFeePerGas: "0x1",
+            difficulty: "0x0",
+            extraData: "0x",
+            gasLimit: "0x1c9c380",
+            gasUsed: "0x0",
+            hash: pad(numberToHex(number), { size: 32 }),
+            logsBloom: `0x${"00".repeat(256)}`,
+            miner: zeroAddress,
+            nonce: "0x0000000000000000",
+            number: numberToHex(number),
+            parentHash: pad("0x0", { size: 32 }),
+            timestamp: numberToHex(number),
+            transactions: []
+          }
+        }
         if (method === "eth_getLogs") {
           const filter = params[0].topics as (Hex | null)[]
           const from = params[0].fromBlock
           const to = params[0].toBlock
+          if (filter[0] === userOperationEventTopic && from !== "earliest")
+            operationLogsFrom.push(BigInt(from))
           // The relay's bound, as Slice's RPC enforces it.
           if (!isSliceWalletRecoveryDiscoveryLogFilter(params[0]))
             throw new Error("A log query outside the relay's bounds.")
@@ -757,6 +789,22 @@ const createChain = (chainId: number) => {
   return {
     /** The nonce moves with no operation anyone can read. */
     bumpNonce: (key: bigint) => nonces.set(key, (nonces.get(key) ?? 0n) + 1n),
+    /** The last block reorganized away: its operation and its nonce gone. */
+    dropLast: () => {
+      const last = events.findLast(
+        ({ topics }) => topics[0] === userOperationEventTopic
+      )
+      if (last === undefined) return
+      events.splice(events.indexOf(last), 1)
+      transactions.delete(last.transactionHash)
+      const [nonce] = decodeAbiParameters([{ type: "uint256" }], last.data)
+      const { key } = splitKernelNonce(nonce)
+      nonces.set(key, (nonces.get(key) ?? 1n) - 1n)
+    },
+    operationLogsFrom,
+    setFinalizedLag: (lag: bigint) => {
+      finalizedLag = lag
+    },
     chainId,
     client,
     /** Code with no deployment log: another factory, or a pruned node. */
@@ -1956,5 +2004,117 @@ describe("another key holder's replayable operation", () => {
     expect(rebuilt.unreadable.map(({ reason }) => reason)).toEqual([
       expect.stringContaining("isn't a change every chain can run")
     ])
+  })
+})
+
+describe("a device's checkpoint of a chain's history", () => {
+  const createStorage = () => {
+    const values = new Map<string, string>()
+    return {
+      getItem: (key: string) => values.get(key) ?? null,
+      removeItem: (key: string) => {
+        values.delete(key)
+      },
+      setItem: (key: string, value: string) => {
+        values.set(key, value)
+      },
+      values
+    }
+  }
+  const changes = async (count: number) => {
+    let log = emptyLog
+    for (let index = 1; index <= count; index += 1)
+      log = await sign(log, toHex(index, { size: 2 }))
+    return log
+  }
+  const read = (
+    chain: ReturnType<typeof createChain>,
+    checkpoints: ReturnType<typeof createSliceWalletRotationCheckpoints>
+  ) =>
+    reconstructSliceWalletRotationLog({
+      account,
+      chains: targetsOf([chain]),
+      checkpoints,
+      creation
+    })
+
+  test("a later read scans only the blocks after it", async () => {
+    const log = await changes(3)
+    const chain = createChain(8453)
+    chain.setDeployed()
+    chain.include(operationFor(8453, log.entries[0]))
+    chain.include(operationFor(8453, log.entries[1]))
+    const checkpoints = createSliceWalletRotationCheckpoints({
+      account,
+      storage: createStorage()
+    })
+    expect((await read(chain, checkpoints)).log.entries).toHaveLength(2)
+    // The first read covered the whole history, from the deployment.
+    expect(chain.operationLogsFrom).toEqual([1n])
+    const saved = checkpoints.read(8453)
+    expect(saved?.operations).toHaveLength(2)
+    chain.include(operationFor(8453, log.entries[2]))
+    const later = await read(chain, checkpoints)
+    expect(later.unreadable).toEqual([])
+    expect(later.log.entries.map(({ nonce }) => nonce)).toEqual(
+      log.entries.map(({ nonce }) => nonce)
+    )
+    // Only past the checkpoint's block.
+    expect(chain.operationLogsFrom.at(-1)).toBe((saved?.blockNumber ?? 0n) + 1n)
+  })
+
+  test("one the chain's nonces don't bear out is dropped for a whole read, never failed on", async () => {
+    const log = await changes(3)
+    const chain = createChain(8453)
+    chain.setDeployed()
+    for (const entry of log.entries) chain.include(operationFor(8453, entry))
+    const storage = createStorage()
+    const checkpoints = createSliceWalletRotationCheckpoints({
+      account,
+      storage
+    })
+    await read(chain, checkpoints)
+    const saved = checkpoints.read(8453)
+    if (saved === null) throw new Error("Expected a checkpoint.")
+    // A checkpoint short of an operation the chain ran.
+    checkpoints.write({ ...saved, operations: saved.operations.slice(0, 1) })
+    const recovered = await read(chain, checkpoints)
+    expect(recovered.unreadable).toEqual([])
+    expect(recovered.log.entries).toHaveLength(3)
+    // Read whole again, from the deployment, and the checkpoint rebuilt.
+    expect(chain.operationLogsFrom.at(-1)).toBe(1n)
+    expect(checkpoints.read(8453)?.operations).toHaveLength(3)
+    // One that can't be read back counts as none.
+    for (const key of storage.values.keys()) storage.setItem(key, "{")
+    expect(checkpoints.read(8453)).toBeNull()
+    expect((await read(chain, checkpoints)).log.entries).toHaveLength(3)
+  })
+
+  test("holds finalized blocks only, so a reorganized operation never stays in it", async () => {
+    const log = await changes(2)
+    const other = await sign(
+      log.entries.length === 2 ? await changes(1) : log,
+      "0xbeef"
+    )
+    const chain = createChain(8453)
+    chain.setDeployed()
+    chain.include(operationFor(8453, log.entries[0]))
+    chain.include(operationFor(8453, log.entries[1]))
+    // The head moved past the last operation's block, but not finality.
+    chain.setFinalizedLag(1n)
+    const checkpoints = createSliceWalletRotationCheckpoints({
+      account,
+      storage: createStorage()
+    })
+    expect((await read(chain, checkpoints)).log.entries).toHaveLength(2)
+    const saved = checkpoints.read(8453)
+    // The second operation's block isn't final: it isn't in the checkpoint.
+    expect(saved?.operations).toHaveLength(1)
+    // That block reorganizes away; another operation takes its nonce.
+    chain.dropLast()
+    chain.include(operationFor(8453, other.entries[1]))
+    const after = await read(chain, checkpoints)
+    expect(after.unreadable).toEqual([])
+    expect(after.log.entries[1]?.callData).toBe(other.entries[1]?.callData)
   })
 })

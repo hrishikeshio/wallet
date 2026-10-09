@@ -46,6 +46,7 @@ import {
 } from "../recovery"
 import { parseSliceWalletRecoveryCode } from "../recoveryCode"
 import { getSliceWalletCredentialIdHash } from "../registry"
+import { createSliceWalletRotationCheckpoints } from "../rotation/checkpoint"
 import { getSliceWalletAccountCreation } from "../rotation/creation"
 import {
   appendSliceWalletRotationEntry,
@@ -383,6 +384,9 @@ export const createSliceWalletRecoveryRuntime = async ({
     index: BigInt(accountIndex),
     initConfig: initialConfig
   })
+  // This browser's checkpoints of each chain's history, beside the session:
+  // a later step reads only what the chains ran since.
+  const checkpoints = createSliceWalletRotationCheckpoints({ account, storage })
 
   const chains = await Promise.all(
     chainIds.map((chainId) =>
@@ -608,6 +612,7 @@ export const createSliceWalletRecoveryRuntime = async ({
         chainId,
         client: publicClient
       })),
+      checkpoints,
       creation
     })
     if (rebuilt.unreadable.length > 0)

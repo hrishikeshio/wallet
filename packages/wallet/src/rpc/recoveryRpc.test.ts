@@ -12,7 +12,11 @@ import {
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { privateKeyToAccount } from "viem/accounts"
 import { sliceWalletKernelAddresses } from "../protocol/constants"
-import { kernelFactoryAbi } from "../protocol/kernel/abi"
+import {
+  kernelFactoryAbi,
+  kernelValidationInfoAbi
+} from "../protocol/kernel/abi"
+import { getKernelPermissionValidationId } from "../protocol/kernel/permissionState"
 import { parseJsonRpcPayload } from "./readPayload"
 import {
   isSliceWalletRecoveryDiscoveryLogFilter,
@@ -438,5 +442,30 @@ describe("finding a recovery wallet's accounts through Slice's RPC", () => {
       expect(request("eth_getLogs", [filter])).toBeNull()
     }
     expect(request("eth_getTransactionByHash", ["0x12"])).toBeNull()
+  })
+})
+
+describe("telling an app's replayable operation apart through Slice's RPC", () => {
+  it("reads a permission as Kernel held it at the operation's block", () => {
+    // History reads prove an app's key foreign from Kernel's record of it at
+    // the block its operation ran in: the relay must serve that past state.
+    const call = (block: string) => ({
+      id: 1,
+      jsonrpc: "2.0",
+      method: "eth_call",
+      params: [
+        {
+          data: encodeFunctionData({
+            abi: kernelValidationInfoAbi,
+            args: [getKernelPermissionValidationId("0x99999999")],
+            functionName: "validationInfo"
+          }),
+          to: account
+        },
+        block
+      ]
+    })
+    for (const block of ["0x1", numberToHex(21_000_000), "latest"])
+      expect(parseJsonRpcPayload(call(block) as never)).not.toBeNull()
   })
 })

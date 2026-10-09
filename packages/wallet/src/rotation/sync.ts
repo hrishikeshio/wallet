@@ -9,6 +9,7 @@ import type {
   SliceWalletReplayableUserOperation,
   SliceWalletRotationChainOutcome,
   SliceWalletRotationChainState,
+  SliceWalletRotationCheckpoints,
   SliceWalletRotationEntry,
   SliceWalletRotationLog,
   SliceWalletRotationTarget
@@ -108,11 +109,14 @@ const describe = (error: unknown) =>
  * bundle. Stops at the first entry the chain can't take.
  */
 export const syncSliceWalletRotationChain = async ({
+  checkpoints,
   groupOf = getSliceWalletRotationGroup,
   history,
   log,
   target
 }: {
+  /** This device's checkpoints, for a history read here. */
+  checkpoints?: SliceWalletRotationCheckpoints
   groupOf?: (chainId: number) => string
   /** The chain's own history, when already read; read here otherwise. */
   history?: readonly SliceWalletReplayableUserOperation[]
@@ -134,6 +138,7 @@ export const syncSliceWalletRotationChain = async ({
       (await readSliceWalletChainRotations({
         account: log.account,
         chainId,
+        ...(checkpoints === undefined ? {} : { checkpoints }),
         client,
         creation: log.creation,
         keys: getSliceWalletRotationLogKeys(log.entries)
@@ -260,11 +265,14 @@ export const syncSliceWalletRotationChain = async ({
  * each chain can include the change.
  */
 export const syncSliceWalletRotationLog = ({
+  checkpoints,
   groupOf,
   histories,
   log,
   targets
 }: {
+  /** This device's checkpoints, for the chains whose history isn't given. */
+  checkpoints?: SliceWalletRotationCheckpoints
   groupOf?: (chainId: number) => string
   /** Each chain's own history, when already read. */
   histories?: readonly SliceWalletChainRotationHistory[]
@@ -277,6 +285,7 @@ export const syncSliceWalletRotationLog = ({
         ({ chainId }) => chainId === target.chainId
       )?.operations
       return syncSliceWalletRotationChain({
+        ...(checkpoints === undefined ? {} : { checkpoints }),
         ...(groupOf === undefined ? {} : { groupOf }),
         ...(history === undefined ? {} : { history }),
         log,

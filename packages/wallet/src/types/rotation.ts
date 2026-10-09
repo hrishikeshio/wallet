@@ -152,3 +152,33 @@ export type SliceWalletRotationChainOutcome = {
     | "unpaid"
     | "unsigned"
 }
+
+/** One of the account's changes a chain ran, where it ran. */
+export type SliceWalletRotationCheckpointOperation = {
+  blockNumber: bigint
+  /** Whether its calls ran (a reverted change still used its nonce). */
+  success: boolean
+  userOperation: SliceWalletReplayableUserOperation
+}
+
+/**
+ * A chain's history of the account's changes up to a finalized block, as
+ * this device read and verified it whole: a later read scans only the
+ * blocks after it. Finalized blocks never reorganize, so it stays true.
+ */
+export type SliceWalletRotationCheckpoint = {
+  /** The finalized block it covers, inclusive. */
+  blockNumber: bigint
+  chainId: number
+  operations: readonly SliceWalletRotationCheckpointOperation[]
+}
+
+/**
+ * Where a device keeps one account's checkpoints: its own storage, trusted
+ * by it alone and never shared.
+ */
+export type SliceWalletRotationCheckpoints = {
+  discard: (chainId: number) => void
+  read: (chainId: number) => SliceWalletRotationCheckpoint | null
+  write: (checkpoint: SliceWalletRotationCheckpoint) => void
+}

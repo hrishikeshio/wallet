@@ -1069,6 +1069,13 @@ describe("recovery runtime", () => {
     expect(execution?.callData).toBe(pending.proposal.callData)
     expect(execution?.nonce).toBe(BigInt(pending.proposal.nonce))
     expect(readSession(storage)?.accounts[0]?.phase).toBe("rotation_proposed")
+    // Ethereum's history, read whole, is checkpointed: the next step reads
+    // only past it. (Base had no account to read yet.)
+    expect(
+      storage.getItem(
+        `slice-wallet-rotation-checkpoint:${keyAccount.toLowerCase()}:${mainnet.id}`
+      )
+    ).not.toBeNull()
     const waiting = await runtime.getStatus()
     expect(waiting.chains.map(({ request }) => request)).toEqual([
       "proposed",

@@ -12,6 +12,7 @@ import {
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import {
+  getBlock,
   getBlockNumber,
   getChainId,
   getCode,
@@ -38,6 +39,8 @@ import type {
   SliceWalletAccountCreation,
   SliceWalletChainRotationHistory,
   SliceWalletReplayableUserOperation,
+  SliceWalletRotationCheckpointOperation,
+  SliceWalletRotationCheckpoints,
   SliceWalletRotationEntry,
   SliceWalletRotationLog
 } from "../types/rotation"
@@ -287,6 +290,8 @@ export const readSliceWalletChainRotations = async (parameters: {
   account: Address
   /** For errors; the client's chain. */
   chainId?: number
+  /** This device's checkpoints: a read starts after one when it can. */
+  checkpoints?: SliceWalletRotationCheckpoints
   client: SliceWalletPublicClient
   /** How the account was created: the change keys it installs. */
   creation?: SliceWalletAccountCreation
@@ -295,15 +300,20 @@ export const readSliceWalletChainRotations = async (parameters: {
 }): Promise<SliceWalletReplayableUserOperation[]> =>
   (await readChainHistory(parameters)).operations
 
+/** A checkpoint the chain's nonces don't bear out: it is dropped. */
+class SliceWalletStaleCheckpointError extends Error {}
+
 const readChainHistory = async ({
   account,
   chainId,
+  checkpoints,
   client,
   creation,
   keys = []
 }: {
   account: Address
   chainId?: number
+  checkpoints?: SliceWalletRotationCheckpoints
   client: SliceWalletPublicClient
   creation?: SliceWalletAccountCreation
   keys?: readonly bigint[]
@@ -335,16 +345,17 @@ const readChainHistory = async ({
   // installs. An operation on any of them is part of the history, and must
   // be a change every chain can run. A key outside them is the account's
   // too, unless the chain proves it an app's or an agent's.
-  const changeKeys = new Set<bigint>([
+  const baseKeys = [
     getKernelReplayableRootNonceKey(),
     ...keys,
     ...(creation === undefined
       ? []
       : readInstalls(() => getSliceWalletCreationInstallKeys(creation)))
-  ])
+  ]
   const deployed = code !== undefined && code !== "0x"
   if (!deployed) {
     // No code: nothing ever ran, unless a nonce says otherwise.
+    const changeKeys = new Set(baseKeys)
     const counts = new Map<bigint, bigint>()
     await assertNonces({ account, client, counts, fail, keys: [...changeKeys] })
     return { changeKeys, counts, operations: [] }
@@ -360,112 +371,206 @@ const readChainHistory = async ({
     getBlockNumber,
     "getBlockNumber"
   )({ cacheTime: 0 })
-  // Window by window, each within the relay's bound; any failure fails all.
-  const windows: { fromBlock: bigint; toBlock: bigint }[] = []
-  for (
-    let from = deployment.blockNumber;
-    from <= head;
-    from += sliceWalletRotationLogBlockSpan
-  ) {
-    const to = from + sliceWalletRotationLogBlockSpan - 1n
-    windows.push({ fromBlock: from, toBlock: to < head ? to : head })
-  }
-  const events = (
-    await Promise.all(
-      windows.map((window) =>
-        getAction(
-          client,
-          getLogs,
-          "getLogs"
-        )({
-          address: entryPoint09Address,
-          args: { sender: account },
-          event: userOperationEvent,
-          ...window
-        })
-      )
-    )
-  ).flat()
-  const replayable = events
-    .filter(
-      ({ args }) =>
-        args.nonce !== undefined &&
-        isKernelReplayableValidationMode(
-          decodeKernelNonce(args.nonce).validationMode
-        )
-    )
-    .sort((left, right) => {
-      const leftBlock = left.blockNumber ?? 0n
-      const rightBlock = right.blockNumber ?? 0n
-      return leftBlock === rightBlock
-        ? (left.logIndex ?? 0) - (right.logIndex ?? 0)
-        : leftBlock < rightBlock
-          ? -1
-          : 1
-    })
-  const operations: SliceWalletReplayableUserOperation[] = []
-  const counts = new Map<bigint, bigint>()
-  const count = (key: bigint) => counts.set(key, (counts.get(key) ?? 0n) + 1n)
-  for (const event of replayable) {
-    if (event.transactionHash === null || event.blockNumber === null)
-      return fail("A replayable operation isn't mined yet.")
-    const transaction = await getAction(
-      client,
-      getTransaction,
-      "getTransaction"
-    )({ hash: event.transactionHash })
-    const { portable, userOperation: operation } = decodeReplayableOperation({
-      account,
-      chainId: await chainIdOf(),
-      fail,
-      transaction,
-      userOperationHash: event.args.userOpHash as Hex
-    })
-    const key = splitKernelNonce(operation.nonce).key
-    if (!changeKeys.has(key)) {
-      // Another permission's own operation (an app's or an agent's key): not
-      // the account's history.
-      if (
-        await isForeignPermission({
-          account,
-          blockNumber: event.blockNumber,
-          client,
-          nonce: operation.nonce
-        })
-      )
-        continue
-      changeKeys.add(key)
+
+  /** Every replayable operation of the account from `fromBlock` on, in order. */
+  const scan = async (fromBlock: bigint) => {
+    // Window by window, each within the relay's bound; any failure fails all.
+    const windows: { fromBlock: bigint; toBlock: bigint }[] = []
+    for (
+      let from = fromBlock;
+      from <= head;
+      from += sliceWalletRotationLogBlockSpan
+    ) {
+      const to = from + sliceWalletRotationLogBlockSpan - 1n
+      windows.push({ fromBlock: from, toBlock: to < head ? to : head })
     }
-    if (
-      !isAccountChange({
-        chainId: await chainIdOf(),
-        portable,
-        userOperation: operation
-      })
-    )
-      return fail(
-        `The operation at nonce ${operation.nonce} (key ${toHex(key)}) is the account's, but isn't a change every chain can run.`
+    const events = (
+      await Promise.all(
+        windows.map((window) =>
+          getAction(
+            client,
+            getLogs,
+            "getLogs"
+          )({
+            address: entryPoint09Address,
+            args: { sender: account },
+            event: userOperationEvent,
+            ...window
+          })
+        )
       )
-    // What a change installs signs for the account from then on.
-    if (event.args.success === true)
+    )
+      .flat()
+      .filter(
+        ({ args }) =>
+          args.nonce !== undefined &&
+          isKernelReplayableValidationMode(
+            decodeKernelNonce(args.nonce).validationMode
+          )
+      )
+      .sort((left, right) => {
+        const leftBlock = left.blockNumber ?? 0n
+        const rightBlock = right.blockNumber ?? 0n
+        return leftBlock === rightBlock
+          ? (left.logIndex ?? 0) - (right.logIndex ?? 0)
+          : leftBlock < rightBlock
+            ? -1
+            : 1
+      })
+    const scanned: (SliceWalletRotationCheckpointOperation & {
+      portable: boolean
+    })[] = []
+    for (const event of events) {
+      if (event.transactionHash === null || event.blockNumber === null)
+        return fail("A replayable operation isn't mined yet.")
+      const transaction = await getAction(
+        client,
+        getTransaction,
+        "getTransaction"
+      )({ hash: event.transactionHash })
+      const { portable, userOperation } = decodeReplayableOperation({
+        account,
+        chainId: await chainIdOf(),
+        fail,
+        transaction,
+        userOperationHash: event.args.userOpHash as Hex
+      })
+      scanned.push({
+        blockNumber: event.blockNumber,
+        portable,
+        success: event.args.success === true,
+        userOperation
+      })
+    }
+    return scanned
+  }
+
+  /**
+   * The history from what this device verified before (`saved`) and what
+   * the chain ran since (`scanned`), cross-checked against EntryPoint's
+   * nonces on every change key; `onMismatch` decides what a mismatch means.
+   */
+  const assemble = async (
+    saved: readonly SliceWalletRotationCheckpointOperation[],
+    scanned: Awaited<ReturnType<typeof scan>>,
+    onMismatch: (message: string) => never
+  ) => {
+    const changeKeys = new Set(baseKeys)
+    const history: SliceWalletRotationCheckpointOperation[] = []
+    const counts = new Map<bigint, bigint>()
+    const count = (key: bigint) => counts.set(key, (counts.get(key) ?? 0n) + 1n)
+    const accept = (operation: SliceWalletRotationCheckpointOperation) => {
+      const { success, userOperation } = operation
+      changeKeys.add(splitKernelNonce(userOperation.nonce).key)
+      history.push(operation)
+      count(splitKernelNonce(userOperation.nonce).key)
+      if (!success) return
+      // What a change installs signs for the account from then on, and its
+      // burns move their keys: only when its calls ran.
       for (const installed of readInstalls(() =>
-        getSliceWalletChangeInstallKeys(operation)
+        getSliceWalletChangeInstallKeys(userOperation)
       ))
         changeKeys.add(installed)
-    operations.push(operation)
-    count(splitKernelNonce(operation.nonce).key)
-    // A burn moves its key only when the operation's calls ran.
-    if (event.args.success === true)
       for (const burned of getSliceWalletRotationEntryBurns({
-        callData: operation.callData,
-        nonce: operation.nonce,
+        callData: userOperation.callData,
+        nonce: userOperation.nonce,
         operations: []
       }))
         count(burned)
+    }
+    for (const operation of saved) accept(operation)
+    for (const { portable, ...operation } of scanned) {
+      const { userOperation } = operation
+      const key = splitKernelNonce(userOperation.nonce).key
+      // Another permission's own operation (an app's or an agent's key): not
+      // the account's history.
+      if (
+        !changeKeys.has(key) &&
+        (await isForeignPermission({
+          account,
+          blockNumber: operation.blockNumber,
+          client,
+          nonce: userOperation.nonce
+        }))
+      )
+        continue
+      if (
+        !isAccountChange({
+          chainId: await chainIdOf(),
+          portable,
+          userOperation
+        })
+      )
+        return fail(
+          `The operation at nonce ${userOperation.nonce} (key ${toHex(key)}) is the account's, but isn't a change every chain can run.`
+        )
+      accept(operation)
+    }
+    // Every change key is cross-checked, whether or not anything ran on it.
+    await assertNonces({
+      account,
+      client,
+      counts,
+      fail: onMismatch,
+      keys: [...changeKeys]
+    })
+    return { changeKeys, counts, history }
   }
-  // Every change key is cross-checked, whether or not anything ran on it.
-  await assertNonces({ account, client, counts, fail, keys: [...changeKeys] })
-  return { changeKeys, counts, operations }
+
+  // Only the blocks after what this device verified before, when it has a
+  // checkpoint here; one the chain's nonces don't bear out is dropped for a
+  // whole read, never failed on.
+  const checkpointChainId = checkpoints === undefined ? null : await chainIdOf()
+  const checkpoint =
+    checkpointChainId === null
+      ? null
+      : (checkpoints?.read(checkpointChainId) ?? null)
+  let assembled: Awaited<ReturnType<typeof assemble>> | null = null
+  if (checkpoint !== null && checkpoint.blockNumber <= head) {
+    const from = checkpoint.blockNumber + 1n
+    try {
+      assembled = await assemble(
+        checkpoint.operations,
+        await scan(
+          from > deployment.blockNumber ? from : deployment.blockNumber
+        ),
+        (message) => {
+          throw new SliceWalletStaleCheckpointError(message)
+        }
+      )
+    } catch (error) {
+      if (!(error instanceof SliceWalletStaleCheckpointError)) throw error
+    }
+  }
+  if (assembled === null) {
+    if (checkpoint !== null && checkpointChainId !== null)
+      checkpoints?.discard(checkpointChainId)
+    assembled = await assemble([], await scan(deployment.blockNumber), fail)
+  }
+  // What is final now starts the next read: finalized blocks never
+  // reorganize, so what they hold stays the chain's history.
+  if (checkpoints !== undefined && checkpointChainId !== null) {
+    const finalized = await getAction(
+      client,
+      getBlock,
+      "getBlock"
+    )({ blockTag: "finalized" })
+      .then(({ number }) => number)
+      .catch(() => null)
+    if (finalized !== null && finalized <= head)
+      checkpoints.write({
+        blockNumber: finalized,
+        chainId: checkpointChainId,
+        operations: assembled.history.filter(
+          ({ blockNumber }) => blockNumber <= finalized
+        )
+      })
+  }
+  return {
+    changeKeys: assembled.changeKeys,
+    counts: assembled.counts,
+    operations: assembled.history.map(({ userOperation }) => userOperation)
+  }
 }
 
 /**
@@ -684,6 +789,7 @@ export const reconstructSliceWalletRotationLog = async ({
   account,
   anchorChainIds = [],
   chains,
+  checkpoints,
   creation,
   groupOf,
   journal = []
@@ -694,6 +800,8 @@ export const reconstructSliceWalletRotationLog = async ({
     chainId: number
     client: SliceWalletPublicClient
   }[]
+  /** This device's checkpoints: each chain's read starts after its own. */
+  checkpoints?: SliceWalletRotationCheckpoints
   creation: SliceWalletAccountCreation
   groupOf?: (chainId: number) => string
   journal?: readonly SliceWalletRotationEntry[]
@@ -715,6 +823,7 @@ export const reconstructSliceWalletRotationLog = async ({
           ...(await readChainHistory({
             account,
             chainId,
+            ...(checkpoints === undefined ? {} : { checkpoints }),
             client,
             creation,
             keys: baseKeys
