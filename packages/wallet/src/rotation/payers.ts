@@ -32,7 +32,10 @@ import type {
   SliceWalletRotationPayer
 } from "../types/rotation"
 import { assertSliceWalletAccountCreation } from "./creation"
-import { SliceWalletRotationUnfundedError } from "./errors"
+import {
+  SliceWalletRotationRelayRequiredError,
+  SliceWalletRotationUnfundedError
+} from "./errors"
 import {
   assertSliceWalletReplayableUserOperation,
   getSliceWalletReplayableEntryPointHash,
@@ -271,6 +274,13 @@ export const createSliceWalletBundlerRotationPayer = ({
   return {
     submit: async (userOperation) => {
       assertPayableOperation({ account, chainId, userOperation })
+      // A bundler is paid through the operation's fee: one that charges
+      // nothing (a recovery operation) needs a payer that sends handleOps.
+      if (userOperation.maxFeePerGas === 0n)
+        throw new SliceWalletRotationRelayRequiredError({
+          chainId,
+          message: `The entry charges no fee, so a bundler won't include it on chain ${chainId}: it needs a payer that sends handleOps itself.`
+        })
       const [balance, deposit] = await Promise.all([
         getAction(
           client,

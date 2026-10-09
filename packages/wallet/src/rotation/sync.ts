@@ -15,7 +15,10 @@ import type {
   SliceWalletRotationTarget
 } from "../types/rotation"
 import { assertSliceWalletAccountCreation } from "./creation"
-import { SliceWalletRotationUnfundedError } from "./errors"
+import {
+  SliceWalletRotationRelayRequiredError,
+  SliceWalletRotationUnfundedError
+} from "./errors"
 import {
   assertSliceWalletRotationLog,
   getSliceWalletRotationLogKeys,
@@ -220,6 +223,8 @@ export const syncSliceWalletRotationChain = async ({
     } catch (error) {
       if (error instanceof SliceWalletRotationUnfundedError)
         return outcome("unfunded", error.message)
+      if (error instanceof SliceWalletRotationRelayRequiredError)
+        return outcome("blocked", error.message)
       const consumed = await getKernelEntryPointNonce({
         account: log.account,
         client,

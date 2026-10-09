@@ -380,7 +380,12 @@ export const adaptSliceWalletReplayableSignature = ({
   }
 }
 
-/** The entry's operation for a chain, signed for it; null when unsigned there. */
+/**
+ * The entry's operation for a chain, signed for it; null when unsigned there.
+ * Its group's operation, or else one that charges the account nothing (a
+ * recovery operation): with no fee to suit, it fits every chain, whatever
+ * group it was signed or read back under.
+ */
 export const getSliceWalletRotationOperation = ({
   chainId,
   entry,
@@ -391,9 +396,11 @@ export const getSliceWalletRotationOperation = ({
   groupOf?: (chainId: number) => string
 }): SliceWalletReplayableUserOperation | null => {
   const group = groupOf(chainId)
-  const operation = entry.operations.find(
-    (candidate) => candidate.group === group
-  )
+  const operation =
+    entry.operations.find((candidate) => candidate.group === group) ??
+    entry.operations.find(
+      ({ userOperation }) => userOperation.maxFeePerGas === 0n
+    )
   if (operation === undefined) return null
   return {
     ...operation.userOperation,

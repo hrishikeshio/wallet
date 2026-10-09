@@ -130,6 +130,8 @@ export type SliceWalletRotationTarget = {
  * - `unpaid`: no payer for this chain.
  * - `unsigned`: the next entry has no operation for this chain's group.
  * - `unfunded`: the payer can't cover the next entry's prefund there.
+ * - `blocked`: the next entry charges no fee (a recovery operation) and the
+ *   payer can't send it; every later entry waits behind it there.
  * - `failed`: sending the next entry failed (see `error`).
  * - `diverged`: see `SliceWalletRotationChainPlan`.
  * `applied` counts the entries applied there, in order; `reverted` lists
@@ -141,6 +143,7 @@ export type SliceWalletRotationChainOutcome = {
   error?: string
   reverted?: readonly number[]
   status:
+    | "blocked"
     | "diverged"
     | "failed"
     | "synced"

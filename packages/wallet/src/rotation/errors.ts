@@ -19,6 +19,21 @@ export class SliceWalletRotationUnfundedError extends Error {
 }
 
 /**
+ * Raised by a payer that can't send an operation charging no fee (a
+ * recovery operation): a bundler is paid through the fee, so only a payer
+ * that sends handleOps itself can include it. Until one does, every later
+ * entry waits on that chain.
+ */
+export class SliceWalletRotationRelayRequiredError extends Error {
+  readonly chainId: number
+  constructor({ chainId, message }: { chainId: number; message: string }) {
+    super(message)
+    this.chainId = chainId
+    this.name = "SliceWalletRotationRelayRequiredError"
+  }
+}
+
+/**
  * Raised when a chain's history of the account's replayable operations
  * can't be read whole: a read failed, the account has code but no
  * deployment to start from, an operation isn't a rotation, or the

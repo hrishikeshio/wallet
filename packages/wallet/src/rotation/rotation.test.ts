@@ -36,6 +36,7 @@ import {
   kernelEntryPointNonceAbi,
   splitKernelNonce
 } from "../protocol/kernel"
+import { sliceWalletRecoveryOperationGas } from "../recovery"
 import { isSliceWalletRecoveryDiscoveryLogFilter } from "../rpc/recoveryRpc"
 import type {
   SliceWalletAccountCreation,
@@ -48,6 +49,7 @@ import { prepareSliceWalletRotation, signSliceWalletRotation } from "./change"
 import { getSliceWalletAccountCreation } from "./creation"
 import {
   SliceWalletRotationHistoryError,
+  SliceWalletRotationRelayRequiredError,
   SliceWalletRotationUnfundedError
 } from "./errors"
 import {
@@ -72,6 +74,7 @@ import {
   toSliceWalletReplayableViemUserOperation
 } from "./operation"
 import {
+  createSliceWalletBundlerRotationPayer,
   createSliceWalletEoaRotationPayer,
   SliceWalletRotationPayerRefusalError
 } from "./payers"
@@ -1439,5 +1442,125 @@ describe("an operation read back from its transaction", () => {
         readSliceWalletChainRotations({ account, client: chain.client })
       ).rejects.toThrow(SliceWalletRotationHistoryError)
     }
+  })
+})
+
+describe("zero-fee entries in the shared log", () => {
+  const recovery = {
+    kind: "permission",
+    permissionId: recoveryPermissionId
+  } as const
+  /** A recovery operation: one "all" group, charging the account nothing. */
+  const recoveryEntry = (log: SliceWalletRotationLog, callData: Hex) =>
+    signSliceWalletRotation({
+      groups: prepareSliceWalletReplayableOperationGroups({
+        account,
+        callData,
+        chainGas: [1, 10, 8453, 42_161].map((chainId) => ({
+          chainId,
+          gas: sliceWalletRecoveryOperationGas
+        })),
+        groupOf: () => "all",
+        nonce: getSliceWalletRotationNextNonce({
+          authority: recovery,
+          entries: log.entries
+        })
+      }),
+      log,
+      sign: fakeSign
+    })
+
+  test("a zero-fee operation fits every chain, whatever group it carries", async () => {
+    const log = await sign(
+      await recoveryEntry(await sign(emptyLog, "0x01"), "0x0b0b"),
+      "0x02"
+    )
+    const [, zeroFee] = log.entries
+    for (const chainId of [1, 10, 8453, 42_161])
+      expect(
+        operationFor(chainId, zeroFee).maxFeePerGas,
+        `chain ${chainId}`
+      ).toBe(0n)
+    // A fee-paying entry still needs its own group's operation.
+    expect(
+      getSliceWalletRotationOperation({
+        chainId: 1,
+        entry: {
+          ...(log.entries[0] as SliceWalletRotationLog["entries"][number]),
+          operations:
+            log.entries[0]?.operations.filter(({ group }) => group !== "l1") ??
+            []
+        }
+      })
+    ).toBeNull()
+    const chains = [createChain(1), createChain(8453)]
+    expect(
+      (
+        await syncSliceWalletRotationLog({ log, targets: targetsOf(chains) })
+      ).map(({ applied, status }) => [status, applied])
+    ).toEqual([
+      ["synced", 3],
+      ["synced", 3]
+    ])
+  })
+
+  test("a zero-fee operation read back under one chain's group serves the others", async () => {
+    const log = await recoveryEntry(emptyLog, "0x0b0b")
+    const ethereum = createChain(1)
+    const arbitrum = createChain(42_161)
+    await syncSliceWalletRotationLog({ log, targets: targetsOf([ethereum]) })
+    // Rebuilt from Ethereum alone, the operation is labelled "l1"; Arbitrum,
+    // a rollup, takes it all the same.
+    const rebuilt = await reconstructSliceWalletRotationLog({
+      account,
+      anchorChainIds: [1],
+      chains: [ethereum, arbitrum].map(({ chainId, client }) => ({
+        chainId,
+        client
+      })),
+      creation
+    })
+    expect(
+      rebuilt.log.entries[0]?.operations.map(({ group }) => group)
+    ).toEqual(["l1"])
+    const [, outcome] = await syncSliceWalletRotationLog({
+      log: rebuilt.log,
+      targets: targetsOf([ethereum, arbitrum])
+    })
+    expect(outcome).toMatchObject({ applied: 1, status: "synced" })
+  })
+
+  test("a payer through a bundler reports the chain blocked behind one, never done", async () => {
+    const log = await sign(
+      await recoveryEntry(await sign(emptyLog, "0x01"), "0x0b0b"),
+      "0x02"
+    )
+    const chain = createChain(8453)
+    chain.setDeployed()
+    const bundlerRequests: string[] = []
+    const payer = createSliceWalletBundlerRotationPayer({
+      account,
+      chainId: 8453,
+      client: chain.client,
+      transport: custom({
+        async request({ method }) {
+          bundlerRequests.push(method)
+          throw new Error("The bundler was never meant to be reached.")
+        }
+      })
+    })
+    const zeroFee = operationFor(8453, log.entries[1])
+    await expect(payer.submit(zeroFee)).rejects.toBeInstanceOf(
+      SliceWalletRotationRelayRequiredError
+    )
+    // The fee-paying entry before it goes through as usual.
+    chain.include(operationFor(8453, log.entries[0]))
+    const [outcome] = await syncSliceWalletRotationLog({
+      log,
+      targets: [{ chainId: 8453, client: chain.client, payer }]
+    })
+    expect(outcome).toMatchObject({ applied: 1, status: "blocked" })
+    expect(outcome?.error).toContain("charges no fee")
+    expect(bundlerRequests).toEqual([])
   })
 })
