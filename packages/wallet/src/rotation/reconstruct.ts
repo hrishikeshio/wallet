@@ -1,7 +1,5 @@
 import {
   type Address,
-  type BlockNumber,
-  type BlockTag,
   decodeFunctionData,
   getAbiItem,
   type Hex,
@@ -10,9 +8,10 @@ import {
   slice
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { getLogs, getTransaction } from "viem/actions"
+import { getBlockNumber, getLogs, getTransaction } from "viem/actions"
 import { getAction } from "viem/utils"
 import { decodeKernelNonce, kernelValidationMode } from "../protocol/kernel"
+import { sliceWalletRotationLogBlockSpan } from "../rpc/recoveryRpc"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
   SliceWalletAccountCreation,
@@ -21,6 +20,7 @@ import type {
   SliceWalletRotationEntry,
   SliceWalletRotationLog
 } from "../types/rotation"
+import { findSliceWalletAccountDeployment } from "./creation"
 import {
   appendSliceWalletRotationEntry,
   assertSliceWalletRotationLog,
@@ -45,23 +45,45 @@ const unpack = (packed: Hex) => ({
 export const readSliceWalletChainRotations = async ({
   account,
   client,
-  fromBlock = "earliest"
+  fromBlock
 }: {
   account: Address
   client: SliceWalletPublicClient
-  fromBlock?: BlockNumber | BlockTag
+  /** Where to start; the account's deployment when absent. */
+  fromBlock?: bigint
 }): Promise<SliceWalletReplayableUserOperation[]> => {
-  const events = await getAction(
-    client,
-    getLogs,
-    "getLogs"
-  )({
-    address: entryPoint09Address,
-    args: { sender: account },
-    event: userOperationEvent,
-    fromBlock,
-    toBlock: "latest"
-  })
+  const start =
+    fromBlock ??
+    (await findSliceWalletAccountDeployment({ account, client }))?.blockNumber
+  // No deployment: no operation ever ran.
+  if (start === undefined) return []
+  const head = await getAction(client, getBlockNumber, "getBlockNumber")({})
+  // Window by window, each within the relay's bound.
+  const windows: { fromBlock: bigint; toBlock: bigint }[] = []
+  for (
+    let from = start;
+    from <= head;
+    from += sliceWalletRotationLogBlockSpan
+  ) {
+    const to = from + sliceWalletRotationLogBlockSpan - 1n
+    windows.push({ fromBlock: from, toBlock: to < head ? to : head })
+  }
+  const events = (
+    await Promise.all(
+      windows.map((window) =>
+        getAction(
+          client,
+          getLogs,
+          "getLogs"
+        )({
+          address: entryPoint09Address,
+          args: { sender: account },
+          event: userOperationEvent,
+          ...window
+        })
+      )
+    )
+  ).flat()
   const replayable = events
     .filter(
       ({ args }) =>
@@ -322,7 +344,7 @@ export const reconstructSliceWalletRotationLog = async ({
   chains: readonly {
     chainId: number
     client: SliceWalletPublicClient
-    fromBlock?: BlockNumber | BlockTag
+    fromBlock?: bigint
   }[]
   creation: SliceWalletAccountCreation
   groupOf?: (chainId: number) => string

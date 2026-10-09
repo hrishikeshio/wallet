@@ -4,6 +4,7 @@ import {
   encodeEventTopics,
   encodeFunctionData,
   getAbiItem,
+  numberToHex,
   pad,
   serializeTransaction,
   toEventSelector
@@ -15,7 +16,8 @@ import { kernelFactoryAbi } from "../protocol/kernel/abi"
 import { parseJsonRpcPayload } from "./readPayload"
 import {
   isSliceWalletRecoveryDiscoveryLogFilter,
-  isSliceWalletRecoveryRawTransaction
+  isSliceWalletRecoveryRawTransaction,
+  sliceWalletRotationLogBlockSpan
 } from "./recoveryRpc"
 
 const signer = privateKeyToAccount(`0x${"33".repeat(32)}`)
@@ -119,6 +121,89 @@ describe("recovery transactions through Slice's RPC", () => {
       expect(
         isSliceWalletRecoveryRawTransaction(await signed(transaction))
       ).toBe(false)
+  })
+
+  it("bounds a transaction's size and shape before decoding it", async () => {
+    // Oversized: refused on its length, before any hex or RLP parsing.
+    expect(
+      isSliceWalletRecoveryRawTransaction(`0x${"zz".repeat(64 * 1024 + 1)}`)
+    ).toBe(false)
+    const operation = {
+      accountGasLimits: pad("0x01"),
+      callData: "0x1234" as const,
+      gasFees: pad("0x01"),
+      initCode: "0x" as const,
+      nonce: 1n,
+      paymasterAndData: "0x" as const,
+      preVerificationGas: 1n,
+      sender: account,
+      signature: "0xabcd" as const
+    }
+    // Two operations in one handleOps: a payer sends one.
+    const twoOperations = encodeFunctionData({
+      abi: entryPoint09Abi,
+      args: [[operation, operation], signer.address],
+      functionName: "handleOps"
+    })
+    expect(
+      isSliceWalletRecoveryRawTransaction(
+        await signed({ data: twoOperations, to: entryPoint09Address })
+      )
+    ).toBe(false)
+    // An operations array claiming more entries than it holds.
+    const claimed = `${handleOps.slice(0, 10 + 64 * 2)}${numberToHex(
+      2n ** 64n,
+      {
+        size: 32
+      }
+    ).slice(2)}${handleOps.slice(10 + 64 * 3)}` as `0x${string}`
+    expect(
+      isSliceWalletRecoveryRawTransaction(
+        await signed({ data: claimed, to: entryPoint09Address })
+      )
+    ).toBe(false)
+    // A deposit with anything past its one word.
+    expect(
+      isSliceWalletRecoveryRawTransaction(
+        await signed({
+          data: concat([depositTo, "0x00"]),
+          to: entryPoint09Address,
+          value: 1n
+        })
+      )
+    ).toBe(false)
+    // A deploy with more packages than a Slice account's creation.
+    const install = {
+      internalData: "0x" as const,
+      module: sliceWalletKernelAddresses.webAuthnRootValidator,
+      moduleData: "0x1234" as const,
+      moduleType: 1n
+    }
+    expect(
+      isSliceWalletRecoveryRawTransaction(
+        await signed({
+          data: encodeFunctionData({
+            abi: kernelFactoryAbi,
+            args: [Array.from({ length: 9 }, () => install), 0n],
+            functionName: "deploy"
+          }),
+          to: sliceWalletKernelAddresses.factory
+        })
+      )
+    ).toBe(false)
+    // A deploy call over its size bound.
+    expect(
+      isSliceWalletRecoveryRawTransaction(
+        await signed({
+          data: encodeFunctionData({
+            abi: kernelFactoryAbi,
+            args: [[{ ...install, moduleData: `0x${"11".repeat(9000)}` }], 0n],
+            functionName: "deploy"
+          }),
+          to: sliceWalletKernelAddresses.factory
+        })
+      )
+    ).toBe(false)
   })
 
   it("refuses every other transaction shape", async () => {
@@ -231,8 +316,8 @@ describe("finding a recovery wallet's accounts through Slice's RPC", () => {
   it("queries one account's operations, one operation and one direct deployment", () => {
     const operations = {
       address: entryPoint09Address,
-      fromBlock: "earliest",
-      toBlock: "latest",
+      fromBlock: "0x100",
+      toBlock: numberToHex(0x100n + sliceWalletRotationLogBlockSpan - 1n),
       topics: encodeEventTopics({
         abi: [getAbiItem({ abi: entryPoint09Abi, name: "UserOperationEvent" })],
         args: { sender: account }
@@ -259,6 +344,16 @@ describe("finding a recovery wallet's accounts through Slice's RPC", () => {
         true
       )
     for (const filter of [
+      // One account's operations over its whole history at once, or a
+      // window wider than the bound, or reversed.
+      { ...operations, fromBlock: "earliest", toBlock: "latest" },
+      { ...operations, fromBlock: "0x0", toBlock: "latest" },
+      {
+        ...operations,
+        fromBlock: "0x0",
+        toBlock: numberToHex(sliceWalletRotationLogBlockSpan)
+      },
+      { ...operations, fromBlock: "0x200", toBlock: "0x100" },
       // Every operation of every account.
       { ...operations, topics: [operations.topics[0]] },
       // Every account deployed by the factory.

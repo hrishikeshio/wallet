@@ -6,7 +6,8 @@ import {
   isAddressEqual,
   isHex,
   parseTransaction,
-  toEventSelector
+  toEventSelector,
+  toFunctionSelector
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { sliceWalletChainManifests } from "../protocol/chains"
@@ -17,6 +18,34 @@ import type { SliceWalletRpcValue as JsonRpcValue } from "../types/rpc"
 
 /** A recovery operation bundle is small; anything larger is not one. */
 const maximumRawTransactionBytes = 64 * 1024
+/** A Slice account's creation: its root and recovery, a few installs. */
+const maximumDeployPackages = 8
+const maximumDeployCallBytes = 8 * 1024
+/** A payer submits one operation per transaction. */
+const handleOpsCount = 1n
+/** `depositTo(address)`: the selector and one word. */
+const depositToCallBytes = 4 + 32
+
+/**
+ * The word at `offset` of an ABI-encoded call's arguments (after its
+ * selector), read without decoding: null past the end.
+ */
+const readArgumentWord = (data: Hex, offset: bigint) => {
+  if (offset < 0n || offset > BigInt(maximumRawTransactionBytes)) return null
+  const start = 2 + 8 + Number(offset) * 2
+  if (data.length < start + 64) return null
+  return BigInt(`0x${data.slice(start, start + 64)}`)
+}
+
+/**
+ * The length of the call's first argument when it is a dynamic array, read
+ * from its head before anything is decoded: so an oversized array is refused
+ * without decoding it.
+ */
+const readFirstArrayLength = (data: Hex) => {
+  const offset = readArgumentWord(data, 0n)
+  return offset === null ? null : readArgumentWord(data, offset)
+}
 
 const kernelFactories = new Set(
   [
@@ -45,6 +74,11 @@ const rootValidators = new Set(
  * before replaying its rotation log there.
  */
 const isSliceWalletAccountDeployCall = (data: Hex) => {
+  // Bounds first: the call's size and its packages count, from the head.
+  if ((data.length - 2) / 2 > maximumDeployCallBytes) return false
+  const packages = readFirstArrayLength(data)
+  if (packages === null || packages < 1n || packages > maximumDeployPackages)
+    return false
   try {
     const call = decodeFunctionData({ abi: kernelFactoryAbi, data })
     if (call.functionName !== "deploy") return false
@@ -75,9 +109,11 @@ const isSliceWalletAccountDeployCall = (data: Hex) => {
  * transactions are refused.
  */
 export const isSliceWalletRecoveryRawTransaction = (serialized: string) => {
+  // The size before anything reads the bytes.
   if (
-    !isHex(serialized, { strict: true }) ||
-    (serialized.length - 2) / 2 > maximumRawTransactionBytes
+    typeof serialized !== "string" ||
+    serialized.length > 2 + maximumRawTransactionBytes * 2 ||
+    !isHex(serialized, { strict: true })
   )
     return false
   let transaction: ReturnType<typeof parseTransaction>
@@ -103,6 +139,14 @@ export const isSliceWalletRecoveryRawTransaction = (serialized: string) => {
       (transaction.value ?? 0n) === 0n && isSliceWalletAccountDeployCall(data)
     )
   if (!isAddressEqual(transaction.to, entryPoint09Address)) return false
+  // Shape bounds before decoding: a deposit is exactly one word; a handleOps
+  // carries exactly one operation.
+  const selector = data.slice(0, 10).toLowerCase()
+  if (selector === depositToSelector) {
+    if ((data.length - 2) / 2 !== depositToCallBytes) return false
+  } else if (selector === handleOpsSelector) {
+    if (readFirstArrayLength(data) !== handleOpsCount) return false
+  } else return false
   let call: ReturnType<typeof decodeFunctionData<typeof entryPoint09Abi>>
   try {
     call = decodeFunctionData({ abi: entryPoint09Abi, data })
@@ -123,6 +167,13 @@ export const isSliceWalletRecoveryRawTransaction = (serialized: string) => {
     return false
   return call.functionName === "depositTo" || (transaction.value ?? 0n) === 0n
 }
+
+const depositToSelector = toFunctionSelector(
+  getAbiItem({ abi: entryPoint09Abi, name: "depositTo" })
+).toLowerCase()
+const handleOpsSelector = toFunctionSelector(
+  getAbiItem({ abi: entryPoint09Abi, name: "handleOps" })
+).toLowerCase()
 
 const timelockConfigUpdatedTopic = toEventSelector(
   "TimelockConfigUpdated(address,bytes32,uint256,uint256,address,uint256)"
@@ -167,6 +218,18 @@ const isBlockTag = (value: JsonRpcValue | undefined) =>
   value === "safe" ||
   value === "finalized" ||
   (typeof value === "string" && /^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(value))
+/**
+ * The widest block range one account's operations are read over: an
+ * account's whole history is read window by window, each window's results
+ * bounded by its span.
+ */
+export const sliceWalletRotationLogBlockSpan = 500_000n
+const blockNumber = (value: JsonRpcValue | undefined) =>
+  typeof value === "string" && /^0x(?:0|[1-9a-f][0-9a-f]{0,15})$/i.test(value)
+    ? BigInt(value)
+    : null
+const isAddressString = (value: JsonRpcValue | undefined) =>
+  typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value)
 /** Topics after `count` are absent or null: nothing filtered there. */
 const noTopicsAfter = (topics: readonly JsonRpcValue[], count: number) =>
   topics.slice(count).every((topic) => topic === null)
@@ -189,8 +252,13 @@ export const isSliceWalletRecoveryDiscoveryLogFilter = (
     return false
   const input = filter as { readonly [key: string]: JsonRpcValue }
   const { address, topics } = input
+  // Shape bounds before anything else: known keys, one address, 2–4 topics.
   if (
     !Object.keys(input).every((key) => logFilterKeys.has(key)) ||
+    !isAddressString(address) ||
+    !Array.isArray(topics) ||
+    topics.length < 2 ||
+    topics.length > 4 ||
     typeof address !== "string" ||
     !isBlockTag(input.fromBlock) ||
     !isBlockTag(input.toBlock) ||
@@ -211,11 +279,22 @@ export const isSliceWalletRecoveryDiscoveryLogFilter = (
       noTopicsAfter(topics, 3)
     )
   if (contract === entryPoint09Address.toLowerCase()) {
-    // One account's deployment or operations: the sender is the second
-    // indexed topic.
-    if (event === accountDeployedTopic || event === userOperationEventTopic)
-      if (first === null && isTopic(second) && noTopicsAfter(topics, 3))
-        return true
+    const oneSender =
+      first === null && isTopic(second) && noTopicsAfter(topics, 3)
+    // One account's deployment: the sender is the second indexed topic.
+    if (event === accountDeployedTopic) return oneSender
+    // One account's operations, over a bounded window: an account's
+    // operations aren't one, so the range is what bounds the result.
+    if (event === userOperationEventTopic && oneSender) {
+      const from = blockNumber(input.fromBlock)
+      const to = blockNumber(input.toBlock)
+      return (
+        from !== null &&
+        to !== null &&
+        from <= to &&
+        to - from < sliceWalletRotationLogBlockSpan
+      )
+    }
     // One operation, by its hash.
     return (
       event === userOperationEventTopic &&

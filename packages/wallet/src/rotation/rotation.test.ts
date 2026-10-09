@@ -27,6 +27,7 @@ import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
 import { encodeKernelCalls } from "../kernel/execution"
 import { encodeSliceWalletWebAuthnAssertion } from "../p256"
+import { sliceWalletKernelAddresses } from "../protocol/constants"
 import {
   getKernelChainAgnosticUserOperationHash,
   getKernelPermissionNonceKey,
@@ -35,6 +36,7 @@ import {
   kernelEntryPointNonceAbi,
   splitKernelNonce
 } from "../protocol/kernel"
+import { isSliceWalletRecoveryDiscoveryLogFilter } from "../rpc/recoveryRpc"
 import type {
   SliceWalletAccountCreation,
   SliceWalletReplayableUserOperation,
@@ -423,6 +425,7 @@ const createChain = (chainId: number) => {
   const nonces = new Map<bigint, bigint>()
   const transactions = new Map<Hex, Hex>()
   const events: {
+    address: Address
     blockNumber: bigint
     data: Hex
     topics: Hex[]
@@ -459,6 +462,7 @@ const createChain = (chainId: number) => {
       name: "UserOperationEvent"
     })
     events.push({
+      address: entryPoint09Address,
       blockNumber: block,
       data: encodeAbiParameters(
         [
@@ -486,6 +490,22 @@ const createChain = (chainId: number) => {
     block += 1n
     return transactionHash
   }
+  const setDeployed = () => {
+    if (deployed) return
+    deployed = true
+    // KernelFactory's direct deployment, as the EOA payer sends it.
+    events.push({
+      address: sliceWalletKernelAddresses.factory,
+      blockNumber: block,
+      data: "0x",
+      topics: [
+        keccak256(toHex("KernelDeployed(address)")),
+        pad(account, { size: 32 })
+      ],
+      transactionHash: keccak256(toHex(`${chainId}:deploy`))
+    })
+    block += 1n
+  }
   const client = createPublicClient({
     transport: custom({
       async request({ method, params }) {
@@ -503,18 +523,28 @@ const createChain = (chainId: number) => {
             result: (key << 64n) | (nonces.get(key) ?? 0n)
           })
         }
+        if (method === "eth_blockNumber") return numberToHex(block)
         if (method === "eth_getLogs") {
           const filter = params[0].topics as (Hex | null)[]
+          const from = params[0].fromBlock
+          const to = params[0].toBlock
+          // The relay's bound, as Slice's RPC enforces it.
+          if (!isSliceWalletRecoveryDiscoveryLogFilter(params[0]))
+            throw new Error("A log query outside the relay's bounds.")
           return events
-            .filter(({ topics }) =>
-              filter.every(
-                (topic, index) =>
-                  topic === null ||
-                  topics[index]?.toLowerCase() === topic.toLowerCase()
-              )
+            .filter(
+              ({ address, blockNumber, topics }) =>
+                address.toLowerCase() === params[0].address.toLowerCase() &&
+                (from === "earliest" || blockNumber >= BigInt(from)) &&
+                (to === "latest" || blockNumber <= BigInt(to)) &&
+                filter.every(
+                  (topic, index) =>
+                    topic === null ||
+                    topics[index]?.toLowerCase() === topic.toLowerCase()
+                )
             )
             .map((event, logIndex) => ({
-              address: entryPoint09Address,
+              address: event.address,
               blockHash: pad(numberToHex(event.blockNumber), { size: 32 }),
               blockNumber: numberToHex(event.blockNumber),
               data: event.data,
@@ -553,7 +583,7 @@ const createChain = (chainId: number) => {
   })
   const payer: SliceWalletRotationPayer = {
     deploy: async () => {
-      deployed = true
+      setDeployed()
     },
     submit: async (operation) => ({
       success: true,
@@ -565,9 +595,7 @@ const createChain = (chainId: number) => {
     client,
     include,
     payer,
-    setDeployed: () => {
-      deployed = true
-    }
+    setDeployed: () => setDeployed()
   }
 }
 
