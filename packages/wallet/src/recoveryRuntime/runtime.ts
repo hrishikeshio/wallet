@@ -215,14 +215,16 @@ const isSigned = (userOperation: SliceWalletReplayableUserOperation) =>
   userOperation.signature !== "0x"
 
 /**
- * Recovery by the account's guardians, on every chain the account lives on
+ * Recovery by the account's guardian, a recovery key or one wallet whose
+ * weight reaches the threshold alone, on every chain the account lives on
  * at once: the authorization chain, where its sign-ins are verified and
  * recorded, then every other chain of its environment, deployed where
  * missing.
  *
  * A recovery is two replayable operations of the recovery permission, each
- * signed once for every chain: the creation records a timelocked proposal
- * of the root's rotation, and the execution runs it once the delay passed.
+ * signed once for every chain when recovery starts: the creation records a
+ * timelocked proposal of the root's rotation, and the execution runs it once
+ * the delay passed.
  * Both charge the account nothing; the payer (the recovery key itself, or
  * a key the host keeps in the page) sends every transaction, replays any of
  * the account's earlier changes a chain lacks, and deploys the account
@@ -239,7 +241,6 @@ const isSigned = (userOperation: SliceWalletReplayableUserOperation) =>
  * someone sends it there. Recovery always sends it everywhere.
  */
 export const createSliceWalletRecoveryRuntime = async ({
-  approve,
   authorizations,
   connect,
   createReplacementCredential,
@@ -328,8 +329,17 @@ export const createSliceWalletRecoveryRuntime = async ({
     guardians.guardians.find(({ address }) =>
       isAddressEqual(address, guardianAddress)
     )?.weight ?? 0
-  /** The requester reaches the threshold alone: no approvals to collect. */
-  const alone = ownWeight >= guardians.threshold
+  /**
+   * Recovery signs with one guardian whose weight reaches the threshold
+   * alone: a recovery key, or one wallet. A guardian set that needs several
+   * to agree is refused before anything is read, signed or sent.
+   */
+  const assertAlone = () => {
+    if (ownWeight < guardians.threshold)
+      throw createSliceWalletRecoveryNotice(
+        "This wallet can’t recover the account by itself, and recovering with more than one wallet isn’t supported yet."
+      )
+  }
 
   // Every chain of the authorization chain's environment, the authorization
   // chain first: one replayable operation never spans development and
@@ -700,41 +710,7 @@ export const createSliceWalletRecoveryRuntime = async ({
       throw new SliceWalletRecoveryIncompleteError(lead, incomplete)
   }
 
-  /**
-   * Deploys the account wherever it has no code, from the payer, so every
-   * chain's guardians can be read while they approve. Done only once every
-   * chain has it.
-   */
-  const deployEverywhere = async () => {
-    const missing = await Promise.all(
-      chains.map(async (chain) => {
-        if (await chain.readDeployed()) return null
-        try {
-          if (chain.payer.deploy === undefined)
-            throw new Error("Its payer can't deploy the account.")
-          await chain.payer.deploy(creation)
-          return null
-        } catch (error) {
-          // Someone else's deployment of the same creation counts.
-          if (await chain.readDeployed().catch(() => false)) return null
-          return {
-            chainId: chain.chainId,
-            chainName: chain.chain.name,
-            error: error instanceof Error ? error.message : String(error),
-            status: "undeployed" as const
-          }
-        }
-      })
-    )
-    const failed = missing.filter((chain) => chain !== null)
-    if (failed.length > 0)
-      throw new SliceWalletRecoveryIncompleteError(
-        "Recovery couldn’t set the account up on every network.",
-        failed
-      )
-  }
-
-  /** One of the request's operations, as the group its signers sign. */
+  /** One of the request's operations, as the group its guardian signs. */
   const toGroup = (
     userOperation: SliceWalletReplayableUserOperation
   ): SliceWalletReplayableOperationGroup => {
@@ -748,10 +724,9 @@ export const createSliceWalletRecoveryRuntime = async ({
   }
 
   /**
-   * Signs the request's unsigned operations: the requester finalizes alone
-   * when its weight reaches the threshold; otherwise `approve` collects the
-   * other guardians' approvals and calls the requester's `finalize` last.
-   * The signatures join the journal before anything is sent.
+   * Signs the request's unsigned operations with the guardian, which reaches
+   * the threshold alone. The signatures join the journal before anything is
+   * sent.
    */
   const signRequest = async (stored: StoredRequest): Promise<StoredRequest> => {
     const creationGroup = isSigned(stored.creation)
@@ -759,92 +734,43 @@ export const createSliceWalletRecoveryRuntime = async ({
       : toGroup(stored.creation)
     const executionGroup = toGroup(stored.execution)
     if (creationGroup === undefined && isSigned(stored.execution)) return stored
-    const finalize = (
-      typedData: Parameters<LocalAccount["signTypedData"]>[0]
-    ) => guardianSigner.signTypedData(typedData)
-    let signatures: { creation?: Hex; execution: Hex }
-    if (alone) {
-      const signerSignature = async (
-        group: SliceWalletReplayableOperationGroup
-      ) => {
-        const finalizationTypedData =
-          getSliceWalletRecoveryFinalizationTypedData({
-            configurationEpoch: stored.configurationEpoch,
-            replayable: true,
-            signerModule,
-            userOperationHash: group.hash
-          })
-        return encodeSliceWalletRecoveryGuardianSignature({
+    assertAlone()
+    const sign = async (group: SliceWalletReplayableOperationGroup) => {
+      const finalizationTypedData = getSliceWalletRecoveryFinalizationTypedData(
+        {
+          configurationEpoch: stored.configurationEpoch,
+          replayable: true,
+          signerModule,
+          userOperationHash: group.hash
+        }
+      )
+      return attachSliceWalletRecoverySignature({
+        signerSignature: await encodeSliceWalletRecoveryGuardianSignature({
           approvalTypedData: getSliceWalletRecoveryApprovalTypedData({
             configurationEpoch: stored.configurationEpoch,
             operation: group.userOperation,
             permissionId,
             signerModule
           }),
+          // The guardian reaches the threshold alone: it only finalizes.
           approvals: [],
           finalization: {
             guardian: guardianAddress,
-            signature: await finalize(finalizationTypedData)
+            signature: await guardianSigner.signTypedData(finalizationTypedData)
           },
           finalizationTypedData,
           recoveryGuardians: guardians
-        })
-      }
-      signatures = {
-        ...(creationGroup === undefined
-          ? {}
-          : { creation: await signerSignature(creationGroup) }),
-        execution: await signerSignature(executionGroup)
-      }
-    } else {
-      if (approve === undefined)
-        throw createSliceWalletRecoveryNotice(
-          "This guardian can’t recover the account alone: the other guardians must approve."
-        )
-      // Approving guardians check every chain's guardians: each chain needs
-      // the account before they're asked.
-      await deployEverywhere()
-      signatures = await approve({
-        finalize,
-        groups: {
-          ...(creationGroup === undefined ? {} : { creation: creationGroup }),
-          execution: executionGroup
-        },
-        proposal: {
-          callData: stored.proposal.callData,
-          nonce: BigInt(stored.proposal.nonce)
-        },
-        request: {
-          account,
-          accountIndex,
-          chainIds,
-          configurationEpoch: stored.configurationEpoch,
-          factoryVersion,
-          finalizer: guardianAddress,
-          permissionId,
-          recoveryGuardians: guardians,
-          replacement: {
-            credentialIdHash: stored.credential.credentialIdHash,
-            publicKey: stored.credential.credentialPublicKey
-          }
-        }
+        }),
+        userOperation: group.userOperation
       })
-      if (creationGroup !== undefined && signatures.creation === undefined)
-        throw new Error("The guardians’ approvals didn’t cover the proposal.")
     }
     const signed: StoredRequest = {
       ...stored,
       creation:
-        creationGroup === undefined || signatures.creation === undefined
+        creationGroup === undefined
           ? stored.creation
-          : attachSliceWalletRecoverySignature({
-              signerSignature: signatures.creation,
-              userOperation: creationGroup.userOperation
-            }),
-      execution: attachSliceWalletRecoverySignature({
-        signerSignature: signatures.execution,
-        userOperation: executionGroup.userOperation
-      })
+          : await sign(creationGroup),
+      execution: await sign(executionGroup)
     }
     saveRequestSignatures(signed)
     return signed
@@ -891,6 +817,7 @@ export const createSliceWalletRecoveryRuntime = async ({
 
   /** A new request: every chain brought up to date first, then prepared. */
   const startRequest = async (): Promise<SliceWalletPendingRecovery> => {
+    assertAlone()
     const deployed = await Promise.all(
       chains.map((chain) => chain.readDeployed())
     )
@@ -901,10 +828,6 @@ export const createSliceWalletRecoveryRuntime = async ({
     if (!configs.some(({ initialized }) => initialized))
       throw createSliceWalletRecoveryUnavailableNotice(
         chains.map(({ chain }) => chain.name)
-      )
-    if (!alone && approve === undefined)
-      throw createSliceWalletRecoveryNotice(
-        "This guardian can’t recover the account alone: the other guardians must approve."
       )
     // Every chain's payer is checked first, so no passkey is created for a
     // recovery that can't be paid for: a deployment where the account has
@@ -1200,12 +1123,6 @@ export const createSliceWalletRecoveryRuntime = async ({
       updateCheckpoint({ phase: "rotation_executed" })
     },
     factoryVersion,
-    getSignedExecution: () => {
-      const stored = loadRequest()
-      return stored !== null && isSigned(stored.execution)
-        ? stored.execution
-        : null
-    },
     getStatus: async () => {
       const stored = loadRequest()
       const pending = loadPending()
@@ -1468,7 +1385,7 @@ export const createSliceWalletRecoveryRuntime = async ({
       const recorded = states.some(({ request }) => request !== "requested")
       if (reason === null && !(restart && !recorded)) return sendRequest(stored)
       // A request that can't go ahead, or never left this browser, is
-      // dropped only when asked: guardians may be approving it.
+      // dropped only when asked.
       if (!restart)
         throw new SliceWalletRecoveryCancelledError(reason ?? "cancelled")
       dropRequest()

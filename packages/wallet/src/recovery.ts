@@ -251,9 +251,9 @@ const createRecoveryKernelAccount = ({
 /**
  * The recovery permission with one guardian as its Kernel signer: a
  * guardian whose weight alone reaches the threshold (the recovery key, or a
- * wallet set up alone), finalizing each chain-bound operation by itself.
- * Recoveries that need several guardians collect their approvals and attach
- * them with `attachSliceWalletRecoverySignature` instead.
+ * wallet), finalizing each chain-bound operation by itself. The recovery
+ * runtime's replayable operations attach its signature with
+ * `attachSliceWalletRecoverySignature` instead.
  */
 const createRecoveryGuardianPermission = ({
   chainId,
@@ -283,9 +283,7 @@ const createRecoveryGuardianPermission = ({
     guardians.find(({ address }) => isAddressEqual(address, guardian.address))
       ?.weight ?? 0
   if (weight < threshold) {
-    throw new Error(
-      "This guardian can't recover the account alone: the other guardians must approve."
-    )
+    throw new Error("This guardian can't recover the account alone.")
   }
   const signerModule = permission.signer.address
   return {

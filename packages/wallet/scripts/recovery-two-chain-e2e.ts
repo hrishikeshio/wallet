@@ -16,9 +16,8 @@
  *    by the root passkey (cancelled and its nonce burned), started over,
  *    executed after the delay. The recovered passkey then changes the root
  *    on both chains with one signature, on top of the same log.
- * 2. Two wallets, both needed: the asking wallet only signs, a key in the
- *    page pays; the account is deployed on both chains before the other
- *    guardian approves.
+ * 2. One wallet, enough alone: it only signs typed data, twice when recovery
+ *    starts and never to finish; a key in the page pays on both chains.
  */
 
 import {
@@ -42,17 +41,9 @@ import {
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,
-  encodeSliceWalletRecoveryGuardianSignature,
-  getSliceWalletRecoveryApprovalTypedData,
-  getSliceWalletRecoveryFinalizationTypedData,
-  normalizeSliceWalletRecoveryGuardians,
-  type SliceWalletRecoveryGuardians,
   sliceRecoveryTimelockDelaySec
 } from "../src/protocol/index"
-import {
-  resolveSliceWalletDeployment,
-  sliceWalletKernelV4Ep09R1DeploymentProfileId
-} from "../src/protocol/kernel"
+import { sliceWalletKernelV4Ep09R1DeploymentProfileId } from "../src/protocol/kernel"
 import {
   buildRecoveryCancelCall,
   buildRecoveryRotationCalls
@@ -73,10 +64,7 @@ import { buildSliceWalletRotationNonceBurnCall } from "../src/rotation/operation
 import { createSliceWalletEoaRotationPayer } from "../src/rotation/payers"
 import { reconstructSliceWalletRotationLog } from "../src/rotation/reconstruct"
 import { syncSliceWalletRotationLog } from "../src/rotation/sync"
-import type {
-  CreateSliceWalletRecoveryRuntimeParameters,
-  SliceWalletRecoveryApprove
-} from "../src/types/recoveryRuntime"
+import type { CreateSliceWalletRecoveryRuntimeParameters } from "../src/types/recoveryRuntime"
 
 // Anvil's third account sends what an account's own passkey changes need.
 const relayKey =
@@ -348,8 +336,6 @@ const requestStates = async (
 
   // The root passkey stops it on both chains: cancels the proposal and
   // burns the recovery's next nonce.
-  const signed = runtime.getSignedExecution()
-  if (signed === null) fail("no pre-signed execution.")
   await changeRoot({
     account,
     calls: [
@@ -420,20 +406,12 @@ const requestStates = async (
   )
 }
 
-// 2. Two wallets, both needed.
+// 2. One wallet, enough alone.
 {
-  const asking = privateKeyToAccount(generatePrivateKey())
-  const approving = privateKeyToAccount(generatePrivateKey())
+  const signer = privateKeyToAccount(generatePrivateKey())
   const payer = privateKeyToAccount(generatePrivateKey())
   await fund(payer.address)
-  const guardians: SliceWalletRecoveryGuardians =
-    normalizeSliceWalletRecoveryGuardians({
-      guardians: [
-        { address: asking.address, weight: 1 },
-        { address: approving.address, weight: 1 }
-      ],
-      threshold: 2
-    })
+  const guardians = createSliceWalletRecoveryKeyGuardians(signer.address)
   const rootKey = await generateSliceWalletP256KeyPair()
   const { initConfig } = await buildRecoveryPermissionInitConfig({
     chainId: 10,
@@ -447,7 +425,7 @@ const requestStates = async (
     initConfig
   })
   const { account } = creation
-  // The asking wallet's provider: it signs typed data, and nothing else.
+  // The wallet's provider: it signs typed data, and nothing else.
   const walletMethods: string[] = []
   const provider = {
     request: async ({
@@ -470,7 +448,7 @@ const requestStates = async (
       }
       const fields = typedData.types[typedData.primaryType] ?? []
       const { EIP712Domain: _domain, ...types } = typedData.types
-      return asking.signTypedData({
+      return signer.signTypedData({
         domain: typedData.domain,
         message: Object.fromEntries(
           Object.entries(typedData.message).map(([name, value]) => [
@@ -485,70 +463,9 @@ const requestStates = async (
       } as never)
     }
   } as unknown as EIP1193Provider
-  let deployedWhenAsked = ""
-  const approve: SliceWalletRecoveryApprove = async ({
-    finalize,
-    groups,
-    request
-  }) => {
-    deployedWhenAsked = (
-      await Promise.all(
-        chains.map(async ({ client }) =>
-          (await client.getCode({ address: account })) === undefined
-            ? "no"
-            : "yes"
-        )
-      )
-    ).join(",")
-    const signerModule = resolveSliceWalletDeployment({
-      chainId: request.chainIds[0] ?? 10,
-      factoryVersion: request.factoryVersion
-    }).manifest.contracts.weightedEcdsaSigner.address
-    const signerSignature = async (
-      group: NonNullable<typeof groups.creation>
-    ) => {
-      const approvalTypedData = getSliceWalletRecoveryApprovalTypedData({
-        configurationEpoch: request.configurationEpoch,
-        operation: group.userOperation,
-        permissionId: request.permissionId,
-        signerModule
-      })
-      const finalizationTypedData = getSliceWalletRecoveryFinalizationTypedData(
-        {
-          configurationEpoch: request.configurationEpoch,
-          replayable: true,
-          signerModule,
-          userOperationHash: group.hash
-        }
-      )
-      return encodeSliceWalletRecoveryGuardianSignature({
-        approvalTypedData,
-        approvals: [
-          {
-            guardian: approving.address,
-            signature: await approving.signTypedData(approvalTypedData)
-          }
-        ],
-        // The asking wallet signs last.
-        finalization: {
-          guardian: request.finalizer,
-          signature: await finalize(finalizationTypedData as never)
-        },
-        finalizationTypedData,
-        recoveryGuardians: request.recoveryGuardians
-      })
-    }
-    return {
-      ...(groups.creation === undefined
-        ? {}
-        : { creation: await signerSignature(groups.creation) }),
-      execution: await signerSignature(groups.execution)
-    }
-  }
   const replacements: Passkey[] = []
   const runtime = await createSliceWalletRecoveryRuntime({
     ...host({ replacements }),
-    approve,
     source: {
       account: {
         account,
@@ -570,22 +487,26 @@ const requestStates = async (
       kind: "wallet",
       payer,
       provider,
-      signerAddress: asking.address
+      signerAddress: signer.address
     }
   })
+  // Neither chain has the account: the page's key deploys it on both.
   await runtime.propose()
-  if (deployedWhenAsked !== "yes,yes")
-    fail(`the guardians were asked with deployments ${deployedWhenAsked}.`)
   if ((await requestStates(runtime)) !== "proposed,proposed")
     fail(`the proposal stands at ${await requestStates(runtime)}.`)
+  const started = walletMethods.length
+  if (started !== 2)
+    fail(`starting asked the wallet ${started} times, not twice.`)
   console.log(
-    "✓ two wallets proposed on both chains, the account deployed on both before they were asked"
+    "✓ one wallet proposed on both chains with two typed-data signatures, both chains deployed by the page's key"
   )
   await advance(BigInt(sliceRecoveryTimelockDelaySec) + 60n)
   await runtime.execute()
   const recovered = replacements.at(-1)
   if (recovered === undefined) fail("no replacement passkey.")
   await expectRootEverywhere(account, (recovered as Passkey).publicKeyHex)
+  if (walletMethods.length !== started)
+    fail(`finishing asked the wallet ${walletMethods.length - started} times.`)
   if (walletMethods.some((method) => method !== "eth_signTypedData_v4"))
     fail(`the wallet was asked for ${walletMethods.join(", ")}.`)
   const paid = await Promise.all(
@@ -594,6 +515,6 @@ const requestStates = async (
   if (paid.some((balance) => balance >= 10n ** 19n))
     fail("the page's key didn't pay on every chain.")
   console.log(
-    "✓ executed with the wallet signing only: the page's key paid on both chains"
+    "✓ executed with the pre-signed operation, no wallet prompt: the page's key paid on both chains"
   )
 }
