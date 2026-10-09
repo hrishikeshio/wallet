@@ -138,6 +138,7 @@ export const syncSliceWalletRotationChain = async ({
         account: log.account,
         chainId,
         client,
+        creation: log.creation,
         keys: getSliceWalletRotationLogKeys(log.entries)
       }))
   } catch (error) {

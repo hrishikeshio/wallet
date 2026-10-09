@@ -26,11 +26,15 @@ import {
 } from "viem/account-abstraction"
 import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
+import { getSliceWalletDevicePermissionId } from "../deviceValidator"
 import { encodeKernelCalls } from "../kernel/execution"
 import { encodeSliceWalletWebAuthnAssertion } from "../p256"
+import { encodeSliceWalletWebAuthnSignerData } from "../permissionSigners"
 import { sliceWalletKernelAddresses } from "../protocol/constants"
 import {
+  encodeKernelInstallPackagesCall,
   getKernelChainAgnosticUserOperationHash,
+  getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
   getKernelReplayableRootNonceKey,
   kernelEntryPoint,
@@ -38,6 +42,7 @@ import {
   splitKernelNonce
 } from "../protocol/kernel"
 import {
+  buildRecoveryProposalCall,
   buildRecoveryRotationCalls,
   sliceWalletRecoveryOperationGas
 } from "../recovery"
@@ -88,17 +93,29 @@ import {
 } from "./reconstruct"
 import { syncSliceWalletRotationLog } from "./sync"
 
+const recoveryPermissionId = "0xabcdef01"
+/**
+ * The account, created with recovery: its guardians' permission, whose key
+ * can change the account from the start.
+ */
 const creation: SliceWalletAccountCreation = getSliceWalletAccountCreation({
   chainId: 8453,
   credential: {
     credentialIdHash: pad("0x01", { size: 32 }),
     publicKey: `0x04${"11".repeat(64)}`
   },
-  index: 0n
+  index: 0n,
+  initConfig: [
+    {
+      internalData: `${recoveryPermissionId}e9ae5c53`,
+      module: sliceWalletKernelAddresses.weightedEcdsaSigner,
+      moduleData: "0x",
+      moduleType: 6n
+    }
+  ]
 })
 const account: Address = creation.account
 const emptyLog: SliceWalletRotationLog = { account, creation, entries: [] }
-const recoveryPermissionId = "0xabcdef01"
 /**
  * What a recovery or device permission signs replayably: a rotation of the
  * root to the `marker`th passkey. A permission's other replayable operation
@@ -1671,6 +1688,95 @@ describe("another key holder's replayable operation", () => {
         transactionHash: appTransaction
       })
     ).rejects.toThrow("isn't a change of the account")
+  })
+
+  test("a sponsored recovery proposal breaks the history, never slips out of it", async () => {
+    const base = createChain(8453)
+    base.setDeployed()
+    // The guardians' key, installed at creation: Kernel and TimelockPolicy
+    // accept a sponsored proposal, Slice's admission doesn't.
+    const proposal = await sign(
+      emptyLog,
+      encodeKernelCalls([
+        buildRecoveryProposalCall({
+          callData: permissionChange(5),
+          nonce:
+            (getKernelPermissionNonceKey({
+              permissionId: recoveryPermissionId,
+              replayable: true
+            }) <<
+              64n) |
+            1n,
+          permissionId: recoveryPermissionId
+        })
+      ]),
+      { kind: "permission", permissionId: recoveryPermissionId }
+    )
+    base.include(operationFor(8453, proposal.entries[0]), {
+      paymaster: "0x4444444444444444444444444444444444444444"
+    })
+    const rebuilt = await reconstructSliceWalletRotationLog({
+      account,
+      chains: targetsOf([base]),
+      creation
+    })
+    expect(rebuilt.unreadable.map(({ reason }) => reason)).toEqual([
+      expect.stringContaining("isn't a change every chain can run")
+    ])
+  })
+
+  test("a device's replayable operation that isn't a rotation breaks the history", async () => {
+    const devicePermissionId = getSliceWalletDevicePermissionId(
+      pad("0x0d", { size: 32 })
+    )
+    const install = {
+      data: encodeKernelInstallPackagesCall(
+        getKernelPermissionInstalls({
+          id: devicePermissionId,
+          policies: [
+            {
+              address: sliceWalletKernelAddresses.sudoPolicy,
+              data: "0x",
+              kind: "sudo"
+            }
+          ],
+          signer: {
+            address: sliceWalletKernelAddresses.webAuthnSigner,
+            data: encodeSliceWalletWebAuthnSignerData({
+              credentialIdHash: pad("0x0d", { size: 32 }),
+              publicKey: `0x04${"0d".repeat(64)}`
+            })
+          }
+        })
+      ),
+      to: account,
+      value: 0n
+    }
+    // The root adds the device; the device then runs something else.
+    const added = await sign(emptyLog, encodeKernelCalls([install]))
+    const device = {
+      kind: "permission",
+      permissionId: devicePermissionId
+    } as const
+    const base = createChain(8453)
+    base.setDeployed()
+    base.include(operationFor(8453, added.entries[0]))
+    // A rotation the device signs is the account's change.
+    const rotated = await sign(added, permissionChange(6), device)
+    base.include(operationFor(8453, rotated.entries[1]))
+    const read = () =>
+      reconstructSliceWalletRotationLog({
+        account,
+        chains: targetsOf([base]),
+        creation
+      })
+    expect((await read()).log.entries).toHaveLength(2)
+    base.include(
+      operationFor(8453, (await sign(rotated, transfer, device)).entries.at(-1))
+    )
+    expect((await read()).unreadable.map(({ reason }) => reason)).toEqual([
+      expect.stringContaining("isn't a change every chain can run")
+    ])
   })
 
   test("a sponsored replayable operation of the root breaks the history", async () => {

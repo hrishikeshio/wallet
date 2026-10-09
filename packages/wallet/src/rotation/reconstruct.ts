@@ -7,6 +7,7 @@ import {
   hexToBigInt,
   isAddressEqual,
   parseEventLogs,
+  size,
   slice,
   toHex
 } from "viem"
@@ -20,12 +21,16 @@ import {
   getTransactionReceipt
 } from "viem/actions"
 import { getAction } from "viem/utils"
+import { decodeKernelCalls } from "../kernel/execution"
 import { isAcceptedSliceRotationUserOperation } from "../protocol/execution/utils/sliceUserOperationPolicy"
 import {
   decodeKernelNonce,
   getKernelEntryPointNonce,
   getKernelReplayableRootNonceKey,
   isKernelReplayableValidationMode,
+  kernelFactoryAbi,
+  kernelModuleType,
+  kernelValidationManagementAbi,
   splitKernelNonce
 } from "../protocol/kernel"
 import { sliceWalletRotationLogBlockSpan } from "../rpc/recoveryRpc"
@@ -45,7 +50,10 @@ import {
   getSliceWalletRotationEntryBurns,
   mergeSliceWalletRotationLogs
 } from "./log"
-import { getSliceWalletRotationGroup } from "./operation"
+import {
+  getSliceWalletRotationGroup,
+  getSliceWalletRotationNonceKey
+} from "./operation"
 
 const userOperationEvent = getAbiItem({
   abi: entryPoint09Abi,
@@ -115,12 +123,9 @@ const hashPackedUserOperation = ({
   })
 
 /**
- * The replayable operation a transaction ran, bound to its event, and whose
- * it is. The account's own changes are its root's, and the rotations its
- * recovery and device permissions sign; anything another permission (an
- * app's or an agent's key) runs in replayable mode is `foreign`: not a
- * change of the account, never part of its log, and never allowed to stop
- * a chain's history from being read.
+ * The replayable operation a transaction ran, bound to its event, and
+ * whether every chain could run it (`portable`: no deployment, no
+ * paymaster, whose bytes differ by chain).
  */
 const decodeReplayableOperation = ({
   account,
@@ -135,7 +140,10 @@ const decodeReplayableOperation = ({
   transaction: { hash: Hex; input: Hex; to: Address | null }
   /** The event's hash: the operation decoded must be the one that ran. */
   userOperationHash: Hex
-}): { foreign: boolean; userOperation: SliceWalletReplayableUserOperation } => {
+}): {
+  portable: boolean
+  userOperation: SliceWalletReplayableUserOperation
+} => {
   // Only a direct call to the canonical EntryPoint ran an operation as its
   // calldata says.
   if (
@@ -181,31 +189,100 @@ const decodeReplayableOperation = ({
     signature: op.signature,
     verificationGasLimit: accountGasLimits.high
   }
-  // A change never deploys or names a paymaster (those bytes differ by
-  // chain). The root's every replayable operation is the account's change,
-  // so one that does breaks the history; a permission's is someone else's.
-  const portable = op.initCode === "0x" && op.paymasterAndData === "0x"
-  if (splitKernelNonce(op.nonce).key === getKernelReplayableRootNonceKey()) {
-    if (!portable)
-      return fail(
-        `The root's replayable operation at nonce ${op.nonce} isn't a change every chain can run.`
-      )
-    return { foreign: false, userOperation }
-  }
   return {
-    foreign:
-      !portable ||
-      !isAcceptedSliceRotationUserOperation({
-        chainId,
-        userOperation: {
-          callData: op.callData,
-          nonce: toHex(op.nonce),
-          sender: op.sender
-        }
-      }),
+    portable: op.initCode === "0x" && op.paymasterAndData === "0x",
     userOperation
   }
 }
+
+/**
+ * The permissions a list of installs gives the power to change the
+ * account: every signer installed by its creation or by one of its changes,
+ * which only ever install recovery guardians or device passkeys. An app's
+ * or agent's permission is installed some other way.
+ */
+const getInstalledPermissionKeys = (
+  packages: readonly { internalData: Hex; moduleType: bigint }[]
+) =>
+  packages.flatMap(({ internalData, moduleType }) =>
+    moduleType === kernelModuleType.signer && size(internalData) >= 4
+      ? [
+          getSliceWalletRotationNonceKey({
+            kind: "permission",
+            permissionId: slice(internalData, 0, 4)
+          })
+        ]
+      : []
+  )
+
+/** The permission keys the account's creation can change it with. */
+const getCreationPermissionKeys = (creation?: SliceWalletAccountCreation) => {
+  if (creation === undefined) return []
+  try {
+    const decoded = decodeFunctionData({
+      abi: kernelFactoryAbi,
+      data: creation.factoryData
+    })
+    return decoded.functionName === "deploy"
+      ? getInstalledPermissionKeys(decoded.args[0])
+      : []
+  } catch {
+    return []
+  }
+}
+
+/** The permission keys a change installs, from its own calls. */
+const getChangePermissionKeys = (
+  userOperation: SliceWalletReplayableUserOperation
+) => {
+  let calls: ReturnType<typeof decodeKernelCalls>
+  try {
+    calls = decodeKernelCalls(userOperation.callData)
+  } catch {
+    return []
+  }
+  return calls.flatMap((call) => {
+    if (!isAddressEqual(call.to, userOperation.sender)) return []
+    try {
+      const decoded = decodeFunctionData({
+        abi: kernelValidationManagementAbi,
+        data: call.data ?? "0x"
+      })
+      return decoded.functionName === "installModule"
+        ? getInstalledPermissionKeys(decoded.args[0])
+        : []
+    } catch {
+      return []
+    }
+  })
+}
+
+/**
+ * Whether an operation on one of the account's change keys is a change it
+ * may be: every chain can run it, and, for a recovery or device key, Slice's
+ * rotation admission accepts it. The root's key carries whatever its holder
+ * signs.
+ */
+const isAccountChange = ({
+  chainId,
+  portable,
+  userOperation
+}: {
+  chainId: number
+  portable: boolean
+  userOperation: SliceWalletReplayableUserOperation
+}) =>
+  portable &&
+  (splitKernelNonce(userOperation.nonce).key ===
+    getKernelReplayableRootNonceKey() ||
+    isAcceptedSliceRotationUserOperation({
+      chainId,
+      userOperation: {
+        callData: userOperation.callData,
+        nonce: toHex(userOperation.nonce),
+        sender: userOperation.sender
+      }
+    }))
 
 /**
  * The account's one replayable operation a mined transaction ran, read back
@@ -257,14 +334,16 @@ export const readSliceWalletRotationOperationFromTransaction = async ({
     return fail(
       `Transaction ${transactionHash} ran ${events.length} of the account's replayable operations, not one.`
     )
-  const { foreign, userOperation } = decodeReplayableOperation({
+  const knownChainId =
+    chainId ?? (await getAction(client, getChainId, "getChainId")({}))
+  const { portable, userOperation } = decodeReplayableOperation({
     account,
-    chainId: chainId ?? (await getAction(client, getChainId, "getChainId")({})),
+    chainId: knownChainId,
     fail,
     transaction,
     userOperationHash: event.args.userOpHash
   })
-  if (foreign)
+  if (!isAccountChange({ chainId: knownChainId, portable, userOperation }))
     return fail(
       `The replayable operation at nonce ${userOperation.nonce} isn't a change of the account.`
     )
@@ -287,6 +366,8 @@ export const readSliceWalletChainRotations = async (parameters: {
   /** For errors; the client's chain. */
   chainId?: number
   client: SliceWalletPublicClient
+  /** How the account was created: the change keys it installs. */
+  creation?: SliceWalletAccountCreation
   /** Rotation keys to count even when no operation on them was read. */
   keys?: readonly bigint[]
 }): Promise<SliceWalletReplayableUserOperation[]> =>
@@ -296,11 +377,13 @@ const readChainHistory = async ({
   account,
   chainId,
   client,
+  creation,
   keys = []
 }: {
   account: Address
   chainId?: number
   client: SliceWalletPublicClient
+  creation?: SliceWalletAccountCreation
   keys?: readonly bigint[]
 }) => {
   const fail = (message: string) => {
@@ -315,12 +398,21 @@ const readChainHistory = async ({
     getAction(client, getCode, "getCode")({ address: account }),
     findSliceWalletAccountDeployment({ account, client })
   ])
+  // The keys that change the account: its root's, every key `keys` names,
+  // and every recovery or device permission its creation installs; each
+  // change that runs adds those it installs. An operation on any of them is
+  // part of the history, and must be a change every chain can run.
+  const changeKeys = new Set<bigint>([
+    getKernelReplayableRootNonceKey(),
+    ...keys,
+    ...getCreationPermissionKeys(creation)
+  ])
   const deployed = code !== undefined && code !== "0x"
   if (!deployed) {
     // No code: nothing ever ran, unless a nonce says otherwise.
     const counts = new Map<bigint, bigint>()
-    await assertNonces({ account, client, counts, fail, keys })
-    return { counts, operations: [] }
+    await assertNonces({ account, client, counts, fail, keys: [...changeKeys] })
+    return { changeKeys, counts, operations: [] }
   }
   if (deployment === null)
     return fail(
@@ -387,15 +479,30 @@ const readChainHistory = async ({
       getTransaction,
       "getTransaction"
     )({ hash: event.transactionHash })
-    const { foreign, userOperation: operation } = decodeReplayableOperation({
+    const { portable, userOperation: operation } = decodeReplayableOperation({
       account,
       chainId: await chainIdOf(),
       fail,
       transaction,
       userOperationHash: event.args.userOpHash as Hex
     })
-    // Another key holder's operation: not the account's history.
-    if (foreign) continue
+    const key = splitKernelNonce(operation.nonce).key
+    // Another permission's own operation (an app's or an agent's key): not
+    // the account's history.
+    if (!changeKeys.has(key)) continue
+    if (
+      !isAccountChange({
+        chainId: await chainIdOf(),
+        portable,
+        userOperation: operation
+      })
+    )
+      return fail(
+        `The operation at nonce ${operation.nonce} on one of the account's change keys isn't a change every chain can run.`
+      )
+    if (event.args.success === true)
+      for (const installed of getChangePermissionKeys(operation))
+        changeKeys.add(installed)
     operations.push(operation)
     count(splitKernelNonce(operation.nonce).key)
     // A burn moves its key only when the operation's calls ran.
@@ -407,8 +514,9 @@ const readChainHistory = async ({
       }))
         count(burned)
   }
-  await assertNonces({ account, client, counts, fail, keys })
-  return { counts, operations }
+  // Every change key is cross-checked, whether or not anything ran on it.
+  await assertNonces({ account, client, counts, fail, keys: [...changeKeys] })
+  return { changeKeys, counts, operations }
 }
 
 /**
@@ -659,6 +767,7 @@ export const reconstructSliceWalletRotationLog = async ({
             account,
             chainId,
             client,
+            creation,
             keys: baseKeys
           }))
         }
@@ -671,11 +780,12 @@ export const reconstructSliceWalletRotationLog = async ({
     ...new Set([
       ...baseKeys,
       ...reads.flatMap((read) =>
-        "counts" in read ? [...read.counts.keys()] : []
+        "counts" in read ? [...read.counts.keys(), ...read.changeKeys] : []
       )
     ])
   ]
-  // A key another chain shows must count exactly on this one too.
+  // A key another chain shows, or can change the account with, must count
+  // exactly on this one too.
   const checked = await Promise.all(
     reads.map(async (read) => {
       if (!("counts" in read)) return read
