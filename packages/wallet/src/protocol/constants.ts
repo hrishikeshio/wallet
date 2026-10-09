@@ -47,7 +47,6 @@ export const sliceWalletSimulationStaticCallCode =
 
 export const sliceWalletKernelAddresses = {
   callPolicy: baseManifest.contracts.callPolicy.address,
-  ecdsaSigner: baseManifest.contracts.ecdsaSigner.address,
   erc6492BootstrapFactory:
     baseManifest.contracts.erc6492BootstrapFactory.address,
   factory: baseManifest.contracts.kernelFactory.address,

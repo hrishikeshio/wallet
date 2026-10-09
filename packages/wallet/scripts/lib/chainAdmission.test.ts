@@ -12,7 +12,6 @@ const releaseCommit = "c960b42d2ed4adb0d5328f6e762962debdf8e57a"
 const multisig = "0x5150000000000000000000000000000000000001"
 const runtimeCodeHashes = {
   callPolicy: "0x1234",
-  ecdsaSigner: "0x1234",
   entryPoint: "0x1234",
   kernelFactory: "0x1234",
   kernelImmutableEcdsa: "0x1234",

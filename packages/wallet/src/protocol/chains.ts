@@ -91,9 +91,6 @@ const canonicalContracts = {
   webAuthnSigner: {
     address: "0x7829d99a4aB98f61d2170f69d386A1f452141fc1"
   },
-  ecdsaSigner: {
-    address: "0x6A6F069E2a08c2468e7724Ab3250CdBFBA14D4FF"
-  },
   erc6492BootstrapFactory: {
     address: "0xFCd047fd83cC5860764E37De1e13Bf4202Cb1816"
   },
@@ -195,8 +192,6 @@ const deployments = [
       kernelFactory: null,
       webAuthnRootValidator: null,
       webAuthnSigner: null,
-      ecdsaSigner:
-        "0x510a0a1ab8b3f256a5c90b5fff51a9fd98656bd1c8a29fbd7857faa70c400ccd",
       erc6492BootstrapFactory: null,
       callPolicy: null,
       timestampPolicy: null,
@@ -276,8 +271,6 @@ const deployments = [
       kernelFactory: null,
       webAuthnRootValidator: null,
       webAuthnSigner: null,
-      ecdsaSigner:
-        "0x510a0a1ab8b3f256a5c90b5fff51a9fd98656bd1c8a29fbd7857faa70c400ccd",
       erc6492BootstrapFactory: null,
       callPolicy: null,
       timestampPolicy: null,
@@ -363,8 +356,6 @@ const deployments = [
       kernelFactory: null,
       webAuthnRootValidator: null,
       webAuthnSigner: null,
-      ecdsaSigner:
-        "0x510a0a1ab8b3f256a5c90b5fff51a9fd98656bd1c8a29fbd7857faa70c400ccd",
       erc6492BootstrapFactory: null,
       callPolicy: null,
       timestampPolicy: null,
@@ -445,8 +436,6 @@ const deployments = [
       kernelFactory: null,
       webAuthnRootValidator: null,
       webAuthnSigner: null,
-      ecdsaSigner:
-        "0x510a0a1ab8b3f256a5c90b5fff51a9fd98656bd1c8a29fbd7857faa70c400ccd",
       erc6492BootstrapFactory: null,
       callPolicy: null,
       timestampPolicy: null,
@@ -497,10 +486,6 @@ const buildContracts = (
     webAuthnSigner: {
       ...canonicalContracts.webAuthnSigner,
       runtimeCodeHash: runtimeCodeHashes.webAuthnSigner ?? null
-    },
-    ecdsaSigner: {
-      ...canonicalContracts.ecdsaSigner,
-      runtimeCodeHash: runtimeCodeHashes.ecdsaSigner ?? null
     },
     erc6492BootstrapFactory: {
       ...canonicalContracts.erc6492BootstrapFactory,

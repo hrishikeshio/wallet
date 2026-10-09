@@ -27,7 +27,6 @@ export const minimumSliceStakerUnstakeDelaySec = 86_400
 
 const requiredWalletContractNames = [
   "callPolicy",
-  "ecdsaSigner",
   "entryPoint",
   "kernelFactory",
   "kernelImmutableEcdsa",

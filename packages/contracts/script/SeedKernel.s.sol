@@ -50,7 +50,6 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
 
     address private constant P256_VERIFIER = 0xc2b78104907F722DABAc4C69f826a522B2754De4;
     address private constant SOLADY_P256_VERIFIER = 0x000000000000D01eA45F9eFD5c54f037Fa57Ea1a;
-    address private constant KERNEL_ECDSA_SIGNER = 0x6A6F069E2a08c2468e7724Ab3250CdBFBA14D4FF;
     address private constant AUTHORIZATION_REVOCATION_REGISTRY = 0xB2A9330825D6AabBf7Cc7004Bc0916291C3322AD;
 
     function _deployReleaseContract(string memory manifest, string memory path, address expected) private {
@@ -74,15 +73,8 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
     }
 
     function run() external {
-        address[7] memory targets = [
-            CREATE2_FACTORY,
-            ENTRY_POINT,
-            ENTRY_POINT_SENDER_CREATOR,
-            MULTICALL3,
-            P256_VERIFIER,
-            SOLADY_P256_VERIFIER,
-            KERNEL_ECDSA_SIGNER
-        ];
+        address[6] memory targets =
+            [CREATE2_FACTORY, ENTRY_POINT, ENTRY_POINT_SENDER_CREATOR, MULTICALL3, P256_VERIFIER, SOLADY_P256_VERIFIER];
 
         bool seedFromActiveFork = vm.envOr("SEED_KERNEL_FROM_ACTIVE_FORK", false);
         uint256 localFork;
