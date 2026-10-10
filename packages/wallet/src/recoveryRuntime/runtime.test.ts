@@ -1754,6 +1754,57 @@ describe("recovery by several guardians", () => {
     expect(second?.request).toEqual(first?.request as never)
   })
 
+  it("journals nothing and asks no one when the passkey can't be created, then creates it once", async () => {
+    const walletAccount = await walletAccountOf()
+    const chains = await createChains({
+      account: walletAccount.account,
+      creationGuardians: pairGuardians
+    })
+    chains[0].deploy()
+    chains[1].deploy()
+    const storage = createStorage()
+    const { approve, calls } = createApprove()
+    const { methods, provider } = createWalletProvider()
+    // The host's device still holds one of the account's passkeys: the
+    // browser refuses to save another beside it.
+    const refusal = Object.assign(
+      new Error("The authenticator already holds an excluded credential."),
+      { name: "InvalidStateError" }
+    )
+    let held = true
+    const createReplacementCredential = mock(async () => {
+      if (held) throw refusal
+      return replacement
+    })
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { createReplacementCredential, storage }),
+      approve,
+      source: {
+        account: walletAccount as never,
+        allowedChainIds: [base.id],
+        kind: "wallet",
+        payer: privateKeyToAccount(payerKey),
+        provider,
+        signerAddress: wallet.address
+      }
+    })
+    await expect(runtime.propose()).rejects.toBe(refusal)
+    // Nothing to resume, sign or send: the next try starts clean.
+    expect(readSession(storage)).toBeNull()
+    expect((await runtime.getStatus()).pending).toBeNull()
+    expect(calls).toEqual([])
+    expect(methods).not.toContain("eth_signTypedData_v4")
+    expect(chains.map(({ sent }) => sent)).toEqual([[], []])
+    held = false
+    await runtime.propose()
+    // The request has its passkey: running the step again reuses it.
+    await runtime.propose()
+    expect(createReplacementCredential).toHaveBeenCalledTimes(2)
+    expect(
+      readSession(storage)?.accounts[0]?.temporaryCredential.credentialId
+    ).toBe(replacement.id)
+  })
+
   it("deploys every chain before the hook runs, and asks no one when a deployment fails", async () => {
     const walletAccount = await walletAccountOf()
     const chains = await createChains({
