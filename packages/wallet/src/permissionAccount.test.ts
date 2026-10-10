@@ -221,6 +221,7 @@ describe("Kernel v4 permission lifecycle", () => {
       5n,
       5n,
       5n,
+      5n,
       6n
     ])
   })

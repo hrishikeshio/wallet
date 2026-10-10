@@ -1,15 +1,19 @@
 #!/usr/bin/env bun
 
 import {
+  concat,
   createPublicClient,
   createWalletClient,
   defineChain,
   getAddress,
+  hashMessage,
   hashTypedData,
   http,
   isAddressEqual,
+  parseAbi,
   parseErc6492Signature,
-  parseEventLogs
+  parseEventLogs,
+  toPrefixedMessage
 } from "viem"
 import {
   createBundlerClient,
@@ -34,7 +38,13 @@ import {
   sliceWalletEntryPoint,
   sliceWalletKernelAddresses
 } from "../src/protocol/index"
-import { kernelFactoryAbi } from "../src/protocol/kernel"
+import {
+  encodeKernelPermissionSignature,
+  getKernelDomain,
+  getKernelPermissionValidationId,
+  kernelFactoryAbi,
+  kernelValidationInfoAbi
+} from "../src/protocol/kernel"
 import { createSliceWalletRegisteredKernelAccount } from "../src/rootValidator"
 import type { SliceWalletSignerFrameClient } from "../src/types/frame"
 
@@ -309,6 +319,70 @@ const results = await Promise.all(
     if (code === undefined || code === "0x") {
       throw new Error(
         `Wallet e2e account was not deployed on chain ${chainId}.`
+      )
+    }
+    // The grant's key runs the grant's calls and signs no message for the
+    // account: Kernel holds SignaturePolicy last among the grant's policies,
+    // and refuses the session key's signature in the form it takes the root's.
+    const { policies } = await publicClient.readContract({
+      abi: kernelValidationInfoAbi,
+      address: account.address,
+      args: [getKernelPermissionValidationId(session.permissionId)],
+      functionName: "validationInfo"
+    })
+    const lastPolicy = policies.at(-1)
+    if (
+      policies.length !== 4 ||
+      lastPolicy === undefined ||
+      !isAddressEqual(
+        lastPolicy,
+        sliceWalletKernelAddresses.signatureCallerPolicy
+      )
+    ) {
+      throw new Error(
+        `Wallet e2e grant does not end with SignaturePolicy on chain ${chainId}.`
+      )
+    }
+    const personalSignHash = hashTypedData({
+      domain: getKernelDomain({ account: account.address, chainId }),
+      message: { prefixed: toPrefixedMessage(message) },
+      primaryType: "PersonalSign",
+      types: { PersonalSign: [{ name: "prefixed", type: "bytes" }] }
+    })
+    const signPersonalSignHash = (key: typeof rootKey.privateKey) =>
+      encodeSliceWalletSyntheticWebAuthnSignature({
+        chainId,
+        challenge: personalSignHash,
+        key,
+        origin: "http://localhost",
+        rpId: "localhost",
+        usePrecompiled: false
+      })
+    const [rootAnswer, grantAnswer] = await Promise.all(
+      [
+        concat(["0x00", await signPersonalSignHash(rootKey.privateKey)]),
+        concat([
+          "0x02",
+          session.permissionId,
+          encodeKernelPermissionSignature({
+            policySignatures: policies.map(() => "0x" as const),
+            signerSignature: await signPersonalSignHash(sessionKey.privateKey)
+          })
+        ])
+      ].map((messageSignature) =>
+        publicClient.readContract({
+          abi: parseAbi([
+            "function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)"
+          ]),
+          address: account.address,
+          args: [hashMessage(message), messageSignature],
+          functionName: "isValidSignature"
+        })
+      )
+    )
+    if (rootAnswer !== "0x1626ba7e" || grantAnswer !== "0xffffffff") {
+      throw new Error(
+        `Wallet e2e grant's key signs messages for the account on chain ${chainId}.`
       )
     }
     return {

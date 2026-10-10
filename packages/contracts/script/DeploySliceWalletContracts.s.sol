@@ -14,6 +14,7 @@ import {WebAuthnValidator} from "../src/kernel-7579-plugins/src/validators/WebAu
 import {SudoPolicy} from "../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
 import {CallPolicy} from "../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
 import {RateLimitPolicy} from "../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
+import {SignaturePolicy} from "../src/kernel-7579-plugins-v3/policies/signature-caller/src/SignaturePolicy.sol";
 import {TimestampPolicy} from "../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {DeployDelegationVerifierScript} from "./DeployDelegationVerifier.s.sol";
 
@@ -37,7 +38,8 @@ contract DeploySliceWalletContractsScript is Script {
     uint256 private constant TIMESTAMP_POLICY = 1 << 11;
     uint256 private constant RATE_LIMIT_POLICY = 1 << 12;
     uint256 private constant ACCOUNT_CHANGE_LOG = 1 << 13;
-    uint256 private constant ALL_CONTRACTS = (1 << 14) - 1;
+    uint256 private constant SIGNATURE_CALLER_POLICY = 1 << 14;
+    uint256 private constant ALL_CONTRACTS = (1 << 15) - 1;
 
     bytes32 private constant AUTHORIZATION_REGISTRY_SALT =
         keccak256("slice.kernel.authorization-revocation-registry.v1");
@@ -53,8 +55,9 @@ contract DeploySliceWalletContractsScript is Script {
     bytes32 private constant TIMESTAMP_POLICY_SALT = keccak256("slice.kernel.timestamp-policy.v1");
     bytes32 private constant RATE_LIMIT_POLICY_SALT = keccak256("slice.kernel.rate-limit-policy.v1");
     bytes32 private constant ACCOUNT_CHANGE_LOG_SALT = keccak256("slice.kernel.account-change-log.v1");
+    bytes32 private constant SIGNATURE_CALLER_POLICY_SALT = keccak256("slice.kernel.signature-caller-policy.v1");
 
-    function run() external returns (address[14] memory deployed) {
+    function run() external returns (address[15] memory deployed) {
         uint256 deploymentMask = vm.envOr("SLICE_WALLET_DEPLOYMENT_MASK", ALL_CONTRACTS);
         require(deploymentMask <= ALL_CONTRACTS, "Invalid Slice wallet deployment mask");
 
@@ -72,6 +75,7 @@ contract DeploySliceWalletContractsScript is Script {
         if (deploymentMask & TIMESTAMP_POLICY != 0) deployed[11] = _deployTimestampPolicy();
         if (deploymentMask & RATE_LIMIT_POLICY != 0) deployed[12] = _deployRateLimitPolicy();
         if (deploymentMask & ACCOUNT_CHANGE_LOG != 0) deployed[13] = _deployAccountChangeLog();
+        if (deploymentMask & SIGNATURE_CALLER_POLICY != 0) deployed[14] = _deploySignatureCallerPolicy();
     }
 
     function _deployAuthorizationRegistry() private returns (address deployed) {
@@ -182,5 +186,13 @@ contract DeploySliceWalletContractsScript is Script {
         vm.broadcast();
         address created = address(new AccountChangeLog{salt: ACCOUNT_CHANGE_LOG_SALT}());
         require(created == deployed, "AccountChangeLog deployed to unexpected address");
+    }
+
+    function _deploySignatureCallerPolicy() private returns (address deployed) {
+        deployed = vm.computeCreate2Address(SIGNATURE_CALLER_POLICY_SALT, keccak256(type(SignaturePolicy).creationCode));
+        if (deployed.code.length > 0) return deployed;
+        vm.broadcast();
+        address created = address(new SignaturePolicy{salt: SIGNATURE_CALLER_POLICY_SALT}());
+        require(created == deployed, "SignaturePolicy deployed to unexpected address");
     }
 }

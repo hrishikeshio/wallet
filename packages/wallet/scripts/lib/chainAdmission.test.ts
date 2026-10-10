@@ -19,6 +19,7 @@ const runtimeCodeHashes = {
   kernelImplementation: "0x1234",
   p256Verifier: "0x1234",
   rateLimitPolicy: "0x1234",
+  signatureCallerPolicy: "0x1234",
   slicerRegistryPolicy: "0x1234",
   sliceStaker: "0x1234",
   soladyP256Verifier: "0x1234",
@@ -170,6 +171,19 @@ describe("Kernel v4 chain admission", () => {
         requirement
       )
     ).toBe(false)
+    // An app grant needs both: its rate limit, and the policy that keeps its
+    // key from signing messages for the account.
+    for (const name of ["rateLimitPolicy", "signatureCallerPolicy"] as const) {
+      expect(
+        hasVerifiedGenericAuthorityDeployment(
+          {
+            ...admitted,
+            runtimeCodeHashes: { ...runtimeCodeHashes, [name]: null }
+          },
+          requirement
+        )
+      ).toBe(false)
+    }
   })
 
   test("admits wallet authority without the revocation registry, which belongs to the authorization chain", () => {

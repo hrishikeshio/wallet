@@ -38,9 +38,11 @@ deployment:
   snapshot), in `src/kernel-7579-plugins/`: `WebAuthnValidator` (the root
   validator), `WebAuthnSigner`, `SudoPolicy` and `WeightedECDSASigner`.
 - From the last kernel-7579-plugins master commit carrying them, in
-  `src/kernel-7579-plugins-v3/`: `CallPolicy` (v0.0.4), `RateLimitPolicy` and
-  `TimestampPolicy`, which PR #61 drops or redesigns. They build on the Kernel
-  v3.1 SDK base in `src/kernel-v3/`.
+  `src/kernel-7579-plugins-v3/`: `CallPolicy` (v0.0.4), `RateLimitPolicy`,
+  `TimestampPolicy` and `SignaturePolicy`, which PR #61 drops or redesigns.
+  They build on the Kernel v3.1 SDK base in `src/kernel-v3/`.
+  `SignaturePolicy` keeps an app grant's key from signing messages for the
+  account: see [App grants sign no messages](#app-grants-sign-no-messages).
 
 `test/Deployments/ManifestAddresses.t.sol` checks that each one, like every
 Slice contract, sits at the address its init code and salt give.
@@ -64,7 +66,7 @@ upstream.
   Kernel commit.
 - ZeroDev's plugin modules are pinned to `zerodevapp/kernel-7579-plugins`
   commit `a868ce8b83ec7022bed7e959453a17a12b2d4c4d` (PR #61), and CallPolicy,
-  RateLimitPolicy and TimestampPolicy to commit
+  RateLimitPolicy, TimestampPolicy and SignaturePolicy to commit
   `00746ff559ada1c730d0a860287c3f3b0dec31e4`, with the Kernel v3.1 SDK base
   their projects pinned, `zerodevapp/kernel` commit
   `379417c7d4932537ec0781fe83d97239244bd11a`. ZeroDev validated PR #61 against
@@ -210,6 +212,46 @@ Two limits anyone reading the log has to allow for:
   authority over an account can record any nonce under it, in any operation.
   A reader must match each event against the operation in its transaction:
   the same account, the same nonce, in that transaction's `handleOps`.
+
+## App grants sign no messages
+
+Kernel answers ERC-1271 for any installed permission: it asks each of the
+permission's policies (`checkSignaturePolicy`), then its signer, and the
+signature is valid when all of them agree (Trail of Bits' kernel-7579-plugins
+finding 8). `CallPolicy`, `TimestampPolicy` and `RateLimitPolicy` agree to
+every signature, so on those alone the session key of an app grant would sign
+any message for the account, a token permit or an off-chain order, outside the
+grant's call rules and its validity window, until the grant is revoked.
+
+Every app grant therefore ends with `SignaturePolicy`, installed with no caller
+listed. The policy passes every user operation of a live permission and
+answers a signature request only for the callers listed at install: with none,
+it refuses them all, whoever asks the account. The grant's key still runs the
+grant's calls. `@slicekit/wallet` refuses to build an app grant without it
+(`assertWalletPermissionSignsNoMessages`).
+
+- **The contract.** `SignaturePolicy` is ZeroDev's
+  `policies/signature-caller/src/SignaturePolicy.sol` at kernel-7579-plugins
+  `00746ff5`, the commit `CallPolicy`, `RateLimitPolicy` and `TimestampPolicy`
+  come from, vendored without source changes and deployed under salt
+  `slice.kernel.signature-caller-policy.v1`. Its later revisions (`CallerPolicy`
+  in PR #61) refuse an empty caller list at install, so they cannot say "no
+  caller".
+- **What it leaves alone.** The root passkey and device passkeys (`SudoPolicy`,
+  root-equivalent by design) sign messages as before. Recovery
+  (`TimelockPolicy`), store management (`SlicerRegistryPolicy`) and checkout
+  (`WeightedP256Signer`) already refuse ERC-1271 themselves.
+- **What the chain shows.** The policy keeps a flag per listed caller and no
+  list, so a read shows that it is live for a permission, not that no caller
+  is listed. The install the root approves fixes the list to none, and an id
+  is installed once: no caller can be added later.
+- **Cost.** `test/SignaturePolicy/SignaturePolicyKernel.t.sol` runs the grant
+  through Kernel v4 and EntryPoint v0.9 against the same grant without the
+  policy: about 10,200 gas more for each operation (9,938 of execution, 64
+  bytes of calldata), and about 81,400 more for the operation that installs an
+  account's first grant (79,338 of execution, 416 bytes of calldata), 64,400
+  for a later one. When the root installs the first grant in its own operation
+  instead, about 77,200 more.
 
 ## Deploying to a chain
 

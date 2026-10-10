@@ -24,7 +24,17 @@ import {
   kernelValidationManagementAbi,
   kernelWebAuthnValidatorLifecycleAbi
 } from "../../kernel/abi"
-import { kernelPermissionExecuteSelector } from "../../kernel/permission"
+import {
+  encodeKernelInstallPackagesCall,
+  encodeKernelPermissionUninstallCalls,
+  getKernelPermissionInstalls,
+  kernelPermissionExecuteSelector
+} from "../../kernel/permission"
+import {
+  createNativeTransferCallRule,
+  getWalletPermissionId,
+  toWalletPermissionPolicies
+} from "../../policy"
 import type {
   SliceCallsBatchClassified,
   SliceSmartAccountCall
@@ -431,6 +441,44 @@ describe("classifySliceSmartAccountCall", () => {
           target: sender
         })
       ).toBe("unknown")
+    }
+  })
+
+  it("admits the root's install and removal of an app grant, SignaturePolicy included", () => {
+    const policy = {
+      account: sender,
+      calls: [
+        createNativeTransferCallRule({
+          maximumValue: 1n,
+          recipient: unknownTarget
+        })
+      ],
+      chainId: base.id,
+      grantKind: "generic",
+      rateLimit: { count: 1, intervalSec: 60 },
+      validAfter: 1_999_996_400,
+      validUntil: 2_000_000_000,
+      version: 1
+    } as const
+    const permission = {
+      id: getWalletPermissionId(policy, otherAccount),
+      policies: toWalletPermissionPolicies(policy),
+      signer: {
+        address: sliceWalletKernelAddresses.webAuthnSigner,
+        data: "0x"
+      }
+    } as const
+    expect(permission.policies.at(-1)?.address).toBe(
+      sliceWalletKernelAddresses.signatureCallerPolicy
+    )
+    for (const data of [
+      encodeKernelInstallPackagesCall(getKernelPermissionInstalls(permission)),
+      ...encodeKernelPermissionUninstallCalls(sender, permission).map(
+        (call) => call.data
+      )
+    ]) {
+      expect(classify({ data, root: true, target: sender })).toBe("account")
+      expect(classify({ data, target: sender })).toBe("unknown")
     }
   })
 

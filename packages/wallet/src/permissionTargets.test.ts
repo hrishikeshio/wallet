@@ -4,8 +4,12 @@ import {
   createPublicClient,
   custom,
   decodeAbiParameters,
+  decodeFunctionData,
+  encodeAbiParameters,
   type Hex,
   isAddressEqual,
+  pad,
+  slice,
   toFunctionSelector,
   zeroAddress
 } from "viem"
@@ -25,18 +29,24 @@ import {
 } from "./protocol/execution/commerce/policies"
 import {
   kernelCallPolicyPermissionsAbiParameter,
+  kernelValidationManagementAbi,
   kernelWebAuthnValidatorLifecycleAbi
 } from "./protocol/kernel/abi"
+import { encodeSliceWalletPermissionInstallCall } from "./protocol/permission"
 import {
+  assertWalletPermissionSignsNoMessages,
   createErc20ApproveCallRule,
   createErc20TransferCallRule,
   createNativeTransferCallRule,
-  toWalletPermissionPolicies
+  getWalletPermissionId,
+  toWalletPermissionPolicies,
+  walletPermissionPoliciesRefuseSignatures
 } from "./protocol/policy"
 import {
   createRecoveryPermission,
   createSliceWalletRecoveryKeyGuardians
 } from "./protocol/recovery"
+import type { SliceWalletFrameSession } from "./protocol/types/frame"
 import type { SliceKernelPolicy } from "./protocol/types/kernel"
 import type {
   WalletPolicyCallRule,
@@ -57,6 +67,17 @@ import {
 // these tests run every permission builder against the same rule. The account
 // change log is one of those contracts: a permission that could call it would
 // write changes the account never made.
+//
+// ToB kernel-7579-plugins finding 8: Kernel c960b42 takes an ERC-1271
+// signature from any installed permission whose policies and signer let it
+// through, and CallPolicy, TimestampPolicy and RateLimitPolicy let every one
+// through. On those alone an app grant's key would sign any message for the
+// account (a token permit, an off-chain order), outside its call rules and
+// its validity window. The guard is `assertWalletPermissionSignsNoMessages`:
+// `toWalletPermissionPolicies` ends every app grant with SignaturePolicy, no
+// caller listed, and refuses to build a grant whose key could sign. The last
+// tests run every permission builder through it: only a device passkey's
+// permission signs messages for the account.
 
 const chainId = 8453
 const account = "0x2222222222222222222222222222222222222222" as Address
@@ -129,6 +150,29 @@ const reachingInfrastructure = (
 
 const window = { validAfter: 1_999_996_400, validUntil: 2_000_000_000 }
 
+const devicePermission = () => {
+  const credential = {
+    credentialIdHash: `0x${"66".repeat(32)}`,
+    publicKey: `0x04${"55".repeat(64)}`
+  } as const
+  return createSliceWalletDeviceValidator({
+    chainId,
+    client: createPublicClient({
+      chain: base,
+      transport: custom({
+        request: async () => {
+          throw new Error("The device permission is built offline.")
+        }
+      })
+    }),
+    credential,
+    signer: toSliceWalletDeviceSigner({
+      account: privateKeyToAccount(`0x${"11".repeat(32)}`),
+      credential
+    })
+  })
+}
+
 const descriptor = (
   calls: readonly WalletPolicyCallRule[],
   grantKind: WalletPolicyDescriptor["grantKind"] = "generic"
@@ -162,6 +206,7 @@ describe("the wallet's infrastructure", () => {
     for (const signature of [
       "onInstall(bytes)",
       "onUninstall(bytes)",
+      "allowedCaller(bytes32,address,address)",
       "installModule(uint256,address,bytes)",
       "installModule((uint256,address,bytes,bytes)[])",
       "installModule(bool,uint256,(uint256,address,bytes,bytes)[],bytes)",
@@ -254,26 +299,7 @@ describe("permission builders never reach the wallet's contracts", () => {
   })
 
   test("the device permission is root-equivalent by design: SudoPolicy, no rules", async () => {
-    const credential = {
-      credentialIdHash: `0x${"66".repeat(32)}`,
-      publicKey: `0x04${"55".repeat(64)}`
-    } as const
-    const device = await createSliceWalletDeviceValidator({
-      chainId,
-      client: createPublicClient({
-        chain: base,
-        transport: custom({
-          request: async () => {
-            throw new Error("The device permission is built offline.")
-          }
-        })
-      }),
-      credential,
-      signer: toSliceWalletDeviceSigner({
-        account: privateKeyToAccount(`0x${"11".repeat(32)}`),
-        credential
-      })
-    })
+    const device = await devicePermission()
     expect(device.policies.map(({ address }) => address)).toEqual([
       manifest.contracts.sudoPolicy.address
     ])
@@ -419,5 +445,171 @@ describe("no wallet policy rule may reach the wallet", () => {
         )
       ).toThrow(refusal)
     }
+  })
+})
+
+describe("no permission but a device passkey's signs messages for the account", () => {
+  const noCallers = encodeAbiParameters([{ type: "address[]" }], [[]])
+  const sessionPublicKey = `0x04${"33".repeat(64)}` as const
+  const signerId = "0x4444444444444444444444444444444444444444" as Address
+  const appPolicy = descriptor([
+    createErc20TransferCallRule({ maximumAmount: 10n, recipient, token: usdc }),
+    createNativeTransferCallRule({ maximumValue: 1n, recipient })
+  ])
+  const checkoutPolicy = createSliceCheckoutPolicyDescriptor({
+    account,
+    chainId,
+    expiresAt: window.validUntil,
+    startsAt: window.validAfter
+  })
+
+  /** The modules Kernel installs for a session, policies first, signer last. */
+  const installedModules = (session: SliceWalletFrameSession) => {
+    const decoded = decodeFunctionData({
+      abi: kernelValidationManagementAbi,
+      data: encodeSliceWalletPermissionInstallCall(session).data
+    })
+    if (decoded.functionName !== "installModule")
+      throw new Error("Expected the permission's install packages.")
+    return decoded.args[0].map(({ module, moduleData }) => ({
+      address: module,
+      // Each module's data follows its right-padded permission id.
+      data: slice(moduleData, 32),
+      permissionId: slice(moduleData, 0, 32)
+    }))
+  }
+
+  test("app grants end with SignaturePolicy, no caller listed", () => {
+    const policies = toWalletPermissionPolicies(appPolicy)
+    expect(policies.map(({ address, kind }) => [kind, address])).toEqual([
+      ["call", manifest.contracts.callPolicy.address],
+      ["timestamp", manifest.contracts.timestampPolicy.address],
+      ["rate-limit", manifest.contracts.rateLimitPolicy.address],
+      ["signature-caller", manifest.contracts.signatureCallerPolicy.address]
+    ])
+    expect(policies.at(-1)?.data).toBe(noCallers)
+    expect(walletPermissionPoliciesRefuseSignatures(policies)).toBe(true)
+  })
+
+  test("what Kernel installs for an app grant carries it", () => {
+    const permissionId = getWalletPermissionId(appPolicy, signerId)
+    const modules = installedModules({
+      account,
+      chainId,
+      expiresAt: window.validUntil,
+      grantKind: "generic",
+      permissionId,
+      policy: appPolicy,
+      publicKey: sessionPublicKey,
+      signerId
+    })
+    expect(modules.map(({ address }) => address)).toEqual([
+      manifest.contracts.callPolicy.address,
+      manifest.contracts.timestampPolicy.address,
+      manifest.contracts.rateLimitPolicy.address,
+      manifest.contracts.signatureCallerPolicy.address,
+      manifest.contracts.webAuthnSigner.address
+    ])
+    expect(modules[3]).toEqual({
+      address: manifest.contracts.signatureCallerPolicy.address,
+      data: noCallers,
+      permissionId: pad(permissionId, { dir: "right", size: 32 })
+    })
+    expect(walletPermissionPoliciesRefuseSignatures(modules.slice(0, -1))).toBe(
+      true
+    )
+  })
+
+  test("the guard refuses an app grant without it, with a caller listed, or at another address", () => {
+    const policies = toWalletPermissionPolicies(appPolicy)
+    const withoutIt = policies.slice(0, -1)
+    for (const unguarded of [
+      withoutIt,
+      [
+        ...withoutIt,
+        {
+          address: manifest.contracts.signatureCallerPolicy.address,
+          data: encodeAbiParameters([{ type: "address[]" }], [[recipient]])
+        }
+      ],
+      [...withoutIt, { address: recipient, data: noCallers }]
+    ]) {
+      expect(walletPermissionPoliciesRefuseSignatures(unguarded)).toBe(false)
+      for (const grantKind of ["generic", "management"] as const)
+        expect(() =>
+          assertWalletPermissionSignsNoMessages({
+            grantKind,
+            policies: unguarded
+          })
+        ).toThrow("cannot sign messages for the account")
+    }
+    expect(() =>
+      assertWalletPermissionSignsNoMessages({ grantKind: "generic", policies })
+    ).not.toThrow()
+  })
+
+  test("store management grants refuse signatures through SlicerRegistryPolicy", () => {
+    const policies = toWalletPermissionPolicies(
+      createSliceStoreManagementPolicyDescriptor({
+        account,
+        chainId,
+        expiresAt: window.validUntil,
+        startsAt: window.validAfter
+      })
+    )
+    expect(
+      policies.some(({ address }) =>
+        isAddressEqual(address, manifest.contracts.slicerRegistryPolicy.address)
+      )
+    ).toBe(true)
+    expect(walletPermissionPoliciesRefuseSignatures(policies)).toBe(true)
+  })
+
+  test("recovery refuses signatures through TimelockPolicy", () => {
+    const recovery = createRecoveryPermission({
+      chainId,
+      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(recipient)
+    })
+    expect(
+      recovery.policies.some(({ address }) =>
+        isAddressEqual(address, manifest.contracts.timelockPolicy.address)
+      )
+    ).toBe(true)
+    expect(walletPermissionPoliciesRefuseSignatures(recovery.policies)).toBe(
+      true
+    )
+  })
+
+  test("checkout grants refuse signatures through their signer, WeightedP256Signer", () => {
+    // Their policies let signatures through; the guard leaves them to the signer.
+    expect(
+      walletPermissionPoliciesRefuseSignatures(
+        toWalletPermissionPolicies(checkoutPolicy)
+      )
+    ).toBe(false)
+    const modules = installedModules({
+      account,
+      chainId,
+      checkout: { allowanceUsdMicros: "25000000", coSignerAddress: recipient },
+      expiresAt: window.validUntil,
+      grantKind: "checkout",
+      permissionId: getWalletPermissionId(checkoutPolicy, signerId),
+      policy: checkoutPolicy,
+      publicKey: sessionPublicKey,
+      signerId
+    })
+    expect(modules.at(-1)?.address).toBe(
+      manifest.contracts.weightedP256Signer.address
+    )
+  })
+
+  test("the device permission signs by design: nothing in it refuses", async () => {
+    const device = await devicePermission()
+    expect(walletPermissionPoliciesRefuseSignatures(device.policies)).toBe(
+      false
+    )
+    expect(device.signer.address).toBe(
+      manifest.contracts.webAuthnSigner.address
+    )
   })
 })

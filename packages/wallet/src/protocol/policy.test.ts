@@ -74,11 +74,12 @@ describe("normalized wallet policies", () => {
     )
 
     const policies = toWalletPermissionPolicies(first)
-    expect(policies).toHaveLength(3)
+    expect(policies).toHaveLength(4)
     expect(policies.map((policy) => policy.kind)).toEqual([
       "call",
       "timestamp",
-      "rate-limit"
+      "rate-limit",
+      "signature-caller"
     ])
   })
 

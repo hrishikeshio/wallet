@@ -104,6 +104,9 @@ const canonicalContracts = {
   rateLimitPolicy: {
     address: "0xe923B824FD97450D593b6c9e44AaBefFbe4fe17F"
   },
+  signatureCallerPolicy: {
+    address: "0x73EcE438B0a0c6cf079f534c11eE17bDe449C0A2"
+  },
   sudoPolicy: {
     address: "0xb58fB922198a436c0C8f1119129B477FC4Bddb1D"
   },
@@ -199,6 +202,7 @@ const deployments = [
       callPolicy: null,
       timestampPolicy: null,
       rateLimitPolicy: null,
+      signatureCallerPolicy: null,
       sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
@@ -279,6 +283,7 @@ const deployments = [
       callPolicy: null,
       timestampPolicy: null,
       rateLimitPolicy: null,
+      signatureCallerPolicy: null,
       sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
@@ -365,6 +370,7 @@ const deployments = [
       callPolicy: null,
       timestampPolicy: null,
       rateLimitPolicy: null,
+      signatureCallerPolicy: null,
       sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
@@ -446,6 +452,7 @@ const deployments = [
       callPolicy: null,
       timestampPolicy: null,
       rateLimitPolicy: null,
+      signatureCallerPolicy: null,
       sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
@@ -509,6 +516,10 @@ const buildContracts = (
     rateLimitPolicy: {
       ...canonicalContracts.rateLimitPolicy,
       runtimeCodeHash: runtimeCodeHashes.rateLimitPolicy ?? null
+    },
+    signatureCallerPolicy: {
+      ...canonicalContracts.signatureCallerPolicy,
+      runtimeCodeHash: runtimeCodeHashes.signatureCallerPolicy ?? null
     },
     sudoPolicy: {
       ...canonicalContracts.sudoPolicy,

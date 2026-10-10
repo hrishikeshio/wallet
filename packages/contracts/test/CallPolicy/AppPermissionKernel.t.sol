@@ -11,6 +11,7 @@ import {
     Permission
 } from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
 import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
+import {SignaturePolicy} from "../../src/kernel-7579-plugins-v3/policies/signature-caller/src/SignaturePolicy.sol";
 import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
@@ -20,13 +21,15 @@ import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
 /// @dev An app permission as `@slicekit/wallet` installs it (`toWalletPermissionPolicies`), on
 ///      Kernel v4 (c960b42) through EntryPoint v0.9 `handleOps`: CallPolicy v0.0.4 with the
 ///      wallet's parameter conditions (equal 0, greater_than 1, less_than_or_equal 4, not_equal 5),
-///      TimestampPolicy's validity window and RateLimitPolicy's spaced, finite budget
-///      (kernel-7579-plugins 00746ff5), signed by a session key through PR #61's WebAuthnSigner.
+///      TimestampPolicy's validity window, RateLimitPolicy's spaced, finite budget and
+///      SignaturePolicy with no caller listed (kernel-7579-plugins 00746ff5), signed by a session
+///      key through PR #61's WebAuthnSigner. test/SignaturePolicy covers the messages that last
+///      policy keeps the key from signing.
 contract AppPermissionKernelTest is KernelV4Harness {
     bytes4 private constant APP_ID = 0xa9910001;
     uint256 private constant ROOT_KEY = 0xA11CE;
     uint256 private constant SESSION_KEY = 0x5E5510;
-    uint256 private constant POLICIES = 3;
+    uint256 private constant POLICIES = 4;
     uint48 private constant INTERVAL = 1 hours;
     uint48 private constant COUNT = 2;
     address private constant RECIPIENT = address(0xbeef);
@@ -35,6 +38,7 @@ contract AppPermissionKernelTest is KernelV4Harness {
     CallPolicy private callPolicy;
     TimestampPolicy private timestampPolicy;
     RateLimitPolicy private rateLimitPolicy;
+    SignaturePolicy private signaturePolicy;
     WebAuthnSigner private webAuthnSigner;
     CallRecorder private recorder;
     KernelInstall[] private packages;
@@ -50,6 +54,7 @@ contract AppPermissionKernelTest is KernelV4Harness {
         callPolicy = new CallPolicy();
         timestampPolicy = new TimestampPolicy();
         rateLimitPolicy = new RateLimitPolicy();
+        signaturePolicy = new SignaturePolicy();
         webAuthnSigner = new WebAuthnSigner();
         recorder = new CallRecorder();
         validAfter = uint48(block.timestamp);
@@ -59,6 +64,7 @@ contract AppPermissionKernelTest is KernelV4Harness {
         packages.push(_policyInstall(APP_ID, address(callPolicy), _callRules()));
         packages.push(_policyInstall(APP_ID, address(timestampPolicy), abi.encode(validAfter, validUntil)));
         packages.push(_policyInstall(APP_ID, address(rateLimitPolicy), abi.encodePacked(INTERVAL, COUNT, validAfter)));
+        packages.push(_policyInstall(APP_ID, address(signaturePolicy), abi.encode(new address[](0))));
         packages.push(_signerInstall(APP_ID, address(webAuthnSigner), _webAuthnInstallData(SESSION_KEY)));
         account = _accountAddress(packages, 0);
         kernelFactory.deploy(packages, 0);

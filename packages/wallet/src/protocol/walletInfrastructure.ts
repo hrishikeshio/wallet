@@ -21,6 +21,7 @@ const walletContractFunctionSignatures = [
   "KERNEL_FACTORY()",
   "UUPS()",
   "accountId()",
+  "allowedCaller(bytes32,address,address)",
   "approveFactory(address,bool)",
   "approveFactoryWithSignature(address,bool,bytes)",
   "approved(address)",

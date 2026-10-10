@@ -15,7 +15,7 @@ contract UpstreamSourcesTest is Test {
     /// remediation snapshot of the plugin modules.
     string private constant KERNEL_7579_PLUGINS_COMMIT = "a868ce8b83ec7022bed7e959453a17a12b2d4c4d";
     /// @dev The last kernel-7579-plugins master commit carrying the per-module projects that
-    /// ZeroDev's CallPolicy (v0.0.4), RateLimitPolicy and TimestampPolicy come from.
+    /// ZeroDev's CallPolicy (v0.0.4), RateLimitPolicy, SignaturePolicy and TimestampPolicy come from.
     string private constant KERNEL_7579_PLUGINS_V3_COMMIT = "00746ff559ada1c730d0a860287c3f3b0dec31e4";
     /// @dev zerodevapp/kernel release/v3.1: the SDK base those policies build on (their
     /// projects' `lib/kernel_v3` submodule).
@@ -79,6 +79,10 @@ contract UpstreamSourcesTest is Test {
         _assertKernel7579PluginsV3File(
             "policies/ratelimit/src/RateLimitPolicy.sol",
             0xf888d1d548869ecc276cde7350cd54a90095b3181cc62b9dc9086bd691cda4bb
+        );
+        _assertKernel7579PluginsV3File(
+            "policies/signature-caller/src/SignaturePolicy.sol",
+            0xb317c3d3702417c58f64267cca52d57c3f4db5b2ec1786eb596eddd5a6c24637
         );
         _assertKernel7579PluginsV3File(
             "policies/timestamp/src/TimestampPolicy.sol",
@@ -174,9 +178,9 @@ contract UpstreamSourcesTest is Test {
         );
     }
 
-    /// @dev CallPolicy, RateLimitPolicy and TimestampPolicy keep their upstream per-project paths
-    /// under src/kernel-7579-plugins-v3/, where a context remapping resolves their `kernel/`
-    /// imports to the Kernel v3.1 SDK files in src/kernel-v3/.
+    /// @dev CallPolicy, RateLimitPolicy, SignaturePolicy and TimestampPolicy keep their upstream
+    /// per-project paths under src/kernel-7579-plugins-v3/, where a context remapping resolves
+    /// their `kernel/` imports to the Kernel v3.1 SDK files in src/kernel-v3/.
     function _assertKernel7579PluginsV3File(string memory path, bytes32 upstreamSha256) private view {
         _assertVendored(
             string.concat("src/kernel-7579-plugins-v3/", path),

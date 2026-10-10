@@ -33,6 +33,7 @@ export type SliceWalletContractDeployments = {
   }
   readonly p256Verifier: SliceWalletContractDeployment
   readonly rateLimitPolicy: SliceWalletContractDeployment
+  readonly signatureCallerPolicy: SliceWalletContractDeployment
   readonly slicerRegistryPolicy: SliceWalletContractDeployment
   readonly sliceStaker: SliceWalletStakerDeployment
   readonly soladyP256Verifier: SliceWalletContractDeployment

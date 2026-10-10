@@ -91,7 +91,8 @@ export const hasVerifiedGenericAuthorityDeployment = (
   sliceStaker: SliceStakerAdmissionRequirement
 ) =>
   hasCompleteSliceWalletAdmissionEvidence(deployment, sliceStaker) &&
-  hasRuntime(deployment, "rateLimitPolicy")
+  hasRuntime(deployment, "rateLimitPolicy") &&
+  hasRuntime(deployment, "signatureCallerPolicy")
 
 export const hasVerifiedCheckoutAuthorityDeployment = (
   deployment: AdmissionEvidence,
