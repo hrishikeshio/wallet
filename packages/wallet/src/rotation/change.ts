@@ -1,6 +1,7 @@
 import { type Address, type Hex, parseGwei } from "viem"
 import { estimateFeesPerGas } from "viem/actions"
 import { getAction } from "viem/utils"
+import type { SliceKernelCall } from "../protocol/types/kernel"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
   SliceWalletReplayableOperationGroup,
@@ -15,6 +16,7 @@ import {
 import {
   combineSliceWalletRotationGas,
   createSliceWalletRotationEntry,
+  encodeSliceWalletChangeCallData,
   getSliceWalletRotationGroup,
   groupSliceWalletRotationChains,
   prepareSliceWalletReplayableOperationGroups
@@ -45,12 +47,14 @@ export const estimateSliceWalletRotationFees = async (
 /**
  * The operations a new change needs, one per group of `chainIds`: its nonce
  * is the next of its key in the log, whatever each chain has applied yet, so
- * a chain behind takes it after the entries it misses.
+ * a chain behind takes it after the entries it misses. Its callData is
+ * `calls` followed by the account's record of that nonce
+ * (`encodeSliceWalletChangeCallData`).
  */
 export const prepareSliceWalletRotation = async ({
   account,
   authority,
-  callData,
+  calls,
   chainIds,
   estimateGas,
   fallbackGas,
@@ -59,7 +63,8 @@ export const prepareSliceWalletRotation = async ({
 }: {
   account: Address
   authority: SliceWalletRotationAuthority
-  callData: Hex
+  /** What the change runs. Its record is added here, with its nonce. */
+  calls: readonly SliceKernelCall[]
   chainIds: readonly number[]
   /**
    * A chain's gas for the operation, or null when it can't estimate it yet
@@ -67,7 +72,7 @@ export const prepareSliceWalletRotation = async ({
    */
   estimateGas: (
     chainId: number,
-    nonce: bigint
+    operation: { callData: Hex; nonce: bigint }
   ) => Promise<SliceWalletRotationGas | null>
   /** For a group none of whose chains could estimate. */
   fallbackGas?: (chainId: number) => Promise<SliceWalletRotationGas>
@@ -78,10 +83,11 @@ export const prepareSliceWalletRotation = async ({
     authority,
     entries: log.entries
   })
+  const callData = encodeSliceWalletChangeCallData({ calls, nonce })
   const estimates = await Promise.all(
     chainIds.map(async (chainId) => ({
       chainId,
-      gas: await estimateGas(chainId, nonce)
+      gas: await estimateGas(chainId, { callData, nonce })
     }))
   )
   const chainGas: { chainId: number; gas: SliceWalletRotationGas }[] = []

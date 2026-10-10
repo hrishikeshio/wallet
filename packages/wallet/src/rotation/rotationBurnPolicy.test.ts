@@ -9,7 +9,10 @@ import {
   getKernelPermissionNonceKey,
   getKernelReplayableRootNonceKey
 } from "../protocol/kernel"
-import { buildSliceWalletRotationNonceBurnCall } from "./operation"
+import {
+  buildSliceWalletRotationNonceBurnCall,
+  encodeSliceWalletChangeCallData
+} from "./operation"
 
 const sender = "0x7100000000000000000000000000000000000001" as Address
 const permissionId = "0xabcdef01" as Hex
@@ -40,11 +43,16 @@ const cancel = {
   to: sliceKernelTimelockPolicyAddress,
   value: 0n
 }
-const accepts = (calls: readonly { data: Hex; to: Address; value: bigint }[]) =>
+type Call = { data: Hex; to: Address; value: bigint }
+
+/** A root change of `calls`, with its record unless told otherwise. */
+const accepts = (calls: readonly Call[], { record = true } = {}) =>
   isAcceptedSliceRotationUserOperation({
     chainId: 8453,
     userOperation: {
-      callData: encodeKernelCalls(calls),
+      callData: record
+        ? encodeSliceWalletChangeCallData({ calls, nonce: rootKey << 64n })
+        : encodeKernelCalls(calls),
       nonce: numberToHex(rootKey << 64n),
       sender
     }
@@ -63,6 +71,9 @@ describe("burning a recovery key's next sequence", () => {
   test("is admitted for a permission rotation key, at the EntryPoint only", () => {
     expect(accepts([cancel, burn(recoveryKey)])).toBe(true)
     expect(accepts([burn(recoveryKey)])).toBe(true)
+    // The burn emits nothing: only the change's record names the account.
+    expect(accepts([cancel, burn(recoveryKey)], { record: false })).toBe(false)
+    expect(accepts([burn(recoveryKey)], { record: false })).toBe(false)
     // Not the root's key, a chain-bound key or a non-canonical one.
     expect(accepts([burn(rootKey)])).toBe(false)
     expect(accepts([burn(getKernelPermissionNonceKey({ permissionId }))])).toBe(

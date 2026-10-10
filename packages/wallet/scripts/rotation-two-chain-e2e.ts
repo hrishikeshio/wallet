@@ -6,6 +6,8 @@
  * mode, changes the root on both chains; a chain without the account gets it
  * deployed with its creation first; a chain left behind catches up later from
  * the log rebuilt from the other chain's data alone, with no new signature.
+ * Each change ends with the account's record in Slice's AccountChangeLog,
+ * which then lists the same changes on both chains.
  *
  *   bun --conditions=development scripts/rotation-two-chain-e2e.ts <rpcA> <rpcB>
  *
@@ -22,11 +24,12 @@ import {
   http
 } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
-import { encodeKernelCalls } from "../src/kernel/execution"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "../src/p256"
+import { sliceWalletAccountChangeLogAbi } from "../src/protocol/accountChangeLog"
+import { sliceWalletKernelAddresses } from "../src/protocol/constants"
 import {
   getKernelEntryPointNonce,
   splitKernelNonce
@@ -148,7 +151,7 @@ const change = async ({
   const groups = await prepareSliceWalletRotation({
     account,
     authority: { kind: "root" },
-    callData: encodeKernelCalls(calls),
+    calls,
     chainIds: chains.map(({ chainId }) => chainId),
     estimateGas: async () => null,
     // Within the rollups' safety envelope (0.01 ETH of account gas).
@@ -285,3 +288,22 @@ log = await change({
       fail(`chain ${outcome.chainId} is not at the log's head.`)
   console.log("✓ both chains hold the same root and the same log")
 }
+
+// 6. Each chain's AccountChangeLog names the account once per change, at the
+//    change's nonce: the same list on both, though Base ran them later.
+for (const { chainId, client } of chains) {
+  const records = await client.getContractEvents({
+    abi: sliceWalletAccountChangeLogAbi,
+    address: sliceWalletKernelAddresses.accountChangeLog,
+    args: { account },
+    eventName: "AccountChanged",
+    fromBlock: 0n
+  })
+  const nonces = records.map(({ args }) => args.nonce)
+  if (
+    nonces.length !== log.entries.length ||
+    log.entries.some(({ nonce }, position) => nonces[position] !== nonce)
+  )
+    fail(`chain ${chainId}'s change log lists ${nonces.join(", ")}.`)
+}
+console.log("✓ both chains' change logs list the account's two changes")

@@ -54,7 +54,9 @@ import {
 // install on Kernel v4, so the guard is Slice's: no call rule may reach the
 // wallet's contracts or the account itself. `normalizeWalletPolicyDescriptor`
 // refuses one for every grant (the generic grants apps request included), and
-// these tests run every permission builder against the same rule.
+// these tests run every permission builder against the same rule. The account
+// change log is one of those contracts: a permission that could call it would
+// write changes the account never made.
 
 const chainId = 8453
 const account = "0x2222222222222222222222222222222222222222" as Address
@@ -180,7 +182,8 @@ describe("the wallet's infrastructure", () => {
       "incrementNonce(uint192)",
       "depositTo(address)",
       "withdrawTo(address,uint256)",
-      "approveFactory(address,bool)"
+      "approveFactory(address,bool)",
+      "record(uint256)"
     ])
       expect(
         sliceWalletInfrastructureSelectors.has(
@@ -330,6 +333,63 @@ describe("no wallet policy rule may reach the wallet", () => {
     }
   })
 
+  test("refuses the account change log, by address and by its selector anywhere", () => {
+    const changeLog = manifest.contracts.accountChangeLog.address
+    const record = toFunctionSelector("record(uint256)")
+    expect(
+      sliceWalletInfrastructureAddresses.some((address) =>
+        isAddressEqual(address, changeLog)
+      )
+    ).toBe(true)
+    // The record itself, with or without a rule on its nonce.
+    const anyNonce: WalletPolicyCallRule["parameterRules"] = []
+    const oneNonce: WalletPolicyCallRule["parameterRules"] = [
+      { condition: "equal", offset: 0, params: [`0x${"00".repeat(32)}`] }
+    ]
+    for (const parameterRules of [anyNonce, oneNonce])
+      expect(() =>
+        toWalletPermissionPolicies(
+          descriptor([
+            {
+              parameterRules,
+              selector: record,
+              target: changeLog,
+              valueLimit: 0n
+            }
+          ])
+        )
+      ).toThrow(refusal)
+    // Any other call to it: a token rule, a native transfer.
+    for (const rule of [
+      createErc20TransferCallRule({
+        maximumAmount: 10n,
+        recipient,
+        token: changeLog
+      }),
+      createNativeTransferCallRule({ maximumValue: 1n, recipient: changeLog })
+    ])
+      expect(() => toWalletPermissionPolicies(descriptor([rule]))).toThrow(
+        refusal
+      )
+    // Its selector on any target a wildcard reaches, for every grant kind.
+    for (const grantKind of ["generic", "checkout", "management"] as const)
+      expect(() =>
+        toWalletPermissionPolicies(
+          descriptor(
+            [
+              {
+                parameterRules: [],
+                selector: record,
+                target: zeroAddress,
+                valueLimit: 0n
+              }
+            ],
+            grantKind
+          )
+        )
+      ).toThrow(refusal)
+  })
+
   test("refuses a wildcard target with a selector the wallet answers to", () => {
     for (const signature of [
       "onInstall(bytes)",
@@ -340,7 +400,8 @@ describe("no wallet policy rule may reach the wallet", () => {
       "upgradeToAndCall(address,bytes)",
       "execute(bytes32,bytes)",
       "incrementNonce(uint192)",
-      "createProposal(bytes32,bytes,uint256)"
+      "createProposal(bytes32,bytes,uint256)",
+      "record(uint256)"
     ]) {
       expect(() =>
         toWalletPermissionPolicies(

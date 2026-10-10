@@ -12,7 +12,8 @@ import { sliceWalletKernelAddresses } from "./constants"
  * Every function of the wallet's own contracts, as `forge inspect
  * <contract> methodIdentifiers` lists them: Kernel's account, factory,
  * immutable ECDSA account and Staker (zerodevapp/kernel c960b42), and every
- * module in packages/contracts/wallet. EntryPoint v0.9's come from viem's ABI.
+ * module and the account change log in packages/contracts/wallet. EntryPoint
+ * v0.9's come from viem's ABI.
  */
 const walletContractFunctionSignatures = [
   "DEFAULT_ENTRYPOINT_V09()",
@@ -72,6 +73,7 @@ const walletContractFunctionSignatures = [
   "proposals(bytes32,bytes32,address)",
   "proxiableUUID()",
   "rateLimitConfigs(bytes32,address)",
+  "record(uint256)",
   "registry()",
   "renounceOwnership()",
   "requestOwnershipHandover()",
@@ -107,7 +109,8 @@ const walletContractFunctionSignatures = [
 
 /**
  * The wallet's own contracts: every contract in every chain manifest (the
- * local one included), so Kernel, EntryPoint, the Staker and every module.
+ * local one included), so Kernel, EntryPoint, the Staker, every module and
+ * the account change log.
  */
 export const sliceWalletInfrastructureAddresses: readonly Address[] = [
   ...new Map(
@@ -139,7 +142,8 @@ export const sliceWalletInfrastructureSelectors: ReadonlySet<Hex> = new Set(
  * account or one of its contracts, or any target (`wildcard`) with a
  * selector those contracts answer to. A permission that may call a module
  * could change another permission's module state, which Kernel does not bind
- * to the permission that installed it.
+ * to the permission that installed it; one that may call the account change
+ * log could write changes the account never made.
  */
 export const isSliceWalletInfrastructureCall = ({
   account,

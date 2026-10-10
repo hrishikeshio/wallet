@@ -57,7 +57,10 @@ import {
   getSliceWalletRotationEntryBurns,
   mergeSliceWalletRotationLogs
 } from "./log"
-import { getSliceWalletRotationGroup } from "./operation"
+import {
+  getSliceWalletRotationGroup,
+  isSliceWalletChangeCallData
+} from "./operation"
 
 const userOperationEvent = getAbiItem({
   abi: entryPoint09Abi,
@@ -250,9 +253,12 @@ const isForeignPermission = async ({
 
 /**
  * Whether an operation on one of the account's change keys is a change it
- * may be: every chain can run it, and, for a recovery or device key, Slice's
- * rotation admission accepts it. The root's key carries whatever its holder
- * signs.
+ * may be. Every chain can run it, and:
+ * - on the root's key, it ends with the account's record of its own nonce,
+ *   once, whatever its holder signs before that;
+ * - on a device's or a recovery's key, Slice's rotation admission accepts
+ *   it: a device's change, which ends with its record too, or the guardians'
+ *   proposal and execution, which have no room for one.
  */
 const isAccountChange = ({
   chainId,
@@ -265,15 +271,16 @@ const isAccountChange = ({
 }) =>
   portable &&
   (splitKernelNonce(userOperation.nonce).key ===
-    getKernelReplayableRootNonceKey() ||
-    isAcceptedSliceRotationUserOperation({
-      chainId,
-      userOperation: {
-        callData: userOperation.callData,
-        nonce: toHex(userOperation.nonce),
-        sender: userOperation.sender
-      }
-    }))
+  getKernelReplayableRootNonceKey()
+    ? isSliceWalletChangeCallData(userOperation)
+    : isAcceptedSliceRotationUserOperation({
+        chainId,
+        userOperation: {
+          callData: userOperation.callData,
+          nonce: toHex(userOperation.nonce),
+          sender: userOperation.sender
+        }
+      }))
 
 /**
  * The account's changes a chain's EntryPoint ran, in the order it ran them,

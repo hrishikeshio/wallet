@@ -34,11 +34,12 @@ import {
   zeroAddress
 } from "viem"
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts"
-import { encodeKernelCalls } from "../src/kernel/execution"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "../src/p256"
+import { sliceWalletAccountChangeLogAbi } from "../src/protocol/accountChangeLog"
+import { sliceWalletKernelAddresses } from "../src/protocol/constants"
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,
@@ -161,7 +162,8 @@ type Passkey = Awaited<ReturnType<typeof generateSliceWalletP256KeyPair>>
 /**
  * A change of the account's root passkey on both chains, from the log
  * rebuilt from chain data: one signature for both rollups, sent by the
- * relay key.
+ * relay key. Each chain's AccountChangeLog then names the account at the
+ * change's nonce.
  */
 const changeRoot = async ({
   account,
@@ -184,7 +186,7 @@ const changeRoot = async ({
   const groups = await prepareSliceWalletRotation({
     account,
     authority: { kind: "root" },
-    callData: encodeKernelCalls(calls),
+    calls,
     chainIds: chains.map(({ chainId }) => chainId),
     estimateGas: async () => null,
     // Within the rollups' safety envelope (0.01 ETH of account gas).
@@ -236,6 +238,18 @@ const changeRoot = async ({
       fail(
         `chain ${outcome.chainId} didn't apply the change: ${outcome.status} ${outcome.error ?? ""}`
       )
+  const nonce = log.entries.at(-1)?.nonce
+  for (const { chainId, client } of chains) {
+    const records = await client.getContractEvents({
+      abi: sliceWalletAccountChangeLogAbi,
+      address: sliceWalletKernelAddresses.accountChangeLog,
+      args: { account, nonce },
+      eventName: "AccountChanged",
+      fromBlock: 0n
+    })
+    if (records.length !== 1)
+      fail(`chain ${chainId}'s change log holds ${records.length} records.`)
+  }
 }
 
 const createStorage = (): Storage => {

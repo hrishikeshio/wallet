@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test"
 import {
   type Address,
+  createPublicClient,
   custom,
   decodeAbiParameters,
   decodeFunctionData,
@@ -30,7 +31,12 @@ import {
 } from "viem/account-abstraction"
 import { privateKeyToAccount } from "viem/accounts"
 import { base, mainnet } from "viem/chains"
-import { decodeKernelCalls, encodeKernelCalls } from "../kernel/execution"
+import { SliceWalletUserGestureRequiredError } from "../ceremony/broker"
+import { decodeKernelCalls } from "../kernel/execution"
+import {
+  buildSliceWalletChangeRecordCall,
+  sliceWalletAccountChangeLogAbi
+} from "../protocol/accountChangeLog"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryCallPolicy,
@@ -69,9 +75,11 @@ import {
 } from "../rootValidator"
 import {
   buildSliceWalletRotationNonceBurnCall,
+  encodeSliceWalletChangeCallData,
   getSliceWalletReplayableEntryPointHash,
   toSliceWalletReplayableViemUserOperation
 } from "../rotation/operation"
+import { readSliceWalletChainRotations } from "../rotation/reconstruct"
 import { parseJsonRpcPayload } from "../rpc/readPayload"
 import { isSliceWalletRecoveryDiscoveryLogFilter } from "../rpc/recoveryRpc"
 import type {
@@ -91,7 +99,8 @@ import {
 } from "./execution"
 import {
   createSliceWalletRecoveryRuntime,
-  restoreSliceWalletPendingRecovery
+  restoreSliceWalletPendingRecovery,
+  sliceWalletRecoveryStorageKeys
 } from "./runtime"
 import {
   parseSliceWalletRecoverySession,
@@ -255,6 +264,8 @@ const createChain = ({
   const sent: string[] = []
   /** The operations each `handleOps` ran, in order. */
   const operations: SliceWalletReplayableUserOperation[] = []
+  /** The nonces the account recorded in AccountChangeLog, in order. */
+  const records: bigint[] = []
   const faults = { unreachableDeploys: 0, unreachableSends: 0 }
   const proposalKey = (callData: Hex, nonce: bigint) =>
     `${callData.toLowerCase()}:${nonce}`
@@ -380,6 +391,15 @@ const createChain = ({
           }
         } else if (isAddressEqual(call.to, invalidationCall.to)) {
           authorizationEpoch += 1
+        } else if (
+          isAddressEqual(call.to, sliceWalletKernelAddresses.accountChangeLog)
+        ) {
+          // AccountChangeLog takes whatever nonce its caller gives it.
+          const { args } = decodeFunctionData({
+            abi: sliceWalletAccountChangeLogAbi,
+            data: call.data ?? "0x"
+          })
+          records.push(args[0])
         }
       }
     }
@@ -750,6 +770,7 @@ const createChain = ({
     },
     operations,
     proposals,
+    records,
     refused,
     get root() {
       return root
@@ -1153,6 +1174,10 @@ describe("recovery runtime", () => {
       ...baseChain.operations[0],
       callData: baseChain.operations[0]?.callData.toLowerCase()
     }).toEqual({ ...rootChange, callData: rootChange.callData.toLowerCase() })
+    // The replayed change recorded itself on Base as it had on Ethereum; the
+    // guardians' proposal recorded nothing on either.
+    expect(baseChain.records).toEqual([rootChange.nonce])
+    expect(ethereum.records).toEqual([rootChange.nonce])
     expect(splitKernelNonce(baseChain.operations[1]?.nonce ?? 0n).key).toBe(
       getSliceWalletRecoveryNonceKey(permissionId)
     )
@@ -1448,6 +1473,89 @@ describe("recovery runtime", () => {
     })
     expect(session?.accounts[0]?.request).toBeUndefined()
     expect((await runtime.getStatus()).completed).toBe(true)
+  })
+
+  it("hands the root over to Slice ID with one signed change that ends with the account's record", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    chains[0].deploy()
+    chains[1].deploy()
+    const storage = createStorage()
+    // Slice ID's own ceremony opens a popup, which needs a click: this
+    // window has had none.
+    const idle = { navigator: { userActivation: { isActive: false } } }
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, {
+        handoff: { window: idle as Window },
+        storage
+      }),
+      source: keySource
+    })
+    await runtime.propose()
+    advanceAll(chains, delay + 10n)
+    await runtime.execute()
+    // The Slice ID passkey is registered already, as its ceremony leaves it.
+    const idCredential = {
+      credentialIdHash: getSliceWalletCredentialIdHash(
+        "ERITFBUWFxgZGhscHR4fIA"
+      ),
+      publicKey: `0x04${"77".repeat(64)}`
+    } as const
+    const journal = sliceWalletRecoveryStorageKeys.pendingIdHandoff(keyAccount)
+    storage.setItem(
+      journal,
+      JSON.stringify({
+        account: keyAccount,
+        credentialId: "ERITFBUWFxgZGhscHR4fIA",
+        credentialIdHash: idCredential.credentialIdHash,
+        credentialPublicKey: idCredential.publicKey,
+        phase: "registered"
+      })
+    )
+    // The recovered passkey signs the handover; the step after it, Slice
+    // ID's passkey proving itself in its own ceremony, stops for the click.
+    const stopped = await withPasskeyAssertions(() =>
+      runtime.handoffToId().then(
+        () => null,
+        (error: unknown) => error
+      )
+    )
+    expect(stopped).toBeInstanceOf(SliceWalletUserGestureRequiredError)
+    expect(JSON.parse(storage.getItem(journal) ?? "{}")).toMatchObject({
+      phase: "rotated"
+    })
+    const permissionId = await permissionIdOf(keyGuardians)
+    for (const chain of chains) {
+      // The proposal, its execution, then the handover: a root change.
+      expect(chain.operations).toHaveLength(3)
+      const handover = chain.operations.at(-1)
+      if (handover === undefined) throw new Error("Expected the handover.")
+      expect(splitKernelNonce(handover.nonce)).toEqual({
+        key: getKernelReplayableRootNonceKey(),
+        sequence: 0n
+      })
+      expect(decodeKernelCalls(handover.callData)).toEqual([
+        ...buildRecoveryRotationCalls(idCredential, { chainId: chain.chainId }),
+        buildSliceWalletChangeRecordCall(handover.nonce)
+      ])
+      expect(chain.root).toEqual(
+        parseSliceWalletUncompressedPublicKey(idCredential.publicKey)
+      )
+      // The guardians' operations recorded nothing; the handover, itself.
+      expect(chain.records).toEqual([handover.nonce])
+      // With the handover in it, the chain's history still reads whole.
+      const history = await readSliceWalletChainRotations({
+        account: keyAccount,
+        chainId: chain.chainId,
+        client: createPublicClient(chain.network),
+        keys: [getSliceWalletRecoveryNonceKey(permissionId)]
+      })
+      expect(history.map(({ nonce }) => nonce)).toEqual(
+        chain.operations.map(({ nonce }) => nonce)
+      )
+    }
   })
 
   it("restores the pending recovery from its session", () => {
@@ -1907,8 +2015,43 @@ describe("recovery by several guardians", () => {
 })
 
 /**
+ * Runs `run` in a browser whose passkey prompt returns one fixed assertion:
+ * the chains here check no signature, only that there is one.
+ */
+const withPasskeyAssertions = async <Result>(run: () => Promise<Result>) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window")
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      navigator: {
+        credentials: {
+          get: async () => ({
+            id: replacement.id,
+            response: {
+              authenticatorData: Uint8Array.from([1, 2]).buffer,
+              clientDataJSON: new TextEncoder().encode(
+                '{"type":"webauthn.get","challenge":"AA"}'
+              ).buffer,
+              // DER for r = 1, s = 2.
+              signature: Uint8Array.from([0x30, 6, 2, 1, 1, 2, 1, 2]).buffer
+            }
+          })
+        }
+      }
+    }
+  })
+  try {
+    return await run()
+  } finally {
+    if (previous === undefined) Reflect.deleteProperty(globalThis, "window")
+    else Object.defineProperty(globalThis, "window", previous)
+  }
+}
+
+/**
  * A root change of `account`, signed (fakely) for every chain, as Slice ID
- * sends one: the next of the root's replayable sequence, counted by test.
+ * sends one: the next of the root's replayable sequence, counted by test,
+ * its calls followed by the account's record of it.
  */
 const createRootChanges = (account: Address) => {
   let sequence = 0n
@@ -1921,12 +2064,13 @@ const createRootChanges = (account: Address) => {
     fee?: boolean
   }): SliceWalletReplayableUserOperation => {
     sequence += 1n
+    const nonce = (getKernelReplayableRootNonceKey() << 64n) | (sequence - 1n)
     return {
-      callData: encodeKernelCalls(calls),
+      callData: encodeSliceWalletChangeCallData({ calls, nonce }),
       callGasLimit: 700_000n,
       maxFeePerGas: fee ? 1_000_000n : 0n,
       maxPriorityFeePerGas: fee ? 1_000n : 0n,
-      nonce: (getKernelReplayableRootNonceKey() << 64n) | (sequence - 1n),
+      nonce,
       preVerificationGas: 150_000n,
       sender: account,
       signature: `0x${"aa".repeat(65)}`,

@@ -53,6 +53,7 @@ import {
   getSliceWalletRotationNextNonce
 } from "../rotation/log"
 import {
+  encodeSliceWalletChangeCallData,
   getSliceWalletReplayableOperationHash,
   prepareSliceWalletReplayableOperationGroups
 } from "../rotation/operation"
@@ -1355,25 +1356,30 @@ export const createSliceWalletRecoveryRuntime = async ({
       }
       if (pendingHandoff.phase === "registered") {
         // The recovered passkey hands the root over on every chain with one
-        // signature: a root change like any other, in the account's log.
+        // signature: a root change like any other, in the account's log,
+        // ending with the account's record of it.
         let rotation =
           pendingHandoff.rotation === undefined
             ? null
             : parseSliceWalletReplayableUserOperation(pendingHandoff.rotation)
         if (rotation === null) {
           const { log } = await resolveLog([])
+          const nonce = getSliceWalletRotationNextNonce({
+            authority: { kind: "root" },
+            entries: log.entries
+          })
           const [group] = prepareSliceWalletReplayableOperationGroups({
             account,
-            callData: encodeKernelCalls(rotationCalls(idCredential)),
+            callData: encodeSliceWalletChangeCallData({
+              calls: rotationCalls(idCredential),
+              nonce
+            }),
             chainGas: chainIds.map((chainId) => ({
               chainId,
               gas: sliceWalletRecoveryOperationGas
             })),
             groupOf: () => "all",
-            nonce: getSliceWalletRotationNextNonce({
-              authority: { kind: "root" },
-              entries: log.entries
-            })
+            nonce
           })
           if (group === undefined)
             throw new Error("The handover needs an operation.")

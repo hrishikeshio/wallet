@@ -11,6 +11,7 @@ import {
 const releaseCommit = "c960b42d2ed4adb0d5328f6e762962debdf8e57a"
 const multisig = "0x5150000000000000000000000000000000000001"
 const runtimeCodeHashes = {
+  accountChangeLog: "0x1234",
   callPolicy: "0x1234",
   entryPoint: "0x1234",
   kernelFactory: "0x1234",
@@ -69,6 +70,7 @@ describe("Kernel v4 chain admission", () => {
       )
     ).toBe(false)
     for (const name of [
+      "accountChangeLog",
       "entryPoint",
       "kernelFactory",
       "kernelImmutableEcdsa",

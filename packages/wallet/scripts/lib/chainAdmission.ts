@@ -26,6 +26,7 @@ export type SliceStakerAdmissionRequirement = {
 export const minimumSliceStakerUnstakeDelaySec = 86_400
 
 const requiredWalletContractNames = [
+  "accountChangeLog",
   "callPolicy",
   "entryPoint",
   "kernelFactory",

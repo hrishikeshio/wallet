@@ -29,12 +29,14 @@ import {
 import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
 import { getSliceWalletDevicePermissionId } from "../deviceValidator"
-import { encodeKernelCalls } from "../kernel/execution"
+import { decodeKernelCalls, encodeKernelCalls } from "../kernel/execution"
 import { encodeSliceWalletWebAuthnAssertion } from "../p256"
 import { encodeSliceWalletWebAuthnSignerData } from "../permissionSigners"
+import { buildSliceWalletChangeRecordCall } from "../protocol/accountChangeLog"
 import { sliceWalletKernelAddresses } from "../protocol/constants"
 import {
   encodeKernelInstallPackagesCall,
+  encodeKernelPermissionUninstallCalls,
   getKernelChainAgnosticUserOperationHash,
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
@@ -45,6 +47,7 @@ import {
   kernelValidationInfoAbi,
   splitKernelNonce
 } from "../protocol/kernel"
+import type { SliceKernelPermissionData } from "../protocol/types/kernel"
 import {
   buildRecoveryProposalCall,
   buildRecoveryRotationCalls,
@@ -97,6 +100,7 @@ import {
   reconstructSliceWalletRotationLog
 } from "./reconstruct"
 import { syncSliceWalletRotationLog } from "./sync"
+import { changeRecordVariants } from "./test/changeRecordVariants"
 
 const recoveryPermissionId = "0xabcdef01"
 const userOperationEventTopic = encodeEventTopics({
@@ -125,18 +129,27 @@ const creation: SliceWalletAccountCreation = getSliceWalletAccountCreation({
 })
 const account: Address = creation.account
 const emptyLog: SliceWalletRotationLog = { account, creation, entries: [] }
+type Call = { data: Hex; to: Address; value: bigint }
+type Authority = { kind: "root" } | { kind: "permission"; permissionId: Hex }
 /**
- * What a recovery or device permission signs replayably: a rotation of the
- * root to the `marker`th passkey. A permission's other replayable operation
- * (an app's or agent's) isn't the account's change.
+ * A change's calls, as the root may sign any: one call, told apart by its
+ * bytes.
  */
-const permissionChange = (marker: number) =>
-  encodeKernelCalls(
-    buildRecoveryRotationCalls({
-      credentialIdHash: pad(toHex(marker), { size: 32 }),
-      publicKey: `0x04${toHex(marker, { size: 1 }).slice(2).repeat(64)}`
-    })
-  )
+const mark = (data: Hex): Call[] => [
+  { data, to: "0x3333333333333333333333333333333333333333", value: 0n }
+]
+/** A rotation of the root to the `marker`th passkey. */
+const rotation = (marker: number): Call[] =>
+  buildRecoveryRotationCalls({
+    credentialIdHash: pad(toHex(marker), { size: 32 }),
+    publicKey: `0x04${toHex(marker, { size: 1 }).slice(2).repeat(64)}`
+  })
+/**
+ * What a recovery permission signs replayably: its execution, that rotation
+ * alone, with no record. A permission's other replayable operation (an
+ * app's or agent's) isn't the account's change.
+ */
+const permissionChange = (marker: number) => encodeKernelCalls(rotation(marker))
 
 /** Fees scale with `scale`; limits grow a little with it. */
 const gas = (scale: bigint): SliceWalletRotationGas => ({
@@ -151,22 +164,53 @@ const gas = (scale: bigint): SliceWalletRotationGas => ({
 const fakeSign = async ({ group, hash }: { group: string; hash: Hex }) =>
   keccak256(`${hash}${toHex(group).slice(2)}` as Hex)
 
+const everyChain = [1, 10, 8453, 42_161]
+
+/** A change the root or a device signs: its calls, then its record. */
 const sign = (
   log: SliceWalletRotationLog,
-  callData: Hex,
-  authority: { kind: "root" } | { kind: "permission"; permissionId: Hex } = {
-    kind: "root"
-  },
-  chainIds: readonly number[] = [1, 10, 8453, 42_161]
+  calls: readonly Call[],
+  authority: Authority = { kind: "root" }
 ) =>
   prepareSliceWalletRotation({
     account,
     authority,
-    callData,
-    chainIds,
+    calls,
+    chainIds: everyChain,
     estimateGas: async (chainId) => gas(chainId === 1 ? 100n : 1n),
     log
   }).then((groups) => signSliceWalletRotation({ groups, log, sign: fakeSign }))
+
+/**
+ * Any other replayable operation, its callData as it is: a recovery's (the
+ * guardians' proposal or execution, which carry no record), an app's, or
+ * one the SDK never builds.
+ */
+const signOperation = (
+  log: SliceWalletRotationLog,
+  callData: Hex,
+  authority: Authority = { kind: "root" }
+) =>
+  signSliceWalletRotation({
+    groups: prepareSliceWalletReplayableOperationGroups({
+      account,
+      callData,
+      chainGas: everyChain.map((chainId) => ({
+        chainId,
+        gas: gas(chainId === 1 ? 100n : 1n)
+      })),
+      nonce: getSliceWalletRotationNextNonce({
+        authority,
+        entries: log.entries
+      })
+    }),
+    log,
+    sign: fakeSign
+  })
+
+/** Each entry's callData, whatever case a single call's address came in. */
+const callDataOf = (log: SliceWalletRotationLog) =>
+  log.entries.map(({ callData }) => callData.toLowerCase())
 
 describe("rotation groups", () => {
   test("Ethereum signs apart; every rollup shares one operation", () => {
@@ -337,12 +381,12 @@ describe("passkey signatures across chains", () => {
 
 describe("rotation log", () => {
   test("each key's sequence runs from 0 in log order", async () => {
-    const first = await sign(emptyLog, "0x01")
-    const second = await sign(first, permissionChange(2), {
+    const first = await sign(emptyLog, mark("0x01"))
+    const second = await signOperation(first, permissionChange(2), {
       kind: "permission",
       permissionId: recoveryPermissionId
     })
-    const third = await sign(second, "0x03")
+    const third = await sign(second, mark("0x03"))
     const keys = third.entries.map(({ nonce }) => splitKernelNonce(nonce))
     expect(keys).toEqual([
       { key: getKernelReplayableRootNonceKey(), sequence: 0n },
@@ -368,7 +412,7 @@ describe("rotation log", () => {
   })
 
   test("refuses gaps, mixed operations and foreign senders", async () => {
-    const log = await sign(emptyLog, "0x01")
+    const log = await sign(emptyLog, mark("0x01"))
     const entry = log.entries[0]
     if (entry === undefined) throw new Error("missing entry")
     expect(() =>
@@ -397,8 +441,8 @@ describe("rotation log", () => {
   })
 
   test("merges copies when one is the other's prefix, keeping every group", async () => {
-    const one = await sign(emptyLog, "0x01")
-    const two = await sign(one, "0x02")
+    const one = await sign(emptyLog, mark("0x01"))
+    const two = await sign(one, mark("0x02"))
     const rollupOnly: SliceWalletRotationLog = {
       ...two,
       entries: two.entries.map((entry) => ({
@@ -418,17 +462,18 @@ describe("rotation log", () => {
     expect(
       merged.entries[0]?.operations.map(({ group }) => group).sort()
     ).toEqual(["l1", "rollup"])
-    const other = await sign(emptyLog, "0x99")
+    const other = await sign(emptyLog, mark("0x99"))
     expect(() => mergeSliceWalletRotationLogs(two, other)).toThrow(/disagree/)
   })
 
   test("plans each chain from its EntryPoint nonces", async () => {
     const log = await sign(
-      await sign(await sign(emptyLog, "0x01"), permissionChange(2), {
-        kind: "permission",
-        permissionId: recoveryPermissionId
-      }),
-      "0x03"
+      await signOperation(
+        await sign(emptyLog, mark("0x01")),
+        permissionChange(2),
+        { kind: "permission", permissionId: recoveryPermissionId }
+      ),
+      mark("0x03")
     )
     const rootKey = getKernelReplayableRootNonceKey()
     const permissionKey = getKernelPermissionNonceKey({
@@ -506,19 +551,28 @@ const createChain = (chainId: number) => {
   }
   const include = (
     operation: SliceWalletReplayableUserOperation,
-    /** A sponsored operation: its paymaster, in its bytes and its hash. */
-    { paymaster }: { paymaster?: Address } = {}
+    {
+      paymaster,
+      success = true
+    }: {
+      /** A sponsored operation: its paymaster, in its bytes and its hash. */
+      paymaster?: Address
+      /** False when its calls reverted: its nonce is used, nothing ran. */
+      success?: boolean
+    } = {}
   ) => {
     const { key, sequence } = splitKernelNonce(operation.nonce)
     const next = nonces.get(key) ?? 0n
     if (sequence !== next) throw new Error("AA25 invalid account nonce")
     nonces.set(key, next + 1n)
     // Executes the operation's burns, as EntryPoint.incrementNonce would.
-    for (const burned of getSliceWalletRotationEntryBurns({
-      callData: operation.callData,
-      nonce: operation.nonce,
-      operations: []
-    }))
+    for (const burned of success
+      ? getSliceWalletRotationEntryBurns({
+          callData: operation.callData,
+          nonce: operation.nonce,
+          operations: []
+        })
+      : [])
       nonces.set(burned, (nonces.get(burned) ?? 0n) + 1n)
     const viem = {
       ...toSliceWalletReplayableViemUserOperation(operation),
@@ -556,7 +610,7 @@ const createChain = (chainId: number) => {
           { type: "uint256" },
           { type: "uint256" }
         ],
-        [operation.nonce, true, 1n, 1n]
+        [operation.nonce, success, 1n, 1n]
       ),
       topics: encodeEventTopics({
         abi: [event],
@@ -832,11 +886,12 @@ const createChain = (chainId: number) => {
 describe("syncing the log", () => {
   test("deploys where missing and applies every entry in order, everywhere", async () => {
     const log = await sign(
-      await sign(await sign(emptyLog, "0x01"), permissionChange(2), {
-        kind: "permission",
-        permissionId: recoveryPermissionId
-      }),
-      "0x03"
+      await signOperation(
+        await sign(emptyLog, mark("0x01")),
+        permissionChange(2),
+        { kind: "permission", permissionId: recoveryPermissionId }
+      ),
+      mark("0x03")
     )
     const chains = [createChain(1), createChain(10), createChain(8453)]
     // Base already took the first entry.
@@ -867,7 +922,7 @@ describe("syncing the log", () => {
   })
 
   test("reports a chain it can't pay, deploy or follow", async () => {
-    const log = await sign(emptyLog, "0x01")
+    const log = await sign(emptyLog, mark("0x01"))
     const unpaid = createChain(10)
     const undeployable = createChain(8453)
     const unfunded = createChain(42_161)
@@ -922,7 +977,7 @@ describe("syncing the log", () => {
 
 describe("a lost confirmation", () => {
   test("counts an entry the chain mined though the payer gave up on it", async () => {
-    const log = await sign(emptyLog, "0x01")
+    const log = await sign(emptyLog, mark("0x01"))
     const chain = createChain(8453)
     chain.setDeployed()
     const [outcome] = await syncSliceWalletRotationLog({
@@ -947,8 +1002,8 @@ describe("a lost confirmation", () => {
 describe("rebuilding the log from chain data", () => {
   test("reads a history again right after a send, past any cached head", async () => {
     const log = await sign(
-      await sign(await sign(emptyLog, "0x01"), "0x02"),
-      "0x03"
+      await sign(await sign(emptyLog, mark("0x01")), mark("0x02")),
+      mark("0x03")
     )
     const chain = createChain(8453)
     chain.setDeployed()
@@ -971,11 +1026,12 @@ describe("rebuilding the log from chain data", () => {
 
   test("joins each chain's handleOps history into the log", async () => {
     const log = await sign(
-      await sign(await sign(emptyLog, "0x01"), permissionChange(2), {
-        kind: "permission",
-        permissionId: recoveryPermissionId
-      }),
-      "0x03"
+      await signOperation(
+        await sign(emptyLog, mark("0x01")),
+        permissionChange(2),
+        { kind: "permission", permissionId: recoveryPermissionId }
+      ),
+      mark("0x03")
     )
     const ethereum = createChain(1)
     const base = createChain(8453)
@@ -1040,11 +1096,6 @@ const recovery = {
   permissionId: recoveryPermissionId
 } as const
 
-/** A root change whose calls are `calls`, as Kernel executes them. */
-const callsData = (
-  calls: readonly { data: Hex; to: Address; value: bigint }[]
-) => encodeKernelCalls(calls)
-
 const targetsOf = (chains: readonly ReturnType<typeof createChain>[]) =>
   chains.map(({ chainId, client, payer }) => ({ chainId, client, payer }))
 
@@ -1059,12 +1110,49 @@ const operationFor = (
   }) as SliceWalletReplayableUserOperation
 }
 
+/**
+ * A device passkey's permission (sudo, a WebAuthn signer): the call that
+ * installs it, the key it then signs changes on, and the calls that remove
+ * it.
+ */
+const devicePermission = (marker: Hex) => {
+  const credentialIdHash = pad(marker, { size: 32 })
+  const permission: SliceKernelPermissionData = {
+    id: getSliceWalletDevicePermissionId(credentialIdHash),
+    policies: [
+      {
+        address: sliceWalletKernelAddresses.sudoPolicy,
+        data: "0x",
+        kind: "sudo"
+      }
+    ],
+    signer: {
+      address: sliceWalletKernelAddresses.webAuthnSigner,
+      data: encodeSliceWalletWebAuthnSignerData({
+        credentialIdHash,
+        publicKey: `0x04${marker.slice(2).repeat(64)}`
+      })
+    }
+  }
+  return {
+    authority: { kind: "permission", permissionId: permission.id } as const,
+    install: {
+      data: encodeKernelInstallPackagesCall(
+        getKernelPermissionInstalls(permission)
+      ),
+      to: account,
+      value: 0n
+    },
+    uninstall: encodeKernelPermissionUninstallCalls(account, permission)
+  }
+}
+
 describe("a forged or stale log", () => {
   test("never carries an attacker's branch to another chain", async () => {
-    const first = await sign(emptyLog, "0x01")
-    const user = await sign(first, "0x02")
+    const first = await sign(emptyLog, mark("0x01"))
+    const user = await sign(first, mark("0x02"))
     // The stolen root signs another change in the user's second entry's place.
-    const attacker = await sign(first, "0xbad0")
+    const attacker = await sign(first, mark("0xbad0"))
     const anchor = createChain(8453)
     const forked = createChain(10)
     const lagging = createChain(42_161)
@@ -1082,10 +1170,7 @@ describe("a forged or stale log", () => {
       chains: targetsOf([anchor, forked, lagging]),
       creation
     })
-    expect(anchored.log.entries.map(({ callData }) => callData)).toEqual([
-      "0x01",
-      "0x02"
-    ])
+    expect(callDataOf(anchored.log)).toEqual(callDataOf(user))
     expect(anchored.chains).toEqual([
       { chainId: 8453, status: "behind" },
       { chainId: 10, status: "forked" },
@@ -1106,10 +1191,7 @@ describe("a forged or stale log", () => {
       chains: targetsOf([lagging]),
       creation
     })
-    expect(rebuilt.log.entries.map(({ callData }) => callData)).toEqual([
-      "0x01",
-      "0x02"
-    ])
+    expect(callDataOf(rebuilt.log)).toEqual(callDataOf(user))
 
     // Without an anchor, a lone history can't be told from a forger's (flows
     // always anchor on chains where the acting key holds authority); where
@@ -1119,24 +1201,19 @@ describe("a forged or stale log", () => {
       chains: targetsOf([forked, createChain(1)]),
       creation
     })
-    expect(agreed.log.entries.map(({ callData }) => callData)).toEqual([
-      "0x01",
-      "0xbad0"
-    ])
+    expect(callDataOf(agreed.log)).toEqual(callDataOf(attacker))
     const contested = await reconstructSliceWalletRotationLog({
       account,
       chains: targetsOf([anchor, forked]),
       creation
     })
-    expect(contested.log.entries.map(({ callData }) => callData)).toEqual([
-      "0x01"
-    ])
+    expect(callDataOf(contested.log)).toEqual(callDataOf(first))
   })
 
   test("refuses anchors that disagree", async () => {
-    const first = await sign(emptyLog, "0x01")
-    const user = await sign(first, "0x02")
-    const attacker = await sign(first, "0xbad0")
+    const first = await sign(emptyLog, mark("0x01"))
+    const user = await sign(first, mark("0x02"))
+    const attacker = await sign(first, mark("0xbad0"))
     const base = createChain(8453)
     const optimism = createChain(10)
     for (const [chain, log] of [
@@ -1158,15 +1235,15 @@ describe("a forged or stale log", () => {
   })
 
   test("sends nothing where the chain ran more than a stale log holds", async () => {
-    const first = await sign(emptyLog, "0x01")
-    const current = await sign(first, "0x02")
+    const first = await sign(emptyLog, mark("0x01"))
+    const current = await sign(first, mark("0x02"))
     const chain = createChain(8453)
     chain.setDeployed()
     for (const entry of current.entries)
       chain.include(operationFor(8453, entry))
     let submitted = 0
     const [outcome] = await syncSliceWalletRotationLog({
-      log: await sign(first, "0x03"),
+      log: await sign(first, mark("0x03")),
       targets: [
         {
           chainId: 8453,
@@ -1185,8 +1262,8 @@ describe("a forged or stale log", () => {
   })
 
   test("drops a stale journal and keeps one that continues the log", async () => {
-    const first = await sign(emptyLog, "0x01")
-    const second = await sign(first, "0x02")
+    const first = await sign(emptyLog, mark("0x01"))
+    const second = await sign(first, mark("0x02"))
     const chain = createChain(8453)
     chain.setDeployed()
     chain.include(operationFor(8453, first.entries[0]))
@@ -1205,13 +1282,13 @@ describe("a forged or stale log", () => {
       account,
       chains: targetsOf([chain]),
       creation,
-      journal: (await sign(emptyLog, "0x99")).entries
+      journal: (await sign(emptyLog, mark("0x99"))).entries
     })
-    expect(stale.log.entries.map(({ callData }) => callData)).toEqual(["0x01"])
+    expect(callDataOf(stale.log)).toEqual(callDataOf(first))
   })
 
   test("refuses an operation of another account before any payer runs", async () => {
-    const log = await sign(emptyLog, "0x01")
+    const log = await sign(emptyLog, mark("0x01"))
     const entry = log.entries[0]
     if (entry === undefined) throw new Error("missing entry")
     const forged: SliceWalletRotationLog = {
@@ -1241,22 +1318,14 @@ describe("a forged or stale log", () => {
 
 describe("cancelling a recovery everywhere", () => {
   const proposal = (log: SliceWalletRotationLog) =>
-    sign(log, permissionChange(11), recovery)
+    signOperation(log, permissionChange(11), recovery)
   const cancel = (log: SliceWalletRotationLog, withProposal: boolean) =>
     sign(
       log,
-      callsData([
-        ...(withProposal
-          ? [
-              {
-                data: "0xcafe" as Hex,
-                to: "0x3333333333333333333333333333333333333333" as Address,
-                value: 0n
-              }
-            ]
-          : []),
+      [
+        ...(withProposal ? mark("0xcafe") : []),
         buildSliceWalletRotationNonceBurnCall(recovery)
-      ]),
+      ],
       root
     )
 
@@ -1419,7 +1488,7 @@ describe("a payer's key", () => {
   })
 
   test("submits only its own account's replayable operation within the envelope", async () => {
-    const log = await sign(emptyLog, "0x01")
+    const log = await sign(emptyLog, mark("0x01"))
     const operation = operationFor(8453, log.entries[0])
     await refuses(() =>
       payer.submit({
@@ -1456,7 +1525,7 @@ describe("a history read in part", () => {
   }
 
   test("an RPC that drops a window fails closed: no anchor, no send", async () => {
-    const log = await sign(await sign(emptyLog, "0x01"), "0x02")
+    const log = await sign(await sign(emptyLog, mark("0x01")), mark("0x02"))
     const chain = createChain(8453)
     chain.setDeployed()
     for (const entry of log.entries) chain.include(operationFor(8453, entry))
@@ -1477,7 +1546,7 @@ describe("a history read in part", () => {
     expect(asOther.unreadable.map(({ chainId }) => chainId)).toEqual([8453])
     const { count, target } = counting(chain)
     const [outcome] = await syncSliceWalletRotationLog({
-      log: await sign(log, "0x03"),
+      log: await sign(log, mark("0x03")),
       targets: [target]
     })
     expect(outcome?.status).toBe("failed")
@@ -1485,14 +1554,14 @@ describe("a history read in part", () => {
   })
 
   test("a window that fails to read fails the chain, never a partial history", async () => {
-    const log = await sign(emptyLog, "0x01")
+    const log = await sign(emptyLog, mark("0x01"))
     const chain = createChain(10)
     chain.setDeployed()
     chain.include(operationFor(10, log.entries[0]))
     chain.faults.failOperationLogs = true
     const { count, target } = counting(chain)
     const [outcome] = await syncSliceWalletRotationLog({
-      log: await sign(log, "0x02"),
+      log: await sign(log, mark("0x02")),
       targets: [target]
     })
     expect(outcome?.status).toBe("failed")
@@ -1500,7 +1569,7 @@ describe("a history read in part", () => {
   })
 
   test("code with no deployment to read from fails closed", async () => {
-    const log = await sign(emptyLog, "0x01")
+    const log = await sign(emptyLog, mark("0x01"))
     const chain = createChain(42_161)
     chain.deployWithoutLog()
     await expect(
@@ -1516,7 +1585,7 @@ describe("a history read in part", () => {
   })
 
   test("a nonce ahead of what was read fails closed, on any key a chain shows", async () => {
-    const log = await sign(emptyLog, "0x01")
+    const log = await sign(emptyLog, mark("0x01"))
     const chain = createChain(1)
     chain.setDeployed()
     chain.include(operationFor(1, log.entries[0]))
@@ -1535,8 +1604,9 @@ describe("a history read in part", () => {
     )
     const other = createChain(8453)
     other.setDeployed()
-    for (const entry of (await sign(emptyLog, permissionChange(11), recovery))
-      .entries)
+    for (const entry of (
+      await signOperation(emptyLog, permissionChange(11), recovery)
+    ).entries)
       other.include(operationFor(8453, entry))
     const rebuilt = await reconstructSliceWalletRotationLog({
       account,
@@ -1547,7 +1617,7 @@ describe("a history read in part", () => {
     expect(rebuilt.unreadable.map(({ chainId }) => chainId)).toEqual([10])
     const { count, target } = counting(chain)
     const [outcome] = await syncSliceWalletRotationLog({
-      log: await sign(log, "0x02"),
+      log: await sign(log, mark("0x02")),
       targets: [target]
     })
     expect(outcome?.status).toBe("failed")
@@ -1557,7 +1627,7 @@ describe("a history read in part", () => {
 
 describe("a transaction a history is read from", () => {
   const recorded = async () => {
-    const log = await sign(emptyLog, "0x01")
+    const log = await sign(emptyLog, mark("0x01"))
     const chain = createChain(8453)
     chain.setDeployed()
     const hash = chain.include(operationFor(8453, log.entries[0]))
@@ -1602,8 +1672,11 @@ describe("zero-fee entries in the shared log", () => {
 
   test("a zero-fee operation fits every chain, whatever group it carries", async () => {
     const log = await sign(
-      await recoveryEntry(await sign(emptyLog, "0x01"), permissionChange(11)),
-      "0x02"
+      await recoveryEntry(
+        await sign(emptyLog, mark("0x01")),
+        permissionChange(11)
+      ),
+      mark("0x02")
     )
     const [, zeroFee] = log.entries
     for (const chainId of [1, 10, 8453, 42_161])
@@ -1662,8 +1735,11 @@ describe("zero-fee entries in the shared log", () => {
 
   test("a payer through a bundler reports the chain blocked behind one, never done", async () => {
     const log = await sign(
-      await recoveryEntry(await sign(emptyLog, "0x01"), permissionChange(11)),
-      "0x02"
+      await recoveryEntry(
+        await sign(emptyLog, mark("0x01")),
+        permissionChange(11)
+      ),
+      mark("0x02")
     )
     const chain = createChain(8453)
     chain.setDeployed()
@@ -1698,15 +1774,14 @@ describe("zero-fee entries in the shared log", () => {
 describe("another key holder's replayable operation", () => {
   /** An app's or agent's own permission, signing in replayable mode. */
   const appKey = { kind: "permission", permissionId: "0x99999999" } as const
-  const transfer = encodeKernelCalls([
-    {
-      data: "0x",
-      to: "0x3333333333333333333333333333333333333333",
-      value: 1n
-    }
-  ])
+  const transferCall: Call = {
+    data: "0x",
+    to: "0x3333333333333333333333333333333333333333",
+    value: 1n
+  }
+  const transfer = encodeKernelCalls([transferCall])
   const appOperation = (log: SliceWalletRotationLog) =>
-    sign(log, transfer, appKey).then(
+    signOperation(log, transfer, appKey).then(
       (signed) => operationFor(8453, signed.entries.at(-1)) as never
     )
   /** An app's permission as Kernel holds it: scoped by CallPolicy. */
@@ -1725,7 +1800,7 @@ describe("another key holder's replayable operation", () => {
     })
 
   test("stays out of the log and never stops a chain's history from being read", async () => {
-    const log = await sign(emptyLog, "0x01")
+    const log = await sign(emptyLog, mark("0x01"))
     const base = createChain(8453)
     const optimism = createChain(10)
     base.setDeployed()
@@ -1733,9 +1808,10 @@ describe("another key holder's replayable operation", () => {
     base.include(operationFor(8453, log.entries[0]))
     // The app runs its own operations on Base, sponsored or not.
     base.include(await appOperation(emptyLog))
-    base.include(await appOperation(await sign(emptyLog, "0x01", appKey)), {
-      paymaster: "0x4444444444444444444444444444444444444444"
-    })
+    base.include(
+      await appOperation(await signOperation(emptyLog, transfer, appKey)),
+      { paymaster: "0x4444444444444444444444444444444444444444" }
+    )
     const rebuilt = await reconstructSliceWalletRotationLog({
       account,
       chains: targetsOf([base, optimism]),
@@ -1798,7 +1874,7 @@ describe("another key holder's replayable operation", () => {
       ],
       signer: sliceWalletKernelAddresses.weightedEcdsaSigner
     })
-    const proposed = await sign(emptyLog, permissionChange(7), enabled)
+    const proposed = await signOperation(emptyLog, permissionChange(7), enabled)
     base.include(operationFor(8453, proposed.entries[0]))
     const tracked = await read(base)
     expect(tracked.unreadable).toEqual([])
@@ -1809,95 +1885,73 @@ describe("another key holder's replayable operation", () => {
   })
 
   test("a permission installed in a batch is tracked, even with nothing run on it", async () => {
-    const devicePermissionId = getSliceWalletDevicePermissionId(
-      pad("0x0e", { size: 32 })
-    )
-    const install = {
-      data: encodeKernelInstallPackagesCall(
-        getKernelPermissionInstalls({
-          id: devicePermissionId,
-          policies: [
-            {
-              address: sliceWalletKernelAddresses.sudoPolicy,
-              data: "0x",
-              kind: "sudo"
-            }
-          ],
-          signer: {
-            address: sliceWalletKernelAddresses.webAuthnSigner,
-            data: encodeSliceWalletWebAuthnSignerData({
-              credentialIdHash: pad("0x0e", { size: 32 }),
-              publicKey: `0x04${"0e".repeat(64)}`
-            })
-          }
-        })
-      ),
-      to: account,
-      value: 0n
-    }
+    const { authority: device, install } = devicePermission("0x0e")
     const base = createChain(8453)
     base.setDeployed()
     base.include(
       operationFor(
         8453,
         (
-          await sign(
-            emptyLog,
-            encodeKernelCalls([
-              install,
-              ...buildRecoveryRotationCalls({
-                credentialIdHash: pad("0x0f", { size: 32 }),
-                publicKey: `0x04${"0f".repeat(64)}`
-              })
-            ])
-          )
+          await sign(emptyLog, [
+            install,
+            ...buildRecoveryRotationCalls({
+              credentialIdHash: pad("0x0f", { size: 32 }),
+              publicKey: `0x04${"0f".repeat(64)}`
+            })
+          ])
         ).entries[0]
       )
     )
     expect((await read(base)).unreadable).toEqual([])
     // The device key moved with no operation anyone can read: caught.
-    base.bumpNonce(
-      getSliceWalletRotationNonceKey({
-        kind: "permission",
-        permissionId: devicePermissionId
-      })
-    )
+    base.bumpNonce(getSliceWalletRotationNonceKey(device))
     expect((await read(base)).unreadable).toHaveLength(1)
   })
 
   test("an install or execution the reader can't account for fails closed", async () => {
-    for (const callData of [
+    const delegatecall = encodeFunctionData({
+      abi: kernelAccountAbi,
+      args: [pad("0xff", { dir: "right", size: 32 }), "0x"],
+      functionName: "execute"
+    })
+    // Each inside a change that ends with its record, as the root signs one.
+    for (const data of [
       // A call on the account itself outside Kernel's install functions.
-      encodeKernelCalls([{ data: "0xdeadbeef", to: account, value: 0n }]),
-      // A delegatecall execution.
+      "0xdeadbeef" as Hex,
+      // The account's own delegatecall execution.
+      delegatecall,
+      // A permission signer installed on its own, outside a permission.
       encodeFunctionData({
         abi: kernelAccountAbi,
-        args: [pad("0xff", { dir: "right", size: 32 }), "0x"],
-        functionName: "execute"
-      }),
-      // A permission signer installed on its own, outside a permission.
-      encodeKernelCalls([
-        {
-          data: encodeFunctionData({
-            abi: kernelAccountAbi,
-            args: [6n, sliceWalletKernelAddresses.webAuthnSigner, "0x"],
-            functionName: "installModule"
-          }),
-          to: account,
-          value: 0n
-        }
-      ])
+        args: [6n, sliceWalletKernelAddresses.webAuthnSigner, "0x"],
+        functionName: "installModule"
+      })
     ]) {
       const base = createChain(8453)
       base.setDeployed()
       base.include(
-        operationFor(8453, (await sign(emptyLog, callData)).entries[0])
+        operationFor(
+          8453,
+          (await sign(emptyLog, [{ data, to: account, value: 0n }])).entries[0]
+        )
       )
       expect(
         (await read(base)).unreadable.map(({ reason }) => reason),
-        callData
+        data
       ).toEqual([expect.stringContaining("account for")])
     }
+    // The operation's own callData as a delegatecall holds no record at all.
+    const base = createChain(8453)
+    base.setDeployed()
+    base.include(
+      operationFor(
+        8453,
+        (await signOperation(emptyLog, delegatecall)).entries[0]
+      )
+    )
+    expect((await read(base)).unreadable.map(({ reason }) => reason)).toEqual([
+      expect.stringContaining("isn't a change every chain can run")
+    ])
   })
 
   test("a sponsored recovery proposal breaks the history, never slips out of it", async () => {
@@ -1905,7 +1959,7 @@ describe("another key holder's replayable operation", () => {
     base.setDeployed()
     // The guardians' key, installed at creation: Kernel and TimelockPolicy
     // accept a sponsored proposal, Slice's admission doesn't.
-    const proposal = await sign(
+    const proposal = await signOperation(
       emptyLog,
       encodeKernelCalls([
         buildRecoveryProposalCall({
@@ -1936,43 +1990,14 @@ describe("another key holder's replayable operation", () => {
   })
 
   test("a device's replayable operation that isn't a rotation breaks the history", async () => {
-    const devicePermissionId = getSliceWalletDevicePermissionId(
-      pad("0x0d", { size: 32 })
-    )
-    const install = {
-      data: encodeKernelInstallPackagesCall(
-        getKernelPermissionInstalls({
-          id: devicePermissionId,
-          policies: [
-            {
-              address: sliceWalletKernelAddresses.sudoPolicy,
-              data: "0x",
-              kind: "sudo"
-            }
-          ],
-          signer: {
-            address: sliceWalletKernelAddresses.webAuthnSigner,
-            data: encodeSliceWalletWebAuthnSignerData({
-              credentialIdHash: pad("0x0d", { size: 32 }),
-              publicKey: `0x04${"0d".repeat(64)}`
-            })
-          }
-        })
-      ),
-      to: account,
-      value: 0n
-    }
+    const { authority: device, install } = devicePermission("0x0d")
     // The root adds the device; the device then runs something else.
-    const added = await sign(emptyLog, encodeKernelCalls([install]))
-    const device = {
-      kind: "permission",
-      permissionId: devicePermissionId
-    } as const
+    const added = await sign(emptyLog, [install])
     const base = createChain(8453)
     base.setDeployed()
     base.include(operationFor(8453, added.entries[0]))
     // A rotation the device signs is the account's change.
-    const rotated = await sign(added, permissionChange(6), device)
+    const rotated = await sign(added, rotation(6), device)
     base.include(operationFor(8453, rotated.entries[1]))
     const read = () =>
       reconstructSliceWalletRotationLog({
@@ -1982,7 +2007,10 @@ describe("another key holder's replayable operation", () => {
       })
     expect((await read()).log.entries).toHaveLength(2)
     base.include(
-      operationFor(8453, (await sign(rotated, transfer, device)).entries.at(-1))
+      operationFor(
+        8453,
+        (await sign(rotated, [transferCall], device)).entries.at(-1)
+      )
     )
     expect((await read()).unreadable.map(({ reason }) => reason)).toEqual([
       expect.stringContaining("isn't a change every chain can run")
@@ -1990,7 +2018,7 @@ describe("another key holder's replayable operation", () => {
   })
 
   test("a sponsored replayable operation of the root breaks the history", async () => {
-    const log = await sign(emptyLog, "0x01")
+    const log = await sign(emptyLog, mark("0x01"))
     const base = createChain(8453)
     base.setDeployed()
     base.include(operationFor(8453, log.entries[0]), {
@@ -2004,6 +2032,297 @@ describe("another key holder's replayable operation", () => {
     expect(rebuilt.unreadable.map(({ reason }) => reason)).toEqual([
       expect.stringContaining("isn't a change every chain can run")
     ])
+  })
+})
+
+describe("a change's record in a chain's history", () => {
+  const read = (chain: ReturnType<typeof createChain>) =>
+    reconstructSliceWalletRotationLog({
+      account,
+      chains: targetsOf([chain]),
+      creation
+    })
+  const record = (nonce: bigint): Call =>
+    buildSliceWalletChangeRecordCall(nonce)
+  const recoveryKeyNonce = (sequence: bigint) =>
+    (getKernelPermissionNonceKey({
+      permissionId: recoveryPermissionId,
+      replayable: true
+    }) <<
+      64n) |
+    sequence
+  /** A chain that ran the root adding a device passkey. */
+  const withDevice = async () => {
+    const device = devicePermission("0x0c")
+    const added = await sign(emptyLog, [device.install])
+    const base = createChain(8453)
+    base.setDeployed()
+    base.include(operationFor(8453, added.entries[0]))
+    return { added, base, device }
+  }
+
+  test("every change the root or a device signs is read back ending with its own record", async () => {
+    const { added, base, device } = await withDevice()
+    // The device removes a recovery's signed proposal, then itself.
+    const burned = await sign(
+      added,
+      [buildSliceWalletRotationNonceBurnCall(recovery)],
+      device.authority
+    )
+    const removed = await sign(burned, device.uninstall)
+    for (const entry of removed.entries.slice(1))
+      base.include(operationFor(8453, entry))
+    const rebuilt = await read(base)
+    expect(rebuilt.unreadable).toEqual([])
+    expect(callDataOf(rebuilt.log)).toEqual(callDataOf(removed))
+    for (const { callData, nonce } of rebuilt.log.entries) {
+      const calls = decodeKernelCalls(callData)
+      expect(calls.at(-1)).toEqual(record(nonce))
+      expect(
+        calls.filter(({ to }) => to === record(nonce).to),
+        "one record a change"
+      ).toHaveLength(1)
+    }
+  })
+
+  test("a recovery's proposal and execution are read without one", async () => {
+    const proposed = await signOperation(
+      emptyLog,
+      encodeKernelCalls([
+        buildRecoveryProposalCall({
+          callData: permissionChange(5),
+          nonce: recoveryKeyNonce(1n),
+          permissionId: recoveryPermissionId
+        })
+      ]),
+      recovery
+    )
+    const executed = await signOperation(
+      proposed,
+      permissionChange(5),
+      recovery
+    )
+    const base = createChain(8453)
+    base.setDeployed()
+    for (const entry of executed.entries)
+      base.include(operationFor(8453, entry))
+    const rebuilt = await read(base)
+    expect(rebuilt.unreadable).toEqual([])
+    expect(callDataOf(rebuilt.log)).toEqual(callDataOf(executed))
+  })
+
+  for (const variant of changeRecordVariants)
+    test(`in a chain's history: ${variant.name}`, async () => {
+      // On the root's key, whose other calls are its holder's business.
+      const rootNonce = getKernelReplayableRootNonceKey() << 64n
+      const rootChain = createChain(8453)
+      rootChain.setDeployed()
+      const signedByRoot = await signOperation(
+        emptyLog,
+        encodeKernelCalls(variant.calls({ account, nonce: rootNonce }))
+      )
+      rootChain.include(operationFor(8453, signedByRoot.entries[0]))
+      const asRoot = await read(rootChain)
+      expect(asRoot.unreadable.length === 0, "on the root's key").toBe(
+        variant.rootHistory
+      )
+      if (variant.rootHistory)
+        expect(callDataOf(asRoot.log)).toEqual(callDataOf(signedByRoot))
+
+      // On a device's key, which carries only what the admission accepts.
+      const { added, base, device } = await withDevice()
+      const signedByDevice = await signOperation(
+        added,
+        encodeKernelCalls(
+          variant.calls({
+            account,
+            nonce: getSliceWalletRotationNextNonce({
+              authority: device.authority,
+              entries: added.entries
+            })
+          })
+        ),
+        device.authority
+      )
+      base.include(operationFor(8453, signedByDevice.entries[1]))
+      const asDevice = await read(base)
+      expect(asDevice.unreadable.length === 0, "on a device's key").toBe(
+        variant.admitted
+      )
+      if (variant.admitted)
+        expect(callDataOf(asDevice.log)).toEqual(callDataOf(signedByDevice))
+    })
+
+  test("a root or device operation without its record, or with another nonce's, isn't a change", async () => {
+    const burn = buildSliceWalletRotationNonceBurnCall(recovery)
+    const rootNonce = getKernelReplayableRootNonceKey() << 64n
+    for (const calls of [[burn], [burn, record(rootNonce + 1n)]]) {
+      const base = createChain(8453)
+      base.setDeployed()
+      base.include(
+        operationFor(
+          8453,
+          (await signOperation(emptyLog, encodeKernelCalls(calls))).entries[0]
+        )
+      )
+      expect((await read(base)).unreadable.map(({ reason }) => reason)).toEqual(
+        [expect.stringContaining("isn't a change every chain can run")]
+      )
+    }
+    const { added, base, device } = await withDevice()
+    const deviceNonce = getSliceWalletRotationNextNonce({
+      authority: device.authority,
+      entries: added.entries
+    })
+    for (const calls of [
+      // Its own removal with no record: no Slice contract would show it.
+      device.uninstall,
+      [...device.uninstall, record(deviceNonce + 1n)]
+    ]) {
+      const chain = createChain(8453)
+      chain.setDeployed()
+      chain.include(operationFor(8453, added.entries[0]))
+      chain.include(
+        operationFor(
+          8453,
+          (
+            await signOperation(
+              added,
+              encodeKernelCalls(calls),
+              device.authority
+            )
+          ).entries[1]
+        )
+      )
+      expect(
+        (await read(chain)).unreadable.map(({ reason }) => reason)
+      ).toEqual([expect.stringContaining("isn't a change every chain can run")])
+    }
+    // The chain that ran the device's install alone still reads whole.
+    expect((await read(base)).unreadable).toEqual([])
+  })
+
+  test("a record the root's change ran anywhere but last breaks the history, even behind a proper one", async () => {
+    const nonce = getKernelReplayableRootNonceKey() << 64n
+    const burn = buildSliceWalletRotationNonceBurnCall(recovery)
+    for (const nestedRecord of [record(nonce), record(nonce + 1n)]) {
+      const base = createChain(8453)
+      base.setDeployed()
+      // Inside the account's own execution, where no index would match it
+      // to an operation; the change still ends with its own record.
+      const forged = await signOperation(
+        emptyLog,
+        encodeKernelCalls([
+          {
+            data: encodeKernelCalls([burn, nestedRecord]),
+            to: account,
+            value: 0n
+          },
+          record(nonce)
+        ])
+      )
+      base.include(operationFor(8453, forged.entries[0]))
+      expect((await read(base)).unreadable.map(({ reason }) => reason)).toEqual(
+        [expect.stringContaining("isn't the change's own record")]
+      )
+    }
+  })
+
+  test("a broken record stops a sync before anything is sent on top of it", async () => {
+    const nonce = getKernelReplayableRootNonceKey() << 64n
+    const forged = await signOperation(
+      emptyLog,
+      encodeKernelCalls([
+        buildSliceWalletRotationNonceBurnCall(recovery),
+        record(nonce + 1n)
+      ])
+    )
+    const base = createChain(8453)
+    base.setDeployed()
+    base.include(operationFor(8453, forged.entries[0]))
+    const [outcome] = await syncSliceWalletRotationLog({
+      log: await sign(forged, mark("0x02")),
+      targets: targetsOf([base])
+    })
+    expect(outcome).toMatchObject({ applied: 0, status: "failed" })
+    expect(base.sentCount()).toBe(0)
+  })
+
+  test("the one shape no key tells apart: a device's rotation of the root alone reads like a recovery's execution", async () => {
+    // The admission can't tell whose permission a key is, so this passes on
+    // a device's key with no record; the root validator's own event shows it.
+    const { added, base, device } = await withDevice()
+    const rotated = await signOperation(
+      added,
+      permissionChange(6),
+      device.authority
+    )
+    base.include(operationFor(8453, rotated.entries[1]))
+    const rebuilt = await read(base)
+    expect(rebuilt.unreadable).toEqual([])
+    expect(callDataOf(rebuilt.log)).toEqual(callDataOf(rotated))
+    // The same bytes on the root's key are no change: the root records.
+    const chain = createChain(8453)
+    chain.setDeployed()
+    chain.include(
+      operationFor(
+        8453,
+        (await signOperation(emptyLog, permissionChange(6))).entries[0]
+      )
+    )
+    expect((await read(chain)).unreadable.map(({ reason }) => reason)).toEqual([
+      expect.stringContaining("isn't a change every chain can run")
+    ])
+  })
+
+  test("a change whose calls reverted is still history, and still has to end with its record", async () => {
+    const burn = buildSliceWalletRotationNonceBurnCall(recovery)
+    // Reverted with its record: its nonce is used, its burn never ran, and
+    // nothing it would have installed is looked for.
+    const reverted = await sign(emptyLog, [
+      burn,
+      { data: "0xdeadbeef", to: account, value: 0n }
+    ])
+    const base = createChain(8453)
+    base.setDeployed()
+    base.include(operationFor(8453, reverted.entries[0]), { success: false })
+    const rebuilt = await read(base)
+    expect(rebuilt.unreadable).toEqual([])
+    expect(callDataOf(rebuilt.log)).toEqual(callDataOf(reverted))
+    // Reverted without one, or with a second: not a change, ran or not.
+    const nonce = getKernelReplayableRootNonceKey() << 64n
+    for (const calls of [[burn], [burn, record(nonce), record(nonce)]]) {
+      const chain = createChain(8453)
+      chain.setDeployed()
+      chain.include(
+        operationFor(
+          8453,
+          (await signOperation(emptyLog, encodeKernelCalls(calls))).entries[0]
+        ),
+        { success: false }
+      )
+      expect(
+        (await read(chain)).unreadable.map(({ reason }) => reason)
+      ).toEqual([expect.stringContaining("isn't a change every chain can run")])
+    }
+  })
+
+  test("the root's key still carries whatever its holder signs before the record", async () => {
+    // Not a rotation, and nothing a device could sign: the root's all the
+    // same, once it ends with its record.
+    const signed = await sign(emptyLog, [
+      {
+        data: "0x1234",
+        to: "0x3333333333333333333333333333333333333333",
+        value: 1n
+      }
+    ])
+    const base = createChain(8453)
+    base.setDeployed()
+    base.include(operationFor(8453, signed.entries[0]))
+    const rebuilt = await read(base)
+    expect(rebuilt.unreadable).toEqual([])
+    expect(callDataOf(rebuilt.log)).toEqual(callDataOf(signed))
   })
 })
 
@@ -2024,7 +2343,7 @@ describe("a device's checkpoint of a chain's history", () => {
   const changes = async (count: number) => {
     let log = emptyLog
     for (let index = 1; index <= count; index += 1)
-      log = await sign(log, toHex(index, { size: 2 }))
+      log = await sign(log, mark(toHex(index, { size: 2 })))
     return log
   }
   const read = (
@@ -2094,7 +2413,7 @@ describe("a device's checkpoint of a chain's history", () => {
     const log = await changes(2)
     const other = await sign(
       log.entries.length === 2 ? await changes(1) : log,
-      "0xbeef"
+      mark("0xbeef")
     )
     const chain = createChain(8453)
     chain.setDeployed()

@@ -12,6 +12,7 @@ import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelim
 import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
+import {AccountChangeLog} from "../../src/registries/AccountChangeLog.sol";
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
 import {WeightedP256Signer} from "../../src/signers/WeightedP256Signer.sol";
 
@@ -43,6 +44,7 @@ contract ManifestAddressesTest is Test {
             "slice.kernel.erc6492-bootstrap-factory.v1",
             type(Erc6492BootstrapFactory).creationCode
         );
+        _assertManifest("accountChangeLog", "slice.kernel.account-change-log.v1", type(AccountChangeLog).creationCode);
     }
 
     function testVendoredZeroDevModulesSitAtTheirManifestAddresses() public view {

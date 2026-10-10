@@ -1,13 +1,13 @@
 # Slice Wallet Contracts
 
 The onchain enforcement layer of Slice Wallet. This project contains
-the Slice-owned Kernel modules and registry, the ZeroDev modules Slice builds
-and deploys itself, their deployment facts, and the tests and scripts needed
-to reproduce them.
+the Slice-owned Kernel modules, registry and account change log, the ZeroDev
+modules Slice builds and deploys itself, their deployment facts, and the tests
+and scripts needed to reproduce them.
 
 ## Scope
 
-This project owns five deployed contracts:
+This project owns six deployed contracts:
 
 - `AuthorizationRevocationRegistry`: issuer-scoped revocation IDs and monotonic
   epochs for ERC-8128 delegation profiles.
@@ -21,6 +21,9 @@ This project owns five deployed contracts:
   origin-bound P-256 session key with Slice's ECDSA policy co-signer.
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification.
+- `AccountChangeLog`: one function, `record(uint256 nonce)`, which emits
+  `AccountChanged(account, nonce)` with its caller as the account. It keeps no
+  state and checks nothing. See [Account change log](#account-change-log).
 
 It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
 from the pinned commit without source changes, compiled with this project's
@@ -159,6 +162,55 @@ the stake; for the multisig it prints the two calls the multisig must send.
 `scripts/deploy-wallet-contracts.sh` runs it on every supported chain once
 `contracts.sliceStaker.owner` is set.
 
+## Account change log
+
+Every change to what may sign for an account (adding or removing a device
+passkey, changing the main passkey, setting, changing or removing recovery,
+stopping a recovery, handing a recovered account's root to Slice ID) is one
+user operation in Kernel's replayable mode, signed once for every chain by the
+root or a device passkey. Its batch ends with the account's own call to
+`AccountChangeLog.record`, carrying that operation's EntryPoint nonce (key and
+sequence). The nonce is the same on every chain, so the calldata, and the one
+signature over it, stay the same too.
+
+The log exists so that every change shows at one Slice address. Most changes
+already emit from a Slice-deployed module (`WebAuthnRegistered`,
+`GuardianAdded`/`GuardianRemoved`, the timelock's events), but two do not:
+removing a device (`WebAuthnSigner.onUninstall` and `SudoPolicy` emit nothing)
+and stopping a recovery on a chain its proposal never reached, where the
+account only calls `EntryPoint.incrementNonce`.
+`test/AccountChangeLog/AccountChangeLogKernel.t.sol` runs both through Kernel
+v4 and EntryPoint v0.9, and measures what the record adds to a change: about
+7,000 gas where the batch grows by one call (5,777 of execution, 224 bytes of
+calldata), about 8,900 where a single call becomes a batch of two.
+
+- **The account calls it, nothing sits in front of EntryPoint.** EntryPoint
+  v0.9 refuses `handleOps` from a contract, so a change cannot be routed
+  through one; `msg.sender` of `record` is the account.
+- **Recovery's own operations carry no record.** The guardians' proposal and
+  its execution run under the recovery permission's CallPolicy, which allows
+  `createProposal` and the root validator's rotation only, and the execution
+  must be the proposal's calldata to the byte. TimelockPolicy's events name
+  the account in both.
+- **One rule in `@slicekit/wallet`.** A change the root or a device passkey
+  signs is its calls followed by exactly one record of its own nonce. Slice's
+  relay sends nothing else on those keys, and the reader of an account's
+  history takes nothing else: an operation without its record, with another
+  nonce's, or with any other call to the log makes that chain's history
+  unreadable. No app permission may reach the log, by its address or by its
+  selector under a wildcard target.
+
+Two limits anyone reading the log has to allow for:
+
+- **A change that reverts records nothing.** Its batch reverts as a whole, so
+  the record does not run. The operation still uses its nonce, and only
+  EntryPoint's own events show that it happened.
+- **The log is what an account says, not proof.** `record` checks neither who
+  calls it nor the nonce it is given, so whoever holds a key with full
+  authority over an account can record any nonce under it, in any operation.
+  A reader must match each event against the operation in its transaction:
+  the same account, the same nonce, in that transaction's `handleOps`.
+
 ## Deploying to a chain
 
 In this order, on every supported chain:
@@ -197,7 +249,7 @@ runtime therefore move through the same public repository and review history.
 
 ## Deployment facts
 
-The five Slice-owned contracts use the canonical Foundry CREATE2 deployer, so
+The six Slice-owned contracts use the canonical Foundry CREATE2 deployer, so
 their addresses are chain-invariant across chains, as is the Slice Staker's for
 its one owner. Deployment scripts deploy only the selected missing Slice-owned
 modules.

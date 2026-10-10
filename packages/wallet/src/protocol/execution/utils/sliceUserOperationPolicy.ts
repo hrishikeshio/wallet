@@ -24,6 +24,7 @@ import {
   entryPoint09Abi,
   entryPoint09Address
 } from "viem/account-abstraction"
+import { isSliceWalletChangeRecordCall } from "../../accountChangeLog"
 import { sliceWalletChainManifests } from "../../chains"
 import { kernelFactoryAbi } from "../../kernel/abi"
 import {
@@ -60,6 +61,7 @@ import {
   classifySliceSmartAccountCallsBatch,
   getSliceCheckoutSpendIntentFromCalls,
   isAcceptedSliceCallsOutcome,
+  isAcceptedSliceRecoveryExecutionCalls,
   isAcceptedSliceRecoveryProposalCall,
   isAcceptedSliceRotationCall
 } from "./sliceCallPolicy"
@@ -897,11 +899,23 @@ const isAcceptedSliceRotationNonceBurnCall = (call: {
 
 /**
  * A replayable rotation, signed once for every chain: a root or permission
- * rotation key, no deployment or paymaster (those bytes differ by chain), and
- * only calls that rotate the root, install or remove a recovery or device
- * permission, cancel the account's own recovery proposal, or burn one of
- * its permission rotation keys' next sequence; or, alone, the recovery
- * permission's proposal of the root's rotation at its next nonce.
+ * rotation key, no deployment or paymaster (those bytes differ by chain),
+ * and either of:
+ * - A change, signed by the root or a device passkey: up to
+ *   `maxAcceptedSliceCallsPerBatch` calls that rotate the root, install or
+ *   remove a recovery or device permission, cancel the account's own
+ *   recovery proposal, or burn one of its permission rotation keys' next
+ *   sequence; then, last and once, the account's record of the operation's
+ *   own nonce in Slice's AccountChangeLog. A change without its record, or
+ *   with any other call to the change log, is refused.
+ * - A recovery operation, on a permission's key, as the guardians sign it
+ *   within the recovery permission's CallPolicy: alone, the proposal of the
+ *   root's rotation at the key's next nonce; or that rotation's execution.
+ *   Neither has room for a record (the CallPolicy allows those calls only,
+ *   and the execution is the proposal's callData to the byte): the
+ *   timelock's events name the account in both. Nothing here tells whose
+ *   permission a key is, so a device passkey's rotation of the root alone
+ *   passes as an execution, with or without a record.
  */
 export const isAcceptedSliceRotationUserOperation = ({
   chainId,
@@ -928,17 +942,30 @@ export const isAcceptedSliceRotationUserOperation = ({
   }
   const calls = getSliceSmartAccountCalls(userOperation.callData)
   if (calls === null || calls.length === 0) return false
-  // A recovery proposal is its operation's one call.
-  const [proposal] = calls
-  if (
-    calls.length === 1 &&
-    proposal !== undefined &&
-    isAcceptedSliceRecoveryProposalCall(proposal, { nonce })
-  )
-    return true
+  if (isKernelReplayablePermissionValidationNonce(nonce)) {
+    // A recovery proposal is its operation's one call.
+    const [proposal] = calls
+    if (
+      calls.length === 1 &&
+      proposal !== undefined &&
+      isAcceptedSliceRecoveryProposalCall(proposal, { nonce })
+    )
+      return true
+    if (isAcceptedSliceRecoveryExecutionCalls(calls)) return true
+  }
+  // A change: its calls, then its record. No other call reaches the change
+  // log, so the record is there once.
+  const record = calls.at(-1)
+  const changes = calls.slice(0, -1)
   return (
-    calls.length <= maxAcceptedSliceCallsPerBatch &&
-    calls.every(
+    record !== undefined &&
+    isSliceWalletChangeRecordCall(
+      { data: record.data, to: record.target, value: record.value },
+      nonce
+    ) &&
+    changes.length > 0 &&
+    changes.length <= maxAcceptedSliceCallsPerBatch &&
+    changes.every(
       (call) =>
         isAcceptedSliceRotationNonceBurnCall(call) ||
         isAcceptedSliceRotationCall(call, {
@@ -951,8 +978,9 @@ export const isAcceptedSliceRotationUserOperation = ({
 
 /**
  * Narrow policy for the ID recovery surface. It accepts only root-authorized,
- * zero-value cancellations of recovery proposals for the sender itself:
- * chain-bound, or replayable on the root's rotation key without a paymaster.
+ * zero-value cancellations of recovery proposals for the sender itself, each
+ * bound to its chain. A cancellation signed once for every chain is a
+ * change, with its record: `isAcceptedSliceRotationUserOperation` admits it.
  */
 export const isAcceptedSliceRecoveryCancellationUserOperation = ({
   chainId,
@@ -964,18 +992,7 @@ export const isAcceptedSliceRecoveryCancellationUserOperation = ({
   const parsedChainId = parseSliceChainId(chainId)
   if (parsedChainId === null) return false
   const nonce = parseUserOperationNonce(userOperation.nonce)
-  if (
-    nonce === null ||
-    !(
-      isKernelRootValidationNonce(nonce) ||
-      isKernelReplayableRootValidationNonce(nonce)
-    ) ||
-    // A replayable cancellation is one operation for every chain.
-    (isKernelReplayableRootValidationNonce(nonce) &&
-      hasPaymaster(userOperation))
-  ) {
-    return false
-  }
+  if (nonce === null || !isKernelRootValidationNonce(nonce)) return false
 
   const calls = getSliceSmartAccountCalls(userOperation.callData)
   if (!calls?.length || calls.length > maxAcceptedSliceCallsPerBatch) {

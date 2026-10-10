@@ -3,6 +3,7 @@ pragma solidity ^0.8.30;
 
 import {Script} from "forge-std/Script.sol";
 import {Erc6492BootstrapFactory} from "../src/factories/Erc6492BootstrapFactory.sol";
+import {AccountChangeLog} from "../src/registries/AccountChangeLog.sol";
 import {AuthorizationRevocationRegistry} from "../src/registries/AuthorizationRevocationRegistry.sol";
 import {SlicerRegistryPolicy} from "../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../src/policies/TimelockPolicy.sol";
@@ -35,7 +36,8 @@ contract DeploySliceWalletContractsScript is Script {
     uint256 private constant CALL_POLICY = 1 << 10;
     uint256 private constant TIMESTAMP_POLICY = 1 << 11;
     uint256 private constant RATE_LIMIT_POLICY = 1 << 12;
-    uint256 private constant ALL_CONTRACTS = (1 << 13) - 1;
+    uint256 private constant ACCOUNT_CHANGE_LOG = 1 << 13;
+    uint256 private constant ALL_CONTRACTS = (1 << 14) - 1;
 
     bytes32 private constant AUTHORIZATION_REGISTRY_SALT =
         keccak256("slice.kernel.authorization-revocation-registry.v1");
@@ -50,8 +52,9 @@ contract DeploySliceWalletContractsScript is Script {
     bytes32 private constant CALL_POLICY_SALT = keccak256("slice.kernel.call-policy.v1");
     bytes32 private constant TIMESTAMP_POLICY_SALT = keccak256("slice.kernel.timestamp-policy.v1");
     bytes32 private constant RATE_LIMIT_POLICY_SALT = keccak256("slice.kernel.rate-limit-policy.v1");
+    bytes32 private constant ACCOUNT_CHANGE_LOG_SALT = keccak256("slice.kernel.account-change-log.v1");
 
-    function run() external returns (address[13] memory deployed) {
+    function run() external returns (address[14] memory deployed) {
         uint256 deploymentMask = vm.envOr("SLICE_WALLET_DEPLOYMENT_MASK", ALL_CONTRACTS);
         require(deploymentMask <= ALL_CONTRACTS, "Invalid Slice wallet deployment mask");
 
@@ -68,6 +71,7 @@ contract DeploySliceWalletContractsScript is Script {
         if (deploymentMask & CALL_POLICY != 0) deployed[10] = _deployCallPolicy();
         if (deploymentMask & TIMESTAMP_POLICY != 0) deployed[11] = _deployTimestampPolicy();
         if (deploymentMask & RATE_LIMIT_POLICY != 0) deployed[12] = _deployRateLimitPolicy();
+        if (deploymentMask & ACCOUNT_CHANGE_LOG != 0) deployed[13] = _deployAccountChangeLog();
     }
 
     function _deployAuthorizationRegistry() private returns (address deployed) {
@@ -170,5 +174,13 @@ contract DeploySliceWalletContractsScript is Script {
         vm.broadcast();
         address created = address(new RateLimitPolicy{salt: RATE_LIMIT_POLICY_SALT}());
         require(created == deployed, "RateLimitPolicy deployed to unexpected address");
+    }
+
+    function _deployAccountChangeLog() private returns (address deployed) {
+        deployed = vm.computeCreate2Address(ACCOUNT_CHANGE_LOG_SALT, keccak256(type(AccountChangeLog).creationCode));
+        if (deployed.code.length > 0) return deployed;
+        vm.broadcast();
+        address created = address(new AccountChangeLog{salt: ACCOUNT_CHANGE_LOG_SALT}());
+        require(created == deployed, "AccountChangeLog deployed to unexpected address");
     }
 }

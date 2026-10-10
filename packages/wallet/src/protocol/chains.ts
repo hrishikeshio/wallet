@@ -125,6 +125,9 @@ const canonicalContracts = {
   },
   slicerRegistryPolicy: {
     address: "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
+  },
+  accountChangeLog: {
+    address: "0xca68d7c07ec87Eab4857EeD1A31ba7FAB345a7A5"
   }
 } as const
 const deployments = [
@@ -204,7 +207,8 @@ const deployments = [
       weightedP256Signer: null,
       weightedEcdsaSigner: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null
+      slicerRegistryPolicy: null,
+      accountChangeLog: null
     }
   },
   {
@@ -283,7 +287,8 @@ const deployments = [
       weightedP256Signer: null,
       weightedEcdsaSigner: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null
+      slicerRegistryPolicy: null,
+      accountChangeLog: null
     }
   },
   {
@@ -368,7 +373,8 @@ const deployments = [
       weightedP256Signer: null,
       weightedEcdsaSigner: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null
+      slicerRegistryPolicy: null,
+      accountChangeLog: null
     }
   },
   {
@@ -448,7 +454,8 @@ const deployments = [
       weightedP256Signer: null,
       weightedEcdsaSigner: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null
+      slicerRegistryPolicy: null,
+      accountChangeLog: null
     }
   }
 ] as const
@@ -530,6 +537,10 @@ const buildContracts = (
     slicerRegistryPolicy: {
       ...canonicalContracts.slicerRegistryPolicy,
       runtimeCodeHash: runtimeCodeHashes.slicerRegistryPolicy ?? null
+    },
+    accountChangeLog: {
+      ...canonicalContracts.accountChangeLog,
+      runtimeCodeHash: runtimeCodeHashes.accountChangeLog ?? null
     }
   }) satisfies SliceWalletContractDeployments
 

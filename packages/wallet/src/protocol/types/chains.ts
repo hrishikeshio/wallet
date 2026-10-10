@@ -20,6 +20,7 @@ export type SliceWalletStakerDeployment = {
 }
 
 export type SliceWalletContractDeployments = {
+  readonly accountChangeLog: SliceWalletContractDeployment
   readonly callPolicy: SliceWalletContractDeployment
   readonly erc6492BootstrapFactory: SliceWalletContractDeployment
   readonly entryPoint: SliceWalletContractDeployment & {

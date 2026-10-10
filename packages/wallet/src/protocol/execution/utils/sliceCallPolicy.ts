@@ -387,6 +387,18 @@ const isAcceptedRotationPermissionCall = ({
 }
 
 /**
+ * What a recovery may propose, and so what its execution runs: the rotation
+ * of the WebAuthn root and nothing else, as the recovery permission's
+ * CallPolicy bounds it.
+ */
+export const isAcceptedSliceRecoveryExecutionCalls = (
+  calls: readonly SliceSmartAccountCall[]
+) =>
+  calls.length > 0 &&
+  calls.length <= maxAcceptedSliceCallsPerBatch &&
+  calls.every((call) => isAcceptedWebAuthnRootLifecycleCall({ call }))
+
+/**
  * A recovery proposal, signed once for every chain: the account's own
  * `createProposal` on TimelockPolicy, for the permission whose key signs the
  * operation (at `nonce`), proposing the operation at that key's next nonce,
@@ -416,14 +428,7 @@ export const isAcceptedSliceRecoveryProposalCall = (
     )
       return false
     const proposed = getSliceSmartAccountCalls(proposalCallData)
-    return (
-      proposed !== null &&
-      proposed.length > 0 &&
-      proposed.length <= maxAcceptedSliceCallsPerBatch &&
-      proposed.every((proposedCall) =>
-        isAcceptedWebAuthnRootLifecycleCall({ call: proposedCall })
-      )
-    )
+    return proposed !== null && isAcceptedSliceRecoveryExecutionCalls(proposed)
   } catch {
     return false
   }

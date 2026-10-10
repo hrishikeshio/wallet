@@ -68,6 +68,9 @@
     "slicerRegistryPolicy": {
       "address": "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
     },
+    "accountChangeLog": {
+      "address": "0xca68d7c07ec87Eab4857EeD1A31ba7FAB345a7A5"
+    },
     "authorizationRevocationRegistry": {
       "address": "0xB2A9330825D6AabBf7Cc7004Bc0916291C3322AD"
     }
@@ -95,6 +98,7 @@
         "weightedEcdsaSigner": null,
         "timelockPolicy": null,
         "slicerRegistryPolicy": null,
+        "accountChangeLog": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
       },
       "sliceStaker": {
@@ -132,6 +136,7 @@
         "weightedEcdsaSigner": null,
         "timelockPolicy": null,
         "slicerRegistryPolicy": null,
+        "accountChangeLog": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
       },
       "sliceStaker": {
@@ -169,6 +174,7 @@
         "weightedEcdsaSigner": null,
         "timelockPolicy": null,
         "slicerRegistryPolicy": null,
+        "accountChangeLog": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
       },
       "sliceStaker": {
@@ -206,6 +212,7 @@
         "weightedEcdsaSigner": null,
         "timelockPolicy": null,
         "slicerRegistryPolicy": null,
+        "accountChangeLog": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
       },
       "sliceStaker": {
