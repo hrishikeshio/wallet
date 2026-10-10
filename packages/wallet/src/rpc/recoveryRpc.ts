@@ -73,7 +73,7 @@ const rootValidators = new Set(
  * validator), exactly encoded: a payer deploys an account with its creation
  * before replaying its rotation log there.
  */
-const isSliceWalletAccountDeployCall = (data: Hex) => {
+export const isSliceWalletAccountDeployCall = (data: Hex) => {
   // Bounds first: the call's size and its packages count, from the head.
   if ((data.length - 2) / 2 > maximumDeployCallBytes) return false
   const packages = readFirstArrayLength(data)

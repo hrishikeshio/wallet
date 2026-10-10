@@ -25,9 +25,11 @@ import {
   resolveSliceWalletDeployment,
   sliceWalletDeploymentProfiles
 } from "../protocol/kernel"
+import { buildRecoveryPermissionInitConfig } from "../protocol/recovery"
 import type { SliceWalletRegisteredRootCredential } from "../protocol/types/account"
 import type { SliceKernelInstall } from "../protocol/types/kernel"
 import type { SliceWalletPublicClient } from "../types/account"
+import type { SliceWalletRegistryCredential } from "../types/registry"
 import type { SliceWalletAccountCreation } from "../types/rotation"
 
 /**
@@ -171,6 +173,60 @@ export const assertSliceWalletAccountCreation = ({
       "The creation does not derive the account."
     )
   }
+}
+
+/**
+ * How the account was created, from the ID registry's rows of its passkeys
+ * and with no chain read: the row of the passkey it was created with holds
+ * its key, index and the guardians it was created with. No row is trusted:
+ * each is tried, and only a creation that derives the account's own address
+ * (`assertSliceWalletAccountCreation`) is returned. Null when none does.
+ */
+export const getSliceWalletRegistryAccountCreation = async ({
+  account,
+  chainId,
+  credentials
+}: {
+  account: Address
+  chainId: number
+  /** The registry's rows for the account's passkeys, in any order. */
+  credentials: readonly Pick<
+    SliceWalletRegistryCredential,
+    | "accountIndex"
+    | "credentialIdHash"
+    | "factoryVersion"
+    | "publicKey"
+    | "recoveryGuardians"
+  >[]
+}): Promise<SliceWalletAccountCreation | null> => {
+  for (const credential of credentials) {
+    try {
+      const recovery =
+        credential.recoveryGuardians === null
+          ? undefined
+          : await buildRecoveryPermissionInitConfig({
+              chainId,
+              factoryVersion: credential.factoryVersion,
+              recoveryGuardians: credential.recoveryGuardians
+            })
+      const creation = getSliceWalletAccountCreation({
+        account,
+        chainId,
+        credential: {
+          credentialIdHash: credential.credentialIdHash,
+          publicKey: credential.publicKey
+        },
+        factoryVersion: credential.factoryVersion,
+        index: BigInt(credential.accountIndex),
+        ...(recovery === undefined ? {} : { initConfig: recovery.initConfig })
+      })
+      assertSliceWalletAccountCreation({ account, chainId, creation })
+      return creation
+    } catch {
+      // Another passkey's row: it creates no account, or another one.
+    }
+  }
+  return null
 }
 
 const accountDeployedEvent = getAbiItem({

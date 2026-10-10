@@ -45,30 +45,28 @@ export const estimateSliceWalletRotationFees = async (
 }
 
 /**
- * The operations a new change needs, one per group of `chainIds`: its nonce
- * is the next of its key in the log, whatever each chain has applied yet, so
- * a chain behind takes it after the entries it misses. Its callData is
- * `calls` followed by the account's record of that nonce
- * (`encodeSliceWalletChangeCallData`).
+ * The operations a new change needs, one per group of `chainIds`, at
+ * `nonce`: the next of its signer's key once everything signed before it has
+ * run, whatever each chain has applied yet, so a chain behind takes it after
+ * the entries it misses. Its callData is `calls` followed by the account's
+ * record of that nonce (`encodeSliceWalletChangeCallData`).
  */
-export const prepareSliceWalletRotation = async ({
+export const prepareSliceWalletAccountChange = async ({
   account,
-  authority,
   calls,
   chainIds,
   estimateGas,
   fallbackGas,
   groupOf = getSliceWalletRotationGroup,
-  log
+  nonce
 }: {
   account: Address
-  authority: SliceWalletRotationAuthority
   /** What the change runs. Its record is added here, with its nonce. */
   calls: readonly SliceKernelCall[]
   chainIds: readonly number[]
   /**
    * A chain's gas for the operation, or null when it can't estimate it yet
-   * (it is behind the log): it takes its group's highest instead.
+   * (it is behind): it takes its group's highest instead.
    */
   estimateGas: (
     chainId: number,
@@ -77,12 +75,8 @@ export const prepareSliceWalletRotation = async ({
   /** For a group none of whose chains could estimate. */
   fallbackGas?: (chainId: number) => Promise<SliceWalletRotationGas>
   groupOf?: (chainId: number) => string
-  log: SliceWalletRotationLog
+  nonce: bigint
 }) => {
-  const nonce = getSliceWalletRotationNextNonce({
-    authority,
-    entries: log.entries
-  })
   const callData = encodeSliceWalletChangeCallData({ calls, nonce })
   const estimates = await Promise.all(
     chainIds.map(async (chainId) => ({
@@ -121,6 +115,26 @@ export const prepareSliceWalletRotation = async ({
     nonce
   })
 }
+
+/**
+ * The operations a new change needs (`prepareSliceWalletAccountChange`), at
+ * the next nonce of its signer's key in `log`.
+ */
+export const prepareSliceWalletRotation = ({
+  authority,
+  log,
+  ...change
+}: Omit<Parameters<typeof prepareSliceWalletAccountChange>[0], "nonce"> & {
+  authority: SliceWalletRotationAuthority
+  log: SliceWalletRotationLog
+}) =>
+  prepareSliceWalletAccountChange({
+    ...change,
+    nonce: getSliceWalletRotationNextNonce({
+      authority,
+      entries: log.entries
+    })
+  })
 
 /**
  * Signs each group once, one prompt after another, and appends the change

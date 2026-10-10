@@ -48,3 +48,11 @@ export class SliceWalletRotationHistoryError extends Error {
     this.name = "SliceWalletRotationHistoryError"
   }
 }
+
+/** Raised when the chains trusted to anchor the log disagree with each other. */
+export class SliceWalletRotationForkError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "SliceWalletRotationForkError"
+  }
+}

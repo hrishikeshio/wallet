@@ -1,4 +1,5 @@
 import type { SliceWalletRpcValue as JsonRpcValue } from "../types/rpc"
+import { isSliceWalletAccountChangeReplayBlock } from "./accountChangeRpc"
 import {
   isSliceWalletRecoveryDiscoveryLogFilter,
   isSliceWalletRecoveryRawTransaction
@@ -94,7 +95,11 @@ const hasAllowedRpcParams = (
     }
     // Baseline reads, execution, and after-reads run as sequential calls in
     // one simulated block so they share its number, timestamp, and base fee.
-    return getWalletSimulationLayout(block as JsonRpcRecord) !== null
+    // Or the replay of one account's changes, then its state.
+    return (
+      getWalletSimulationLayout(block as JsonRpcRecord) !== null ||
+      isSliceWalletAccountChangeReplayBlock(block as JsonRpcRecord)
+    )
   }
   if (method === "eth_getBlockByNumber") {
     return (

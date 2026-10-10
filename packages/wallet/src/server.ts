@@ -22,6 +22,14 @@ export { createSliceWalletAccountBundler } from "./provider/accountBundler"
 export { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 export * from "./registry"
 export * from "./rootValidator"
+export {
+  assertSliceWalletReplayableUserOperation,
+  sliceWalletRotationGroups
+} from "./rotation/operation"
+export {
+  parseSliceWalletReplayableUserOperation,
+  serializeSliceWalletReplayableUserOperation
+} from "./rotation/serialization"
 export { parseJsonRpcPayload } from "./rpc/readPayload"
 export { signSliceWalletScopedUserOperation } from "./scopedSigning"
 export {

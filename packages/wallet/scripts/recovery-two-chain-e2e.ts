@@ -34,6 +34,7 @@ import {
   zeroAddress
 } from "viem"
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts"
+import { encodeKernelCalls } from "../src/kernel/execution"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
@@ -56,6 +57,7 @@ import {
 } from "../src/protocol/kernel"
 import {
   buildRecoveryCancelCall,
+  buildRecoveryProposalCall,
   buildRecoveryRotationCalls
 } from "../src/recovery"
 import { encodeSliceWalletRecoveryCode } from "../src/recoveryCode"
@@ -73,6 +75,11 @@ import { getSliceWalletAccountCreation } from "../src/rotation/creation"
 import { buildSliceWalletRotationNonceBurnCall } from "../src/rotation/operation"
 import { createSliceWalletEoaRotationPayer } from "../src/rotation/payers"
 import { reconstructSliceWalletRotationLog } from "../src/rotation/reconstruct"
+import {
+  getSliceWalletAccountChangeScope,
+  isSameSliceWalletAccountState,
+  readSliceWalletAccountState
+} from "../src/rotation/state"
 import { syncSliceWalletRotationLog } from "../src/rotation/sync"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
@@ -360,6 +367,41 @@ const requestStates = async (
     "✓ one guardian signature proposed on chains 10 and 8453, Base deployed first"
   )
 
+  // An owner's own flows read each chain once, with no scan, and count the
+  // proposal by whether it can still run. Each chain started its window on
+  // its own clock: that is one state, not two.
+  const scope = getSliceWalletAccountChangeScope({
+    account,
+    creation,
+    entries: [
+      {
+        callData: encodeKernelCalls([
+          buildRecoveryProposalCall({
+            callData: first.proposal.callData,
+            nonce: BigInt(first.proposal.nonce),
+            permissionId: first.proposal.permissionId
+          })
+        ]),
+        nonce: BigInt(first.proposal.nonce) - 1n
+      }
+    ]
+  })
+  const readStates = async () => {
+    const [left, right] = await Promise.all(
+      chains.map(({ chainId, client }) =>
+        readSliceWalletAccountState({ account, chainId, client, scope })
+      )
+    )
+    if (left === undefined || right === undefined) return fail("two chains.")
+    return [left, right] as const
+  }
+  const waiting = await readStates()
+  if (
+    scope.proposals.length !== 1 ||
+    !isSameSliceWalletAccountState(...waiting)
+  )
+    fail("a proposal waiting on both chains reads as two states.")
+
   // The root passkey stops it on both chains: cancels the proposal and
   // burns the recovery's next nonce.
   const signed = runtime.getSignedExecution()
@@ -393,8 +435,17 @@ const requestStates = async (
   )
   if (!(refusal instanceof SliceWalletRecoveryCancelledError))
     fail("a cancelled recovery resumed without being asked to start over.")
+  const halted = await readStates()
+  if (
+    !isSameSliceWalletAccountState(...halted) ||
+    halted[0].digest === waiting[0].digest
+  )
+    fail("a stopped proposal reads like one that can still run.")
   console.log(
     "✓ the root passkey stopped it on both chains: cancelled, nonce burned"
+  )
+  console.log(
+    "✓ one read per chain tells a waiting proposal from a stopped one, the same on both chains"
   )
 
   const again = await runtime.propose({ restart: true })

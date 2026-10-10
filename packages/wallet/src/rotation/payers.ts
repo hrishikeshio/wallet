@@ -5,6 +5,7 @@ import {
   decodeEventLog,
   formatEther,
   type Hex,
+  hexToBigInt,
   isAddressEqual,
   type Transport,
   type WalletClient
@@ -245,6 +246,7 @@ export const createSliceWalletEoaRotationPayer = ({
       if (event?.eventName !== "UserOperationEvent")
         throw new Error(`The operation was not included on chain ${chainId}.`)
       return {
+        blockNumber: receipt.blockNumber,
         success: event.args.success,
         transactionHash: receipt.transactionHash
       }
@@ -272,6 +274,25 @@ export const createSliceWalletBundlerRotationPayer = ({
   assertCanonicalEntryPoint(chainId)
   const bundler = createBundlerClient({ client, transport })
   return {
+    // The bundler's own record of the operation, by its hash: one request,
+    // whatever the account's age. It keeps recent operations, which is what
+    // a lost confirmation is.
+    find: async (userOperation) => {
+      assertPayableOperation({ account, chainId, userOperation })
+      const receipt = await bundler.request({
+        method: "eth_getUserOperationReceipt",
+        params: [
+          getSliceWalletReplayableEntryPointHash({ chainId, userOperation })
+        ]
+      })
+      return receipt === null
+        ? null
+        : {
+            blockNumber: hexToBigInt(receipt.receipt.blockNumber),
+            success: receipt.success,
+            transactionHash: receipt.receipt.transactionHash
+          }
+    },
     submit: async (userOperation) => {
       assertPayableOperation({ account, chainId, userOperation })
       // A bundler is paid through the operation's fee: one that charges
@@ -308,6 +329,7 @@ export const createSliceWalletBundlerRotationPayer = ({
       })
       const receipt = await bundler.waitForUserOperationReceipt({ hash })
       return {
+        blockNumber: receipt.receipt.blockNumber,
         success: receipt.success,
         transactionHash: receipt.receipt.transactionHash
       }

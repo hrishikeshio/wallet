@@ -45,7 +45,10 @@ import type {
   SliceWalletRotationLog
 } from "../types/rotation"
 import { findSliceWalletAccountDeployment } from "./creation"
-import { SliceWalletRotationHistoryError } from "./errors"
+import {
+  SliceWalletRotationForkError,
+  SliceWalletRotationHistoryError
+} from "./errors"
 import {
   getSliceWalletChangeInstallKeys,
   getSliceWalletCreationInstallKeys,
@@ -651,14 +654,6 @@ const toEntries = (
       operations: [{ group: groupOf(chainId), userOperation }]
     })
   )
-
-/** Raised when the chains trusted to anchor the log disagree with each other. */
-export class SliceWalletRotationForkError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = "SliceWalletRotationForkError"
-  }
-}
 
 /**
  * The log a sync may apply, from what chains ran and what this device
