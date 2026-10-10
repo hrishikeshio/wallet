@@ -25,6 +25,7 @@ import {
   buildRecoveryUserOperation,
   buildSliceWalletDeviceEnableTypedData,
   createDeployedRecoveryPermissionAccount,
+  createSliceWalletCeremonyKernelAccount,
   createSliceWalletDeviceKernelAccount,
   createSliceWalletPermissionAccount,
   createSliceWalletRegisteredKernelAccount,
@@ -34,6 +35,7 @@ import {
   getRecoveryState,
   getSliceWalletCredentialIdHash,
   getSliceWalletRootValidatorPublicKey,
+  parseSliceWalletCeremonyRootSignRequest,
   parseSliceWalletUncompressedPublicKey,
   type SliceWalletSignerFrameClient,
   signSliceWalletP256,
@@ -59,6 +61,7 @@ import {
   kernelStakerAbi,
   kernelValidationInfoAbi
 } from "@slicekit/wallet/kernel"
+import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import {
   type Address,
   BaseError,
@@ -75,6 +78,7 @@ import {
   encodeFunctionData,
   erc20Abi,
   getAddress,
+  getTypesForEIP712Domain,
   type Hex,
   hashMessage,
   hashTypedData,
@@ -87,9 +91,11 @@ import {
   parseEther,
   parseEventLogs,
   parseGwei,
+  serializeTypedData,
   sha256,
   slice,
   stringToHex,
+  type TypedDataDefinition,
   zeroAddress
 } from "viem"
 import {
@@ -117,11 +123,13 @@ import {
   createErc20ApproveCallRule,
   createSliceCheckoutPolicyDescriptor,
   createSliceStoreManagementPolicyDescriptor,
+  createSliceWalletRecoveryKeyGuardians,
   encodeSliceWalletPermissionInstallCall,
   getSliceWalletChainPolicy,
   getSliceWalletExecutionKeyState,
   getWalletPermissionId,
   predictSliceWalletKernelAccountAddress,
+  readSliceWalletRecoveryConfigurationEpoch,
   type SliceWalletFrameSession,
   sliceKernelConfig,
   sliceWalletKernelAddresses,
@@ -131,6 +139,7 @@ import {
   hashSliceWalletWeightedP256CoSign,
   hashSliceWalletWeightedP256Proposal
 } from "../../src/protocol/server"
+import type { SliceWalletProtocolValue } from "../../src/protocol/types/frame"
 import type { SliceKernelPermission } from "../../src/protocol/types/kernel"
 
 const forkRpcUrl = process.env.KERNEL_PASSKEY_FORK_RPC_URL
@@ -205,7 +214,7 @@ const createForkAccount = async () => {
   accountSeed += 1
   const keyPair = await generateSliceWalletP256KeyPair()
   const recovery = await buildRecoveryPermissionInitConfig({
-    recoverySignerAddress: submitter.address
+    recoveryGuardians: createSliceWalletRecoveryKeyGuardians(submitter.address)
   })
   const credential = {
     credentialIdHash: sha256(
@@ -228,7 +237,7 @@ const createForkAccount = async () => {
         usePrecompiled: false
       })
   })
-  return { account, credential, keyPair }
+  return { account, credential, initConfig: recovery.initConfig, keyPair }
 }
 
 type ForkAccount = Awaited<
@@ -352,6 +361,12 @@ const submitBundledUserOperation = async (
     pollingInterval: 250,
     timeout: 60_000
   })
+  // Alto tips its bundle the break-even price of the operation's declared
+  // gas, above the operation's own tip, and Anvil suggests the lowest tip of
+  // its latest block. The next operation would take that fee, over the
+  // wallet's gas safety envelope, and its root would refuse to sign. An empty
+  // block returns the suggestion to its floor.
+  await createForkTestClient().mine({ blocks: 1 })
   return receipt.success
 }
 
@@ -414,12 +429,16 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     // UserOperations route the same KernelFactory call through the Staker.
     const factoryArgs = await account.getFactoryArgs()
     expect(factoryArgs.factory).toBe(localStaker)
-    const [stakedFactory, stakedData] = decodeFunctionData({
+    const staked = decodeFunctionData({
       abi: kernelStakerAbi,
       data: factoryArgs.factoryData ?? "0x"
-    }).args
+    })
+    if (staked.functionName !== "deployWithFactory") {
+      throw new Error("The Staker call does not deploy through a factory.")
+    }
+    const [stakedFactory, stakedData] = staked.args
     expect(stakedFactory).toBe(sliceWalletKernelAddresses.factory)
-    expect(stakedData.toLowerCase()).toBe(deployment.factoryData?.toLowerCase())
+    expect(deployment.factoryData?.toLowerCase()).toBe(stakedData.toLowerCase())
     expect(
       decodeFunctionData({
         abi: kernelFactoryAbi,
@@ -429,7 +448,9 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const predicted = await predictSliceWalletKernelAccountAddress({
       chainId: forkChain.id,
       credential,
-      recoverySignerAddress: submitter.address
+      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+        submitter.address
+      )
     })
     expect(predicted).toBe(account.address)
     expect(factoryAccount).toBe(account.address)
@@ -639,8 +660,10 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         transport: http(rpcUrl)
       })
       const rootKey = await generateSliceWalletP256KeyPair()
-      const recoveryKey = generatePrivateKey()
-      const recoverySigner = privateKeyToAccount(recoveryKey)
+      const recoverySigner = privateKeyToAccount(generatePrivateKey())
+      const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
+        recoverySigner.address
+      )
       const rootCredential = {
         credentialIdHash: sha256(
           stringToHex(`slice-kernel-v4-recovery-root-${accountSeed}`)
@@ -649,7 +672,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       }
       const recoveryTimelock = { delaySec: 2, expirationSec: 120 }
       const recoveryInit = await buildRecoveryPermissionInitConfig({
-        recoverySignerAddress: recoverySigner.address,
+        recoveryGuardians,
         recoveryTimelock
       })
       const rootAccount = await createSliceWalletRegisteredKernelAccount({
@@ -714,8 +737,16 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         address: rootAccount.address,
         chainId: forkChain.id,
         client: publicClient,
-        recoveryPrivateKey: recoveryKey,
-        recoverySignerAddress: recoverySigner.address,
+        // Every guardian signature binds the signer's configuration epoch.
+        getConfigurationEpoch: () =>
+          readSliceWalletRecoveryConfigurationEpoch({
+            account: rootAccount.address,
+            client: publicClient,
+            permissionId: recoveryInit.permissionId,
+            signerModule: sliceWalletKernelAddresses.weightedEcdsaSigner
+          }),
+        guardian: recoverySigner,
+        recoveryGuardians,
         recoveryTimelock
       })
       expect(recoveryAccount.recoveryPermissionId).toBe(
@@ -1406,7 +1437,9 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       publicKey: rootKey.publicKeyHex
     }
     const recovery = await buildRecoveryPermissionInitConfig({
-      recoverySignerAddress: submitter.address
+      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+        submitter.address
+      )
     })
     const rootAccount = await createSliceWalletRegisteredKernelAccount({
       chainId: forkChain.id,
@@ -1664,6 +1697,115 @@ const isValidForkSignature = (account: Address, hash: Hex, signature: Hex) =>
       (result) => result === erc1271MagicValue,
       () => false
     )
+
+/**
+ * Slice ID's root ceremony as the window the wallet opens. It reads each
+ * request with the ceremony's parser, takes the hash Slice ID signs for it (a
+ * bare message's EIP-191 hash, a Kernel envelope's typed-data hash) and
+ * answers with one assertion of the root passkey over that hash.
+ */
+const createRootCeremonyWindow = (key: CryptoKey) => {
+  const origin = getSliceServiceOrigin("id")
+  const purposes: string[] = []
+  const listeners = new Set<
+    (event: MessageEvent<SliceWalletProtocolValue>) => void
+  >()
+  const openPopup = () => {
+    let closed = false
+    const popup = Object.assign(Object.create(null) as WindowProxy, {
+      close: () => {
+        closed = true
+      },
+      get closed() {
+        return closed
+      },
+      location: { href: "about:blank" },
+      postMessage: (
+        _message: SliceWalletProtocolValue,
+        _targetOrigin: string,
+        transfer: Transferable[]
+      ) => {
+        const port = transfer[0]
+        if (!(port instanceof MessagePort)) {
+          throw new Error("The ceremony channel is missing its message port.")
+        }
+        port.addEventListener(
+          "message",
+          (event: MessageEvent<SliceWalletProtocolValue>) => {
+            const { chainId, nonce, request } =
+              parseSliceWalletCeremonyRootSignRequest(event.data)
+            if (request.purpose === "user_operation") {
+              throw new Error("The root ceremony was asked for an operation.")
+            }
+            purposes.push(request.purpose)
+            const hash =
+              request.purpose === "message"
+                ? hashMessage(
+                    request.messageFormat === "text"
+                      ? request.message
+                      : { raw: request.message as Hex }
+                  )
+                : hashTypedData(
+                    request.typedData as Parameters<typeof hashTypedData>[0]
+                  )
+            void encodeSliceWalletSyntheticWebAuthnSignature({
+              chainId,
+              challenge: hash,
+              key,
+              origin,
+              rpId: new URL(origin).hostname,
+              usePrecompiled: false
+            }).then((signature) =>
+              port.postMessage({
+                hash,
+                nonce,
+                signature,
+                type: "slice-wallet:root-signature",
+                version: 1
+              })
+            )
+          },
+          { once: true }
+        )
+        port.start()
+      }
+    })
+    queueMicrotask(() => {
+      for (const listener of [...listeners]) {
+        listener(
+          Object.assign(
+            Object.create(null) as MessageEvent<SliceWalletProtocolValue>,
+            {
+              data: { type: "slice-wallet:ceremony-ready", version: 1 },
+              origin,
+              source: popup
+            }
+          )
+        )
+      }
+    })
+    return popup
+  }
+  const window = Object.assign(Object.create(null) as Window, {
+    addEventListener: ((
+      _type: "message",
+      listener: (event: MessageEvent<SliceWalletProtocolValue>) => void
+    ) => {
+      listeners.add(listener)
+    }) as Window["addEventListener"],
+    crypto: globalThis.crypto,
+    matchMedia: () => ({ matches: false }),
+    navigator: { userAgent: "Mozilla/5.0 Chrome/140.0 Safari/537.36" },
+    open: openPopup,
+    removeEventListener: ((
+      _type: "message",
+      listener: (event: MessageEvent<SliceWalletProtocolValue>) => void
+    ) => {
+      listeners.delete(listener)
+    }) as Window["removeEventListener"]
+  })
+  return { purposes, window }
+}
 
 /** Installs the policy probe fixture (built by the fork runner) at a fresh address. */
 const installKernelPolicyProbe = async (label: string) => {
@@ -2159,6 +2301,117 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     ).toBe(false)
     expect(await validAt(validUntil)).toBe(true)
     expect(await validAt(validUntil + 1)).toBe(false)
+  }, 240_000)
+  it("validates what an app's personal_sign and eth_signTypedData_v4 return from the root ceremony, before and after deployment", async () => {
+    const publicClient = createForkPublicClient()
+    const {
+      account: rootAccount,
+      credential,
+      initConfig,
+      keyPair
+    } = await createForkAccount()
+    const ceremony = createRootCeremonyWindow(keyPair.privateKey)
+    // The account the provider signs with: Slice ID's ceremony holds the key.
+    const account = await createSliceWalletCeremonyKernelAccount({
+      address: rootAccount.address,
+      chainId: forkChain.id,
+      client: publicClient,
+      credential,
+      initConfig,
+      window: ceremony.window
+    })
+    // As the provider receives them: the message's bytes, and the typed
+    // data's JSON as viem's `signTypedData` serializes it.
+    const message = { raw: stringToHex("Sign in to app") }
+    const permit = {
+      domain: {
+        chainId: forkChain.id,
+        name: "USD Coin",
+        verifyingContract: recipient,
+        version: "2"
+      },
+      message: {
+        deadline: 2n ** 256n - 1n,
+        nonce: 0n,
+        owner: rootAccount.address,
+        spender: submitter.address,
+        value: 321n
+      },
+      primaryType: "Permit",
+      types: {
+        Permit: [
+          { name: "owner", type: "address" },
+          { name: "spender", type: "address" },
+          { name: "value", type: "uint256" },
+          { name: "nonce", type: "uint256" },
+          { name: "deadline", type: "uint256" }
+        ]
+      }
+    } as const
+    const permitJson = serializeTypedData({
+      ...permit,
+      types: {
+        EIP712Domain: getTypesForEIP712Domain({ domain: permit.domain }),
+        ...permit.types
+      }
+    } as TypedDataDefinition)
+    const sign = async () => ({
+      message: await account.signMessage({ message }),
+      permit: await account.signTypedData(JSON.parse(permitJson))
+    })
+
+    // Not deployed: ERC-6492 verifiers deploy the account, then ask it.
+    const counterfactual = await sign()
+    await expect(
+      publicClient.verifyMessage({
+        address: account.address,
+        message,
+        signature: counterfactual.message
+      })
+    ).resolves.toBe(true)
+    await expect(
+      publicClient.verifyTypedData({
+        ...permit,
+        address: account.address,
+        signature: counterfactual.permit
+      })
+    ).resolves.toBe(true)
+
+    await depositToEntryPoint(rootAccount.address)
+    expect(
+      await submitUserOperation(
+        await buildUserOperation({
+          account: rootAccount,
+          calls: [{ data: "0x", to: recipient, value: 0n }],
+          factoryArgs: await rootAccount.getFactoryArgs()
+        })
+      )
+    ).toBe(true)
+
+    // Deployed: the account's own ERC-1271, for the hash the app verifies.
+    const deployed = await sign()
+    expect(
+      await isValidForkSignature(
+        account.address,
+        hashMessage(message),
+        deployed.message
+      )
+    ).toBe(true)
+    expect(
+      await isValidForkSignature(
+        account.address,
+        hashTypedData(permit),
+        deployed.permit
+      )
+    ).toBe(true)
+    // One ceremony, so one passkey prompt, per signature: each a Kernel
+    // envelope the ceremony shows the source of.
+    expect(ceremony.purposes).toEqual([
+      "typed_data",
+      "typed_data",
+      "typed_data",
+      "typed_data"
+    ])
   }, 240_000)
   it("finds an uninstalled checkout key removed before any bundler call; Kernel refuses its raw signature with InvalidVid", async () => {
     const publicClient = createForkPublicClient()

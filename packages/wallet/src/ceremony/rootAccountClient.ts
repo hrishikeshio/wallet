@@ -1,4 +1,4 @@
-import { hashMessage, toHex } from "viem"
+import { toHex } from "viem"
 import { createSliceWalletRegisteredKernelAccount } from "../rootValidator"
 import type {
   CreateSliceWalletCeremonyKernelAccountParameters,
@@ -66,10 +66,7 @@ export const createSliceWalletCeremonyKernelAccount = async ({
       throw new Error("A Slice Wallet root ceremony is already pending.")
     }
     const message = parameters.message
-    const request: Extract<
-      SliceWalletRootSignatureRequest,
-      { purpose: "message" }
-    > =
+    pendingMessage =
       typeof message === "string"
         ? { message, messageFormat: "text", purpose: "message" }
         : {
@@ -80,9 +77,12 @@ export const createSliceWalletCeremonyKernelAccount = async ({
             messageFormat: "hex",
             purpose: "message"
           }
-    pendingMessage = request
     try {
-      return await ceremonySigner(hashMessage(message), "message", request)
+      // The Kernel account has the ceremony sign its PersonalSign envelope of
+      // the message, then adds the root prefix and, before deployment, the
+      // ERC-6492 wrapper. The account accepts no signature over the message
+      // hash itself.
+      return await account.signMessage(parameters)
     } finally {
       pendingMessage = null
     }
