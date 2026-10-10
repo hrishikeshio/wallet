@@ -587,30 +587,6 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     return input.surface
   })()
   const request = record(input.request, "Root signature payload")
-  if (request.purpose === "message") {
-    assertKeys(request, ["message", "messageFormat", "purpose"])
-    if (request.messageFormat !== "hex" && request.messageFormat !== "text") {
-      throw new Error("Root message format is invalid.")
-    }
-    const message = stringValue(request.message, "Root message")
-    if (request.messageFormat === "hex") {
-      hexValue(message, "Root message")
-    }
-    return {
-      account: addressValue(input.account, "Root account"),
-      chainId: integerValue(input.chainId, "Root chain id"),
-      ...(extensionRoute === undefined ? {} : { extensionRoute }),
-      nonce: hexValue(input.nonce, "Ceremony nonce", 32),
-      request: {
-        message,
-        messageFormat: request.messageFormat,
-        purpose: "message"
-      },
-      ...(surface === undefined ? {} : { surface }),
-      type: "slice-wallet:root-sign-request",
-      version: 1
-    }
-  }
   if (request.purpose === "typed_data") {
     assertKeys(request, ["purpose", "source", "typedData"])
     const source = record(request.source, "Root typed-data source")

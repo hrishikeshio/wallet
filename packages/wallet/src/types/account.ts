@@ -75,17 +75,9 @@ export type SliceWalletPublicClient = Client<
 
 export type SliceWalletKernelAccount = SliceKernelAccount
 
-export type SliceWalletRootSignaturePurpose =
-  | "message"
-  | "typed_data"
-  | "user_operation"
+export type SliceWalletRootSignaturePurpose = "typed_data" | "user_operation"
 
 export type SliceWalletRootSignatureRequest =
-  | {
-      message: string
-      messageFormat: "hex" | "text"
-      purpose: "message"
-    }
   | {
       purpose: "typed_data"
       source?:

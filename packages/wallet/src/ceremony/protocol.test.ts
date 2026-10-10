@@ -578,4 +578,51 @@ describe("wallet ceremony protocol parser", () => {
       })
     ).toThrow("unknown field")
   })
+
+  it("accepts a message only inside the Kernel envelope that signs it", () => {
+    const envelope = {
+      domain: {
+        chainId: 8453,
+        name: "Kernel",
+        verifyingContract: account,
+        version: "0.4.0"
+      },
+      message: { prefixed: "0x1234" },
+      primaryType: "PersonalSign",
+      types: { PersonalSign: [{ name: "prefixed", type: "bytes" }] }
+    } as const
+    const sign = (request: SliceWalletProtocolValue) =>
+      parseSliceWalletCeremonyRootSignRequest({
+        account,
+        chainId: 8453,
+        nonce,
+        request,
+        type: "slice-wallet:root-sign-request",
+        version: 1
+      }).request
+    for (const source of [
+      { message: "Sign in to app", messageFormat: "text", purpose: "message" },
+      { message: "0x1234", messageFormat: "hex", purpose: "message" }
+    ] as const)
+      expect(
+        sign({ purpose: "typed_data", source, typedData: envelope })
+      ).toEqual({ purpose: "typed_data", source, typedData: envelope })
+    expect(() =>
+      sign({
+        purpose: "typed_data",
+        source: { message: "text", messageFormat: "hex", purpose: "message" },
+        typedData: envelope
+      })
+    ).toThrow("Root source message")
+    // The message by itself is no request: the passkey would sign its hash,
+    // which the account accepts from no one.
+    expect(() =>
+      sign({
+        message: "Sign in to app",
+        messageFormat: "text",
+        purpose: "message"
+      })
+    ).toThrow("unknown field")
+    expect(() => sign({ purpose: "message" })).toThrow()
+  })
 })

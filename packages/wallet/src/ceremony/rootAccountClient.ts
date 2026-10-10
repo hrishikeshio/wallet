@@ -24,11 +24,9 @@ export const createSliceWalletCeremonyKernelAccount = async ({
   if (address === undefined) {
     throw new Error("A registry-backed ceremony account requires an address.")
   }
-  let pendingMessage: Extract<
-    SliceWalletRootSignatureRequest,
-    { purpose: "message" }
-  > | null = null
-  let pendingTypedData: NonNullable<
+  // What the pending signature wraps: the ceremony shows it, not the Kernel
+  // envelope the passkey signs.
+  let pendingSource: NonNullable<
     Extract<
       SliceWalletRootSignatureRequest,
       { purpose: "typed_data" }
@@ -53,20 +51,19 @@ export const createSliceWalletCeremonyKernelAccount = async ({
     ...(index === undefined ? {} : { index }),
     ...(initConfig === undefined ? {} : { initConfig }),
     rootSigner: (hash, purpose, request) => {
-      const source = pendingMessage ?? pendingTypedData
       const requestWithSource =
-        request?.purpose === "typed_data" && source !== null
-          ? { ...request, source }
+        request?.purpose === "typed_data" && pendingSource !== null
+          ? { ...request, source: pendingSource }
           : request
       return ceremonySigner(hash, purpose, requestWithSource)
     }
   })
   const signMessage: typeof account.signMessage = async (parameters) => {
-    if (pendingMessage !== null || pendingTypedData !== null) {
+    if (pendingSource !== null) {
       throw new Error("A Slice Wallet root ceremony is already pending.")
     }
     const message = parameters.message
-    pendingMessage =
+    pendingSource =
       typeof message === "string"
         ? { message, messageFormat: "text", purpose: "message" }
         : {
@@ -84,15 +81,15 @@ export const createSliceWalletCeremonyKernelAccount = async ({
       // hash itself.
       return await account.signMessage(parameters)
     } finally {
-      pendingMessage = null
+      pendingSource = null
     }
   }
 
   const signTypedData: typeof account.signTypedData = async (parameters) => {
-    if (pendingMessage !== null || pendingTypedData !== null) {
+    if (pendingSource !== null) {
       throw new Error("A Slice Wallet root ceremony is already pending.")
     }
-    pendingTypedData = {
+    pendingSource = {
       purpose: "application_typed_data",
       typedDataJson: JSON.stringify(parameters, (_key, value) =>
         typeof value === "bigint" ? value.toString() : value
@@ -101,7 +98,7 @@ export const createSliceWalletCeremonyKernelAccount = async ({
     try {
       return await account.signTypedData(parameters)
     } finally {
-      pendingTypedData = null
+      pendingSource = null
     }
   }
 

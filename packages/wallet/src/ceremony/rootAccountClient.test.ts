@@ -41,8 +41,8 @@ const waitForPendingCeremony = async (
 
 /**
  * A window whose popup is Slice ID's root ceremony: it keeps each request and
- * answers with `ceremonySignature` for the hash Slice ID signs, the EIP-191
- * hash of a bare message or the typed-data hash of a Kernel envelope.
+ * answers with `ceremonySignature` for the hash Slice ID signs, the typed-data
+ * hash of a Kernel envelope.
  */
 const createRootCeremonyWindow = () => {
   const requests: SliceWalletCeremonyRootSignRequest["request"][] = []
@@ -78,16 +78,9 @@ const createRootCeremonyWindow = () => {
             throw new Error("The root ceremony was asked for an operation.")
           }
           port.postMessage({
-            hash:
-              request.purpose === "message"
-                ? hashMessage(
-                    request.messageFormat === "text"
-                      ? request.message
-                      : { raw: request.message as Hex }
-                  )
-                : hashTypedData(
-                    request.typedData as Parameters<typeof hashTypedData>[0]
-                  ),
+            hash: hashTypedData(
+              request.typedData as Parameters<typeof hashTypedData>[0]
+            ),
             nonce,
             signature: ceremonySignature,
             type: "slice-wallet:root-signature",

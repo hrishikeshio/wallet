@@ -1701,8 +1701,8 @@ const isValidForkSignature = (account: Address, hash: Hex, signature: Hex) =>
 /**
  * Slice ID's root ceremony as the window the wallet opens. It reads each
  * request with the ceremony's parser, takes the hash Slice ID signs for it (a
- * bare message's EIP-191 hash, a Kernel envelope's typed-data hash) and
- * answers with one assertion of the root passkey over that hash.
+ * Kernel envelope's typed-data hash) and answers with one assertion of the
+ * root passkey over that hash.
  */
 const createRootCeremonyWindow = (key: CryptoKey) => {
   const origin = getSliceServiceOrigin("id")
@@ -1738,16 +1738,9 @@ const createRootCeremonyWindow = (key: CryptoKey) => {
               throw new Error("The root ceremony was asked for an operation.")
             }
             purposes.push(request.purpose)
-            const hash =
-              request.purpose === "message"
-                ? hashMessage(
-                    request.messageFormat === "text"
-                      ? request.message
-                      : { raw: request.message as Hex }
-                  )
-                : hashTypedData(
-                    request.typedData as Parameters<typeof hashTypedData>[0]
-                  )
+            const hash = hashTypedData(
+              request.typedData as Parameters<typeof hashTypedData>[0]
+            )
             void encodeSliceWalletSyntheticWebAuthnSignature({
               chainId,
               challenge: hash,
