@@ -33,13 +33,17 @@ export const readSliceWalletSavedRecovery = async ({
     return null
   const sibling = session.accounts.find(
     (candidate) =>
-      candidate.phase !== "verified" && candidate.request !== undefined
+      candidate.phase !== "verified" && candidate.requests !== undefined
   )
-  const proposal = sibling?.request?.proposal
-  if (sibling === undefined || proposal === undefined) return null
+  if (sibling === undefined || sibling.requests === undefined) return null
   // One proposal for every chain, read on each.
   const chains = await Promise.all(
     session.chainIds.map(async (chainId) => {
+      const proposal = sibling.requests?.find((request) =>
+        request.chainIds.includes(chainId)
+      )?.proposal
+      if (proposal === undefined)
+        throw new Error("The saved recovery misses a network.")
       const network = connect(chainId)
       const client = createPublicClient({
         chain: network.chain,

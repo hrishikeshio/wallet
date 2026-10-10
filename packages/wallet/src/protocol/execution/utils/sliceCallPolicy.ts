@@ -81,7 +81,7 @@ const acceptedKernelValidationManagementFunctions = [
 const acceptedKernelPolicyModules = [
   sliceWalletKernelAddresses.callPolicy,
   sliceWalletKernelAddresses.rateLimitPolicy,
-  sliceWalletKernelAddresses.signatureCallerPolicy,
+  sliceWalletKernelAddresses.denySignaturePolicy,
   sliceWalletKernelAddresses.slicerRegistryPolicy,
   sliceWalletKernelAddresses.sudoPolicy,
   sliceWalletKernelAddresses.timelockPolicy,

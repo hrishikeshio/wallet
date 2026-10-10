@@ -20,7 +20,6 @@ export type SliceWalletStakerDeployment = {
 }
 
 export type SliceWalletContractDeployments = {
-  readonly accountChangeLog: SliceWalletContractDeployment
   readonly callPolicy: SliceWalletContractDeployment
   readonly erc6492BootstrapFactory: SliceWalletContractDeployment
   readonly entryPoint: SliceWalletContractDeployment & {
@@ -33,7 +32,7 @@ export type SliceWalletContractDeployments = {
   }
   readonly p256Verifier: SliceWalletContractDeployment
   readonly rateLimitPolicy: SliceWalletContractDeployment
-  readonly signatureCallerPolicy: SliceWalletContractDeployment
+  readonly denySignaturePolicy: SliceWalletContractDeployment
   readonly slicerRegistryPolicy: SliceWalletContractDeployment
   readonly sliceStaker: SliceWalletStakerDeployment
   readonly soladyP256Verifier: SliceWalletContractDeployment

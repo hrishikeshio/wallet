@@ -38,7 +38,7 @@ import type {
 
 /**
  * The gas limit of every `handleOps` the payer sends: a recovery
- * operation's limits, EntryPoint's overhead, and room for a replayed change.
+ * operation's limits and EntryPoint's overhead.
  */
 const handleOpsGas = 7_000_000n
 
@@ -62,7 +62,7 @@ const counterfactualConfig = (installed: boolean): SliceWalletRecoveryConfig =>
  * One chain a recovery rotates the root on: its reads, and the payer that
  * sends every transaction there from its own address. The same account,
  * created the same way, lives at the same address on every chain; where it
- * has no code yet, the payer deploys it before replaying its log.
+ * has no code yet, the payer deploys its authenticated creation first.
  */
 export const connectSliceWalletRecoveryChain = async ({
   account,

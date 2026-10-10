@@ -9,11 +9,10 @@ import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/Wei
 import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
 import {CallPolicy} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
 import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
-import {SignaturePolicy} from "../../src/kernel-7579-plugins-v3/policies/signature-caller/src/SignaturePolicy.sol";
+import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
-import {AccountChangeLog} from "../../src/registries/AccountChangeLog.sol";
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
 import {WeightedP256Signer} from "../../src/signers/WeightedP256Signer.sol";
 
@@ -28,6 +27,9 @@ contract ManifestAddressesTest is Test {
     }
 
     function testSliceModulesSitAtTheirManifestAddresses() public view {
+        _assertManifest(
+            "denySignaturePolicy", "slice.kernel.deny-signature-policy.v1", type(DenySignaturePolicy).creationCode
+        );
         _assertManifest(
             "authorizationRevocationRegistry",
             "slice.kernel.authorization-revocation-registry.v1",
@@ -45,7 +47,6 @@ contract ManifestAddressesTest is Test {
             "slice.kernel.erc6492-bootstrap-factory.v1",
             type(Erc6492BootstrapFactory).creationCode
         );
-        _assertManifest("accountChangeLog", "slice.kernel.account-change-log.v1", type(AccountChangeLog).creationCode);
     }
 
     function testVendoredZeroDevModulesSitAtTheirManifestAddresses() public view {
@@ -60,9 +61,6 @@ contract ManifestAddressesTest is Test {
         _assertManifest("callPolicy", "slice.kernel.call-policy.v1", type(CallPolicy).creationCode);
         _assertManifest("timestampPolicy", "slice.kernel.timestamp-policy.v1", type(TimestampPolicy).creationCode);
         _assertManifest("rateLimitPolicy", "slice.kernel.rate-limit-policy.v1", type(RateLimitPolicy).creationCode);
-        _assertManifest(
-            "signatureCallerPolicy", "slice.kernel.signature-caller-policy.v1", type(SignaturePolicy).creationCode
-        );
     }
 
     function _assertManifest(string memory key, string memory saltLabel, bytes memory initCode) private view {

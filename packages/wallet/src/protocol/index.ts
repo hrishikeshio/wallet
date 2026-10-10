@@ -1,4 +1,3 @@
-export * from "./accountChangeLog"
 export * from "./accountIndex"
 export * from "./accountPrediction"
 export * from "./appLogo"

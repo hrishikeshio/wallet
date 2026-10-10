@@ -555,15 +555,7 @@ export const getWalletPermissionId = (
     4
   )
 
-/**
- * SignaturePolicy's install data with no caller listed: the policy then
- * refuses every ERC-1271 signature its permission's key makes, whoever asks
- * the account, and passes every user operation.
- */
-const noSignatureCallers = encodeAbiParameters(
-  [{ name: "callers", type: "address[]" }],
-  [[]]
-)
+const noMessageAuthority = "0x"
 
 /**
  * Whether these policies keep their permission's key from signing messages
@@ -573,7 +565,7 @@ const noSignatureCallers = encodeAbiParameters(
  * RateLimitPolicy let every one through: on those alone a grant's key would
  * sign a token permit or an off-chain order for the account, outside its
  * call rules and its validity window. One policy that refuses is enough:
- * SignaturePolicy with no caller listed, or Slice's SlicerRegistryPolicy or
+ * DenySignaturePolicy, or Slice's SlicerRegistryPolicy or
  * TimelockPolicy, which revert.
  */
 export const walletPermissionPoliciesRefuseSignatures = (
@@ -583,9 +575,9 @@ export const walletPermissionPoliciesRefuseSignatures = (
     ({ address, data }) =>
       (isAddressEqual(
         address,
-        sliceWalletKernelAddresses.signatureCallerPolicy
+        sliceWalletKernelAddresses.denySignaturePolicy
       ) &&
-        data.toLowerCase() === noSignatureCallers) ||
+        data.toLowerCase() === noMessageAuthority) ||
       isAddressEqual(
         address,
         sliceWalletKernelAddresses.slicerRegistryPolicy
@@ -675,12 +667,12 @@ export const toWalletPermissionPolicies = (
     })
   }
 
-  // An app grant's policies above let every ERC-1271 signature through.
+  // Transaction policies do not constrain ERC-1271 message validation.
   if (normalized.grantKind === "generic") {
     policies.push({
-      address: sliceWalletKernelAddresses.signatureCallerPolicy,
-      data: noSignatureCallers,
-      kind: "signature-caller"
+      address: sliceWalletKernelAddresses.denySignaturePolicy,
+      data: noMessageAuthority,
+      kind: "deny-signature"
     })
   }
   assertWalletPermissionSignsNoMessages({

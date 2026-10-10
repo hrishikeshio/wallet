@@ -6,8 +6,8 @@
  * mode, changes the root on both chains; a chain without the account gets it
  * deployed with its creation first; a chain left behind catches up later from
  * the log rebuilt from the other chain's data alone, with no new signature.
- * Each change ends with the account's record in Slice's AccountChangeLog,
- * which then lists the same changes on both chains.
+ * Existing EntryPoint operation receipts supply this diagnostic history;
+ * no extra logging call or indexed emitter is installed.
  *
  * Then the same without any history read, as Slice ID's own flows do it: a
  * second device that signed nothing reads each chain's state once, takes the
@@ -37,7 +37,6 @@ import {
   generateSliceWalletP256KeyPair
 } from "../src/p256"
 import { encodeSliceWalletWebAuthnSignerData } from "../src/permissionSigners"
-import { sliceWalletAccountChangeLogAbi } from "../src/protocol/accountChangeLog"
 import {
   sliceWalletCurrentDeploymentProfileId,
   sliceWalletKernelAddresses
@@ -328,25 +327,6 @@ log = await change({
       fail(`chain ${outcome.chainId} is not at the log's head.`)
   console.log("✓ both chains hold the same root and the same log")
 }
-
-// 6. Each chain's AccountChangeLog names the account once per change, at the
-//    change's nonce: the same list on both, though Base ran them later.
-for (const { chainId, client } of chains) {
-  const records = await client.getContractEvents({
-    abi: sliceWalletAccountChangeLogAbi,
-    address: sliceWalletKernelAddresses.accountChangeLog,
-    args: { account },
-    eventName: "AccountChanged",
-    fromBlock: 0n
-  })
-  const nonces = records.map(({ args }) => args.nonce)
-  if (
-    nonces.length !== log.entries.length ||
-    log.entries.some(({ nonce }, position) => nonces[position] !== nonce)
-  )
-    fail(`chain ${chainId}'s change log lists ${nonces.join(", ")}.`)
-}
-console.log("✓ both chains' change logs list the account's two changes")
 
 // 7. Account changes without a scan, as Slice ID's own flows make them. A
 //    new account, created with a guardian's recovery, on chain 10 alone.

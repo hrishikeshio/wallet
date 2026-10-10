@@ -68,7 +68,9 @@ const pending = {
   account,
   credentialId: "replacement",
   credentialPublicKey: "0x34",
-  proposal: { callData: "0x12", nonce: "1", permissionId: "0x56" }
+  proposals: [
+    { chainIds: [1, 8453], callData: "0x12", nonce: "1", permissionId: "0x56" }
+  ]
 } satisfies SliceWalletPendingRecovery
 
 describe("recovery progress", () => {
@@ -326,7 +328,7 @@ describe("recovery progress", () => {
         stage: "start",
         status: status({
           chains: requests.map((request, index) =>
-            chain(index === 0 ? 1 : 8453, { request })
+            chain(index === 0 ? 1 : 8453, { request: request })
           )
         })
       }).map(({ operations }) => operations)

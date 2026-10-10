@@ -1,9 +1,9 @@
+import { createSliceWalletRegistryClient } from "../browserRegistry"
 import {
   discoverSliceWalletAppLogo,
   resolveSliceWalletAppLogo,
   type SliceWalletProtocolValue
 } from "../protocol/index"
-import { createSliceWalletRegistryClient } from "../registry"
 import type {
   ConnectSliceWalletAccountParameters,
   RequestSliceWalletCeremonyExtensionParameters,

@@ -79,7 +79,7 @@ describe("normalized wallet policies", () => {
       "call",
       "timestamp",
       "rate-limit",
-      "signature-caller"
+      "deny-signature"
     ])
   })
 

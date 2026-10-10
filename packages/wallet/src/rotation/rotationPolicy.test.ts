@@ -136,7 +136,7 @@ const accepts = (
     userOperation: operation(calls, nonce, extra)
   })
 
-/** A change as the root or a device signs it: `calls`, then its record. */
+/** A root/device administration envelope, including malformed nonce fixtures. */
 const acceptsChange = (
   calls: readonly Call[],
   nonce = replayableRoot,
@@ -145,7 +145,7 @@ const acceptsChange = (
   isAcceptedSliceRotationUserOperation({
     chainId,
     userOperation: {
-      callData: encodeSliceWalletChangeCallData({ calls, nonce }),
+      callData: encodeKernelCalls(calls),
       nonce: numberToHex(nonce),
       sender,
       ...extra
@@ -222,28 +222,29 @@ describe("replayable rotation admission", () => {
     ).toBe(true)
   })
 
-  test("refuses a change without its record, on the root's key or a device's", () => {
-    expect(accepts(rootRotation)).toBe(false)
-    expect(accepts([install(recovery)])).toBe(false)
-    expect(accepts([install(device)])).toBe(false)
-    expect(accepts([cancel])).toBe(false)
+  test("admits root and device changes without any logging call", () => {
+    expect(accepts(rootRotation)).toBe(true)
+    expect(accepts([install(recovery)])).toBe(true)
+    expect(accepts([install(device)])).toBe(true)
+    expect(accepts([cancel])).toBe(true)
     expect(
       accepts(
         encodeKernelPermissionUninstallCalls(sender, device),
         replayableDevice
       )
-    ).toBe(false)
-    expect(accepts([cancel], replayableDevice)).toBe(false)
+    ).toBe(true)
+    expect(accepts([cancel], replayableDevice)).toBe(true)
   })
 
   test("a recovery's execution is the root's rotation alone, with no record", () => {
     expect(accepts(rootRotation, replayableRecovery)).toBe(true)
-    // Nothing tells a recovery's key from a device's: that one shape passes
-    // on a device's too. Whatever else a device signs needs its record.
+    // RPC admission cannot distinguish recovery from device permission IDs.
+    // The installed recovery CallPolicy enforces its narrower authority.
     expect(accepts(rootRotation, replayableDevice)).toBe(true)
-    // Nothing else the recovery permission's CallPolicy would refuse anyway.
-    expect(accepts([...rootRotation, cancel], replayableRecovery)).toBe(false)
-    expect(accepts([install(device)], replayableRecovery)).toBe(false)
+    // These are admitted administration calls; a recovery permission's
+    // onchain CallPolicy still refuses them.
+    expect(accepts([...rootRotation, cancel], replayableRecovery)).toBe(true)
+    expect(accepts([install(device)], replayableRecovery)).toBe(true)
     expect(
       accepts([{ ...(rootRotation[0] as Call), value: 1n }], replayableRecovery)
     ).toBe(false)
@@ -347,7 +348,7 @@ describe("replayable rotation admission", () => {
     ).toBe(false)
     // A proposal is its operation's one call, with no value and no record.
     expect(accepts([propose(), cancel], replayableRecovery)).toBe(false)
-    expect(acceptsChange([propose()], replayableRecovery)).toBe(false)
+    expect(acceptsChange([propose()], replayableRecovery)).toBe(true)
     expect(accepts([{ ...propose(), value: 1n }], replayableRecovery)).toBe(
       false
     )

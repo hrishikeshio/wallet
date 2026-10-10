@@ -1,7 +1,14 @@
-import { type Address, getAddress, isAddressEqual } from "viem"
+import {
+  type Address,
+  getAddress,
+  isAddressEqual,
+  keccak256,
+  stringToHex
+} from "viem"
 import type { SliceWalletRecoveryGuardians } from "./protocol/index"
 import {
   assembleSliceWalletRecoverySignerSignatures,
+  encodeSliceWalletRecoveryRequest,
   getSliceWalletRecoveryFinalizationTypedDatas,
   getSliceWalletRecoveryRequestCode,
   getSliceWalletRecoveryRequestOperations,
@@ -25,9 +32,7 @@ import type { SliceWalletRecoveryApprove } from "./types/recoveryRuntime"
  */
 
 const storageKey = (request: SliceWalletRecoveryRequest) =>
-  `slice-wallet-recovery-approvals:${getSliceWalletRecoveryRequestOperations(
-    request
-  ).creation.hash.toLowerCase()}`
+  `slice-wallet-recovery-approvals:${keccak256(stringToHex(encodeSliceWalletRecoveryRequest(request)))}`
 
 const readCodes = (
   storage: SliceWalletRecoveryCollectionStorage,

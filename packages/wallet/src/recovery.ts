@@ -49,6 +49,11 @@ import {
   kernelWebAuthnValidatorLifecycleAbi,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
+import {
+  sliceWalletRecoveryProposalStatuses,
+  sliceWalletTimelockPolicyAbi,
+  sliceWalletTimelockPolicyConfigAbi
+} from "./protocol/recoveryAbi"
 import { createSliceWalletRootValidator } from "./rootValidator"
 import { getSliceWalletRotationNextNonce } from "./rotation/log"
 import {
@@ -69,78 +74,10 @@ import type {
   SliceWalletRotationLog
 } from "./types/rotation"
 
-const timelockPolicyAbi = [
-  {
-    inputs: [
-      { name: "id", type: "bytes32" },
-      { name: "proposalCallData", type: "bytes" },
-      { name: "proposalNonce", type: "uint256" }
-    ],
-    name: "createProposal",
-    outputs: [],
-    stateMutability: "nonpayable",
-    type: "function"
-  },
-  {
-    inputs: [
-      { name: "id", type: "bytes32" },
-      { name: "account", type: "address" },
-      { name: "callData", type: "bytes" },
-      { name: "nonce", type: "uint256" }
-    ],
-    name: "cancelProposal",
-    outputs: [],
-    stateMutability: "nonpayable",
-    type: "function"
-  },
-  {
-    inputs: [
-      { name: "account", type: "address" },
-      { name: "callData", type: "bytes" },
-      { name: "nonce", type: "uint256" },
-      { name: "id", type: "bytes32" },
-      { name: "wallet", type: "address" }
-    ],
-    name: "getProposal",
-    outputs: [
-      { name: "status", type: "uint8" },
-      { name: "validAfter", type: "uint256" },
-      { name: "validUntil", type: "uint256" }
-    ],
-    stateMutability: "view",
-    type: "function"
-  }
-] as const
-
-const timelockPolicyConfigAbi = [
-  {
-    inputs: [
-      { name: "", type: "bytes32" },
-      { name: "", type: "address" }
-    ],
-    name: "timelockConfig",
-    outputs: [
-      { name: "delay", type: "uint48" },
-      { name: "expirationPeriod", type: "uint48" },
-      { name: "guardian", type: "address" },
-      { name: "initialized", type: "bool" }
-    ],
-    stateMutability: "view",
-    type: "function"
-  }
-] as const
-
-const recoveryProposalStatuses = [
-  "none",
-  "pending",
-  "executed",
-  "cancelled"
-] as const satisfies readonly SliceRecoveryProposalStatus[]
-
 const getRecoveryProposalStatus = (
   status: number
 ): SliceRecoveryProposalStatus => {
-  const proposalStatus = recoveryProposalStatuses[status]
+  const proposalStatus = sliceWalletRecoveryProposalStatuses[status]
   if (proposalStatus === undefined) {
     throw new Error(`Unknown recovery proposal status: ${status}.`)
   }
@@ -622,7 +559,7 @@ export const buildRecoveryProposalCall = ({
   permissionId: Hex
 }): SliceWalletRecoveryCall => ({
   data: encodeFunctionData({
-    abi: timelockPolicyAbi,
+    abi: sliceWalletTimelockPolicyAbi,
     args: [toTimelockPolicyId(permissionId), callData, nonce],
     functionName: "createProposal"
   }),
@@ -755,7 +692,7 @@ export const buildRecoveryCancelCall = ({
   permissionId: Hex
 }): SliceWalletRecoveryCall => ({
   data: encodeFunctionData({
-    abi: timelockPolicyAbi,
+    abi: sliceWalletTimelockPolicyAbi,
     args: [toTimelockPolicyId(permissionId), account, callData, nonce],
     functionName: "cancelProposal"
   }),
@@ -934,7 +871,7 @@ export const getRecoveryState = async ({
     readContract,
     "readContract"
   )({
-    abi: timelockPolicyAbi,
+    abi: sliceWalletTimelockPolicyAbi,
     address: sliceWalletTimelockPolicyAddress,
     args: [account, callData, nonce, toTimelockPolicyId(permissionId), account],
     functionName: "getProposal"
@@ -956,7 +893,7 @@ export const getRecoveryConfig = async ({
     readContract,
     "readContract"
   )({
-    abi: timelockPolicyConfigAbi,
+    abi: sliceWalletTimelockPolicyConfigAbi,
     address: sliceWalletTimelockPolicyAddress,
     args: [toTimelockPolicyId(permissionId), account],
     functionName: "timelockConfig"
@@ -966,7 +903,7 @@ export const getRecoveryConfig = async ({
 
 export const decodeRecoveryStateResult = (data: Hex) => {
   const [status, validAfter, validUntil] = decodeFunctionResult({
-    abi: timelockPolicyAbi,
+    abi: sliceWalletTimelockPolicyAbi,
     data,
     functionName: "getProposal"
   })

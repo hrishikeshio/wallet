@@ -1,4 +1,3 @@
-import { Base64 } from "ox"
 import {
   type Account,
   type Address,
@@ -10,13 +9,8 @@ import {
   encodeFunctionData,
   getAddress,
   type Hex,
-  hexToBigInt,
   hexToBytes,
-  isAddress,
   isAddressEqual,
-  isHex,
-  keccak256,
-  numberToHex,
   parseCompactSignature,
   parseSignature,
   recoverTypedDataAddress,
@@ -27,7 +21,6 @@ import {
   slice,
   stringToBytes,
   type Transport,
-  toHex,
   type WalletClient
 } from "viem"
 import {
@@ -61,6 +54,18 @@ import {
   prepareSliceWalletRecoveryExecution,
   sliceWalletRecoveryOperationGas
 } from "./recovery"
+import {
+  check,
+  recoveryLinkCheckLength as checkLength,
+  fromBase64Url,
+  reader,
+  toBase64Url,
+  uint
+} from "./recoveryEncoding"
+import {
+  assertSliceWalletRecoveryFinish as assertFinish,
+  readSliceWalletRecoveryFinish
+} from "./recoveryFinishEncoding"
 import { getSliceWalletCredentialIdHash } from "./registry"
 import { toSliceWalletReplayableViemUserOperation } from "./rotation/operation"
 import { createSliceWalletEoaRotationPayer } from "./rotation/payers"
@@ -92,39 +97,6 @@ import type { SliceWalletReplayableUserOperation } from "./types/rotation"
 
 const requestVersion = 1
 const approvalCodePrefix = "SLA1-"
-const checkLength = 4
-
-const toBase64Url = (bytes: Uint8Array) =>
-  Base64.fromBytes(bytes, { pad: false, url: true })
-
-const fromBase64Url = (value: string) => {
-  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Not base64url.")
-  return Base64.toBytes(value.replaceAll("-", "+").replaceAll("_", "/"))
-}
-
-const check = (...parts: Hex[]) =>
-  slice(keccak256(concat(parts)), 0, checkLength)
-
-const uint = (value: bigint | number, bytes: number) =>
-  numberToHex(value, { size: bytes })
-
-/** A byte reader that refuses reading past the end. */
-const reader = (bytes: Uint8Array) => {
-  let offset = 0
-  const take = (length: number) => {
-    if (offset + length > bytes.length) throw new Error("Too short.")
-    const part = bytes.slice(offset, offset + length)
-    offset += length
-    return part
-  }
-  return {
-    done: () => offset === bytes.length,
-    hex: (length: number) => bytesToHex(take(length)),
-    take,
-    uint: (length: number) => hexToBigInt(bytesToHex(take(length)))
-  }
-}
-
 /** The permission's replayable sequence key, as a nonce's top 192 bits. */
 const nonceKeyOf = (nonce: bigint) => nonce >> 64n
 
@@ -144,6 +116,18 @@ const assertRequest = (request: SliceWalletRecoveryRequest) => {
     )
   )
     throw new Error("The recovery request's chains are invalid.")
+  if (
+    request.scopeChainIds !== undefined &&
+    (request.scopeChainIds.length > 16 ||
+      new Set(request.scopeChainIds).size !== request.scopeChainIds.length ||
+      request.scopeChainIds.some(
+        (chainId) => !Number.isSafeInteger(chainId) || chainId <= 0
+      ) ||
+      request.chainIds.some(
+        (chainId) => !request.scopeChainIds?.includes(chainId)
+      ))
+  )
+    throw new Error("The recovery request's consent scope is invalid.")
   if (size(request.permissionId) !== 4)
     throw new Error("The recovery request's permission is invalid.")
   if (
@@ -190,7 +174,9 @@ export const encodeSliceWalletRecoveryRequest = (
     uint(request.chainIds.length, 1),
     ...request.chainIds.map((chainId) => uint(chainId, 8)),
     uint(size(factoryVersion), 1),
-    factoryVersion
+    factoryVersion,
+    uint(request.scopeChainIds?.length ?? 0, 1),
+    ...(request.scopeChainIds ?? []).map((chainId) => uint(chainId, 8))
   ])
   return toBase64Url(hexToBytes(concat([body, check(body)])))
 }
@@ -225,6 +211,10 @@ export const decodeSliceWalletRecoveryRequest = (
       Number(read.uint(8))
     )
     const factoryVersion = bytesToString(read.take(Number(read.uint(1))))
+    const scopeCount = Number(read.uint(1))
+    const scopeChainIds = Array.from({ length: scopeCount }, () =>
+      Number(read.uint(8))
+    )
     if (!read.done()) throw new Error("Trailing bytes.")
     request = {
       account,
@@ -235,7 +225,8 @@ export const decodeSliceWalletRecoveryRequest = (
       finalizer,
       nonce,
       permissionId,
-      replacement: { credentialIdHash, publicKey }
+      replacement: { credentialIdHash, publicKey },
+      ...(scopeCount === 0 ? {} : { scopeChainIds })
     }
   } catch {
     throw new Error(
@@ -390,8 +381,7 @@ const fromCompact = (compact: Hex) =>
  */
 const codeCheck = (request: SliceWalletRecoveryRequest, signatures: Hex) =>
   check(
-    getSliceWalletRecoveryRequestOperations(request).creation.hash,
-    getAddress(request.finalizer),
+    bytesToHex(fromBase64Url(encodeSliceWalletRecoveryRequest(request))),
     signatures
   )
 
@@ -691,12 +681,14 @@ export const readSliceWalletRecoveryRequestState = async ({
  * (every chain of its environment): no fewer, no others.
  */
 export const isSliceWalletRecoveryRequestScope = (
-  request: Pick<SliceWalletRecoveryRequest, "chainIds">,
+  request: Pick<SliceWalletRecoveryRequest, "chainIds" | "scopeChainIds">,
   chainIds: readonly number[]
 ) =>
-  request.chainIds.length === chainIds.length &&
-  new Set(request.chainIds).size === request.chainIds.length &&
-  chainIds.every((chainId) => request.chainIds.includes(chainId))
+  (request.scopeChainIds ?? request.chainIds).length === chainIds.length &&
+  new Set(request.scopeChainIds ?? request.chainIds).size === chainIds.length &&
+  chainIds.every((chainId) =>
+    (request.scopeChainIds ?? request.chainIds).includes(chainId)
+  )
 
 /**
  * Reads the request on every chain of the checking page's environment
@@ -736,7 +728,13 @@ export const checkSliceWalletRecoveryRequest = async ({
     }))
   )
   for (const kind of ["cancelled", "executed", "proposed"] as const)
-    if (states.some(({ status }) => status === kind)) return { kind }
+    if (
+      states.some(
+        ({ chainId, status }) =>
+          request.chainIds.includes(chainId) && status === kind
+      )
+    )
+      return { kind }
   // The requester brings every chain up to date before asking: a chain
   // without guardians or a waiting period, or behind the request's nonce,
   // can't be checked.
@@ -744,15 +742,20 @@ export const checkSliceWalletRecoveryRequest = async ({
   if (
     first === undefined ||
     states.some(
-      ({ delaySec, nonceMatches, recoveryGuardians }) =>
-        recoveryGuardians === null || delaySec === null || !nonceMatches
+      ({ chainId, delaySec, nonceMatches, recoveryGuardians }) =>
+        recoveryGuardians === null ||
+        delaySec === null ||
+        (request.chainIds.includes(chainId) && !nonceMatches)
     )
   )
     return { kind: "unverifiable" }
   const guardians = first.recoveryGuardians as SliceWalletRecoveryGuardians
   const delaySec = first.delaySec as number
   if (
-    states.some(({ epochMatches }) => !epochMatches) ||
+    states.some(
+      ({ chainId, epochMatches }) =>
+        request.chainIds.includes(chainId) && !epochMatches
+    ) ||
     rest.some(
       (state) =>
         state.delaySec !== delaySec ||
@@ -818,42 +821,11 @@ export const getSliceWalletRecoveryRequestCode = (
   request: SliceWalletRecoveryRequest
 ) => {
   const hex = check(
-    getSliceWalletRecoveryRequestOperations(request).creation.hash,
-    getAddress(request.finalizer)
+    bytesToHex(fromBase64Url(encodeSliceWalletRecoveryRequest(request)))
   )
     .slice(2)
     .toUpperCase()
   return `${hex.slice(0, 4)}-${hex.slice(4)}`
-}
-
-const assertFinish = (finish: SliceWalletRecoveryFinish) => {
-  if (
-    finish.chainIds.length === 0 ||
-    finish.chainIds.length > 16 ||
-    new Set(finish.chainIds).size !== finish.chainIds.length ||
-    finish.chainIds.some(
-      (chainId) => !Number.isSafeInteger(chainId) || chainId <= 0
-    )
-  )
-    throw new Error("The recovery finish's chains are invalid.")
-  if (size(finish.permissionId) !== 4)
-    throw new Error("The recovery finish's permission is invalid.")
-  if (
-    nonceKeyOf(finish.nonce) !==
-    getSliceWalletRecoveryNonceKey(finish.permissionId)
-  )
-    throw new Error("The recovery finish's nonce isn't its permission's.")
-  if (
-    size(finish.replacement.credentialIdHash) !== 32 ||
-    size(finish.replacement.publicKey) !== 65 ||
-    !finish.replacement.publicKey.toLowerCase().startsWith("0x04")
-  )
-    throw new Error("The recovery finish's passkey is invalid.")
-  const factoryVersion = stringToBytes(finish.factoryVersion)
-  if (factoryVersion.length === 0 || factoryVersion.length > 64)
-    throw new Error("The recovery finish's account version is invalid.")
-  if (finish.signature === "0x" || size(finish.signature) > 4096)
-    throw new Error("The recovery finish isn't signed.")
 }
 
 /**
@@ -942,10 +914,20 @@ export const getSliceWalletPendingRecoveryFinish = ({
     return createSliceWalletRecoveryFinish({
       chainIds,
       factoryVersion,
-      permissionId: pending.proposal.permissionId,
+      permissionId:
+        pending.proposals.find((proposal) =>
+          proposal.chainIds.some((chainId) => chainIds.includes(chainId))
+        )?.permissionId ?? "0x",
       proposal: {
-        callData: pending.proposal.callData,
-        nonce: BigInt(pending.proposal.nonce)
+        callData:
+          pending.proposals.find((proposal) =>
+            proposal.chainIds.some((chainId) => chainIds.includes(chainId))
+          )?.callData ?? "0x",
+        nonce: BigInt(
+          pending.proposals.find((proposal) =>
+            proposal.chainIds.some((chainId) => chainIds.includes(chainId))
+          )?.nonce ?? "-1"
+        )
       },
       replacement: {
         credentialIdHash: getSliceWalletCredentialIdHash(pending.credentialId),
@@ -958,62 +940,14 @@ export const getSliceWalletPendingRecoveryFinish = ({
   }
 }
 
-const finishVersion = 1
-
-/** The finish as a link fragment: versioned JSON in base64url. */
-export const encodeSliceWalletRecoveryFinish = (
-  finish: SliceWalletRecoveryFinish
-) => {
-  assertFinish(finish)
-  return toBase64Url(
-    stringToBytes(
-      JSON.stringify({
-        a: getAddress(finish.account),
-        c: finish.chainIds,
-        f: finish.factoryVersion,
-        h: finish.replacement.credentialIdHash,
-        k: finish.replacement.publicKey,
-        n: toHex(finish.nonce),
-        p: finish.permissionId,
-        s: finish.signature,
-        v: finishVersion
-      })
-    )
-  )
-}
+export { encodeSliceWalletRecoveryFinish } from "./recoveryFinishEncoding"
 
 /** Reads a finish from a link fragment (with or without its `#`). */
 export const decodeSliceWalletRecoveryFinish = (
   fragment: string
 ): SliceWalletRecoveryFinish => {
   try {
-    const value = JSON.parse(
-      bytesToString(fromBase64Url(fragment.replace(/^#/, "").trim()))
-    ) as Record<string, unknown>
-    const hex = (field: string) => {
-      const entry = value[field]
-      if (typeof entry !== "string" || !isHex(entry, { strict: true }))
-        throw new Error(`Bad ${field}.`)
-      return entry
-    }
-    if (
-      value.v !== finishVersion ||
-      Object.keys(value).length !== 9 ||
-      !Array.isArray(value.c) ||
-      typeof value.f !== "string" ||
-      typeof value.a !== "string" ||
-      !isAddress(value.a)
-    )
-      throw new Error("Not a finish.")
-    const finish: SliceWalletRecoveryFinish = {
-      account: getAddress(value.a),
-      chainIds: value.c as number[],
-      factoryVersion: value.f,
-      nonce: hexToBigInt(hex("n")),
-      permissionId: hex("p"),
-      replacement: { credentialIdHash: hex("h"), publicKey: hex("k") },
-      signature: hex("s")
-    }
+    const finish = readSliceWalletRecoveryFinish(fragment)
     getSliceWalletRecoveryFinishOperation(finish)
     return finish
   } catch {

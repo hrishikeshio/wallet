@@ -15,12 +15,7 @@ import {
 import { assertSliceWalletExecutionSafety } from "../executionSafety"
 import { decodeKernelCalls, encodeKernelCalls } from "../kernel/execution"
 import { isSliceWalletRip7212Available } from "../p256"
-import {
-  buildSliceWalletChangeRecordCall,
-  isSliceWalletChangeRecordCall
-} from "../protocol/accountChangeLog"
 import { sliceWalletDevelopmentChainIds } from "../protocol/chains"
-import { sliceWalletKernelAddresses } from "../protocol/constants"
 import {
   decodeKernelNonce,
   getKernelChainAgnosticUserOperationHash,
@@ -73,38 +68,22 @@ export const buildSliceWalletRotationNonceBurnCall = (
   value: 0n
 })
 
-/**
- * A change's callData, as the root or a device passkey signs it: Kernel's
- * batch of its calls and, last, the account's record of the change
- * (`buildSliceWalletChangeRecordCall`, with the nonce of the operation that
- * carries it), so always a batch, even for one call. The guardians' recovery
- * operations carry no record: their CallPolicy has no room for one, and
- * their callData stays as they sign it.
- */
+/** Encodes an atomic account change without a separate logging call. */
 export const encodeSliceWalletChangeCallData = ({
   calls,
   nonce
 }: {
-  /** What the change runs, without its record. */
   calls: readonly SliceKernelCall[]
-  /** The nonce (key and sequence) of the operation the callData is for. */
   nonce: bigint
 }) => {
+  const { validationMode } = decodeKernelNonce(nonce)
+  if (validationMode !== kernelValidationMode.replayable)
+    throw new Error("A change needs a replayable nonce.")
   if (calls.length === 0) throw new Error("A change needs a call.")
-  const record = buildSliceWalletChangeRecordCall(nonce)
-  if (calls.some(({ to }) => isAddressEqual(to, record.to)))
-    throw new Error("A change's record is added for it, once.")
-  return encodeKernelCalls([...calls, record])
+  return encodeKernelCalls(calls)
 }
 
-/**
- * Whether `callData` is a change's for the operation at `nonce`, as
- * `encodeSliceWalletChangeCallData` shapes one: Kernel's execution of one or
- * more calls and then, last, the account's record of that nonce, with no
- * other call to the change log. What the calls before the record are is the
- * signer's business: the root's key carries whatever its holder signs, as
- * long as it ends with its record.
- */
+/** A nonempty Kernel execution on a dedicated account-change nonce. */
 export const isSliceWalletChangeCallData = ({
   callData,
   nonce
@@ -112,23 +91,15 @@ export const isSliceWalletChangeCallData = ({
   callData: Hex
   nonce: bigint
 }) => {
-  let calls: ReturnType<typeof decodeKernelCalls>
   try {
-    calls = decodeKernelCalls(callData)
+    return (
+      decodeKernelNonce(nonce).validationMode ===
+        kernelValidationMode.replayable &&
+      decodeKernelCalls(callData).length > 0
+    )
   } catch {
-    // Not Kernel's execution of a single call or a batch.
     return false
   }
-  const record = calls.at(-1)
-  const changes = calls.slice(0, -1)
-  return (
-    record !== undefined &&
-    isSliceWalletChangeRecordCall(record, nonce) &&
-    changes.length > 0 &&
-    !changes.some(({ to }) =>
-      isAddressEqual(to, sliceWalletKernelAddresses.accountChangeLog)
-    )
-  )
 }
 
 /**

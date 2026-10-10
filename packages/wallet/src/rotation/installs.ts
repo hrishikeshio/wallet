@@ -8,8 +8,6 @@ import {
   slice
 } from "viem"
 import { decodeKernelCalls } from "../kernel/execution"
-import { isSliceWalletChangeRecordCall } from "../protocol/accountChangeLog"
-import { sliceWalletKernelAddresses } from "../protocol/constants"
 import {
   getKernelValidatorNonceKey,
   kernelFactoryAbi,
@@ -82,36 +80,6 @@ const getPackageKeys = (
     return []
   })
 
-/**
- * A call to Slice's AccountChangeLog is the change's own record or nothing
- * the reader can account for: the operation's last call, once, with its own
- * nonce to the byte and no value. Anywhere else (in a nested execution,
- * before another call, twice), or with another nonce, more calldata or a
- * value, the log would hold an entry no change bears out.
- */
-const assertChangeRecord = ({
-  calls,
-  depth,
-  nonce
-}: {
-  calls: ReturnType<typeof decodeKernelCalls>
-  depth: number
-  nonce: bigint
-}) => {
-  calls.forEach((call, position) => {
-    if (!isAddressEqual(call.to, sliceWalletKernelAddresses.accountChangeLog))
-      return
-    if (
-      depth !== 0 ||
-      position !== calls.length - 1 ||
-      !isSliceWalletChangeRecordCall(call, nonce)
-    )
-      unreadable(
-        "A call to the account change log isn't the change's own record."
-      )
-  })
-}
-
 /** The keys one call the account makes on itself can create. */
 const getSelfCallKeys = (
   account: Address,
@@ -140,7 +108,6 @@ const getSelfCallKeys = (
         // A delegatecall, or any mode but a single call or a batch.
         return unreadable("An execution mode this reader can't account for.")
       }
-      assertChangeRecord({ calls, depth, nonce })
       return calls.flatMap((call) =>
         isAddressEqual(call.to, account)
           ? getSelfCallKeys(account, call.data ?? "0x", depth + 1, nonce)

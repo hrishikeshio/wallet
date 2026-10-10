@@ -26,7 +26,6 @@ export type SliceStakerAdmissionRequirement = {
 export const minimumSliceStakerUnstakeDelaySec = 86_400
 
 const requiredWalletContractNames = [
-  "accountChangeLog",
   "callPolicy",
   "entryPoint",
   "kernelFactory",
@@ -92,7 +91,7 @@ export const hasVerifiedGenericAuthorityDeployment = (
 ) =>
   hasCompleteSliceWalletAdmissionEvidence(deployment, sliceStaker) &&
   hasRuntime(deployment, "rateLimitPolicy") &&
-  hasRuntime(deployment, "signatureCallerPolicy")
+  hasRuntime(deployment, "denySignaturePolicy")
 
 export const hasVerifiedCheckoutAuthorityDeployment = (
   deployment: AdmissionEvidence,

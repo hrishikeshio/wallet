@@ -417,7 +417,7 @@ describe("recovery wallet accounts", () => {
       chainId: base.id,
       client: createPublicClient({
         chain: base,
-        transport: custom({ request })
+        transport: custom({ request: request })
       }),
       signerAddress: wallet.address
     })
@@ -530,7 +530,7 @@ describe("recovery wallet accounts", () => {
         chainId: anvil.id,
         client: createPublicClient({
           chain: anvil,
-          transport: custom({ request })
+          transport: custom({ request: request })
         })
       })
     ).toMatchObject({

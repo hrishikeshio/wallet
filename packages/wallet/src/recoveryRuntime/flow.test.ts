@@ -21,7 +21,9 @@ const pending = {
   account,
   credentialId: "replacement-passkey",
   credentialPublicKey: key,
-  proposal: { callData: key, nonce: "1", permissionId: key }
+  proposals: [
+    { chainIds: [1, 8453], callData: key, nonce: "1", permissionId: key }
+  ]
 } satisfies SliceWalletPendingRecovery
 const root = {
   account,

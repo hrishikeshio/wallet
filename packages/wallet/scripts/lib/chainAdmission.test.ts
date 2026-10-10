@@ -11,7 +11,6 @@ import {
 const releaseCommit = "c960b42d2ed4adb0d5328f6e762962debdf8e57a"
 const multisig = "0x5150000000000000000000000000000000000001"
 const runtimeCodeHashes = {
-  accountChangeLog: "0x1234",
   callPolicy: "0x1234",
   entryPoint: "0x1234",
   kernelFactory: "0x1234",
@@ -19,7 +18,7 @@ const runtimeCodeHashes = {
   kernelImplementation: "0x1234",
   p256Verifier: "0x1234",
   rateLimitPolicy: "0x1234",
-  signatureCallerPolicy: "0x1234",
+  denySignaturePolicy: "0x1234",
   slicerRegistryPolicy: "0x1234",
   sliceStaker: "0x1234",
   soladyP256Verifier: "0x1234",
@@ -71,7 +70,6 @@ describe("Kernel v4 chain admission", () => {
       )
     ).toBe(false)
     for (const name of [
-      "accountChangeLog",
       "entryPoint",
       "kernelFactory",
       "kernelImmutableEcdsa",
@@ -173,7 +171,7 @@ describe("Kernel v4 chain admission", () => {
     ).toBe(false)
     // An app grant needs both: its rate limit, and the policy that keeps its
     // key from signing messages for the account.
-    for (const name of ["rateLimitPolicy", "signatureCallerPolicy"] as const) {
+    for (const name of ["rateLimitPolicy", "denySignaturePolicy"] as const) {
       expect(
         hasVerifiedGenericAuthorityDeployment(
           {

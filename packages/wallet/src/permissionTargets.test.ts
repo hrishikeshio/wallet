@@ -359,63 +359,6 @@ describe("no wallet policy rule may reach the wallet", () => {
     }
   })
 
-  test("refuses the account change log, by address and by its selector anywhere", () => {
-    const changeLog = manifest.contracts.accountChangeLog.address
-    const record = toFunctionSelector("record(uint256)")
-    expect(
-      sliceWalletInfrastructureAddresses.some((address) =>
-        isAddressEqual(address, changeLog)
-      )
-    ).toBe(true)
-    // The record itself, with or without a rule on its nonce.
-    const anyNonce: WalletPolicyCallRule["parameterRules"] = []
-    const oneNonce: WalletPolicyCallRule["parameterRules"] = [
-      { condition: "equal", offset: 0, params: [`0x${"00".repeat(32)}`] }
-    ]
-    for (const parameterRules of [anyNonce, oneNonce])
-      expect(() =>
-        toWalletPermissionPolicies(
-          descriptor([
-            {
-              parameterRules,
-              selector: record,
-              target: changeLog,
-              valueLimit: 0n
-            }
-          ])
-        )
-      ).toThrow(refusal)
-    // Any other call to it: a token rule, a native transfer.
-    for (const rule of [
-      createErc20TransferCallRule({
-        maximumAmount: 10n,
-        recipient,
-        token: changeLog
-      }),
-      createNativeTransferCallRule({ maximumValue: 1n, recipient: changeLog })
-    ])
-      expect(() => toWalletPermissionPolicies(descriptor([rule]))).toThrow(
-        refusal
-      )
-    // Its selector on any target a wildcard reaches, for every grant kind.
-    for (const grantKind of ["generic", "checkout", "management"] as const)
-      expect(() =>
-        toWalletPermissionPolicies(
-          descriptor(
-            [
-              {
-                parameterRules: [],
-                selector: record,
-                target: zeroAddress,
-                valueLimit: 0n
-              }
-            ],
-            grantKind
-          )
-        )
-      ).toThrow(refusal)
-  })
-
   test("refuses a wildcard target with a selector the wallet answers to", () => {
     for (const signature of [
       "onInstall(bytes)",
@@ -449,7 +392,7 @@ describe("no wallet policy rule may reach the wallet", () => {
 })
 
 describe("no permission but a device passkey's signs messages for the account", () => {
-  const noCallers = encodeAbiParameters([{ type: "address[]" }], [[]])
+  const noCallers = "0x" as const
   const sessionPublicKey = `0x04${"33".repeat(64)}` as const
   const signerId = "0x4444444444444444444444444444444444444444" as Address
   const appPolicy = descriptor([
@@ -474,18 +417,18 @@ describe("no permission but a device passkey's signs messages for the account", 
     return decoded.args[0].map(({ module, moduleData }) => ({
       address: module,
       // Each module's data follows its right-padded permission id.
-      data: slice(moduleData, 32),
+      data: moduleData.length === 66 ? "0x" : slice(moduleData, 32),
       permissionId: slice(moduleData, 0, 32)
     }))
   }
 
-  test("app grants end with SignaturePolicy, no caller listed", () => {
+  test("app grants explicitly deny account messages", () => {
     const policies = toWalletPermissionPolicies(appPolicy)
     expect(policies.map(({ address, kind }) => [kind, address])).toEqual([
       ["call", manifest.contracts.callPolicy.address],
       ["timestamp", manifest.contracts.timestampPolicy.address],
       ["rate-limit", manifest.contracts.rateLimitPolicy.address],
-      ["signature-caller", manifest.contracts.signatureCallerPolicy.address]
+      ["deny-signature", manifest.contracts.denySignaturePolicy.address]
     ])
     expect(policies.at(-1)?.data).toBe(noCallers)
     expect(walletPermissionPoliciesRefuseSignatures(policies)).toBe(true)
@@ -507,11 +450,11 @@ describe("no permission but a device passkey's signs messages for the account", 
       manifest.contracts.callPolicy.address,
       manifest.contracts.timestampPolicy.address,
       manifest.contracts.rateLimitPolicy.address,
-      manifest.contracts.signatureCallerPolicy.address,
+      manifest.contracts.denySignaturePolicy.address,
       manifest.contracts.webAuthnSigner.address
     ])
     expect(modules[3]).toEqual({
-      address: manifest.contracts.signatureCallerPolicy.address,
+      address: manifest.contracts.denySignaturePolicy.address,
       data: noCallers,
       permissionId: pad(permissionId, { dir: "right", size: 32 })
     })
@@ -528,7 +471,7 @@ describe("no permission but a device passkey's signs messages for the account", 
       [
         ...withoutIt,
         {
-          address: manifest.contracts.signatureCallerPolicy.address,
+          address: manifest.contracts.denySignaturePolicy.address,
           data: encodeAbiParameters([{ type: "address[]" }], [[recipient]])
         }
       ],

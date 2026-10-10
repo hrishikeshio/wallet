@@ -38,7 +38,8 @@ if (chainIds.join(",") !== policyChainIds.join(",")) {
 // configures it (`getSliceIdAuthorizationChain`). The deployment facts record
 // it with the wallet contracts it is deployed beside; wallet manifests don't.
 const authorizationChainContractNames = new Set([
-  "authorizationRevocationRegistry"
+  "authorizationRevocationRegistry",
+  "delegationVerifier"
 ])
 const isWalletContract = ([name]: readonly [string, unknown]) =>
   !authorizationChainContractNames.has(name)
@@ -125,7 +126,14 @@ const entries = chainIds.map((chainId) => {
     funding: policyChain.funding,
     rip7212Available: deployment.verification.rip7212Available,
     runtimeCodeHashes: Object.fromEntries(
-      Object.entries(deployment.runtimeCodeHashes).filter(isWalletContract)
+      Object.keys(walletContracts).map((name) => [
+        name,
+        (
+          deployment.runtimeCodeHashes as Partial<
+            Record<string, `0x${string}` | null>
+          >
+        )[name] ?? null
+      ])
     )
   }
 })

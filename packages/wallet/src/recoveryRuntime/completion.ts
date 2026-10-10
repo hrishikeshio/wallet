@@ -65,7 +65,7 @@ export const recordSliceWalletRecoveryCompletion = ({
     accounts: session.accounts.map((candidate) => {
       if (candidate !== existing) return candidate
       // A verified recovery keeps no request.
-      const { request: _request, ...rest } = candidate
+      const { requests: _requests, ...rest } = candidate
       return {
         ...rest,
         ...(invalidatedEpoch === undefined ? {} : { invalidatedEpoch }),

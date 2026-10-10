@@ -17,6 +17,8 @@ export type SliceWalletRecoveryRequest = {
   accountIndex: number
   /** Every chain the recovery runs on, the authorization chain first. */
   chainIds: readonly number[]
+  /** Full home-chain consent scope when this context covers a subset. */
+  scopeChainIds?: readonly number[]
   /** The guardian set's epoch every signature binds. */
   configurationEpoch: bigint
   factoryVersion: string

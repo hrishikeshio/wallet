@@ -1,4 +1,11 @@
-import { type Address, encodeFunctionData, type Hex, toHex } from "viem"
+import {
+  type Address,
+  decodeEventLog,
+  encodeFunctionData,
+  type Hex,
+  isAddressEqual,
+  toHex
+} from "viem"
 import {
   entryPoint09Abi,
   entryPoint09Address,
@@ -18,7 +25,10 @@ import type {
   SliceWalletAccountState,
   SliceWalletReplayableUserOperation
 } from "../types/rotation"
-import { toSliceWalletReplayableViemUserOperation } from "./operation"
+import {
+  getSliceWalletReplayableEntryPointHash,
+  toSliceWalletReplayableViemUserOperation
+} from "./operation"
 import {
   encodeSliceWalletAccountStateRead,
   isSameSliceWalletAccountState
@@ -26,13 +36,18 @@ import {
 
 /** The simulations one chain's replay is checked with at most. */
 export const sliceWalletAccountChangeReplayAttempts = 8
+export { sliceWalletAccountChangeReplayLimit } from "../rpc/accountChangeRpc"
 
 /** Room above an operation's own gas for EntryPoint's handling of it. */
 const handleOpsOverhead = 500_000n
 /** KernelFactory's deployment of an account with a few installs. */
 const deployGas = 5_000_000n
 
-type SimulatedCall = { returnData?: Hex; status?: Hex }
+type SimulatedCall = {
+  returnData?: Hex
+  status?: Hex
+  logs?: readonly { address: Address; data: Hex; topics: readonly Hex[] }[]
+}
 
 /**
  * Runs `operations` on a chain as it stands, without sending anything: one
@@ -42,12 +57,13 @@ type SimulatedCall = { returnData?: Hex; status?: Hex }
  * account's state read. Returns that state, or the first operation that
  * could not run.
  */
-const simulate = async ({
+export const simulateSliceWalletAccountChanges = async ({
   account,
   chainId,
   client,
   creation,
   operations,
+  requireSuccessfulExecution = false,
   scope
 }: {
   account: Address
@@ -55,11 +71,17 @@ const simulate = async ({
   client: SliceWalletPublicClient
   creation?: SliceWalletAccountCreation
   operations: readonly SliceWalletReplayableUserOperation[]
+  /** Pending changes have no reference digest: their execution events must also succeed. */
+  requireSuccessfulExecution?: boolean
   scope: SliceWalletAccountChangeScope
 }): Promise<
   | { failed: number; state?: never }
   | { failed: null; state: SliceWalletAccountState }
 > => {
+  if (operations.length > sliceWalletAccountChangeReplayLimit)
+    throw new Error(
+      `One simulation accepts at most ${sliceWalletAccountChangeReplayLimit} account changes.`
+    )
   const read = encodeSliceWalletAccountStateRead({ account, scope })
   const call = (to: Address, data: Hex, gas: bigint) => ({
     data,
@@ -133,6 +155,36 @@ const simulate = async ({
     if (failed === results.length - 1)
       throw new Error(`The account's state can't be read on chain ${chainId}.`)
     return { failed: failed - offset }
+  }
+  if (requireSuccessfulExecution) {
+    for (const [index, operation] of operations.entries()) {
+      const hash = getSliceWalletReplayableEntryPointHash({
+        chainId,
+        userOperation: operation
+      })
+      const included = results[index + offset]?.logs?.some((log) => {
+        if (!isAddressEqual(log.address, entryPoint09Address)) return false
+        try {
+          const [topic, ...topics] = log.topics
+          if (topic === undefined) return false
+          const event = decodeEventLog({
+            abi: entryPoint09Abi,
+            data: log.data,
+            topics: [topic, ...topics]
+          })
+          return (
+            event.eventName === "UserOperationEvent" &&
+            event.args.userOpHash === hash &&
+            isAddressEqual(event.args.sender, account) &&
+            event.args.nonce === operation.nonce &&
+            event.args.success
+          )
+        } catch {
+          return false
+        }
+      })
+      if (!included) return { failed: index }
+    }
   }
   const returnData = results.at(-1)?.returnData
   if (returnData === undefined)
@@ -222,7 +274,7 @@ export const verifySliceWalletAccountChangeReplay = async ({
       const operation = candidates[choice[slot] ?? 0]
       return operation === undefined ? [] : [operation]
     })
-    const outcome = await simulate({
+    const outcome = await simulateSliceWalletAccountChanges({
       account,
       chainId,
       client,

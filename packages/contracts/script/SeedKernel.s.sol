@@ -5,7 +5,6 @@ import {Script} from "forge-std/Script.sol";
 import {Erc6492BootstrapFactory} from "../src/factories/Erc6492BootstrapFactory.sol";
 import {SlicerRegistryPolicy} from "../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../src/policies/TimelockPolicy.sol";
-import {AccountChangeLog} from "../src/registries/AccountChangeLog.sol";
 import {WeightedP256Signer} from "../src/signers/WeightedP256Signer.sol";
 import {WeightedECDSASigner} from "../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
 import {WebAuthnSigner} from "../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
@@ -13,7 +12,7 @@ import {WebAuthnValidator} from "../src/kernel-7579-plugins/src/validators/WebAu
 import {SudoPolicy} from "../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
 import {CallPolicy} from "../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
 import {RateLimitPolicy} from "../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
-import {SignaturePolicy} from "../src/kernel-7579-plugins-v3/policies/signature-caller/src/SignaturePolicy.sol";
+import {DenySignaturePolicy} from "../src/policies/DenySignaturePolicy.sol";
 import {TimestampPolicy} from "../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {Staker} from "../src/Staker.sol";
 import {SliceStakerDeployment} from "./DeploySliceStaker.s.sol";
@@ -113,8 +112,7 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         _deployLocalContract("slice.kernel.call-policy.v1", type(CallPolicy).creationCode);
         _deployLocalContract("slice.kernel.timestamp-policy.v1", type(TimestampPolicy).creationCode);
         _deployLocalContract("slice.kernel.rate-limit-policy.v1", type(RateLimitPolicy).creationCode);
-        _deployLocalContract("slice.kernel.signature-caller-policy.v1", type(SignaturePolicy).creationCode);
-        _deployLocalContract("slice.kernel.account-change-log.v1", type(AccountChangeLog).creationCode);
+        _deployLocalContract("slice.kernel.deny-signature-policy.v1", type(DenySignaturePolicy).creationCode);
 
         string memory manifest = vm.envString("KERNEL_V4_RELEASE_MANIFEST_JSON");
         _deployReleaseContract(manifest, ".contracts[0].init_code", KERNEL_IMPLEMENTATION);

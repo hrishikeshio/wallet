@@ -50,11 +50,12 @@
     "rateLimitPolicy": {
       "address": "0xe923B824FD97450D593b6c9e44AaBefFbe4fe17F"
     },
-    "signatureCallerPolicy": {
-      "address": "0x73EcE438B0a0c6cf079f534c11eE17bDe449C0A2"
+    "sudoPolicy": {
+      "address": "0xb58fB922198a436c0C8f1119129B477FC4Bddb1D"
     },
-    "sudoPolicy": { "address": "0xb58fB922198a436c0C8f1119129B477FC4Bddb1D" },
-    "p256Verifier": { "address": "0xc2b78104907F722DABAc4C69f826a522B2754De4" },
+    "p256Verifier": {
+      "address": "0xc2b78104907F722DABAc4C69f826a522B2754De4"
+    },
     "soladyP256Verifier": {
       "address": "0x000000000000D01eA45F9eFD5c54f037Fa57Ea1a"
     },
@@ -71,11 +72,14 @@
     "slicerRegistryPolicy": {
       "address": "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
     },
-    "accountChangeLog": {
-      "address": "0xca68d7c07ec87Eab4857EeD1A31ba7FAB345a7A5"
-    },
     "authorizationRevocationRegistry": {
       "address": "0xB2A9330825D6AabBf7Cc7004Bc0916291C3322AD"
+    },
+    "delegationVerifier": {
+      "address": "0x7271B48567f0dD8fAb1ee505b091f253B0528B40"
+    },
+    "denySignaturePolicy": {
+      "address": "0xBC5897D94AF57c62D9841cE29911fe5437837869"
     }
   },
   "chains": {
@@ -94,7 +98,6 @@
         "callPolicy": null,
         "timestampPolicy": null,
         "rateLimitPolicy": null,
-        "signatureCallerPolicy": null,
         "sudoPolicy": null,
         "p256Verifier": "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
         "soladyP256Verifier": "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
@@ -102,7 +105,6 @@
         "weightedEcdsaSigner": null,
         "timelockPolicy": null,
         "slicerRegistryPolicy": null,
-        "accountChangeLog": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
       },
       "sliceStaker": {
@@ -133,7 +135,6 @@
         "callPolicy": null,
         "timestampPolicy": null,
         "rateLimitPolicy": null,
-        "signatureCallerPolicy": null,
         "sudoPolicy": null,
         "p256Verifier": "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
         "soladyP256Verifier": "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
@@ -141,7 +142,6 @@
         "weightedEcdsaSigner": null,
         "timelockPolicy": null,
         "slicerRegistryPolicy": null,
-        "accountChangeLog": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
       },
       "sliceStaker": {
@@ -172,7 +172,6 @@
         "callPolicy": null,
         "timestampPolicy": null,
         "rateLimitPolicy": null,
-        "signatureCallerPolicy": null,
         "sudoPolicy": null,
         "p256Verifier": "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
         "soladyP256Verifier": "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
@@ -180,7 +179,6 @@
         "weightedEcdsaSigner": null,
         "timelockPolicy": null,
         "slicerRegistryPolicy": null,
-        "accountChangeLog": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
       },
       "sliceStaker": {
@@ -211,7 +209,6 @@
         "callPolicy": null,
         "timestampPolicy": null,
         "rateLimitPolicy": null,
-        "signatureCallerPolicy": null,
         "sudoPolicy": null,
         "p256Verifier": "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
         "soladyP256Verifier": "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
@@ -219,7 +216,6 @@
         "weightedEcdsaSigner": null,
         "timelockPolicy": null,
         "slicerRegistryPolicy": null,
-        "accountChangeLog": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804"
       },
       "sliceStaker": {

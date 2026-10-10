@@ -3,8 +3,8 @@
 /**
  * Recovery end to end on two chains with Slice's Kernel v4 contracts
  * (zerodevapp/kernel c960b42) and ZeroDev's PR #61 modules: the runtime
- * proposes and executes one replayable operation per step on both chains,
- * signed once by the guardians (WeightedECDSASigner, no chain in its
+ * groups current recovery nonces and signs each group's proposal and
+ * execution with the guardians (WeightedECDSASigner, no chain in its
  * domain), deploying the account where it is missing and paying every
  * transaction from an externally owned account.
  *
@@ -14,8 +14,8 @@
  *
  * 1. A recovery key: proposed on both chains (Base deployed first), stopped
  *    by the root passkey (cancelled and its nonce burned), started over,
- *    executed after the delay. The recovered passkey then changes the root
- *    on both chains with one signature, on top of the same log.
+ *    executed after the delay with different recovery nonces. The recovered
+ *    passkey then changes the root with each chain's live root nonce.
  * 2. Two wallets, both needed: the asking wallet only signs, a key in the
  *    page pays; the account is deployed on both chains before the other
  *    guardian approves.
@@ -39,8 +39,6 @@ import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "../src/p256"
-import { sliceWalletAccountChangeLogAbi } from "../src/protocol/accountChangeLog"
-import { sliceWalletKernelAddresses } from "../src/protocol/constants"
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,
@@ -52,6 +50,8 @@ import {
   sliceRecoveryTimelockDelaySec
 } from "../src/protocol/index"
 import {
+  getKernelEntryPointNonce,
+  getKernelReplayableRootNonceKey,
   resolveSliceWalletDeployment,
   sliceWalletKernelV4Ep09R1DeploymentProfileId
 } from "../src/protocol/kernel"
@@ -67,20 +67,18 @@ import {
   getSliceWalletRootValidatorPublicKey,
   parseSliceWalletUncompressedPublicKey
 } from "../src/rootValidator"
-import {
-  prepareSliceWalletRotation,
-  signSliceWalletRotation
-} from "../src/rotation/change"
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
-import { buildSliceWalletRotationNonceBurnCall } from "../src/rotation/operation"
+import {
+  buildSliceWalletRotationNonceBurnCall,
+  encodeSliceWalletChangeCallData,
+  prepareSliceWalletReplayableOperationGroups
+} from "../src/rotation/operation"
 import { createSliceWalletEoaRotationPayer } from "../src/rotation/payers"
-import { reconstructSliceWalletRotationLog } from "../src/rotation/reconstruct"
 import {
   getSliceWalletAccountChangeScope,
   isSameSliceWalletAccountState,
   readSliceWalletAccountState
 } from "../src/rotation/state"
-import { syncSliceWalletRotationLog } from "../src/rotation/sync"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
   SliceWalletRecoveryApprove
@@ -166,69 +164,63 @@ const expectRootEverywhere = async (account: Address, publicKey: Hex) => {
 
 type Passkey = Awaited<ReturnType<typeof generateSliceWalletP256KeyPair>>
 
-/**
- * A change of the account's root passkey on both chains, from the log
- * rebuilt from chain data: one signature for both rollups, sent by the
- * relay key. Each chain's AccountChangeLog then names the account at the
- * change's nonce.
- */
+/** Root changes use live nonces, sharing a signature only when those match. */
 const changeRoot = async ({
   account,
   calls,
-  creation,
-  signer
+  signer,
+  onlyChainIds
 }: {
   account: Address
   calls: readonly { data: Hex; to: Address; value: bigint }[]
   creation: ReturnType<typeof getSliceWalletAccountCreation>
   signer: Passkey
+  onlyChainIds?: readonly number[]
 }) => {
-  const rebuilt = await reconstructSliceWalletRotationLog({
-    account,
-    chains: chains.map(({ chainId, client }) => ({ chainId, client })),
-    creation
-  })
-  if (rebuilt.unreadable.length > 0)
-    fail(`unreadable: ${JSON.stringify(rebuilt.unreadable)}`)
-  const groups = await prepareSliceWalletRotation({
-    account,
-    authority: { kind: "root" },
-    calls,
-    chainIds: chains.map(({ chainId }) => chainId),
-    estimateGas: async () => null,
-    // Within the rollups' safety envelope (0.01 ETH of account gas).
-    fallbackGas: async () => ({
-      callGasLimit: 1_000_000n,
-      maxFeePerGas: 2_000_000_000n,
-      maxPriorityFeePerGas: 1_000_000_000n,
-      preVerificationGas: 300_000n,
-      verificationGasLimit: 2_000_000n
-    }),
-    log: rebuilt.log
-  })
-  let prompts = 0
-  const log = await signSliceWalletRotation({
-    groups,
-    log: rebuilt.log,
-    sign: async ({ hash }) => {
-      prompts += 1
-      return encodeSliceWalletSyntheticWebAuthnSignature({
+  const selected = chains.filter(
+    ({ chainId }) =>
+      onlyChainIds === undefined || onlyChainIds.includes(chainId)
+  )
+  const contexts = new Map<bigint, number[]>()
+  for (const { chainId, client } of selected) {
+    const nonce = await getKernelEntryPointNonce({
+      account,
+      client,
+      key: getKernelReplayableRootNonceKey()
+    })
+    contexts.set(nonce, [...(contexts.get(nonce) ?? []), chainId])
+  }
+  for (const [nonce, chainIds] of contexts) {
+    const [group] = prepareSliceWalletReplayableOperationGroups({
+      account,
+      callData: encodeSliceWalletChangeCallData({ calls, nonce }),
+      nonce,
+      groupOf: () => "all",
+      chainGas: chainIds.map((chainId) => ({
+        chainId,
+        gas: {
+          callGasLimit: 1_000_000n,
+          preVerificationGas: 300_000n,
+          verificationGasLimit: 2_000_000n,
+          maxFeePerGas: 0n,
+          maxPriorityFeePerGas: 0n
+        }
+      }))
+    })
+    if (group === undefined) fail("a root change needs an operation.")
+    const signed = {
+      ...group?.userOperation,
+      signature: await encodeSliceWalletSyntheticWebAuthnSignature({
         chainId: 10,
-        challenge: hash,
+        challenge: group?.hash,
         key: signer.privateKey,
         origin: "http://localhost",
         rpId: "localhost"
       })
     }
-  })
-  if (prompts !== 1) fail(`one change took ${prompts} signatures.`)
-  const outcomes = await syncSliceWalletRotationLog({
-    histories: rebuilt.histories,
-    log,
-    targets: chains.map(({ chain, chainId, client, rpcUrl }) => ({
-      chainId,
-      client,
-      payer: createSliceWalletEoaRotationPayer({
+    for (const { chain, chainId, client, rpcUrl } of selected) {
+      if (!chainIds.includes(chainId)) continue
+      const payer = createSliceWalletEoaRotationPayer({
         account,
         chainId,
         client,
@@ -238,24 +230,9 @@ const changeRoot = async ({
           transport: http(rpcUrl)
         })
       })
-    }))
-  })
-  for (const outcome of outcomes)
-    if (outcome.status !== "synced" || (outcome.reverted?.length ?? 0) > 0)
-      fail(
-        `chain ${outcome.chainId} didn't apply the change: ${outcome.status} ${outcome.error ?? ""}`
-      )
-  const nonce = log.entries.at(-1)?.nonce
-  for (const { chainId, client } of chains) {
-    const records = await client.getContractEvents({
-      abi: sliceWalletAccountChangeLogAbi,
-      address: sliceWalletKernelAddresses.accountChangeLog,
-      args: { account, nonce },
-      eventName: "AccountChanged",
-      fromBlock: 0n
-    })
-    if (records.length !== 1)
-      fail(`chain ${chainId}'s change log holds ${records.length} records.`)
+      if (!(await payer.submit(signed)).success)
+        fail(`root change reverted on ${chainId}.`)
+    }
   }
 }
 
@@ -377,12 +354,12 @@ const requestStates = async (
       {
         callData: encodeKernelCalls([
           buildRecoveryProposalCall({
-            callData: first.proposal.callData,
-            nonce: BigInt(first.proposal.nonce),
-            permissionId: first.proposal.permissionId
+            callData: first.proposals[0]?.callData,
+            nonce: BigInt(first.proposals[0]?.nonce),
+            permissionId: first.proposals[0]?.permissionId
           })
         ]),
-        nonce: BigInt(first.proposal.nonce) - 1n
+        nonce: BigInt(first.proposals[0]?.nonce) - 1n
       }
     ]
   })
@@ -404,20 +381,20 @@ const requestStates = async (
 
   // The root passkey stops it on both chains: cancels the proposal and
   // burns the recovery's next nonce.
-  const signed = runtime.getSignedExecution()
-  if (signed === null) fail("no pre-signed execution.")
+  const signed = runtime.getSignedExecutions()[0]?.userOperation
+  if (signed === undefined) fail("no pre-signed execution.")
   await changeRoot({
     account,
     calls: [
       buildRecoveryCancelCall({
         account,
-        callData: first.proposal.callData,
-        nonce: BigInt(first.proposal.nonce),
-        permissionId: first.proposal.permissionId
+        callData: first.proposals[0]?.callData,
+        nonce: BigInt(first.proposals[0]?.nonce),
+        permissionId: first.proposals[0]?.permissionId
       }),
       buildSliceWalletRotationNonceBurnCall({
         kind: "permission",
-        permissionId: first.proposal.permissionId
+        permissionId: first.proposals[0]?.permissionId
       })
     ],
     creation,
@@ -448,8 +425,28 @@ const requestStates = async (
     "✓ one read per chain tells a waiting proposal from a stopped one, the same on both chains"
   )
 
+  // Different sequence counters do not change the currently installed guardians.
+  await changeRoot({
+    account,
+    calls: [
+      buildSliceWalletRotationNonceBurnCall({
+        kind: "permission",
+        permissionId: first.proposals[0]?.permissionId
+      })
+    ],
+    creation,
+    signer: rootKey,
+    onlyChainIds: [10]
+  })
   const again = await runtime.propose({ restart: true })
-  if (BigInt(again.proposal.nonce) <= BigInt(first.proposal.nonce))
+  if (
+    again.proposals.length !== 2 ||
+    runtime.getSignedExecutions().length !== 2
+  )
+    fail(
+      "different recovery nonces should produce independently authorized contexts."
+    )
+  if (BigInt(again.proposals[0]?.nonce) <= BigInt(first.proposals[0]?.nonce))
     fail("the new request reused a burned nonce.")
   await runtime
     .execute()
@@ -481,7 +478,7 @@ const requestStates = async (
   })
   await expectRootEverywhere(account, next.publicKeyHex)
   console.log(
-    "✓ the recovered passkey changed the root on both chains with one signature"
+    "✓ independent recovery nonces recovered the same root; its handover used each live root nonce"
   )
 }
 

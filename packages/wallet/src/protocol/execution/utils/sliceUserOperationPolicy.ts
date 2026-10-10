@@ -24,7 +24,6 @@ import {
   entryPoint09Abi,
   entryPoint09Address
 } from "viem/account-abstraction"
-import { isSliceWalletChangeRecordCall } from "../../accountChangeLog"
 import { sliceWalletChainManifests } from "../../chains"
 import { kernelFactoryAbi } from "../../kernel/abi"
 import {
@@ -897,26 +896,7 @@ const isAcceptedSliceRotationNonceBurnCall = (call: {
   }
 }
 
-/**
- * A replayable rotation, signed once for every chain: a root or permission
- * rotation key, no deployment or paymaster (those bytes differ by chain),
- * and either of:
- * - A change, signed by the root or a device passkey: up to
- *   `maxAcceptedSliceCallsPerBatch` calls that rotate the root, install or
- *   remove a recovery or device permission, cancel the account's own
- *   recovery proposal, or burn one of its permission rotation keys' next
- *   sequence; then, last and once, the account's record of the operation's
- *   own nonce in Slice's AccountChangeLog. A change without its record, or
- *   with any other call to the change log, is refused.
- * - A recovery operation, on a permission's key, as the guardians sign it
- *   within the recovery permission's CallPolicy: alone, the proposal of the
- *   root's rotation at the key's next nonce; or that rotation's execution.
- *   Neither has room for a record (the CallPolicy allows those calls only,
- *   and the execution is the proposal's callData to the byte): the
- *   timelock's events name the account in both. Nothing here tells whose
- *   permission a key is, so a device passkey's rotation of the root alone
- *   passes as an execution, with or without a record.
- */
+/** Root/device changes and fixed guardian recovery calls, with no logging contract. */
 export const isAcceptedSliceRotationUserOperation = ({
   chainId,
   userOperation
@@ -953,19 +933,9 @@ export const isAcceptedSliceRotationUserOperation = ({
       return true
     if (isAcceptedSliceRecoveryExecutionCalls(calls)) return true
   }
-  // A change: its calls, then its record. No other call reaches the change
-  // log, so the record is there once.
-  const record = calls.at(-1)
-  const changes = calls.slice(0, -1)
   return (
-    record !== undefined &&
-    isSliceWalletChangeRecordCall(
-      { data: record.data, to: record.target, value: record.value },
-      nonce
-    ) &&
-    changes.length > 0 &&
-    changes.length <= maxAcceptedSliceCallsPerBatch &&
-    changes.every(
+    calls.length <= maxAcceptedSliceCallsPerBatch &&
+    calls.every(
       (call) =>
         isAcceptedSliceRotationNonceBurnCall(call) ||
         isAcceptedSliceRotationCall(call, {
@@ -980,7 +950,7 @@ export const isAcceptedSliceRotationUserOperation = ({
  * Narrow policy for the ID recovery surface. It accepts only root-authorized,
  * zero-value cancellations of recovery proposals for the sender itself, each
  * bound to its chain. A cancellation signed once for every chain is a
- * change, with its record: `isAcceptedSliceRotationUserOperation` admits it.
+ * change: `isAcceptedSliceRotationUserOperation` admits its narrow call scope.
  */
 export const isAcceptedSliceRecoveryCancellationUserOperation = ({
   chainId,

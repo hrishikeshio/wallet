@@ -71,9 +71,9 @@ describe("burning a recovery key's next sequence", () => {
   test("is admitted for a permission rotation key, at the EntryPoint only", () => {
     expect(accepts([cancel, burn(recoveryKey)])).toBe(true)
     expect(accepts([burn(recoveryKey)])).toBe(true)
-    // The burn emits nothing: only the change's record names the account.
-    expect(accepts([cancel, burn(recoveryKey)], { record: false })).toBe(false)
-    expect(accepts([burn(recoveryKey)], { record: false })).toBe(false)
+    // No logging call is required to admit an authenticated nonce burn.
+    expect(accepts([cancel, burn(recoveryKey)], { record: false })).toBe(true)
+    expect(accepts([burn(recoveryKey)], { record: false })).toBe(true)
     // Not the root's key, a chain-bound key or a non-canonical one.
     expect(accepts([burn(rootKey)])).toBe(false)
     expect(accepts([burn(getKernelPermissionNonceKey({ permissionId }))])).toBe(

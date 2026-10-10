@@ -15,9 +15,8 @@ import {
 } from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
 import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
 import {
-    SignaturePolicy,
-    Status
-} from "../../src/kernel-7579-plugins-v3/policies/signature-caller/src/SignaturePolicy.sol";
+    DenySignaturePolicy
+} from "../../src/policies/DenySignaturePolicy.sol";
 import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {DETERMINISTIC_DEPLOYER} from "../utils/EntryPointV09.sol";
@@ -46,8 +45,8 @@ interface IKernelV4Validation {
 ///      policies of an app grant (CallPolicy, TimestampPolicy, RateLimitPolicy) let every one
 ///      through: without more, a grant's session key would sign a token permit or an off-chain
 ///      order for the account, outside its call rules and its validity window. The wallet SDK
-///      therefore ends every app grant with SignaturePolicy (kernel-7579-plugins 00746ff5),
-///      installed with no caller listed: it passes every user operation and refuses every
+///      therefore ends every app grant with Slice's DenySignaturePolicy using the current
+///      policy interface: it passes installed user operations and refuses every
 ///      signature. The grant here is the one `toWalletPermissionPolicies` builds, through
 ///      EntryPoint v0.9 `handleOps`; the same key on the same policies without SignaturePolicy
 ///      shows what it removes.
@@ -96,7 +95,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
     CallPolicy private callPolicy;
     TimestampPolicy private timestampPolicy;
     RateLimitPolicy private rateLimitPolicy;
-    SignaturePolicy private signaturePolicy;
+    DenySignaturePolicy private signaturePolicy;
     SudoPolicy private sudoPolicy;
     WebAuthnSigner private webAuthnSigner;
     CallRecorder private recorder;
@@ -119,10 +118,10 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         recorder = new CallRecorder();
         // As DeploySliceWalletContracts and the local seed deploy it.
         (bool deployed,) = DETERMINISTIC_DEPLOYER.call(
-            bytes.concat(keccak256("slice.kernel.signature-caller-policy.v1"), type(SignaturePolicy).creationCode)
+            bytes.concat(keccak256("slice.kernel.deny-signature-policy.v1"), type(DenySignaturePolicy).creationCode)
         );
-        signaturePolicy = SignaturePolicy(
-            vm.parseJsonAddress(vm.readFile("deployments/addresses.json"), ".contracts.signatureCallerPolicy.address")
+        signaturePolicy = DenySignaturePolicy(
+            vm.parseJsonAddress(vm.readFile("deployments/addresses.json"), ".contracts.denySignaturePolicy.address")
         );
         require(deployed && address(signaturePolicy).code.length != 0, "SignaturePolicy deployment failed");
         validAfter = uint48(block.timestamp);
@@ -252,7 +251,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
 
         vm.prank(requester);
         assertEq(IKernelV4Validation(account).isValidSignature(message.hash, signature), ERC1271_INVALID);
-        assertFalse(signaturePolicy.allowedCaller(bytes32(APP_ID), requester, account));
+        assertEq(signaturePolicy.checkSignaturePolicy(bytes32(APP_ID), requester, message.hash, signature), 1);
     }
 
     /// @dev The key is its own permission's signer and nothing else of the account's.
@@ -329,7 +328,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         assertEq(info.policies[1], address(timestampPolicy));
         assertEq(info.policies[2], address(rateLimitPolicy));
         assertEq(info.policies[3], address(signaturePolicy));
-        assertEq(uint8(signaturePolicy.status(bytes32(APP_ID), fresh)), uint8(Status.Live));
+        assertTrue(signaturePolicy.installed(bytes32(APP_ID), fresh));
 
         // Installed: the next operation carries no approval, and the key signs no message.
         vm.warp(block.timestamp + INTERVAL);
@@ -375,7 +374,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         assertFalse(info.installed);
         assertEq(info.signer, address(0));
         assertEq(info.policies.length, 0);
-        assertEq(uint8(signaturePolicy.status(bytes32(APP_ID), account)), uint8(Status.Deprecated));
+        assertFalse(signaturePolicy.installed(bytes32(APP_ID), account));
 
         bytes memory removed = abi.encodeWithSelector(IKernelV4Validation.InvalidVid.selector, _validationId(APP_ID));
         PackedUserOperation memory op = _grantOp(account, APP_ID, GRANT_POLICIES, _record(50));
@@ -442,7 +441,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         installs[1] = _policyInstall(id, address(timestampPolicy), abi.encode(validAfter, validUntil));
         installs[2] = _policyInstall(id, address(rateLimitPolicy), abi.encodePacked(INTERVAL, COUNT, validAfter));
         if (refusesSignatures) {
-            installs[3] = _policyInstall(id, address(signaturePolicy), abi.encode(new address[](0)));
+            installs[3] = _policyInstall(id, address(signaturePolicy), bytes(""));
         }
         installs[installs.length - 1] = _signerInstall(id, address(webAuthnSigner), _webAuthnInstallData(SESSION_KEY));
     }

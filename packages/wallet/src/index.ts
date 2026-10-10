@@ -1,6 +1,7 @@
 export * from "./account"
 export * from "./accountActivity"
 export * from "./assetReads"
+export { createSliceWalletRegistryClient } from "./browserRegistry"
 export * from "./ceremony/accountClient"
 export * from "./ceremony/accountSurface"
 export { parseSliceWalletBridgeCheckoutLimitsResponse } from "./ceremony/bridgeCheckout"
@@ -36,8 +37,18 @@ export { SliceWalletOperationValidationError } from "./protocol/operationValidat
 export * from "./recovery"
 export * from "./recoveryCode"
 export * from "./recoveryCollection"
+export {
+  decodeSliceWalletRecoveryFinishes,
+  encodeSliceWalletRecoveryFinishes
+} from "./recoveryFinishBundle"
 export * from "./recoveryRequest"
-export * from "./registry"
+export {
+  formatSliceWalletCredentialListAuthorization,
+  formatSliceWalletExistingCredentialAuthorization,
+  getSliceWalletCredentialIdHash,
+  getSliceWalletRegistryProofChallenge,
+  SliceWalletRegistryRequestError
+} from "./registry"
 export * from "./rootValidator"
 export * from "./rotation/accountChanges"
 export * from "./rotation/candidates"

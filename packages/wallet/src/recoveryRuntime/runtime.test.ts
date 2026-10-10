@@ -1,7 +1,6 @@
 import { describe, expect, it, mock } from "bun:test"
 import {
   type Address,
-  createPublicClient,
   custom,
   decodeAbiParameters,
   decodeFunctionData,
@@ -15,6 +14,7 @@ import {
   hexToBigInt,
   isAddressEqual,
   keccak256,
+  multicall3Abi,
   numberToHex,
   pad,
   parseAbi,
@@ -33,10 +33,6 @@ import { privateKeyToAccount } from "viem/accounts"
 import { base, mainnet } from "viem/chains"
 import { SliceWalletUserGestureRequiredError } from "../ceremony/broker"
 import { decodeKernelCalls } from "../kernel/execution"
-import {
-  buildSliceWalletChangeRecordCall,
-  sliceWalletAccountChangeLogAbi
-} from "../protocol/accountChangeLog"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryCallPolicy,
@@ -79,7 +75,6 @@ import {
   getSliceWalletReplayableEntryPointHash,
   toSliceWalletReplayableViemUserOperation
 } from "../rotation/operation"
-import { readSliceWalletChainRotations } from "../rotation/reconstruct"
 import { parseJsonRpcPayload } from "../rpc/readPayload"
 import { isSliceWalletRecoveryDiscoveryLogFilter } from "../rpc/recoveryRpc"
 import type {
@@ -264,8 +259,6 @@ const createChain = ({
   const sent: string[] = []
   /** The operations each `handleOps` ran, in order. */
   const operations: SliceWalletReplayableUserOperation[] = []
-  /** The nonces the account recorded in AccountChangeLog, in order. */
-  const records: bigint[] = []
   const faults = { unreachableDeploys: 0, unreachableSends: 0 }
   const proposalKey = (callData: Hex, nonce: bigint) =>
     `${callData.toLowerCase()}:${nonce}`
@@ -391,15 +384,6 @@ const createChain = ({
           }
         } else if (isAddressEqual(call.to, invalidationCall.to)) {
           authorizationEpoch += 1
-        } else if (
-          isAddressEqual(call.to, sliceWalletKernelAddresses.accountChangeLog)
-        ) {
-          // AccountChangeLog takes whatever nonce its caller gives it.
-          const { args } = decodeFunctionData({
-            abi: sliceWalletAccountChangeLogAbi,
-            data: call.data ?? "0x"
-          })
-          records.push(args[0])
         }
       }
     }
@@ -486,6 +470,24 @@ const createChain = ({
   }
 
   const call = ({ data, to }: { data: Hex; to: Address }): Hex => {
+    if (
+      !isAddressEqual(to, entryPoint09Address) &&
+      !isAddressEqual(to, sliceWalletTimelockPolicyAddress) &&
+      !isAddressEqual(to, signerModule) &&
+      !isAddressEqual(to, deployment.rootValidator)
+    ) {
+      const decoded = decodeFunctionData({ abi: multicall3Abi, data })
+      if (decoded.functionName !== "aggregate3")
+        throw new Error("Unexpected multicall.")
+      return encodeFunctionResult({
+        abi: multicall3Abi,
+        functionName: "aggregate3",
+        result: decoded.args[0].map(({ target, callData }) => ({
+          success: true,
+          returnData: call({ to: target, data: callData })
+        }))
+      })
+    }
     if (isAddressEqual(to, entryPoint09Address)) {
       try {
         const { args } = decodeFunctionData({
@@ -581,6 +583,7 @@ const createChain = ({
     transactionIndex: "0x0"
   })
 
+  const methods: string[] = []
   const request = async ({
     method,
     params
@@ -588,6 +591,7 @@ const createChain = ({
     method: string
     params?: unknown
   }): Promise<unknown> => {
+    methods.push(method)
     const args = (params ?? []) as readonly never[]
     if (
       parseJsonRpcPayload({
@@ -768,9 +772,16 @@ const createChain = ({
         methods: { exclude: ["eth_fillTransaction"] }
       })
     },
+    methods,
     operations,
     proposals,
-    records,
+    setEpoch: (next: bigint) => {
+      epoch = next
+    },
+    setGuardians: (next: SliceWalletRecoveryGuardians) => {
+      guardians = normalizeSliceWalletRecoveryGuardians(next)
+      epoch += 1n
+    },
     refused,
     get root() {
       return root
@@ -1085,18 +1096,20 @@ describe("recovery runtime", () => {
     for (const chain of chains) {
       expect(chain.refused).toEqual([])
     }
-    const execution = runtime.getSignedExecution()
+    const execution = runtime.getSignedExecutions()[0]?.userOperation
     expect(execution?.signature).not.toBe("0x")
-    expect(execution?.callData).toBe(pending.proposal.callData)
-    expect(execution?.nonce).toBe(BigInt(pending.proposal.nonce))
+    expect(execution?.callData).toBe(pending.proposals[0]?.callData)
+    expect(execution?.nonce).toBe(BigInt(pending.proposals[0]?.nonce))
     expect(readSession(storage)?.accounts[0]?.phase).toBe("rotation_proposed")
-    // Ethereum's history, read whole, is checkpointed: the next step reads
-    // only past it. (Base had no account to read yet.)
+    // Live reads suffice: no historical scan or mirrored chain checkpoint.
     expect(
       storage.getItem(
         `slice-wallet-rotation-checkpoint:${keyAccount.toLowerCase()}:${mainnet.id}`
       )
-    ).not.toBeNull()
+    ).toBeNull()
+    expect(
+      chains.every(({ methods }) => !methods.includes("eth_getLogs"))
+    ).toBe(true)
     const waiting = await runtime.getStatus()
     expect(waiting.chains.map(({ request }) => request)).toEqual([
       "proposed",
@@ -1140,7 +1153,7 @@ describe("recovery runtime", () => {
     expect(kept).not.toContain(recoveryPrivateKey.slice(2))
   })
 
-  it("brings a chain behind up to the account's changes before proposing there", async () => {
+  it("recovers equal guardian state despite different root histories without replaying them", async () => {
     const chains = await createChains({
       account: keyAccount,
       creationGuardians: keyGuardians
@@ -1148,9 +1161,6 @@ describe("recovery runtime", () => {
     const [ethereum, baseChain] = chains
     ethereum.deploy()
     baseChain.deploy()
-    // A change that charges nothing (an earlier recovery's handover), run
-    // on Ethereum alone: Base is behind.
-    const permissionId = await permissionIdOf(keyGuardians)
     const rootChange = createRootChanges(keyAccount)({
       calls: [
         buildSliceWalletRotationNonceBurnCall({
@@ -1166,24 +1176,21 @@ describe("recovery runtime", () => {
       source: keySource
     })
     await runtime.propose()
-    // Base ran Ethereum's change first, then the proposal: same history.
-    expect(baseChain.operations.map(({ nonce }) => nonce)).toEqual(
-      ethereum.operations.map(({ nonce }) => nonce)
-    )
-    expect({
-      ...baseChain.operations[0],
-      callData: baseChain.operations[0]?.callData.toLowerCase()
-    }).toEqual({ ...rootChange, callData: rootChange.callData.toLowerCase() })
-    // The replayed change recorded itself on Base as it had on Ethereum; the
-    // guardians' proposal recorded nothing on either.
-    expect(baseChain.records).toEqual([rootChange.nonce])
-    expect(ethereum.records).toEqual([rootChange.nonce])
-    expect(splitKernelNonce(baseChain.operations[1]?.nonce ?? 0n).key).toBe(
-      getSliceWalletRecoveryNonceKey(permissionId)
+    expect(baseChain.operations).toHaveLength(1)
+    expect(ethereum.operations).toHaveLength(2)
+    expect(baseChain.operations[0]).toEqual(ethereum.operations[1])
+    expect(
+      chains.every(({ methods }) => !methods.includes("eth_getLogs"))
+    ).toBe(true)
+    advanceAll(chains, delay + 10n)
+    await runtime.execute()
+    expect(ethereum.root).toEqual(baseChain.root)
+    expect(ethereum.root).toEqual(
+      parseSliceWalletUncompressedPublicKey(replacement.publicKey)
     )
   })
 
-  it("fails closed, before any passkey, when a chain behind can't be brought up from chain data", async () => {
+  it("signs independent live nonces and guardian epochs and resumes partial execution", async () => {
     const chains = await createChains({
       account: keyAccount,
       creationGuardians: keyGuardians
@@ -1191,33 +1198,154 @@ describe("recovery runtime", () => {
     const [ethereum, baseChain] = chains
     ethereum.deploy()
     baseChain.deploy()
-    // Slice ID's change, signed with Ethereum's fee for Ethereum alone: no
-    // chain shows the operation Base needs.
+    const permissionId = await permissionIdOf(keyGuardians)
     ethereum.include(
       createRootChanges(keyAccount)({
         calls: [
           buildSliceWalletRotationNonceBurnCall({
             kind: "permission",
-            permissionId: "0x0b0b0b0b"
+            permissionId
           })
-        ]
+        ],
+        fee: false
       })
     )
+    ethereum.setEpoch(2n)
+    const storage = createStorage()
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { storage }),
+      source: keySource
+    })
+    const pending = await runtime.propose()
+    expect(
+      pending.proposals.map(({ chainIds, nonce }) => [
+        chainIds,
+        splitKernelNonce(BigInt(nonce)).sequence
+      ])
+    ).toEqual([
+      [[mainnet.id], 2n],
+      [[base.id], 1n]
+    ])
+    expect(
+      readSession(storage)?.accounts[0]?.requests?.map(
+        ({ configurationEpoch }) => configurationEpoch
+      )
+    ).toEqual(["2", "1"])
+    const executions = runtime.getSignedExecutions()
+    expect(executions).toHaveLength(2)
+    expect(executions[0]?.userOperation.signature).not.toBe(
+      executions[1]?.userOperation.signature
+    )
+    advanceAll(chains, delay + 10n)
+    baseChain.faults.unreachableSends = 1
+    await expect(runtime.execute()).rejects.toBeInstanceOf(
+      SliceWalletRecoveryIncompleteError
+    )
+    expect(
+      (await runtime.getStatus()).chains.map(({ request }) => request)
+    ).toEqual(["executed", "executable"])
+    const resumed = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { storage }),
+      source: keySource
+    })
+    await resumed.execute()
+    expect(resumed.getSignedExecutions()).toEqual(executions)
+    expect(ethereum.operations).toHaveLength(3)
+    expect(baseChain.operations).toHaveLength(2)
+    expect(ethereum.root).toEqual(baseChain.root)
+    expect(
+      chains.every(({ methods }) => !methods.includes("eth_getLogs"))
+    ).toBe(true)
+  })
+
+  it("flags extra live guardians before creating or signing a recovery", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    for (const chain of chains) chain.deploy()
+    chains[0].setGuardians({
+      ...keyGuardians,
+      guardians: [
+        ...keyGuardians.guardians,
+        {
+          address: privateKeyToAccount(`0x${"44".repeat(32)}`).address,
+          weight: 1
+        }
+      ]
+    })
     const createReplacementCredential = mock(async () => replacement)
     const runtime = await createSliceWalletRecoveryRuntime({
       ...runtimeOptions(chains, { createReplacementCredential }),
       source: keySource
     })
-    const failure = await runtime.propose().then(
-      () => null,
-      (error: unknown) => error
+    await expect(runtime.propose()).rejects.toThrow(
+      "aren’t the ones this recovery is for"
     )
-    expect(failure).toBeInstanceOf(SliceWalletRecoveryIncompleteError)
-    expect(
-      (failure as SliceWalletRecoveryIncompleteError).chains
-    ).toMatchObject([{ chainId: base.id, status: "unsigned" }])
     expect(createReplacementCredential).not.toHaveBeenCalled()
-    expect(baseChain.sent).toEqual([])
+    expect(chains.flatMap(({ operations }) => operations)).toHaveLength(0)
+  })
+
+  it("invalidates a saved approval when that chain's guardian epoch changes", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    for (const chain of chains) chain.deploy()
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains),
+      source: keySource
+    })
+    await runtime.propose()
+    chains[0].setEpoch(2n)
+    advanceAll(chains, delay + 10n)
+    expect(
+      (await runtime.getStatus()).chains.map(({ request }) => request)
+    ).toEqual(["cancelled", "executable"])
+    await expect(runtime.execute()).rejects.toBeInstanceOf(
+      SliceWalletRecoveryCancelledError
+    )
+    expect(chains.every(({ operations }) => operations.length === 1)).toBe(true)
+  })
+
+  it("refuses altered unsigned journal bytes before the guardian signs them", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    for (const chain of chains) {
+      chain.deploy()
+      chain.faults.unreachableSends = 1
+    }
+    const storage = createStorage()
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { storage }),
+      source: keySource
+    })
+    await expect(runtime.propose()).rejects.toBeInstanceOf(
+      SliceWalletRecoveryIncompleteError
+    )
+    const session = readSession(storage)
+    const requests = session?.accounts[0]?.requests
+    if (session === null || requests === undefined)
+      throw new Error("Expected the unsigned request fixture.")
+    for (const request of requests) {
+      request.creation = {
+        ...request.creation,
+        callData: "0x1234",
+        signature: "0x"
+      }
+      request.execution = { ...request.execution, signature: "0x" }
+    }
+    saveSliceWalletRecoverySession(storage, session)
+    const resumed = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { storage }),
+      source: keySource
+    })
+    await expect(resumed.propose()).rejects.toThrow(
+      "The saved request isn't this account's recovery"
+    )
+    expect(chains.flatMap(({ operations }) => operations)).toHaveLength(0)
   })
 
   it("resumes on the chain it missed with the same operation, passkey and signature", async () => {
@@ -1281,7 +1409,7 @@ describe("recovery runtime", () => {
     // One of the account's passkeys stops it: cancels the proposal and
     // burns the recovery key's next nonce, on both chains.
     const permissionId = await permissionIdOf(keyGuardians)
-    const pending = runtime.getSignedExecution()
+    const pending = runtime.getSignedExecutions()[0]?.userOperation
     if (pending === null) throw new Error("Expected a signed execution.")
     const cancel = createRootChanges(keyAccount)({
       calls: [
@@ -1318,7 +1446,9 @@ describe("recovery runtime", () => {
     )
     // Starting over: a new request past the burned nonce.
     const restarted = await runtime.propose({ restart: true })
-    expect(BigInt(restarted.proposal.nonce)).toBeGreaterThan(pending.nonce + 1n)
+    expect(BigInt(restarted.proposals[0]?.nonce)).toBeGreaterThan(
+      pending.nonce + 1n
+    )
     expect(
       (await runtime.getStatus()).chains.map(({ request }) => request)
     ).toEqual(["proposed", "proposed"])
@@ -1471,11 +1601,11 @@ describe("recovery runtime", () => {
       phase: "verified",
       verifiedRootPublicKey: replacement.publicKey
     })
-    expect(session?.accounts[0]?.request).toBeUndefined()
+    expect(session?.accounts[0]?.requests?.[0]).toBeUndefined()
     expect((await runtime.getStatus()).completed).toBe(true)
   })
 
-  it("hands the root over to Slice ID with one signed change that ends with the account's record", async () => {
+  it("hands the root over to Slice ID using current state and no extra event call", async () => {
     const chains = await createChains({
       account: keyAccount,
       creationGuardians: keyGuardians
@@ -1526,7 +1656,6 @@ describe("recovery runtime", () => {
     expect(JSON.parse(storage.getItem(journal) ?? "{}")).toMatchObject({
       phase: "rotated"
     })
-    const permissionId = await permissionIdOf(keyGuardians)
     for (const chain of chains) {
       // The proposal, its execution, then the handover: a root change.
       expect(chain.operations).toHaveLength(3)
@@ -1537,23 +1666,10 @@ describe("recovery runtime", () => {
         sequence: 0n
       })
       expect(decodeKernelCalls(handover.callData)).toEqual([
-        ...buildRecoveryRotationCalls(idCredential, { chainId: chain.chainId }),
-        buildSliceWalletChangeRecordCall(handover.nonce)
+        ...buildRecoveryRotationCalls(idCredential, { chainId: chain.chainId })
       ])
       expect(chain.root).toEqual(
         parseSliceWalletUncompressedPublicKey(idCredential.publicKey)
-      )
-      // The guardians' operations recorded nothing; the handover, itself.
-      expect(chain.records).toEqual([handover.nonce])
-      // With the handover in it, the chain's history still reads whole.
-      const history = await readSliceWalletChainRotations({
-        account: keyAccount,
-        chainId: chain.chainId,
-        client: createPublicClient(chain.network),
-        keys: [getSliceWalletRecoveryNonceKey(permissionId)]
-      })
-      expect(history.map(({ nonce }) => nonce)).toEqual(
-        chain.operations.map(({ nonce }) => nonce)
       )
     }
   })
@@ -1565,12 +1681,15 @@ describe("recovery runtime", () => {
           account: keyAccount,
           accountIndex: 0,
           phase: "rotation_executed",
-          request: {
-            configurationEpoch: "1",
-            creation: {},
-            execution: {},
-            proposal: { callData: "0x1234", nonce: "2", permissionId: "0x12" }
-          },
+          requests: [
+            {
+              chainIds: [mainnet.id, base.id],
+              configurationEpoch: "1",
+              creation: {},
+              execution: {},
+              proposal: { callData: "0x1234", nonce: "2", permissionId: "0x12" }
+            }
+          ],
           temporaryCredential: replacementCredential
         }
       ],
@@ -1590,7 +1709,14 @@ describe("recovery runtime", () => {
       account: keyAccount,
       credentialId: replacement.id,
       credentialPublicKey: replacement.publicKey,
-      proposal: { callData: "0x1234", nonce: "2", permissionId: "0x12" }
+      proposals: [
+        {
+          chainIds: [mainnet.id, base.id],
+          callData: "0x1234",
+          nonce: "2",
+          permissionId: "0x12"
+        }
+      ]
     })
   })
 })
@@ -1784,8 +1910,8 @@ describe("recovery by several guardians", () => {
       }
     })
     expect(input?.proposal).toEqual({
-      callData: pending.proposal.callData,
-      nonce: BigInt(pending.proposal.nonce)
+      callData: pending.proposals[0]?.callData,
+      nonce: BigInt(pending.proposals[0]?.nonce)
     })
     expect(input?.groups.creation?.chainIds).toEqual([mainnet.id, base.id])
     // The bytes the hook returned, attached as they are.
@@ -1985,27 +2111,33 @@ describe("recovery by several guardians", () => {
     // This browser lost the execution's signature.
     const session = readSession(storage)
     const account = session?.accounts[0]
-    if (session === null || account?.request === undefined)
+    if (session === null || account?.requests?.[0] === undefined)
       throw new Error("Expected a journaled request.")
+    const savedRequest = account.requests[0]
     saveSliceWalletRecoverySession(storage, {
       ...session,
       accounts: [
         {
           ...account,
-          request: {
-            ...account.request,
-            execution: { ...account.request.execution, signature: "0x" }
-          }
+          requests: [
+            {
+              ...savedRequest,
+              execution: {
+                ...savedRequest.execution,
+                signature: "0x"
+              }
+            }
+          ]
         }
       ]
     })
-    expect(runtime.getSignedExecution()).toBeNull()
+    expect(runtime.getSignedExecutions()).toEqual([])
     advanceAll(chains, delay + 10n)
     await runtime.execute()
     const last = calls.at(-1)
     expect(last?.groups.creation).toBeUndefined()
     expect(last?.groups.execution.userOperation.nonce).toBe(
-      BigInt(account.request.proposal.nonce)
+      BigInt(savedRequest.proposal.nonce)
     )
     expect(chains[0].root).toEqual(
       parseSliceWalletUncompressedPublicKey(replacement.publicKey)

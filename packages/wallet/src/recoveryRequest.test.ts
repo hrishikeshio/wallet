@@ -518,6 +518,36 @@ describe("checking a request across its chains", () => {
     expect(open.kind === "open" && open.delaySec).toBe(259_200)
   })
 
+  it("checks all home guardians but only the operation's chain context", async () => {
+    const cohort = { ...request, chainIds: [1], scopeChainIds: [1, 8453] }
+    const otherContext = {
+      epochMatches: false,
+      nonceMatches: false,
+      status: "proposed" as const
+    }
+    expect((await check(readAs({ 8453: otherContext }), cohort)).kind).toBe(
+      "open"
+    )
+    expect(
+      (await check(readAs({ 1: { nonceMatches: false } }), cohort)).kind
+    ).toBe("unverifiable")
+    expect(
+      (await check(readAs({ 1: { epochMatches: false } }), cohort)).kind
+    ).toBe("stale")
+    expect(
+      (await check(readAs({ 8453: { recoveryGuardians: null } }), cohort)).kind
+    ).toBe("unverifiable")
+    expect((await check(readAs({ 8453: { delaySec: 1 } }), cohort)).kind).toBe(
+      "stale"
+    )
+    expect(
+      decodeSliceWalletRecoveryRequest(encodeSliceWalletRecoveryRequest(cohort))
+    ).toEqual(cohort)
+    expect(getSliceWalletRecoveryRequestCode(cohort)).not.toBe(
+      getSliceWalletRecoveryRequestCode({ ...cohort, scopeChainIds: [1] })
+    )
+  })
+
   it("is checked on exactly every chain the account lives on", async () => {
     // An approval holds on every chain where the account has these
     // guardians: a request naming fewer chains, or others, never opens.
@@ -639,11 +669,14 @@ describe("a recovery's finish", () => {
       account: request.account,
       credentialId: "AQIDBAUGBwgJCgsMDQ4PEA",
       credentialPublicKey: request.replacement.publicKey,
-      proposal: {
-        callData: signed.callData,
-        nonce: signed.nonce.toString(),
-        permissionId: request.permissionId
-      }
+      proposals: [
+        {
+          chainIds: request.chainIds,
+          callData: signed.callData,
+          nonce: signed.nonce.toString(),
+          permissionId: request.permissionId
+        }
+      ]
     }
     const replacement = {
       credentialIdHash: getSliceWalletCredentialIdHash(pending.credentialId),
@@ -662,7 +695,14 @@ describe("a recovery's finish", () => {
       factoryVersion: request.factoryVersion,
       pending: {
         ...pending,
-        proposal: { ...pending.proposal, callData: userOperation.callData }
+        proposals: [
+          {
+            chainIds: request.chainIds,
+            nonce: signed.nonce.toString(),
+            permissionId: request.permissionId,
+            callData: userOperation.callData
+          }
+        ]
       },
       userOperation
     })
@@ -680,29 +720,19 @@ describe("a recovery's finish", () => {
 
   it("refuses a damaged link, another permission's nonce, or a finish nobody signed", () => {
     const fragment = encodeSliceWalletRecoveryFinish(finish)
-    const json = (patch: Record<string, unknown>) =>
-      Buffer.from(
-        JSON.stringify({
-          ...JSON.parse(
-            Buffer.from(
-              fragment.replaceAll("-", "+").replaceAll("_", "/"),
-              "base64"
-            ).toString()
-          ),
-          ...patch
-        })
-      ).toString("base64url")
-    for (const input of [
-      fragment.slice(0, -6),
-      "nope",
-      json({ s: "0x" }),
-      json({ n: "0x5" }),
-      // A gas or calls field has no place in a finish.
-      json({ g: "0x1" })
-    ])
+    for (const input of [fragment.slice(0, -6), "nope"])
       expect(() => decodeSliceWalletRecoveryFinish(input)).toThrow(
         "This finish link is damaged."
       )
+    expect(() =>
+      encodeSliceWalletRecoveryFinish({ ...finish, signature: "0x" })
+    ).toThrow()
+    expect(() =>
+      encodeSliceWalletRecoveryFinish({ ...finish, nonce: 5n })
+    ).toThrow("The recovery finish's nonce isn't its permission's.")
+    // A gas or calls field has no place in a finish.
+    const withGas = { ...finish, gas: 1n }
+    expect(() => encodeSliceWalletRecoveryFinish(withGas)).toThrow()
   })
 
   it("is sent only after it simulates, by a payer bound to its account, at the capped gas", async () => {

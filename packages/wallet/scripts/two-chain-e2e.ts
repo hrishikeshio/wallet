@@ -336,7 +336,7 @@ const results = await Promise.all(
       lastPolicy === undefined ||
       !isAddressEqual(
         lastPolicy,
-        sliceWalletKernelAddresses.signatureCallerPolicy
+        sliceWalletKernelAddresses.denySignaturePolicy
       )
     ) {
       throw new Error(

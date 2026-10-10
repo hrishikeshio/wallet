@@ -69,6 +69,7 @@ const createRequest = (
   if (creation === undefined || execution === undefined)
     throw new Error("Expected both operations.")
   return {
+    chainIds: creation.chainIds,
     configurationEpoch: "1",
     creation: serializeSliceWalletReplayableUserOperation(
       creation.userOperation
@@ -90,14 +91,14 @@ const session: SliceWalletRecoverySession = {
       accountIndex: 0,
       invalidatedEpoch: 3,
       phase: "rotation_executed",
-      request: createRequest(account, localCredential),
+      requests: [createRequest(account, localCredential)],
       temporaryCredential: localCredential
     },
     {
       account: sibling,
       accountIndex: 1,
       phase: "rotation_proposed",
-      request: createRequest(sibling, siblingCredential),
+      requests: [createRequest(sibling, siblingCredential)],
       temporaryCredential: siblingCredential
     }
   ],
@@ -170,7 +171,7 @@ describe("verified recovery completion", () => {
       account,
       accountIndex: 0,
       credential,
-      request,
+      requests: [request],
       session: restored,
       storage
     })
@@ -179,7 +180,7 @@ describe("verified recovery completion", () => {
       accountIndex: 0,
       // Another passkey starts the account's recovery over.
       phase: "requested",
-      request,
+      requests: [request],
       temporaryCredential: credential
     })
     expect(

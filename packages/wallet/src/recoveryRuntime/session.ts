@@ -1,4 +1,5 @@
 import { type Address, type Hex, hexToBytes, isAddress, isHex } from "viem"
+import { getSliceWalletRecoveryNonceKey } from "../recovery"
 import { parseSliceWalletReplayableUserOperation } from "../rotation/serialization"
 import type {
   SliceWalletRecoverySession,
@@ -65,12 +66,35 @@ const isRequest = (
       execution.sender.toLowerCase() === account.toLowerCase() &&
       creation.nonce + 1n === execution.nonce &&
       creation.nonce >> 64n === execution.nonce >> 64n &&
+      creation.nonce >> 64n ===
+        getSliceWalletRecoveryNonceKey(value.proposal.permissionId) &&
       execution.nonce === BigInt(value.proposal.nonce) &&
       execution.callData.toLowerCase() === value.proposal.callData.toLowerCase()
     )
   } catch {
     return false
   }
+}
+
+const isRequests = (
+  requests: readonly SliceWalletRecoverySessionRequest[],
+  account: Address,
+  chainIds: readonly number[]
+) => {
+  if (!Array.isArray(requests) || requests.length === 0 || requests.length > 16)
+    return false
+  const covered = requests.flatMap((request) => request.chainIds ?? [])
+  return (
+    covered.length === chainIds.length &&
+    new Set(covered).size === covered.length &&
+    chainIds.every((chainId) => covered.includes(chainId)) &&
+    requests.every(
+      (request) =>
+        Array.isArray(request.chainIds) &&
+        request.chainIds.length > 0 &&
+        isRequest(request, account)
+    )
+  )
 }
 
 export const parseSliceWalletRecoverySession = (
@@ -125,9 +149,13 @@ export const parseSliceWalletRecoverySession = (
       // A verified recovery keeps no request; every other phase has one.
       if (
         account.phase === "verified"
-          ? account.request !== undefined
-          : account.request === undefined ||
-            !isRequest(account.request, account.account)
+          ? account.requests !== undefined
+          : account.requests === undefined ||
+            !isRequests(
+              account.requests,
+              account.account,
+              parsed.chainIds ?? []
+            )
       ) {
         return null
       }
@@ -209,7 +237,7 @@ export const checkpointSliceWalletRecoveryRequest = ({
   accountIndex,
   credential,
   phase = "requested",
-  request,
+  requests,
   session,
   storage
 }: {
@@ -217,7 +245,7 @@ export const checkpointSliceWalletRecoveryRequest = ({
   accountIndex: number
   credential: SliceWalletRecoverySessionCredential
   phase?: Exclude<SliceWalletRecoverySiblingPhase, "verified">
-  request: SliceWalletRecoverySessionRequest
+  requests: readonly SliceWalletRecoverySessionRequest[]
   session: SliceWalletRecoverySession
   storage: Storage
 }) => {
@@ -240,7 +268,7 @@ export const checkpointSliceWalletRecoveryRequest = ({
         account,
         accountIndex,
         phase,
-        request,
+        requests,
         temporaryCredential: credential
       }
     ].sort((left, right) => left.accountIndex - right.accountIndex)

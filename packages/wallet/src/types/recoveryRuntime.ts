@@ -46,7 +46,7 @@ export type SliceWalletRecoverySiblingPhase =
 /**
  * What a recovery's execution is keyed by on every chain (TimelockPolicy's
  * proposal): its calls, its nonce as a decimal string, and the recovery
- * permission. The same on every chain, since one operation runs on all.
+ * permission. Chains sharing the current authorization context reuse it.
  */
 export type SliceWalletRecoveryProposalRecord = {
   callData: Hex
@@ -61,10 +61,12 @@ export type SliceWalletRecoveryProposalRecord = {
  * hashes. Each carries its signature once signed ("0x" until then).
  */
 export type SliceWalletRecoverySessionRequest = {
+  /** Chains sharing this nonce and guardian epoch; other chains sign independently. */
+  chainIds: readonly number[]
   configurationEpoch: string
   /** Records the proposal: the account's `createProposal` of the execution. */
   creation: Record<string, string>
-  /** Runs the rotation once the delay passed, on every chain. */
+  /** Runs the rotation once the delay passed, on this group's chains. */
   execution: Record<string, string>
   proposal: SliceWalletRecoveryProposalRecord
 }
@@ -86,7 +88,7 @@ export type SliceWalletRecoverySession = {
     invalidatedEpoch?: number
     phase: SliceWalletRecoverySiblingPhase
     /** The recovery's request; none once verified. */
-    request?: SliceWalletRecoverySessionRequest
+    requests?: readonly SliceWalletRecoverySessionRequest[]
     /** The replacement passkey this account's recovery installs. */
     temporaryCredential: SliceWalletRecoverySessionCredential
     /** The root a verified recovery installed; set exactly when verified. */
@@ -111,7 +113,9 @@ export type SliceWalletPendingRecovery = {
   account: Address
   credentialId: string
   credentialPublicKey: Hex
-  proposal: SliceWalletRecoveryProposalRecord
+  proposals: readonly (SliceWalletRecoveryProposalRecord & {
+    chainIds: readonly number[]
+  })[]
 }
 
 /** The passkey an executed proposal installed as the account's root. */
@@ -133,7 +137,10 @@ export type SliceWalletPendingIdHandoff = {
    * The recovered root's signed handover to the Slice ID passkey, one
    * replayable operation for every chain, kept until every chain ran it.
    */
-  rotation?: Record<string, string>
+  rotations?: readonly {
+    chainIds: readonly number[]
+    userOperation: Record<string, string>
+  }[]
 }
 
 export type SliceWalletRecoveryProposalState = {
@@ -365,7 +372,9 @@ export type SliceWalletRecoveryApprovalRequest = {
   accountIndex: number
   /** Every chain both operations run on, the authorization chain first. */
   chainIds: readonly number[]
-  /** Checked equal on every chain. */
+  /** Every home chain whose guardians the approving page must check. */
+  scopeChainIds?: readonly number[]
+  /** The guardian epoch for these operations. */
   configurationEpoch: bigint
   factoryVersion: string
   /** The requester, who signs after the approvals. */
@@ -431,7 +440,10 @@ export type SliceWalletRecoveryRuntime = {
    * The recovery's execution, fully signed, when this browser holds it:
    * anyone may send it on any chain once the delay passed.
    */
-  getSignedExecution: () => SliceWalletReplayableUserOperation | null
+  getSignedExecutions: () => readonly {
+    chainIds: readonly number[]
+    userOperation: SliceWalletReplayableUserOperation
+  }[]
   getStatus: () => Promise<SliceWalletRecoveryRuntimeStatus>
   /** Hands the recovered root to a new Slice ID passkey (standalone tool). */
   handoffToId: () => Promise<void>

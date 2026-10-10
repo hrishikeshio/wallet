@@ -51,6 +51,7 @@ const request = ((): SliceWalletRecoverySessionRequest => {
   if (creation === undefined || execution === undefined)
     throw new Error("Expected both operations.")
   return {
+    chainIds: creation.chainIds,
     configurationEpoch: "1",
     creation: serializeSliceWalletReplayableUserOperation(
       creation.userOperation
@@ -71,7 +72,7 @@ const session = {
       account,
       accountIndex: 2,
       phase: "rotation_proposed",
-      request,
+      requests: [request],
       temporaryCredential
     }
   ],

@@ -1,13 +1,13 @@
 # Slice Wallet Contracts
 
 The onchain enforcement layer of Slice Wallet. This project contains
-the Slice-owned Kernel modules, registry and account change log, the ZeroDev
+the Slice-owned Kernel modules and revocation registry, the ZeroDev
 modules Slice builds and deploys itself, their deployment facts, and the tests
 and scripts needed to reproduce them.
 
 ## Scope
 
-This project owns six deployed contracts:
+This project builds six Slice-owned contracts:
 
 - `AuthorizationRevocationRegistry`: issuer-scoped revocation IDs and monotonic
   epochs for ERC-8128 delegation profiles.
@@ -21,9 +21,9 @@ This project owns six deployed contracts:
   origin-bound P-256 session key with Slice's ECDSA policy co-signer.
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification.
-- `AccountChangeLog`: one function, `record(uint256 nonce)`, which emits
-  `AccountChanged(account, nonce)` with its caller as the account. It keeps no
-  state and checks nothing. See [Account change log](#account-change-log).
+- `DenySignaturePolicy`: permits an installed grant's user operations while
+  refusing all ERC-1271 account messages, using the current policy interface.
+  See [App grants sign no messages](#app-grants-sign-no-messages).
 
 It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
 from the pinned commit without source changes, compiled with this project's
@@ -39,10 +39,8 @@ deployment:
   validator), `WebAuthnSigner`, `SudoPolicy` and `WeightedECDSASigner`.
 - From the last kernel-7579-plugins master commit carrying them, in
   `src/kernel-7579-plugins-v3/`: `CallPolicy` (v0.0.4), `RateLimitPolicy`,
-  `TimestampPolicy` and `SignaturePolicy`, which PR #61 drops or redesigns.
+  and `TimestampPolicy`, which PR #61 drops or redesigns.
   They build on the Kernel v3.1 SDK base in `src/kernel-v3/`.
-  `SignaturePolicy` keeps an app grant's key from signing messages for the
-  account: see [App grants sign no messages](#app-grants-sign-no-messages).
 
 `test/Deployments/ManifestAddresses.t.sol` checks that each one, like every
 Slice contract, sits at the address its init code and salt give.
@@ -66,7 +64,7 @@ upstream.
   Kernel commit.
 - ZeroDev's plugin modules are pinned to `zerodevapp/kernel-7579-plugins`
   commit `a868ce8b83ec7022bed7e959453a17a12b2d4c4d` (PR #61), and CallPolicy,
-  RateLimitPolicy, TimestampPolicy and SignaturePolicy to commit
+  RateLimitPolicy and TimestampPolicy to commit
   `00746ff559ada1c730d0a860287c3f3b0dec31e4`, with the Kernel v3.1 SDK base
   their projects pinned, `zerodevapp/kernel` commit
   `379417c7d4932537ec0781fe83d97239244bd11a`. ZeroDev validated PR #61 against
@@ -164,54 +162,23 @@ the stake; for the multisig it prints the two calls the multisig must send.
 `scripts/deploy-wallet-contracts.sh` runs it on every supported chain once
 `contracts.sliceStaker.owner` is set.
 
-## Account change log
+## Account state and pending work
 
-Every change to what may sign for an account (adding or removing a device
-passkey, changing the main passkey, setting, changing or removing recovery,
-stopping a recovery, handing a recovered account's root to Slice ID) is one
-user operation in Kernel's replayable mode, signed once for every chain by the
-root or a device passkey. Its batch ends with the account's own call to
-`AccountChangeLog.record`, carrying that operation's EntryPoint nonce (key and
-sequence). The nonce is the same on every chain, so the calldata, and the one
-signature over it, stay the same too.
+Recovery reads the current root, installed recovery authority, guardian
+membership, timelock configuration, signer epoch and operation nonce through
+bounded RPC batches on each home chain. It does not reconstruct account history
+or require equal nonces. Chains with different signing contexts receive
+independently signed proposals and executions for the same replacement root.
+Conflicting guardian or timelock configuration is flagged for alignment under
+the authority that actually controls each chain.
 
-The log exists so that every change shows at one Slice address. Most changes
-already emit from a Slice-deployed module (`WebAuthnRegistered`,
-`GuardianAdded`/`GuardianRemoved`, the timelock's events), but two do not:
-removing a device (`WebAuthnSigner.onUninstall` and `SudoPolicy` emit nothing)
-and stopping a recovery on a chain its proposal never reached, where the
-account only calls `EntryPoint.incrementNonce`.
-`test/AccountChangeLog/AccountChangeLogKernel.t.sol` runs both through Kernel
-v4 and EntryPoint v0.9, and measures what the record adds to a change: about
-7,000 gas where the batch grows by one call (5,777 of execution, 224 bytes of
-calldata), about 8,900 where a single call becomes a batch of two.
-
-- **The account calls it, nothing sits in front of EntryPoint.** EntryPoint
-  v0.9 refuses `handleOps` from a contract, so a change cannot be routed
-  through one; `msg.sender` of `record` is the account.
-- **Recovery's own operations carry no record.** The guardians' proposal and
-  its execution run under the recovery permission's CallPolicy, which allows
-  `createProposal` and the root validator's rotation only, and the execution
-  must be the proposal's calldata to the byte. TimelockPolicy's events name
-  the account in both.
-- **One rule in `@slicekit/wallet`.** A change the root or a device passkey
-  signs is its calls followed by exactly one record of its own nonce. Slice's
-  relay sends nothing else on those keys, and the reader of an account's
-  history takes nothing else: an operation without its record, with another
-  nonce's, or with any other call to the log makes that chain's history
-  unreadable. No app permission may reach the log, by its address or by its
-  selector under a wildcard target.
-
-Two limits anyone reading the log has to allow for:
-
-- **A change that reverts records nothing.** Its batch reverts as a whole, so
-  the record does not run. The operation still uses its nonce, and only
-  EntryPoint's own events show that it happened.
-- **The log is what an account says, not proof.** `record` checks neither who
-  calls it nor the nonce it is given, so whoever holds a key with full
-  authority over an account can record any nonce under it, in any operation.
-  A reader must match each event against the operation in its transaction:
-  the same account, the same nonce, in that transaction's `handleOps`.
+The authenticated ID registry stores account creation material and signed
+pending operations, so another device can resume approved work. It does not
+mirror current onchain state. Replaying an already-signed operation still needs
+the nonce that signature approved; generating a fresh recovery operation uses
+that chain's current nonce. No additional event emitter, running hash or event
+indexer is needed for this model. See
+[`plan_slice-id-state-alignment.md`](../../../plans/plan_slice-id-state-alignment.md).
 
 ## App grants sign no messages
 
@@ -223,35 +190,31 @@ every signature, so on those alone the session key of an app grant would sign
 any message for the account, a token permit or an off-chain order, outside the
 grant's call rules and its validity window, until the grant is revoked.
 
-Every app grant therefore ends with `SignaturePolicy`, installed with no caller
-listed. The policy passes every user operation of a live permission and
-answers a signature request only for the callers listed at install: with none,
-it refuses them all, whoever asks the account. The grant's key still runs the
-grant's calls. `@slicekit/wallet` refuses to build an app grant without it
+Every app grant therefore ends with `DenySignaturePolicy`, installed with empty
+configuration. The policy passes user operations of an installed permission and
+refuses every account message signature. The grant's key still runs the grant's
+calls. `@slicekit/wallet` refuses to build an app grant without it
 (`assertWalletPermissionSignsNoMessages`).
 
-- **The contract.** `SignaturePolicy` is ZeroDev's
-  `policies/signature-caller/src/SignaturePolicy.sol` at kernel-7579-plugins
-  `00746ff5`, the commit `CallPolicy`, `RateLimitPolicy` and `TimestampPolicy`
-  come from, vendored without source changes and deployed under salt
-  `slice.kernel.signature-caller-policy.v1`. Its later revisions (`CallerPolicy`
-  in PR #61) refuse an empty caller list at install, so they cannot say "no
-  caller".
-- **What it leaves alone.** The root passkey and device passkeys (`SudoPolicy`,
-  root-equivalent by design) sign messages as before. Recovery
+- **The contract.** Slice's `src/policies/DenySignaturePolicy.sol` builds on
+  PR #61's current `PolicyBase`, under salt
+  `slice.kernel.deny-signature-policy.v1`. It records installation per account
+  and permission, supports uninstall and reinstall, and rejects messages even
+  after uninstall. It does not depend on the older SignaturePolicy or an empty
+  CallerPolicy allowlist. Chain admission requires its provisioned runtime.
+- **Explicit message consent.** Token permits, offchain orders and account
+  logins use a root/device approval. The root passkey and device passkeys
+  (`SudoPolicy`, root-equivalent by design) retain that authority. Recovery
   (`TimelockPolicy`), store management (`SlicerRegistryPolicy`) and checkout
   (`WeightedP256Signer`) already refuse ERC-1271 themselves.
-- **What the chain shows.** The policy keeps a flag per listed caller and no
-  list, so a read shows that it is live for a permission, not that no caller
-  is listed. The install the root approves fixes the list to none, and an id
-  is installed once: no caller can be added later.
-- **Cost.** `test/SignaturePolicy/SignaturePolicyKernel.t.sol` runs the grant
-  through Kernel v4 and EntryPoint v0.9 against the same grant without the
-  policy: about 10,200 gas more for each operation (9,938 of execution, 64
-  bytes of calldata), and about 81,400 more for the operation that installs an
-  account's first grant (79,338 of execution, 416 bytes of calldata), 64,400
-  for a later one. When the root installs the first grant in its own operation
-  instead, about 77,200 more.
+- **Request authentication.** An ERC-8128 session still signs delegated HTTP
+  requests with its own key; it does not need to sign arbitrary messages as the
+  account through ERC-1271.
+- **Verification.** `test/SignaturePolicy/SignaturePolicyKernel.t.sol` exercises
+  scoped transactions, rejected personal/typed/replayable message signatures,
+  retained root/device signatures and bounded installation/execution overhead
+  through Kernel v4 and EntryPoint v0.9. The same grant without this policy
+  demonstrates the unrestricted message authority being removed.
 
 ## Deploying to a chain
 

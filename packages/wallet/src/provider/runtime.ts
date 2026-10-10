@@ -20,6 +20,7 @@ import {
   type UserOperation
 } from "viem/account-abstraction"
 import { getCode } from "viem/actions"
+import { createSliceWalletRegistryClient } from "../browserRegistry"
 import {
   connectSliceWalletAccount,
   prewarmSliceWalletAccount,
@@ -59,10 +60,7 @@ import {
   serializeWalletPolicyDescriptor
 } from "../protocol/policy"
 import { getSliceWalletRegistryRecoveryInitConfig } from "../recovery"
-import {
-  createSliceWalletRegistryClient,
-  SliceWalletRegistryRequestError
-} from "../registry"
+import { SliceWalletRegistryRequestError } from "../registry"
 import {
   getSliceWalletRootValidatorPublicKey,
   parseSliceWalletUncompressedPublicKey
@@ -765,7 +763,7 @@ const createSliceWalletChainRuntime = (
       }
       try {
         const credential = await createSliceWalletRegistryClient({
-          fetch: fetchImpl
+          ...(config.fetch === undefined ? {} : { fetch: config.fetch })
         }).lookupCredential({
           accountAddress: metadata.accountAddress,
           credentialIdHash: metadata.credentialIdHash
@@ -975,7 +973,7 @@ const createSliceWalletChainRuntime = (
       onReady: config.onConnectReady,
       document: browserDocument,
       ...(extensionRoute === undefined ? {} : { extensionRoute }),
-      fetch: fetchImpl,
+      ...(config.fetch === undefined ? {} : { fetch: config.fetch }),
       ...(extension === undefined ? {} : { extension }),
       window: browserWindow
     })
@@ -1072,7 +1070,7 @@ const createSliceWalletChainRuntime = (
       chainId: config.chain.id,
       document: browserDocument,
       ...(extensionRoute === undefined ? {} : { extensionRoute }),
-      fetch: fetchImpl,
+      ...(config.fetch === undefined ? {} : { fetch: config.fetch }),
       extension,
       window: browserWindow
     })

@@ -83,6 +83,7 @@ const createRequest = (
   if (creation === undefined || execution === undefined)
     throw new Error("Expected both operations.")
   return {
+    chainIds: creation.chainIds,
     configurationEpoch: "1",
     creation: serializeSliceWalletReplayableUserOperation(
       creation.userOperation
@@ -104,7 +105,7 @@ const createSession = (phase = phases[0]): SliceWalletRecoverySession => ({
       account,
       accountIndex: 0,
       phase,
-      ...(phase === "verified" ? {} : { request: createRequest() }),
+      ...(phase === "verified" ? {} : { requests: [createRequest()] }),
       temporaryCredential,
       ...(phase === "verified"
         ? { verifiedRootPublicKey: temporaryCredential.credentialPublicKey }
@@ -211,7 +212,7 @@ describe("recovery session checkpoints", () => {
         parseSliceWalletRecoverySession(
           JSON.stringify({
             ...createSession(),
-            accounts: [{ ...entry, request: broken }]
+            accounts: [{ ...entry, requests: [broken] }]
           })
         )
       ).toBeNull()
@@ -221,8 +222,8 @@ describe("recovery session checkpoints", () => {
     const [entry] = createSession().accounts
     const [verified] = createSession("verified").accounts
     for (const accounts of [
-      [{ ...entry, request: undefined }],
-      [{ ...verified, request: createRequest() }]
+      [{ ...entry, requests: [undefined] }],
+      [{ ...verified, requests: [createRequest()] }]
     ])
       expect(
         parseSliceWalletRecoverySession(
@@ -242,7 +243,10 @@ describe("recovery session checkpoints", () => {
       ).toBeNull()
     expect(
       parseSliceWalletRecoverySession(
-        JSON.stringify({ ...createSession(), chainIds: [1, 10, 8453, 42161] })
+        JSON.stringify({
+          ...createSession("verified"),
+          chainIds: [1, 10, 8453, 42161]
+        })
       )
     ).not.toBeNull()
   })
@@ -253,7 +257,7 @@ describe("recovery session checkpoints", () => {
       account,
       accountIndex: 0,
       credential: temporaryCredential,
-      request: createRequest(),
+      requests: [createRequest()],
       session: { ...createSession(), accounts: [] },
       storage
     })
@@ -263,17 +267,19 @@ describe("recovery session checkpoints", () => {
       account: "0x4444444444444444444444444444444444444444",
       accountIndex: 1,
       credential: temporaryCredential,
-      request: {
-        ...createRequest(),
-        creation: {
-          ...createRequest().creation,
-          sender: "0x4444444444444444444444444444444444444444"
-        },
-        execution: {
-          ...createRequest().execution,
-          sender: "0x4444444444444444444444444444444444444444"
+      requests: [
+        {
+          ...createRequest(),
+          creation: {
+            ...createRequest().creation,
+            sender: "0x4444444444444444444444444444444444444444"
+          },
+          execution: {
+            ...createRequest().execution,
+            sender: "0x4444444444444444444444444444444444444444"
+          }
         }
-      },
+      ],
       session: first,
       storage
     })
@@ -289,7 +295,7 @@ describe("recovery session checkpoints", () => {
         credentialIdHash: replacement.credentialIdHash,
         credentialPublicKey: replacement.publicKey
       },
-      request: createRequest(replacement),
+      requests: [createRequest(replacement)],
       session: sibling,
       storage
     })
@@ -299,7 +305,9 @@ describe("recovery session checkpoints", () => {
     expect(replaced.accounts[0]?.temporaryCredential.credentialId).toBe(
       "another-passkey"
     )
-    expect(replaced.accounts[0]?.request).toEqual(createRequest(replacement))
+    expect(replaced.accounts[0]?.requests?.[0]).toEqual(
+      createRequest(replacement)
+    )
     expect(
       parseSliceWalletRecoverySession(
         storage.getItem(sliceWalletRecoverySessionStorageKey)
@@ -310,7 +318,7 @@ describe("recovery session checkpoints", () => {
         account: "0x5555555555555555555555555555555555555555",
         accountIndex: 0,
         credential: temporaryCredential,
-        request: createRequest(),
+        requests: [createRequest()],
         session: replaced,
         storage
       })

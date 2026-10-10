@@ -469,7 +469,7 @@ describe("classifySliceSmartAccountCall", () => {
       }
     } as const
     expect(permission.policies.at(-1)?.address).toBe(
-      sliceWalletKernelAddresses.signatureCallerPolicy
+      sliceWalletKernelAddresses.denySignaturePolicy
     )
     for (const data of [
       encodeKernelInstallPackagesCall(getKernelPermissionInstalls(permission)),
