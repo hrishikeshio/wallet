@@ -9,20 +9,43 @@ import {
   sliceWalletTimelockPolicyAddress,
   weightedEcdsaSignerAbi
 } from "../protocol/index"
-import { kernelEntryPoint, kernelEntryPointNonceAbi } from "../protocol/kernel"
+import {
+  getKernelPermissionValidationId,
+  kernelEntryPoint,
+  kernelEntryPointNonceAbi,
+  kernelValidationInfoAbi
+} from "../protocol/kernel"
 import {
   sliceWalletRecoveryProposalStatuses,
   sliceWalletTimelockPolicyAbi,
   sliceWalletTimelockPolicyConfigAbi
 } from "../protocol/recoveryAbi"
 import { getSliceWalletRecoveryNonceKey } from "../recovery"
+import { isSliceWalletRecoveryAuthorityActive } from "../recoveryAuthority"
 import type { SliceWalletRecoveryChain } from "../types/recoveryRuntime"
 
 const recoveryStateAbi = [
   ...sliceWalletTimelockPolicyConfigAbi,
   ...weightedEcdsaSignerAbi,
-  ...kernelEntryPointNonceAbi
+  ...kernelEntryPointNonceAbi,
+  ...kernelValidationInfoAbi
 ] as const
+
+/** Module storage may remain initialized after Kernel revokes a permission. */
+const hasRecoveryAuthority = (
+  validation: ContractFunctionReturnType<
+    typeof kernelValidationInfoAbi,
+    "view",
+    "validationInfo"
+  >,
+  chain: SliceWalletRecoveryChain
+) => {
+  return isSliceWalletRecoveryAuthorityActive({
+    chainId: chain.chain.id,
+    signerModule: chain.signerModule,
+    validation
+  })
+}
 
 /** One bounded state read per deployed chain; no persisted state mirror. */
 export const readSliceWalletRecoveryContext = async ({
@@ -73,6 +96,12 @@ export const readSliceWalletRecoveryContext = async ({
       functionName: "weightedStorage",
       args: [id, account]
     },
+    {
+      address: account,
+      abi: recoveryStateAbi,
+      functionName: "validationInfo",
+      args: [getKernelPermissionValidationId(chain.permissionId)]
+    },
     ...expectedGuardians.guardians.map(
       ({ address }) =>
         ({
@@ -102,7 +131,12 @@ export const readSliceWalletRecoveryContext = async ({
     "view",
     "weightedStorage"
   >
-  const members = values.slice(4) as readonly ContractFunctionReturnType<
+  const validation = values[4] as ContractFunctionReturnType<
+    typeof kernelValidationInfoAbi,
+    "view",
+    "validationInfo"
+  >
+  const members = values.slice(5) as readonly ContractFunctionReturnType<
     typeof recoveryStateAbi,
     "view",
     "guardian"
@@ -147,7 +181,7 @@ export const readSliceWalletRecoveryContext = async ({
       delaySec: Number(config[0]),
       expirationSec: Number(config[1]),
       guardian: config[2],
-      initialized: config[3]
+      initialized: config[3] && hasRecoveryAuthority(validation, chain)
     },
     epoch,
     sequence: nonce & ((1n << 64n) - 1n),
@@ -169,36 +203,59 @@ export const readSliceWalletRecoveryRequestContext = async ({
 }) => {
   const id = pad(chain.permissionId, { dir: "right", size: 32 })
   const key = getSliceWalletRecoveryNonceKey(chain.permissionId)
-  const [proposal, currentNonce, epoch] = await chain.publicClient.multicall({
-    allowFailure: false,
-    batchSize: 0,
-    contracts: [
-      {
-        address: sliceWalletTimelockPolicyAddress,
-        abi: sliceWalletTimelockPolicyAbi,
-        functionName: "getProposal",
-        args: [account, callData, nonce, id, account]
-      },
-      {
-        address: kernelEntryPoint.address,
-        abi: kernelEntryPointNonceAbi,
-        functionName: "getNonce",
-        args: [account, key]
-      },
-      {
-        address: chain.signerModule,
-        abi: weightedEcdsaSignerAbi,
-        functionName: "configurationEpoch",
-        args: [id, account]
-      }
-    ] as const
-  })
+  const [proposalRead, nonceRead, epochRead, validationRead] =
+    await chain.publicClient.multicall({
+      allowFailure: true,
+      batchSize: 0,
+      contracts: [
+        {
+          address: sliceWalletTimelockPolicyAddress,
+          abi: sliceWalletTimelockPolicyAbi,
+          functionName: "getProposal",
+          args: [account, callData, nonce, id, account]
+        },
+        {
+          address: kernelEntryPoint.address,
+          abi: kernelEntryPointNonceAbi,
+          functionName: "getNonce",
+          args: [account, key]
+        },
+        {
+          address: chain.signerModule,
+          abi: weightedEcdsaSignerAbi,
+          functionName: "configurationEpoch",
+          args: [id, account]
+        },
+        {
+          address: account,
+          abi: kernelValidationInfoAbi,
+          functionName: "validationInfo",
+          args: [getKernelPermissionValidationId(chain.permissionId)]
+        }
+      ] as const
+    })
+  if (
+    proposalRead.status !== "success" ||
+    nonceRead.status !== "success" ||
+    epochRead.status !== "success"
+  )
+    throw new Error("The recovery request context could not be read.")
+  // An undeployed account has no validation view. A failed view on an existing
+  // account is unavailable evidence, rather than proof that it was revoked.
+  if (validationRead.status !== "success" && (await chain.readDeployed()))
+    throw new Error("The recovery permission authority could not be read.")
+  const proposal = proposalRead.result
+  const currentNonce = nonceRead.result
+  const epoch = epochRead.result
   if (currentNonce >> 64n !== key)
     throw new Error("EntryPoint returned another permission's nonce.")
   const status = sliceWalletRecoveryProposalStatuses[proposal[0]]
   if (status === undefined)
     throw new Error(`Unknown recovery proposal status: ${proposal[0]}.`)
   return {
+    active:
+      validationRead.status === "success" &&
+      hasRecoveryAuthority(validationRead.result, chain),
     epoch,
     sequence: currentNonce & ((1n << 64n) - 1n),
     proposal: { status, validAfter: proposal[1], validUntil: proposal[2] }

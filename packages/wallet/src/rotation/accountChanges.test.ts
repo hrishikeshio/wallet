@@ -7,7 +7,8 @@ import {
   type Hex,
   pad,
   parseAbi,
-  toHex
+  toHex,
+  zeroAddress
 } from "viem"
 import { entryPoint09Abi } from "viem/account-abstraction"
 import { base } from "viem/chains"
@@ -17,7 +18,10 @@ import {
   sliceWalletCurrentDeploymentProfileId,
   sliceWalletKernelAddresses
 } from "../protocol/constants"
-import { splitKernelNonce } from "../protocol/kernel"
+import {
+  getKernelPermissionValidationId,
+  splitKernelNonce
+} from "../protocol/kernel"
 import {
   buildRecoveryCancelCall,
   buildRecoveryRotationCalls
@@ -88,6 +92,7 @@ const act = async ({
   candidates = [],
   chains,
   credential = first,
+  intendedChainId,
   payers,
   pending = [],
   permissionIds = [],
@@ -97,6 +102,8 @@ const act = async ({
   candidates?: readonly SliceWalletAccountChangeCandidate[]
   chains: readonly Chain[]
   credential?: ReturnType<typeof passkey>
+  /** The fixture's known intended chain; never inferred from counters. */
+  intendedChainId?: number
   payers?: (chain: Chain) => Chain["payer"] | null
   pending?: readonly SliceWalletRotationEntry[]
   permissionIds?: readonly Hex[]
@@ -123,8 +130,12 @@ const act = async ({
         (state) =>
           getSliceWalletAccountStateAuthority({ credential, state }) !== null
       )
+      .filter(({ chainId }, index) =>
+        intendedChainId === undefined
+          ? index === 0
+          : chainId === intendedChainId
+      )
       .map(({ chainId }) => chainId),
-    scope,
     states
   })
   if (reference === null) throw new Error("The passkey holds no chain.")
@@ -216,6 +227,48 @@ const recoveryOf = (next: ReturnType<typeof passkey>) => {
 const burnRecoveryKey = buildSliceWalletRotationNonceBurnCall(recoveryAuthority)
 
 describe("an account's state, in one read", () => {
+  test("refuses to infer intended configuration from larger counters or a chain majority", async () => {
+    const chains = createChains()
+    const [ethereum] = chains
+    if (ethereum === undefined) throw new Error("missing chain")
+    const added = await signChange({
+      calls: device(0x71).install,
+      sequence: 0n,
+      signer: first
+    })
+    include(ethereum, added)
+    const rootKey = getSliceWalletRotationNonceKey(rootAuthority)
+    for (const chain of chains.slice(1))
+      chain.model.mutate(({ nonces }) => nonces.set(rootKey, 100n))
+    const scope = getSliceWalletAccountChangeScope({
+      account,
+      creation,
+      entries: [added]
+    })
+    const states = await Promise.all(
+      chains.map(({ chainId, client }) =>
+        readSliceWalletAccountState({ account, chainId, client, scope })
+      )
+    )
+    const anchorChainIds = chains.map(({ chainId }) => chainId)
+    expect(
+      resolveSliceWalletAccountChangeReference({ anchorChainIds, states })
+    ).toBeNull()
+    expect(
+      resolveSliceWalletAccountChangeReference({
+        anchorChainIds,
+        states: states.toReversed()
+      })
+    ).toBeNull()
+    // Explicit intended-chain provenance may choose it despite smaller counters.
+    expect(
+      resolveSliceWalletAccountChangeReference({
+        anchorChainIds: [ethereum.chainId],
+        states
+      })?.chainId
+    ).toBe(ethereum.chainId)
+  })
+
   test("takes one call per chain and tells chains in the same state apart from none", async () => {
     const chains = createChains([1, 10])
     const scope = getSliceWalletAccountChangeScope({ account, creation })
@@ -393,6 +446,76 @@ describe("an account's state, in one read", () => {
     const burned = await digest()
     chain.model.mutate(({ setProposal }) => setProposal(proposal, null))
     expect(burned).toBe(await digest())
+  })
+
+  test("aligns removed permissions despite detached module data without declaring it clean", async () => {
+    const chains = createChains().slice(0, 2)
+    const [orphaned, clean] = chains
+    if (orphaned === undefined || clean === undefined)
+      throw new Error("missing chain")
+    const phone = device(0x77)
+    const added = await signChange({
+      calls: phone.install,
+      sequence: 0n,
+      signer: first
+    })
+    const { creation: proposed, proposal } = recoveryOf(passkey(0x99))
+    const ids = [phone.permissionId, recovery.permissionId].map(
+      (id) => id.toLowerCase() as Hex
+    )
+    for (const chain of chains) {
+      include(chain, added)
+      include(chain, proposed)
+      const stored = chain.model.snapshot()
+      for (const id of ids) {
+        const validation = stored.validations.get(
+          getKernelPermissionValidationId(id).toLowerCase()
+        )
+        if (validation === undefined) throw new Error("missing validation")
+        validation.installed = false
+        validation.signer = zeroAddress
+        validation.policies = []
+      }
+      if (chain === clean) {
+        for (const id of ids) {
+          stored.deviceKeys.delete(id)
+          stored.weighted.delete(id)
+          stored.timelocks.delete(id)
+          stored.callPolicies.set(id, 0)
+          for (const guardian of stored.guardians.keys())
+            if (guardian.startsWith(`${id}:`)) stored.guardians.delete(guardian)
+        }
+        stored.proposals.clear()
+      }
+      chain.model.restore(stored)
+    }
+    const scope = getSliceWalletAccountChangeScope({
+      account,
+      creation,
+      entries: [added, proposed]
+    })
+    const states = await Promise.all(
+      chains.map(({ chainId, client }) =>
+        readSliceWalletAccountState({ account, chainId, client, scope })
+      )
+    )
+    expect(states[0]?.digest).toBe(states[1]?.digest)
+    const key = phone.permissionId.toLowerCase()
+    expect(states[0]?.permissions.get(key)?.installed).toBe(false)
+    expect(states[0]?.permissions.get(key)?.publicKey).not.toBeNull()
+    expect(states[1]?.permissions.get(key)?.publicKey).toBeNull()
+    const { outcomes } = await act({ chains, scopeEntries: [added, proposed] })
+    expect(statuses(outcomes)).toEqual(["synced", "synced"])
+    for (const chain of chains) {
+      expect(chain.sentCount()).toBe(0)
+      expect(chain.methods()).not.toContain("eth_simulateV1")
+    }
+    // The detached proposal remains in storage, but has no Kernel authority.
+    expect(orphaned.model.snapshot().proposals.size).toBe(1)
+    expect(scope.proposals).toContainEqual({
+      ...proposal,
+      permissionId: recovery.permissionId.toLowerCase() as Hex
+    })
   })
 
   test("fails closed when a chain doesn't answer whole", async () => {
@@ -1341,7 +1464,11 @@ describe("a recovery's own life is never another history", () => {
     ])
     // The earlier passkey still holds the other two. Ethereum ran more of
     // the recovery than they did: under way, not another history.
-    const earlier = await act({ chains, scopeEntries: [proposed] })
+    const earlier = await act({
+      chains,
+      intendedChainId: optimism.chainId,
+      scopeEntries: [proposed]
+    })
     expect(earlier.reference.chainId).toBe(optimism.chainId)
     expect(statuses(earlier.outcomes)).toEqual(["blocked", "synced", "blocked"])
     expect(earlier.outcomes[0]?.error).toContain("only its guardians hold it")
@@ -1367,6 +1494,7 @@ describe("a recovery's own life is never another history", () => {
     const { outcomes, reference } = await act({
       candidates: own([install]),
       chains,
+      intendedChainId: 10,
       pending: [pending],
       scopeEntries: [proposed]
     })

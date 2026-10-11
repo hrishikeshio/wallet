@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import type { Address, Hex } from "viem"
 import {
   buildRecoveryRotationCalls,
+  getSliceWalletRecoveryNonceKey,
   prepareSliceWalletRecoveryExecution,
   prepareSliceWalletRecoveryProposal
 } from "../recovery"
@@ -53,11 +54,7 @@ const createRequest = (
       publicKey: replacement.credentialPublicKey
     }),
     chainIds: [1, 8453],
-    log: {
-      account: owner,
-      creation: { account: owner, factory: owner, factoryData: "0x00" },
-      entries: []
-    },
+    nonce: getSliceWalletRecoveryNonceKey("0x12345678") << 64n,
     permissionId: "0x12345678"
   })
   const [execution] = prepareSliceWalletRecoveryExecution({

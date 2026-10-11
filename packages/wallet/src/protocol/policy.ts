@@ -49,6 +49,9 @@ type SerializedWalletPolicyParameterRule =
   SerializedWalletPolicyDescriptor["calls"][number]["parameterRules"][number]
 
 const walletPermissionActivationSkewSeconds = 300
+const maximumKernelCallRules = 64
+const maximumKernelCallRuleBytes = 4_096
+const maximumKernelCallConfigBytes = 32_768
 
 export const walletPolicyWildcardTarget = zeroAddress
 
@@ -428,6 +431,9 @@ export const normalizeWalletPolicyDescriptor = (
   }
   if (descriptor.calls.length === 0)
     throw new Error("Wallet policy requires at least one call rule.")
+  if (descriptor.calls.length > maximumKernelCallRules) {
+    throw new Error("Wallet policies support at most 64 call rules.")
+  }
   if (descriptor.grantKind === "generic" && descriptor.calls.length > 16) {
     throw new Error("Generic wallet policies support at most 16 call rules.")
   }
@@ -463,6 +469,23 @@ export const normalizeWalletPolicyDescriptor = (
       valueLimit: call.valueLimit
     }))
     .sort(compareCallRules)
+
+  // Each supported rule has one bytes32 value. These are the exact ABI sizes
+  // of (valueLimit, rules[]) and Permission[], respectively. The contract keeps
+  // each rule payload within ERC-7562's 128 account-associated storage words.
+  let configWords = 2
+  for (const call of calls) {
+    if (
+      (3 + 6 * call.parameterRules.length) * 32 >
+      maximumKernelCallRuleBytes
+    ) {
+      throw new Error("Wallet call rule exceeds the associated-storage limit.")
+    }
+    configWords += 7 + 6 * call.parameterRules.length
+  }
+  if (configWords * 32 > maximumKernelCallConfigBytes) {
+    throw new Error("Wallet call policy configuration exceeds 32 KiB.")
+  }
 
   for (const call of calls) {
     if (

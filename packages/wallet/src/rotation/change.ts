@@ -3,19 +3,9 @@ import { estimateFeesPerGas } from "viem/actions"
 import { getAction } from "viem/utils"
 import type { SliceKernelCall } from "../protocol/types/kernel"
 import type { SliceWalletPublicClient } from "../types/account"
-import type {
-  SliceWalletReplayableOperationGroup,
-  SliceWalletRotationAuthority,
-  SliceWalletRotationGas,
-  SliceWalletRotationLog
-} from "../types/rotation"
-import {
-  appendSliceWalletRotationEntry,
-  getSliceWalletRotationNextNonce
-} from "./log"
+import type { SliceWalletRotationGas } from "../types/rotation"
 import {
   combineSliceWalletRotationGas,
-  createSliceWalletRotationEntry,
   encodeSliceWalletChangeCallData,
   getSliceWalletRotationGroup,
   groupSliceWalletRotationChains,
@@ -46,9 +36,9 @@ export const estimateSliceWalletRotationFees = async (
 
 /**
  * The operations a new change needs, one per group of `chainIds`, at
- * `nonce`: the next of its signer's key once everything signed before it has
- * run, whatever each chain has applied yet, so a chain behind takes it after
- * the entries it misses. Its callData is the atomic batch encoded by
+ * `nonce`: the current nonce read on every chain of this cohort. Chains with
+ * different nonces need their own signed operation. Its callData is the
+ * atomic batch encoded by
  * `encodeSliceWalletChangeCallData`.
  */
 export const prepareSliceWalletAccountChange = async ({
@@ -114,46 +104,4 @@ export const prepareSliceWalletAccountChange = async ({
     groupOf,
     nonce
   })
-}
-
-/**
- * The operations a new change needs (`prepareSliceWalletAccountChange`), at
- * the next nonce of its signer's key in `log`.
- */
-export const prepareSliceWalletRotation = ({
-  authority,
-  log,
-  ...change
-}: Omit<Parameters<typeof prepareSliceWalletAccountChange>[0], "nonce"> & {
-  authority: SliceWalletRotationAuthority
-  log: SliceWalletRotationLog
-}) =>
-  prepareSliceWalletAccountChange({
-    ...change,
-    nonce: getSliceWalletRotationNextNonce({
-      authority,
-      entries: log.entries
-    })
-  })
-
-/**
- * Signs each group once, one prompt after another, and appends the change
- * to the log. `sign` returns the operation's full signature, as Kernel reads
- * it, over the group's chain-agnostic `hash`.
- */
-export const signSliceWalletRotation = async ({
-  groups,
-  log,
-  sign
-}: {
-  groups: readonly SliceWalletReplayableOperationGroup[]
-  log: SliceWalletRotationLog
-  sign: (group: SliceWalletReplayableOperationGroup) => Promise<Hex>
-}) => {
-  const signatures = new Map<string, Hex>()
-  for (const group of groups) signatures.set(group.group, await sign(group))
-  return appendSliceWalletRotationEntry(
-    log,
-    createSliceWalletRotationEntry({ groups, signatures })
-  )
 }

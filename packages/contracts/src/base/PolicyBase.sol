@@ -7,6 +7,8 @@
 // - Implements Kernel v4's isInitialized(address) lifecycle interface by tracking
 //   the number of installed permissions per smart account.
 // - Defines lifecycle errors locally because Kernel v4's IModule does not declare them.
+// - Counts each account/permission once, including explicit reinstalls that
+//   repair retained state after Kernel ignored a failed uninstall callback.
 pragma solidity ^0.8.0;
 
 import {IPolicy} from "src/interfaces/IERC7579Modules.sol";
@@ -14,6 +16,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 
 abstract contract PolicyBase is IPolicy {
     mapping(address smartAccount => uint256 installationCount) private _installations;
+    mapping(bytes32 id => mapping(address smartAccount => bool)) private _installed;
 
     error AlreadyInitialized(address smartAccount);
     error NotInitialized(address smartAccount);
@@ -22,13 +25,17 @@ abstract contract PolicyBase is IPolicy {
         bytes32 id = bytes32(data[0:32]);
         bytes calldata _data = data[32:];
         _policyOninstall(id, _data);
-        _installations[msg.sender]++;
+        if (!_installed[id][msg.sender]) {
+            _installed[id][msg.sender] = true;
+            _installations[msg.sender]++;
+        }
     }
 
     function onUninstall(bytes calldata data) external payable {
         bytes32 id = bytes32(data[0:32]);
         bytes calldata _data = data[32:];
         _policyOnUninstall(id, _data);
+        delete _installed[id][msg.sender];
         _installations[msg.sender]--;
     }
 

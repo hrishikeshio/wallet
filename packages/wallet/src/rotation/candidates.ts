@@ -257,10 +257,7 @@ export const planSliceWalletAccountChangeReplay = ({
       ...operations
     ])
     const burned = new Map<bigint, bigint>()
-    for (const key of getSliceWalletRotationEntryBurns({
-      ...candidate,
-      operations: []
-    }))
+    for (const key of getSliceWalletRotationEntryBurns(candidate))
       burned.set(key, (burned.get(key) ?? 0n) + 1n)
     const most = burnsByNonce.get(candidate.nonce) ?? new Map<bigint, bigint>()
     for (const [key, count] of burned)

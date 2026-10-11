@@ -44,7 +44,11 @@ import {
   type SliceKernelClient,
   type SliceWalletRecoveryGuardians
 } from "./protocol/index"
-import { resolveSliceWalletDeployment } from "./protocol/kernel"
+import {
+  getKernelPermissionValidationId,
+  kernelValidationInfoAbi,
+  resolveSliceWalletDeployment
+} from "./protocol/kernel"
 import {
   buildRecoveryProposalCall,
   buildRecoveryRotationCalls,
@@ -54,6 +58,7 @@ import {
   prepareSliceWalletRecoveryExecution,
   sliceWalletRecoveryOperationGas
 } from "./recovery"
+import { isSliceWalletRecoveryAuthorityActive } from "./recoveryAuthority"
 import {
   check,
   recoveryLinkCheckLength as checkLength,
@@ -626,39 +631,61 @@ export const readSliceWalletRecoveryRequestState = async ({
 }): Promise<SliceWalletRecoveryRequestChainState> => {
   const operations = getSliceWalletRecoveryRequestOperations(request)
   const read = { account: request.account, client }
-  const [recoveryGuardians, configurationEpoch, sequence, proposal, timelock] =
-    await Promise.all([
-      readSliceWalletRecoveryGuardians({
-        ...read,
-        permissionId: request.permissionId,
-        signerModule: operations.signerModule
-      }),
-      readSliceWalletRecoveryConfigurationEpoch({
-        ...read,
-        permissionId: request.permissionId,
-        signerModule: operations.signerModule
-      }),
-      getAction(
-        client,
-        readContract,
-        "readContract"
-      )({
-        abi: entryPoint09Abi,
-        address: entryPoint09Address,
-        args: [request.account, nonceKeyOf(request.nonce)],
-        functionName: "getNonce"
-      }),
-      getRecoveryState({
-        ...read,
-        ...operations.proposal,
-        permissionId: request.permissionId
-      }).then(({ status }) => status),
-      getRecoveryConfig({ ...read, permissionId: request.permissionId })
-    ])
+  const [
+    recoveryGuardians,
+    configurationEpoch,
+    sequence,
+    proposal,
+    timelock,
+    validation
+  ] = await Promise.all([
+    readSliceWalletRecoveryGuardians({
+      ...read,
+      permissionId: request.permissionId,
+      signerModule: operations.signerModule
+    }),
+    readSliceWalletRecoveryConfigurationEpoch({
+      ...read,
+      permissionId: request.permissionId,
+      signerModule: operations.signerModule
+    }),
+    getAction(
+      client,
+      readContract,
+      "readContract"
+    )({
+      abi: entryPoint09Abi,
+      address: entryPoint09Address,
+      args: [request.account, nonceKeyOf(request.nonce)],
+      functionName: "getNonce"
+    }),
+    getRecoveryState({
+      ...read,
+      ...operations.proposal,
+      permissionId: request.permissionId
+    }).then(({ status }) => status),
+    getRecoveryConfig({ ...read, permissionId: request.permissionId }),
+    getAction(
+      client,
+      readContract,
+      "readContract"
+    )({
+      abi: kernelValidationInfoAbi,
+      address: request.account,
+      args: [getKernelPermissionValidationId(request.permissionId)],
+      functionName: "validationInfo"
+    })
+  ])
+  const active = isSliceWalletRecoveryAuthorityActive({
+    chainId,
+    factoryVersion: request.factoryVersion,
+    signerModule: operations.signerModule,
+    validation
+  })
   const status =
     proposal === "executed"
       ? "executed"
-      : proposal === "cancelled"
+      : !active || proposal === "cancelled"
         ? "cancelled"
         : proposal === "pending"
           ? "proposed"

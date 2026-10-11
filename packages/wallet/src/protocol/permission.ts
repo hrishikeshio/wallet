@@ -21,6 +21,7 @@ import {
   encodeKernelPermissionUninstallCalls,
   getKernelPermissionInstalls
 } from "./kernel/permission"
+import { getKernelPermissionDetachedCleanupCalls } from "./kernel/permissionCleanup"
 import {
   getKernelPermissionInstallState,
   getKernelPermissionKeyState,
@@ -416,7 +417,14 @@ export const buildSliceWalletPermissionInstallCalls = async ({
   return {
     calls: state.installed
       ? []
-      : [encodePermissionInstallCall(account, permission)],
+      : [
+          ...(await getKernelPermissionDetachedCleanupCalls({
+            account,
+            client,
+            permission
+          })),
+          encodePermissionInstallCall(account, permission)
+        ],
     permissionId: permission.id
   }
 }

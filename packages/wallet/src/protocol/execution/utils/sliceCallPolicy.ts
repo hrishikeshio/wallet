@@ -49,6 +49,7 @@ import {
   kernelTimelockPolicyCancelAbi,
   kernelTimelockPolicyCreateProposalAbi
 } from "./slicePaymasterAbis"
+import { isAcceptedPermissionCleanupCall } from "./slicePermissionCleanup"
 import { getSliceSmartAccountCalls } from "./sliceSmartAccountCalls"
 import { maxAcceptedSliceCallsPerBatch } from "./sliceUserOperationLimits"
 
@@ -443,11 +444,25 @@ export const isAcceptedSliceRecoveryProposalCall = (
  */
 export const isAcceptedSliceRotationCall = (
   call: SliceSmartAccountCall,
-  { chainId, sender }: { chainId: number; sender: Address }
+  {
+    chainId,
+    followingCalls = [],
+    sender
+  }: {
+    chainId: number
+    followingCalls?: readonly SliceSmartAccountCall[]
+    sender: Address
+  }
 ) =>
   isAcceptedWebAuthnRootLifecycleCall({ call }) ||
   isAcceptedRecoveryTimelockCancelCall({ call, sender }) ||
-  isAcceptedRotationPermissionCall({ call, chainId, sender })
+  isAcceptedRotationPermissionCall({ call, chainId, sender }) ||
+  isAcceptedPermissionCleanupCall({
+    call,
+    followingCalls,
+    isAcceptedInstallCall: (installCall) =>
+      isAcceptedRotationPermissionCall({ call: installCall, chainId, sender })
+  })
 
 /**
  * Classifies a call against the static Slice policy. Dynamic slicer-address
@@ -459,11 +474,13 @@ export const classifySliceSmartAccountCall = (
     acceptedTokenApprovalSpenders = [],
     allowAccountAdministration,
     chainId,
+    followingCalls = [],
     sender
   }: {
     acceptedTokenApprovalSpenders?: readonly Address[]
     allowAccountAdministration: boolean
     chainId: number
+    followingCalls?: readonly SliceSmartAccountCall[]
     sender: Address
   }
 ): SmartAccountCallClassification => {
@@ -471,7 +488,16 @@ export const classifySliceSmartAccountCall = (
     allowAccountAdministration &&
     (isAcceptedAccountValidationManagementCall({ call, sender }) ||
       isAcceptedWebAuthnRootLifecycleCall({ call }) ||
-      isAcceptedRecoveryTimelockCancelCall({ call, sender }))
+      isAcceptedRecoveryTimelockCancelCall({ call, sender }) ||
+      isAcceptedPermissionCleanupCall({
+        call,
+        followingCalls,
+        isAcceptedInstallCall: (installCall) =>
+          isAcceptedAccountValidationManagementCall({
+            call: installCall,
+            sender
+          })
+      }))
   ) {
     return "account"
   }
@@ -525,8 +551,11 @@ export const classifySliceSmartAccountCallsBatch = (
     return { status: "rejected", reason: "too_many_calls" }
   }
 
-  const classifications = calls.map((call) =>
-    classifySliceSmartAccountCall(call, context)
+  const classifications = calls.map((call, index) =>
+    classifySliceSmartAccountCall(call, {
+      ...context,
+      followingCalls: calls.slice(index + 1)
+    })
   )
   if (classifications.includes("invalid")) {
     return { status: "rejected", reason: "invalid_call" }

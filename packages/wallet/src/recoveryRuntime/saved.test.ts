@@ -9,6 +9,7 @@ import {
 import { base, mainnet } from "viem/chains"
 import {
   buildRecoveryRotationCalls,
+  getSliceWalletRecoveryNonceKey,
   prepareSliceWalletRecoveryExecution,
   prepareSliceWalletRecoveryProposal
 } from "../recovery"
@@ -35,11 +36,7 @@ const request = ((): SliceWalletRecoverySessionRequest => {
       publicKey: temporaryCredential.credentialPublicKey
     }),
     chainIds: [mainnet.id, base.id],
-    log: {
-      account,
-      creation: { account, factory: account, factoryData: "0x00" },
-      entries: []
-    },
+    nonce: getSliceWalletRecoveryNonceKey("0x12345678") << 64n,
     permissionId: "0x12345678"
   })
   const [execution] = prepareSliceWalletRecoveryExecution({

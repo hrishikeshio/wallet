@@ -259,11 +259,7 @@ export const getSliceWalletAccountChangeScope = ({
       sender: account
     }))
       addKey(key)
-    for (const key of getSliceWalletRotationEntryBurns({
-      callData,
-      nonce,
-      operations: []
-    }))
+    for (const key of getSliceWalletRotationEntryBurns({ callData }))
       addKey(key)
     let calls: ReturnType<typeof decodeKernelCalls>
     try {
@@ -370,7 +366,7 @@ type StateRead = {
     | { type: "timelock"; permissionId: Hex }
     | { type: "timelockEpoch"; permissionId: Hex }
     | { type: "signerEpoch" }
-    | { type: "module" }
+    | { type: "module"; permissionId: Hex }
     | { type: "proposal"; nonce: bigint; permissionId: Hex }
   target: Address
 }
@@ -435,7 +431,7 @@ const planStateRead = (
           | "status"
           | "timelockConfig"
           | "weightedStorage",
-        kind: StateRead["kind"] = { type: "module" }
+        kind: StateRead["kind"] = { type: "module", permissionId }
       ) =>
         read(target, kind, {
           abi: stateAbi,
@@ -492,7 +488,7 @@ const planStateRead = (
     ...scope.guardians.map(({ guardian, permissionId }) =>
       read(
         weightedEcdsaSigner,
-        { type: "module" },
+        { type: "module", permissionId },
         {
           abi: stateAbi,
           args: [guardian, policyId(permissionId), account],
@@ -687,11 +683,13 @@ export const encodeSliceWalletAccountStateRead = ({
                 // A reinstall can restore the same permission with another
                 // selector generation. Compare its actual module configuration.
                 parts.push(
-                  encodeFunctionResult({
-                    abi: stateAbi,
-                    functionName: "validationInfo",
-                    result: { ...info, nonce: 0 }
-                  })
+                  info.installed
+                    ? encodeFunctionResult({
+                        abi: stateAbi,
+                        functionName: "validationInfo",
+                        result: { ...info, nonce: 0 }
+                      })
+                    : "0x"
                 )
                 continue
               }
@@ -776,6 +774,13 @@ export const encodeSliceWalletAccountStateRead = ({
                 data,
                 functionName: "proposals"
               })
+              if (
+                permissions.get(kind.permissionId.toLowerCase())?.installed ===
+                false
+              ) {
+                parts.push("0x")
+                continue
+              }
               const { epoch: current, installed } = timelock(kind.permissionId)
               if (current === undefined || installed === undefined) {
                 // Its timelock wasn't read (a permission every install
@@ -809,7 +814,16 @@ export const encodeSliceWalletAccountStateRead = ({
             `A view of the account's state is unreadable (${kind.type}).`
           )
         }
-        parts.push(data.toLowerCase() as Hex)
+        // Kernel can ignore failed module cleanup. Detached storage is kept
+        // readable for repair, but it grants no current account authority.
+        // Every new installation still has to validate on each actual chain.
+        parts.push(
+          "permissionId" in kind &&
+            permissions.get(kind.permissionId.toLowerCase())?.installed ===
+              false
+            ? "0x"
+            : (data.toLowerCase() as Hex)
+        )
       }
       return {
         chainId,

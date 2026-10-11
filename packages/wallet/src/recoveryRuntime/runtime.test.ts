@@ -52,6 +52,7 @@ import {
 import {
   getKernelReplayableRootNonceKey,
   kernelEntryPointNonceAbi,
+  kernelValidationInfoAbi,
   kernelWebAuthnValidatorLifecycleAbi,
   resolveSliceWalletDeployment,
   sliceWalletKernelV4Ep09R1DeploymentProfileId,
@@ -213,7 +214,7 @@ const unpack = (packed: {
  * EntryPoint's nonces and `handleOps`, KernelFactory's deployment, the root
  * validator's key, TimelockPolicy's proposals and the guardian signer. It
  * validates what a recovery relies on (nonces, a proposal's window, a
- * creation that charges nothing) and logs what reconstruction reads back.
+ * creation that charges nothing) and bounded guardian/deployment discovery.
  * Every request must pass the policy of Slice ID's RPC.
  */
 const createChain = ({
@@ -259,7 +260,12 @@ const createChain = ({
   const sent: string[] = []
   /** The operations each `handleOps` ran, in order. */
   const operations: SliceWalletReplayableUserOperation[] = []
-  const faults = { unreachableDeploys: 0, unreachableSends: 0 }
+  const faults = {
+    unreachableDeploys: 0,
+    unreachableSends: 0,
+    unreadableRecoveryAuthority: false,
+    recoveryAuthority: true
+  }
   const proposalKey = (callData: Hex, nonce: bigint) =>
     `${callData.toLowerCase()}:${nonce}`
 
@@ -470,6 +476,27 @@ const createChain = ({
   }
 
   const call = ({ data, to }: { data: Hex; to: Address }): Hex => {
+    if (isAddressEqual(to, account)) {
+      if (!deployed) return "0x"
+      if (faults.unreadableRecoveryAuthority) return "0x"
+      const decoded = decodeFunctionData({ abi: kernelValidationInfoAbi, data })
+      if (decoded.functionName !== "validationInfo")
+        throw new Error("Unexpected account view.")
+      return encodeFunctionResult({
+        abi: kernelValidationInfoAbi,
+        functionName: "validationInfo",
+        result: {
+          nonce: 1,
+          installed: faults.recoveryAuthority && guardians !== null,
+          scopedExecutionHook: zeroAddress,
+          signer: signerModule,
+          policies: [
+            deployment.manifest.contracts.callPolicy.address,
+            deployment.manifest.contracts.timelockPolicy.address
+          ]
+        }
+      })
+    }
     if (
       !isAddressEqual(to, entryPoint09Address) &&
       !isAddressEqual(to, sliceWalletTimelockPolicyAddress) &&
@@ -1069,6 +1096,75 @@ describe("recovery runtime", () => {
     expect(runtime.chainIds).toEqual([mainnet.id, base.id])
     expect(runtime.authorizationChainId).toBe(mainnet.id)
     expect(runtime.walletChainId).toBe(base.id)
+  })
+
+  it("rejects orphaned initialized recovery storage before creating a passkey or sending", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    for (const chain of chains) chain.deploy()
+    chains[1].faults.recoveryAuthority = false
+    const createReplacementCredential = mock(async () => replacement)
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { createReplacementCredential }),
+      source: keySource
+    })
+    await expect(runtime.propose()).rejects.toThrow("Recovery")
+    expect(createReplacementCredential).toHaveBeenCalledTimes(0)
+    for (const chain of chains) expect(chain.sent).toEqual([])
+  })
+
+  it("treats a revoked permission as cancelled even when module data and epochs remain", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    for (const chain of chains) chain.deploy()
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains),
+      source: keySource
+    })
+    await runtime.propose()
+    chains[1].faults.recoveryAuthority = false
+    advanceAll(chains, delay + 10n)
+    await expect(runtime.execute()).rejects.toBeInstanceOf(
+      SliceWalletRecoveryCancelledError
+    )
+    expect(chains[1].sent).toEqual(["handleOps"])
+  })
+
+  it("keeps an unreadable deployed permission unavailable and retries without cancelling", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    for (const chain of chains) chain.deploy()
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains),
+      source: keySource
+    })
+    await runtime.propose()
+    chains[1].faults.unreadableRecoveryAuthority = true
+    advanceAll(chains, delay + 10n)
+    await expect(runtime.getStatus()).rejects.toThrow(
+      "The recovery permission authority could not be read."
+    )
+    await expect(runtime.execute()).rejects.toThrow(
+      "The recovery permission authority could not be read."
+    )
+    expect(chains[1].sent).toEqual(["handleOps"])
+
+    chains[1].faults.unreadableRecoveryAuthority = false
+    const status = await runtime.getStatus()
+    expect(status.cancelled).toBe(false)
+    expect(status.chains.map(({ request }) => request)).toEqual([
+      "executable",
+      "executable"
+    ])
+    await runtime.execute()
+    for (const chain of chains)
+      expect(chain.sent).toEqual(["handleOps", "handleOps"])
   })
 
   it("proposes with one signature for every chain, deploying where missing, then executes it pre-signed", async () => {

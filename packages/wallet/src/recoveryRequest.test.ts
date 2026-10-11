@@ -11,6 +11,10 @@ import { privateKeyToAccount } from "viem/accounts"
 import { decodeKernelCalls } from "./kernel/execution"
 import { encodeSliceWalletRecoveryGuardianSignature } from "./protocol/index"
 import {
+  getKernelPermissionValidationId,
+  resolveSliceWalletDeployment
+} from "./protocol/kernel"
+import {
   buildRecoveryRotationCalls,
   getSliceWalletRecoveryNonceKey
 } from "./recovery"
@@ -372,11 +376,18 @@ describe("a request's chain state", () => {
     getSliceWalletRecoveryRequestOperations(request).signerModule
   /** A chain where the account's sequence stands at `sequence`. */
   const chain = ({
+    authority = "active",
     delay = 259_200,
     epoch = request.configurationEpoch,
     proposal = 0,
     sequence
   }: {
+    authority?:
+      | "active"
+      | "removed"
+      | "foreignSigner"
+      | "foreignPolicy"
+      | "unreadable"
     /** The timelock's delay; null when none is installed. */
     delay?: number | null
     epoch?: bigint
@@ -393,6 +404,31 @@ describe("a request's chain state", () => {
         args: readonly unknown[]
         functionName: string
       }) => {
+        if (functionName === "validationInfo") {
+          expect(address).toBe(request.account)
+          expect(args).toEqual([
+            getKernelPermissionValidationId(request.permissionId)
+          ])
+          if (authority === "unreadable")
+            throw new Error("Authority unavailable.")
+          const { contracts } = resolveSliceWalletDeployment({
+            chainId: 1,
+            factoryVersion: request.factoryVersion
+          }).manifest
+          return {
+            installed: authority !== "removed",
+            nonce: 1,
+            policies: [
+              authority === "foreignPolicy"
+                ? mallory.address
+                : contracts.callPolicy.address,
+              contracts.timelockPolicy.address
+            ],
+            scopedExecutionHook: request.account,
+            signer:
+              authority === "foreignSigner" ? mallory.address : signerModule
+          }
+        }
         if (functionName === "getNonce") {
           expect(args).toEqual([request.account, request.nonce >> 64n])
           return ((request.nonce >> 64n) << 64n) | sequence
@@ -414,6 +450,28 @@ describe("a request's chain state", () => {
     }) as never
   const state = (client: never) =>
     readSliceWalletRecoveryRequestState({ chainId: 1, client, request })
+
+  it("refuses approvals when module storage survives revoked or replaced Kernel authority", async () => {
+    for (const authority of [
+      "removed",
+      "foreignSigner",
+      "foreignPolicy"
+    ] as const) {
+      const read = await state(chain({ authority, sequence: 4n }))
+      expect(read.recoveryGuardians).not.toBeNull()
+      expect(read.delaySec).toBe(259_200)
+      expect(read.status).toBe("cancelled")
+    }
+    // An unreadable permission is not definite proof of cancellation.
+    await expect(
+      state(chain({ authority: "unreadable", sequence: 4n }))
+    ).rejects.toThrow("Authority unavailable")
+    // Executed proposals retain their completed result after revocation.
+    expect(
+      (await state(chain({ authority: "removed", proposal: 2, sequence: 6n })))
+        .status
+    ).toBe("executed")
+  })
 
   it("tells waiting, proposed, executed and cancelled apart", async () => {
     const waiting = await state(chain({ sequence: 4n }))

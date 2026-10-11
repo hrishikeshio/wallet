@@ -13,8 +13,9 @@ const proposal = {
 
 describe("weighted P-256 proposal fingerprint", () => {
   test("matches a stable regression vector", () => {
+    // The domain uses the current manifest's deterministic WeightedP256Signer.
     expect(hashSliceWalletWeightedP256Proposal(proposal)).toBe(
-      "0xc0a42e1c690114dcb638d0ab28f0b622908577e256a8d829b3e15eeab48e0b69"
+      "0x7493e61730748187c915b91ed7bbbf3109c2e51d1f8e1391deaaef9d63d8315a"
     )
   })
 

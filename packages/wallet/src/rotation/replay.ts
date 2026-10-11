@@ -239,16 +239,23 @@ export const verifySliceWalletAccountChangeReplay = async ({
       state: SliceWalletAccountState
       status: "verified"
     }
-  | { ran: boolean; reason: string; status: "unverified" }
+  | {
+      exhausted: boolean
+      ran: boolean
+      reason: string
+      status: "unverified"
+    }
 > => {
   if (slots.length > sliceWalletAccountChangeReplayLimit)
     return {
+      exhausted: false,
       ran: false,
       reason: `The chain misses ${slots.length} changes, more than the ${sliceWalletAccountChangeReplayLimit} one sync replays.`,
       status: "unverified"
     }
   if (slots.some((candidates) => candidates.length === 0))
     return {
+      exhausted: false,
       ran: false,
       reason: "No operation is kept for a change the chain misses.",
       status: "unverified"
@@ -302,6 +309,7 @@ export const verifySliceWalletAccountChangeReplay = async ({
     if (next !== null) queue.push({ choice: next, length })
   }
   return {
+    exhausted: queue.length > 0,
     ran: queue.length > 0 ? false : ran,
     reason:
       queue.length > 0

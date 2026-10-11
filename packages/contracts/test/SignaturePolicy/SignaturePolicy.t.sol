@@ -9,9 +9,16 @@ contract DenySignaturePolicyTest is Test {
     bytes32 private constant ID = bytes32(bytes4(0xa9910001));
     DenySignaturePolicy private policy;
 
-    function setUp() public { policy = new DenySignaturePolicy(); }
+    function setUp() public {
+        policy = new DenySignaturePolicy();
+    }
 
-    function testFuzz_TransactionsPassAndMessagesNeverPass(PackedUserOperation calldata op, address requester, bytes32 hash, bytes calldata signature) public {
+    function testFuzz_TransactionsPassAndMessagesNeverPass(
+        PackedUserOperation calldata op,
+        address requester,
+        bytes32 hash,
+        bytes calldata signature
+    ) public {
         policy.onInstall(abi.encodePacked(ID));
         assertTrue(policy.isInitialized(address(this)));
         assertTrue(policy.isModuleType(5));
@@ -21,7 +28,6 @@ contract DenySignaturePolicyTest is Test {
 
     function testReinstallKeepsMessagesDenied() public {
         policy.onInstall(abi.encodePacked(ID));
-        vm.expectRevert(DenySignaturePolicy.AlreadyInstalled.selector);
         policy.onInstall(abi.encodePacked(ID));
         policy.onUninstall(abi.encodePacked(ID));
         assertFalse(policy.isInitialized(address(this)));

@@ -109,6 +109,44 @@ contract SliceCallPolicyTest is Test {
         assertEq(policy.usedIds(WALLET), 1);
     }
 
+    function testValidationReadsOnlyAccountAssociatedSlots() public {
+        Permission[] memory rules = _rules(SELECTOR, TARGET);
+        // Exercise the last ERC-7562 associated offset, not only a small payload.
+        rules[0].rules[0].condition = ParamCondition.ONE_OF;
+        rules[0].rules[0].params = new bytes32[](120);
+        rules[0].rules[0].params[0] = bytes32(uint256(10));
+        _install(WALLET, rules);
+        bytes32 permissionHash = keccak256(abi.encodePacked(bytes1(0), TARGET, SELECTOR));
+        bytes32 payloadSlot = keccak256(abi.encode(WALLET, keccak256(abi.encodePacked(ID, permissionHash))));
+        assertEq(policy.encodedPermissions(ID, permissionHash, WALLET).length, 4_096);
+        // usedIds is storage slot 0; status is the mapping at slot 1.
+        bytes32 statusSlot = keccak256(abi.encode(WALLET, keccak256(abi.encode(ID, uint256(1)))));
+        vm.record();
+        _check(WALLET, SELECTOR, TARGET, 10);
+        (bytes32[] memory reads,) = vm.accesses(address(policy));
+        bool reachedLastSlot;
+        for (uint256 i; i < reads.length; i++) {
+            if (reads[i] == statusSlot) continue;
+            assertGe(uint256(reads[i]), uint256(payloadSlot));
+            assertLe(uint256(reads[i]) - uint256(payloadSlot), 128);
+            reachedLastSlot = reachedLastSlot || uint256(reads[i]) == uint256(payloadSlot) + 128;
+        }
+        assertTrue(reachedLastSlot);
+        vm.prank(WALLET);
+        policy.onUninstall(abi.encodePacked(ID));
+        for (uint256 i; i <= 128; i++) {
+            assertEq(vm.load(address(policy), bytes32(uint256(payloadSlot) + i)), bytes32(0));
+        }
+    }
+
+    function testRejectsOneRuleOutsideAssociatedStorageRange() public {
+        Permission[] memory rules = _rules(SELECTOR, TARGET);
+        rules[0].rules[0].condition = ParamCondition.ONE_OF;
+        rules[0].rules[0].params = new bytes32[](121);
+        vm.expectRevert(SliceCallPolicy.ConfigurationTooLarge.selector);
+        _install(WALLET, rules);
+    }
+
     function _rules(bytes4 selector, address target) private pure returns (Permission[] memory rules) {
         rules = new Permission[](1);
         ParamRule[] memory params = new ParamRule[](1);

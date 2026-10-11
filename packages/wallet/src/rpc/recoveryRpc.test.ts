@@ -20,8 +20,7 @@ import { getKernelPermissionValidationId } from "../protocol/kernel/permissionSt
 import { parseJsonRpcPayload } from "./readPayload"
 import {
   isSliceWalletRecoveryDiscoveryLogFilter,
-  isSliceWalletRecoveryRawTransaction,
-  sliceWalletRotationLogBlockSpan
+  isSliceWalletRecoveryRawTransaction
 } from "./recoveryRpc"
 
 const signer = privateKeyToAccount(`0x${"33".repeat(32)}`)
@@ -317,11 +316,11 @@ describe("finding a recovery wallet's accounts through Slice's RPC", () => {
     ).not.toBeNull()
   })
 
-  it("queries one account's operations, one operation and one direct deployment", () => {
+  it("queries one operation and one deployment, refusing sender-wide history", () => {
     const operations = {
       address: entryPoint09Address,
       fromBlock: "0x100",
-      toBlock: numberToHex(0x100n + sliceWalletRotationLogBlockSpan - 1n),
+      toBlock: "0x200",
       topics: encodeEventTopics({
         abi: [getAbiItem({ abi: entryPoint09Abi, name: "UserOperationEvent" })],
         args: { sender: account }
@@ -343,19 +342,19 @@ describe("finding a recovery wallet's accounts through Slice's RPC", () => {
         pad(account, { size: 32 })
       ]
     }
-    for (const filter of [operations, operation, direct])
+    for (const filter of [operation, direct])
       expect(isSliceWalletRecoveryDiscoveryLogFilter(filter as never)).toBe(
         true
       )
     for (const filter of [
-      // One account's operations over its whole history at once, or a
-      // window wider than the bound, or reversed.
+      // Sender-wide operation history is not required by live-state replay.
+      operations,
       { ...operations, fromBlock: "earliest", toBlock: "latest" },
       { ...operations, fromBlock: "0x0", toBlock: "latest" },
       {
         ...operations,
         fromBlock: "0x0",
-        toBlock: numberToHex(sliceWalletRotationLogBlockSpan)
+        toBlock: "0x7a120"
       },
       { ...operations, fromBlock: "0x200", toBlock: "0x100" },
       // Every operation of every account.
@@ -367,10 +366,12 @@ describe("finding a recovery wallet's accounts through Slice's RPC", () => {
         ...direct,
         topics: [toEventSelector("Upgraded(address)"), direct.topics[1]]
       }
-    ])
+    ]) {
       expect(isSliceWalletRecoveryDiscoveryLogFilter(filter as never)).toBe(
         false
       )
+      expect(request("eth_getLogs", [filter])).toBeNull()
+    }
   })
 
   it("queries one guardian's additions to WeightedECDSASigner", () => {

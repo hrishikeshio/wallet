@@ -2,7 +2,12 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "dependsOn": ["test:inputs", "test:e2e:two-chain", "test:fork"]
+      "dependsOn": [
+        "test:inputs",
+        "test:e2e:two-chain",
+        "test:e2e:account-changes",
+        "test:fork"
+      ]
     },
     "admit:canary": {
       "cache": false,
@@ -38,6 +43,10 @@
     "test:fork": {
       "dependsOn": ["test:inputs", "@slice/contracts#test:inputs"],
       "env": ["SLICEGLOBAL_INTERNAL_ALCHEMY_ID"]
+    },
+    "test:e2e:account-changes": {
+      "dependsOn": ["test:inputs", "@slice/contracts#test:inputs"],
+      "env": ["ROTATION_E2E_RPC_PORT_A", "ROTATION_E2E_RPC_PORT_B"]
     }
   }
 }

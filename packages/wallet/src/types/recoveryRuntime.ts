@@ -177,7 +177,7 @@ export type SliceWalletRecoveryFunding = {
 
 /**
  * One chain a recovery rotates the root on: its reads, and the payer that
- * deploys the account there, replays its log and sends its operations.
+ * deploys the account there and sends its operations against live state.
  */
 export type SliceWalletRecoveryChain = {
   /**

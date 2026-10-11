@@ -32,27 +32,3 @@ export class SliceWalletRotationRelayRequiredError extends Error {
     this.name = "SliceWalletRotationRelayRequiredError"
   }
 }
-
-/**
- * Raised when a chain's history of the account's replayable operations
- * can't be read whole: a read failed, the account has code but no
- * deployment to start from, an operation isn't a rotation, or the
- * EntryPoint's nonces count more than was read. Nothing is trusted from, or
- * sent to, that chain.
- */
-export class SliceWalletRotationHistoryError extends Error {
-  readonly chainId: number | undefined
-  constructor(message: string, chainId?: number) {
-    super(message)
-    this.chainId = chainId
-    this.name = "SliceWalletRotationHistoryError"
-  }
-}
-
-/** Raised when the chains trusted to anchor the log disagree with each other. */
-export class SliceWalletRotationForkError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = "SliceWalletRotationForkError"
-  }
-}

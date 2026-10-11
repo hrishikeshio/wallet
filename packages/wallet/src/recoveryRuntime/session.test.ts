@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import {
   buildRecoveryRotationCalls,
+  getSliceWalletRecoveryNonceKey,
   prepareSliceWalletRecoveryExecution,
   prepareSliceWalletRecoveryProposal
 } from "../recovery"
@@ -67,11 +68,7 @@ const createRequest = (
     account,
     calls: buildRecoveryRotationCalls(replacement),
     chainIds: [1, 8453],
-    log: {
-      account,
-      creation: { account, factory: account, factoryData: "0x00" },
-      entries: []
-    },
+    nonce: getSliceWalletRecoveryNonceKey(permissionId) << 64n,
     permissionId
   })
   const [execution] = prepareSliceWalletRecoveryExecution({

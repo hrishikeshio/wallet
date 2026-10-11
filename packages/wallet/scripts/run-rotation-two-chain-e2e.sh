@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# The rotation log and recovery end to end on two Anvil chains seeded with
-# Slice's Kernel v4 contracts: one replayable signature for both, a
-# deployment where the account is missing, a replay from chain data alone,
-# and recovery by a key and by two wallets.
+# Live-state account alignment and recovery on two Anvil chains seeded with
+# Slice's Kernel v4 contracts: bounded signed-candidate replay, deployment
+# where an account is missing, and recovery by a key and by two wallets.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

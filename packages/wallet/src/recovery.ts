@@ -43,6 +43,7 @@ import {
   encodeKernelInstallPackagesCall,
   encodeKernelPermissionSignature,
   encodeKernelPermissionUninstallCalls,
+  getKernelPermissionDetachedCleanupCalls,
   getKernelPermissionInstalls,
   kernelAccountAbi,
   kernelDummyEcdsaSignature,
@@ -55,7 +56,6 @@ import {
   sliceWalletTimelockPolicyConfigAbi
 } from "./protocol/recoveryAbi"
 import { createSliceWalletRootValidator } from "./rootValidator"
-import { getSliceWalletRotationNextNonce } from "./rotation/log"
 import {
   getSliceWalletRotationNonceKey,
   prepareSliceWalletReplayableOperationGroups
@@ -69,10 +69,7 @@ import type {
   SliceWalletRecoveryProposal
 } from "./types/recovery"
 import type { SliceWalletRegistryCredential } from "./types/registry"
-import type {
-  SliceWalletReplayableUserOperation,
-  SliceWalletRotationLog
-} from "./types/rotation"
+import type { SliceWalletReplayableUserOperation } from "./types/rotation"
 
 const getRecoveryProposalStatus = (
   status: number
@@ -402,6 +399,11 @@ export const buildRecoveryPermissionInstallCalls = async ({
     calls: installed
       ? []
       : [
+          ...(await getKernelPermissionDetachedCleanupCalls({
+            account,
+            client,
+            permission
+          })),
           {
             data: encodeKernelInstallPackagesCall(
               getKernelPermissionInstalls(permission)
@@ -608,20 +610,21 @@ export const prepareSliceWalletRecoveryProposal = ({
   account,
   calls,
   chainIds,
-  log,
+  nonce,
   permissionId
 }: {
   account: Address
   /** What the execution will run: the rotation of the root. */
   calls: readonly SliceWalletRecoveryCall[]
   chainIds: readonly number[]
-  log: SliceWalletRotationLog
+  /** Current EntryPoint nonce of this permission, read on the cohort. */
+  nonce: bigint
   permissionId: Hex
 }) => {
-  const nonce = getSliceWalletRotationNextNonce({
-    authority: { kind: "permission", permissionId },
-    entries: log.entries
-  })
+  if (nonce >> 64n !== getSliceWalletRecoveryNonceKey(permissionId))
+    throw new Error("The recovery nonce belongs to another validation key.")
+  if ((nonce & ((1n << 64n) - 1n)) === (1n << 64n) - 1n)
+    throw new Error("The recovery nonce has no remaining execution sequence.")
   const proposal: SliceWalletRecoveryProposal = {
     callData: encodeKernelCalls(calls),
     nonce: nonce + 1n

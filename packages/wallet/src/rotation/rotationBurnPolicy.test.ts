@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { type Address, encodeFunctionData, type Hex, numberToHex } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { encodeKernelCalls } from "../kernel/execution"
 import { sliceKernelTimelockPolicyAddress } from "../protocol/execution/utils/sliceKernelAddresses"
 import { kernelTimelockPolicyCancelAbi } from "../protocol/execution/utils/slicePaymasterAbis"
 import { isAcceptedSliceRotationUserOperation } from "../protocol/execution/utils/sliceUserOperationPolicy"
@@ -45,14 +44,15 @@ const cancel = {
 }
 type Call = { data: Hex; to: Address; value: bigint }
 
-/** A root change of `calls`, with its record unless told otherwise. */
-const accepts = (calls: readonly Call[], { record = true } = {}) =>
+/** A root change that contains exactly these atomic calls. */
+const accepts = (calls: readonly Call[]) =>
   isAcceptedSliceRotationUserOperation({
     chainId: 8453,
     userOperation: {
-      callData: record
-        ? encodeSliceWalletChangeCallData({ calls, nonce: rootKey << 64n })
-        : encodeKernelCalls(calls),
+      callData: encodeSliceWalletChangeCallData({
+        calls,
+        nonce: rootKey << 64n
+      }),
       nonce: numberToHex(rootKey << 64n),
       sender
     }
@@ -71,9 +71,6 @@ describe("burning a recovery key's next sequence", () => {
   test("is admitted for a permission rotation key, at the EntryPoint only", () => {
     expect(accepts([cancel, burn(recoveryKey)])).toBe(true)
     expect(accepts([burn(recoveryKey)])).toBe(true)
-    // No logging call is required to admit an authenticated nonce burn.
-    expect(accepts([cancel, burn(recoveryKey)], { record: false })).toBe(true)
-    expect(accepts([burn(recoveryKey)], { record: false })).toBe(true)
     // Not the root's key, a chain-bound key or a non-canonical one.
     expect(accepts([burn(rootKey)])).toBe(false)
     expect(accepts([burn(getKernelPermissionNonceKey({ permissionId }))])).toBe(

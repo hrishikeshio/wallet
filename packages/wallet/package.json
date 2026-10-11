@@ -172,6 +172,7 @@
     "test": "bun --conditions=development test --path-ignore-patterns='**/*.fork.test.ts'",
     "test:fork": "bash ./scripts/run-kernel-passkey-fork-test.sh",
     "test:e2e:two-chain": "bash ./scripts/run-wallet-two-chain-e2e.sh",
+    "test:e2e:account-changes": "bash ./scripts/run-rotation-two-chain-e2e.sh",
     "verify:chains": "bun scripts/verify-chain-deployments.ts",
     "type-check": "bun run generate:chains:check && tsc -p tsconfig.json --noEmit",
     "format": "biome format --write",

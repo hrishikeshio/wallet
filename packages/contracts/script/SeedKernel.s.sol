@@ -11,9 +11,9 @@ import {WebAuthnSigner} from "../src/kernel-7579-plugins/src/signers/WebAuthnSig
 import {WebAuthnValidator} from "../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
 import {SudoPolicy} from "../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
 import {SliceCallPolicy as CallPolicy} from "../src/policies/SliceCallPolicy.sol";
-import {RateLimitPolicy} from "../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
+import {SliceRateLimitPolicy as RateLimitPolicy} from "../src/policies/SliceRateLimitPolicy.sol";
 import {DenySignaturePolicy} from "../src/policies/DenySignaturePolicy.sol";
-import {TimestampPolicy} from "../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
+import {SliceTimestampPolicy as TimestampPolicy} from "../src/policies/SliceTimestampPolicy.sol";
 import {Staker} from "../src/Staker.sol";
 import {SliceStakerDeployment} from "./DeploySliceStaker.s.sol";
 

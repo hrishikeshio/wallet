@@ -95,14 +95,16 @@ const canonicalContracts = {
     address: "0xFCd047fd83cC5860764E37De1e13Bf4202Cb1816"
   },
   callPolicy: {
-    address: "0xbaa648D99ea359B5851De45E79F2F0bD3755fED5",
-    version: "slice-1"
+    address: "0x6a21Ebe60Be1F5F787668E641C3Ff8992298731f",
+    version: "slice-2"
   },
   timestampPolicy: {
-    address: "0xCac601D9A33447a687dF4277EE453609BFcBD0Be"
+    address: "0xF81247c716035ae95158E97108237130fc5C99EB",
+    version: "slice-1"
   },
   rateLimitPolicy: {
-    address: "0xe923B824FD97450D593b6c9e44AaBefFbe4fe17F"
+    address: "0xFf5b4F37ceD8Fd6b71CFAb4D7B005D8151Eec44F",
+    version: "slice-1"
   },
   sudoPolicy: {
     address: "0xb58fB922198a436c0C8f1119129B477FC4Bddb1D"
@@ -114,7 +116,7 @@ const canonicalContracts = {
     address: "0x000000000000D01eA45F9eFD5c54f037Fa57Ea1a"
   },
   weightedP256Signer: {
-    address: "0x963B1377e87701a94357b924c9C1cF2d9263FB06",
+    address: "0x7e01183e6dd699f67d3C5F50cC250c3359b71eca",
     version: "1"
   },
   weightedEcdsaSigner: {
@@ -124,10 +126,10 @@ const canonicalContracts = {
     address: "0xF1294269053831D58c7e6384B8f598Fa35900D4f"
   },
   slicerRegistryPolicy: {
-    address: "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
+    address: "0x0DB554ba777148AA64F2410018a1476Fc55FA8b5"
   },
   denySignaturePolicy: {
-    address: "0xBC5897D94AF57c62D9841cE29911fe5437837869"
+    address: "0x511F85BdFa1987FF22C8a95F0aa909dAC0242A2F"
   }
 } as const
 const deployments = [

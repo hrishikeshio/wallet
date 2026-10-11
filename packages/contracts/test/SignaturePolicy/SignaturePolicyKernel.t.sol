@@ -13,9 +13,9 @@ import {
     ParamRule,
     Permission
 } from "../../src/policies/SliceCallPolicy.sol";
-import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
+import {SliceRateLimitPolicy as RateLimitPolicy} from "../../src/policies/SliceRateLimitPolicy.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
-import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
+import {SliceTimestampPolicy as TimestampPolicy} from "../../src/policies/SliceTimestampPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {DETERMINISTIC_DEPLOYER} from "../utils/EntryPointV09.sol";
 import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";

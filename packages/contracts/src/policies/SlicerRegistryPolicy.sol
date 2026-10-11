@@ -6,6 +6,8 @@
 // - AND-composes with Kernel's CallPolicy to restrict dynamic Slicer targets.
 // - Resolves each target's slicerId against the canonical SliceCore registry.
 // - Rejects direct and wrapped role mutation from management sessions.
+// - Empty account-authorized installs are idempotent, repairing retained state
+//   if Kernel ignored an uninstall callback failure.
 pragma solidity ^0.8.0;
 
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
@@ -50,7 +52,6 @@ contract SlicerRegistryPolicy is PolicyBase {
 
     function _policyOninstall(bytes32 id, bytes calldata data) internal override {
         if (data.length != 0) revert InvalidConfiguration();
-        if (initialized[id][msg.sender]) revert AlreadyInitialized(msg.sender);
         initialized[id][msg.sender] = true;
     }
 

@@ -12,19 +12,10 @@ import {
   sliceWalletRecoveryOperationGas
 } from "./recovery"
 import { getSliceWalletReplayableOperationHash } from "./rotation/operation"
-import type { SliceWalletRotationLog } from "./types/rotation"
 
 const account = "0x7100000000000000000000000000000000000001" as Address
 const permissionId = "0xabcdef01" as Hex
-const log: SliceWalletRotationLog = {
-  account,
-  creation: {
-    account,
-    factory: "0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d",
-    factoryData: "0x"
-  },
-  entries: []
-}
+const nonce = getSliceWalletRecoveryNonceKey(permissionId) << 64n
 const chainIds = [1, 10, 8453, 42_161]
 const calls = buildRecoveryRotationCalls({
   credentialIdHash: pad("0x01", { size: 32 }),
@@ -36,12 +27,37 @@ const decodeSignature = (signature: Hex) =>
   decodeAbiParameters([{ type: "bytes[]" }], signature)[0]
 
 describe("replayable recovery", () => {
+  test("uses the cohort's live nonce without reconstructing earlier operations", () => {
+    const { groups, proposal } = prepareSliceWalletRecoveryProposal({
+      account,
+      calls,
+      chainIds,
+      nonce: nonce | 29n,
+      permissionId
+    })
+    expect(groups[0]?.userOperation.nonce).toBe(nonce | 29n)
+    expect(proposal.nonce).toBe(nonce | 30n)
+  })
+
+  test("refuses another key's nonce or a sequence with no room for execution", () => {
+    for (const invalid of [0n, nonce | ((1n << 64n) - 1n)])
+      expect(() =>
+        prepareSliceWalletRecoveryProposal({
+          account,
+          calls,
+          chainIds,
+          nonce: invalid,
+          permissionId
+        })
+      ).toThrow()
+  })
+
   test("a proposal is the account's createProposal of the next nonce, at the next nonce", () => {
     const { groups, proposal } = prepareSliceWalletRecoveryProposal({
       account,
       calls,
       chainIds,
-      log,
+      nonce,
       permissionId
     })
     const key = getKernelPermissionNonceKey({ permissionId, replayable: true })
@@ -70,7 +86,7 @@ describe("replayable recovery", () => {
       account,
       calls,
       chainIds,
-      log,
+      nonce,
       permissionId
     })
     const executions = prepareSliceWalletRecoveryExecution({
@@ -88,7 +104,7 @@ describe("replayable recovery", () => {
       account,
       calls,
       chainIds,
-      log,
+      nonce,
       permissionId
     })
     const [group] = groups
@@ -110,7 +126,7 @@ describe("replayable recovery", () => {
       account,
       calls,
       chainIds,
-      log,
+      nonce,
       permissionId
     })
     const groups = prepareSliceWalletRecoveryExecution({
@@ -131,7 +147,7 @@ describe("replayable recovery", () => {
         account,
         calls,
         chainIds: [8453, 31_337],
-        log,
+        nonce,
         permissionId
       })
     ).toThrow()

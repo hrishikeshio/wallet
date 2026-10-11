@@ -5,6 +5,10 @@
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/00746ff559ada1c730d0a860287c3f3b0dec31e4/policies/call-policy/src/CallPolicy.sol
 // Uses the current pinned PolicyBase interface. Uninstall clears a bounded
 // inventory of rule data so the same permission can be safely reinstalled.
+// Keeps upstream's account-associated contiguous storage for ERC-7562;
+// each encoded rule is limited to its 128 permitted payload slots.
+// An explicit account installation also clears any retained configuration:
+// Kernel ignores uninstall callback failure, but propagates install failure.
 // The permission ABI, condition numbers, wildcard lookup and execution rules
 // are unchanged. Signature authority is separately restricted by DenySignaturePolicy.
 
@@ -52,6 +56,7 @@ contract SliceCallPolicy is PolicyBase {
     error ConfigurationTooLarge();
     uint256 public constant MAX_CALL_RULES = 64;
     uint256 public constant MAX_CONFIG_BYTES = 32_768;
+    uint256 public constant MAX_CALL_RULE_BYTES = 4_096;
     error InvalidCallType();
     error InvalidCallData();
     error CallViolatesParamRule();
@@ -59,7 +64,6 @@ contract SliceCallPolicy is PolicyBase {
 
     mapping(address => uint256) public usedIds;
     mapping(bytes32 id => mapping(address => Status)) public status;
-    mapping(bytes32 id => mapping(bytes32 permissionHash => mapping(address => bytes))) private permissionData;
     mapping(bytes32 id => mapping(address => bytes32[])) private permissionHashes;
 
     function isInitialized(address wallet) external view returns (bool) {
@@ -67,7 +71,44 @@ contract SliceCallPolicy is PolicyBase {
     }
 
     function encodedPermissions(bytes32 id, bytes32 permissionHash, address owner) public view returns (bytes memory) {
-        return permissionData[id][permissionHash][owner];
+        bytes32 slot = _permissionSlot(id, permissionHash, owner);
+        bytes memory encoded;
+        assembly {
+            let length := sload(slot)
+            encoded := mload(0x40)
+            mstore(encoded, length)
+            for { let cursor := 0x20 } lt(cursor, add(length, 0x20)) { cursor := add(cursor, 0x20) } {
+                mstore(add(encoded, cursor), sload(add(slot, div(cursor, 0x20))))
+            }
+            mstore(0x40, add(encoded, add(length, 0x20)))
+        }
+        return encoded;
+    }
+
+    function _permissionSlot(bytes32 id, bytes32 permissionHash, address owner) private pure returns (bytes32) {
+        // ERC-7562 defines associated storage as keccak(account || bytes32) + [0..128].
+        return keccak256(bytes.concat(bytes32(uint256(uint160(owner))), keccak256(bytes.concat(id, permissionHash))));
+    }
+
+    function _setPermission(bytes32 id, bytes32 permissionHash, address owner, bytes memory encoded) private {
+        bytes32 slot = _permissionSlot(id, permissionHash, owner);
+        assembly {
+            let length := mload(encoded)
+            sstore(slot, length)
+            for { let cursor := 0x20 } lt(cursor, add(length, 0x20)) { cursor := add(cursor, 0x20) } {
+                sstore(add(slot, div(cursor, 0x20)), mload(add(encoded, cursor)))
+            }
+        }
+    }
+
+    function _clearPermission(bytes32 id, bytes32 permissionHash, address owner) private {
+        bytes32 slot = _permissionSlot(id, permissionHash, owner);
+        assembly {
+            let length := sload(slot)
+            for { let cursor := 0 } lt(cursor, add(length, 0x20)) { cursor := add(cursor, 0x20) } {
+                sstore(add(slot, div(cursor, 0x20)), 0)
+            }
+        }
     }
 
     function checkUserOpPolicy(bytes32 id, PackedUserOperation calldata userOp)
@@ -194,10 +235,13 @@ contract SliceCallPolicy is PolicyBase {
     }
 
     function _policyOninstall(bytes32 id, bytes calldata _data) internal override {
-        require(status[id][msg.sender] == Status.NA);
         if (_data.length > MAX_CONFIG_BYTES) revert ConfigurationTooLarge();
         Permission[] calldata permissions = _parsePermission(_data);
         if (permissions.length > MAX_CALL_RULES) revert ConfigurationTooLarge();
+        if (status[id][msg.sender] == Status.Live) {
+            _clearRules(id, msg.sender);
+            usedIds[msg.sender]--;
+        }
         uint256 storedBytes;
         for (uint256 i = 0; i < permissions.length; i++) {
             // check if the permissionHash is unique
@@ -213,10 +257,11 @@ contract SliceCallPolicy is PolicyBase {
             }
 
             bytes memory encoded = abi.encode(permissions[i].valueLimit, permissions[i].rules);
+            if (encoded.length > MAX_CALL_RULE_BYTES) revert ConfigurationTooLarge();
             storedBytes += encoded.length;
             if (storedBytes > MAX_CONFIG_BYTES) revert ConfigurationTooLarge();
             permissionHashes[id][msg.sender].push(permissionHash);
-            permissionData[id][permissionHash][msg.sender] = encoded;
+            _setPermission(id, permissionHash, msg.sender, encoded);
         }
         status[id][msg.sender] = Status.Live;
         usedIds[msg.sender]++;
@@ -224,12 +269,16 @@ contract SliceCallPolicy is PolicyBase {
 
     function _policyOnUninstall(bytes32 id, bytes calldata _data) internal override {
         require(status[id][msg.sender] == Status.Live);
-        bytes32[] storage hashes = permissionHashes[id][msg.sender];
-        for (uint256 i = 0; i < hashes.length; i++) {
-            delete permissionData[id][hashes[i]][msg.sender];
-        }
-        delete permissionHashes[id][msg.sender];
+        _clearRules(id, msg.sender);
         status[id][msg.sender] = Status.NA;
         usedIds[msg.sender]--;
+    }
+
+    function _clearRules(bytes32 id, address owner) private {
+        bytes32[] storage hashes = permissionHashes[id][owner];
+        for (uint256 i = 0; i < hashes.length; i++) {
+            _clearPermission(id, hashes[i], owner);
+        }
+        delete permissionHashes[id][owner];
     }
 }

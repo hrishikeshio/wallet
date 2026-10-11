@@ -583,7 +583,7 @@ export const createSliceWalletRecoveryRuntime = async ({
     proposal: SliceWalletRecoveryProposalState
     request: SliceWalletRecoveryRequestState
   }> => {
-    const { proposal, sequence, epoch } =
+    const { proposal, sequence, epoch, active } =
       await readSliceWalletRecoveryRequestContext({
         account,
         chain,
@@ -594,7 +594,7 @@ export const createSliceWalletRecoveryRuntime = async ({
     const executionSequence = splitKernelNonce(stored.execution.nonce).sequence
     const epochChanged =
       proposal.status !== "executed" &&
-      epoch !== stored.configurationEpoch &&
+      (epoch !== stored.configurationEpoch || !active) &&
       (await chain.readDeployed())
     const request = ((): SliceWalletRecoveryRequestState => {
       if (proposal.status === "executed") return "executed"

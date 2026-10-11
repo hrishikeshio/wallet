@@ -8,7 +8,6 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 /// @dev Stateless constraints remain effective after reinstall; no caller allowlist is needed.
 contract DenySignaturePolicy is PolicyBase {
     error InvalidConfiguration();
-    error AlreadyInstalled();
     error NotInstalled();
 
     mapping(bytes32 id => mapping(address account => bool)) public installed;
@@ -16,7 +15,9 @@ contract DenySignaturePolicy is PolicyBase {
 
     function _policyOninstall(bytes32 id, bytes calldata data) internal override {
         if (data.length != 0) revert InvalidConfiguration();
-        if (installed[id][msg.sender]) revert AlreadyInstalled();
+        // Kernel ignores uninstall callback failures; the account can repair
+        // retained state with an explicit install without double-counting it.
+        if (installed[id][msg.sender]) return;
         installed[id][msg.sender] = true;
         installedCount[msg.sender]++;
     }

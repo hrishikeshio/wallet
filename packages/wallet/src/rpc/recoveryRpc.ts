@@ -71,7 +71,7 @@ const rootValidators = new Set(
 /**
  * KernelFactory's `deploy` of a Slice account (its root the WebAuthn root
  * validator), exactly encoded: a payer deploys an account with its creation
- * before replaying its rotation log there.
+ * before applying signed changes there.
  */
 export const isSliceWalletAccountDeployCall = (data: Hex) => {
   // Bounds first: the call's size and its packages count, from the head.
@@ -218,16 +218,6 @@ const isBlockTag = (value: JsonRpcValue | undefined) =>
   value === "safe" ||
   value === "finalized" ||
   (typeof value === "string" && /^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(value))
-/**
- * The widest block range one account's operations are read over: an
- * account's whole history is read window by window, each window's results
- * bounded by its span.
- */
-export const sliceWalletRotationLogBlockSpan = 500_000n
-const blockNumber = (value: JsonRpcValue | undefined) =>
-  typeof value === "string" && /^0x(?:0|[1-9a-f][0-9a-f]{0,15})$/i.test(value)
-    ? BigInt(value)
-    : null
 const isAddressString = (value: JsonRpcValue | undefined) =>
   typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value)
 /** Topics after `count` are absent or null: nothing filtered there. */
@@ -235,12 +225,11 @@ const noTopicsAfter = (topics: readonly JsonRpcValue[], count: number) =>
   topics.slice(count).every((topic) => topic === null)
 
 /**
- * Whether a log query is one recovery or a rotation log needs, about one
+ * Whether a log query is one recovery needs, about one
  * account or one permission alone:
  * - the timelock policy's installs of one permission id;
  * - the EntryPoint's deployment of one account;
- * - the EntryPoint's operations of one account (its rotation history), or
- *   one operation by its hash;
+ * - one EntryPoint operation by its hash;
  * - KernelFactory's direct deployment of one account;
  * - WeightedECDSASigner's additions of one guardian.
  * Nothing broader.
@@ -262,9 +251,6 @@ export const isSliceWalletRecoveryDiscoveryLogFilter = (
     typeof address !== "string" ||
     !isBlockTag(input.fromBlock) ||
     !isBlockTag(input.toBlock) ||
-    !Array.isArray(topics) ||
-    topics.length < 2 ||
-    topics.length > 4 ||
     !topics.every((topic) => topic === null || isTopic(topic))
   )
     return false
@@ -283,18 +269,6 @@ export const isSliceWalletRecoveryDiscoveryLogFilter = (
       first === null && isTopic(second) && noTopicsAfter(topics, 3)
     // One account's deployment: the sender is the second indexed topic.
     if (event === accountDeployedTopic) return oneSender
-    // One account's operations, over a bounded window: an account's
-    // operations aren't one, so the range is what bounds the result.
-    if (event === userOperationEventTopic && oneSender) {
-      const from = blockNumber(input.fromBlock)
-      const to = blockNumber(input.toBlock)
-      return (
-        from !== null &&
-        to !== null &&
-        from <= to &&
-        to - from < sliceWalletRotationLogBlockSpan
-      )
-    }
     // One operation, by its hash.
     return (
       event === userOperationEventTopic &&

@@ -10,13 +10,18 @@ import {
     ParamRule,
     Permission
 } from "../../src/policies/SliceCallPolicy.sol";
-import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
+import {SliceRateLimitPolicy as RateLimitPolicy} from "../../src/policies/SliceRateLimitPolicy.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
-import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
+import {SliceTimestampPolicy as TimestampPolicy} from "../../src/policies/SliceTimestampPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
 import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
+
+interface IAppModuleLifecycle {
+    function installModule(KernelInstall[] calldata installs) external payable;
+    function uninstallModule(uint256 moduleType, address module, bytes calldata data) external payable;
+}
 
 /// @dev An app permission as `@slicekit/wallet` installs it (`toWalletPermissionPolicies`), on
 ///      Kernel v4 (c960b42) through EntryPoint v0.9 `handleOps`: SliceCallPolicy with the
@@ -161,6 +166,63 @@ contract AppPermissionKernelTest is KernelV4Harness {
         PackedUserOperation memory third = _appOp(_record(3, RECIPIENT, 0));
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(third);
+        assertEq(recorder.callCount(), 2);
+    }
+
+    function testSamePermissionCanBeReinstalledAfterOwnerRemoval() public {
+        _submit(_appOp(_record(1, RECIPIENT, 0)));
+        // Remove all policies in Kernel's reverse install order, then its signer.
+        uint256[5] memory order = [uint256(4), 3, 2, 1, 5];
+        for (uint256 i; i < order.length; i++) {
+            KernelInstall memory install = packages[order[i]];
+            vm.prank(account);
+            IAppModuleLifecycle(account)
+                .uninstallModule(
+                    install.moduleType, install.module, abi.encode(install.moduleData, install.internalData)
+                );
+        }
+        assertFalse(timestampPolicy.isInitialized(account));
+        assertFalse(rateLimitPolicy.isInitialized(account));
+        KernelInstall[] memory reinstall = new KernelInstall[](5);
+        for (uint256 i; i < reinstall.length; i++) {
+            reinstall[i] = packages[i + 1];
+        }
+        vm.prank(account);
+        IAppModuleLifecycle(account).installModule(reinstall);
+        _submit(_appOp(_record(2, RECIPIENT, 0)));
+        (, uint48 remaining,) = rateLimitPolicy.rateLimitConfigs(bytes32(APP_ID), account);
+        assertEq(remaining, 1);
+        assertEq(recorder.callCount(), 2);
+    }
+
+    function testReinstallRepairsFailedPolicyUninstallCallbacks() public {
+        _submit(_appOp(_record(1, RECIPIENT, 0)));
+        uint256[5] memory order = [uint256(4), 3, 2, 1, 5];
+        for (uint256 i; i < order.length; i++) {
+            KernelInstall memory install = packages[order[i]];
+            // Missing ids make all four policy callbacks fail. Kernel still
+            // removes their authority; the signer cleans up.
+            bytes memory moduleData = order[i] < 5 ? bytes("") : install.moduleData;
+            vm.prank(account);
+            IAppModuleLifecycle(account)
+                .uninstallModule(install.moduleType, install.module, abi.encode(moduleData, install.internalData));
+        }
+        assertTrue(callPolicy.isInitialized(account));
+        assertTrue(timestampPolicy.isInitialized(account));
+        assertTrue(rateLimitPolicy.isInitialized(account));
+        assertTrue(signaturePolicy.isInitialized(account));
+        KernelInstall[] memory reinstall = new KernelInstall[](5);
+        for (uint256 i; i < reinstall.length; i++) {
+            reinstall[i] = packages[i + 1];
+        }
+        vm.prank(account);
+        IAppModuleLifecycle(account).installModule(reinstall);
+        _submit(_appOp(_record(2, RECIPIENT, 0)));
+        assertEq(callPolicy.usedIds(account), 1);
+        assertEq(timestampPolicy.usedIds(account), 1);
+        assertEq(rateLimitPolicy.usedIds(account), 1);
+        (, uint48 remaining,) = rateLimitPolicy.rateLimitConfigs(bytes32(APP_ID), account);
+        assertEq(remaining, 1);
         assertEq(recorder.callCount(), 2);
     }
 

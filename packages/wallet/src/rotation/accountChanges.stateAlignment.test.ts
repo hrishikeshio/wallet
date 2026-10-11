@@ -41,7 +41,6 @@ const read = async (
   )
   const reference = resolveSliceWalletAccountChangeReference({
     anchorChainIds: chains.map(({ chainId }) => chainId),
-    scope,
     states
   })
   if (reference === null) throw new Error("missing reference")

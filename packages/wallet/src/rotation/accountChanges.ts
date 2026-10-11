@@ -28,7 +28,6 @@ import {
 import { verifySliceWalletAccountChangeReplay } from "./replay"
 import {
   compareSliceWalletAccountNonces,
-  isSliceWalletRecoveryNonceKey,
   readSliceWalletAccountState
 } from "./state"
 
@@ -38,46 +37,27 @@ const describe = (error: unknown) =>
 /**
  * A reference among deployed chains the acting passkey holds, or null.
  * Equal security digests prefer a clear all-key nonce dominator, otherwise
- * the first chain. Different digests prefer owner-counter dominance, then
- * recovery-counter dominance. Mixed counters retain the first anchor;
- * counters alone never prove which configuration is the intended target.
+ * the first chain. Different configurations return null: neither counters
+ * nor the number of chains prove which configuration is the intended target.
  */
 export const resolveSliceWalletAccountChangeReference = ({
   anchorChainIds,
-  scope,
   states
 }: {
   anchorChainIds: readonly number[]
-  /** What every state here was read through. */
-  scope: Pick<SliceWalletAccountChangeScope, "recoveryPermissionIds">
   states: readonly SliceWalletAccountState[]
 }): SliceWalletAccountState | null => {
   const anchors = states.filter(
     ({ chainId, deployed }) => deployed && anchorChainIds.includes(chainId)
   )
-  const recovery = (key: bigint) => isSliceWalletRecoveryNonceKey(scope, key)
+  if (new Set(anchors.map(({ digest }) => digest)).size > 1) return null
   let reference: SliceWalletAccountState | null = null
   for (const anchor of anchors) {
     if (reference === null) {
       reference = anchor
       continue
     }
-    if (anchor.digest === reference.digest) {
-      if (compareSliceWalletAccountNonces(anchor, reference) === "ahead")
-        reference = anchor
-      continue
-    }
-    const owner = compareSliceWalletAccountNonces(
-      anchor,
-      reference,
-      (key) => !recovery(key)
-    )
-    if (
-      owner === "ahead" ||
-      (owner === "equal" &&
-        compareSliceWalletAccountNonces(anchor, reference, recovery) ===
-          "ahead")
-    )
+    if (compareSliceWalletAccountNonces(anchor, reference) === "ahead")
       reference = anchor
   }
   return reference
@@ -102,11 +82,7 @@ export const getSliceWalletAccountChangeSequences = ({
         `A pending change is at sequence ${sequence} where its key stands at ${sequences.get(key) ?? 0n}.`
       )
     sequences.set(key, sequence + 1n)
-    for (const burned of getSliceWalletRotationEntryBurns({
-      callData,
-      nonce,
-      operations: []
-    }))
+    for (const burned of getSliceWalletRotationEntryBurns({ callData }))
       sequences.set(burned, (sequences.get(burned) ?? 0n) + 1n)
   }
   return sequences
@@ -137,11 +113,7 @@ export const splitSliceWalletAccountChanges = <
     if (sequence !== (sequences.get(key) ?? 0n)) break
     pending.push(entry)
     sequences.set(key, sequence + 1n)
-    for (const burned of getSliceWalletRotationEntryBurns({
-      callData: entry.callData,
-      nonce: entry.nonce,
-      operations: []
-    }))
+    for (const burned of getSliceWalletRotationEntryBurns(entry))
       sequences.set(burned, (sequences.get(burned) ?? 0n) + 1n)
   }
   return { before, pending }

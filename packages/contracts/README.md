@@ -7,7 +7,7 @@ and scripts needed to reproduce them.
 
 ## Scope
 
-This project builds seven Slice-owned contracts:
+This project builds nine Slice-owned contracts:
 
 - `AuthorizationRevocationRegistry`: issuer-scoped revocation IDs and monotonic
   epochs for ERC-8128 delegation profiles.
@@ -26,7 +26,14 @@ This project builds seven Slice-owned contracts:
   See [App grants sign no messages](#app-grants-sign-no-messages).
 - `SliceCallPolicy`: preserves ZeroDev's call-rule encoding and checks while
   using the current policy interface. Removal clears a bounded inventory of
-  rules, allowing the same permission configuration to be enabled again.
+  rules, allowing the same permission configuration to be enabled again. An
+  explicit account install also repairs state retained after a failed callback. Rule
+  data retains upstream's account-associated contiguous storage for ERC-7562.
+- `SliceTimestampPolicy` and `SliceRateLimitPolicy`: retain the previous
+  validity-window and finite, spaced-operation behavior and wire formats on
+  the current policy interface. Removal clears configuration so an explicit
+  owner reinstall works, including after a failed uninstall callback; ordinary
+  validation preserves consumed usage.
 
 It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
 from the pinned commit without source changes, compiled with this project's
@@ -40,11 +47,10 @@ deployment:
 - From `zerodevapp/kernel-7579-plugins` PR #61 (the Trail of Bits remediation
   snapshot), in `src/kernel-7579-plugins/`: `WebAuthnValidator` (the root
   validator), `WebAuthnSigner`, `SudoPolicy` and `WeightedECDSASigner`.
-- From the last kernel-7579-plugins master commit carrying them, in
-  `src/kernel-7579-plugins-v3/`: `RateLimitPolicy` and `TimestampPolicy`, which
-  PR #61 drops or redesigns. The original `CallPolicy` source is retained for
-  provenance; active grants use `SliceCallPolicy`.
-  They build on the Kernel v3.1 SDK base in `src/kernel-v3/`.
+The original `CallPolicy`, `TimestampPolicy` and `RateLimitPolicy` sources are
+retained unchanged in `src/kernel-7579-plugins-v3/` for provenance. Active grants
+use their Slice adapters. The originals build on the Kernel v3.1 SDK base in
+`src/kernel-v3/`.
 
 `test/Deployments/ManifestAddresses.t.sol` checks that each one, like every
 Slice contract, sits at the address its init code and salt give.
@@ -77,12 +83,39 @@ upstream.
 - `SliceCallPolicy` retains the call-rule ABI and checker from CallPolicy
   v0.0.4, builds on PR #61's `PolicyBase`, and replaces permanent deprecation
   with bounded uninstall cleanup. Install data and stored rule bytes are
-  limited to 32 KiB and at most 64 call rules. Its current deployment address
-  is generated locally; production runtime hashes remain unprovisioned until
+  limited to 32 KiB and at most 64 call rules; each rule's encoded payload is
+  limited to 4 KiB, fitting ERC-7562's associated slots `+0..128` including its
+  length slot. `SliceTimestampPolicy` and `SliceRateLimitPolicy` use the same
+  current base and replace permanent deprecation with configuration cleanup,
+  retaining their previous window/budget behavior. Their addresses are
+  generated locally; production runtime hashes remain unprovisioned until
   an explicit deployment and verification.
 - `SlicerRegistryPolicy` and `WeightedP256Signer` build on the policy and
   signer bases of kernel-7579-plugins commit
   `332deed6eeef3d6279cde50aa1d51eff53728bd4`, adapted in `src/base/`.
+
+The upstream review on 2026-10-11 also checked the current
+[ZeroDev SDK CallPolicy constants](https://github.com/zerodevapp/sdk/blob/cd7c05b53b6ae6bede7dfefe9e59fbddfadf0c0a/plugins/permission/constants.ts)
+and [SDK PR #241](https://github.com/zerodevapp/sdk/pull/241). Version v0.0.5
+adds `SLICE_EQUAL` for dynamic argument slices. Neither the current plugin
+master nor pinned PR #61 contains that policy's Solidity source, and the
+public verified-source checks did not yield a source that establishes its
+lifecycle or current Kernel compatibility. An SDK address alone is not a
+source pin. The Slice adapter therefore keeps the verified v0.0.4 call-rule
+semantics and [associated storage layout](https://eips.ethereum.org/EIPS/eip-7562#definitions).
+PR #61's redesigned RateLimitPolicy permits reinstall but changes to
+timestamp-based fixed windows and reads `block.timestamp` during validation;
+it is not a replacement for the existing finite budget.
+
+Kernel's pinned module manager removes authority before calling a module's
+`onUninstall`, and ignores that callback's failure. The Slice modules therefore
+allow an explicit account install to repair retained configuration without
+double-counting it. This does not replenish a grant during ordinary validation.
+Pinned upstream WebAuthnSigner, WeightedECDSASigner and TimelockPolicy instead
+require their retained configuration to be cleared before reinstall. The SDK
+reads both Kernel membership and module configuration, and can prepare an
+owner-authorized cleanup only for detached state. Cleanup is chain-specific:
+its upstream callback refuses an already clean account on another chain.
 
 Vendored files identify their upstream path and pin in a header. Exact copies
 put it above the upstream file, which follows unchanged, and
@@ -264,7 +297,7 @@ runtime therefore move through the same public repository and review history.
 
 ## Deployment facts
 
-The six Slice-owned contracts use the canonical Foundry CREATE2 deployer, so
+The Slice-owned contracts use the canonical Foundry CREATE2 deployer, so
 their addresses are chain-invariant across chains, as is the Slice Staker's for
 its one owner. Deployment scripts deploy only the selected missing Slice-owned
 modules.
@@ -286,6 +319,14 @@ forge test
 
 Foundry-generated `dependencies/`, `cache/`, `out/`, and `broadcast/`
 directories are not exported by the repository sync.
+
+Foundry tests cover actual Kernel v4/EntryPoint v0.9 execution, policy lifecycle
+and the account-associated storage slots read by CallPolicy validation. Local
+Alto 0.0.21 fixtures run with safe mode disabled: its strict validator cannot
+decode EntryPoint v0.9's `DelegateAndRevert` simulation results. These fixtures
+therefore do not prove strict ERC-7562 bundler acceptance. The associated-storage
+regression checks the rule payload's entire `+0..128` range directly; a strict
+bundler integration remains dependent on an EntryPoint v0.9-compatible validator.
 
 ## License
 

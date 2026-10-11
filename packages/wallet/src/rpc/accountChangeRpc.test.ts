@@ -82,7 +82,6 @@ const record = async () => {
   )
   const reference = resolveSliceWalletAccountChangeReference({
     anchorChainIds: [1],
-    scope,
     states
   })
   if (reference === null) throw new Error("missing reference")

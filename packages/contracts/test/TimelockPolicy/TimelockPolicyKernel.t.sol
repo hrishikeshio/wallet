@@ -97,6 +97,43 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         assertEq(x, newX);
     }
 
+    function testDetachedGuardianSignerNeedsAccountCleanupBeforeReinstall() public {
+        _deployAccount();
+        uint256[3] memory uninstallOrder = [uint256(2), 1, 3];
+        for (uint256 i; i < uninstallOrder.length; i++) {
+            KernelInstall memory install = packages[uninstallOrder[i]];
+            // Kernel removes the signer even when its callback lacks the id.
+            bytes memory moduleData = uninstallOrder[i] == 3 ? bytes("") : install.moduleData;
+            vm.prank(account);
+            IRecoveryModuleLifecycle(account)
+                .uninstallModule(install.moduleType, install.module, abi.encode(moduleData, install.internalData));
+        }
+        (uint24 totalWeight,,) = signer.weightedStorage(ID, account);
+        assertEq(totalWeight, 1);
+        KernelInstall[] memory reinstall = new KernelInstall[](3);
+        for (uint256 i; i < reinstall.length; i++) {
+            reinstall[i] = packages[i + 1];
+        }
+        vm.expectRevert(bytes4(keccak256("ModuleInstallFailed()")));
+        vm.prank(account);
+        IRecoveryModuleLifecycle(account).installModule(reinstall);
+
+        // An owner-authorized direct callback propagates failure and clears
+        // detached state before installing the unchanged upstream signer.
+        vm.prank(account);
+        signer.onUninstall(bytes.concat(ID));
+        vm.prank(account);
+        IRecoveryModuleLifecycle(account).installModule(reinstall);
+        assertEq(signer.configurationEpoch(ID, account), 2);
+        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(false, false);
+        _submit(propose);
+        vm.warp(block.timestamp + DELAY + 1);
+        _submit(execute);
+        (uint256 x,) = rootValidator.webAuthnValidatorStorage(account);
+        (uint256 newX,) = _webAuthnKey(NEW_ROOT_KEY);
+        assertEq(x, newX);
+    }
+
     function testRecoveryRotatesTheRootOfACounterfactualAccount() public {
         (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(false, true);
 

@@ -26,7 +26,7 @@ contract SlicerRegistryPolicyTest is Test {
 
     address internal constant ACCOUNT = address(0x1234);
     address internal constant SLICE_CORE = 0x5Cef0380cE0aD3DAEefef8bDb85dBDeD7965adf9;
-    address internal constant PINNED_CREATE2_ADDRESS = 0x20Cc5bF73f9276Bc520395958E45a3D41B299420;
+    address internal constant PINNED_CREATE2_ADDRESS = 0x0DB554ba777148AA64F2410018a1476Fc55FA8b5;
     bytes32 internal constant POLICY_ID = bytes32(bytes4(0x11223344));
     bytes4 internal constant ADD_CURRENCIES_SELECTOR = bytes4(keccak256("_addCurrencies(address[])"));
     bytes4 internal constant GRANT_ROLES_SELECTOR = bytes4(keccak256("grantRoles(bytes32,address)"));
@@ -65,6 +65,10 @@ contract SlicerRegistryPolicyTest is Test {
 
     function testKernelV4Lifecycle() public {
         assertTrue(policy.isInitialized(ACCOUNT));
+
+        // An explicit reinstall repairs retained state without double-counting.
+        vm.prank(ACCOUNT);
+        policy.onInstall(abi.encodePacked(POLICY_ID));
 
         vm.prank(ACCOUNT);
         policy.onUninstall(abi.encodePacked(POLICY_ID));

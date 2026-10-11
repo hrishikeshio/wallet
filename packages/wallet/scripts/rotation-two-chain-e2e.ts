@@ -1,19 +1,10 @@
 #!/usr/bin/env bun
 
 /**
- * Rotation log, end to end on two chains with Slice's Kernel v4 contracts
- * (zerodevapp/kernel c960b42): one passkey signature, in Kernel's replayable
- * mode, changes the root on both chains; a chain without the account gets it
- * deployed with its creation first; a chain left behind catches up later from
- * the log rebuilt from the other chain's data alone, with no new signature.
- * Existing EntryPoint operation receipts supply this diagnostic history;
- * no extra logging call or indexed emitter is installed.
- *
- * Then the same without any history read, as Slice ID's own flows do it: a
- * second device that signed nothing reads each chain's state once, takes the
- * signed changes from what the ID registry would answer, checks them by
- * simulation against the chain that ran them, and brings the other chain up
- * (deploying the account there first), with no log query at all.
+ * Live-state account alignment on two chains with Slice's Kernel v4
+ * contracts. A second device reads each chain's current state, obtains
+ * signed candidates from the registry, validates replay through EntryPoint
+ * simulation and aligns the security configuration without a history scan.
  *
  *   bun --conditions=development scripts/rotation-two-chain-e2e.ts <rpcA> <rpcB>
  *
@@ -44,16 +35,11 @@ import {
 import {
   encodeKernelInstallPackagesCall,
   encodeKernelPermissionSignature,
-  getKernelEntryPointNonce,
-  getKernelPermissionInstalls,
-  splitKernelNonce
+  getKernelPermissionInstalls
 } from "../src/protocol/kernel"
 import { buildRecoveryPermissionInitConfig } from "../src/protocol/recovery"
 import { buildRecoveryRotationCalls } from "../src/recovery"
-import {
-  getSliceWalletRootValidatorPublicKey,
-  parseSliceWalletUncompressedPublicKey
-} from "../src/rootValidator"
+import { parseSliceWalletUncompressedPublicKey } from "../src/rootValidator"
 import {
   resolveSliceWalletAccountChangeReference,
   syncSliceWalletAccountChanges
@@ -63,36 +49,27 @@ import {
   groupSliceWalletStoredAccountChanges,
   parseSliceWalletStoredAccountChanges
 } from "../src/rotation/candidates"
-import {
-  prepareSliceWalletAccountChange,
-  prepareSliceWalletRotation,
-  signSliceWalletRotation
-} from "../src/rotation/change"
+import { prepareSliceWalletAccountChange } from "../src/rotation/change"
 import {
   getSliceWalletAccountCreation,
   getSliceWalletRegistryAccountCreation
 } from "../src/rotation/creation"
 import {
-  buildSliceWalletRotationNonceBurnCall,
   createSliceWalletRotationEntry,
   getSliceWalletRotationNonceKey
 } from "../src/rotation/operation"
 import { createSliceWalletEoaRotationPayer } from "../src/rotation/payers"
-import { reconstructSliceWalletRotationLog } from "../src/rotation/reconstruct"
 import { serializeSliceWalletReplayableUserOperation } from "../src/rotation/serialization"
 import {
   getSliceWalletAccountChangeScope,
   getSliceWalletAccountStateAuthority,
   readSliceWalletAccountState
 } from "../src/rotation/state"
-import { syncSliceWalletRotationLog } from "../src/rotation/sync"
 import { parseJsonRpcPayload } from "../src/rpc/readPayload"
 import type {
   SliceWalletAccountChangeTarget,
   SliceWalletRotationAuthority,
-  SliceWalletRotationEntry,
-  SliceWalletRotationLog,
-  SliceWalletRotationTarget
+  SliceWalletRotationEntry
 } from "../src/types/rotation"
 
 // Anvil's second account pays: deploys, deposits, submits handleOps.
@@ -137,198 +114,7 @@ const credentialOf = (
   credentialIdHash: `0x${id.toString(16).padStart(64, "0")}` as Hex,
   publicKey: key.publicKeyHex
 })
-const first = await generateSliceWalletP256KeyPair()
-const second = await generateSliceWalletP256KeyPair()
-const third = await generateSliceWalletP256KeyPair()
-const creation = getSliceWalletAccountCreation({
-  chainId: 10,
-  credential: credentialOf(first, 1),
-  index: 0n
-})
-const account: Address = creation.account
-
-const targets = (live: readonly number[]): SliceWalletRotationTarget[] =>
-  chains.map(({ chainId, client, walletClient }) => ({
-    chainId,
-    client,
-    payer: live.includes(chainId)
-      ? createSliceWalletEoaRotationPayer({
-          account,
-          chainId,
-          client,
-          walletClient
-        })
-      : null
-  }))
-
-const rootOn = async (chainId: number) => {
-  const chain = chains.find((candidate) => candidate.chainId === chainId)
-  if (chain === undefined) return fail(`unknown chain ${chainId}`)
-  return getSliceWalletRootValidatorPublicKey({
-    account,
-    chainId,
-    client: chain.client
-  })
-}
-const expectRoot = async (chainId: number, publicKey: Hex) => {
-  const root = await rootOn(chainId)
-  const expected = parseSliceWalletUncompressedPublicKey(publicKey)
-  if (root === null || root.x !== expected.x || root.y !== expected.y)
-    fail(`chain ${chainId}'s root is not the expected passkey.`)
-}
-
-/** One change, signed once per group by `signer`, appended to `log`. */
-const change = async ({
-  calls,
-  log,
-  signer
-}: {
-  calls: readonly { data: Hex; to: Address; value: bigint }[]
-  log: SliceWalletRotationLog
-  signer: Awaited<ReturnType<typeof generateSliceWalletP256KeyPair>>
-}) => {
-  const groups = await prepareSliceWalletRotation({
-    account,
-    authority: { kind: "root" },
-    calls,
-    chainIds: chains.map(({ chainId }) => chainId),
-    estimateGas: async () => null,
-    // Within the rollups' safety envelope (0.01 ETH of account gas).
-    fallbackGas: async () => ({
-      callGasLimit: 1_000_000n,
-      maxFeePerGas: 2_000_000_000n,
-      maxPriorityFeePerGas: 1_000_000_000n,
-      preVerificationGas: 300_000n,
-      verificationGasLimit: 2_000_000n
-    }),
-    log
-  })
-  if (groups.length !== 1)
-    fail(`two rollups should share one operation, got ${groups.length}.`)
-  let prompts = 0
-  const next = await signSliceWalletRotation({
-    groups,
-    log,
-    sign: async ({ hash }) => {
-      prompts += 1
-      return encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: 10,
-        challenge: hash,
-        key: signer.privateKey,
-        origin: "http://localhost",
-        rpId: "localhost"
-      })
-    }
-  })
-  if (prompts !== 1) fail(`one change took ${prompts} signatures.`)
-  return next
-}
-
-let log: SliceWalletRotationLog = { account, creation, entries: [] }
-
-// 1. The account exists on chain 10 only: anyone may deploy it.
-{
-  const [optimism] = chains
-  const hash = await optimism.walletClient.sendTransaction({
-    data: creation.factoryData,
-    to: creation.factory
-  })
-  await optimism.client.waitForTransactionReceipt({ hash })
-  await expectRoot(10, first.publicKeyHex)
-}
-
-// 2. One signature rotates the root on both chains; Base gets the account
-//    deployed with its creation first.
-log = await change({
-  calls: buildRecoveryRotationCalls(credentialOf(second, 2), { chainId: 10 }),
-  log,
-  signer: first
-})
-{
-  const outcomes = await syncSliceWalletRotationLog({
-    log,
-    targets: targets([10, 8453])
-  })
-  for (const outcome of outcomes)
-    if (outcome.status !== "synced")
-      fail(
-        `chain ${outcome.chainId} didn't apply the rotation: ${outcome.status} ${outcome.error ?? ""}`
-      )
-  await expectRoot(10, second.publicKeyHex)
-  await expectRoot(8453, second.publicKeyHex)
-  console.log("✓ one signature rotated the root on chains 10 and 8453")
-}
-
-// 3. The new root rotates again and burns a recovery key's next sequence,
-//    applied on chain 10 alone: Base falls behind.
-const burned = { kind: "permission", permissionId: "0xabcdef01" } as const
-log = await change({
-  calls: [
-    ...buildRecoveryRotationCalls(credentialOf(third, 3), { chainId: 10 }),
-    buildSliceWalletRotationNonceBurnCall(burned)
-  ],
-  log,
-  signer: second
-})
-{
-  const [optimism, base] = await syncSliceWalletRotationLog({
-    log,
-    targets: targets([10])
-  })
-  if (optimism?.status !== "synced" || base?.status !== "unpaid")
-    fail("the second change should apply on chain 10 alone.")
-  await expectRoot(10, third.publicKeyHex)
-  await expectRoot(8453, second.publicKeyHex)
-}
-
-// 4. The log, rebuilt from chain 10's data alone (no registry, no journal),
-//    brings Base up without a signature.
-{
-  const rebuilt = await reconstructSliceWalletRotationLog({
-    account,
-    anchorChainIds: [10],
-    chains: chains.map(({ chainId, client }) => ({ chainId, client })),
-    creation
-  })
-  if (rebuilt.log.entries.length !== 2)
-    fail(`the rebuilt log holds ${rebuilt.log.entries.length} entries.`)
-  if (rebuilt.unreadable.length > 0)
-    fail(`unreadable: ${JSON.stringify(rebuilt.unreadable)}`)
-  const outcomes = await syncSliceWalletRotationLog({
-    histories: rebuilt.histories,
-    log: rebuilt.log,
-    targets: targets([8453])
-  })
-  const base = outcomes.find(({ chainId }) => chainId === 8453)
-  if (base?.status !== "synced")
-    fail(`Base didn't catch up: ${base?.status} ${base?.error ?? ""}`)
-  await expectRoot(8453, third.publicKeyHex)
-  for (const { chainId, client } of chains) {
-    const key = getSliceWalletRotationNonceKey(burned)
-    const sequence = splitKernelNonce(
-      await getKernelEntryPointNonce({ account, client, key })
-    ).sequence
-    if (sequence !== 1n)
-      fail(`chain ${chainId}'s burned key stands at ${sequence}.`)
-  }
-  console.log(
-    "✓ the log rebuilt from chain 10 alone brought chain 8453 up, no new signature"
-  )
-}
-
-// 5. Replaying an applied entry changes nothing: its nonce is used.
-{
-  const outcomes = await syncSliceWalletRotationLog({
-    log,
-    targets: targets([10, 8453])
-  })
-  for (const outcome of outcomes)
-    if (outcome.status !== "synced" || outcome.applied !== 2)
-      fail(`chain ${outcome.chainId} is not at the log's head.`)
-  console.log("✓ both chains hold the same root and the same log")
-}
-
-// 7. Account changes without a scan, as Slice ID's own flows make them. A
+// Account changes without a scan, as Slice ID's own flows make them. A
 //    new account, created with a guardian's recovery, on chain 10 alone.
 {
   const [optimism] = chains
@@ -518,8 +304,8 @@ log = await change({
           (state) =>
             getSliceWalletAccountStateAuthority({ credential, state }) !== null
         )
+        .slice(0, 1)
         .map(({ chainId }) => chainId),
-      scope,
       states
     })
     if (reference === null) return fail("the passkey holds no chain.")
@@ -678,10 +464,11 @@ log = await change({
     fail(`chain 10 was asked ${observed[0]?.requests.join()}.`)
   const asked = observed[1]?.requests ?? []
   if (asked.includes("eth_getLogs")) fail("chain 8453 was asked for logs.")
-  // The tablet's change is the newest kept for its nonce and is tried
-  // first: the phone's promotion can't run after it, so the next is tried.
+  // The tablet's change is tried first, but the phone's promotion cannot
+  // follow it. Its shorter prefix is checked independently before trying
+  // the phone's change and promotion, which reach the intended state.
   const simulations = asked.filter((method) => method === "eth_simulateV1")
-  if (simulations.length !== 2)
+  if (simulations.length !== 3)
     fail(`chain 8453 took ${simulations.length} simulations.`)
   const final = caughtUp?.state
   if (
@@ -698,6 +485,6 @@ log = await change({
   )
     fail("chain 8453's main passkey is not the promoted one.")
   console.log(
-    "✓ a device with no journal caught chain 8453 up from stored changes, past one that never ran: two simulations, no log query"
+    "✓ a device with no journal caught chain 8453 up from stored changes, past one that never ran: three simulations, no log query"
   )
 }
