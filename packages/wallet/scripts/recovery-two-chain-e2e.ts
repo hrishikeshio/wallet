@@ -35,7 +35,9 @@
  *    never installed again, so they come back there under the next
  *    generation of their permission, another id than on the other chain.
  *    Each id takes a request of its own (its own key and two operations),
- *    and each chain refuses the other id's operations.
+ *    and each chain refuses the other id's operations. One finish link
+ *    carries both signed executions: a stranger who holds only the link
+ *    sends each on its own chain.
  */
 
 import {
@@ -94,6 +96,16 @@ import {
   parseSliceWalletRecoveryNonce
 } from "../src/recovery"
 import { encodeSliceWalletRecoveryCode } from "../src/recoveryCode"
+import {
+  decodeSliceWalletRecoveryFinishes,
+  encodeSliceWalletRecoveryFinishes
+} from "../src/recoveryFinishBundle"
+import {
+  getSliceWalletPendingRecoveryFinish,
+  getSliceWalletRecoveryFinishOperation,
+  sliceWalletRecoveryFinishGas,
+  submitSliceWalletRecoveryFinish
+} from "../src/recoveryRequest"
 import {
   SliceWalletRecoveryCancelledError,
   SliceWalletRecoveryIncompleteError
@@ -1146,6 +1158,21 @@ let keyRecovery: {
     executions[0]?.userOperation.nonce === executions[1]?.userOperation.nonce
   )
     fail("the two ids don't each have a signed execution.")
+  // The wait step's finish link: one for both requests, each under its own
+  // permission id, key and signature.
+  const held = executions.flatMap(({ chainIds, userOperation }) => {
+    const finish = getSliceWalletPendingRecoveryFinish({
+      chainIds,
+      factoryVersion: runtime.factoryVersion,
+      pending,
+      userOperation
+    })
+    return finish === null ? [] : [finish]
+  })
+  if (held.length !== 2)
+    fail("a held execution isn't its pending proposal's rotation.")
+  const link = new URL("https://id.slice.so/recover/finish")
+  link.hash = encodeSliceWalletRecoveryFinishes(held)
   await advance(BigInt(sliceRecoveryTimelockDelaySec) + 60n)
   // Each chain refuses the other id's signed execution too.
   for (const { chainIds, userOperation } of executions)
@@ -1155,10 +1182,71 @@ let keyRecovery: {
         (await replay(chainId, userOperation)) === null
       )
         fail(`another permission's signed execution runs on ${chainId}.`)
-  await runtime.execute()
+  // A stranger finishes it, holding the link alone: no journal, no key of
+  // the recovery's. Each finish is rebuilt from the link (only its
+  // signature is the link's), simulated and sent on its own chain.
+  const finishes = decodeSliceWalletRecoveryFinishes(link.hash)
+  if (
+    finishes
+      .map(({ chainIds, permissionId }) => `${chainIds}@${permissionId}`)
+      .join(" ") !== `10@${again.id} 8453@${first.id}` ||
+    finishes[0]?.nonce === finishes[1]?.nonce
+  )
+    fail("the link doesn't carry each permission id's own finish.")
+  const stranger = privateKeyToAccount(generatePrivateKey())
+  await fund(stranger.address)
+  for (const finish of finishes) {
+    const rebuilt = getSliceWalletRecoveryFinishOperation(finish)
+    if (
+      !executions.some(
+        ({ userOperation }) =>
+          userOperation.nonce === rebuilt.nonce &&
+          userOperation.callData === rebuilt.callData &&
+          userOperation.signature === rebuilt.signature
+      )
+    )
+      fail("a finish from the link isn't a signed execution of the recovery.")
+    for (const target of chains) {
+      const walletClient = createWalletClient({
+        account: stranger,
+        chain: target.chain,
+        transport: http(target.rpcUrl)
+      })
+      if (!finish.chainIds.includes(target.chainId)) {
+        // The link names each finish's own chains: it is sent on no other.
+        const refused = await submitSliceWalletRecoveryFinish({
+          chainId: target.chainId,
+          client: target.client,
+          finish,
+          walletClient
+        }).then(
+          () => false,
+          () => true
+        )
+        if (!refused)
+          fail(`a finish was sent on ${target.chainId}, not one of its chains.`)
+        continue
+      }
+      const sent = await submitSliceWalletRecoveryFinish({
+        chainId: target.chainId,
+        client: target.client,
+        finish,
+        walletClient
+      })
+      const receipt = await target.client.getTransactionReceipt({
+        hash: sent.transactionHash
+      })
+      if (!sent.success || receipt.gasUsed > sliceWalletRecoveryFinishGas)
+        fail(`the finish from the link didn't run on ${target.chainId}.`)
+    }
+  }
   const recovered = replacements.at(-1)
   if (recovered === undefined) fail("no replacement passkey.")
   await expectRootEverywhere(account, (recovered as Passkey).publicKeyHex)
+  if ((await requestStates(runtime)) !== "executed,executed")
+    fail(`after the link's finish: ${await requestStates(runtime)}.`)
+  // The browser that started it has nothing left to send: it only verifies.
+  await runtime.execute()
   const status = await runtime.getStatus()
   if (
     status.leftOut.length !== 0 ||
@@ -1166,6 +1254,6 @@ let keyRecovery: {
   )
     fail("the recovery isn't verified on each chain.")
   console.log(
-    "✓ guardians set up again on one chain: found there under their next generation; each id took a request of its own, and each chain refused the other's"
+    "✓ guardians set up again on one chain: found there under their next generation; each id took a request of its own, each chain refused the other's, and one finish link carried both to a stranger who sent each on its own chain"
   )
 }

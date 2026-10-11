@@ -159,11 +159,9 @@ export type SliceWalletGenericPermissionData =
       token: Address
     }
 
+/** A grant's limit on operations, as a request carries it on each permission. */
 export type SliceWalletGenericRateLimitPolicy = {
-  data: {
-    count: number
-    intervalSec: number
-  }
+  data: SliceWalletGenericRateLimit
   type: "rate-limit"
 }
 
@@ -179,8 +177,30 @@ export type SliceWalletGenericPermissionRule = Omit<
   "policies"
 >
 
+/**
+ * A grant's limit on its UserOperations, as ZeroDev's `RateLimitPolicy`
+ * enforces it. Despite the name it is a budget for the grant's whole life,
+ * not a rate per period, and nothing refills it:
+ *
+ * - The grant runs at most `count` UserOperations in total.
+ * - The first can run as soon as the grant is approved, and one more becomes
+ *   available every `intervalSec` after that, counted from the grant's
+ *   start, not from the operation before. One not used yet stays available,
+ *   so after a pause several can run close together.
+ * - One whose turn comes after the grant's `expiry` never runs: keep
+ *   `(count - 1) * intervalSec` shorter than the grant's lifetime for all
+ *   `count` to become available before it ends.
+ *
+ * `{ count: 5, intervalSec: 600 }` is five operations in all: one at once,
+ * the fifth from 40 minutes on. It is never "five every 10 minutes".
+ */
 export type SliceWalletGenericRateLimit = {
+  /** UserOperations the grant can ever run, 1 to 100: a total. */
   count: number
+  /**
+   * Seconds between one operation becoming available and the next, from 60
+   * through the grant's lifetime. Not a period after which `count` resets.
+   */
   intervalSec: number
 }
 
@@ -191,6 +211,7 @@ export type SliceWalletGrantPermissionsRequest = {
 
 export type SliceWalletPermissionRequestInput = {
   expiry: number
+  /** How many operations the grant runs in total, and when each can. */
   rateLimit: SliceWalletGenericRateLimit
   rules: readonly SliceWalletGenericPermissionRule[]
 }

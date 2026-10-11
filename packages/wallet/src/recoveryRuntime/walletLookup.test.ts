@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { readdirSync, readFileSync } from "node:fs"
 import { type Hex, recoverMessageAddress } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
@@ -29,6 +30,23 @@ const credential = {
 }
 
 describe("recovery wallet registry lookup", () => {
+  it("is the only part of the recovery runtime that names a Slice service", () => {
+    // A recovery reads and sends through its chains alone. This lookup only
+    // fills an address in, and nothing reads the registry's kept changes
+    // for a guardian.
+    const directory = new URL(".", import.meta.url)
+    expect(
+      readdirSync(directory).filter(
+        (file) =>
+          file.endsWith(".ts") &&
+          !file.endsWith(".test.ts") &&
+          /service-origins|\/v1\/registry\//.test(
+            readFileSync(new URL(file, directory), "utf8")
+          )
+      )
+    ).toEqual(["walletLookup.ts"])
+  })
+
   it("signs a fresh challenge and keeps only accounts its guardians derive", async () => {
     const { initConfig } = await buildRecoveryPermissionInitConfig({
       chainId: base.id,

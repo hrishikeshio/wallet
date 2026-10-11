@@ -195,6 +195,8 @@ export const syncSliceWalletAccountChanges = async ({
     let state = initial
     let applied = 0
     const reverted: number[] = []
+    /** What the payer still needs for the entry it couldn't cover. */
+    let shortfall: bigint | undefined
     const outcome = (
       status: SliceWalletRotationChainOutcome["status"],
       error?: string,
@@ -204,6 +206,9 @@ export const syncSliceWalletAccountChanges = async ({
       chainId,
       ...(error === undefined ? {} : { error }),
       ...(reverted.length === 0 ? {} : { reverted }),
+      ...(status !== "unfunded" || shortfall === undefined
+        ? {}
+        : { shortfall }),
       state,
       status,
       ...(unchecked ? { unchecked } : {})
@@ -353,6 +358,7 @@ export const syncSliceWalletAccountChanges = async ({
         if (cause instanceof SliceWalletRotationUnfundedError) {
           status = "unfunded"
           error = cause.message
+          shortfall = cause.shortfall
           break
         }
         if (cause instanceof SliceWalletRotationRelayRequiredError) {

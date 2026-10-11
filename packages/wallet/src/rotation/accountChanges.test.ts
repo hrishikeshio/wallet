@@ -887,6 +887,13 @@ describe("a chain behind", () => {
     const { outcomes } = await act({ candidates: own([install]), chains })
     expect(statuses(outcomes)).toEqual(["synced", "synced", "unfunded"])
     expect(sentCounts(chains)).toEqual([0, 0, 0])
+    // What the account still needs there, as its payer told it: a host says
+    // how much to add. No other outcome carries one.
+    expect(outcomes.map(({ shortfall }) => shortfall)).toEqual([
+      undefined,
+      undefined,
+      1n
+    ])
   })
 
   test("without the account stays undeployed: a bundler can't create it", async () => {

@@ -23,6 +23,11 @@ export type WalletPolicyCallRule = {
 
 export type WalletPolicyDescriptor = {
   account: Address
+  /**
+   * `RateLimitPolicy`'s budget for the grant's whole life, not a rate per
+   * period: `count` operations in total, the first from `validAfter` and
+   * one more every `intervalSec` after it. Nothing refills it.
+   */
   rateLimit?: {
     count: number
     intervalSec: number

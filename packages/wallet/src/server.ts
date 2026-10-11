@@ -20,6 +20,7 @@ export { SliceWalletOperationValidationError } from "./protocol/operationValidat
 export * from "./protocol/server"
 export { createSliceWalletAccountBundler } from "./provider/accountBundler"
 export { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
+export { isSliceWalletRecoveryAuthorityActive } from "./recoveryAuthority"
 export * from "./registry"
 export * from "./rootValidator"
 export {

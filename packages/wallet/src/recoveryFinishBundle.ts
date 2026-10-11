@@ -6,8 +6,12 @@ import type { SliceWalletRecoveryFinish } from "./types"
 const prefix = "SLFB-"
 
 /**
- * One finish link for a recovery whose chains differ in guardian epoch: the
- * request's one execution under each epoch's signature, for its own chains.
+ * One finish link for a recovery that holds more than one signed execution:
+ * a request for each permission id its chains hold the guardians under
+ * (another generation of their permission: its own id, key and signature),
+ * and one request's execution under each guardian epoch's signature. Every
+ * finish stays whole on its own, for its own chains: each is rebuilt,
+ * simulated and capped as a single one is.
  */
 export const encodeSliceWalletRecoveryFinishes = (
   finishes: readonly SliceWalletRecoveryFinish[]
@@ -30,8 +34,6 @@ const assertBundle = (finishes: readonly SliceWalletRecoveryFinish[]) => {
       (finish) =>
         !isAddressEqual(finish.account, first.account) ||
         finish.factoryVersion !== first.factoryVersion ||
-        finish.permissionId !== first.permissionId ||
-        finish.nonce !== first.nonce ||
         finish.replacement.publicKey.toLowerCase() !==
           first.replacement.publicKey.toLowerCase() ||
         finish.replacement.credentialIdHash.toLowerCase() !==
@@ -39,7 +41,21 @@ const assertBundle = (finishes: readonly SliceWalletRecoveryFinish[]) => {
     )
   )
     throw new Error(
-      "Recovery finishes must be one request's: one root on one account."
+      "Recovery finishes must be one recovery's: one root on one account."
+    )
+  // A permission id has one request in a recovery: its finishes differ in
+  // signature alone, one per guardian epoch.
+  if (
+    finishes.some((finish) =>
+      finishes.some(
+        (other) =>
+          other.permissionId.toLowerCase() ===
+            finish.permissionId.toLowerCase() && other.nonce !== finish.nonce
+      )
+    )
+  )
+    throw new Error(
+      "Recovery finishes must be one recovery's: one request for each permission."
     )
   return first
 }

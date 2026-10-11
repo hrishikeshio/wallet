@@ -673,6 +673,10 @@ export const toWalletPermissionPolicies = (
     kind: "timestamp"
   })
 
+  // RateLimitPolicy's (interval, count, startAt): `count` operations for the
+  // grant's whole life, the k-th valid only after startAt + (k - 1) *
+  // interval. Each operation lowers the count and moves startAt on by one
+  // interval; neither is ever reset.
   if (normalized.rateLimit !== undefined) {
     policies.push({
       address: sliceWalletKernelAddresses.rateLimitPolicy,

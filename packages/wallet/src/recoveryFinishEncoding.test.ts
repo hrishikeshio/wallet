@@ -74,12 +74,95 @@ describe("compact recovery finishes", () => {
     ).toEqual([finish])
   })
 
-  it("refuses overlapping networks, mixed roots or requests and noncanonical bundles", () => {
+  it("carries a request for each permission id the chains hold, each rebuilt on its own", () => {
+    // Base and Arbitrum hold the guardians under another generation of
+    // their permission: another id, so a request, key and signature of its
+    // own. Arbitrum's signer stands at another epoch too.
+    const otherId = "0x5ec0e7ee" as const
+    const otherNonce =
+      (getSliceWalletRecoveryNonceKey({
+        permissionId: otherId,
+        requestKey: 0x1234n
+      }) <<
+        64n) |
+      1n
+    const finishes: SliceWalletRecoveryFinish[] = [
+      { ...finish, chainIds: [1, 10] },
+      {
+        ...finish,
+        chainIds: [8453],
+        nonce: otherNonce,
+        permissionId: otherId,
+        signature: `0x${"cd".repeat(140)}`
+      },
+      {
+        ...finish,
+        chainIds: [42161],
+        nonce: otherNonce,
+        permissionId: otherId,
+        signature: `0x${"ef".repeat(140)}`
+      }
+    ]
+    const fragment = encodeSliceWalletRecoveryFinishes(finishes)
+    expect(fragment.startsWith("SLFB-")).toBe(true)
+    expect(fragment.split(".")).toHaveLength(3)
+    const decoded = decodeSliceWalletRecoveryFinishes(`#${fragment}`)
+    expect(decoded).toEqual(finishes)
+    // Only the signature comes from the link: each operation is the one
+    // rotation, at sequence 1 of its own request's key, at the fixed gas.
+    const operations = decoded.map(getSliceWalletRecoveryFinishOperation)
+    const [first] = operations
+    expect(operations.map(({ nonce }) => nonce)).toEqual([
+      finish.nonce,
+      otherNonce,
+      otherNonce
+    ])
+    expect(operations.map(({ signature }) => signature)).toEqual(
+      finishes.map(({ signature }) => signature)
+    )
+    for (const operation of operations)
+      expect({ ...operation, nonce: 0n, signature: "0x" }).toEqual({
+        ...first,
+        nonce: 0n,
+        signature: "0x"
+      })
+    expect(first?.maxFeePerGas).toBe(0n)
+    // A permission id has one request: a second key under it is another
+    // recovery's.
+    expect(() =>
+      encodeSliceWalletRecoveryFinishes([
+        ...finishes.slice(0, 2),
+        { ...finishes[2], nonce: otherNonce + (1n << 64n) }
+      ] as SliceWalletRecoveryFinish[])
+    ).toThrow("one request for each permission")
+    // The same bounds as one request's: 16 finishes, 16 networks.
+    const many = Array.from({ length: 17 }, (_, index) => ({
+      ...finish,
+      chainIds: [index + 1]
+    }))
+    expect(() => encodeSliceWalletRecoveryFinishes(many)).toThrow(
+      "Invalid recovery finish count."
+    )
+    expect(() =>
+      encodeSliceWalletRecoveryFinishes([
+        { ...finish, chainIds: Array.from({ length: 16 }, (_, at) => at + 1) },
+        { ...finishes[1], chainIds: [8453] } as SliceWalletRecoveryFinish
+      ])
+    ).toThrow("A recovery finish repeats a network.")
+    expect(() =>
+      encodeSliceWalletRecoveryFinishes([
+        { ...finish, chainIds: Array.from({ length: 16 }, (_, at) => at + 1) },
+        { ...finishes[1], chainIds: [100] } as SliceWalletRecoveryFinish
+      ])
+    ).toThrow("A recovery finish repeats a network.")
+  })
+
+  it("refuses overlapping networks, mixed roots, two requests of one permission and noncanonical bundles", () => {
     const left = { ...finish, chainIds: [1] }
     const right = { ...finish, chainIds: [8453] }
     for (const other of [
       left,
-      // Another request's execution: its own key.
+      // Another request under the same permission id: its own key.
       {
         ...right,
         nonce:

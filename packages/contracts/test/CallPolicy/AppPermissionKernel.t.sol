@@ -164,6 +164,21 @@ contract AppPermissionKernelTest is KernelV4Harness {
         assertEq(recorder.callCount(), 2);
     }
 
+    /// @dev Each operation's turn is counted from the grant's start, not from the operation before
+    ///      it: a turn not used yet stays available, so after a pause two run back to back.
+    function testATurnNotUsedYetStaysAvailable() public {
+        vm.warp(block.timestamp + INTERVAL);
+        _submit(_appOp(_record(1, RECIPIENT, 0)));
+        _submit(_appOp(_record(2, RECIPIENT, 0)));
+        assertEq(recorder.callCount(), 2);
+
+        // The count is the grant's whole budget: nothing refills it.
+        vm.warp(block.timestamp + 3 * INTERVAL);
+        PackedUserOperation memory third = _appOp(_record(3, RECIPIENT, 0));
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(third);
+    }
+
     // ==================== Signer ====================
 
     function testOnlyTheSessionKeySignsForThePermission() public {

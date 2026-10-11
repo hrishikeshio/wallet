@@ -541,7 +541,9 @@ export type SliceWalletRecoveryRuntime = {
   /**
    * The recovery's execution, fully signed, when this browser holds it:
    * anyone may send it on its chains once the delay passed. One for every
-   * chain, unless chains differ in guardian epoch.
+   * chain, unless chains hold the guardians under different permission ids
+   * (a request each, on its own key) or differ in guardian epoch (the same
+   * request, signed again): then one for each, for its own chains.
    */
   getSignedExecutions: () => readonly {
     chainIds: readonly number[]

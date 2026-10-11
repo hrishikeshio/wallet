@@ -8,7 +8,12 @@ import {
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 
-/** Module storage can survive removal; Kernel must still admit this signer. */
+/**
+ * What a recovery permission is, for everything that reads one: Kernel
+ * holds it with the guardians' signer and exactly CallPolicy then
+ * TimelockPolicy as its policies. Module storage can survive removal, so
+ * only Kernel's own record says the permission is live.
+ */
 export const isSliceWalletRecoveryAuthorityActive = ({
   chainId,
   factoryVersion,

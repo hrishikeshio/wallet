@@ -107,7 +107,8 @@ export type SliceWalletRotationTarget = {
  * - `undeployed`: the account has no code and the payer can't deploy it.
  * - `unpaid`: no payer for this chain.
  * - `unsigned`: the next entry has no operation for this chain's group.
- * - `unfunded`: the payer can't cover the next entry's prefund there.
+ * - `unfunded`: the payer can't cover the next entry's prefund there;
+ *   `shortfall` is what it still needs, in wei.
  * - `blocked`: the next entry charges no fee (a recovery operation) and the
  *   payer can't send it; every later entry waits behind it there. For an
  *   account change, also: the chain needs an operation only a recovery's
@@ -130,6 +131,8 @@ export type SliceWalletRotationChainOutcome = {
   chainId: number
   error?: string
   reverted?: readonly number[]
+  /** Set on `unfunded`: the wei the payer still needs there for the entry. */
+  shortfall?: bigint
   /** Set on `pending` when what the chain misses wasn't ruled out. */
   unchecked?: boolean
   status:

@@ -179,9 +179,11 @@ export type SliceWalletRecoveryCollecting = {
 /**
  * A recovery's finish, signed when it started: the execution that rotates
  * the account's root to `replacement` once the wait is over, one replayable
- * operation for every chain. It carries only what the operation is rebuilt
- * from, and its signature: never its calls, target or gas, so whoever sends
- * it pays for exactly the recovery's fixed, zero-fee operation.
+ * operation for every chain of its request. It carries only what the
+ * operation is rebuilt from, and its signature: never its calls, target or
+ * gas, so whoever sends it pays for exactly the recovery's fixed, zero-fee
+ * operation. A recovery of several requests, or signed for several guardian
+ * epochs, has one finish for each (`encodeSliceWalletRecoveryFinishes`).
  */
 export type SliceWalletRecoveryFinish = {
   account: Address

@@ -172,7 +172,10 @@ describe("published Slice permission SDK", () => {
         },
         now
       )
-    ).toThrow("1 to 100")
+    ).toThrow(
+      // A total for the grant's whole life, not operations over a period.
+      "Rate limit must use a count of 1 to 100 operations in total and an interval of 60 seconds up to the grant lifetime."
+    )
   })
 
   test("discovers support before using lifecycle methods", async () => {

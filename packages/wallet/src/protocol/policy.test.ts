@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import {
   type Address,
   encodeFunctionData,
+  encodePacked,
   erc20Abi,
   toFunctionSelector,
   zeroAddress
@@ -115,6 +116,24 @@ describe("normalized wallet policies", () => {
       "rate-limit",
       "deny-signature"
     ])
+  })
+
+  it("gives RateLimitPolicy a budget for the grant's whole life: its interval, its total and the grant's start", () => {
+    // What an app's `{ count, intervalSec }` becomes on chain. The policy
+    // lowers the count and moves the start on by one interval at each
+    // operation, and resets neither: `count` operations in total, the k-th
+    // valid after start + (k - 1) * interval. Never `count` a period.
+    const policy = toWalletPermissionPolicies({
+      ...descriptor([
+        createNativeTransferCallRule({ maximumValue: 2n, recipient })
+      ]),
+      rateLimit: { count: 5, intervalSec: 600 },
+      validAfter: 1_000,
+      validUntil: 4_600
+    }).find(({ kind }) => kind === "rate-limit")
+    expect(policy?.data).toBe(
+      encodePacked(["uint48", "uint48", "uint48"], [600, 5, 1_000])
+    )
   })
 
   it("accepts only the constrained native and ERC-20 templates", () => {
