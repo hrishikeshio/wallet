@@ -480,7 +480,7 @@ describe("an account's state, in one read", () => {
     expect(burned).toBe(await digest())
   })
 
-  test("aligns removed permissions despite detached module data without declaring it clean", async () => {
+  test("leaves out of the digest what a module still keeps for a permission Kernel no longer holds", async () => {
     const chains = createChains().slice(0, 2)
     const [orphaned, clean] = chains
     if (orphaned === undefined || clean === undefined)
@@ -542,7 +542,7 @@ describe("an account's state, in one read", () => {
       expect(chain.sentCount()).toBe(0)
       expect(chain.methods()).not.toContain("eth_simulateV1")
     }
-    // The detached proposal remains in storage, but has no Kernel authority.
+    // The proposal remains in the timelock's storage, with no authority.
     expect(orphaned.model.snapshot().proposals.size).toBe(1)
     expect(scope.proposals).toContainEqual({
       ...proposal,
@@ -993,6 +993,122 @@ describe("a chain behind", () => {
   })
 })
 
+describe("a chain behind, with changes kept that never ran", () => {
+  /**
+   * The owner added a phone, which ran everywhere. Then the phone signed a
+   * change of its own (a watch) that was kept and sent nowhere, and the
+   * owner added a tablet, which ran on Ethereum and Optimism. Base misses
+   * the tablet alone.
+   */
+  const setup = async () => {
+    const chains = createChains()
+    const [ethereum, optimism, base] = chains
+    if (ethereum === undefined || optimism === undefined || base === undefined)
+      throw new Error("missing chain")
+    const phone = device(0x22)
+    const tablet = device(0x33)
+    const watch = device(0x44)
+    const added = await signChange({
+      calls: phone.install,
+      sequence: 0n,
+      signer: first
+    })
+    for (const chain of chains) include(chain, added)
+    const neverRan = await signChange({
+      authority: phone.authority,
+      calls: watch.install,
+      sequence: 0n,
+      signer: phone.credential
+    })
+    const ran = await signChange({
+      calls: tablet.install,
+      sequence: 1n,
+      signer: first
+    })
+    include(ethereum, ran)
+    include(optimism, ran)
+    return { added, base, chains, neverRan, phone, ran, tablet, watch }
+  }
+  const simulations = (chain: Chain) =>
+    chain.methods().filter((method) => method === "eth_simulateV1").length
+
+  test("skips one kept before the change it misses: lagging, never another history", async () => {
+    const { added, base, chains, neverRan, ran, tablet, watch } = await setup()
+    const store = createStore()
+    // The one that never ran was kept first.
+    for (const entry of [added, neverRan, ran]) store.write(entry)
+    const { outcomes } = await act({ candidates: store.read(), chains })
+    expect(statuses(outcomes)).toEqual(["synced", "synced", "synced"])
+    // Only the tablet's change was sent: what the up-to-date chains ran.
+    expect(sentCounts(chains)).toEqual([0, 0, 1])
+    const state = outcomes[2]?.state
+    expect(
+      state?.permissions.get(tablet.permissionId.toLowerCase())?.installed
+    ).toBe(true)
+    expect(
+      state?.permissions.get(watch.permissionId.toLowerCase())?.installed
+    ).toBe(false)
+    // What the reference is already past is tried first: one simulation.
+    expect(simulations(base)).toBe(1)
+  })
+
+  test("skips one that validates nowhere, kept before the change it misses", async () => {
+    const { added, base, chains, ran } = await setup()
+    // Signed by a passkey the account never had, on the phone's key.
+    const forged = await signChange({
+      authority: device(0x22).authority,
+      calls: device(0x55).install,
+      sequence: 0n,
+      signer: passkey(0x77)
+    })
+    const store = createStore()
+    for (const entry of [added, forged, ran]) store.write(entry)
+    const { outcomes } = await act({ candidates: store.read(), chains })
+    expect(statuses(outcomes)).toEqual(["synced", "synced", "synced"])
+    expect(sentCounts(chains)).toEqual([0, 0, 1])
+    expect(simulations(base)).toBe(1)
+  })
+
+  test("leaves out a slot the reference's counters can't tell apart: whatever it takes to end in its state", async () => {
+    const { added, base, chains, neverRan, phone, ran } = await setup()
+    // Every other chain moved the phone's key without running its change
+    // (a burn), so the counters say the reference is past both slots.
+    const phoneKey = getSliceWalletRotationNonceKey(phone.authority)
+    for (const chain of chains.slice(0, 2))
+      chain.model.mutate(({ nonces }) => nonces.set(phoneKey, 1n))
+    const store = createStore()
+    for (const entry of [added, neverRan, ran]) store.write(entry)
+    const { outcomes } = await act({ candidates: store.read(), chains })
+    expect(statuses(outcomes)).toEqual(["synced", "synced", "synced"])
+    // Both ran in the first simulation and led elsewhere; then one alone.
+    expect(sentCounts(chains)).toEqual([0, 0, 1])
+    expect(simulations(base)).toBeLessThanOrEqual(3)
+    expect(outcomes[2]?.state.digest).toBe(outcomes[0]?.state.digest as Hex)
+  })
+
+  test("takes the valid operation kept for a nonce beside ones that validate nowhere, in one simulation", async () => {
+    const { added, base, chains, ran } = await setup()
+    const store = createStore()
+    store.write(added)
+    store.write(ran)
+    // Kept after it, for the same nonce: signed by passkeys the account
+    // never had.
+    for (let index = 0; index < 6; index += 1)
+      store.write(
+        await signChange({
+          calls: device(0x60 + index).install,
+          sequence: 1n,
+          signer: passkey(0x80 + index)
+        })
+      )
+    const { outcomes } = await act({ candidates: store.read(), chains })
+    expect(statuses(outcomes)).toEqual(["synced", "synced", "synced"])
+    expect(sentCounts(chains)).toEqual([0, 0, 1])
+    // EntryPoint refuses each of them and takes the one that validates.
+    expect(simulations(base)).toBe(1)
+  })
+})
+
 describe("what the registry holds besides what ran", () => {
   /**
    * The account signed nonce 0 twice: to add a phone (never sent: its owner
@@ -1054,7 +1170,9 @@ describe("what the registry holds besides what ran", () => {
       chains,
       permissionIds: [tablet.permissionId]
     })
-    expect(statuses(outcomes)).toEqual(["synced", "diverged", "diverged"])
+    // Behind, and waiting for the change that ran: nothing says these
+    // chains went another way.
+    expect(statuses(outcomes)).toEqual(["synced", "pending", "pending"])
     expect(sentCounts(chains)).toEqual([0, 0, 0])
   })
 
@@ -1074,6 +1192,49 @@ describe("what the registry holds besides what ran", () => {
     // Neither chain behind ran the bytes Ethereum did, and both agree with it.
     expect(statuses(outcomes)).toEqual(["synced", "synced", "synced"])
     expect(outcomes[1]?.state.digest).toBe(outcomes[0]?.state.digest as Hex)
+  })
+
+  test("after the wrong one kept for a nonce, tries again the change that came after it", async () => {
+    const chains = createChains()
+    const [ethereum, optimism, base] = chains
+    if (ethereum === undefined || optimism === undefined || base === undefined)
+      throw new Error("missing chain")
+    const phone = device(0x22)
+    const watch = device(0x44)
+    // The phone was added, and then signed a change of its own. The nonce
+    // that added it was signed again for a tablet, kept later, never run.
+    const added = await signChange({
+      calls: phone.install,
+      sequence: 0n,
+      signer: first
+    })
+    const abandoned = await signChange({
+      calls: device(0x33).install,
+      sequence: 0n,
+      signer: first
+    })
+    const byPhone = await signChange({
+      authority: phone.authority,
+      calls: watch.install,
+      sequence: 0n,
+      signer: phone.credential
+    })
+    const store = createStore()
+    for (const entry of [added, abandoned, byPhone]) store.write(entry)
+    for (const chain of [ethereum, optimism]) {
+      include(chain, added)
+      include(chain, byPhone)
+    }
+    const { outcomes } = await act({ candidates: store.read(), chains })
+    expect(statuses(outcomes)).toEqual(["synced", "synced", "synced"])
+    expect(sentCounts(chains)).toEqual([0, 0, 2])
+    expect(outcomes[2]?.state.digest).toBe(outcomes[0]?.state.digest as Hex)
+    // With the tablet's change first, the phone's own can't validate: no
+    // phone signs there. It is tried again once the phone's is the one
+    // taken for the nonce.
+    expect(
+      base.methods().filter((method) => method === "eth_simulateV1")
+    ).toHaveLength(2)
   })
 
   test("stops after a bounded number of simulations", async () => {
@@ -1294,7 +1455,7 @@ describe("a chain that stands elsewhere", () => {
       chains,
       permissionIds: [device(0x33).permissionId]
     })
-    expect(statuses(outcomes)).toEqual(["synced", "pending", "diverged"])
+    expect(statuses(outcomes)).toEqual(["synced", "pending", "pending"])
     expect(sentCounts(chains)).toEqual([0, 0, 0])
   })
 
@@ -1629,7 +1790,7 @@ describe("a recovery's own life is never another history", () => {
     })
     // Measured against the chain that ran the most of the owner's changes.
     expect(reference.chainId).toBe(10)
-    expect(statuses(outcomes)).toEqual(["diverged", "synced", "synced"])
+    expect(statuses(outcomes)).toEqual(["pending", "synced", "synced"])
     expect(sentCounts(chains)).toEqual([0, 1, 1])
   })
 

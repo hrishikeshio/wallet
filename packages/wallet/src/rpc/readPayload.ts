@@ -1,9 +1,6 @@
 import type { SliceWalletRpcValue as JsonRpcValue } from "../types/rpc"
 import { isSliceWalletAccountChangeReplayBlock } from "./accountChangeRpc"
-import {
-  isSliceWalletRecoveryDiscoveryLogFilter,
-  isSliceWalletRecoveryRawTransaction
-} from "./recoveryRpc"
+import { isSliceWalletRecoveryRawTransaction } from "./recoveryRpc"
 import { getWalletSimulationLayout } from "./simulationRpc"
 
 type JsonRpcRecord = { readonly [key: string]: JsonRpcValue }
@@ -13,12 +10,12 @@ const allowedRpcMethods = new Set([
   "eth_call",
   "eth_chainId",
   // Recovery: a recovery key's own transactions (its nonce, gas, and only an
-  // EntryPoint deposit or handleOps), and finding a recovery wallet's accounts.
+  // EntryPoint deposit or handleOps). No log query: nothing here scans a
+  // chain, and `eth_getLogs` is refused whatever its range.
   "eth_estimateGas",
   "eth_getBalance",
   "eth_getBlockByNumber",
   "eth_getCode",
-  "eth_getLogs",
   "eth_getStorageAt",
   "eth_getTransactionByHash",
   "eth_getTransactionCount",
@@ -144,11 +141,6 @@ const hasAllowedRpcParams = (
       params.length === 1 &&
       typeof params[0] === "string" &&
       isSliceWalletRecoveryRawTransaction(params[0])
-    )
-  }
-  if (method === "eth_getLogs") {
-    return (
-      params.length === 1 && isSliceWalletRecoveryDiscoveryLogFilter(params[0])
     )
   }
   if (

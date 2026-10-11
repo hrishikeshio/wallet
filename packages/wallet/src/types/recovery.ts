@@ -23,6 +23,8 @@ export type CreateRecoveryPermissionAccountParameters = {
   credential: SliceWalletRegisteredRootCredential
   enableSignature?: Hex
   factoryVersion?: string
+  /** Which setup of the guardians' configuration the account holds; 0 at creation. */
+  generation?: number
   /**
    * The signer's configuration epoch for this permission, which every
    * guardian signature binds: 1 for an account its first operation deploys.
@@ -49,6 +51,8 @@ export type CreateDeployedRecoveryPermissionAccountParameters = {
   chainId: number
   client: SliceWalletPublicClient
   factoryVersion?: string
+  /** Which setup of the guardians' configuration the account holds. */
+  generation?: number
   getConfigurationEpoch: () => Promise<bigint>
   guardian: LocalAccount
   recoveryGuardians: SliceWalletRecoveryGuardians

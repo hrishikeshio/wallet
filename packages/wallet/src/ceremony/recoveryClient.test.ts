@@ -24,7 +24,9 @@ const publicKey = `0x04${"44".repeat(64)}` as Hex
 const challenge = `0x${"55".repeat(32)}` as Hex
 
 const createRecoveryWindow = (
-  authorizationFactoryVersion = "slice-kernel-v4-ep09-r1"
+  authorizationFactoryVersion = "slice-kernel-v4-ep09-r1",
+  // The registry's row tells how the account was created.
+  createdWith = { recoveryGuardians, recoveryPermissionId }
 ) => {
   let onWindowMessage:
     | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
@@ -106,8 +108,7 @@ const createRecoveryWindow = (
               credentialIdHash: authorization.credentialIdHash,
               factoryVersion: authorization.factoryVersion,
               publicKey: authorization.publicKey,
-              recoveryGuardians,
-              recoveryPermissionId,
+              ...createdWith,
               registrationKind: "existing_account"
             },
             type: "slice-wallet:recovery-credential",
@@ -220,5 +221,31 @@ describe("recovery credential handoff", () => {
     expect(signMessage).toHaveBeenCalledTimes(1)
     expect(result.credentialId).toBe("recovered-credential")
     expect(result.registry.credentialIdHash).toBe(credentialIdHash)
+  })
+
+  it("takes a registration whose account was created with another recovery than it has now", async () => {
+    // The registry's row keeps the recovery the account was created with.
+    // One set up since (another key, or the same one under its next
+    // generation) is not what it is compared with.
+    const result = await registerRecoveredSliceWalletCredential({
+      account,
+      accountIndex: 7,
+      chainId: 8453,
+      factoryVersion: "slice-kernel-v4-ep09-r1",
+      recoveryGuardians,
+      recoveryPermissionId: "0x9abcdef0",
+      signMessage: async () => {
+        await Bun.sleep(5)
+        return "0x1234" as Hex
+      },
+      timeoutMs: 100,
+      window: createRecoveryWindow(undefined, {
+        recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+          "0x3333333333333333333333333333333333333333"
+        ),
+        recoveryPermissionId
+      })
+    })
+    expect(result.registry.accountAddress).toBe(account)
   })
 })

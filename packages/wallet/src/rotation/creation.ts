@@ -2,23 +2,12 @@ import {
   type Address,
   decodeFunctionData,
   encodeFunctionData,
-  getAbiItem,
   getAddress,
-  type Hex,
-  isAddressEqual,
-  size,
-  slice,
-  zeroAddress
+  isAddressEqual
 } from "viem"
-import { entryPoint09Abi } from "viem/account-abstraction"
-import { getLogs, getTransaction } from "viem/actions"
-import { getAction } from "viem/utils"
 import { encodeSliceWalletRootValidatorData } from "../protocol/accountPrediction"
-import { sliceWalletKernelAddresses } from "../protocol/constants"
 import {
-  decodeKernelStakerFactoryArgs,
   getKernelFactoryArgs,
-  kernelEntryPoint,
   kernelFactoryAbi,
   kernelModuleType,
   predictKernelAddress,
@@ -28,7 +17,6 @@ import {
 import { buildRecoveryPermissionInitConfig } from "../protocol/recovery"
 import type { SliceWalletRegisteredRootCredential } from "../protocol/types/account"
 import type { SliceKernelInstall } from "../protocol/types/kernel"
-import type { SliceWalletPublicClient } from "../types/account"
 import type { SliceWalletRegistryCredential } from "../types/registry"
 import type { SliceWalletAccountCreation } from "../types/rotation"
 
@@ -224,141 +212,6 @@ export const getSliceWalletRegistryAccountCreation = async ({
       return creation
     } catch {
       // Another passkey's row: it creates no account, or another one.
-    }
-  }
-  return null
-}
-
-const accountDeployedEvent = getAbiItem({
-  abi: entryPoint09Abi,
-  name: "AccountDeployed"
-})
-const kernelDeployedEvent = {
-  anonymous: false,
-  inputs: [{ indexed: true, name: "kernel", type: "address" }],
-  name: "KernelDeployed",
-  type: "event"
-} as const
-
-/**
- * The KernelFactory calls a transaction made: its own call to the factory,
- * or the factory call in a `handleOps` operation's initCode, direct or
- * through Slice's Staker.
- */
-const readFactoryCalls = ({
-  input,
-  staker,
-  to
-}: {
-  input: Hex
-  staker: Address | null
-  to: Address | null
-}): SliceWalletAccountCreation[] => {
-  const calls: SliceWalletAccountCreation[] = []
-  const add = (factory: Address, factoryData: Hex) =>
-    calls.push({ account: zeroAddress, factory, factoryData })
-  if (to !== null) add(to, input)
-  try {
-    const decoded = decodeFunctionData({ abi: entryPoint09Abi, data: input })
-    if (decoded.functionName !== "handleOps") return calls
-    for (const op of decoded.args[0]) {
-      if (size(op.initCode) <= 20) continue
-      const factory = getAddress(slice(op.initCode, 0, 20))
-      const factoryData = slice(op.initCode, 20)
-      const unwrapped =
-        staker === null
-          ? null
-          : decodeKernelStakerFactoryArgs({ factory, factoryData, staker })
-      if (unwrapped === null) add(factory, factoryData)
-      else add(unwrapped.factory, unwrapped.factoryData)
-    }
-  } catch {
-    // Not a handleOps call: only its own call can be the factory's.
-  }
-  return calls
-}
-
-/**
- * How a deployed account was created, read from chain data alone: the
- * transaction that deployed it (an EntryPoint deployment or a direct
- * KernelFactory call) holds its creation, checked by deriving the account
- * from it. Null when the account has no deployment here.
- */
-/**
- * Where the account was deployed on a chain: an EntryPoint deployment or a
- * direct KernelFactory call, each at most one log. Null without code there.
- */
-export const findSliceWalletAccountDeployment = async ({
-  account,
-  client,
-  factory = sliceWalletKernelAddresses.factory
-}: {
-  account: Address
-  client: SliceWalletPublicClient
-  factory?: Address
-}) => {
-  const [viaEntryPoint, direct] = await Promise.all([
-    getAction(
-      client,
-      getLogs,
-      "getLogs"
-    )({
-      address: kernelEntryPoint.address,
-      args: { sender: account },
-      event: accountDeployedEvent,
-      fromBlock: "earliest",
-      toBlock: "latest"
-    }),
-    getAction(
-      client,
-      getLogs,
-      "getLogs"
-    )({
-      address: factory,
-      args: { kernel: account },
-      event: kernelDeployedEvent,
-      fromBlock: "earliest",
-      toBlock: "latest"
-    })
-  ])
-  const [log] = [...viaEntryPoint, ...direct]
-  return log?.transactionHash == null || log.blockNumber == null
-    ? null
-    : { blockNumber: log.blockNumber, transactionHash: log.transactionHash }
-}
-
-export const findSliceWalletAccountCreation = async ({
-  account,
-  chainId,
-  client
-}: {
-  account: Address
-  chainId: number
-  client: SliceWalletPublicClient
-}): Promise<SliceWalletAccountCreation | null> => {
-  const deployment = resolveSliceWalletDeployment({ chainId })
-  const deployed = await findSliceWalletAccountDeployment({
-    account,
-    client,
-    factory: deployment.factory
-  })
-  if (deployed === null) return null
-  const transaction = await getAction(
-    client,
-    getTransaction,
-    "getTransaction"
-  )({ hash: deployed.transactionHash })
-  for (const call of readFactoryCalls({
-    input: transaction.input,
-    staker: deployment.staker,
-    to: transaction.to
-  })) {
-    const creation = { ...call, account: getAddress(account) }
-    try {
-      assertSliceWalletAccountCreation({ account, chainId, creation })
-      return creation
-    } catch {
-      // Another account's deployment in the same transaction.
     }
   }
   return null

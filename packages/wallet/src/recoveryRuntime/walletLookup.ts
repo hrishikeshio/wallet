@@ -95,10 +95,13 @@ const readRow = (value: unknown): RegistryRecoveryRow | null => {
 
 /**
  * The accounts created with this wallet among their guardians, from the
- * Slice ID registry, including those never deployed. The wallet signs a fresh
- * challenge to prove it controls the address; each answer is checked by
- * deriving its address from its creation and guardians, so the registry is
- * not trusted.
+ * Slice ID registry, including those never deployed: a convenience that
+ * fills in what a person could type (the account's address and its other
+ * recovery wallets) and adds how the account was created, which lets
+ * recovery deploy it where it has no code yet. Recovery never needs it. The
+ * wallet signs a fresh challenge to prove it controls the address; each
+ * answer is checked by deriving its address from its creation and
+ * guardians, so the registry is not trusted.
  */
 export const lookupSliceWalletRecoveryWalletAccounts = async ({
   chainId,
@@ -110,7 +113,7 @@ export const lookupSliceWalletRecoveryWalletAccounts = async ({
   fetch?: typeof fetch
   signMessage: (message: string) => Promise<Hex>
   signerAddress: Address
-}): Promise<Omit<SliceWalletRecoveryWalletAccount, "activity">[]> => {
+}): Promise<SliceWalletRecoveryWalletAccount[]> => {
   const guardianAddress = getAddress(signerAddress)
   const post = (path: string, body: object) =>
     fetchImpl(new URL(path, getSliceServiceOrigin("id")), {
@@ -143,7 +146,7 @@ export const lookupSliceWalletRecoveryWalletAccounts = async ({
   })) as { accounts?: unknown }
   if (!Array.isArray(answer.accounts))
     throw new Error("The Slice ID registry answered no recovery accounts.")
-  const accounts: Omit<SliceWalletRecoveryWalletAccount, "activity">[] = []
+  const accounts: SliceWalletRecoveryWalletAccount[] = []
   for (const value of answer.accounts) {
     const row = readRow(value)
     // Only accounts this wallet guards.
@@ -179,12 +182,13 @@ export const lookupSliceWalletRecoveryWalletAccounts = async ({
       if (!isAddressEqual(account, row.accountAddress)) continue
       accounts.push({
         account,
-        accountIndex: row.accountIndex,
-        chainId,
-        credentialIdHash: credential.credentialIdHash,
-        credentialPublicKey: credential.publicKey,
-        factoryVersion,
-        initConfig,
+        creation: {
+          accountIndex: row.accountIndex,
+          credentialIdHash: credential.credentialIdHash,
+          credentialPublicKey: credential.publicKey,
+          factoryVersion,
+          initConfig
+        },
         recoveryGuardians: row.recoveryGuardians
       })
     } catch {

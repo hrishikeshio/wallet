@@ -59,6 +59,20 @@ export const sliceWalletTimelockPolicyConfigAbi = [
   }
 ] as const
 
+/** ZeroDev's CallPolicy: whether it ever installed a permission id. */
+export const sliceWalletCallPolicyStatusAbi = [
+  {
+    inputs: [
+      { name: "id", type: "bytes32" },
+      { name: "wallet", type: "address" }
+    ],
+    name: "status",
+    outputs: [{ name: "", type: "uint8" }],
+    stateMutability: "view",
+    type: "function"
+  }
+] as const
+
 export const sliceWalletRecoveryProposalStatuses = [
   "none",
   "pending",

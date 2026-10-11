@@ -6,19 +6,11 @@ import {
   formatEther,
   isAddressEqual,
   type LocalAccount,
-  parseGwei,
-  zeroAddress
+  parseGwei
 } from "viem"
 import { entryPoint09Abi } from "viem/account-abstraction"
-import {
-  readSliceWalletRecoveryConfigurationEpoch,
-  readSliceWalletRecoveryGuardians,
-  sliceRecoveryTimelockDelaySec,
-  sliceRecoveryTimelockExpirationSec
-} from "../protocol/index"
 import { resolveSliceWalletDeployment } from "../protocol/kernel"
 import {
-  getRecoveryConfig,
   sliceWalletRecoveryOperationGas,
   submitRecoveryHandleOps
 } from "../recovery"
@@ -27,7 +19,6 @@ import { createSliceWalletEoaRotationPayer } from "../rotation/payers"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
   SliceWalletRecoveryChain,
-  SliceWalletRecoveryConfig,
   SliceWalletRecoveryFunding
 } from "../types/recoveryRuntime"
 
@@ -37,56 +28,49 @@ import type {
  */
 const handleOpsGas = 7_000_000n
 
-/** The recovery a counterfactual account's creation would install. */
-const counterfactualConfig = (installed: boolean): SliceWalletRecoveryConfig =>
-  installed
-    ? {
-        delaySec: sliceRecoveryTimelockDelaySec,
-        expirationSec: sliceRecoveryTimelockExpirationSec,
-        guardian: zeroAddress,
-        initialized: true
-      }
-    : {
-        delaySec: 0,
-        expirationSec: 0,
-        guardian: zeroAddress,
-        initialized: false
-      }
-
 /**
  * One chain a recovery rotates the root on: its reads, and the payer that
  * sends every transaction there from its own address. The same account,
  * created the same way, lives at the same address on every chain; where it
  * has no code yet, the payer deploys its authenticated creation first.
+ * Nothing is read here: a chain whose RPC doesn't answer is found out by
+ * its first read, and leaves the other chains alone.
  */
-export const connectSliceWalletRecoveryChain = async ({
+export const connectSliceWalletRecoveryChain = ({
   account,
   chainId,
   connect,
-  createdWithRecovery,
   factoryVersion,
-  payer,
-  permissionId
+  payer
 }: {
   account: Address
   chainId: number
   connect: CreateSliceWalletRecoveryRuntimeParameters["connect"]
-  /** The account's creation installs recovery. */
-  createdWithRecovery: boolean
   factoryVersion: string
   /** Pays every transaction: the recovery key, or the host's key. */
   payer: LocalAccount
-  permissionId: `0x${string}`
-}): Promise<SliceWalletRecoveryChain> => {
+}): SliceWalletRecoveryChain => {
   const network = connect(chainId)
   const publicClient = createPublicClient({
     chain: network.chain,
     transport: network.transport
   })
-  if ((await publicClient.getChainId()) !== chainId) {
-    throw new Error(
-      `The RPC for ${network.chain.name} does not serve chain ${chainId}.`
+  // Checked once it answers; a failed check is made again by the next read.
+  let served: Promise<void> | null = null
+  const verify = () => {
+    served ??= publicClient.getChainId().then(
+      (id) => {
+        if (id !== chainId)
+          throw new Error(
+            `The RPC for ${network.chain.name} does not serve chain ${chainId}.`
+          )
+      },
+      (error: unknown) => {
+        served = null
+        throw error
+      }
     )
+    return served
   }
   const walletClient = createWalletClient({
     account: payer,
@@ -100,10 +84,6 @@ export const connectSliceWalletRecoveryChain = async ({
     const code = await publicClient.getCode({ address: account })
     return code !== undefined && code !== "0x"
   }
-  const readConfig = async (deployed: boolean) =>
-    deployed
-      ? getRecoveryConfig({ account, client: publicClient, permissionId })
-      : counterfactualConfig(createdWithRecovery)
   /** The root passkey's key; none before the account is deployed here. */
   const readRootPublicKey = async () =>
     (await readDeployed())
@@ -197,26 +177,11 @@ export const connectSliceWalletRecoveryChain = async ({
       gas: handleOpsGas,
       walletClient
     }),
-    permissionId,
     publicClient,
-    readConfig,
-    readConfigurationEpoch: () =>
-      readSliceWalletRecoveryConfigurationEpoch({
-        account,
-        client: publicClient,
-        permissionId,
-        signerModule
-      }),
     readDeployed,
-    readGuardians: () =>
-      readSliceWalletRecoveryGuardians({
-        account,
-        client: publicClient,
-        permissionId,
-        signerModule
-      }),
     readRootPublicKey,
     signerModule,
-    submit
+    submit,
+    verify
   }
 }

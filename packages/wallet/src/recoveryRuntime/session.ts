@@ -1,4 +1,9 @@
 import { type Address, type Hex, hexToBytes, isAddress, isHex } from "viem"
+import {
+  isSameSliceWalletRecoveryGuardians,
+  parseSliceWalletRecoveryGuardians,
+  type SliceWalletRecoveryGuardians
+} from "../protocol/index"
 import { parseSliceWalletRecoveryNonce } from "../recovery"
 import { parseSliceWalletReplayableUserOperation } from "../rotation/serialization"
 import type {
@@ -19,6 +24,15 @@ const isCredential = (value: Partial<SliceWalletRecoverySessionCredential>) =>
   isHex(value.credentialPublicKey ?? "", { strict: true }) &&
   hexToBytes(value.credentialPublicKey as Hex).length === 65
 
+const isGuardians = (value: unknown) => {
+  try {
+    parseSliceWalletRecoveryGuardians(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const phases: readonly SliceWalletRecoverySiblingPhase[] = [
   "requested",
   "rotation_proposed",
@@ -32,6 +46,7 @@ const sessionKeys = new Set([
   "credentialPublicKey",
   "guardianAddress",
   "idCredential",
+  "recoveryGuardians",
   "signer"
 ])
 
@@ -86,24 +101,25 @@ const isRequests = (
   if (!Array.isArray(requests) || requests.length === 0 || requests.length > 16)
     return false
   const covered = requests.flatMap((request) => request.chainIds ?? [])
-  const [first] = requests
   return (
-    covered.length === chainIds.length &&
+    // Each chain the recovery runs on has one request; a chain it was left
+    // out of has none.
     new Set(covered).size === covered.length &&
-    chainIds.every((chainId) => covered.includes(chainId)) &&
+    covered.every((chainId) => chainIds.includes(chainId)) &&
     requests.every(
       (request) =>
         Array.isArray(request.chainIds) &&
         request.chainIds.length > 0 &&
         isRequest(request, account) &&
-        // One request: the same proposal on every chain, signed once per
-        // guardian epoch.
-        first !== undefined &&
-        BigInt(request.proposal.nonce) === BigInt(first.proposal.nonce) &&
-        request.proposal.callData.toLowerCase() ===
-          first.proposal.callData.toLowerCase() &&
-        request.proposal.permissionId.toLowerCase() ===
-          first.proposal.permissionId.toLowerCase()
+        // One permission id, one proposal: signed once per guardian epoch.
+        requests.every(
+          (other) =>
+            other.proposal.permissionId.toLowerCase() !==
+              request.proposal.permissionId.toLowerCase() ||
+            (BigInt(other.proposal.nonce) === BigInt(request.proposal.nonce) &&
+              other.proposal.callData.toLowerCase() ===
+                request.proposal.callData.toLowerCase())
+        )
     )
   )
 }
@@ -123,10 +139,17 @@ export const parseSliceWalletRecoverySession = (
       parsed.chainIds.some(
         (chainId) => !Number.isSafeInteger(chainId) || chainId <= 0
       ) ||
-      !isHex(parsed.credentialIdHash ?? "", { strict: true }) ||
-      hexToBytes(parsed.credentialIdHash as Hex).length !== 32 ||
-      !isHex(parsed.credentialPublicKey ?? "", { strict: true }) ||
-      hexToBytes(parsed.credentialPublicKey as Hex).length !== 65 ||
+      // A recovery key's session is named by the passkey its accounts were
+      // created with; a wallet's by its guardians, and never by a passkey.
+      (parsed.signer === "wallet"
+        ? parsed.credentialIdHash !== undefined ||
+          parsed.credentialPublicKey !== undefined ||
+          !isGuardians(parsed.recoveryGuardians)
+        : parsed.recoveryGuardians !== undefined ||
+          !isHex(parsed.credentialIdHash ?? "", { strict: true }) ||
+          hexToBytes(parsed.credentialIdHash as Hex).length !== 32 ||
+          !isHex(parsed.credentialPublicKey ?? "", { strict: true }) ||
+          hexToBytes(parsed.credentialPublicKey as Hex).length !== 65) ||
       !isAddress(parsed.guardianAddress ?? "") ||
       (parsed.signer !== undefined && parsed.signer !== "wallet") ||
       (parsed.idCredential !== null &&
@@ -151,8 +174,14 @@ export const parseSliceWalletRecoverySession = (
             account.invalidatedEpoch < 1)) ||
         !isCredential(account.temporaryCredential ?? {}) ||
         (account.phase === "verified"
-          ? !/^0x04[\da-f]{128}$/i.test(account.verifiedRootPublicKey ?? "")
-          : account.verifiedRootPublicKey !== undefined)
+          ? !/^0x04[\da-f]{128}$/i.test(account.verifiedRootPublicKey ?? "") ||
+            !Array.isArray(account.verifiedChainIds) ||
+            account.verifiedChainIds.length === 0 ||
+            account.verifiedChainIds.some(
+              (chainId: number) => !parsed.chainIds?.includes(chainId)
+            )
+          : account.verifiedRootPublicKey !== undefined ||
+            account.verifiedChainIds !== undefined)
       ) {
         return null
       }
@@ -178,16 +207,21 @@ export const parseSliceWalletRecoverySession = (
 }
 
 export const loadSliceWalletRecoverySession = ({
+  account,
   chainIds,
-  credentialIdHash,
-  credentialPublicKey,
+  credential,
   guardianAddress,
+  recoveryGuardians,
   storage
 }: {
+  /** The one account a wallet recovers. */
+  account: Address
   chainIds: readonly number[]
-  credentialIdHash: Hex
-  credentialPublicKey: Hex
+  /** The passkey a recovery key's accounts were created with; null for a wallet. */
+  credential: { credentialIdHash: Hex; publicKey: Hex } | null
   guardianAddress: Address
+  /** The guardians a wallet's recovery runs with. */
+  recoveryGuardians?: SliceWalletRecoveryGuardians
   storage: Storage
 }) => {
   const session = parseSliceWalletRecoverySession(
@@ -196,10 +230,23 @@ export const loadSliceWalletRecoverySession = ({
   if (session === null) return null
   if (
     session.chainIds.join(",") !== chainIds.join(",") ||
-    session.credentialIdHash.toLowerCase() !== credentialIdHash.toLowerCase() ||
-    session.credentialPublicKey.toLowerCase() !==
-      credentialPublicKey.toLowerCase() ||
-    session.guardianAddress.toLowerCase() !== guardianAddress.toLowerCase()
+    session.credentialIdHash?.toLowerCase() !==
+      credential?.credentialIdHash.toLowerCase() ||
+    session.credentialPublicKey?.toLowerCase() !==
+      credential?.publicKey.toLowerCase() ||
+    session.guardianAddress.toLowerCase() !== guardianAddress.toLowerCase() ||
+    // A wallet's session is its one account's, with the same guardians.
+    (credential === null &&
+      (session.recoveryGuardians === undefined ||
+        recoveryGuardians === undefined ||
+        !isSameSliceWalletRecoveryGuardians(
+          session.recoveryGuardians,
+          recoveryGuardians
+        ) ||
+        session.accounts.some(
+          (candidate) =>
+            candidate.account.toLowerCase() !== account.toLowerCase()
+        )))
   ) {
     throw new Error("The saved recovery session belongs to another recovery.")
   }

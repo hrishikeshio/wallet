@@ -202,10 +202,16 @@ const getCandidateOperations = ({
 }
 
 /**
- * Bounded candidate prefixes starting at this chain's live counters. Each
- * slot holds admitted alternatives for one nonce. Future nonce cohorts
- * separated by gaps are left out; reference counters never define a gap
- * that must be replayed. Kernel simulation decides which prefix aligns.
+ * The operations kept for an account that a chain could run from its live
+ * counters, bounded. Each slot holds the admitted alternatives for one
+ * nonce, the most recently kept first, in the order the slots were
+ * recorded. Future nonce cohorts separated by gaps are left out; reference
+ * counters never define a gap that must be replayed.
+ *
+ * Not every slot is a change the chain misses: one may hold a change that
+ * was signed and kept and never ran anywhere. Nothing here tells them
+ * apart. The slots are what Kernel's simulation chooses from
+ * (`verifySliceWalletAccountChangeReplay`), which may leave any of them out.
  */
 export const planSliceWalletAccountChangeReplay = ({
   account,

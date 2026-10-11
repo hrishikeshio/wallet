@@ -1,7 +1,4 @@
-import {
-  isSameSliceWalletRecoveryGuardians,
-  type SliceWalletProtocolValue
-} from "../protocol/index"
+import type { SliceWalletProtocolValue } from "../protocol/index"
 import { resolveSliceWalletDeploymentProfileId } from "../protocol/kernel"
 import { formatSliceWalletExistingCredentialAuthorization } from "../registry"
 import type {
@@ -191,6 +188,9 @@ export const registerRecoveredSliceWalletCredential = async ({
             if (authorization === null) {
               throw new Error("Recovery result arrived before authorization.")
             }
+            // The registry's row keeps the recovery the account was created
+            // with, which a later setup replaces: it isn't compared with
+            // the one the account has now.
             if (
               result.registry.accountAddress.toLowerCase() !==
                 authorization.account.toLowerCase() ||
@@ -201,14 +201,7 @@ export const registerRecoveredSliceWalletCredential = async ({
                 authorization.publicKey.toLowerCase() ||
               resolveSliceWalletDeploymentProfileId(
                 result.registry.factoryVersion
-              ) !== requestedFactoryVersion ||
-              result.registry.recoveryPermissionId?.toLowerCase() !==
-                recoveryPermissionId.toLowerCase() ||
-              result.registry.recoveryGuardians === null ||
-              !isSameSliceWalletRecoveryGuardians(
-                result.registry.recoveryGuardians,
-                recoveryGuardians
-              )
+              ) !== requestedFactoryVersion
             ) {
               throw new Error(
                 "Recovered credential does not match the authorized credential."

@@ -708,27 +708,28 @@ export const readSliceWalletRecoveryRequestState = async ({
 }
 
 /**
- * Whether a request covers exactly `chainIds`, the checking page's chains
- * (every chain of its environment): no fewer, no others.
+ * Whether the checking page serves every chain a request names: the ones
+ * its signatures are for, which it reads, and the others of the same
+ * recovery, which it names. A recovery runs where the guardians are the
+ * account's recovery, which needn't be every chain of the page.
  */
 export const isSliceWalletRecoveryRequestScope = (
   request: Pick<SliceWalletRecoveryRequest, "chainIds" | "scopeChainIds">,
   chainIds: readonly number[]
 ) =>
-  (request.scopeChainIds ?? request.chainIds).length === chainIds.length &&
-  new Set(request.scopeChainIds ?? request.chainIds).size === chainIds.length &&
-  chainIds.every((chainId) =>
-    (request.scopeChainIds ?? request.chainIds).includes(chainId)
+  [...request.chainIds, ...(request.scopeChainIds ?? [])].every((chainId) =>
+    chainIds.includes(chainId)
   )
 
 /**
  * Whether a request is one of several for the same recovery, and how they
  * split: the chains this one's signatures are for, and the chains a request
- * of their own covers. Null for the one request that covers every chain,
- * which is every recovery unless the guardians' signer stands at different
- * configuration epochs across chains (the same guardians, set again on
- * some): a guardian signature names its epoch, so those chains take the
- * same two operations under signatures of their own.
+ * of their own covers. Null for the one request that covers every chain
+ * the recovery runs on, which is every recovery unless chains hold the
+ * guardians differently: at another configuration epoch (the same guardians,
+ * set again on some), which a guardian signature names, or under another
+ * id of the recovery permission (removed and set up again on some), which
+ * both operations name. Those chains take a request of their own.
  */
 export const getSliceWalletRecoveryRequestSplit = (
   request: Pick<SliceWalletRecoveryRequest, "chainIds" | "scopeChainIds">
@@ -742,15 +743,16 @@ export const getSliceWalletRecoveryRequestSplit = (
 }
 
 /**
- * Reads the request on every chain of the checking page's environment
- * (`chains`), which the request must cover exactly: an approval is
- * replayable, valid on every chain where the account has these guardians at
- * this epoch and the request's key is unused, so it is only checked where
- * all of those are. Anything past `requested` on one of the request's
- * chains decides: the recovery started, finished or was cancelled there.
- * Guardians and waiting period must agree on every chain; the request's own
- * chains must stand at its epoch with its key unused, or there is nothing
- * to approve yet.
+ * Reads the request on each chain it is for (`request.chainIds`), all of
+ * which the checking page must serve: an approval is replayable, valid on
+ * every chain where the account has these guardians under this permission
+ * at this epoch and the request's key is unused, so it is only checked
+ * where all of those are. Anything past `requested` on one of them decides:
+ * the recovery started, finished or was cancelled there. Guardians and
+ * waiting period must agree on all of them, each must stand at the
+ * request's epoch with its key unused, or there is nothing to approve yet.
+ * The page's other chains aren't read: the recovery doesn't run there, or
+ * another request of it does.
  */
 export const checkSliceWalletRecoveryRequest = async ({
   chains,
@@ -774,40 +776,31 @@ export const checkSliceWalletRecoveryRequest = async ({
   )
     return { kind: "scope" }
   const states = await Promise.all(
-    chains.map(async ({ chainId, chainName, client }) => ({
-      ...(await read({ chainId, client, request })),
-      chainName
-    }))
+    chains
+      .filter(({ chainId }) => request.chainIds.includes(chainId))
+      .map(async ({ chainId, chainName, client }) => ({
+        ...(await read({ chainId, client, request })),
+        chainName
+      }))
   )
   for (const kind of ["cancelled", "executed", "proposed"] as const)
-    if (
-      states.some(
-        ({ chainId, status }) =>
-          request.chainIds.includes(chainId) && status === kind
-      )
-    )
-      return { kind }
-  // The requester deploys the account on every chain before asking: a
-  // chain without guardians or a waiting period, or where the request's
-  // key already moved, can't be checked.
+    if (states.some(({ status }) => status === kind)) return { kind }
+  // The requester deploys the account on each of the request's chains
+  // before asking: one without guardians or a waiting period, or where the
+  // request's key already moved, can't be checked.
   const [first, ...rest] = states
   if (
     first === undefined ||
     states.some(
-      ({ chainId, delaySec, nonceMatches, recoveryGuardians }) =>
-        recoveryGuardians === null ||
-        delaySec === null ||
-        (request.chainIds.includes(chainId) && !nonceMatches)
+      ({ delaySec, nonceMatches, recoveryGuardians }) =>
+        recoveryGuardians === null || delaySec === null || !nonceMatches
     )
   )
     return { kind: "unverifiable" }
   const guardians = first.recoveryGuardians as SliceWalletRecoveryGuardians
   const delaySec = first.delaySec as number
   if (
-    states.some(
-      ({ chainId, epochMatches }) =>
-        request.chainIds.includes(chainId) && !epochMatches
-    ) ||
+    states.some(({ epochMatches }) => !epochMatches) ||
     rest.some(
       (state) =>
         state.delaySec !== delaySec ||
@@ -991,8 +984,6 @@ export const getSliceWalletPendingRecoveryFinish = ({
     return null
   }
 }
-
-export { encodeSliceWalletRecoveryFinish } from "./recoveryFinishEncoding"
 
 /** Reads a finish from a link fragment (with or without its `#`). */
 export const decodeSliceWalletRecoveryFinish = (

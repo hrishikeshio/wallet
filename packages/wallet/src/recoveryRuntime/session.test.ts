@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { toHex } from "viem"
+import type { SliceWalletRecoveryGuardians } from "../protocol/index"
 import { getKernelPermissionNonceKey } from "../protocol/kernel"
 import {
   buildRecoveryRotationCalls,
@@ -67,15 +68,21 @@ const createRequest = (
   },
   {
     chainIds = [1, 8453],
+    permissionId: id = permissionId,
     requestKey = 0x51c3n
-  }: { chainIds?: readonly number[]; requestKey?: bigint } = {}
+  }: {
+    chainIds?: readonly number[]
+    permissionId?: `0x${string}`
+    requestKey?: bigint
+  } = {}
 ): SliceWalletRecoverySessionRequest => {
   const { groups, proposal } = prepareSliceWalletRecoveryProposal({
     account,
     calls: buildRecoveryRotationCalls(replacement),
     chainIds,
-    nonce: getSliceWalletRecoveryNonceKey({ permissionId, requestKey }) << 64n,
-    permissionId
+    nonce:
+      getSliceWalletRecoveryNonceKey({ permissionId: id, requestKey }) << 64n,
+    permissionId: id
   })
   const [execution] = prepareSliceWalletRecoveryExecution({
     account,
@@ -97,7 +104,7 @@ const createRequest = (
     proposal: {
       callData: proposal.callData,
       nonce: proposal.nonce.toString(),
-      permissionId
+      permissionId: id
     }
   }
 }
@@ -111,7 +118,10 @@ const createSession = (phase = phases[0]): SliceWalletRecoverySession => ({
       ...(phase === "verified" ? {} : { requests: [createRequest()] }),
       temporaryCredential,
       ...(phase === "verified"
-        ? { verifiedRootPublicKey: temporaryCredential.credentialPublicKey }
+        ? {
+            verifiedChainIds: [1, 8453],
+            verifiedRootPublicKey: temporaryCredential.credentialPublicKey
+          }
         : {})
     }
   ],
@@ -134,9 +144,9 @@ describe("recovery session checkpoints", () => {
       ).not.toContain("recoveryPrivateKey")
       expect(
         loadSliceWalletRecoverySession({
+          account,
           chainIds: session.chainIds,
-          credentialIdHash,
-          credentialPublicKey,
+          credential: { credentialIdHash, publicKey: credentialPublicKey },
           guardianAddress,
           storage
         })
@@ -149,9 +159,12 @@ describe("recovery session checkpoints", () => {
     const storage = createStorage(serialized)
     expect(() =>
       loadSliceWalletRecoverySession({
+        account,
         chainIds: [1, 8453],
-        credentialIdHash: `0x${"99".repeat(32)}`,
-        credentialPublicKey,
+        credential: {
+          credentialIdHash: `0x${"99".repeat(32)}`,
+          publicKey: credentialPublicKey
+        },
         guardianAddress,
         storage
       })
@@ -163,9 +176,9 @@ describe("recovery session checkpoints", () => {
     const storage = createStorage(JSON.stringify(session))
     expect(() =>
       loadSliceWalletRecoverySession({
+        account,
         chainIds: session.chainIds,
-        credentialIdHash,
-        credentialPublicKey,
+        credential: { credentialIdHash, publicKey: credentialPublicKey },
         guardianAddress: "0x3333333333333333333333333333333333333333",
         storage
       })
@@ -177,9 +190,9 @@ describe("recovery session checkpoints", () => {
     const storage = createStorage(JSON.stringify(session))
     expect(
       loadSliceWalletRecoverySession({
+        account,
         chainIds: session.chainIds,
-        credentialIdHash,
-        credentialPublicKey,
+        credential: { credentialIdHash, publicKey: credentialPublicKey },
         guardianAddress,
         storage
       })?.accounts[0]?.phase
@@ -315,6 +328,99 @@ describe("recovery session checkpoints", () => {
     ).not.toBeNull()
   })
 
+  it("takes a request for each chain the recovery runs on, and one proposal per permission id", () => {
+    const withRequests = (
+      requests: readonly SliceWalletRecoverySessionRequest[]
+    ) =>
+      parseSliceWalletRecoverySession(
+        JSON.stringify({
+          ...createSession(),
+          accounts: [{ ...createSession().accounts[0], requests }]
+        })
+      )
+    // A chain the recovery was left out of has no request.
+    expect(
+      withRequests([createRequest(undefined, { chainIds: [8453] })])
+    ).not.toBeNull()
+    // Chains that hold the guardians under another id of their permission
+    // run a request of their own: another key, another proposal.
+    expect(
+      withRequests([
+        createRequest(undefined, { chainIds: [1] }),
+        createRequest(undefined, {
+          chainIds: [8453],
+          permissionId: "0x9abcdef0",
+          requestKey: 0x77n
+        })
+      ])
+    ).not.toBeNull()
+    // The same id on another key is another recovery, not this one's.
+    expect(
+      withRequests([
+        createRequest(undefined, { chainIds: [1] }),
+        createRequest(undefined, { chainIds: [8453], requestKey: 0x77n })
+      ])
+    ).toBeNull()
+    // No chain twice, and none the session doesn't name.
+    expect(
+      withRequests([
+        createRequest(undefined, { chainIds: [1] }),
+        createRequest(undefined, { chainIds: [1] })
+      ])
+    ).toBeNull()
+    expect(
+      withRequests([createRequest(undefined, { chainIds: [10] })])
+    ).toBeNull()
+  })
+
+  it("names a wallet's recovery by its guardians and its one account, never by a passkey", () => {
+    const recoveryGuardians = {
+      guardians: [
+        { address: guardianAddress, weight: 1 },
+        { address: "0x3333333333333333333333333333333333333333", weight: 1 }
+      ],
+      threshold: 2
+    } as const
+    const {
+      credentialIdHash: _hash,
+      credentialPublicKey: _key,
+      ...rest
+    } = createSession()
+    const bare = { ...rest, recoveryGuardians, signer: "wallet" as const }
+    const storage = createStorage(JSON.stringify(bare))
+    const load = (
+      target: `0x${string}`,
+      guardians: SliceWalletRecoveryGuardians = recoveryGuardians
+    ) =>
+      loadSliceWalletRecoverySession({
+        account: target,
+        chainIds: bare.chainIds,
+        credential: null,
+        guardianAddress,
+        recoveryGuardians: guardians,
+        storage
+      })
+    expect(load(account)).toEqual(bare)
+    // Another account, or the same one with other guardians, is another
+    // recovery.
+    expect(() => load("0x4444444444444444444444444444444444444444")).toThrow(
+      "another recovery"
+    )
+    expect(() => load(account, { ...recoveryGuardians, threshold: 1 })).toThrow(
+      "another recovery"
+    )
+    // A wallet's session carries its guardians and no passkey; a key's the
+    // passkey and no guardians.
+    for (const session of [
+      { ...bare, credentialIdHash, credentialPublicKey },
+      { ...rest, signer: "wallet" },
+      { ...createSession(), recoveryGuardians }
+    ])
+      expect(
+        parseSliceWalletRecoverySession(JSON.stringify(session))
+      ).toBeNull()
+  })
+
   it("journals one request per account, a new passkey's replacing the last", () => {
     const storage = createStorage()
     const first = checkpointSliceWalletRecoveryRequest({
@@ -403,7 +509,12 @@ describe("recovery session checkpoints", () => {
     for (const accounts of [
       [{ ...account, temporaryCredential: undefined }],
       [{ ...verified, verifiedRootPublicKey: undefined }],
-      [{ ...account, verifiedRootPublicKey: credentialPublicKey }]
+      [{ ...account, verifiedRootPublicKey: credentialPublicKey }],
+      // The chains a verified recovery ran on, among the session's.
+      [{ ...verified, verifiedChainIds: undefined }],
+      [{ ...verified, verifiedChainIds: [] }],
+      [{ ...verified, verifiedChainIds: [10] }],
+      [{ ...account, verifiedChainIds: [1] }]
     ]) {
       expect(
         parseSliceWalletRecoverySession(

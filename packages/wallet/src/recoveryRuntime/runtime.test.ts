@@ -1,4 +1,4 @@
-import { describe, expect, it, mock, spyOn } from "bun:test"
+import { beforeEach, describe, expect, it, mock, spyOn } from "bun:test"
 import {
   type Address,
   custom,
@@ -15,6 +15,7 @@ import {
   isAddressEqual,
   keccak256,
   multicall3Abi,
+  nonceManager,
   numberToHex,
   pad,
   parseAbi,
@@ -51,6 +52,7 @@ import {
   weightedEcdsaSignerAbi
 } from "../protocol/index"
 import {
+  getKernelPermissionValidationId,
   getKernelReplayableRootNonceKey,
   kernelEntryPointNonceAbi,
   kernelValidationInfoAbi,
@@ -80,7 +82,6 @@ import {
   toSliceWalletReplayableViemUserOperation
 } from "../rotation/operation"
 import { parseJsonRpcPayload } from "../rpc/readPayload"
-import { isSliceWalletRecoveryDiscoveryLogFilter } from "../rpc/recoveryRpc"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
   SliceWalletRecoveryApprove,
@@ -111,7 +112,11 @@ import {
   saveSliceWalletRecoverySession,
   sliceWalletRecoverySessionStorageKey
 } from "./session"
-import { unlockSliceWalletRecoveryKey } from "./unlock"
+import {
+  getSliceWalletRecoveryWalletCandidates,
+  unlockSliceWalletRecoveryKey,
+  unlockSliceWalletRecoveryWallet
+} from "./unlock"
 
 const recoveryPrivateKey = `0x${"33".repeat(32)}` as const
 const guardianAddress = privateKeyToAccount(recoveryPrivateKey).address
@@ -232,7 +237,7 @@ const createChain = ({
   chainId,
   creationGuardians,
   now: start,
-  permissionId
+  permissionId: createdPermissionId
 }: {
   account: Address
   chainId: number
@@ -242,6 +247,13 @@ const createChain = ({
   /** The recovery permission the guardians sign for. */
   permissionId: Hex | null
 }) => {
+  // The id the account holds its guardians under: its creation's, until a
+  // test sets them up again under another generation.
+  let permissionId = createdPermissionId
+  /** Whether a module's 32-byte id is the held permission's. */
+  const holds = (id: Hex) =>
+    permissionId !== null &&
+    id.toLowerCase() === pad(permissionId, { dir: "right", size: 32 })
   let now = start
   let blockNumber = 1n
   let deployed = false
@@ -271,6 +283,8 @@ const createChain = ({
   /** The operations each `handleOps` ran, in order. */
   const operations: SliceWalletReplayableUserOperation[] = []
   const faults = {
+    /** Every request fails: the chain's RPC is down. */
+    unreachable: false,
     unreachableDeploys: 0,
     unreachableSends: 0,
     unreadableRecoveryAuthority: false,
@@ -317,10 +331,18 @@ const createChain = ({
   const authorize = async (
     userOperation: SliceWalletReplayableUserOperation
   ) => {
-    if (!isRecovery(userOperation) || permissionId === null) return
     const fail = () => {
       throw new Error("AA24 signature error")
     }
+    // A request's operation names its permission in its nonce: Kernel
+    // validates none for a permission it doesn't hold.
+    if (
+      !isRecovery(userOperation) &&
+      parseSliceWalletRecoveryNonce(userOperation.nonce) !== null
+    )
+      return fail()
+    const held = permissionId
+    if (!isRecovery(userOperation) || held === null) return
     if (guardians === null) return fail()
     const [signatures] = decodeAbiParameters(
       [{ type: "bytes[]" }],
@@ -344,7 +366,7 @@ const createChain = ({
             : getSliceWalletRecoveryApprovalTypedData({
                 configurationEpoch: epoch,
                 operation: unsigned,
-                permissionId,
+                permissionId: held,
                 signerModule
               })),
           signature: slice(signer, index * 65, (index + 1) * 65)
@@ -520,6 +542,14 @@ const createChain = ({
     const to = transaction.to ?? zeroAddress
     const input = transaction.data ?? "0x"
     const transactionHash = keccak256(raw)
+    const count = transactionCounts.get(from.toLowerCase()) ?? 0
+    /** As a node does: a sender's transaction runs at its next nonce only. */
+    const assertNextNonce = () => {
+      if (transaction.nonce !== count)
+        throw new Error(
+          `nonce too ${(transaction.nonce ?? 0) > count ? "high" : "low"}: next nonce ${count}, tx nonce ${transaction.nonce}`
+        )
+    }
     let kind = "call"
     let logs: Log[] = []
     let status = true
@@ -528,16 +558,18 @@ const createChain = ({
         faults.unreachableDeploys -= 1
         throw new Error(`Chain ${chainId} is unreachable.`)
       }
+      assertNextNonce()
       kind = "deploy"
       logs = deploy(transactionHash)
     } else if (isAddressEqual(to, entryPoint09Address)) {
       const call = decodeFunctionData({ abi: entryPoint09Abi, data: input })
       kind = call.functionName
+      if (call.functionName === "handleOps" && faults.unreachableSends > 0) {
+        faults.unreachableSends -= 1
+        throw new Error(`Chain ${chainId} is unreachable.`)
+      }
+      assertNextNonce()
       if (call.functionName === "handleOps") {
-        if (faults.unreachableSends > 0) {
-          faults.unreachableSends -= 1
-          throw new Error(`Chain ${chainId} is unreachable.`)
-        }
         try {
           const packed = (
             call.args[0] as readonly Parameters<typeof unpack>[0][]
@@ -548,11 +580,8 @@ const createChain = ({
           status = false
         }
       }
-    }
-    transactionCounts.set(
-      from.toLowerCase(),
-      (transactionCounts.get(from.toLowerCase()) ?? 0) + 1
-    )
+    } else assertNextNonce()
+    transactionCounts.set(from.toLowerCase(), count + 1)
     events.push(...logs)
     transactions.set(transactionHash, {
       blockNumber,
@@ -579,7 +608,12 @@ const createChain = ({
         functionName: "validationInfo",
         result: {
           nonce: 1,
-          installed: faults.recoveryAuthority && guardians !== null,
+          installed:
+            faults.recoveryAuthority &&
+            guardians !== null &&
+            permissionId !== null &&
+            decoded.args[0].toLowerCase() ===
+              getKernelPermissionValidationId(permissionId).toLowerCase(),
           scopedExecutionHook: zeroAddress,
           signer: signerModule,
           policies: [
@@ -630,7 +664,7 @@ const createChain = ({
           abi: timelockAbi,
           functionName: "timelockConfig",
           result:
-            deployed && guardians !== null
+            deployed && guardians !== null && holds(decoded.args[0])
               ? [
                   sliceRecoveryTimelockDelaySec,
                   sliceRecoveryTimelockExpirationSec,
@@ -655,12 +689,16 @@ const createChain = ({
     }
     if (isAddressEqual(to, signerModule)) {
       const decoded = decodeFunctionData({ abi: weightedEcdsaSignerAbi, data })
-      const list = guardians?.guardians ?? []
+      // The signer keeps a permission's guardians under its id alone.
+      const held = holds(
+        decoded.functionName === "guardian" ? decoded.args[1] : decoded.args[0]
+      )
+      const list = held ? (guardians?.guardians ?? []) : []
       if (decoded.functionName === "configurationEpoch")
         return encodeFunctionResult({
           abi: weightedEcdsaSignerAbi,
           functionName: "configurationEpoch",
-          result: epoch
+          result: held ? epoch : 0n
         })
       if (decoded.functionName === "weightedStorage")
         return encodeFunctionResult({
@@ -668,7 +706,7 @@ const createChain = ({
           functionName: "weightedStorage",
           result: [
             list.reduce((total, { weight }) => total + weight, 0),
-            guardians?.threshold ?? 0,
+            held ? (guardians?.threshold ?? 0) : 0,
             list[0]?.address ?? account
           ]
         })
@@ -711,6 +749,7 @@ const createChain = ({
     params?: unknown
   }): Promise<unknown> => {
     methods.push(method)
+    if (faults.unreachable) throw new Error(`Chain ${chainId} is unreachable.`)
     const args = (params ?? []) as readonly never[]
     if (
       parseJsonRpcPayload({
@@ -804,32 +843,9 @@ const createChain = ({
           value: "0x0"
         }
       }
-      case "eth_getLogs": {
-        const [filter] = args as unknown as [
-          {
-            address: Address
-            fromBlock: Hex | "earliest"
-            toBlock: Hex | "latest"
-            topics: (Hex | null)[]
-          }
-        ]
-        if (!isSliceWalletRecoveryDiscoveryLogFilter(filter as never))
-          refused.push("eth_getLogs (unbounded)")
-        return events
-          .filter(
-            ({ address, blockNumber: at, topics }) =>
-              isAddressEqual(address, filter.address) &&
-              (filter.fromBlock === "earliest" ||
-                at >= BigInt(filter.fromBlock)) &&
-              (filter.toBlock === "latest" || at <= BigInt(filter.toBlock)) &&
-              filter.topics.every(
-                (topic, index) =>
-                  topic === null ||
-                  topics[index]?.toLowerCase() === topic.toLowerCase()
-              )
-          )
-          .map(toLog)
-      }
+      case "eth_getLogs":
+        // Recovery reads current state alone: a log query is a bug.
+        throw new Error("Recovery asked for logs.")
       default:
         throw Object.assign(new Error(`Method ${method} is not supported.`), {
           code: -32601
@@ -912,6 +928,10 @@ const createChain = ({
     setEpoch: (next: bigint) => {
       epoch = next
     },
+    /** The guardians, set up again under another id of their permission. */
+    setPermissionId: (next: Hex) => {
+      permissionId = next
+    },
     setGuardians: (next: SliceWalletRecoveryGuardians) => {
       guardians = normalizeSliceWalletRecoveryGuardians(next)
       epoch += 1n
@@ -922,7 +942,10 @@ const createChain = ({
     },
     sent,
     setBalance: (address: Address, value: bigint) =>
-      balances.set(address.toLowerCase(), value)
+      balances.set(address.toLowerCase(), value),
+    /** The transactions of a sender the chain took: its next nonce. */
+    transactionCount: (address: Address) =>
+      transactionCounts.get(address.toLowerCase()) ?? 0
   }
 }
 
@@ -1006,6 +1029,13 @@ const advanceAll = (
 }
 
 const delay = BigInt(sliceRecoveryTimelockDelaySec)
+
+// Each test's chains start over, as a page load's view of the recovery key's
+// nonces does: what viem's nonce manager kept of it from a test before goes.
+beforeEach(() => {
+  for (const chainId of [mainnet.id, base.id])
+    nonceManager.reset({ address: guardianAddress, chainId })
+})
 
 /**
  * Makes the next recovery request draw these candidate nonce keys, in this
@@ -1237,20 +1267,27 @@ describe("recovery runtime", () => {
     ).rejects.toThrow("not enabled")
   })
 
-  it("rejects an RPC that serves another chain than the one it stands for", async () => {
+  it("leaves out a chain whose RPC serves another chain, and recovers on the others", async () => {
     const chains = await createChains({
       account: keyAccount,
       creationGuardians: keyGuardians
     })
-    await expect(
-      createSliceWalletRecoveryRuntime({
-        ...runtimeOptions(chains, {
-          // Ethereum's RPC is Base's.
-          connect: () => chains[1].network
-        }),
-        source: keySource
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, {
+        // Ethereum's RPC is Base's.
+        connect: () => chains[1].network
+      }),
+      source: keySource
+    })
+    const status = await runtime.getStatus()
+    expect(status.chains.map(({ chainId }) => chainId)).toEqual([base.id])
+    expect(status.leftOut).toEqual([
+      expect.objectContaining({
+        authorization: true,
+        chainId: mainnet.id,
+        reason: "unreadable"
       })
-    ).rejects.toThrow("The RPC for Base does not serve chain 1.")
+    ])
   })
 
   it("runs on every chain of the authorization chain's environment, Ethereum first", async () => {
@@ -1269,19 +1306,22 @@ describe("recovery runtime", () => {
     expect(runtime.walletChainId).toBe(base.id)
   })
 
-  it("rejects orphaned initialized recovery storage before creating a passkey or sending", async () => {
+  it("counts recovery storage Kernel no longer holds as no recovery there", async () => {
     const chains = await createChains({
       account: keyAccount,
       creationGuardians: keyGuardians
     })
     for (const chain of chains) chain.deploy()
-    chains[1].faults.recoveryAuthority = false
+    // The module keeps the guardians; Kernel revoked the permission.
+    for (const chain of chains) chain.faults.recoveryAuthority = false
     const createReplacementCredential = mock(async () => replacement)
     const runtime = await createSliceWalletRecoveryRuntime({
       ...runtimeOptions(chains, { createReplacementCredential }),
       source: keySource
     })
-    await expect(runtime.propose()).rejects.toThrow("Recovery")
+    await expect(runtime.propose()).rejects.toThrow(
+      "This account can’t be recovered with this recovery key."
+    )
     expect(createReplacementCredential).toHaveBeenCalledTimes(0)
     for (const chain of chains) expect(chain.sent).toEqual([])
   })
@@ -1611,6 +1651,183 @@ describe("recovery runtime", () => {
     ).toBe(true)
   })
 
+  it("finds the guardians under the generation of their permission each chain holds", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    for (const chain of chains) chain.deploy()
+    // The key was removed and set up again: its permission's second id.
+    const again = (
+      await buildRecoveryPermissionInitConfig({
+        generation: 1,
+        recoveryGuardians: keyGuardians
+      })
+    ).permissionId
+    expect(again).not.toBe(await permissionIdOf(keyGuardians))
+    for (const chain of chains) chain.setPermissionId(again)
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains),
+      source: keySource
+    })
+    const pending = await runtime.propose()
+    expect(pending.proposals.map(({ permissionId }) => permissionId)).toEqual([
+      again
+    ])
+    // One read per chain tells the generation: no log, no second lookup.
+    for (const { methods } of chains)
+      expect(methods).not.toContain("eth_getLogs")
+    advanceAll(chains, delay + 10n)
+    await runtime.execute()
+    const recoveredKey = parseSliceWalletUncompressedPublicKey(
+      replacement.publicKey
+    )
+    for (const chain of chains) expect(chain.root).toEqual(recoveredKey)
+  })
+
+  it("gives chains that hold the guardians under another generation a request of their own", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    const [ethereum, baseChain] = chains
+    for (const chain of chains) chain.deploy()
+    const first = await permissionIdOf(keyGuardians)
+    const again = (
+      await buildRecoveryPermissionInitConfig({
+        generation: 1,
+        recoveryGuardians: keyGuardians
+      })
+    ).permissionId
+    // Removed and set up again on Base alone.
+    baseChain.setPermissionId(again)
+    const storage = createStorage()
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { storage }),
+      source: keySource
+    })
+    const pending = await runtime.propose()
+    // Both operations name the permission id, in their nonce and in the
+    // proposal they record: each id has its own request, on its own key.
+    expect(
+      pending.proposals.map(({ chainIds, permissionId }) => [
+        chainIds,
+        permissionId
+      ])
+    ).toEqual([
+      [[mainnet.id], first],
+      [[base.id], again]
+    ])
+    const [onEthereum] = ethereum.operations
+    const [onBase] = baseChain.operations
+    expect(
+      parseSliceWalletRecoveryNonce(onEthereum?.nonce ?? 0n)?.permissionId
+    ).toBe(first)
+    expect(
+      parseSliceWalletRecoveryNonce(onBase?.nonce ?? 0n)?.permissionId
+    ).toBe(again)
+    // Neither chain takes the other's operation.
+    await expect(baseChain.replay(onEthereum as never)).rejects.toThrow()
+    await expect(ethereum.replay(onBase as never)).rejects.toThrow()
+    expect(
+      runtime.getSignedExecutions().map(({ chainIds }) => chainIds)
+    ).toEqual([[mainnet.id], [base.id]])
+    advanceAll(chains, delay + 10n)
+    await runtime.execute()
+    const recoveredKey = parseSliceWalletUncompressedPublicKey(
+      replacement.publicKey
+    )
+    expect(ethereum.root).toEqual(recoveredKey)
+    expect(baseChain.root).toEqual(recoveredKey)
+    expect(
+      (await runtime.getStatus()).chains.map(({ chainId, recovered }) => [
+        chainId,
+        recovered
+      ])
+    ).toEqual([
+      [mainnet.id, true],
+      [base.id, true]
+    ])
+  })
+
+  it("goes ahead without a chain that doesn't answer, and brings it in when a retry reaches it", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    const [ethereum, baseChain] = chains
+    for (const chain of chains) chain.deploy()
+    ethereum.faults.unreachable = true
+    // Base's proposal doesn't get through either: the start isn't done.
+    baseChain.faults.unreachableSends = 1
+    const storage = createStorage()
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { storage }),
+      source: keySource
+    })
+    const before = await runtime.getStatus()
+    expect(before.chains.map(({ chainId }) => chainId)).toEqual([base.id])
+    expect(before.leftOut).toEqual([
+      expect.objectContaining({ chainId: mainnet.id, reason: "unreadable" })
+    ])
+    await expect(runtime.propose()).rejects.toBeInstanceOf(
+      SliceWalletRecoveryIncompleteError
+    )
+    expect(readSession(storage)?.accounts[0]?.requests?.[0]?.chainIds).toEqual([
+      base.id
+    ])
+    // Ethereum answers again: the retry reads it, finds the same guardians
+    // at the same epoch, and sends it the request it already signed.
+    ethereum.faults.unreachable = false
+    await runtime.propose()
+    expect(readSession(storage)?.accounts[0]).toMatchObject({
+      phase: "rotation_proposed",
+      requests: [{ chainIds: [base.id, mainnet.id] }]
+    })
+    expect(ethereum.operations).toEqual(baseChain.operations)
+    expect((await runtime.getStatus()).leftOut).toEqual([])
+  })
+
+  it("keeps a chain that stayed out once the recovery started, and finishes on the others", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    const [, baseChain] = chains
+    for (const chain of chains) chain.deploy()
+    baseChain.faults.unreachable = true
+    const storage = createStorage()
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { storage }),
+      source: keySource
+    })
+    await runtime.propose()
+    expect(readSession(storage)?.accounts[0]?.phase).toBe("rotation_proposed")
+    baseChain.faults.unreachable = false
+    const waiting = await runtime.getStatus()
+    expect(waiting.chains.map(({ chainId }) => chainId)).toEqual([mainnet.id])
+    expect(waiting.leftOut).toEqual([
+      expect.objectContaining({ chainId: base.id, reason: "not-included" })
+    ])
+    advanceAll(chains, delay + 10n)
+    await runtime.execute()
+    const register = mock<SliceWalletRecoveryRegistration>(async () => {})
+    await runtime.completeInPlace(register)
+    // Verified where it ran, and reported where it didn't.
+    const done = await runtime.getStatus()
+    expect(done.completed).toBe(true)
+    expect(
+      done.chains.map(({ chainId, recovered }) => [chainId, recovered])
+    ).toEqual([[mainnet.id, true]])
+    expect(done.leftOut.map(({ chainId }) => chainId)).toEqual([base.id])
+    expect(readSession(storage)?.accounts[0]?.verifiedChainIds).toEqual([
+      mainnet.id
+    ])
+    expect(baseChain.root).toEqual(
+      parseSliceWalletUncompressedPublicKey(credential.publicKey)
+    )
+  })
+
   it("creates no passkey when every key it drew is used somewhere", async () => {
     const chains = await createChains({
       account: keyAccount,
@@ -1739,7 +1956,7 @@ describe("recovery runtime", () => {
     ).toBe(1)
   })
 
-  it("flags extra live guardians before creating or signing a recovery", async () => {
+  it("leaves out a chain whose live guardians are more than this recovery's, and recovers the others", async () => {
     const chains = await createChains({
       account: keyAccount,
       creationGuardians: keyGuardians
@@ -1760,11 +1977,22 @@ describe("recovery runtime", () => {
       ...runtimeOptions(chains, { createReplacementCredential }),
       source: keySource
     })
-    await expect(runtime.propose()).rejects.toThrow(
-      "aren’t the ones this recovery is for"
-    )
-    expect(createReplacementCredential).not.toHaveBeenCalled()
-    expect(chains.flatMap(({ operations }) => operations)).toHaveLength(0)
+    // Ethereum's recovery is another guardian set: it is left out, named,
+    // and Base is recovered.
+    const status = await runtime.getStatus()
+    expect(status.leftOut).toEqual([
+      {
+        authorization: true,
+        chainId: mainnet.id,
+        chainName: "Ethereum",
+        note: "On Ethereum the account’s recovery isn’t set to this recovery key, so it can’t be recovered there this way. Nothing changes on Ethereum. Slice ID checks sign-ins on Ethereum: until the account is recovered there, the new passkey can’t sign in.",
+        reason: "other-recovery"
+      }
+    ])
+    await runtime.propose()
+    expect(createReplacementCredential).toHaveBeenCalledTimes(1)
+    expect(chains[0].operations).toHaveLength(0)
+    expect(chains[1].operations).toHaveLength(1)
   })
 
   it("invalidates a saved approval when that chain's guardian epoch changes", async () => {
@@ -1871,6 +2099,66 @@ describe("recovery runtime", () => {
     expect(createReplacementCredential).toHaveBeenCalledTimes(1)
     expect(baseChain.operations).toEqual(ethereum.operations)
     expect(readSession(storage)?.accounts[0]?.phase).toBe("rotation_proposed")
+  })
+
+  it("retries in the same page at the key's next nonce after a send that never reached the chain", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    const [ethereum, baseChain] = chains
+    ethereum.deploy()
+    // Base has no account: the key deploys it there, at its nonce 0, before
+    // the proposal that Base never hears of.
+    baseChain.faults.unreachableSends = 1
+    const storage = createStorage()
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { storage }),
+      source: keySource
+    })
+    const failure = await runtime.propose().then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(failure).toBeInstanceOf(SliceWalletRecoveryIncompleteError)
+    expect(baseChain.sent).toEqual(["deploy"])
+    expect(baseChain.transactionCount(guardianAddress)).toBe(1)
+    // The lost send took no nonce on Base. viem forgets the one it counted
+    // for it (from 2.50.0 on), so the retry runs at 1: a nonce past it would
+    // be refused, or wait for good.
+    await runtime.propose()
+    expect(baseChain.sent).toEqual(["deploy", "handleOps"])
+    expect(baseChain.transactionCount(guardianAddress)).toBe(2)
+    expect(baseChain.operations).toEqual(ethereum.operations)
+    expect(readSession(storage)?.accounts[0]?.phase).toBe("rotation_proposed")
+  })
+
+  it("retries a sign-out that never reached Ethereum at the key's next nonce", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    const [ethereum] = chains
+    for (const chain of chains) chain.deploy()
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains),
+      source: keySource
+    })
+    await runtime.propose()
+    advanceAll(chains, delay + 10n)
+    await runtime.execute()
+    // The proposal and its execution: the key's nonces 0 and 1 on Ethereum.
+    expect(ethereum.transactionCount(guardianAddress)).toBe(2)
+    ethereum.faults.unreachableSends = 1
+    await expect(
+      withPasskeyAssertions(() => runtime.invalidateAuthorizations())
+    ).rejects.toThrow("Authorization invalidation failed.")
+    expect(ethereum.transactionCount(guardianAddress)).toBe(2)
+    expect(ethereum.authorizationEpoch).toBe(1)
+    expect(
+      await withPasskeyAssertions(() => runtime.invalidateAuthorizations())
+    ).toBe(2)
+    expect(ethereum.transactionCount(guardianAddress)).toBe(3)
   })
 
   it("names a cancelled request, and starts over only when asked", async () => {
@@ -2197,7 +2485,7 @@ describe("recovery runtime", () => {
     )
     expect(refusal?.name).toBe("SliceWalletRecoveryNotice")
     expect(refusal?.message).toBe(
-      "Recovery isn’t set up on Ethereum and Base for this account, so it can’t be recovered with this key or wallet."
+      "This account can’t be recovered with this recovery key. The account isn’t set up on Ethereum yet, and it was created without a recovery method, so this recovery key can’t recover it on Ethereum. Slice ID checks sign-ins on Ethereum: until the account is recovered there, the new passkey can’t sign in. The account isn’t set up on Base yet, and it was created without a recovery method, so this recovery key can’t recover it on Base."
     )
     expect(createReplacementCredential).not.toHaveBeenCalled()
     expect(chains[0].sent).toEqual([])
@@ -2496,23 +2784,280 @@ const walletAccountOf = async () => {
     credential,
     recoveryGuardians: pairGuardians
   })
+  // The account as a wallet's recovery takes it: its address, its
+  // guardians, and how it was created (what deploys it where missing).
   return {
     account,
-    accountIndex: 0,
-    activity: {
-      address: account,
-      code: { status: "ok", value: null },
-      nativeBalance: { status: "ok", value: "0" },
-      tokenBalances: {}
+    creation: {
+      accountIndex: 0,
+      credentialIdHash: credential.credentialIdHash,
+      credentialPublicKey: credential.publicKey,
+      factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
+      initConfig
     },
-    chainId: base.id,
-    credentialIdHash: credential.credentialIdHash,
-    credentialPublicKey: credential.publicKey,
-    factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-    initConfig,
     recoveryGuardians: pairGuardians
   } as const
 }
+
+describe("recovery by a wallet, from the account's address alone", () => {
+  it("recovers where the account lives, and leaves out a chain it can't deploy it on", async () => {
+    const aloneGuardians = createSliceWalletRecoveryKeyGuardians(wallet.address)
+    const account = await predictSliceWalletKernelAccountAddress({
+      chainId: base.id,
+      credential,
+      recoveryGuardians: aloneGuardians
+    })
+    const chains = await createChains({
+      account,
+      creationGuardians: aloneGuardians
+    })
+    const [ethereum, baseChain] = chains
+    ethereum.deploy()
+    const storage = createStorage()
+    const { provider } = createWalletProvider()
+    // Nothing but the address: no guardians, no creation.
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, { storage }),
+      source: {
+        account,
+        allowedChainIds: [base.id],
+        kind: "wallet",
+        payer: privateKeyToAccount(payerKey),
+        provider,
+        signerAddress: wallet.address
+      }
+    })
+    const status = await runtime.getStatus()
+    expect(status.chains.map(({ chainId }) => chainId)).toEqual([mainnet.id])
+    expect(status.leftOut).toEqual([
+      {
+        authorization: false,
+        chainId: base.id,
+        chainName: "Base",
+        note: "The account isn’t set up on Base yet, and it can’t be set up there from its address alone. Nothing is done on Base.",
+        reason: "creation-unknown"
+      }
+    ])
+    await runtime.propose()
+    expect(ethereum.sent).toEqual(["handleOps"])
+    expect(baseChain.sent).toEqual([])
+    advanceAll(chains, delay + 10n)
+    await runtime.execute()
+    expect(ethereum.root).toEqual(
+      parseSliceWalletUncompressedPublicKey(replacement.publicKey)
+    )
+    // The account's own number isn't known from its address: Slice ID's
+    // registration is told so, and resolves it.
+    const register = mock<SliceWalletRecoveryRegistration>(async () => {})
+    await runtime.completeInPlace(register)
+    expect(register.mock.calls[0]?.[0]).toMatchObject({
+      account,
+      accountIndex: null,
+      chainId: mainnet.id
+    })
+    expect(readSession(storage)).toMatchObject({
+      accounts: [{ account, phase: "verified" }],
+      guardianAddress: wallet.address,
+      signer: "wallet"
+    })
+    expect(readSession(storage)?.credentialIdHash).toBeUndefined()
+    for (const { methods } of chains)
+      expect(methods).not.toContain("eth_getLogs")
+  })
+
+  it("sets the account up before journaling, so a later visit resumes from the address alone", async () => {
+    const aloneGuardians = createSliceWalletRecoveryKeyGuardians(wallet.address)
+    const { initConfig } = await buildRecoveryPermissionInitConfig({
+      recoveryGuardians: aloneGuardians
+    })
+    const account = await predictSliceWalletKernelAccountAddress({
+      chainId: base.id,
+      credential,
+      recoveryGuardians: aloneGuardians
+    })
+    const chains = await createChains({
+      account,
+      creationGuardians: aloneGuardians
+    })
+    const [ethereum, baseChain] = chains
+    ethereum.deploy()
+    // Base's proposal doesn't get through on the first visit.
+    baseChain.faults.unreachableSends = 1
+    const storage = createStorage()
+    const createReplacementCredential = mock(async () => replacement)
+    const options = runtimeOptions(chains, {
+      createReplacementCredential,
+      storage
+    })
+    const source = {
+      account,
+      allowedChainIds: [base.id],
+      kind: "wallet",
+      payer: privateKeyToAccount(payerKey),
+      provider: createWalletProvider().provider,
+      signerAddress: wallet.address
+    } as const
+    // A lookup told how the account was created: Base, without code, is
+    // part of the recovery and deployed before anything is journaled.
+    const first = await createSliceWalletRecoveryRuntime({
+      ...options,
+      source: {
+        ...source,
+        creation: {
+          accountIndex: 0,
+          credentialIdHash: credential.credentialIdHash,
+          credentialPublicKey: credential.publicKey,
+          factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
+          initConfig
+        }
+      }
+    })
+    await expect(first.propose()).rejects.toBeInstanceOf(
+      SliceWalletRecoveryIncompleteError
+    )
+    expect(baseChain.sent).toEqual(["deploy"])
+    // Another visit knows the address alone, and needs nothing more.
+    const later = await createSliceWalletRecoveryRuntime({ ...options, source })
+    await later.propose()
+    expect(createReplacementCredential).toHaveBeenCalledTimes(1)
+    expect(baseChain.sent).toEqual(["deploy", "handleOps"])
+    expect(baseChain.operations).toEqual(ethereum.operations)
+    expect((await later.getStatus()).leftOut).toEqual([])
+  })
+
+  it("refuses a wallet that isn't one of the guardians it was told", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    const { provider } = createWalletProvider()
+    await expect(
+      createSliceWalletRecoveryRuntime({
+        ...runtimeOptions(chains),
+        source: {
+          account: keyAccount,
+          allowedChainIds: [base.id],
+          kind: "wallet",
+          payer: privateKeyToAccount(payerKey),
+          provider,
+          recoveryGuardians: keyGuardians,
+          signerAddress: wallet.address
+        }
+      })
+    ).rejects.toThrow(
+      "This wallet isn’t one of the recovery wallets given for this account."
+    )
+  })
+})
+
+describe("opening a wallet's recovery of the account it is given", () => {
+  const open = (
+    chains: readonly ReturnType<typeof createChain>[],
+    input: Pick<
+      Parameters<typeof unlockSliceWalletRecoveryWallet>[0],
+      "account" | "candidates" | "creation"
+    >
+  ) =>
+    unlockSliceWalletRecoveryWallet({
+      ...runtimeOptions(chains),
+      ...input,
+      allowedChainIds: [mainnet.id, base.id],
+      payer: privateKeyToAccount(payerKey),
+      provider: createWalletProvider().provider,
+      signerAddress: wallet.address
+    })
+
+  it("asks each chain whether the wallet is the account's recovery, and never for logs", async () => {
+    const aloneGuardians = createSliceWalletRecoveryKeyGuardians(wallet.address)
+    const account = await predictSliceWalletKernelAccountAddress({
+      chainId: base.id,
+      credential,
+      recoveryGuardians: aloneGuardians
+    })
+    const chains = await createChains({
+      account,
+      creationGuardians: aloneGuardians
+    })
+    // Deployed on Base alone: Ethereum, without code, tells nothing.
+    chains[1].deploy()
+    const unlocked = await open(chains, { account })
+    expect(unlocked).toMatchObject({
+      chainId: base.id,
+      defaultAccount: { account, accountIndex: 0 },
+      signer: "wallet",
+      signerAddress: wallet.address
+    })
+    const runtime = await unlocked?.activate()
+    expect(runtime?.account).toBe(account)
+    for (const { methods } of chains)
+      expect(methods).not.toContain("eth_getLogs")
+  })
+
+  it("answers null for an account the wallet doesn't recover", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    for (const chain of chains) chain.deploy()
+    expect(await open(chains, { account: keyAccount })).toBeNull()
+  })
+
+  it("finds the set the wallet shares the recovery with among the ones it is told", async () => {
+    const walletAccount = await walletAccountOf()
+    const chains = await createChains({
+      account: walletAccount.account,
+      creationGuardians: pairGuardians
+    })
+    chains[0].deploy()
+    // Alone, the wallet recovers nothing here.
+    expect(await open(chains, { account: walletAccount.account })).toBeNull()
+    const unlocked = await open(chains, {
+      account: walletAccount.account,
+      candidates: getSliceWalletRecoveryWalletCandidates({
+        others: [approver.address],
+        wallet: wallet.address
+      })
+    })
+    expect(unlocked?.chainId).toBe(mainnet.id)
+  })
+
+  it("deploys nowhere from a creation that doesn't derive the account", async () => {
+    const walletAccount = await walletAccountOf()
+    const chains = await createChains({
+      account: walletAccount.account,
+      creationGuardians: pairGuardians
+    })
+    // Deployed nowhere: only its creation could tell these guardians are
+    // its recovery, and this one is another account's.
+    expect(
+      await open(chains, {
+        account: walletAccount.account,
+        candidates: [pairGuardians],
+        creation: { ...walletAccount.creation, accountIndex: 5 }
+      })
+    ).toBeNull()
+    expect(
+      (
+        await open(chains, {
+          account: walletAccount.account,
+          candidates: [pairGuardians],
+          creation: walletAccount.creation
+        })
+      )?.defaultAccount
+    ).toMatchObject({ account: walletAccount.account, accountIndex: 0 })
+  })
+
+  it("says the network couldn't be reached when no chain answers", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    for (const chain of chains) chain.faults.unreachable = true
+    await expect(open(chains, { account: keyAccount })).rejects.toThrow(
+      "The network could not be reached to read the account."
+    )
+  })
+})
 
 describe("recovery by several guardians", () => {
   it("collects approvals after the passkey and the journal, the wallet signing last and never paying", async () => {
@@ -2541,7 +3086,7 @@ describe("recovery by several guardians", () => {
         return approve(input)
       },
       source: {
-        account: walletAccount as never,
+        ...walletAccount,
         allowedChainIds: [base.id],
         kind: "wallet",
         payer,
@@ -2599,7 +3144,7 @@ describe("recovery by several guardians", () => {
     const { approve, calls } = createApprove()
     const { provider } = createWalletProvider()
     const source = {
-      account: walletAccount as never,
+      ...walletAccount,
       allowedChainIds: [base.id],
       kind: "wallet",
       payer: privateKeyToAccount(payerKey),
@@ -2671,7 +3216,7 @@ describe("recovery by several guardians", () => {
       ...runtimeOptions(chains, { createReplacementCredential, storage }),
       approve,
       source: {
-        account: walletAccount as never,
+        ...walletAccount,
         allowedChainIds: [base.id],
         kind: "wallet",
         payer: privateKeyToAccount(payerKey),
@@ -2718,7 +3263,7 @@ describe("recovery by several guardians", () => {
       ...runtimeOptions(chains),
       approve: asked,
       source: {
-        account: walletAccount as never,
+        ...walletAccount,
         allowedChainIds: [base.id],
         kind: "wallet",
         payer: privateKeyToAccount(payerKey),
@@ -2756,7 +3301,7 @@ describe("recovery by several guardians", () => {
       ...runtimeOptions(chains, { storage }),
       approve,
       source: {
-        account: walletAccount as never,
+        ...walletAccount,
         allowedChainIds: [base.id],
         kind: "wallet",
         payer: privateKeyToAccount(payerKey),

@@ -18,6 +18,7 @@ import {
   buildRecoveryRotationCalls,
   getSliceWalletRecoveryNonceKey
 } from "./recovery"
+import { encodeSliceWalletRecoveryFinish } from "./recoveryFinishEncoding"
 import {
   assembleSliceWalletRecoverySignerSignatures,
   assertSliceWalletRecoveryApprover,
@@ -26,7 +27,6 @@ import {
   decodeSliceWalletRecoveryFinish,
   decodeSliceWalletRecoveryRequest,
   encodeSliceWalletRecoveryApprovalCode,
-  encodeSliceWalletRecoveryFinish,
   encodeSliceWalletRecoveryRequest,
   getSliceWalletPendingRecoveryFinish,
   getSliceWalletRecoveryApprovalTypedDatas,
@@ -594,7 +594,7 @@ describe("checking a request across its chains", () => {
     expect(open.kind === "open" && open.delaySec).toBe(259_200)
   })
 
-  it("checks all home guardians but only its own chains' epoch and key", async () => {
+  it("reads the chains its signatures are for, and no other", async () => {
     const cohort = { ...request, chainIds: [1], scopeChainIds: [1, 8453] }
     const otherContext = {
       epochMatches: false,
@@ -610,11 +610,14 @@ describe("checking a request across its chains", () => {
     expect(
       (await check(readAs({ 1: { epochMatches: false } }), cohort)).kind
     ).toBe("stale")
+    // A chain another request of the recovery covers, or one the recovery
+    // was left out of, is that chain's own matter: other guardians or
+    // another waiting period there don't close this request.
     expect(
       (await check(readAs({ 8453: { recoveryGuardians: null } }), cohort)).kind
-    ).toBe("unverifiable")
+    ).toBe("open")
     expect((await check(readAs({ 8453: { delaySec: 1 } }), cohort)).kind).toBe(
-      "stale"
+      "open"
     )
     expect(
       decodeSliceWalletRecoveryRequest(encodeSliceWalletRecoveryRequest(cohort))
@@ -641,28 +644,35 @@ describe("checking a request across its chains", () => {
     ).toEqual({ chainIds: [1], otherChainIds: [10, 8453] })
   })
 
-  it("is checked on exactly every chain the account lives on", async () => {
-    // An approval holds on every chain where the account has these
-    // guardians: a request naming fewer chains, or others, never opens.
+  it("is checked where the page serves every chain it names", async () => {
+    // A recovery runs where the guardians are the account's recovery, which
+    // needn't be every chain of the page: fewer chains still open.
     const read = readAs()
-    expect((await check(read, { ...request, chainIds: [1] })).kind).toBe(
-      "scope"
-    )
+    expect((await check(read, { ...request, chainIds: [1] })).kind).toBe("open")
     expect(
       (await check(read, { ...request, chainIds: [1, 8453] }, [1, 8453, 10]))
         .kind
-    ).toBe("scope")
+    ).toBe("open")
+    // A chain the page can't read can't be checked.
     expect(
       (await check(read, { ...request, chainIds: [8453, 10] }, [1, 8453])).kind
+    ).toBe("scope")
+    expect(
+      (
+        await check(
+          read,
+          { ...request, chainIds: [1], scopeChainIds: [1, 10] },
+          [1, 8453]
+        )
+      ).kind
     ).toBe("scope")
     // Order doesn't matter; the set does.
     expect(
       (await check(read, { ...request, chainIds: [8453, 1] }, [1, 8453])).kind
     ).toBe("open")
     expect(isSliceWalletRecoveryRequestScope(request, [8453, 1])).toBe(true)
-    expect(isSliceWalletRecoveryRequestScope(request, [1, 8453, 10])).toBe(
-      false
-    )
+    expect(isSliceWalletRecoveryRequestScope(request, [1, 8453, 10])).toBe(true)
+    expect(isSliceWalletRecoveryRequestScope(request, [1])).toBe(false)
   })
 
   it("refuses a request whose asker isn't one of the guardians", async () => {

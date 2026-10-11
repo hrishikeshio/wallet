@@ -334,8 +334,9 @@ const results = await Promise.all(
       )
     }
     // The grant's key runs the grant's calls and signs no message for the
-    // account: Kernel holds SignaturePolicy last among the grant's policies,
-    // and refuses the session key's signature in the form it takes the root's.
+    // account: Kernel holds DenySignaturePolicy last among the grant's
+    // policies, and refuses the session key's signature in the form it takes
+    // the root's.
     const { policies } = await publicClient.readContract({
       abi: kernelValidationInfoAbi,
       address: account.address,
@@ -352,7 +353,7 @@ const results = await Promise.all(
       )
     ) {
       throw new Error(
-        `Wallet e2e grant does not end with SignaturePolicy on chain ${chainId}.`
+        `Wallet e2e grant does not end with DenySignaturePolicy on chain ${chainId}.`
       )
     }
     const personalSignHash = hashTypedData({

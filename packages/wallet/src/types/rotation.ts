@@ -114,9 +114,14 @@ export type SliceWalletRotationTarget = {
  *   guardians can authorize.
  * - `failed`: sending the next entry failed (see `error`).
  * - `pending`: the entries the chain misses can't be sent now: the store
- *   that keeps them couldn't be read or holds none that checks out against
- *   an up-to-date chain, or they are more than one sync replays.
- * - `diverged`: the confirmed state differs from the verified replay result.
+ *   that keeps them couldn't be read, what it holds doesn't bring the chain
+ *   to an up-to-date chain's state (whether or not it runs there), they
+ *   couldn't be checked, or they are more than one sync replays. With
+ *   `unchecked`, a later sync may still find or check them: the store or a
+ *   simulation was out of reach, or the checks one sync makes ran out.
+ *   Without it, nothing kept brings the chain there.
+ * - `diverged`: what the chain shows after sending isn't what the entries
+ *   leave: another operation took a nonce, or it ended in another state.
  * `applied` counts the entries applied there, in order; `reverted` lists
  * those mined whose calls reverted (their nonce is used all the same).
  */
@@ -125,6 +130,8 @@ export type SliceWalletRotationChainOutcome = {
   chainId: number
   error?: string
   reverted?: readonly number[]
+  /** Set on `pending` when what the chain misses wasn't ruled out. */
+  unchecked?: boolean
   status:
     | "blocked"
     | "diverged"
@@ -175,7 +182,8 @@ export type SliceWalletAccountState = {
   /**
    * keccak256 over the scope's managed configuration: Kernel's root and active
    * permissions, their keys, policies and guardians, and whether each proposal
-   * can still run. Detached module storage, nonces and epochs do not order intent.
+   * can still run. Left out: what a module keeps for a permission Kernel no
+   * longer holds, nonces and epochs. None of them orders intent.
    */
   digest: Hex
   /** EntryPoint's next sequence for every key of the scope. */

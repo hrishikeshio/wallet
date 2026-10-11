@@ -59,12 +59,15 @@ export type SliceWalletRecoveryProposalRecord = {
  * both replayable operations as JSON (quantities as hex), prepared once on
  * the request's own nonce key, so a retry signs and sends the same hashes.
  * Each carries its signature once signed ("0x" until then). One entry
- * covers every chain; chains whose guardians stand at another configuration
- * epoch have an entry of their own, with the same two operations under the
- * signature that names their epoch.
+ * covers every chain the guardians recover the account on. Chains whose
+ * guardians stand at another configuration epoch have an entry of their
+ * own, with the same two operations under the signature that names their
+ * epoch; chains that hold the guardians under another generation of the
+ * recovery permission (another id) have one too, with operations of its
+ * own, since both name the id.
  */
 export type SliceWalletRecoverySessionRequest = {
-  /** The chains at this guardian epoch: every chain, unless epochs differ. */
+  /** The chains that share this permission id and guardian epoch. */
   chainIds: readonly number[]
   configurationEpoch: string
   /** Records the proposal: the account's `createProposal` of the execution. */
@@ -94,19 +97,35 @@ export type SliceWalletRecoverySession = {
     requests?: readonly SliceWalletRecoverySessionRequest[]
     /** The replacement passkey this account's recovery installs. */
     temporaryCredential: SliceWalletRecoverySessionCredential
-    /** The root a verified recovery installed; set exactly when verified. */
+    /**
+     * The chains a verified recovery ran on, and the root it installed
+     * there; both set exactly when verified.
+     */
+    verifiedChainIds?: readonly number[]
     verifiedRootPublicKey?: Hex
   }[]
   /**
-   * Every chain the recovery rotates the root on: the authorization chain
-   * first, then every other chain of its environment.
+   * Every chain of the recovery's environment, the authorization chain
+   * first. Its requests name the ones it rotates the root on.
    */
   chainIds: readonly number[]
-  credentialIdHash: Hex
-  credentialPublicKey: Hex
+  /**
+   * The passkey the accounts were created with: what names a recovery
+   * key's session, which recovers every account of that passkey. Absent,
+   * with its key, for a wallet's, which recovers the one account it was
+   * given and is named by it.
+   */
+  credentialIdHash?: Hex
+  credentialPublicKey?: Hex
   /** The guardian that signs: the recovery key's address, or the wallet's. */
   guardianAddress: Address
   idCredential: SliceWalletRecoverySessionCredential | null
+  /**
+   * The guardians a wallet's recovery runs with, the wallet among them: a
+   * later visit opens it with the same ones. Absent for a recovery key,
+   * which is its own only guardian.
+   */
+  recoveryGuardians?: SliceWalletRecoveryGuardians
   /** A wallet signs this recovery; absent for a recovery key. */
   signer?: "wallet"
 }
@@ -193,20 +212,64 @@ export type SliceWalletRecoveryChain = {
   getFunding: () => Promise<SliceWalletRecoveryFunding>
   /** Sends `handleOps` for the account from the payer's address. */
   payer: SliceWalletRotationPayer
-  permissionId: Hex
   publicClient: PublicClient<Transport, Chain>
-  readConfig: (deployed: boolean) => Promise<SliceWalletRecoveryConfig>
-  /** The guardian set's configuration epoch every guardian signature binds. */
-  readConfigurationEpoch: () => Promise<bigint>
   readDeployed: () => Promise<boolean>
-  /** The guardians the account holds here; null when none. */
-  readGuardians: () => Promise<SliceWalletRecoveryGuardians | null>
   /** The root passkey's key; none before the account is deployed here. */
   readRootPublicKey: () => Promise<{ x: bigint; y: bigint } | null>
   /** The guardian signer module, the same address on every chain. */
   signerModule: Address
   /** Sends one chain-bound operation from the payer's address. */
   submit: (userOperation: UserOperation<"0.9">) => Promise<Hex>
+  /** Throws unless the chain's RPC answers, and for this chain. */
+  verify: () => Promise<void>
+}
+
+/**
+ * Where a recovery by its guardians stands on one chain, read from the
+ * chain's current state (`readSliceWalletRecoveryContext`).
+ */
+export type SliceWalletRecoveryStanding =
+  | {
+      kind: "recoverable"
+      /** The account has code there; the payer deploys it otherwise. */
+      deployed: boolean
+      /** The guardians' configuration epoch, which every signature names. */
+      epoch: bigint
+      /** Which setup of these guardians the account holds there. */
+      generation: number
+      permissionId: Hex
+      /** Where each candidate request key stands for that permission. */
+      requestKeySequences: readonly bigint[]
+    }
+  | { kind: "other-recovery" }
+  | { kind: "created-otherwise" }
+  | { kind: "creation-unknown" }
+
+/**
+ * Why a recovery doesn't run on a chain:
+ * - `other-recovery`: the account's recovery there isn't these guardians.
+ * - `created-otherwise`: the account isn't deployed there, and would start
+ *   with the recovery it was created with, which isn't these guardians.
+ * - `creation-unknown`: the account isn't deployed there and nothing at
+ *   hand tells how it was created, so it can't be deployed from here.
+ * - `unreadable`: the chain didn't answer; it is read again on every retry.
+ * - `not-included`: these guardians could recover it there, but the
+ *   recovery had already started without it.
+ */
+export type SliceWalletRecoveryLeftOutReason =
+  | Exclude<SliceWalletRecoveryStanding["kind"], "recoverable">
+  | "not-included"
+  | "unreadable"
+
+/** A chain the recovery doesn't run on, and what that means for the person. */
+export type SliceWalletRecoveryLeftOutChain = {
+  /** Sign-ins are recorded here: without it the new passkey can't sign in. */
+  authorization: boolean
+  chainId: number
+  chainName: string
+  /** In words: what is different there and what it means. */
+  note: string
+  reason: SliceWalletRecoveryLeftOutReason
 }
 
 /**
@@ -227,7 +290,11 @@ export type SliceWalletRecoveryRequestState =
   | "proposed"
   | "requested"
 
-/** Where recovery stands on one of the chains it rotates the root on. */
+/**
+ * Where recovery stands on one of the chains it rotates the root on: the
+ * ones its request covers, or, before it has one, the ones its guardians
+ * can recover the account on.
+ */
 export type SliceWalletRecoveryChainStatus = {
   /** Sign-ins are recorded here: the chain "Sign out every app" advances. */
   authorization: boolean
@@ -270,12 +337,17 @@ export type SliceWalletRecoveryRuntimeStatus = SliceWalletRecoveryTiming & {
    * makes a new one.
    */
   cancelled: boolean
-  /** The authorization chain first, then every other chain. */
+  /**
+   * The chains the recovery runs on, the authorization chain first when it
+   * is one of them. Each is verified and reported on its own.
+   */
   chains: readonly SliceWalletRecoveryChainStatus[]
-  /** The account's root is the recovered passkey on every chain, recorded. */
+  /** The recovered passkey is the root on each of `chains`, recorded. */
   completed: boolean
-  /** Combined: initialized only when recovery is set up on every chain. */
+  /** Combined: initialized when these guardians recover it on some chain. */
   config: Pick<SliceWalletRecoveryConfig, "delaySec" | "initialized">
+  /** The chains the recovery doesn't run on, each with its reason. */
+  leftOut: readonly SliceWalletRecoveryLeftOutChain[]
   /** The guardian that signs: the recovery key's address, or the wallet's. */
   guardianAddress: Address
   /** Who pays every transaction: the recovery key, or the host's key. */
@@ -332,7 +404,11 @@ export type SliceWalletRecoveryHandoff = {
 /** Registers the recovered root passkey with Slice ID, signed by that root. */
 export type SliceWalletRecoveryRegistration = (input: {
   account: Address
-  accountIndex: number
+  /**
+   * The account's number under the passkey it was created with. Null when a
+   * wallet recovered it by its address alone: the registry knows it.
+   */
+  accountIndex: number | null
   /** The authorization chain, where Slice ID checks the account's root. */
   chainId: number
   credential: SliceWalletRecoveryReplacementCredential
@@ -350,10 +426,21 @@ export type SliceWalletRecoveryRuntimeSource =
       recoveryCode: string
     }
   | {
-      /** The account, as `findSliceWalletRecoveryWalletAccounts` found it. */
-      account: SliceWalletRecoveryWalletAccount
+      /**
+       * The account to recover: typed, read from a request link, or
+       * prefilled by a lookup. Nothing on a chain lists the accounts a
+       * wallet guards, so the account is always given.
+       */
+      account: Address
       allowedChainIds: readonly number[]
+      /**
+       * How the account was created, when known: what deploys it on a chain
+       * where it has no code yet. Used only if it derives `account`.
+       */
+      creation?: SliceWalletRecoveryAccountCreation
       kind: "wallet"
+      /** The account's guardians; the wallet alone when omitted. */
+      recoveryGuardians?: SliceWalletRecoveryGuardians
       /**
        * Pays every transaction: a key the host keeps in the page, funded on
        * each chain. The wallet only signs.
@@ -372,11 +459,12 @@ export type SliceWalletRecoveryApprovalRequest = {
   account: Address
   accountIndex: number
   /**
-   * The chains these signatures are for: every chain, unless some stand at
-   * another guardian epoch and take a request of their own.
+   * The chains these signatures are for: every chain the recovery runs on,
+   * unless some hold the guardians at another epoch or under another
+   * permission id and take a request of their own.
    */
   chainIds: readonly number[]
-  /** Every home chain whose guardians the approving page must check. */
+  /** Every chain the recovery runs on, across all of its requests. */
   scopeChainIds?: readonly number[]
   /** The guardian epoch every signature of this request names. */
   configurationEpoch: bigint
@@ -429,6 +517,10 @@ export type CreateSliceWalletRecoveryRuntimeParameters = {
 
 export type SliceWalletRecoveryRuntime = {
   account: Address
+  /**
+   * The account's number under the passkey it was created with; 0 when a
+   * wallet recovers it by its address alone and its creation isn't known.
+   */
   accountIndex: number
   /** Where sign-ins are recorded and every app is signed out. */
   authorizationChainId: number
@@ -482,15 +574,26 @@ export type SliceWalletRecoveryWalletSigner = {
   account: LocalAccount
 }
 
-/** An account a recovery wallet can recover, with how it was created. */
-export type SliceWalletRecoveryWalletAccount = SliceWalletRecoveryAccount & {
-  chainId: number
+/**
+ * How an account was created: the passkey, number and installs its address
+ * derives from. Never trusted: used only when it derives the account.
+ */
+export type SliceWalletRecoveryAccountCreation = {
+  accountIndex: number
   credentialIdHash: Hex
   credentialPublicKey: Hex
   factoryVersion: string
-  /** The installs the account was created with, read from its deployment. */
   initConfig: readonly SliceKernelInstall[]
-  /** The account's guardians, among them the wallet that found it. */
+}
+
+/**
+ * An account a wallet was set up to recover when the account was created,
+ * as a lookup answers it: its address, how it was created, and the
+ * guardians it was created with.
+ */
+export type SliceWalletRecoveryWalletAccount = {
+  account: Address
+  creation: SliceWalletRecoveryAccountCreation
   recoveryGuardians: SliceWalletRecoveryGuardians
 }
 
@@ -562,6 +665,8 @@ export type SliceWalletSavedRecovery = SliceWalletRecoveryTiming & {
   /** The guardian that signed: the recovery key's address, or the wallet's. */
   guardianAddress: Address
   phase: SliceWalletRecoverySiblingPhase
+  /** The guardians a wallet's recovery runs with; null for a recovery key. */
+  recoveryGuardians: SliceWalletRecoveryGuardians | null
   /** What finishing asks for again: the recovery key, or the same wallet. */
   signer: "key" | "wallet"
 }

@@ -197,14 +197,16 @@ export const syncSliceWalletAccountChanges = async ({
     const reverted: number[] = []
     const outcome = (
       status: SliceWalletRotationChainOutcome["status"],
-      error?: string
+      error?: string,
+      unchecked = false
     ): SliceWalletAccountChangeOutcome => ({
       applied,
       chainId,
       ...(error === undefined ? {} : { error }),
       ...(reverted.length === 0 ? {} : { reverted }),
       state,
-      status
+      status,
+      ...(unchecked ? { unchecked } : {})
     })
     let behind: boolean
     if (state.deployed && state.digest === reference.digest) {
@@ -254,13 +256,11 @@ export const syncSliceWalletAccountChanges = async ({
           scope,
           state
         })
+        // A store that couldn't be read may hold what the chain misses.
         if (plan.status !== "ready")
-          return outcome(
-            plan.status,
-            plan.status === "pending" && unavailable !== undefined
-              ? `${plan.error} ${unavailable}`
-              : plan.error
-          )
+          return plan.status === "pending" && unavailable !== undefined
+            ? outcome("pending", `${plan.error} ${unavailable}`, true)
+            : outcome(plan.status, plan.error)
         slots = plan.slots
       }
       try {
@@ -274,8 +274,10 @@ export const syncSliceWalletAccountChanges = async ({
           scope,
           slots
         })
+        // What is kept doesn't bring the chain to the reference: it waits
+        // for a change that does. Nothing here says it went another way.
         if (verified.status !== "verified")
-          return outcome(verified.ran ? "diverged" : "pending", verified.reason)
+          return outcome("pending", verified.reason, verified.exhausted)
         missed = verified.operations
         alignedSequences.set(
           chainId,
@@ -286,7 +288,7 @@ export const syncSliceWalletAccountChanges = async ({
         )
       } catch (error) {
         // Unchecked is unsent.
-        return outcome("pending", describe(error))
+        return outcome("pending", describe(error), true)
       }
     }
 

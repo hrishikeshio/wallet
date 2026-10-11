@@ -94,12 +94,13 @@ describe("recovery wallet registry lookup", () => {
     expect(accounts).toEqual([
       {
         account,
-        accountIndex: 1,
-        chainId: base.id,
-        credentialIdHash: credential.credentialIdHash,
-        credentialPublicKey: credential.publicKey,
-        factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-        initConfig,
+        creation: {
+          accountIndex: 1,
+          credentialIdHash: credential.credentialIdHash,
+          credentialPublicKey: credential.publicKey,
+          factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
+          initConfig
+        },
         recoveryGuardians
       }
     ])

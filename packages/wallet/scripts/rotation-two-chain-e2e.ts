@@ -470,11 +470,12 @@ const credentialOf = (
     fail(`chain 10 was asked ${observed[0]?.requests.join()}.`)
   const asked = observed[1]?.requests ?? []
   if (asked.includes("eth_getLogs")) fail("chain 8453 was asked for logs.")
-  // The tablet's change is tried first, but the phone's promotion cannot
-  // follow it. Its shorter prefix is checked independently before trying
-  // the phone's change and promotion, which reach the intended state.
+  // The tablet's change was kept last, so EntryPoint takes it for the nonce
+  // and refuses the phone's promotion after it: no phone signs there. The
+  // next simulation starts from the phone's change, and the promotion is
+  // tried again after it: together they reach the intended state.
   const simulations = asked.filter((method) => method === "eth_simulateV1")
-  if (simulations.length !== 3)
+  if (simulations.length !== 2)
     fail(`chain 8453 took ${simulations.length} simulations.`)
   const final = caughtUp?.state
   if (
@@ -491,6 +492,6 @@ const credentialOf = (
   )
     fail("chain 8453's main passkey is not the promoted one.")
   console.log(
-    "✓ a device with no journal caught chain 8453 up from stored changes, past one that never ran: three simulations, no log query"
+    "✓ a device with no journal caught chain 8453 up from stored changes, past one that never ran: two simulations, no log query"
   )
 }

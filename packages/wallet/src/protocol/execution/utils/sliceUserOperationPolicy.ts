@@ -946,11 +946,10 @@ export const isAcceptedSliceRotationUserOperation = ({
   return (
     calls.length <= maxAcceptedSliceCallsPerBatch &&
     calls.every(
-      (call, index) =>
+      (call) =>
         isAcceptedSliceRotationNonceBurnCall(call) ||
         isAcceptedSliceRotationCall(call, {
           chainId: parsedChainId,
-          followingCalls: calls.slice(index + 1),
           sender: userOperation.sender
         })
     )

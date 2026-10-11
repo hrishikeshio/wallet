@@ -44,6 +44,7 @@ export const verifySliceWalletRecoveredRoot = async ({
 export const recordSliceWalletRecoveryCompletion = ({
   account,
   accountIndex,
+  chainIds,
   credential,
   invalidatedEpoch,
   session,
@@ -51,6 +52,8 @@ export const recordSliceWalletRecoveryCompletion = ({
 }: {
   account: Address
   accountIndex: number
+  /** The chains the recovery ran on: the ones its root is verified on. */
+  chainIds: readonly number[]
   credential: SliceWalletRecoverySessionCredential
   invalidatedEpoch?: number
   session: SliceWalletRecoverySession
@@ -70,6 +73,7 @@ export const recordSliceWalletRecoveryCompletion = ({
         ...rest,
         ...(invalidatedEpoch === undefined ? {} : { invalidatedEpoch }),
         phase: "verified" as const,
+        verifiedChainIds: chainIds,
         verifiedRootPublicKey: credential.credentialPublicKey
       }
     }),

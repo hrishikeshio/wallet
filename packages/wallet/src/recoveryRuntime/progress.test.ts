@@ -56,6 +56,7 @@ const status = (
   chains: [chain(1), chain(8453)],
   completed: false,
   config: { delaySec: 100, initialized: true },
+  leftOut: [],
   pending: null,
   proposal: null,
   recoveredRoot: null,

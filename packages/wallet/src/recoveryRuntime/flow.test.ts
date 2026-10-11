@@ -9,7 +9,6 @@ import type {
 import {
   createSliceWalletRecoveryFlow,
   createSliceWalletRecoveryNotice,
-  createSliceWalletRecoveryUnavailableNotice,
   describeSliceWalletRecoveryEndedProposal,
   describeSliceWalletRecoveryError,
   isSliceWalletRecoveryPollDue
@@ -68,6 +67,7 @@ const initial = (): SliceWalletRecoveryRuntimeStatus => ({
   chains: [chain(1), chain(8453)],
   completed: false,
   config: { delaySec: 100, initialized: true },
+  leftOut: [],
   pending: null,
   proposal: null,
   recoveredRoot: null,
@@ -143,24 +143,31 @@ describe("guided recovery flow", () => {
     expect(flow.getState().status?.proposal?.validAfter).toBe(200n)
     await flow.start()
     expect(runtime.propose).toHaveBeenCalledTimes(1)
-    // Without recovery on Ethereum, sign-ins would stay with the lost
-    // passkey: recovery starts on every chain or on none.
+    // Recoverable nowhere: the runtime says why, in words shown as they are.
     const unavailable = fixture({
       ...initial(),
-      chains: [
-        chain(1, {
-          config: { ...chain(1).config, initialized: false },
-          deployed: false
-        }),
-        chain(8453)
-      ],
-      config: { delaySec: 100, initialized: false }
+      chains: [],
+      config: { delaySec: 0, initialized: false },
+      leftOut: [
+        {
+          authorization: true,
+          chainId: 1,
+          chainName: "Ethereum",
+          note: "On Ethereum the account’s recovery isn’t set to this recovery key.",
+          reason: "other-recovery"
+        }
+      ]
+    })
+    unavailable.runtime.propose.mockImplementation(async () => {
+      throw createSliceWalletRecoveryNotice(
+        "This account can’t be recovered with this recovery key."
+      )
     })
     await unavailable.flow.start()
-    expect(unavailable.runtime.propose).not.toHaveBeenCalled()
     expect(unavailable.flow.getState().error?.message).toBe(
-      "Recovery isn’t set up on Ethereum for this account, so it can’t be recovered with this key or wallet."
+      "This account can’t be recovered with this recovery key."
     )
+    expect(unavailable.flow.getState().stage).toBe("start")
   })
 
   test("never finishes before the exclusive timelock boundary", async () => {
@@ -362,15 +369,6 @@ describe("guided recovery flow", () => {
     const fresh = fixture()
     await fresh.flow.start()
     expect(fresh.runtime.propose).toHaveBeenCalledWith(undefined)
-    expect(
-      createSliceWalletRecoveryUnavailableNotice([
-        "Ethereum",
-        "OP Mainnet",
-        "Base"
-      ]).message
-    ).toBe(
-      "Recovery isn’t set up on Ethereum, OP Mainnet and Base for this account, so it can’t be recovered with this key or wallet."
-    )
   })
 
   test("reports passkey cancellations and timeouts as cancellations, not network failures", () => {

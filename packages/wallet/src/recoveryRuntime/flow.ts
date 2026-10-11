@@ -98,21 +98,6 @@ const noticeName = "SliceWalletRecoveryNotice"
 export const createSliceWalletRecoveryNotice = (message: string) =>
   Object.assign(new Error(message), { name: noticeName })
 
-/**
- * Recovery rotates the root on every chain, the authorization chain
- * included, or nowhere: a chain without it set up stops it before it starts.
- */
-export const createSliceWalletRecoveryUnavailableNotice = (
-  chainNames: readonly string[]
-) =>
-  createSliceWalletRecoveryNotice(
-    `Recovery isn’t set up on ${
-      chainNames.length <= 1
-        ? (chainNames[0] ?? "")
-        : `${chainNames.slice(0, -1).join(", ")} and ${chainNames.at(-1)}`
-    } for this account, so it can’t be recovered with this key or wallet.`
-  )
-
 /** A failure in words, with the original message kept as its detail. */
 export const describeSliceWalletRecoveryError = (
   error: Error | null
@@ -296,13 +281,6 @@ export const createSliceWalletRecoveryFlow = ({
     start: () =>
       run(messages.start, async () => {
         const status = await read()
-        const missing = status.chains.filter(
-          ({ config }) => !config.initialized
-        )
-        if (missing.length > 0)
-          throw createSliceWalletRecoveryUnavailableNotice(
-            missing.map(({ chainName }) => chainName)
-          )
         if (getSliceWalletRecoveryStage(status) !== "start") return
         // Starting again after a cancelled or expired recovery is the
         // person's choice, made here: only then is the old request dropped.

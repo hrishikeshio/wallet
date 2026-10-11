@@ -818,9 +818,12 @@ export const encodeSliceWalletAccountStateRead = ({
             `A view of the account's state is unreadable (${kind.type}).`
           )
         }
-        // Kernel can ignore failed module cleanup. Detached storage is kept
-        // readable for repair, but it grants no current account authority.
-        // Every new installation still has to validate on each actual chain.
+        // What a module still keeps for a permission Kernel no longer holds
+        // gives no authority over the account: Kernel removes the
+        // permission before it asks the module to clear its storage, and
+        // goes on when that call fails. Two chains without the permission
+        // are in the same settings whatever the module kept, so its storage
+        // is left out of the digest.
         parts.push(
           "permissionId" in kind &&
             permissions.get(kind.permissionId.toLowerCase())?.installed ===

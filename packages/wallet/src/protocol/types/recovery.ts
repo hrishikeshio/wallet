@@ -41,6 +41,17 @@ export type SliceWalletRecoveryGuardians = {
 }
 
 /**
+ * Where one generation of a recovery configuration stands for an account on
+ * a chain (`readSliceWalletRecoveryGenerations`): held by Kernel, never
+ * used, or used and removed, which no install can undo.
+ */
+export type SliceWalletRecoveryGeneration = {
+  generation: number
+  permissionId: Hex
+  state: "fresh" | "installed" | "retired"
+}
+
+/**
  * A guardian's signature, checked against the address it should recover to.
  * Approvals sign a recovery's `Proposal`; the finalizer signs its
  * `WeightedUserOperation`.

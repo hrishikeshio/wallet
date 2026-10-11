@@ -179,9 +179,10 @@ describe("replay aligns security state at the target's actual nonce", () => {
       ).toBe(true)
     }
     expect(chains.map((chain) => chain.sentCount())).toEqual([0, 1, 1])
+    // What the reference is past is tried first: the later change, which
+    // it isn't past, is never simulated.
     expect(chains[1]?.methods()).toEqual([
       "eth_call",
-      "eth_simulateV1",
       "eth_simulateV1",
       "eth_call"
     ])
@@ -240,6 +241,37 @@ describe("replay aligns security state at the target's actual nonce", () => {
     const outcomes = await sync({ chains, entries: [installed, ...invalid] })
     expect(outcomes.every(({ status }) => status === "synced")).toBe(true)
     expect(chains.map((chain) => chain.sentCount())).toEqual([0, 1, 1])
+    expect(
+      chains[1]?.methods().filter((method) => method === "eth_simulateV1")
+    ).toHaveLength(1)
+  })
+
+  test("leaves a later signed change out when the counters alone can't tell it never ran", async () => {
+    const chains = createChains()
+    const phone = device(0x22)
+    const installed = await signChange({
+      calls: phone.install,
+      sequence: 0n,
+      signer: first
+    })
+    const unused = await signChange({
+      calls: phone.uninstall,
+      sequence: 1n,
+      signer: first
+    })
+    const [reference] = chains
+    if (reference === undefined) throw new Error("missing chain")
+    include(reference, installed)
+    // The reference moved past the later change's nonce another way.
+    reference.model.mutate(({ nonces }) => nonces.set(rootKey, 2n))
+    const outcomes = await sync({ chains, entries: [installed, unused] })
+    expect(outcomes.every(({ status }) => status === "synced")).toBe(true)
+    for (const { state } of outcomes)
+      expect(
+        state.permissions.get(phone.permissionId.toLowerCase())?.installed
+      ).toBe(true)
+    expect(chains.map((chain) => chain.sentCount())).toEqual([0, 1, 1])
+    // Both, which ends elsewhere; then without the last.
     expect(
       chains[1]?.methods().filter((method) => method === "eth_simulateV1")
     ).toHaveLength(2)

@@ -133,14 +133,18 @@ const savedCompletion = () => {
   recordSliceWalletRecoveryCompletion({
     account,
     accountIndex: 0,
+    chainIds: session.chainIds,
     credential: idCredential,
     session,
     storage
   })
   const restored = loadSliceWalletRecoverySession({
+    account,
     chainIds: session.chainIds,
-    credentialIdHash: session.credentialIdHash,
-    credentialPublicKey: session.credentialPublicKey,
+    credential: {
+      credentialIdHash: session.credentialIdHash as Hex,
+      publicKey: session.credentialPublicKey as Hex
+    },
     guardianAddress: session.guardianAddress,
     storage
   })
@@ -229,6 +233,7 @@ describe("verified recovery completion", () => {
       invalidatedEpoch: 3,
       phase: "verified",
       temporaryCredential: localCredential,
+      verifiedChainIds: session.chainIds,
       verifiedRootPublicKey: idCredential.credentialPublicKey
     })
     expect(restored.accounts[1]).toEqual(session.accounts[1])
@@ -338,9 +343,12 @@ describe("verified recovery completion", () => {
     const { storage, restored } = savedCompletion()
     expect(() =>
       loadSliceWalletRecoverySession({
+        account,
         chainIds: [8453],
-        credentialIdHash: session.credentialIdHash,
-        credentialPublicKey: session.credentialPublicKey,
+        credential: {
+          credentialIdHash: session.credentialIdHash as Hex,
+          publicKey: session.credentialPublicKey as Hex
+        },
         guardianAddress: session.guardianAddress,
         storage
       })
@@ -367,6 +375,7 @@ describe("verified recovery completion", () => {
       recordSliceWalletRecoveryCompletion({
         account: sibling,
         accountIndex: 0,
+        chainIds: session.chainIds,
         credential: idCredential,
         session,
         storage

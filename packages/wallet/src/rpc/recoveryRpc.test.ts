@@ -18,10 +18,7 @@ import {
 } from "../protocol/kernel/abi"
 import { getKernelPermissionValidationId } from "../protocol/kernel/permissionState"
 import { parseJsonRpcPayload } from "./readPayload"
-import {
-  isSliceWalletRecoveryDiscoveryLogFilter,
-  isSliceWalletRecoveryRawTransaction
-} from "./recoveryRpc"
+import { isSliceWalletRecoveryRawTransaction } from "./recoveryRpc"
 
 const signer = privateKeyToAccount(`0x${"33".repeat(32)}`)
 const account = "0x1111111111111111111111111111111111111111" as const
@@ -283,166 +280,47 @@ describe("recovery transactions through Slice's RPC", () => {
   })
 })
 
-describe("finding a recovery wallet's accounts through Slice's RPC", () => {
-  const id = pad("0x12345678", { dir: "right", size: 32 })
-  const installs = {
-    address: sliceWalletKernelAddresses.timelockPolicy,
-    fromBlock: "earliest",
-    toBlock: "latest",
-    topics: [
-      toEventSelector(
-        "TimelockConfigUpdated(address,bytes32,uint256,uint256,address,uint256)"
-      ),
-      null,
-      id
-    ]
-  }
-  const deployment = {
-    address: entryPoint09Address,
-    fromBlock: "earliest",
-    toBlock: "latest",
-    topics: encodeEventTopics({
-      abi: [getAbiItem({ abi: entryPoint09Abi, name: "AccountDeployed" })],
-      args: { sender: account }
-    })
-  }
-
-  it("queries one permission id's installs and one account's deployment", () => {
-    expect(isSliceWalletRecoveryDiscoveryLogFilter(installs)).toBe(true)
-    expect(isSliceWalletRecoveryDiscoveryLogFilter(deployment)).toBe(true)
-    expect(request("eth_getLogs", [installs])).not.toBeNull()
-    expect(
-      request("eth_getTransactionByHash", [`0x${"0d".repeat(32)}`])
-    ).not.toBeNull()
-  })
-
-  it("queries one operation and one deployment, refusing sender-wide history", () => {
-    const operations = {
-      address: entryPoint09Address,
-      fromBlock: "0x100",
-      toBlock: "0x200",
-      topics: encodeEventTopics({
-        abi: [getAbiItem({ abi: entryPoint09Abi, name: "UserOperationEvent" })],
-        args: { sender: account }
-      })
-    }
-    const operation = {
-      ...operations,
-      topics: encodeEventTopics({
-        abi: [getAbiItem({ abi: entryPoint09Abi, name: "UserOperationEvent" })],
-        args: { userOpHash: `0x${"0e".repeat(32)}` }
-      })
-    }
-    const direct = {
-      address: sliceWalletKernelAddresses.factory,
-      fromBlock: "earliest",
-      toBlock: "latest",
-      topics: [
-        toEventSelector("KernelDeployed(address)"),
-        pad(account, { size: 32 })
-      ]
-    }
-    for (const filter of [operation, direct])
-      expect(isSliceWalletRecoveryDiscoveryLogFilter(filter as never)).toBe(
-        true
-      )
+describe("log queries through Slice's RPC", () => {
+  it("relays none, however narrow: nothing Slice ID runs scans a chain", () => {
+    const id = pad("0x12345678", { dir: "right", size: 32 })
     for (const filter of [
-      // Sender-wide operation history is not required by live-state replay.
-      operations,
-      { ...operations, fromBlock: "earliest", toBlock: "latest" },
-      { ...operations, fromBlock: "0x0", toBlock: "latest" },
+      // One permission id's timelock installs.
       {
-        ...operations,
-        fromBlock: "0x0",
-        toBlock: "0x7a120"
-      },
-      { ...operations, fromBlock: "0x200", toBlock: "0x100" },
-      // Every operation of every account.
-      { ...operations, topics: [operations.topics[0]] },
-      // Every account deployed by the factory.
-      { ...direct, topics: [direct.topics[0], null] },
-      // The factory's other events.
-      {
-        ...direct,
-        topics: [toEventSelector("Upgraded(address)"), direct.topics[1]]
-      }
-    ]) {
-      expect(isSliceWalletRecoveryDiscoveryLogFilter(filter as never)).toBe(
-        false
-      )
-      expect(request("eth_getLogs", [filter])).toBeNull()
-    }
-  })
-
-  it("queries one guardian's additions to WeightedECDSASigner", () => {
-    const guardian = pad("0x4444444444444444444444444444444444444444", {
-      size: 32
-    })
-    const additions = {
-      address: sliceWalletKernelAddresses.weightedEcdsaSigner,
-      fromBlock: "earliest",
-      toBlock: "latest",
-      topics: [
-        toEventSelector("GuardianAdded(address,address,uint24)"),
-        guardian
-      ]
-    }
-    expect(isSliceWalletRecoveryDiscoveryLogFilter(additions)).toBe(true)
-    expect(
-      isSliceWalletRecoveryDiscoveryLogFilter({
-        ...additions,
-        topics: [...additions.topics, null]
-      })
-    ).toBe(true)
-    for (const filter of [
-      // Another event of the signer.
-      {
-        ...additions,
-        topics: [toEventSelector("GuardianRemoved(address,address)"), guardian]
-      },
-      // Every guardian.
-      { ...additions, topics: [additions.topics[0], null] },
-      { ...additions, topics: [additions.topics[0]] },
-      // A narrower topic is still more than the guardian alone.
-      { ...additions, topics: [...additions.topics, guardian] },
-      // The event at another contract.
-      { ...additions, address: account }
-    ])
-      expect(isSliceWalletRecoveryDiscoveryLogFilter(filter as never)).toBe(
-        false
-      )
-  })
-
-  it("refuses broader log queries", () => {
-    for (const filter of [
-      // Every install, of any permission.
-      { ...installs, topics: [installs.topics[0], null, null] },
-      // Another event of the policy.
-      {
-        ...installs,
+        address: sliceWalletKernelAddresses.timelockPolicy,
+        fromBlock: "earliest",
+        toBlock: "latest",
         topics: [
-          toEventSelector("TimelockConfigRemoved(address,bytes32,uint256)"),
+          toEventSelector(
+            "TimelockConfigUpdated(address,bytes32,uint256,uint256,address,uint256)"
+          ),
           null,
           id
         ]
       },
-      // Another contract.
-      { ...installs, address: account },
-      // Several contracts at once.
-      { ...installs, address: [installs.address, entryPoint09Address] },
-      // Every deployment.
-      { ...deployment, topics: [deployment.topics[0]] },
-      // Topic alternatives.
-      { ...installs, topics: [installs.topics[0], null, [id, id]] },
-      // A block hash or unknown key.
-      { ...installs, blockHash: `0x${"01".repeat(32)}` }
-    ]) {
-      expect(isSliceWalletRecoveryDiscoveryLogFilter(filter as never)).toBe(
-        false
-      )
+      // One account's deployment.
+      {
+        address: entryPoint09Address,
+        fromBlock: "earliest",
+        toBlock: "latest",
+        topics: encodeEventTopics({
+          abi: [getAbiItem({ abi: entryPoint09Abi, name: "AccountDeployed" })],
+          args: { sender: account }
+        })
+      },
+      // One guardian's additions.
+      {
+        address: sliceWalletKernelAddresses.weightedEcdsaSigner,
+        fromBlock: "earliest",
+        toBlock: "latest",
+        topics: [
+          toEventSelector("GuardianAdded(address,address,uint24)"),
+          pad(account, { size: 32 })
+        ]
+      },
+      // A single block.
+      { address: entryPoint09Address, fromBlock: "0x10", toBlock: "0x10" }
+    ])
       expect(request("eth_getLogs", [filter])).toBeNull()
-    }
-    expect(request("eth_getTransactionByHash", ["0x12"])).toBeNull()
   })
 })
 

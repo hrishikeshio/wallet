@@ -43,7 +43,6 @@ import {
   encodeKernelInstallPackagesCall,
   encodeKernelPermissionSignature,
   encodeKernelPermissionUninstallCalls,
-  getKernelPermissionDetachedCleanupCalls,
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
   kernelAccountAbi,
@@ -191,6 +190,7 @@ const createRecoveryKernelAccount = ({
 const createRecoveryGuardianPermission = ({
   chainId,
   factoryVersion,
+  generation,
   getConfigurationEpoch,
   guardian,
   recoveryGuardians,
@@ -199,6 +199,7 @@ const createRecoveryGuardianPermission = ({
   CreateRecoveryPermissionAccountParameters,
   | "chainId"
   | "factoryVersion"
+  | "generation"
   | "getConfigurationEpoch"
   | "guardian"
   | "recoveryGuardians"
@@ -207,6 +208,7 @@ const createRecoveryGuardianPermission = ({
   const permission = createRecoveryPermission({
     chainId,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
+    ...(generation === undefined ? {} : { generation }),
     recoveryGuardians,
     ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
   })
@@ -261,6 +263,7 @@ export const createRecoveryPermissionAccount = async ({
   credential,
   enableSignature,
   factoryVersion,
+  generation,
   getConfigurationEpoch,
   getCounterfactualFactoryArgs,
   guardian,
@@ -270,6 +273,7 @@ export const createRecoveryPermissionAccount = async ({
   const permission = createRecoveryGuardianPermission({
     chainId,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
+    ...(generation === undefined ? {} : { generation }),
     getConfigurationEpoch,
     guardian,
     recoveryGuardians,
@@ -301,6 +305,7 @@ export const createDeployedRecoveryPermissionAccount = async ({
   chainId,
   client,
   factoryVersion,
+  generation,
   getConfigurationEpoch,
   guardian,
   recoveryGuardians,
@@ -309,6 +314,7 @@ export const createDeployedRecoveryPermissionAccount = async ({
   const permission = createRecoveryGuardianPermission({
     chainId,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
+    ...(generation === undefined ? {} : { generation }),
     getConfigurationEpoch,
     guardian,
     recoveryGuardians,
@@ -341,6 +347,8 @@ type BuildRecoveryPermissionCallsParameters = {
   chainId?: number
   client: SliceKernelClient
   factoryVersion?: string
+  /** Which setup of this configuration; a removed one is never installed again. */
+  generation?: number
   recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryTimelock?: SliceTimelockPolicyParameters
 }
@@ -377,6 +385,7 @@ export const buildRecoveryPermissionInstallCalls = async ({
   chainId,
   client,
   factoryVersion,
+  generation,
   recoveryGuardians,
   recoveryTimelock
 }: BuildRecoveryPermissionCallsParameters): Promise<{
@@ -386,6 +395,7 @@ export const buildRecoveryPermissionInstallCalls = async ({
   const permission = createRecoveryPermission({
     ...(chainId === undefined ? {} : { chainId }),
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
+    ...(generation === undefined ? {} : { generation }),
     recoveryGuardians,
     ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
   })
@@ -398,11 +408,6 @@ export const buildRecoveryPermissionInstallCalls = async ({
     calls: installed
       ? []
       : [
-          ...(await getKernelPermissionDetachedCleanupCalls({
-            account,
-            client,
-            permission
-          })),
           {
             data: encodeKernelInstallPackagesCall(
               getKernelPermissionInstalls(permission)
@@ -420,6 +425,7 @@ export const buildRecoveryPermissionUninstallCalls = async ({
   chainId,
   client,
   factoryVersion,
+  generation,
   recoveryGuardians,
   recoveryTimelock
 }: BuildRecoveryPermissionCallsParameters): Promise<{
@@ -429,6 +435,7 @@ export const buildRecoveryPermissionUninstallCalls = async ({
   const permission = createRecoveryPermission({
     ...(chainId === undefined ? {} : { chainId }),
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
+    ...(generation === undefined ? {} : { generation }),
     recoveryGuardians,
     ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
   })
@@ -459,6 +466,9 @@ export const buildRecoveryEnableTypedData = async (
     ...(parameters.factoryVersion === undefined
       ? {}
       : { factoryVersion: parameters.factoryVersion }),
+    ...(parameters.generation === undefined
+      ? {}
+      : { generation: parameters.generation }),
     recoveryGuardians: parameters.recoveryGuardians,
     ...(parameters.recoveryTimelock === undefined
       ? {}

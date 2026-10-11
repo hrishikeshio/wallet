@@ -44,6 +44,7 @@ import {
   createWalletClient,
   defineChain,
   type EIP1193Provider,
+  encodeFunctionData,
   type Hex,
   http,
   numberToHex,
@@ -69,7 +70,7 @@ import {
   getSliceWalletRecoveryApprovalTypedData,
   getSliceWalletRecoveryFinalizationTypedData,
   normalizeSliceWalletRecoveryGuardians,
-  readSliceWalletRecoveryConfigurationEpoch,
+  readSliceWalletRecoveryGenerations,
   type SliceWalletRecoveryGuardians,
   sliceRecoveryTimelockDelaySec
 } from "../src/protocol/index"
@@ -79,6 +80,7 @@ import {
   getKernelEntryPointNonce,
   getKernelPermissionInstalls,
   getKernelReplayableRootNonceKey,
+  kernelWebAuthnValidatorLifecycleAbi,
   resolveSliceWalletDeployment,
   sliceWalletKernelV4Ep09R1DeploymentProfileId,
   splitKernelNonce
@@ -100,6 +102,10 @@ import {
   parseSliceWalletRecoverySession,
   sliceWalletRecoverySessionStorageKey
 } from "../src/recoveryRuntime/session"
+import {
+  getSliceWalletRecoveryWalletCandidates,
+  unlockSliceWalletRecoveryWallet
+} from "../src/recoveryRuntime/unlock"
 import {
   getSliceWalletRootValidatorPublicKey,
   parseSliceWalletUncompressedPublicKey
@@ -945,33 +951,44 @@ let keyRecovery: {
     }
   }
   const replacements: Passkey[] = []
-  const runtime = await createSliceWalletRecoveryRuntime({
+  // The wallet is given the account: its address, the other wallet's, and
+  // how it was created (what a lookup would tell), since it is deployed
+  // nowhere yet. Each chain is asked directly, and no log is read.
+  const unlocked = await unlockSliceWalletRecoveryWallet({
     ...host({ replacements }),
+    account,
+    allowedChainIds: [10, 8453],
     approve,
-    source: {
-      account: {
-        account,
-        accountIndex: 0,
-        activity: {
-          address: account,
-          code: { status: "ok", value: null },
-          nativeBalance: { status: "ok", value: "0" },
-          tokenBalances: {}
-        } as never,
-        chainId: 10,
-        credentialIdHash: credential.credentialIdHash,
-        credentialPublicKey: credential.publicKey,
-        factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-        initConfig,
-        recoveryGuardians: guardians
-      },
+    candidates: getSliceWalletRecoveryWalletCandidates({
+      others: [approving.address],
+      wallet: asking.address
+    }),
+    creation: {
+      accountIndex: 0,
+      credentialIdHash: credential.credentialIdHash,
+      credentialPublicKey: credential.publicKey,
+      factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
+      initConfig
+    },
+    payer,
+    provider,
+    signerAddress: asking.address
+  })
+  if (unlocked === null) fail("the wallets don't recover their account.")
+  // Without the other wallet, this one recovers nothing.
+  if (
+    (await unlockSliceWalletRecoveryWallet({
+      ...host({ replacements }),
+      account,
       allowedChainIds: [10, 8453],
-      kind: "wallet",
+      approve,
       payer,
       provider,
       signerAddress: asking.address
-    }
-  })
+    })) !== null
+  )
+    fail("one of two wallets opened the recovery alone.")
+  const runtime = await (unlocked as NonNullable<typeof unlocked>).activate()
   await runtime.propose()
   if (deployedWhenAsked !== "yes,yes")
     fail(`the guardians were asked with deployments ${deployedWhenAsked}.`)
@@ -997,24 +1014,32 @@ let keyRecovery: {
   )
 }
 
-// 3. The same guardians, set again on one chain.
+// 3. The same guardians, set up again on one chain.
 {
   if (keyRecovery === null) fail("part 1 left no account.")
   const { account, creation, guardians, recoveryCode, root } =
     keyRecovery as NonNullable<typeof keyRecovery>
-  // The root removes the recovery method on chain 10 and installs the same
-  // one again: the same guardians, at another configuration epoch there.
-  const permission = createRecoveryPermission({
+  const [ten] = chains
+  // The root removes the recovery method on chain 10 and sets the same
+  // guardians up again. A removed permission id can never be installed
+  // again, so they come back under the next generation of their permission:
+  // another id on chain 10 than on Base.
+  const first = createRecoveryPermission({
     chainId: 10,
+    recoveryGuardians: guardians
+  })
+  const again = createRecoveryPermission({
+    chainId: 10,
+    generation: 1,
     recoveryGuardians: guardians
   })
   await changeRoot({
     account,
     calls: [
-      ...encodeKernelPermissionUninstallCalls(account, permission),
+      ...encodeKernelPermissionUninstallCalls(account, first),
       {
         data: encodeKernelInstallPackagesCall(
-          getKernelPermissionInstalls(permission)
+          getKernelPermissionInstalls(again)
         ),
         to: account,
         value: 0n
@@ -1024,21 +1049,46 @@ let keyRecovery: {
     onlyChainIds: [10],
     signer: root
   })
-  const signerModule = resolveSliceWalletDeployment({ chainId: 10 }).manifest
-    .contracts.weightedEcdsaSigner.address
-  const epochs = (
+  // One call per chain tells where each generation stands.
+  const standings = (
     await Promise.all(
-      chains.map(({ client }) =>
-        readSliceWalletRecoveryConfigurationEpoch({
-          account,
-          client,
-          permissionId: permission.id,
-          signerModule
-        })
+      chains.map(async ({ chainId, client }) =>
+        (
+          await readSliceWalletRecoveryGenerations({
+            account,
+            chainId,
+            client,
+            recoveryGuardians: guardians
+          })
+        )
+          .slice(0, 3)
+          .map(({ state }) => state)
+          .join("/")
       )
     )
-  ).join(",")
-  if (epochs !== "2,1") fail(`the guardians' epochs stand at ${epochs}.`)
+  ).join(" ")
+  if (standings !== "retired/installed/fresh installed/fresh/fresh")
+    fail(`the guardians' generations stand at ${standings}.`)
+  // The removed id is gone for good: CallPolicy refuses it again.
+  const [policy] = getKernelPermissionInstalls(first)
+  if (
+    policy === undefined ||
+    (await ten.client
+      .call({
+        account,
+        data: encodeFunctionData({
+          abi: kernelWebAuthnValidatorLifecycleAbi,
+          args: [policy.moduleData],
+          functionName: "onInstall"
+        }),
+        to: policy.module
+      })
+      .then(
+        () => true,
+        () => false
+      ))
+  )
+    fail("a removed recovery permission could be installed again.")
 
   const replacements: Passkey[] = []
   const storage = createStorage()
@@ -1048,7 +1098,7 @@ let keyRecovery: {
     storage
   })
   // Base goes down as the proposal lands on chain 10, so Base still stands
-  // at the request's first nonce when chain 10's signature is tried there.
+  // where it was when chain 10's signed proposal is tried there.
   cutAfterSend = { cut: 8453, on: 10 }
   const partial = await runtime.propose().then(
     () => null,
@@ -1064,32 +1114,27 @@ let keyRecovery: {
     forTen === undefined ||
     forBase === undefined ||
     journal
-      .map(
-        ({ chainIds, configurationEpoch }) =>
-          `${chainIds}@${configurationEpoch}`
-      )
-      .join(" ") !== "10@2 8453@1"
+      .map(({ chainIds, proposal }) => `${chainIds}@${proposal.permissionId}`)
+      .join(" ") !== `10@${again.id} 8453@${first.id}`
   )
-    fail("the request isn't signed once per guardian epoch.")
-  // One request on one key: the same two operations, signed apart.
+    fail("each permission id doesn't have a request of its own.")
+  // Both operations name the permission, in their nonce and in the proposal
+  // they record: the two requests share neither.
   if (
-    forTen?.proposal.nonce !== forBase?.proposal.nonce ||
-    forTen?.proposal.callData !== forBase?.proposal.callData ||
-    forTen?.creation.nonce !== forBase?.creation.nonce ||
-    forTen?.creation.callData !== forBase?.creation.callData ||
-    forTen?.creation.signature === forBase?.creation.signature
+    forTen?.proposal.nonce === forBase?.proposal.nonce ||
+    forTen?.creation.nonce === forBase?.creation.nonce ||
+    forTen?.creation.callData === forBase?.creation.callData ||
+    forTen?.proposal.callData !== forBase?.proposal.callData
   )
-    fail(
-      "the epochs' requests aren't the same operations under two signatures."
-    )
-  // Base stands at the proposal's nonce and refuses chain 10's signature,
-  // which names another epoch; its own it takes.
-  await expectRefused(
-    8453,
-    forTen?.creation as SliceWalletReplayableUserOperation,
-    "AA24",
-    "chain 10's signed proposal on Base"
+    fail("the two ids' requests aren't apart, or rotate to different roots.")
+  // Base doesn't hold chain 10's permission: it refuses its proposal.
+  if (
+    (await replay(
+      8453,
+      forTen?.creation as SliceWalletReplayableUserOperation
+    )) === null
   )
+    fail("chain 10's signed proposal runs on Base.")
   const pending = await runtime.propose()
   if ((await requestStates(runtime)) !== "proposed,proposed")
     fail(`the proposal stands at ${await requestStates(runtime)}.`)
@@ -1097,25 +1142,29 @@ let keyRecovery: {
   if (
     pending.proposals.length !== 2 ||
     executions.length !== 2 ||
-    executions[0]?.userOperation.nonce !== executions[1]?.userOperation.nonce
+    executions[0]?.userOperation.nonce === executions[1]?.userOperation.nonce
   )
-    fail("the two epochs don't share one request.")
+    fail("the two ids don't each have a signed execution.")
   await advance(BigInt(sliceRecoveryTimelockDelaySec) + 60n)
-  // Each chain refuses the other epoch's signed execution too.
+  // Each chain refuses the other id's signed execution too.
   for (const { chainIds, userOperation } of executions)
     for (const { chainId } of chains)
-      if (!chainIds.includes(chainId))
-        await expectRefused(
-          chainId,
-          userOperation,
-          "AA24",
-          "another epoch's signed execution"
-        )
+      if (
+        !chainIds.includes(chainId) &&
+        (await replay(chainId, userOperation)) === null
+      )
+        fail(`another permission's signed execution runs on ${chainId}.`)
   await runtime.execute()
   const recovered = replacements.at(-1)
   if (recovered === undefined) fail("no replacement passkey.")
   await expectRootEverywhere(account, (recovered as Passkey).publicKeyHex)
+  const status = await runtime.getStatus()
+  if (
+    status.leftOut.length !== 0 ||
+    status.chains.map(({ recovered: done }) => done).join(",") !== "true,true"
+  )
+    fail("the recovery isn't verified on each chain.")
   console.log(
-    "✓ guardians at different epochs: the same two operations on one key, signed once per epoch; each chain took its own signature and refused the other's"
+    "✓ guardians set up again on one chain: found there under their next generation; each id took a request of its own, and each chain refused the other's"
   )
 }

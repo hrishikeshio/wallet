@@ -314,11 +314,46 @@ const compareAddresses = (left: Address, right: Address) => {
   return difference < 0n ? -1 : difference > 0n ? 1 : 0
 }
 
+/**
+ * How many times an account can set up one recovery configuration (the same
+ * guardians, weights, threshold and timelock) over its life: its generations
+ * 0 to 7.
+ *
+ * A removed permission id can never be installed again: ZeroDev's CallPolicy
+ * marks it deprecated for the account. So every setup of a configuration
+ * takes an id of its own, and a configuration that returns (a wallet removed
+ * and added back) installs under its next generation. A new recovery key or
+ * a different set of wallets is another configuration, at generation 0
+ * again: only an exact repeat moves the generation.
+ *
+ * The limit bounds every read. Setup reads each generation's state to pick a
+ * fresh one, and recovery reads each one to find which is installed, both in
+ * one call per chain: nothing lists a Kernel account's permissions, so a
+ * generation past the last one read would be a recovery nobody can find.
+ * Eight keeps those reads small and is more repeats than an account makes;
+ * past it, setup asks for a different configuration (one more or one fewer
+ * wallet, or a new key) and installs nothing.
+ */
+export const sliceWalletRecoveryGenerationLimit = 8
+
+const assertRecoveryGeneration = (generation: number) => {
+  if (
+    !Number.isInteger(generation) ||
+    generation < 0 ||
+    generation >= sliceWalletRecoveryGenerationLimit
+  )
+    throw new Error(
+      `A recovery generation is 0 to ${sliceWalletRecoveryGenerationLimit - 1}.`
+    )
+}
+
 const getRecoveryPermissionId = ({
+  generation,
   policies,
   signerData,
   signerModule
 }: {
+  generation: number
   policies: readonly SliceKernelPolicy[]
   signerData: Hex
   signerModule: Address
@@ -329,12 +364,14 @@ const getRecoveryPermissionId = ({
         [
           { name: "policies", type: "bytes[]" },
           { name: "signerModule", type: "address" },
-          { name: "signerData", type: "bytes" }
+          { name: "signerData", type: "bytes" },
+          { name: "generation", type: "uint256" }
         ],
         [
           policies.map((policy) => concat([policy.address, policy.data])),
           signerModule,
-          signerData
+          signerData,
+          BigInt(generation)
         ]
       )
     ),
@@ -342,22 +379,31 @@ const getRecoveryPermissionId = ({
     4
   )
 
-/**
- * The recovery permission: the call policy (the root validator's rotation
- * alone), the timelock, and WeightedECDSASigner holding the guardians. Its
- * id derives from all three, so each guardian set is its own permission.
- */
-export const createRecoveryPermission = ({
-  chainId = 8453,
-  factoryVersion,
-  recoveryGuardians,
-  recoveryTimelock
-}: {
+type RecoveryPermissionParameters = {
   chainId?: number
   factoryVersion?: string
   recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryTimelock?: SliceTimelockPolicyParameters
+}
+
+/**
+ * The recovery permission: the call policy (the root validator's rotation
+ * alone), the timelock, and WeightedECDSASigner holding the guardians. Its
+ * id derives from all three and the generation, so each guardian set is its
+ * own permission and each new setup of the same set another one. An account
+ * is created with generation 0.
+ */
+export const createRecoveryPermission = ({
+  chainId = 8453,
+  factoryVersion,
+  generation = 0,
+  recoveryGuardians,
+  recoveryTimelock
+}: RecoveryPermissionParameters & {
+  /** Which setup of this configuration (`sliceWalletRecoveryGenerationLimit`). */
+  generation?: number
 }): SliceKernelPermissionData => {
+  assertRecoveryGeneration(generation)
   const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
   const signerModule = deployment.manifest.contracts.weightedEcdsaSigner.address
   const policies = [
@@ -372,16 +418,45 @@ export const createRecoveryPermission = ({
   ]
   const signerData = encodeSliceWalletRecoveryGuardians(recoveryGuardians)
   return {
-    id: getRecoveryPermissionId({ policies, signerData, signerModule }),
+    id: getRecoveryPermissionId({
+      generation,
+      policies,
+      signerData,
+      signerModule
+    }),
     policies,
     signer: { address: signerModule, data: signerData }
   }
+}
+
+/** A configuration's recovery permission at every generation, in order. */
+export const getSliceWalletRecoveryPermissionGenerations = (
+  parameters: RecoveryPermissionParameters
+) =>
+  Array.from({ length: sliceWalletRecoveryGenerationLimit }, (_, generation) =>
+    createRecoveryPermission({ ...parameters, generation })
+  )
+
+/**
+ * Which generation of a configuration a permission id is: null when it is
+ * none of them (another configuration's, or other timelock settings).
+ */
+export const getSliceWalletRecoveryPermissionGeneration = ({
+  permissionId,
+  ...parameters
+}: RecoveryPermissionParameters & { permissionId: Hex }) => {
+  const generation = getSliceWalletRecoveryPermissionGenerations(
+    parameters
+  ).findIndex(({ id }) => id.toLowerCase() === permissionId.toLowerCase())
+  return generation === -1 ? null : generation
 }
 
 type BuildRecoveryPermissionInitConfigParameters = {
   chainId?: number
   client?: SliceKernelClient
   factoryVersion?: string
+  /** Which setup of this configuration; an account's creation is the first. */
+  generation?: number
   recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryTimelock?: SliceTimelockPolicyParameters
 }
@@ -389,12 +464,14 @@ type BuildRecoveryPermissionInitConfigParameters = {
 export const buildRecoveryPermissionInitConfig = async ({
   chainId,
   factoryVersion,
+  generation,
   recoveryGuardians,
   recoveryTimelock
 }: BuildRecoveryPermissionInitConfigParameters) => {
   const permission = createRecoveryPermission({
     ...(chainId === undefined ? {} : { chainId }),
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
+    ...(generation === undefined ? {} : { generation }),
     recoveryGuardians,
     ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
   })
@@ -406,7 +483,8 @@ export const buildRecoveryPermissionInitConfig = async ({
 
 /**
  * Reads the guardians from an account's recovery install packages, refusing
- * anything but the canonical recovery permission for them.
+ * anything but the canonical recovery permission for them: the first
+ * generation, the only one an account is created with.
  */
 export const assertRecoveryPermissionInitConfig = async ({
   chainId,

@@ -220,6 +220,7 @@ describe("saved recovery", () => {
       phase: "rotation_proposed",
       proposal: { status: "pending", validAfter: 230n, validUntil: 0n },
       guardianAddress: session.guardianAddress,
+      recoveryGuardians: null,
       signer: "key"
     })
   })
