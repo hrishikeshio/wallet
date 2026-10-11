@@ -7,6 +7,7 @@ import {
   type Hex,
   hashMessage,
   hashTypedData,
+  hexToBytes,
   parseErc6492Signature,
   type SignableMessage,
   stringToHex,
@@ -190,6 +191,81 @@ describe("Slice wallet ceremony account", () => {
       expect(signature).toBe(concat(["0x00", ceremonySignature]))
     }
   )
+
+  it("shows the ceremony and wraps in the envelope the same decoded bytes", async () => {
+    const ceremony = createRootCeremonyWindow()
+    const account = await createSliceWalletCeremonyKernelAccount({
+      address: accountAddress,
+      chainId: base.id,
+      client: createAccountClient("0x01"),
+      credential,
+      window: ceremony.window
+    })
+
+    // "Sign", its hex digits in capitals.
+    await account.signMessage({ message: { raw: "0x5369676E" } })
+
+    const typedData = kernelPersonalSign({ raw: hexToBytes("0x5369676e") })
+    expect(ceremony.requests).toEqual([
+      {
+        purpose: "typed_data",
+        source: {
+          message: "0x5369676e",
+          messageFormat: "hex",
+          purpose: "message"
+        },
+        typedData
+      }
+    ])
+    // What is signed is what the application's own hex always signed.
+    expect(hashTypedData(typedData)).toBe(
+      hashTypedData(kernelPersonalSign({ raw: "0x5369676E" }))
+    )
+  })
+
+  it("refuses hex of an odd number of digits before any ceremony", async () => {
+    const ceremony = createRootCeremonyWindow()
+    const account = await createSliceWalletCeremonyKernelAccount({
+      address: accountAddress,
+      chainId: base.id,
+      client: createAccountClient("0x01"),
+      credential,
+      window: ceremony.window
+    })
+
+    // Decoded, "\nhello"; joined to the envelope's prefix, other bytes.
+    await expect(
+      account.signMessage({ message: { raw: "0xa68656c6c6f" } })
+    ).rejects.toThrow(
+      "The message to sign must be hex with an even number of digits."
+    )
+    // `bytes` would be hashed as 0x0abc, `bytes4` as 0x12345670.
+    for (const [data, id] of [
+      ["0xabc", "0x12345678"],
+      ["0x0abc", "0x1234567"]
+    ] as const)
+      await expect(
+        account.signTypedData({
+          domain: { chainId: base.id, name: "Notes" },
+          message: { data, id },
+          primaryType: "Note",
+          types: {
+            Note: [
+              { name: "data", type: "bytes" },
+              { name: "id", type: "bytes4" }
+            ]
+          }
+        })
+      ).rejects.toThrow(
+        "Typed data bytes must have an even number of hex digits."
+      )
+    expect(ceremony.window.open).toHaveBeenCalledTimes(0)
+    expect(ceremony.requests).toEqual([])
+
+    // Nothing is left pending: the next request opens its ceremony.
+    await account.signMessage({ message: { raw: "0x68656c6c6f" } })
+    expect(ceremony.requests).toHaveLength(1)
+  })
 
   it("wraps a message signature in the account's ERC-6492 deployment until it is deployed", async () => {
     const ceremony = createRootCeremonyWindow()

@@ -2,7 +2,6 @@ import { parseSliceWalletFrameSession } from "./protocol"
 
 export { assertSliceWalletPreparedCheckout } from "../checkoutValidation"
 
-import { parseSliceWalletUnsignedUserOperation } from "../frame/protocol"
 import {
   assertSliceCheckoutPolicyDescriptor,
   getSliceCheckoutSpendIntent,
@@ -18,7 +17,8 @@ import {
   assertKeys,
   hexValue,
   integerValue,
-  record
+  record,
+  userOperationValue
 } from "./validation"
 
 export const parseSliceWalletCheckoutRequest = (
@@ -126,7 +126,7 @@ export const parseSliceWalletCheckoutPrepared = (
       : {
           checkoutSession: parseSliceWalletFrameSession(input.checkoutSession)
         }),
-    userOperation: parseSliceWalletUnsignedUserOperation(input.userOperation),
+    userOperation: userOperationValue(input.userOperation),
     version: 1
   }
 }

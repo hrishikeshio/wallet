@@ -1,7 +1,6 @@
 import {
   parseSliceWalletCheckoutGrant,
-  parseSliceWalletPolicyDescriptor,
-  parseSliceWalletUnsignedUserOperation
+  parseSliceWalletPolicyDescriptor
 } from "../frame/protocol"
 import {
   assertSliceWalletAccountIndex,
@@ -38,8 +37,10 @@ import {
   assertKeys,
   hexValue,
   integerValue,
+  isWholeByteTypedData,
   record,
-  stringValue
+  stringValue,
+  userOperationValue
 } from "./validation"
 
 export const parseSliceWalletCeremonyExtensionRequestMessage = (
@@ -560,6 +561,21 @@ const parseSliceWalletExtensionRoute = (
   }
 }
 
+/**
+ * The typed data an application asked to sign, for the checks made on its
+ * values. Text that isn't JSON has none to check: the review that parses it
+ * refuses it.
+ */
+const parseApplicationTypedData = (
+  typedDataJson: string
+): SliceWalletProtocolValue => {
+  try {
+    return JSON.parse(typedDataJson) as SliceWalletProtocolValue
+  } catch {
+    return null
+  }
+}
+
 export const parseSliceWalletCeremonyRootSignRequest = (
   value: SliceWalletProtocolValue
 ): SliceWalletCeremonyRootSignRequest => {
@@ -604,6 +620,11 @@ export const parseSliceWalletCeremonyRootSignRequest = (
       )
       if (typedDataJson.length === 0 || typedDataJson.length > 100_000) {
         throw new Error("Application typed data has an invalid length.")
+      }
+      if (!isWholeByteTypedData(parseApplicationTypedData(typedDataJson))) {
+        throw new Error(
+          "Application typed data bytes must have an even number of hex digits."
+        )
       }
       parsedSource = { purpose: "application_typed_data", typedDataJson }
     } else {
@@ -658,6 +679,11 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     )
     if (parsedTypes[primaryType] === undefined) {
       throw new Error("Root typed-data primary type is undefined.")
+    }
+    if (!isWholeByteTypedData({ message, primaryType, types })) {
+      throw new Error(
+        "Root typed-data bytes must have an even number of hex digits."
+      )
     }
     const parsedDomain: SliceWalletKernelTypedData["domain"] = {
       ...(domain.chainId === undefined
@@ -714,9 +740,7 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     request: {
       purpose: "user_operation",
-      userOperation: parseSliceWalletUnsignedUserOperation(
-        request.userOperation
-      )
+      userOperation: userOperationValue(request.userOperation)
     },
     ...(surface === undefined ? {} : { surface }),
     type: "slice-wallet:root-sign-request",

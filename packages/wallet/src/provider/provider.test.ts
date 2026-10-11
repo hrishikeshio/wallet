@@ -714,6 +714,76 @@ describe("Slice Wallet provider dispatch", () => {
     )
   })
 
+  test("signs a message only from hex of whole bytes", async () => {
+    const { provider, runtime } = createProvider()
+
+    expect(
+      await request(provider, "personal_sign", ["0x68656c6c6f", account])
+    ).toBe(userOperationHash)
+    expect(runtime.signMessage).toHaveBeenCalledWith({ raw: "0x68656c6c6f" })
+    expect(await request(provider, "personal_sign", ["0x", account])).toBe(
+      userOperationHash
+    )
+    expect(runtime.signMessage).toHaveBeenCalledTimes(2)
+
+    // An odd number of digits decodes as "\nhello" and hashes as other
+    // bytes: it is neither, so it is refused before a ceremony opens.
+    for (const data of ["0xa68656c6c6f", "0x0", "0xabc"])
+      await expect(
+        request(provider, "personal_sign", [data, account])
+      ).rejects.toMatchObject({
+        code: -32602,
+        message: "personal_sign data must have an even number of hex digits."
+      })
+    for (const data of ["hello", "0xzz", "68656c6c6f"])
+      await expect(
+        request(provider, "personal_sign", [data, account])
+      ).rejects.toMatchObject({
+        code: -32602,
+        message: "personal_sign data must be hex."
+      })
+    expect(runtime.signMessage).toHaveBeenCalledTimes(2)
+  })
+
+  test("signs typed data only when its bytes are whole", async () => {
+    const { provider, runtime } = createProvider()
+    const typedData = (data: string, id: string) =>
+      JSON.stringify({
+        domain: { chainId: base.id, name: "Notes" },
+        message: { data, id },
+        primaryType: "Note",
+        types: {
+          Note: [
+            { name: "data", type: "bytes" },
+            { name: "id", type: "bytes4" }
+          ]
+        }
+      })
+
+    const whole = typedData("0x0abc", "0x12345678")
+    expect(
+      await request(provider, "eth_signTypedData_v4", [account, whole])
+    ).toBe(userOperationHash)
+    expect(runtime.signTypedData).toHaveBeenCalledWith(whole)
+
+    // Hashing pads `bytes` on the left and `bytesN` on the right: "0xabc"
+    // would be signed as 0x0abc, "0x1234567" as 0x12345670.
+    for (const [data, id] of [
+      ["0xabc", "0x12345678"],
+      ["0x0abc", "0x1234567"]
+    ] as const)
+      await expect(
+        request(provider, "eth_signTypedData_v4", [
+          account,
+          typedData(data, id)
+        ])
+      ).rejects.toMatchObject({
+        code: -32602,
+        message: "Typed data bytes must have an even number of hex digits."
+      })
+    expect(runtime.signTypedData).toHaveBeenCalledTimes(1)
+  })
+
   test("validates the permission being revoked", async () => {
     const { provider, revokePermissions } = createProvider()
 

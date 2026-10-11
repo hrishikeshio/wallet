@@ -1,5 +1,9 @@
 import { type Address, type Hex, isAddress, isHex, numberToHex } from "viem"
-import { getSliceWalletChainPolicy } from "../protocol/index"
+import { isWholeByteHex, isWholeByteTypedData } from "../ceremony/validation"
+import {
+  getSliceWalletChainPolicy,
+  type SliceWalletProtocolValue
+} from "../protocol/index"
 import type {
   SliceWalletEip1193Provider,
   SliceWalletProviderEventMap,
@@ -74,6 +78,18 @@ const paramsArray = (
     throw invalidProviderRequest(`${label} params must be an array.`)
   }
   return params
+}
+
+/**
+ * Typed data as its values are checked before signing. Text that isn't JSON
+ * has none to check: the runtime that parses it refuses it.
+ */
+const parseTypedData = (typedDataJson: string): SliceWalletProtocolValue => {
+  try {
+    return JSON.parse(typedDataJson) as SliceWalletProtocolValue
+  } catch {
+    return null
+  }
 }
 
 const singleStringParam = (
@@ -718,6 +734,13 @@ export const createSliceWalletProviderInternal = (
       if (typeof data !== "string" || !isHex(data, { strict: true })) {
         throw invalidProviderRequest("personal_sign data must be hex.")
       }
+      // An odd number of digits has no bytes to sign: what would be signed
+      // is not what the string reads as.
+      if (!isWholeByteHex(data)) {
+        throw invalidProviderRequest(
+          "personal_sign data must have an even number of hex digits."
+        )
+      }
       assertAccountParam(values[1], account)
       return runtime.signMessage({ raw: data })
     }
@@ -732,6 +755,11 @@ export const createSliceWalletProviderInternal = (
       assertAccountParam(values[0], account)
       if (typeof values[1] !== "string") {
         throw invalidProviderRequest("Typed data must be serialized JSON.")
+      }
+      if (!isWholeByteTypedData(parseTypedData(values[1]))) {
+        throw invalidProviderRequest(
+          "Typed data bytes must have an even number of hex digits."
+        )
       }
       return runtime.signTypedData(values[1])
     }

@@ -625,4 +625,106 @@ describe("wallet ceremony protocol parser", () => {
     ).toThrow("unknown field")
     expect(() => sign({ purpose: "message" })).toThrow()
   })
+
+  it("takes only hex of whole bytes in a root request", () => {
+    const sign = (request: SliceWalletProtocolValue) =>
+      parseSliceWalletCeremonyRootSignRequest({
+        account,
+        chainId: 8453,
+        nonce,
+        request,
+        type: "slice-wallet:root-sign-request",
+        version: 1
+      }).request
+    const envelope = (prefixed: string) => ({
+      domain: {
+        chainId: 8453,
+        name: "Kernel",
+        verifyingContract: account,
+        version: "0.4.0"
+      },
+      message: { prefixed },
+      primaryType: "PersonalSign",
+      types: { PersonalSign: [{ name: "prefixed", type: "bytes" }] }
+    })
+    const message = (hex: string, prefixed = "0x1234") => ({
+      purpose: "typed_data",
+      source: { message: hex, messageFormat: "hex", purpose: "message" },
+      typedData: envelope(prefixed)
+    })
+    expect(sign(message("0x68656c6c6f"))).toMatchObject({
+      source: { message: "0x68656c6c6f" }
+    })
+    // Decoded it reads "\nhello"; hashed, its digits shift by one.
+    expect(() => sign(message("0xa68656c6c6f"))).toThrow(
+      "Root source message must have an even number of hex digits."
+    )
+    expect(() => sign(message("0x68656c6c6f", "0x123"))).toThrow(
+      "Root typed-data bytes must have an even number of hex digits."
+    )
+
+    const application = (data: string, id: string) => ({
+      domain: { chainId: 8453, name: "Notes" },
+      message: { note: { data, id } },
+      primaryType: "Entry",
+      types: {
+        Entry: [{ name: "note", type: "Note" }],
+        Note: [
+          { name: "data", type: "bytes" },
+          { name: "id", type: "bytes4" }
+        ]
+      }
+    })
+    const typedData = (data: string, id: string) => ({
+      purpose: "typed_data",
+      source: {
+        purpose: "application_typed_data",
+        typedDataJson: JSON.stringify(application(data, id))
+      },
+      typedData: envelope("0x1234")
+    })
+    expect(sign(typedData("0x0abc", "0x12345678"))).toMatchObject({
+      source: { purpose: "application_typed_data" }
+    })
+    for (const [data, id] of [
+      ["0xabc", "0x12345678"],
+      ["0x0abc", "0x1234567"]
+    ] as const)
+      expect(() => sign(typedData(data, id))).toThrow(
+        "Application typed data bytes must have an even number of hex digits."
+      )
+
+    const userOperation = {
+      callData: "0x1234",
+      callGasLimit: 1n,
+      maxFeePerGas: 2n,
+      maxPriorityFeePerGas: 1n,
+      nonce: 3n,
+      preVerificationGas: 4n,
+      sender: account,
+      verificationGasLimit: 5n
+    }
+    for (const [field, label] of [
+      ["callData", "User operation calldata"],
+      ["factoryData", "User operation factory data"],
+      ["paymasterData", "User operation paymaster data"]
+    ] as const)
+      expect(() =>
+        sign({
+          purpose: "user_operation",
+          userOperation: { ...userOperation, [field]: "0x123" }
+        })
+      ).toThrow(`${label} must have an even number of hex digits.`)
+    // A value one digit short of its length is not that length.
+    expect(() =>
+      parseSliceWalletCeremonyRootSignRequest({
+        account,
+        chainId: 8453,
+        nonce: nonce.slice(0, -1),
+        request: { purpose: "user_operation", userOperation },
+        type: "slice-wallet:root-sign-request",
+        version: 1
+      })
+    ).toThrow("Ceremony nonce must have an even number of hex digits.")
+  })
 })
