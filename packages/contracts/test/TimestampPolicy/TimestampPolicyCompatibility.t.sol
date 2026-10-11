@@ -2,10 +2,10 @@
 pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
-import {SliceTimestampPolicy as TimestampPolicy} from "../../src/policies/SliceTimestampPolicy.sol";
-import {ValidAfter, ValidUntil} from "../../src/kernel-7579-plugins/src/types/Types.sol";
+import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
+import {ValidAfter, ValidUntil} from "../../src/kernel-v3/src/types/Types.sol";
 
-/// @dev The TimestampPolicy adapter preserves upstream 00746ff5's behavior: it reads its window from the
+/// @dev The vendored TimestampPolicy (kernel-7579-plugins 00746ff5) reads its window from the
 ///      first two words of its install data and tolerates the trailer a checkout permission
 ///      appends: the hash of its spending limits.
 contract TimestampPolicyCompatibilityTest is Test {

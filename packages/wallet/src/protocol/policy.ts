@@ -49,9 +49,14 @@ type SerializedWalletPolicyParameterRule =
   SerializedWalletPolicyDescriptor["calls"][number]["parameterRules"][number]
 
 const walletPermissionActivationSkewSeconds = 300
-const maximumKernelCallRules = 64
-const maximumKernelCallRuleBytes = 4_096
-const maximumKernelCallConfigBytes = 32_768
+/**
+ * CallPolicy v0.0.4 stores a call rule as its byte length and then its words,
+ * in consecutive slots from one `keccak(account ‖ x)`. ERC-7562 counts 128
+ * slots from there as the account's, so a rule may take 127 words. The policy
+ * does not check that: a longer rule installs, and bundlers then refuse the
+ * operation that installs it and every operation that reads it.
+ */
+const maximumKernelCallRuleBytes = 127 * 32
 
 export const walletPolicyWildcardTarget = zeroAddress
 
@@ -431,9 +436,6 @@ export const normalizeWalletPolicyDescriptor = (
   }
   if (descriptor.calls.length === 0)
     throw new Error("Wallet policy requires at least one call rule.")
-  if (descriptor.calls.length > maximumKernelCallRules) {
-    throw new Error("Wallet policies support at most 64 call rules.")
-  }
   if (descriptor.grantKind === "generic" && descriptor.calls.length > 16) {
     throw new Error("Generic wallet policies support at most 16 call rules.")
   }
@@ -470,10 +472,9 @@ export const normalizeWalletPolicyDescriptor = (
     }))
     .sort(compareCallRules)
 
-  // Each supported rule has one bytes32 value. These are the exact ABI sizes
-  // of (valueLimit, rules[]) and Permission[], respectively. The contract keeps
-  // each rule payload within ERC-7562's 128 account-associated storage words.
-  let configWords = 2
+  // What CallPolicy stores for a call rule is the ABI encoding of
+  // (valueLimit, rules[]): three words, and six for each parameter rule, which
+  // holds one bytes32 value.
   for (const call of calls) {
     if (
       (3 + 6 * call.parameterRules.length) * 32 >
@@ -481,10 +482,6 @@ export const normalizeWalletPolicyDescriptor = (
     ) {
       throw new Error("Wallet call rule exceeds the associated-storage limit.")
     }
-    configWords += 7 + 6 * call.parameterRules.length
-  }
-  if (configWords * 32 > maximumKernelCallConfigBytes) {
-    throw new Error("Wallet call policy configuration exceeds 32 KiB.")
   }
 
   for (const call of calls) {
@@ -578,7 +575,8 @@ export const getWalletPermissionId = (
     4
   )
 
-const noMessageAuthority = "0x"
+/** DenySignaturePolicy takes no configuration. */
+const noConfiguration = "0x"
 
 /**
  * Whether these policies keep their permission's key from signing messages
@@ -588,7 +586,7 @@ const noMessageAuthority = "0x"
  * RateLimitPolicy let every one through: on those alone a grant's key would
  * sign a token permit or an off-chain order for the account, outside its
  * call rules and its validity window. One policy that refuses is enough:
- * DenySignaturePolicy, or Slice's SlicerRegistryPolicy or
+ * DenySignaturePolicy as the SDK installs it, or SlicerRegistryPolicy or
  * TimelockPolicy, which revert.
  */
 export const walletPermissionPoliciesRefuseSignatures = (
@@ -600,7 +598,7 @@ export const walletPermissionPoliciesRefuseSignatures = (
         address,
         sliceWalletKernelAddresses.denySignaturePolicy
       ) &&
-        data.toLowerCase() === noMessageAuthority) ||
+        data.toLowerCase() === noConfiguration) ||
       isAddressEqual(
         address,
         sliceWalletKernelAddresses.slicerRegistryPolicy
@@ -690,11 +688,11 @@ export const toWalletPermissionPolicies = (
     })
   }
 
-  // Transaction policies do not constrain ERC-1271 message validation.
+  // An app grant's policies above let every ERC-1271 signature through.
   if (normalized.grantKind === "generic") {
     policies.push({
       address: sliceWalletKernelAddresses.denySignaturePolicy,
-      data: noMessageAuthority,
+      data: noConfiguration,
       kind: "deny-signature"
     })
   }

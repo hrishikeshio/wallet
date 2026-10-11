@@ -41,7 +41,7 @@ const descriptor = (
 })
 
 describe("normalized wallet policies", () => {
-  it("rejects call rule payloads outside the contract's associated storage range", () => {
+  it("rejects a call rule CallPolicy would store outside the account's associated storage", () => {
     const transfer = createErc20TransferCallRule({
       maximumAmount: 100n,
       recipient,
@@ -73,30 +73,6 @@ describe("normalized wallet policies", () => {
         ]
       })
     ).toThrow("associated-storage limit")
-  })
-
-  it("rejects total call configurations above the contract's 32 KiB limit", () => {
-    const transfer = createErc20TransferCallRule({
-      maximumAmount: 100n,
-      recipient,
-      token
-    })
-    const parameterRule = transfer.parameterRules[0]
-    if (parameterRule === undefined) throw new Error("Missing transfer rule.")
-    const calls = Array.from({ length: 9 }, (_, index) => ({
-      ...transfer,
-      parameterRules: Array.from({ length: 20 }, (_, offset) => ({
-        ...parameterRule,
-        offset: offset * 32
-      })),
-      selector:
-        `0x${(index + 1).toString(16).padStart(8, "0")}` as `0x${string}`
-    }))
-    const policy = { ...descriptor(calls), grantKind: "checkout" as const }
-    expect(
-      toWalletPermissionPolicies({ ...policy, calls: calls.slice(0, 8) })
-    ).toHaveLength(3)
-    expect(() => toWalletPermissionPolicies(policy)).toThrow("32 KiB")
   })
 
   it("allows for block timestamp lag when activating a permission", () => {

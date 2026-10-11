@@ -10,10 +10,10 @@ import {WeightedECDSASigner} from "../src/kernel-7579-plugins/src/signers/Weight
 import {WebAuthnSigner} from "../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WebAuthnValidator} from "../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
 import {SudoPolicy} from "../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
-import {SliceCallPolicy as CallPolicy} from "../src/policies/SliceCallPolicy.sol";
-import {SliceRateLimitPolicy as RateLimitPolicy} from "../src/policies/SliceRateLimitPolicy.sol";
+import {CallPolicy} from "../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {RateLimitPolicy} from "../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
+import {TimestampPolicy} from "../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {DenySignaturePolicy} from "../src/policies/DenySignaturePolicy.sol";
-import {SliceTimestampPolicy as TimestampPolicy} from "../src/policies/SliceTimestampPolicy.sol";
 import {Staker} from "../src/Staker.sol";
 import {SliceStakerDeployment} from "./DeploySliceStaker.s.sol";
 

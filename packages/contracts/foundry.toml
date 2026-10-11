@@ -12,6 +12,10 @@ fs_permissions = [
   { access = "read", path = "./src" },
 ]
 ignored_warnings_from = ["dependencies"]
+# The ERC-7562 tests check the opcodes an operation executes
+# (test/utils/Erc7562Trace.sol). Forge records them from this verbosity up, and
+# those tests skip themselves below it.
+verbosity = 3
 
 [profile.ci]
 verbosity = 4

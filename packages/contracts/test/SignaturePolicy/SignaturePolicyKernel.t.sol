@@ -8,14 +8,15 @@ import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
 import {
-    SliceCallPolicy as CallPolicy,
+    CallPolicy,
     ParamCondition,
     ParamRule,
-    Permission
-} from "../../src/policies/SliceCallPolicy.sol";
-import {SliceRateLimitPolicy as RateLimitPolicy} from "../../src/policies/SliceRateLimitPolicy.sol";
+    Permission,
+    Status
+} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
+import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
-import {SliceTimestampPolicy as TimestampPolicy} from "../../src/policies/SliceTimestampPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {DETERMINISTIC_DEPLOYER} from "../utils/EntryPointV09.sol";
 import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
@@ -43,11 +44,10 @@ interface IKernelV4Validation {
 ///      policies of an app grant (CallPolicy, TimestampPolicy, RateLimitPolicy) let every one
 ///      through: without more, a grant's session key would sign a token permit or an off-chain
 ///      order for the account, outside its call rules and its validity window. The wallet SDK
-///      therefore ends every app grant with Slice's DenySignaturePolicy using the current
-///      policy interface: it passes installed user operations and refuses every
-///      signature. The grant here is the one `toWalletPermissionPolicies` builds, through
-///      EntryPoint v0.9 `handleOps`; the same key on the same policies without SignaturePolicy
-///      shows what it removes.
+///      therefore ends every app grant with Slice's DenySignaturePolicy: it passes every user
+///      operation and refuses every signature. The grant here is the one
+///      `toWalletPermissionPolicies` builds, through EntryPoint v0.9 `handleOps`; the same key on
+///      the same policies without DenySignaturePolicy shows what it removes.
 contract SignaturePolicyKernelTest is KernelV4Harness {
     enum Form {
         PersonalSign,
@@ -64,7 +64,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
     }
 
     bytes4 private constant APP_ID = 0xa9910001;
-    /// @dev The same grant without SignaturePolicy.
+    /// @dev The same grant without DenySignaturePolicy.
     bytes4 private constant UNGUARDED_ID = 0xa9910002;
     bytes4 private constant LATER_ID = 0xa9910003;
     bytes4 private constant DEVICE_ID = 0xde71ce01;
@@ -72,20 +72,12 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
     uint256 private constant SESSION_KEY = 0x5E5510;
     uint256 private constant DEVICE_KEY = 0xDE71CE;
     uint256 private constant GRANT_POLICIES = 4;
-    uint256 private constant ENABLE_MODE = 0x08;
     uint48 private constant INTERVAL = 1 minutes;
     uint48 private constant COUNT = 10;
     bytes4 private constant ERC1271_MAGIC = 0x1626ba7e;
     bytes4 private constant ERC1271_INVALID = 0xffffffff;
     bytes32 private constant ERC6492_SUFFIX = 0x6492649264926492649264926492649264926492649264926492649264926492;
-    bytes32 private constant DOMAIN_TYPEHASH =
-        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     bytes32 private constant PERSONAL_SIGN_TYPEHASH = keccak256("PersonalSign(bytes prefixed)");
-    bytes32 private constant INSTALL_TYPEHASH =
-        keccak256("Install(uint256 moduleType,address module,bytes moduleData,bytes internalData)");
-    bytes32 private constant INSTALL_PACKAGES_TYPEHASH = keccak256(
-        "InstallPackages(uint256 nonce,Install[] packages)Install(uint256 moduleType,address module,bytes moduleData,bytes internalData)"
-    );
     address private constant TOKEN = address(0x70ce4);
     address private constant SPENDER = address(0x5be4de7);
 
@@ -97,7 +89,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
     SudoPolicy private sudoPolicy;
     WebAuthnSigner private webAuthnSigner;
     CallRecorder private recorder;
-    /// @dev Holds the grant, the same grant without SignaturePolicy, and a device passkey.
+    /// @dev Holds the grant, the same grant without DenySignaturePolicy, and a device passkey.
     address private account;
     /// @dev Holds its root passkey only.
     address private fresh;
@@ -121,7 +113,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         signaturePolicy = DenySignaturePolicy(
             vm.parseJsonAddress(vm.readFile("deployments/addresses.json"), ".contracts.denySignaturePolicy.address")
         );
-        require(deployed && address(signaturePolicy).code.length != 0, "SignaturePolicy deployment failed");
+        require(deployed && address(signaturePolicy).code.length != 0, "DenySignaturePolicy deployment failed");
         validAfter = uint48(block.timestamp);
         validUntil = uint48(block.timestamp + 1 days);
 
@@ -174,7 +166,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
 
     /// @dev Every form Kernel takes a permission's signature in: its nested EIP-712 `PersonalSign`
     ///      and `TypedDataSign`, the chain-agnostic `TypedDataSign`, and each inside an ERC-6492
-    ///      wrapper. Without SignaturePolicy the key signs all of them for the account.
+    ///      wrapper. Without DenySignaturePolicy the key signs all of them for the account.
     function testTheGrantsKeySignsNoMessageInAnyFormKernelTakes() public view {
         for (uint256 form = 0; form < 3; form++) {
             Message memory message = _message(account, Form(form));
@@ -201,8 +193,8 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         }
     }
 
-    /// @dev TimestampPolicy bounds operations, not signatures: without SignaturePolicy the key
-    ///      signs for the account after the grant has expired.
+    /// @dev TimestampPolicy bounds operations, not signatures: without DenySignaturePolicy the
+    ///      key signs for the account after the grant has expired.
     function testWithoutThePolicyTheKeySignsPastTheGrantsWindow() public {
         vm.warp(uint256(validUntil) + 1);
         Message memory message = _message(account, Form.TypedDataSign);
@@ -241,7 +233,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         assertEq(_ask(account, message, _throughRoot(ROOT_KEY, message.hash), false), ERC1271_INVALID);
     }
 
-    /// @dev No caller is listed, so the answer is the same whoever asks the account.
+    /// @dev The policy takes no configuration, so the answer is the same whoever asks the account.
     function testFuzz_TheGrantsKeySignsForNoRequester(address requester) public {
         Message memory message = _message(account, Form.TypedDataSign);
         bytes memory signature =
@@ -326,7 +318,6 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         assertEq(info.policies[1], address(timestampPolicy));
         assertEq(info.policies[2], address(rateLimitPolicy));
         assertEq(info.policies[3], address(signaturePolicy));
-        assertTrue(signaturePolicy.installed(bytes32(APP_ID), fresh));
 
         // Installed: the next operation carries no approval, and the key signs no message.
         vm.warp(block.timestamp + INTERVAL);
@@ -372,7 +363,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         assertFalse(info.installed);
         assertEq(info.signer, address(0));
         assertEq(info.policies.length, 0);
-        assertFalse(signaturePolicy.installed(bytes32(APP_ID), account));
+        assertEq(uint8(callPolicy.status(bytes32(APP_ID), account)), uint8(Status.Deprecated));
 
         bytes memory removed = abi.encodeWithSelector(IKernelV4Validation.InvalidVid.selector, _validationId(APP_ID));
         PackedUserOperation memory op = _grantOp(account, APP_ID, GRANT_POLICIES, _record(50));
@@ -387,19 +378,17 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
 
     // ==================== Gas ====================
 
-    /// @dev What SignaturePolicy adds, measured on the same state with and without it. To an
-    ///      operation: one more policy for Kernel to read and call (a cold address, a cold storage
-    ///      read) and an empty signature slot in its calldata. To the grant's install: one more
-    ///      module (its status, the account's count of its installs and Kernel's record of it are
-    ///      new storage), which the first operation also carries in its calldata, or the root's
-    ///      own operation when the root installs the grant. The count is already there when the
-    ///      account holds another grant.
+    /// @dev What DenySignaturePolicy adds, measured on the same state with and without it. To an
+    ///      operation: one more policy for Kernel to read and call (a cold address) and an empty
+    ///      signature slot in its calldata. To the grant's install: one more module, of which
+    ///      Kernel's record is the only new storage, and which the first operation also carries in
+    ///      its calldata, or the root's own operation when the root installs the grant.
     function testThePolicyAddsLittleGasToAnOperationAndToTheGrantsInstall() public {
         _logAddedGas(
             "operation",
             _grantOp(account, UNGUARDED_ID, GRANT_POLICIES - 1, _record(50)),
             _grantOp(account, APP_ID, GRANT_POLICIES, _record(50)),
-            12_000
+            10_000
         );
 
         KernelInstall[] memory unguarded = _grant(APP_ID, false);
@@ -408,14 +397,14 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
             "install, the account's first grant",
             _enablingOp(fresh, APP_ID, unguarded, unguarded, _record(50)),
             _enablingOp(fresh, APP_ID, grant, grant, _record(50)),
-            90_000
+            45_000
         );
 
         _logAddedGas(
             "install by the root, the account's first grant",
             _rootInstallOp(fresh, unguarded),
             _rootInstallOp(fresh, grant),
-            80_000
+            40_000
         );
 
         unguarded = _grant(LATER_ID, false);
@@ -424,15 +413,14 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
             "install, a later grant",
             _enablingOp(account, LATER_ID, unguarded, unguarded, _record(50)),
             _enablingOp(account, LATER_ID, grant, grant, _record(50)),
-            70_000
+            45_000
         );
     }
 
     // ==================== Helpers ====================
 
     /// @dev An app grant as `toWalletPermissionPolicies` orders it: CallPolicy, TimestampPolicy,
-    ///      RateLimitPolicy, then SignaturePolicy with no caller listed, and the session key's
-    ///      WebAuthnSigner.
+    ///      RateLimitPolicy, then DenySignaturePolicy, and the session key's WebAuthnSigner.
     function _grant(bytes4 id, bool refusesSignatures) private view returns (KernelInstall[] memory installs) {
         installs = new KernelInstall[](refusesSignatures ? GRANT_POLICIES + 1 : GRANT_POLICIES);
         installs[0] = _policyInstall(id, address(callPolicy), _callRules());
@@ -488,7 +476,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
     ) private view returns (PackedUserOperation memory op) {
         op = _op(sender, ENABLE_MODE << 248 | _permissionNonce(id, 0, false), "", callData);
         uint256 installNonce = IKernelV4Validation(sender).nonce(0);
-        op.signature = abi.encode(
+        op.signature = _enableSignature(
             installNonce,
             installs,
             _webAuthnSignature(ROOT_KEY, _installDigest(sender, installNonce, approved)),
@@ -509,38 +497,6 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
             _single(sender, 0, abi.encodeCall(IKernelV4Validation.installModule, (installs)))
         );
         op.signature = _webAuthnSignature(ROOT_KEY, _signingHash(op));
-    }
-
-    function _installDigest(address owner, uint256 installNonce, KernelInstall[] memory installs)
-        private
-        view
-        returns (bytes32)
-    {
-        bytes32[] memory hashes = new bytes32[](installs.length);
-        for (uint256 i = 0; i < installs.length; i++) {
-            hashes[i] = keccak256(
-                abi.encode(
-                    INSTALL_TYPEHASH,
-                    installs[i].moduleType,
-                    installs[i].module,
-                    keccak256(installs[i].moduleData),
-                    keccak256(installs[i].internalData)
-                )
-            );
-        }
-        return _typedDataHash(
-            _domainSeparator(owner),
-            keccak256(abi.encode(INSTALL_PACKAGES_TYPEHASH, installNonce, keccak256(abi.encodePacked(hashes))))
-        );
-    }
-
-    /// @dev Kernel's own EIP-712 domain, as `eip712Domain()` reports it for `owner`.
-    function _domainSeparator(address owner) private view returns (bytes32) {
-        return keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("Kernel"), keccak256("0.4.0"), block.chainid, owner));
-    }
-
-    function _typedDataHash(bytes32 domainSeparator, bytes32 structHash) private pure returns (bytes32) {
-        return keccak256(abi.encodePacked(hex"1901", domainSeparator, structHash));
     }
 
     /// @dev A message for `owner` in one of Kernel's nested EIP-712 forms (ERC-7739): a personal
@@ -641,7 +597,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         return IKernelV4Validation(owner).validationInfo(_validationId(id));
     }
 
-    /// @dev Logs, and bounds, what the operation with SignaturePolicy takes over the one without.
+    /// @dev Logs, and bounds, what the operation with DenySignaturePolicy takes over the one without.
     function _logAddedGas(
         string memory label,
         PackedUserOperation memory without,

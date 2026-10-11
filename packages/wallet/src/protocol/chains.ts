@@ -95,16 +95,17 @@ const canonicalContracts = {
     address: "0xFCd047fd83cC5860764E37De1e13Bf4202Cb1816"
   },
   callPolicy: {
-    address: "0x6a21Ebe60Be1F5F787668E641C3Ff8992298731f",
-    version: "slice-2"
+    address: "0x365266C4Df59dFe384b076192489E82c47A6422b",
+    version: "0.0.4"
   },
   timestampPolicy: {
-    address: "0xF81247c716035ae95158E97108237130fc5C99EB",
-    version: "slice-1"
+    address: "0xCac601D9A33447a687dF4277EE453609BFcBD0Be"
   },
   rateLimitPolicy: {
-    address: "0xFf5b4F37ceD8Fd6b71CFAb4D7B005D8151Eec44F",
-    version: "slice-1"
+    address: "0xe923B824FD97450D593b6c9e44AaBefFbe4fe17F"
+  },
+  denySignaturePolicy: {
+    address: "0xEea907FdFC9e7155117993F8ff6494dC4eFb91e7"
   },
   sudoPolicy: {
     address: "0xb58fB922198a436c0C8f1119129B477FC4Bddb1D"
@@ -116,7 +117,7 @@ const canonicalContracts = {
     address: "0x000000000000D01eA45F9eFD5c54f037Fa57Ea1a"
   },
   weightedP256Signer: {
-    address: "0x7e01183e6dd699f67d3C5F50cC250c3359b71eca",
+    address: "0x963B1377e87701a94357b924c9C1cF2d9263FB06",
     version: "1"
   },
   weightedEcdsaSigner: {
@@ -126,10 +127,7 @@ const canonicalContracts = {
     address: "0xF1294269053831D58c7e6384B8f598Fa35900D4f"
   },
   slicerRegistryPolicy: {
-    address: "0x0DB554ba777148AA64F2410018a1476Fc55FA8b5"
-  },
-  denySignaturePolicy: {
-    address: "0x511F85BdFa1987FF22C8a95F0aa909dAC0242A2F"
+    address: "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
   }
 } as const
 const deployments = [
@@ -201,6 +199,7 @@ const deployments = [
       callPolicy: null,
       timestampPolicy: null,
       rateLimitPolicy: null,
+      denySignaturePolicy: null,
       sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
@@ -209,8 +208,7 @@ const deployments = [
       weightedP256Signer: null,
       weightedEcdsaSigner: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null,
-      denySignaturePolicy: null
+      slicerRegistryPolicy: null
     }
   },
   {
@@ -281,6 +279,7 @@ const deployments = [
       callPolicy: null,
       timestampPolicy: null,
       rateLimitPolicy: null,
+      denySignaturePolicy: null,
       sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
@@ -289,8 +288,7 @@ const deployments = [
       weightedP256Signer: null,
       weightedEcdsaSigner: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null,
-      denySignaturePolicy: null
+      slicerRegistryPolicy: null
     }
   },
   {
@@ -367,6 +365,7 @@ const deployments = [
       callPolicy: null,
       timestampPolicy: null,
       rateLimitPolicy: null,
+      denySignaturePolicy: null,
       sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
@@ -375,8 +374,7 @@ const deployments = [
       weightedP256Signer: null,
       weightedEcdsaSigner: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null,
-      denySignaturePolicy: null
+      slicerRegistryPolicy: null
     }
   },
   {
@@ -448,6 +446,7 @@ const deployments = [
       callPolicy: null,
       timestampPolicy: null,
       rateLimitPolicy: null,
+      denySignaturePolicy: null,
       sudoPolicy: null,
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
@@ -456,8 +455,7 @@ const deployments = [
       weightedP256Signer: null,
       weightedEcdsaSigner: null,
       timelockPolicy: null,
-      slicerRegistryPolicy: null,
-      denySignaturePolicy: null
+      slicerRegistryPolicy: null
     }
   }
 ] as const
@@ -512,6 +510,10 @@ const buildContracts = (
       ...canonicalContracts.rateLimitPolicy,
       runtimeCodeHash: runtimeCodeHashes.rateLimitPolicy ?? null
     },
+    denySignaturePolicy: {
+      ...canonicalContracts.denySignaturePolicy,
+      runtimeCodeHash: runtimeCodeHashes.denySignaturePolicy ?? null
+    },
     sudoPolicy: {
       ...canonicalContracts.sudoPolicy,
       runtimeCodeHash: runtimeCodeHashes.sudoPolicy ?? null
@@ -539,10 +541,6 @@ const buildContracts = (
     slicerRegistryPolicy: {
       ...canonicalContracts.slicerRegistryPolicy,
       runtimeCodeHash: runtimeCodeHashes.slicerRegistryPolicy ?? null
-    },
-    denySignaturePolicy: {
-      ...canonicalContracts.denySignaturePolicy,
-      runtimeCodeHash: runtimeCodeHashes.denySignaturePolicy ?? null
     }
   }) satisfies SliceWalletContractDeployments
 

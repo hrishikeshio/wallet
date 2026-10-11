@@ -7,7 +7,7 @@ and scripts needed to reproduce them.
 
 ## Scope
 
-This project builds nine Slice-owned contracts:
+This project builds six Slice-owned contracts:
 
 - `AuthorizationRevocationRegistry`: issuer-scoped revocation IDs and monotonic
   epochs for ERC-8128 delegation profiles.
@@ -21,25 +21,15 @@ This project builds nine Slice-owned contracts:
   origin-bound P-256 session key with Slice's ECDSA policy co-signer.
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification.
-- `DenySignaturePolicy`: permits an installed grant's user operations while
-  refusing all ERC-1271 account messages, using the current policy interface.
-  See [App grants sign no messages](#app-grants-sign-no-messages).
-- `SliceCallPolicy`: preserves ZeroDev's call-rule encoding and checks while
-  using the current policy interface. Removal clears a bounded inventory of
-  rules, allowing the same permission configuration to be enabled again. An
-  explicit account install also repairs state retained after a failed callback. Rule
-  data retains upstream's account-associated contiguous storage for ERC-7562.
-- `SliceTimestampPolicy` and `SliceRateLimitPolicy`: retain the previous
-  validity-window and finite, spaced-operation behavior and wire formats on
-  the current policy interface. Removal clears configuration so an explicit
-  owner reinstall works, including after a failed uninstall callback; ordinary
-  validation preserves consumed usage.
+- `DenySignaturePolicy`: passes every user operation and refuses every
+  ERC-1271 signature, with no state and no configuration. See
+  [App grants sign no messages](#app-grants-sign-no-messages).
 
 It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
 from the pinned commit without source changes, compiled with this project's
 settings and constructed with Slice's owner (see [Slice Staker](#slice-staker)).
 
-The unmodified ZeroDev modules the wallet uses are vendored here,
+Every ZeroDev module the wallet uses is vendored here without source changes,
 compiled with this project's settings and deployed by Slice under its own
 CREATE2 salt (`slice.kernel.<module>.v1`), never taken from an earlier
 deployment:
@@ -47,10 +37,10 @@ deployment:
 - From `zerodevapp/kernel-7579-plugins` PR #61 (the Trail of Bits remediation
   snapshot), in `src/kernel-7579-plugins/`: `WebAuthnValidator` (the root
   validator), `WebAuthnSigner`, `SudoPolicy` and `WeightedECDSASigner`.
-The original `CallPolicy`, `TimestampPolicy` and `RateLimitPolicy` sources are
-retained unchanged in `src/kernel-7579-plugins-v3/` for provenance. Active grants
-use their Slice adapters. The originals build on the Kernel v3.1 SDK base in
-`src/kernel-v3/`.
+- From the kernel-7579-plugins per-module projects, in
+  `src/kernel-7579-plugins-v3/`: `CallPolicy` (v0.0.4), `TimestampPolicy` and
+  `RateLimitPolicy`, which PR #61 drops or redesigns. They build on the Kernel
+  v3.1 SDK base in `src/kernel-v3/`.
 
 `test/Deployments/ManifestAddresses.t.sol` checks that each one, like every
 Slice contract, sits at the address its init code and salt give.
@@ -76,46 +66,16 @@ upstream.
   commit `a868ce8b83ec7022bed7e959453a17a12b2d4c4d` (PR #61), and CallPolicy,
   RateLimitPolicy and TimestampPolicy to commit
   `00746ff559ada1c730d0a860287c3f3b0dec31e4`, with the Kernel v3.1 SDK base
-  their projects pinned, `zerodevapp/kernel` commit
-  `379417c7d4932537ec0781fe83d97239244bd11a`. ZeroDev validated PR #61 against
-  Kernel `a836274`; the Kernel v4 tests here run every module on `c960b42`
-  through EntryPoint v0.9 `handleOps`.
-- `SliceCallPolicy` retains the call-rule ABI and checker from CallPolicy
-  v0.0.4, builds on PR #61's `PolicyBase`, and replaces permanent deprecation
-  with bounded uninstall cleanup. Install data and stored rule bytes are
-  limited to 32 KiB and at most 64 call rules; each rule's encoded payload is
-  limited to 4 KiB, fitting ERC-7562's associated slots `+0..128` including its
-  length slot. `SliceTimestampPolicy` and `SliceRateLimitPolicy` use the same
-  current base and replace permanent deprecation with configuration cleanup,
-  retaining their previous window/budget behavior. Their addresses are
-  generated locally; production runtime hashes remain unprovisioned until
-  an explicit deployment and verification.
+  at `zerodevapp/kernel` commit `379417c7d4932537ec0781fe83d97239244bd11a`,
+  which CallPolicy's and RateLimitPolicy's projects pin. TimestampPolicy's
+  project pins a later commit of that branch (`49842d56`) and compiles to the
+  same bytecode on either. ZeroDev validated PR #61 against Kernel `a836274`;
+  the Kernel v4 tests here run every module on `c960b42` through EntryPoint
+  v0.9 `handleOps`.
 - `SlicerRegistryPolicy` and `WeightedP256Signer` build on the policy and
   signer bases of kernel-7579-plugins commit
-  `332deed6eeef3d6279cde50aa1d51eff53728bd4`, adapted in `src/base/`.
-
-The upstream review on 2026-10-11 also checked the current
-[ZeroDev SDK CallPolicy constants](https://github.com/zerodevapp/sdk/blob/cd7c05b53b6ae6bede7dfefe9e59fbddfadf0c0a/plugins/permission/constants.ts)
-and [SDK PR #241](https://github.com/zerodevapp/sdk/pull/241). Version v0.0.5
-adds `SLICE_EQUAL` for dynamic argument slices. Neither the current plugin
-master nor pinned PR #61 contains that policy's Solidity source, and the
-public verified-source checks did not yield a source that establishes its
-lifecycle or current Kernel compatibility. An SDK address alone is not a
-source pin. The Slice adapter therefore keeps the verified v0.0.4 call-rule
-semantics and [associated storage layout](https://eips.ethereum.org/EIPS/eip-7562#definitions).
-PR #61's redesigned RateLimitPolicy permits reinstall but changes to
-timestamp-based fixed windows and reads `block.timestamp` during validation;
-it is not a replacement for the existing finite budget.
-
-Kernel's pinned module manager removes authority before calling a module's
-`onUninstall`, and ignores that callback's failure. The Slice modules therefore
-allow an explicit account install to repair retained configuration without
-double-counting it. This does not replenish a grant during ordinary validation.
-Pinned upstream WebAuthnSigner, WeightedECDSASigner and TimelockPolicy instead
-require their retained configuration to be cleared before reinstall. The SDK
-reads both Kernel membership and module configuration, and can prepare an
-owner-authorized cleanup only for detached state. Cleanup is chain-specific:
-its upstream callback refuses an already clean account on another chain.
+  `332deed6eeef3d6279cde50aa1d51eff53728bd4`, adapted in `src/base/`. PR #61
+  leaves those two bases as they are at that commit.
 
 Vendored files identify their upstream path and pin in a header. Exact copies
 put it above the upstream file, which follows unchanged, and
@@ -130,6 +90,62 @@ maps to upstream's `account-abstraction/` import prefix. The plugin trees keep
 their upstream paths too: context remappings resolve the `src/...` imports of
 files under `src/kernel-7579-plugins/` inside that tree, and the `kernel/...`
 imports of files under `src/kernel-7579-plugins-v3/` to `src/kernel-v3/src/`.
+
+### The latest upstream, or the reason it is not
+
+Checked against GitHub on 2026-10-11:
+
+- **Kernel.** `c960b42` is the tip of `dev` and `release/v4`, and the commit
+  the `v4.0` tag names (released 2026-10-05).
+- **PR #61 modules.** `a868ce8b` (2026-10-07) is the head of PR #61, still
+  open. `master` (`332deed`, 2026-04-21) is older: fewer modules, in earlier
+  versions.
+- **CallPolicy and TimestampPolicy.** The vendored files are the last source
+  ZeroDev published for either: upstream last changed them in 2024, removed
+  the per-module projects in `88a4d4c3` (2026-01-26), and carries neither in
+  `master` or PR #61. ZeroDev's SDK names a CallPolicy v0.0.5
+  (`0x85770b902D1e503D5f5141d9eaC16d0d08eEaDd2`, with a `SLICE_EQUAL`
+  condition, [SDK PR #241](https://github.com/zerodevapp/sdk/pull/241)), and
+  that address holds code, but its source is not public: no public ZeroDev
+  repository has it, and it is unverified on Sourcify, Etherscan and Basescan.
+  A contract without source can be neither vendored nor built here.
+- **RateLimitPolicy.** PR #61 has two successors, and both read
+  `block.timestamp` while they validate an operation: `ThrottlePolicy` (the
+  same spaced, finite budget, anchored to the clock) and a new
+  `RateLimitPolicy` (a window that refills, set from the clock at install
+  too). ERC-7562 blocks `TIMESTAMP` during validation (OP-011), so a bundler
+  refuses every operation of a grant that holds either. The vendored policy
+  works from its stored budget alone.
+- **Message signing.** No upstream policy refuses every signature without
+  side effects: see [App grants sign no messages](#app-grants-sign-no-messages).
+
+### A permission id is installed once
+
+`CallPolicy`, `TimestampPolicy` and `RateLimitPolicy` take an install only for
+an id the account has never installed, and mark an id removed for good. Two
+things follow that the wallet relies on:
+
+- A revoked grant stays revoked. The root approves a grant's modules off chain
+  and whoever holds the approval installs them, so an approval that was never
+  spent outlives the grant's revocation. The policies refuse it.
+- A live grant keeps the rules, window and budget it was installed with: no
+  install replaces them.
+
+A permission that has to come back therefore comes back under another id. An
+app grant's id already differs each time, since it commits to the grant's
+validity window and key. A recovery method the user returns to (the same
+guardians and delay) has to take a new id as well: its old one ended with its
+removal.
+
+Kernel removes a module's authority before the module's `onUninstall` and
+ignores that callback's failure, so a removed permission can leave
+configuration behind in PR #61's `WebAuthnSigner`, `WeightedECDSASigner` and
+`TimelockPolicy`, which refuse an install over it. That configuration belongs
+to the removed id alone, and a new id never meets it.
+
+`test/CallPolicy/AppPermissionRevocation.t.sol` and
+`test/TimelockPolicy/TimelockPolicyKernel.t.sol` run both through Kernel v4
+and EntryPoint v0.9.
 
 ## Kernel release artifacts
 
@@ -218,9 +234,10 @@ the authority that actually controls each chain.
 The authenticated ID registry stores account creation material and signed
 pending operations, so another device can resume approved work. It does not
 mirror current onchain state. Replaying an already-signed operation still needs
-the nonce that signature approved; generating a fresh recovery operation uses
-that chain's current nonce. No additional event emitter, running hash or event
-indexer is needed for this model. See
+the nonce that signature approved. A recovery request runs on an unused nonce
+key of its own: its proposal at sequence 0 and its execution at 1, on every
+chain. No additional event emitter, running hash or event indexer is needed
+for this model. See
 [`plan_slice-id-state-alignment.md`](../../../plans/plan_slice-id-state-alignment.md).
 
 ## App grants sign no messages
@@ -233,18 +250,31 @@ every signature, so on those alone the session key of an app grant would sign
 any message for the account, a token permit or an off-chain order, outside the
 grant's call rules and its validity window, until the grant is revoked.
 
-Every app grant therefore ends with `DenySignaturePolicy`, installed with empty
-configuration. The policy passes user operations of an installed permission and
-refuses every account message signature. The grant's key still runs the grant's
-calls. `@slicekit/wallet` refuses to build an app grant without it
-(`assertWalletPermissionSignsNoMessages`).
+Every app grant therefore ends with `DenySignaturePolicy`. The policy passes
+every user operation and refuses every signature, so the grant's key still
+runs the grant's calls and signs no message. `@slicekit/wallet` refuses to
+build an app grant without it (`assertWalletPermissionSignsNoMessages`).
 
-- **The contract.** Slice's `src/policies/DenySignaturePolicy.sol` builds on
-  PR #61's current `PolicyBase`, under salt
-  `slice.kernel.deny-signature-policy.v1`. It records installation per account
-  and permission, supports uninstall and reinstall, and rejects messages even
-  after uninstall. It does not depend on the older SignaturePolicy or an empty
-  CallerPolicy allowlist. Chain admission requires its provisioned runtime.
+- **The contract.** `src/policies/DenySignaturePolicy.sol` is PR #61's
+  `SudoPolicy` with the signature answer inverted, on PR #61's unmodified
+  `PolicyBase`, under salt `slice.kernel.deny-signature-policy.v1`. It keeps no
+  state and takes no configuration: its address among a permission's policies,
+  which Kernel reports (`validationInfo`), is the whole of what it does.
+- **Why not an upstream policy.** None refuses every signature and nothing
+  else:
+  - PR #61's `CallerPolicy`, the allowlist of who may ask for a signature,
+    refuses an empty list at install (`EmptyCallers`), so it always allows
+    someone. Since `a868ce8b` it also stores its list in an array whose
+    elements lie outside the account's associated storage, which a bundler
+    refuses in the operation that installs a grant.
+  - PR #61's `ThrottlePolicy`, `RateLimitPolicy` and `GasPolicy` refuse
+    signatures because they are budgets. The first two read `block.timestamp`
+    during validation. `GasPolicy` does not compile with this project's
+    settings (it needs via-IR), and it would put a gas budget on every grant.
+  - The 2024 `SignaturePolicy` accepts an empty list, which upstream removed
+    when it became `CallerPolicy`. Its "nobody" is configuration the chain
+    cannot show: the list is a mapping with nothing to read back, so a
+    permission holding it with a caller listed looks the same as one without.
 - **Explicit message consent.** Token permits, offchain orders and account
   logins use a root/device approval. The root passkey and device passkeys
   (`SudoPolicy`, root-equivalent by design) retain that authority. Recovery
@@ -253,11 +283,12 @@ calls. `@slicekit/wallet` refuses to build an app grant without it
 - **Request authentication.** An ERC-8128 session still signs delegated HTTP
   requests with its own key; it does not need to sign arbitrary messages as the
   account through ERC-1271.
-- **Verification.** `test/SignaturePolicy/SignaturePolicyKernel.t.sol` exercises
-  scoped transactions, rejected personal/typed/replayable message signatures,
-  retained root/device signatures and bounded installation/execution overhead
-  through Kernel v4 and EntryPoint v0.9. The same grant without this policy
-  demonstrates the unrestricted message authority being removed.
+- **Verification.** `test/SignaturePolicy/SignaturePolicyKernel.t.sol` runs the
+  grant through Kernel v4 and EntryPoint v0.9 against the same grant without
+  the policy: every form Kernel takes a signature in is refused (personal,
+  typed and chain-agnostic, each also inside ERC-6492), the root and device
+  passkeys sign as before, and the policy adds about 7,900 gas to an operation
+  and about 35,500 to the operation that installs a grant.
 
 ## Deploying to a chain
 
@@ -320,13 +351,27 @@ forge test
 Foundry-generated `dependencies/`, `cache/`, `out/`, and `broadcast/`
 directories are not exported by the repository sync.
 
-Foundry tests cover actual Kernel v4/EntryPoint v0.9 execution, policy lifecycle
-and the account-associated storage slots read by CallPolicy validation. Local
-Alto 0.0.21 fixtures run with safe mode disabled: its strict validator cannot
-decode EntryPoint v0.9's `DelegateAndRevert` simulation results. These fixtures
-therefore do not prove strict ERC-7562 bundler acceptance. The associated-storage
-regression checks the rule payload's entire `+0..128` range directly; a strict
-bundler integration remains dependent on an EntryPoint v0.9-compatible validator.
+Foundry tests run every module on Kernel v4 through EntryPoint v0.9
+`handleOps`. Local Alto 0.0.21 fixtures run with safe mode disabled: its strict
+validator cannot decode EntryPoint v0.9's `DelegateAndRevert` simulation
+results, so those fixtures do not prove a bundler's ERC-7562 acceptance. The
+tests check the rules themselves instead, on the opcodes a validation executes
+(`test/utils/Erc7562Trace.sol`): every storage slot a module reads or writes
+must be associated with the account, and no module may read the environment.
+
+- `test/CallPolicy/AppPermissionErc7562.t.sol` holds an app grant to that for
+  its install by the grant's first operation (Kernel's enable mode), its
+  install at account creation, and a later operation.
+- `test/TimelockPolicy/TimelockPolicyKernel.t.sol` does the same for the
+  recovery method's install, both ways.
+- `CallPolicy` stores a call rule in consecutive slots from one associated
+  slot and does not bound its size. A rule stays associated while it fits 127
+  words, which `@slicekit/wallet` enforces (`normalizeWalletPolicyDescriptor`):
+  the tests show the largest rule it admits inside the range and the next size
+  outside it.
+
+Forge records opcodes only when it traces, so `foundry.toml` sets verbosity 3.
+Run at a lower one (`forge test -vv`), those tests skip themselves.
 
 ## License
 

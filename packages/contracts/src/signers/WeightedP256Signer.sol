@@ -9,7 +9,6 @@
 // - Both signatures bind a per-operation deadline returned as ERC-4337 validation data.
 // - ECDSA co-signatures reject high-s values, matching P256.verifySignature's canonicality check.
 // - ERC-1271 and stateless validation are disabled because this signer is checkout-only.
-// - Explicit account installation replaces retained configuration after a failed uninstall callback.
 pragma solidity ^0.8.30;
 
 import {ECDSA} from "solady/utils/ECDSA.sol";
@@ -54,8 +53,7 @@ contract WeightedP256Signer is EIP712, SignerBase {
     }
 
     function _signerOninstall(bytes32 id, bytes calldata data) internal override {
-        // Explicit installation by the account also repairs retained signer
-        // state after Kernel ignored a failed uninstall callback.
+        if (_isInitialized(id, msg.sender)) revert AlreadyInitialized(msg.sender);
         if (data.length != INSTALL_DATA_LENGTH) revert InvalidInstallDataLength();
 
         (uint256 sessionX, uint256 sessionY, address coSigner) = abi.decode(data, (uint256, uint256, address));

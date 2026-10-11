@@ -46,7 +46,7 @@ contract WeightedP256SignerTest is Test {
     bytes32 private constant USER_OP_HASH = keccak256("slice-user-op");
     uint48 private constant VALID_UNTIL = 2_000_000_000;
     bytes4 private constant ERC1271_INVALID = 0xffffffff;
-    address private constant PINNED_CREATE2_ADDRESS = 0x7e01183e6dd699f67d3C5F50cC250c3359b71eca;
+    address private constant PINNED_CREATE2_ADDRESS = 0x963B1377e87701a94357b924c9C1cF2d9263FB06;
 
     WeightedP256SignerHarness private signer;
     uint256 private sessionX;
@@ -222,6 +222,7 @@ contract WeightedP256SignerTest is Test {
     function testReinstallAndUninstall() public {
         assertTrue(signer.isInitialized(KERNEL));
 
+        vm.expectRevert(abi.encodeWithSignature("AlreadyInitialized(address)", KERNEL));
         install(PERMISSION_ID, sessionX, sessionY, coSigner);
 
         vm.prank(KERNEL);

@@ -64,9 +64,7 @@ import {
 // install on Kernel v4, so the guard is Slice's: no call rule may reach the
 // wallet's contracts or the account itself. `normalizeWalletPolicyDescriptor`
 // refuses one for every grant (the generic grants apps request included), and
-// these tests run every permission builder against the same rule. The account
-// change log is one of those contracts: a permission that could call it would
-// write changes the account never made.
+// these tests run every permission builder against the same rule.
 //
 // ToB kernel-7579-plugins finding 8: Kernel c960b42 takes an ERC-1271
 // signature from any installed permission whose policies and signer let it
@@ -206,7 +204,6 @@ describe("the wallet's infrastructure", () => {
     for (const signature of [
       "onInstall(bytes)",
       "onUninstall(bytes)",
-      "allowedCaller(bytes32,address,address)",
       "installModule(uint256,address,bytes)",
       "installModule((uint256,address,bytes,bytes)[])",
       "installModule(bool,uint256,(uint256,address,bytes,bytes)[],bytes)",
@@ -227,8 +224,7 @@ describe("the wallet's infrastructure", () => {
       "incrementNonce(uint192)",
       "depositTo(address)",
       "withdrawTo(address,uint256)",
-      "approveFactory(address,bool)",
-      "record(uint256)"
+      "approveFactory(address,bool)"
     ])
       expect(
         sliceWalletInfrastructureSelectors.has(
@@ -369,8 +365,7 @@ describe("no wallet policy rule may reach the wallet", () => {
       "upgradeToAndCall(address,bytes)",
       "execute(bytes32,bytes)",
       "incrementNonce(uint192)",
-      "createProposal(bytes32,bytes,uint256)",
-      "record(uint256)"
+      "createProposal(bytes32,bytes,uint256)"
     ]) {
       expect(() =>
         toWalletPermissionPolicies(
@@ -392,7 +387,7 @@ describe("no wallet policy rule may reach the wallet", () => {
 })
 
 describe("no permission but a device passkey's signs messages for the account", () => {
-  const noCallers = "0x" as const
+  const noConfiguration = "0x" as const
   const sessionPublicKey = `0x04${"33".repeat(64)}` as const
   const signerId = "0x4444444444444444444444444444444444444444" as Address
   const appPolicy = descriptor([
@@ -430,7 +425,7 @@ describe("no permission but a device passkey's signs messages for the account", 
       ["rate-limit", manifest.contracts.rateLimitPolicy.address],
       ["deny-signature", manifest.contracts.denySignaturePolicy.address]
     ])
-    expect(policies.at(-1)?.data).toBe(noCallers)
+    expect(policies.at(-1)?.data).toBe(noConfiguration)
     expect(walletPermissionPoliciesRefuseSignatures(policies)).toBe(true)
   })
 
@@ -455,7 +450,7 @@ describe("no permission but a device passkey's signs messages for the account", 
     ])
     expect(modules[3]).toEqual({
       address: manifest.contracts.denySignaturePolicy.address,
-      data: noCallers,
+      data: noConfiguration,
       permissionId: pad(permissionId, { dir: "right", size: 32 })
     })
     expect(walletPermissionPoliciesRefuseSignatures(modules.slice(0, -1))).toBe(
@@ -463,7 +458,7 @@ describe("no permission but a device passkey's signs messages for the account", 
     )
   })
 
-  test("the guard refuses an app grant without it, with a caller listed, or at another address", () => {
+  test("the guard refuses an app grant without it, with configuration, or at another address", () => {
     const policies = toWalletPermissionPolicies(appPolicy)
     const withoutIt = policies.slice(0, -1)
     for (const unguarded of [
@@ -475,7 +470,7 @@ describe("no permission but a device passkey's signs messages for the account", 
           data: encodeAbiParameters([{ type: "address[]" }], [[recipient]])
         }
       ],
-      [...withoutIt, { address: recipient, data: noCallers }]
+      [...withoutIt, { address: recipient, data: noConfiguration }]
     ]) {
       expect(walletPermissionPoliciesRefuseSignatures(unguarded)).toBe(false)
       for (const grantKind of ["generic", "management"] as const)

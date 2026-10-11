@@ -2,8 +2,10 @@
 pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {Base64} from "solady/utils/Base64.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
+import {ISenderCreator} from "account-abstraction/interfaces/ISenderCreator.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {DETERMINISTIC_DEPLOYER, ENTRY_POINT_V09, EntryPointV09} from "./EntryPointV09.sol";
@@ -15,6 +17,11 @@ interface IKernelV4Factory {
 
 interface IKernelV4Account {
     function execute(bytes32 mode, bytes calldata executionData) external payable;
+    function installModule(KernelInstall[] calldata packages) external payable;
+    function validateUserOp(PackedUserOperation calldata userOp, bytes32 userOpHash, uint256 missingAccountFunds)
+        external
+        payable
+        returns (uint256 validationData);
 }
 
 /// @dev Records the calls an account makes, as an ordinary call target.
@@ -54,6 +61,14 @@ abstract contract KernelV4Harness is Test {
     bytes32 internal constant SINGLE_MODE = bytes32(0);
     bytes32 internal constant BATCH_MODE = bytes32(uint256(1) << 248);
     uint256 internal constant REPLAYABLE_MODE = 0x40;
+    uint256 internal constant ENABLE_MODE = 0x08;
+    bytes32 internal constant DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+    bytes32 internal constant INSTALL_TYPEHASH =
+        keccak256("Install(uint256 moduleType,address module,bytes moduleData,bytes internalData)");
+    bytes32 internal constant INSTALL_PACKAGES_TYPEHASH = keccak256(
+        "InstallPackages(uint256 nonce,Install[] packages)Install(uint256 moduleType,address module,bytes moduleData,bytes internalData)"
+    );
     bytes32 internal constant PACKED_USEROP_TYPEHASH = keccak256(
         "PackedUserOperation(address sender,uint256 nonce,bytes initCode,bytes callData,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,bytes paymasterAndData)"
     );
@@ -187,6 +202,47 @@ abstract contract KernelV4Harness is Test {
         ENTRY_POINT.handleOps(ops, payable(submitter));
     }
 
+    /// @dev Validates `op` as EntryPoint does within `handleOps`, and returns every opcode that
+    ///      ran, for Erc7562Trace: the sender's creation when the operation carries `initCode`,
+    ///      then the account's `validateUserOp`, which must accept the operation. These are the
+    ///      frames ERC-7562 restricts; the trace leaves out EntryPoint's own code and the
+    ///      operation's execution. Forge records opcodes only when it traces (verbosity 3, this
+    ///      project's default, or more).
+    function _traceValidation(PackedUserOperation memory op) internal returns (Vm.DebugStep[] memory steps) {
+        bytes32 userOpHash = ENTRY_POINT.getUserOpHash(op);
+        ISenderCreator senderCreator = ENTRY_POINT.senderCreator();
+        _startTrace();
+        if (op.initCode.length != 0) {
+            vm.prank(address(ENTRY_POINT));
+            senderCreator.createSender(op.initCode);
+        }
+        vm.prank(address(ENTRY_POINT));
+        uint256 validationData = IKernelV4Account(op.sender).validateUserOp(op, userOpHash, 0);
+        steps = vm.stopAndReturnDebugTraceRecording();
+        // forge-lint: disable-next-line(unsafe-typecast)
+        assertEq(uint160(validationData), 0, "validation refused the operation");
+    }
+
+    /// @dev The opcodes of `account` installing `installs` itself. A module is installed by the
+    ///      same call from the account whoever starts the install, so its frames here are those of
+    ///      an install during validation, without the passkey checks around them.
+    function _traceInstall(address account, KernelInstall[] memory installs)
+        internal
+        returns (Vm.DebugStep[] memory steps)
+    {
+        _startTrace();
+        vm.prank(account);
+        IKernelV4Account(account).installModule(installs);
+        steps = vm.stopAndReturnDebugTraceRecording();
+    }
+
+    function _startTrace() private {
+        try vm.startDebugTraceRecording() {}
+        catch {
+            vm.skip(true, "ERC-7562 checks need forge's tracer: run forge test with -vvv or more.");
+        }
+    }
+
     function _structHash(PackedUserOperation memory op) internal pure returns (bytes32) {
         return keccak256(
             abi.encode(
@@ -223,6 +279,53 @@ abstract contract KernelV4Harness is Test {
         bytes[] memory signatures = new bytes[](policies + 1);
         signatures[policies] = signerSignature;
         return abi.encode(signatures);
+    }
+
+    // ==================== Enable mode ====================
+
+    /// @dev Kernel's own EIP-712 domain, as `eip712Domain()` reports it for `owner`.
+    function _domainSeparator(address owner) internal view returns (bytes32) {
+        return keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("Kernel"), keccak256("0.4.0"), block.chainid, owner));
+    }
+
+    function _typedDataHash(bytes32 domainSeparator, bytes32 structHash) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(hex"1901", domainSeparator, structHash));
+    }
+
+    /// @dev What the root signs to approve `installs`: Kernel's `InstallPackages` at one of the
+    ///      account's install nonces (`[24B key][8B sequence]`, each key counting on its own).
+    function _installDigest(address owner, uint256 installNonce, KernelInstall[] memory installs)
+        internal
+        view
+        returns (bytes32)
+    {
+        bytes32[] memory hashes = new bytes32[](installs.length);
+        for (uint256 i = 0; i < installs.length; i++) {
+            hashes[i] = keccak256(
+                abi.encode(
+                    INSTALL_TYPEHASH,
+                    installs[i].moduleType,
+                    installs[i].module,
+                    keccak256(installs[i].moduleData),
+                    keccak256(installs[i].internalData)
+                )
+            );
+        }
+        return _typedDataHash(
+            _domainSeparator(owner),
+            keccak256(abi.encode(INSTALL_PACKAGES_TYPEHASH, installNonce, keccak256(abi.encodePacked(hashes))))
+        );
+    }
+
+    /// @dev An enable-mode operation's signature: the modules it installs during validation, the
+    ///      root's approval of them at `installNonce`, and the new permission's own signature.
+    function _enableSignature(
+        uint256 installNonce,
+        KernelInstall[] memory installs,
+        bytes memory approval,
+        bytes memory permissionSignature
+    ) internal pure returns (bytes memory) {
+        return abi.encode(installNonce, installs, approval, permissionSignature);
     }
 
     // ==================== WebAuthn ====================

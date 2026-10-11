@@ -14,11 +14,14 @@ contract UpstreamSourcesTest is Test {
     /// @dev zerodevapp/kernel-7579-plugins PR #61 (feat/batch2): the Trail of Bits
     /// remediation snapshot of the plugin modules.
     string private constant KERNEL_7579_PLUGINS_COMMIT = "a868ce8b83ec7022bed7e959453a17a12b2d4c4d";
-    /// @dev The last kernel-7579-plugins master commit carrying the per-module projects that
-    /// ZeroDev's CallPolicy (v0.0.4), RateLimitPolicy and TimestampPolicy come from.
+    /// @dev A kernel-7579-plugins master commit carrying the per-module projects that ZeroDev's
+    /// CallPolicy (v0.0.4), RateLimitPolicy and TimestampPolicy come from. Upstream did not change
+    /// the three files again before removing those projects (88a4d4c3), and has published no
+    /// later source of CallPolicy or TimestampPolicy.
     string private constant KERNEL_7579_PLUGINS_V3_COMMIT = "00746ff559ada1c730d0a860287c3f3b0dec31e4";
-    /// @dev zerodevapp/kernel release/v3.1: the SDK base those policies build on (their
-    /// projects' `lib/kernel_v3` submodule).
+    /// @dev zerodevapp/kernel release/v3.1: the SDK base those policies build on, at the commit
+    /// CallPolicy's and RateLimitPolicy's projects pin (`lib/kernel_v3`). TimestampPolicy's pins
+    /// a later one (49842d56) and compiles to the same bytecode on either.
     string private constant KERNEL_V3_COMMIT = "379417c7d4932537ec0781fe83d97239244bd11a";
 
     function testKernelFilesAreUnchanged() public view {
@@ -174,9 +177,9 @@ contract UpstreamSourcesTest is Test {
         );
     }
 
-    /// @dev CallPolicy, RateLimitPolicy, SignaturePolicy and TimestampPolicy keep their upstream
-    /// per-project paths under src/kernel-7579-plugins-v3/, where a context remapping resolves
-    /// their `kernel/` imports to the Kernel v3.1 SDK files in src/kernel-v3/.
+    /// @dev CallPolicy, RateLimitPolicy and TimestampPolicy keep their upstream per-project paths
+    /// under src/kernel-7579-plugins-v3/, where a context remapping resolves their `kernel/`
+    /// imports to the Kernel v3.1 SDK files in src/kernel-v3/.
     function _assertKernel7579PluginsV3File(string memory path, bytes32 upstreamSha256) private view {
         _assertVendored(
             string.concat("src/kernel-7579-plugins-v3/", path),

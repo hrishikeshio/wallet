@@ -1,29 +1,43 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
+import {Vm} from "forge-std/Vm.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {SliceCallPolicy as CallPolicy, ParamRule, Permission} from "../../src/policies/SliceCallPolicy.sol";
+import {
+    CallPolicy,
+    ParamRule,
+    Permission,
+    Status
+} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
 import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {GuardianSignatures} from "../WeightedECDSASigner/GuardianSignatures.sol";
+import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
 interface IRecoveryModuleLifecycle {
+    error InvalidVid(bytes21 validationId);
+    error ModuleInstallFailed();
+
     function installModule(KernelInstall[] calldata installs) external payable;
+    function isModuleInstalled(uint256 moduleType, address module, bytes calldata context) external view returns (bool);
+    function nonce(uint192 key) external view returns (uint256);
     function uninstallModule(uint256 moduleType, address module, bytes calldata data) external payable;
 }
 
 /// @dev Slice ID recovery through Kernel v4 (c960b42) and EntryPoint v0.9 `handleOps`: a WebAuthn
-///      root (kernel-7579-plugins PR #61) and a recovery permission of SliceCallPolicy admitting
+///      root (kernel-7579-plugins PR #61) and a recovery permission of CallPolicy (v0.0.4) admitting
 ///      only `createProposal` and the root's rotation, TimelockPolicy, and a 1-of-1
 ///      WeightedECDSASigner. Every operation is zero-fee and sent by an EOA that pays for it.
 contract TimelockPolicyKernelTest is KernelV4Harness {
     bytes4 private constant PERMISSION_ID = 0x7ec0ae42;
     bytes32 private constant ID = bytes32(PERMISSION_ID);
+    /// @dev The same recovery method under the id of its next generation.
+    bytes4 private constant NEXT_PERMISSION_ID = 0x7ec0ae43;
     uint48 private constant DELAY = 3 days;
     uint48 private constant EXPIRATION = 30 days;
     uint256 private constant ROOT_KEY = 0xA11CE;
@@ -48,94 +62,111 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         recorder = new CallRecorder();
 
         packages.push(_rootInstall(address(rootValidator), _webAuthnInstallData(ROOT_KEY)));
-        packages.push(_policyInstall(PERMISSION_ID, address(callPolicy), _recoveryCallPolicy()));
-        packages.push(_policyInstall(PERMISSION_ID, address(timelock), abi.encode(DELAY, EXPIRATION, address(0))));
-        address[] memory guardians = new address[](1);
-        guardians[0] = vm.addr(RECOVERY_KEY);
-        uint24[] memory weights = new uint24[](1);
-        weights[0] = 1;
-        packages.push(_signerInstall(PERMISSION_ID, address(signer), abi.encode(guardians, weights, uint24(1))));
+        KernelInstall[] memory method = _method(PERMISSION_ID);
+        for (uint256 i = 0; i < method.length; i++) {
+            packages.push(method[i]);
+        }
         account = _accountAddress(packages, 0);
     }
 
     // ==================== Recovery ====================
 
-    function testRemovedRecoveryCanBeEnabledAgainWithTheSameConfiguration() public {
-        (PackedUserOperation memory stale,) = _recovery(false, false);
+    /// @dev Removing a recovery method ends its permission id for good: CallPolicy v0.0.4 serves a
+    ///      removed id never again, like the other policies of its commit. Returning to the same
+    ///      guardians and delay installs the same modules under the id of the method's next
+    ///      generation, which the wallet SDK derives, where every module starts from fresh state.
+    function testAReturningRecoveryMethodInstallsUnderItsNextId() public {
+        (PackedUserOperation memory stale,) = _recovery(PERMISSION_ID, false, false);
         _deployAccount();
-        // Kernel removes a permission's policies in reverse order, then its signer.
-        uint256[3] memory uninstallOrder = [uint256(2), 1, 3];
-        for (uint256 i; i < uninstallOrder.length; i++) {
-            KernelInstall memory install = packages[uninstallOrder[i]];
-            vm.prank(account);
-            IRecoveryModuleLifecycle(account)
-                .uninstallModule(
-                    install.moduleType, install.module, abi.encode(install.moduleData, install.internalData)
-                );
-        }
-        assertEq(uint256(callPolicy.status(ID, account)), 0);
+        _remove(PERMISSION_ID, false);
+        assertEq(uint8(callPolicy.status(ID, account)), uint8(Status.Deprecated));
 
-        KernelInstall[] memory reinstall = new KernelInstall[](3);
-        for (uint256 i; i < reinstall.length; i++) {
-            reinstall[i] = packages[i + 1];
-        }
+        vm.expectRevert(IRecoveryModuleLifecycle.ModuleInstallFailed.selector);
         vm.prank(account);
-        IRecoveryModuleLifecycle(account).installModule(reinstall);
-        assertEq(uint256(callPolicy.status(ID, account)), 1);
-        assertEq(signer.configurationEpoch(ID, account), 2);
-        assertEq(timelock.currentEpoch(ID, account), 2);
+        IRecoveryModuleLifecycle(account).installModule(_method(PERMISSION_ID));
 
-        // Restoring the method does not revive approvals from its earlier signer epoch.
-        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        vm.prank(account);
+        IRecoveryModuleLifecycle(account).installModule(_method(NEXT_PERMISSION_ID));
+        assertEq(uint8(callPolicy.status(bytes32(NEXT_PERMISSION_ID), account)), uint8(Status.Live));
+        assertEq(signer.configurationEpoch(bytes32(NEXT_PERMISSION_ID), account), 1);
+        assertEq(timelock.currentEpoch(bytes32(NEXT_PERMISSION_ID), account), 1);
+
+        // What the guardians signed for the removed method serves nothing.
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IEntryPoint.FailedOpWithRevert.selector,
+                0,
+                "AA23 reverted",
+                abi.encodeWithSelector(
+                    IRecoveryModuleLifecycle.InvalidVid.selector, bytes21(abi.encodePacked(bytes1(0x02), PERMISSION_ID))
+                )
+            )
+        );
         _submit(stale);
-        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(false, false);
-        _submit(propose);
-        vm.warp(block.timestamp + DELAY + 1);
-        _submit(execute);
-        (uint256 x,) = rootValidator.webAuthnValidatorStorage(account);
-        (uint256 newX,) = _webAuthnKey(NEW_ROOT_KEY);
-        assertEq(x, newX);
+
+        _recoverThrough(NEXT_PERMISSION_ID);
     }
 
-    function testDetachedGuardianSignerNeedsAccountCleanupBeforeReinstall() public {
+    /// @dev Kernel removes a module's authority before its callback and ignores the callback's
+    ///      failure, so a removed method can leave its guardians stored under its id. They are
+    ///      that id's alone: the next generation installs without any cleanup.
+    function testARemovedMethodsLeftoverStateDoesNotHoldBackItsNextId() public {
         _deployAccount();
-        uint256[3] memory uninstallOrder = [uint256(2), 1, 3];
-        for (uint256 i; i < uninstallOrder.length; i++) {
-            KernelInstall memory install = packages[uninstallOrder[i]];
-            // Kernel removes the signer even when its callback lacks the id.
-            bytes memory moduleData = uninstallOrder[i] == 3 ? bytes("") : install.moduleData;
-            vm.prank(account);
-            IRecoveryModuleLifecycle(account)
-                .uninstallModule(install.moduleType, install.module, abi.encode(moduleData, install.internalData));
-        }
+        _remove(PERMISSION_ID, true);
         (uint24 totalWeight,,) = signer.weightedStorage(ID, account);
         assertEq(totalWeight, 1);
-        KernelInstall[] memory reinstall = new KernelInstall[](3);
-        for (uint256 i; i < reinstall.length; i++) {
-            reinstall[i] = packages[i + 1];
-        }
-        vm.expectRevert(bytes4(keccak256("ModuleInstallFailed()")));
-        vm.prank(account);
-        IRecoveryModuleLifecycle(account).installModule(reinstall);
+        assertFalse(
+            IRecoveryModuleLifecycle(account).isModuleInstalled(6, address(signer), abi.encodePacked(PERMISSION_ID))
+        );
 
-        // An owner-authorized direct callback propagates failure and clears
-        // detached state before installing the unchanged upstream signer.
         vm.prank(account);
-        signer.onUninstall(bytes.concat(ID));
-        vm.prank(account);
-        IRecoveryModuleLifecycle(account).installModule(reinstall);
-        assertEq(signer.configurationEpoch(ID, account), 2);
-        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(false, false);
-        _submit(propose);
-        vm.warp(block.timestamp + DELAY + 1);
-        _submit(execute);
-        (uint256 x,) = rootValidator.webAuthnValidatorStorage(account);
-        (uint256 newX,) = _webAuthnKey(NEW_ROOT_KEY);
-        assertEq(x, newX);
+        IRecoveryModuleLifecycle(account).installModule(_method(NEXT_PERMISSION_ID));
+
+        _recoverThrough(NEXT_PERMISSION_ID);
+    }
+
+    // ==================== ERC-7562 ====================
+
+    /// @dev A new account's first operation creates it holding its recovery method, so the
+    ///      method's modules are installed during validation. All they touch is storage
+    ///      associated with the account (ERC-7562 STO-022, through the staked factory).
+    function testAnInstallAtAccountCreationStaysInAssociatedStorage() public {
+        (PackedUserOperation memory propose,) = _recovery(PERMISSION_ID, false, true);
+
+        _assertInstallStaysInAssociatedStorage(propose);
+    }
+
+    /// @dev The same for a method the root approved for a deployed account, installed by the
+    ///      method's first operation (Kernel's enable mode).
+    function testAnInstallInEnableModeStaysInAssociatedStorage() public {
+        KernelInstall[] memory rootOnly = new KernelInstall[](1);
+        rootOnly[0] = packages[0];
+        account = kernelFactory.deploy(rootOnly, 1);
+        KernelInstall[] memory method = _method(PERMISSION_ID);
+        PackedUserOperation memory propose = _op(
+            account,
+            ENABLE_MODE << 248 | _permissionNonce(PERMISSION_ID, 0, false),
+            "",
+            _single(
+                address(timelock),
+                0,
+                _createProposal(PERMISSION_ID, _rotation(), _permissionNonce(PERMISSION_ID, 1, false))
+            )
+        );
+        uint256 installNonce = IRecoveryModuleLifecycle(account).nonce(0);
+        _sign(propose, 1);
+        propose.signature = _enableSignature(
+            installNonce,
+            method,
+            _webAuthnSignature(ROOT_KEY, _installDigest(account, installNonce, method)),
+            propose.signature
+        );
+
+        _assertInstallStaysInAssociatedStorage(propose);
     }
 
     function testRecoveryRotatesTheRootOfACounterfactualAccount() public {
-        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(false, true);
+        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(PERMISSION_ID, false, true);
 
         _submit(propose);
         (TimelockPolicy.ProposalStatus status, uint256 validAfter,) =
@@ -164,7 +195,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
     /// @dev Every signature is collected up front: the execution is signed with the proposal, and
     ///      after the delay anyone submits it, paying for it, without a signer coming back.
     function testAPreSignedExecutionIsSubmittedByAnyoneAfterTheDelay() public {
-        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(false, true);
+        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(PERMISSION_ID, false, true);
         _submit(propose);
         vm.warp(block.timestamp + DELAY + 1);
 
@@ -184,7 +215,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
     ///      timelock binds each creation to that chain's own EntryPoint hash, which it derives
     ///      itself, so Kernel's chain-agnostic signing hash leaves it unaffected.
     function testReplayableRecoveryRunsOnEveryChain() public {
-        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(true, false);
+        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(PERMISSION_ID, true, false);
         uint256 initial = vm.snapshotState();
 
         uint64[3] memory chains = [uint64(1), 8453, 10];
@@ -202,7 +233,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
     }
 
     function testExecutionBeforeTheDelayIsNotDue() public {
-        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(false, true);
+        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(PERMISSION_ID, false, true);
         _submit(propose);
 
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA22 expired or not due"));
@@ -217,10 +248,14 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
             account,
             _permissionNonce(PERMISSION_ID, 0, false),
             _initCode(packages, 0),
-            _single(address(timelock), 0, _createProposal(_rotation(), _permissionNonce(PERMISSION_ID, 1, false)))
+            _single(
+                address(timelock),
+                0,
+                _createProposal(PERMISSION_ID, _rotation(), _permissionNonce(PERMISSION_ID, 1, false))
+            )
         );
         _withFees(propose, 1 gwei, 2 gwei);
-        _sign(propose);
+        _sign(propose, 1);
 
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(propose);
@@ -228,9 +263,12 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
 
     /// @dev ToB plugins #5: the proposal is inside the signed calldata, so a relayer cannot swap it.
     function testATamperedProposalFailsTheSignature() public {
-        (PackedUserOperation memory propose,) = _recovery(false, true);
-        propose.callData =
-            _single(address(timelock), 0, _createProposal(_recordCall(), _permissionNonce(PERMISSION_ID, 1, false)));
+        (PackedUserOperation memory propose,) = _recovery(PERMISSION_ID, false, true);
+        propose.callData = _single(
+            address(timelock),
+            0,
+            _createProposal(PERMISSION_ID, _recordCall(), _permissionNonce(PERMISSION_ID, 1, false))
+        );
 
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(propose);
@@ -244,14 +282,14 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
             account,
             _permissionNonce(PERMISSION_ID, 0, false),
             _initCode(packages, 0),
-            _single(address(timelock), 0, _createProposal(_recordCall(), executionNonce))
+            _single(address(timelock), 0, _createProposal(PERMISSION_ID, _recordCall(), executionNonce))
         );
-        _sign(propose);
+        _sign(propose, 1);
         _submit(propose);
         vm.warp(block.timestamp + DELAY + 1);
 
         PackedUserOperation memory execute = _op(account, executionNonce, "", _recordCall());
-        _sign(execute);
+        _sign(execute, 1);
         vm.expectRevert(
             abi.encodeWithSelector(
                 IEntryPoint.FailedOpWithRevert.selector,
@@ -264,6 +302,65 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
     }
 
     // ==================== Helpers ====================
+
+    /// @dev Slice's recovery method under `id`: its two policies, then its guardians' signer.
+    function _method(bytes4 id) private view returns (KernelInstall[] memory installs) {
+        address[] memory guardians = new address[](1);
+        guardians[0] = vm.addr(RECOVERY_KEY);
+        uint24[] memory weights = new uint24[](1);
+        weights[0] = 1;
+        installs = new KernelInstall[](POLICIES + 1);
+        installs[0] = _policyInstall(id, address(callPolicy), _recoveryCallPolicy());
+        installs[1] = _policyInstall(id, address(timelock), abi.encode(DELAY, EXPIRATION, address(0)));
+        installs[2] = _signerInstall(id, address(signer), abi.encode(guardians, weights, uint24(1)));
+    }
+
+    /// @dev The account removes the method: its policies, last first, then its signer, whose
+    ///      callback gets no id to clear when `signerCallbackFails`.
+    function _remove(bytes4 id, bool signerCallbackFails) private {
+        KernelInstall[] memory method = _method(id);
+        uint256[3] memory order = [uint256(1), 0, 2];
+        for (uint256 i = 0; i < order.length; i++) {
+            KernelInstall memory install = method[order[i]];
+            bytes memory moduleData = signerCallbackFails && order[i] == 2 ? bytes("") : install.moduleData;
+            vm.prank(account);
+            IRecoveryModuleLifecycle(account)
+                .uninstallModule(install.moduleType, install.module, abi.encode(moduleData, install.internalData));
+        }
+    }
+
+    function _recoverThrough(bytes4 id) private {
+        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(id, false, false);
+        _submit(propose);
+        vm.warp(block.timestamp + DELAY + 1);
+        _submit(execute);
+        (uint256 x,) = rootValidator.webAuthnValidatorStorage(account);
+        (uint256 newX,) = _webAuthnKey(NEW_ROOT_KEY);
+        assertEq(x, newX);
+    }
+
+    /// @dev `propose` installs the method and creates its proposal through `handleOps`; then, from
+    ///      the state it started in, the opcodes of its validation. Every module of the method
+    ///      writes its configuration, everything it reads or writes is associated with the
+    ///      account, and none reads the environment: the timelock takes the time when the
+    ///      proposal's call executes.
+    function _assertInstallStaysInAssociatedStorage(PackedUserOperation memory propose) private {
+        uint256 initial = vm.snapshotState();
+        _submit(propose);
+        (TimelockPolicy.ProposalStatus status,,) =
+            timelock.getProposal(account, _rotation(), _permissionNonce(PERMISSION_ID, 1, false), ID, account);
+        assertEq(uint256(status), uint256(TimelockPolicy.ProposalStatus.Pending));
+        vm.revertToState(initial);
+
+        Vm.DebugStep[] memory steps = _traceValidation(propose);
+        address[3] memory modules = [address(callPolicy), address(timelock), address(signer)];
+        for (uint256 i = 0; i < modules.length; i++) {
+            Erc7562Trace.Report memory report = Erc7562Trace.inspect(steps, account, modules[i]);
+            assertFalse(report.touchedUnassociatedStorage, vm.toString(report.unassociatedSlot));
+            assertGt(report.writes, 0);
+            assertFalse(report.usedBlockedOpcode, vm.toString(uint256(report.blockedOpcode)));
+        }
+    }
 
     /// @dev CallPolicy rules of Slice's recovery permission: createProposal on the timelock, and
     ///      the root validator's onUninstall and onInstall.
@@ -295,39 +392,34 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         return _single(address(recorder), 0, abi.encodeCall(CallRecorder.record, (1, address(this))));
     }
 
-    function _createProposal(bytes memory callData, uint256 nonce) private pure returns (bytes memory) {
-        return abi.encodeCall(TimelockPolicy.createProposal, (ID, callData, nonce));
+    function _createProposal(bytes4 id, bytes memory callData, uint256 nonce) private pure returns (bytes memory) {
+        return abi.encodeCall(TimelockPolicy.createProposal, (bytes32(id), callData, nonce));
     }
 
-    /// @dev The creation and the execution, both signed now.
-    function _recovery(bool replayable, bool deploy)
+    /// @dev The creation and the execution through the method under `id`, both signed now. The
+    ///      guardians sign for the signer's first configuration there.
+    function _recovery(bytes4 id, bool replayable, bool deploy)
         private
         view
         returns (PackedUserOperation memory propose, PackedUserOperation memory execute)
     {
-        execute = _op(account, _permissionNonce(PERMISSION_ID, 1, replayable), "", _rotation());
+        execute = _op(account, _permissionNonce(id, 1, replayable), "", _rotation());
         propose = _op(
             account,
-            _permissionNonce(PERMISSION_ID, 0, replayable),
+            _permissionNonce(id, 0, replayable),
             deploy ? _initCode(packages, 0) : bytes(""),
-            _single(address(timelock), 0, _createProposal(execute.callData, execute.nonce))
+            _single(address(timelock), 0, _createProposal(id, execute.callData, execute.nonce))
         );
-        _sign(propose);
-        _sign(execute);
+        _sign(propose, 1);
+        _sign(execute, 1);
     }
 
-    function _sign(PackedUserOperation memory op) private view {
+    function _sign(PackedUserOperation memory op, uint256 epoch) private view {
         bool replayable = GuardianSignatures.isReplayable(op.nonce);
         op.signature = _permissionSignature(
             POLICIES,
             GuardianSignatures.sign(
-                RECOVERY_KEY,
-                GuardianSignatures.finalDigest(
-                    address(signer),
-                    _signingHash(op),
-                    account.code.length == 0 ? 1 : signer.configurationEpoch(ID, account),
-                    replayable
-                )
+                RECOVERY_KEY, GuardianSignatures.finalDigest(address(signer), _signingHash(op), epoch, replayable)
             )
         );
     }
