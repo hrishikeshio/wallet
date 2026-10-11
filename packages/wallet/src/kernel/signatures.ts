@@ -158,7 +158,7 @@ const collectContentsTypes = (
  * type as `TypedDataSign(Name contents,…,bytes32 salt)` followed by
  * `contentsType`, while the signed hash is the EIP-712 hash of
  * `TypedDataSign`, whose type lists the contents' struct types sorted by name.
- * When a referenced type sorts before the contents' own (`AudiencePermission`
+ * When a referenced type sorts before the contents' own (`AudienceScope`
  * before `Delegation`), that list no longer starts with the contents' name,
  * so the name follows it (explicit mode).
  */

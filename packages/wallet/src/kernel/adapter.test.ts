@@ -142,7 +142,7 @@ const parseKernelErc1271Envelope = (signature: Hex) => {
     : { signature: slice(envelope, 1), validationType }
 }
 
-/** ERC-8395 grants nest `AudiencePermission`, which sorts before `Delegation`. */
+/** ERC-8395 grants nest `AudienceScope`, which sorts before `Delegation`. */
 const nestedTypedData = {
   domain: {
     chainId: base.id,
@@ -151,20 +151,18 @@ const nestedTypedData = {
     version: "1"
   },
   message: {
-    audiencePermissions: [
-      { audience: "https://api.example", permissions: ["base"] }
-    ],
+    audienceScopes: [{ audience: "https://api.example", scopes: ["base"] }],
     issuer: `eip155:${base.id}:${accountAddress}`
   },
   primaryType: "Delegation",
   types: {
-    AudiencePermission: [
+    AudienceScope: [
       { name: "audience", type: "string" },
-      { name: "permissions", type: "string[]" }
+      { name: "scopes", type: "string[]" }
     ],
     Delegation: [
       { name: "issuer", type: "string" },
-      { name: "audiencePermissions", type: "AudiencePermission[]" }
+      { name: "audienceScopes", type: "AudienceScope[]" }
     ]
   }
 } as const

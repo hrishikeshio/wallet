@@ -23,7 +23,7 @@ and other registered algorithms are not implemented by this helper.
 
 Every caller must separately validate field canonicality, grant ancestry and
 attenuation, issuer profile selection, validity windows, revocation/epoch state,
-HTTP signature and replay requirements, and service permission policy. A valid
+HTTP signature and replay requirements, and service scope policy. A valid
 proof is not a complete authorization decision.
 
 Deployment uses `script/DeployDelegationVerifier.s.sol`. Build settings are pinned
