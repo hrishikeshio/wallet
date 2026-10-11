@@ -5,7 +5,10 @@ import type { SliceWalletRecoveryFinish } from "./types"
 
 const prefix = "SLFB-"
 
-/** One finish link for all independently authorized chain contexts. */
+/**
+ * One finish link for a recovery whose chains differ in guardian epoch: the
+ * request's one execution under each epoch's signature, for its own chains.
+ */
 export const encodeSliceWalletRecoveryFinishes = (
   finishes: readonly SliceWalletRecoveryFinish[]
 ) => {
@@ -28,13 +31,16 @@ const assertBundle = (finishes: readonly SliceWalletRecoveryFinish[]) => {
         !isAddressEqual(finish.account, first.account) ||
         finish.factoryVersion !== first.factoryVersion ||
         finish.permissionId !== first.permissionId ||
+        finish.nonce !== first.nonce ||
         finish.replacement.publicKey.toLowerCase() !==
           first.replacement.publicKey.toLowerCase() ||
         finish.replacement.credentialIdHash.toLowerCase() !==
           first.replacement.credentialIdHash.toLowerCase()
     )
   )
-    throw new Error("Recovery finishes must install one root on one account.")
+    throw new Error(
+      "Recovery finishes must be one request's: one root on one account."
+    )
   return first
 }
 

@@ -403,8 +403,9 @@ export const isAcceptedSliceRecoveryExecutionCalls = (
 /**
  * A recovery proposal, signed once for every chain: the account's own
  * `createProposal` on TimelockPolicy, for the permission whose key signs the
- * operation (at `nonce`), proposing the operation at that key's next nonce,
- * which may only rotate the WebAuthn root.
+ * operation (at `nonce`, the start of the request's own key), proposing the
+ * operation at that key's next nonce, which may only rotate the WebAuthn
+ * root.
  */
 export const isAcceptedSliceRecoveryProposalCall = (
   call: SliceSmartAccountCall,

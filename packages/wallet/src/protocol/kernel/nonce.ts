@@ -120,6 +120,29 @@ export const decodeKernelNonce = (nonce: bigint) => {
   }
 }
 
+/**
+ * A nonce on a permission's replayable key, in its one canonical form, or
+ * null for any other. Kernel reads a permission nonce's mode byte and the
+ * permission id alone: the sixteen bytes after the id and the 2-byte nonce
+ * key (`customKey`) only tell EntryPoint sequences apart. Canonical is mode
+ * 0x40 exactly and those sixteen bytes zero, so each permission has one key
+ * per `customKey`, each a sequence of its own starting at 0.
+ */
+export const parseKernelReplayablePermissionNonce = (nonce: bigint) => {
+  if (nonce < 0n || nonce >> 256n !== 0n) return null
+  const { customKey, permissionId, sequence, validationMode, validationType } =
+    decodeKernelNonce(nonce)
+  if (
+    validationMode !== kernelValidationMode.replayable ||
+    validationType !== kernelValidationType.permission ||
+    permissionId === undefined ||
+    splitKernelNonce(nonce).key !==
+      getKernelPermissionNonceKey({ customKey, permissionId, replayable: true })
+  )
+    return null
+  return { customKey, permissionId, sequence }
+}
+
 /** Kernel's `isReplayable`: the operation is signed over the chain-agnostic hash. */
 export const isKernelReplayableValidationMode = (validationMode: number) =>
   (validationMode & kernelValidationMode.replayable) !== 0

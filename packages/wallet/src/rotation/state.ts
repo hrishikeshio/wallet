@@ -130,7 +130,8 @@ type InstallPackage = {
  *
  * - Keys: the root's, every key the creation or a change installs (read
  *   strictly: `getSliceWalletChangeInstallKeys` throws for a change it can't
- *   account for), every change's own and every key one burns.
+ *   account for), every change's own, every key one burns and the key of
+ *   every proposal read (its recovery request's own).
  * - Permissions: those keys', and any a change removes.
  * - Guardians: each recovery's, as its install names them.
  * - Proposals: those a change proposes, cancels or executes.
@@ -193,6 +194,9 @@ export const getSliceWalletAccountChangeScope = ({
   }) => {
     const permissionId = proposal.permissionId.toLowerCase() as Hex
     addPermission(permissionId)
+    // The key its execution runs on, a recovery request's own: a proposal
+    // counts only while EntryPoint hasn't moved past its nonce there.
+    addKey(splitKernelNonce(proposal.nonce).key)
     proposals.set(
       `${permissionId}:${proposal.nonce}:${keccak256(proposal.callData)}`,
       { ...proposal, permissionId }

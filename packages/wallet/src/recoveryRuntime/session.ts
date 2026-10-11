@@ -1,5 +1,5 @@
 import { type Address, type Hex, hexToBytes, isAddress, isHex } from "viem"
-import { getSliceWalletRecoveryNonceKey } from "../recovery"
+import { parseSliceWalletRecoveryNonce } from "../recovery"
 import { parseSliceWalletReplayableUserOperation } from "../rotation/serialization"
 import type {
   SliceWalletRecoverySession,
@@ -40,9 +40,9 @@ const maxSessionChains = 16
 
 /**
  * A journaled request, checked as the runtime relies on it: both operations
- * well formed, for the same account and permission key, the creation's
- * nonce just before the execution's, and the execution exactly the
- * proposal the creation records.
+ * well formed, for the same account, on one request key of the permission
+ * (the creation at sequence 0, the execution at 1), and the execution
+ * exactly the proposal the creation records.
  */
 const isRequest = (
   value: Partial<SliceWalletRecoverySessionRequest>,
@@ -61,13 +61,15 @@ const isRequest = (
       return false
     const creation = parseSliceWalletReplayableUserOperation(value.creation)
     const execution = parseSliceWalletReplayableUserOperation(value.execution)
+    const request = parseSliceWalletRecoveryNonce(creation.nonce)
     return (
       creation.sender.toLowerCase() === account.toLowerCase() &&
       execution.sender.toLowerCase() === account.toLowerCase() &&
+      request !== null &&
+      request.sequence === 0n &&
+      request.permissionId.toLowerCase() ===
+        value.proposal.permissionId.toLowerCase() &&
       creation.nonce + 1n === execution.nonce &&
-      creation.nonce >> 64n === execution.nonce >> 64n &&
-      creation.nonce >> 64n ===
-        getSliceWalletRecoveryNonceKey(value.proposal.permissionId) &&
       execution.nonce === BigInt(value.proposal.nonce) &&
       execution.callData.toLowerCase() === value.proposal.callData.toLowerCase()
     )
@@ -84,6 +86,7 @@ const isRequests = (
   if (!Array.isArray(requests) || requests.length === 0 || requests.length > 16)
     return false
   const covered = requests.flatMap((request) => request.chainIds ?? [])
+  const [first] = requests
   return (
     covered.length === chainIds.length &&
     new Set(covered).size === covered.length &&
@@ -92,7 +95,15 @@ const isRequests = (
       (request) =>
         Array.isArray(request.chainIds) &&
         request.chainIds.length > 0 &&
-        isRequest(request, account)
+        isRequest(request, account) &&
+        // One request: the same proposal on every chain, signed once per
+        // guardian epoch.
+        first !== undefined &&
+        BigInt(request.proposal.nonce) === BigInt(first.proposal.nonce) &&
+        request.proposal.callData.toLowerCase() ===
+          first.proposal.callData.toLowerCase() &&
+        request.proposal.permissionId.toLowerCase() ===
+          first.proposal.permissionId.toLowerCase()
     )
   )
 }

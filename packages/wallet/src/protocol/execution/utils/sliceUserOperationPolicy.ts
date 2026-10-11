@@ -26,10 +26,7 @@ import {
 } from "viem/account-abstraction"
 import { sliceWalletChainManifests } from "../../chains"
 import { kernelFactoryAbi } from "../../kernel/abi"
-import {
-  kernelValidationMode,
-  kernelValidationType
-} from "../../kernel/constants"
+import { kernelValidationType } from "../../kernel/constants"
 import {
   sliceWalletDeploymentProfiles,
   sliceWalletKernelV4Ep09R1DeploymentProfileId
@@ -37,9 +34,9 @@ import {
 import { decodeKernelStakerFactoryArgs } from "../../kernel/factory"
 import {
   decodeKernelNonce,
-  getKernelPermissionNonceKey,
   getKernelReplayableRootNonceKey,
   isKernelReplayableValidationMode,
+  parseKernelReplayablePermissionNonce,
   splitKernelNonce
 } from "../../kernel/nonce"
 import type { SliceCheckoutSpendIntent } from "../../types/commerce"
@@ -842,17 +839,22 @@ export const isKernelRootValidationNonce = (nonce: bigint) => {
 export const isKernelReplayableRootValidationNonce = (nonce: bigint) =>
   splitKernelNonce(nonce).key === getKernelReplayableRootNonceKey()
 
-/** A permission's replayable rotation key, exactly (its canonical form). */
-export const isKernelReplayablePermissionValidationNonce = (nonce: bigint) => {
-  const { permissionId, validationMode, validationType } =
-    getKernelNonceValidation(nonce)
-  return (
-    validationMode === kernelValidationMode.replayable &&
-    validationType === kernelValidationType.permission &&
-    permissionId !== undefined &&
-    splitKernelNonce(nonce).key ===
-      getKernelPermissionNonceKey({ permissionId, replayable: true })
-  )
+/**
+ * A permission's replayable rotation key, exactly (its canonical form,
+ * nonce key 0): the key the permission's own account changes run on.
+ */
+export const isKernelReplayablePermissionValidationNonce = (nonce: bigint) =>
+  parseKernelReplayablePermissionNonce(nonce)?.customKey === 0n
+
+/**
+ * A recovery request's nonce: a permission's replayable key under a nonce
+ * key of the request's own (never 0), in canonical form. Returns its
+ * sequence (0 for the request's proposal, 1 for its execution), or null for
+ * any other nonce.
+ */
+const getKernelRecoveryRequestSequence = (nonce: bigint) => {
+  const parsed = parseKernelReplayablePermissionNonce(nonce)
+  return parsed === null || parsed.customKey === 0n ? null : parsed.sequence
 }
 
 /** Any replayable validation mode, canonical or not. */
@@ -871,9 +873,10 @@ const hasPaymaster = (userOperation: SliceUserOperation) =>
   ].some((value) => value !== undefined && value !== null && value !== "0x")
 
 /**
- * The account burning the next sequence of one of its permission rotation
- * keys (`EntryPoint.incrementNonce`, which only moves the caller's own
- * nonces), so a cancelled recovery's signed operations die on every chain.
+ * The account burning the next sequence of a recovery request's own key
+ * (`EntryPoint.incrementNonce`, which only moves the caller's own nonces),
+ * so a stopped recovery's signed operations die on every chain. No other
+ * key: an account change never burns the keys changes run on.
  */
 const isAcceptedSliceRotationNonceBurnCall = (call: {
   data: Hex
@@ -889,14 +892,20 @@ const isAcceptedSliceRotationNonceBurnCall = (call: {
     })
     return (
       decoded.functionName === "incrementNonce" &&
-      isKernelReplayablePermissionValidationNonce(decoded.args[0] << 64n)
+      getKernelRecoveryRequestSequence(decoded.args[0] << 64n) !== null
     )
   } catch {
     return false
   }
 }
 
-/** Root/device changes and fixed guardian recovery calls, with no logging contract. */
+/**
+ * Root/device changes and fixed guardian recovery calls, with no logging
+ * contract. A change runs on the root's replayable key or a permission's
+ * (nonce key 0). A recovery request runs on a key of its own and is two
+ * operations and nothing else: its proposal at sequence 0, its execution
+ * at 1.
+ */
 export const isAcceptedSliceRotationUserOperation = ({
   chainId,
   userOperation
@@ -906,10 +915,13 @@ export const isAcceptedSliceRotationUserOperation = ({
 }) => {
   const parsedChainId = parseSliceChainId(chainId)
   const nonce = parseUserOperationNonce(userOperation.nonce)
+  const request =
+    nonce === null ? null : getKernelRecoveryRequestSequence(nonce)
   if (
     parsedChainId === null ||
     nonce === null ||
     !(
+      request !== null ||
       isKernelReplayableRootValidationNonce(nonce) ||
       isKernelReplayablePermissionValidationNonce(nonce)
     ) ||
@@ -922,16 +934,14 @@ export const isAcceptedSliceRotationUserOperation = ({
   }
   const calls = getSliceSmartAccountCalls(userOperation.callData)
   if (calls === null || calls.length === 0) return false
-  if (isKernelReplayablePermissionValidationNonce(nonce)) {
+  if (request !== null) {
     // A recovery proposal is its operation's one call.
     const [proposal] = calls
-    if (
-      calls.length === 1 &&
-      proposal !== undefined &&
-      isAcceptedSliceRecoveryProposalCall(proposal, { nonce })
-    )
-      return true
-    if (isAcceptedSliceRecoveryExecutionCalls(calls)) return true
+    return request === 0n
+      ? calls.length === 1 &&
+          proposal !== undefined &&
+          isAcceptedSliceRecoveryProposalCall(proposal, { nonce })
+      : request === 1n && isAcceptedSliceRecoveryExecutionCalls(calls)
   }
   return (
     calls.length <= maxAcceptedSliceCallsPerBatch &&

@@ -15,16 +15,23 @@ import type { SliceWalletReplayableOperationGroup } from "./rotation"
 export type SliceWalletRecoveryRequest = {
   account: Address
   accountIndex: number
-  /** Every chain the recovery runs on, the authorization chain first. */
+  /**
+   * The chains this request's signatures are for, the authorization chain
+   * first: every chain the recovery runs on, unless some stand at another
+   * guardian epoch and take a request of their own.
+   */
   chainIds: readonly number[]
-  /** Full home-chain consent scope when this context covers a subset. */
+  /** Every chain the recovery runs on, when `chainIds` is only some of them. */
   scopeChainIds?: readonly number[]
   /** The guardian set's epoch every signature binds. */
   configurationEpoch: bigint
   factoryVersion: string
   /** The guardian that signs last: the one who asked. */
   finalizer: Address
-  /** The proposal operation's replayable nonce; the execution's is the next. */
+  /**
+   * The proposal operation's nonce: sequence 0 of the request's own key
+   * (`getSliceWalletRecoveryNonceKey`). The execution's is the next.
+   */
   nonce: bigint
   permissionId: Hex
   /** The passkey the recovery installs as the account's root. */
@@ -72,13 +79,12 @@ export type SliceWalletRecoveryFinalizations = {
 
 /**
  * Where a request stands on one chain, as an approving guardian checks it:
- * - `requested`: waiting for approvals; the account's recovery sequence
- *   hasn't reached the proposal yet.
+ * - `requested`: waiting for approvals; nothing ran on the request's key.
  * - `proposed`: the proposal is recorded and its delay running.
  * - `executed`: the recovery finished.
- * - `cancelled`: the account's sequence moved past the request without it
- *   (one of its passkeys cancelled it and burned the nonce), or its
- *   proposal was cancelled.
+ * - `cancelled`: the request's key moved without its proposal (one of the
+ *   account's passkeys stopped it and burned the key), or its proposal was
+ *   cancelled.
  */
 export type SliceWalletRecoveryRequestStatus =
   | "cancelled"
@@ -96,13 +102,13 @@ export type SliceWalletRecoveryRequestChainState = {
   /** Whether the chain's guardian set is at the request's epoch. */
   epochMatches: boolean
   /**
-   * Whether the account's recovery sequence there stands exactly at the
-   * request's nonce: the creation runs next, as approved.
+   * Whether the request's key is unused there, at the request's nonce: the
+   * creation runs next, as approved.
    */
   nonceMatches: boolean
   /** The chain's guardian set; null when the account has none there. */
   recoveryGuardians: SliceWalletRecoveryGuardians | null
-  /** The recorded proposal's own status, when the sequence reached it. */
+  /** The recorded proposal's own status. */
   proposal: SliceRecoveryProposalStatus
   status: SliceWalletRecoveryRequestStatus
 }
@@ -182,7 +188,7 @@ export type SliceWalletRecoveryFinish = {
   account: Address
   chainIds: readonly number[]
   factoryVersion: string
-  /** The execution's replayable nonce: the proposal's. */
+  /** The execution's nonce, the proposal's: sequence 1 of the request's key. */
   nonce: bigint
   permissionId: Hex
   replacement: { credentialIdHash: Hex; publicKey: Hex }

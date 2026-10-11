@@ -7,6 +7,7 @@ import {
   zeroAddress
 } from "viem"
 import { base, mainnet } from "viem/chains"
+import { kernelEntryPoint, kernelEntryPointNonceAbi } from "../protocol/kernel"
 import {
   buildRecoveryRotationCalls,
   getSliceWalletRecoveryNonceKey,
@@ -36,7 +37,11 @@ const request = ((): SliceWalletRecoverySessionRequest => {
       publicKey: temporaryCredential.credentialPublicKey
     }),
     chainIds: [mainnet.id, base.id],
-    nonce: getSliceWalletRecoveryNonceKey("0x12345678") << 64n,
+    nonce:
+      getSliceWalletRecoveryNonceKey({
+        permissionId: "0x12345678",
+        requestKey: 0x51c3n
+      }) << 64n,
     permissionId: "0x12345678"
   })
   const [execution] = prepareSliceWalletRecoveryExecution({
@@ -127,6 +132,9 @@ const timelockAbi = [
   }
 ] as const
 
+/** Where the request's own key stands on each chain: 1 once proposed. */
+const sequences = new Map<number, bigint>()
+
 /**
  * A chain whose only state is one pending proposal and its timelock: on
  * Ethereum at 150, valid after 200; on Base at 152, valid after 230.
@@ -151,7 +159,17 @@ const connect = (chainId: number) => ({
           transactions: []
         }
       if (method !== "eth_call") return null
-      const [call] = params as [{ data: Hex }]
+      const [call] = params as [{ data: Hex; to: Hex }]
+      if (call.to.toLowerCase() === kernelEntryPoint.address.toLowerCase()) {
+        const { args } = decodeFunctionData({
+          abi: kernelEntryPointNonceAbi,
+          data: call.data
+        })
+        return encodeAbiParameters(
+          [{ type: "uint256" }],
+          [(args[1] << 64n) | (sequences.get(chainId) ?? 1n)]
+        )
+      }
       const { functionName } = decodeFunctionData({
         abi: timelockAbi,
         data: call.data
@@ -204,6 +222,26 @@ describe("saved recovery", () => {
       guardianAddress: session.guardianAddress,
       signer: "key"
     })
+  })
+
+  it("shows a recovery stopped by its key's burn, where its proposal is still recorded", async () => {
+    // One of the account's passkeys burned the request's key on Base. The
+    // proposal there isn't cancelled yet, and can never be executed.
+    sequences.set(base.id, 3n)
+    try {
+      const saved = await readSliceWalletSavedRecovery({
+        chainIds: [mainnet.id, base.id],
+        connect,
+        storage: storageWith(session)
+      })
+      expect(saved?.chains.map(({ proposal }) => proposal.status)).toEqual([
+        "pending",
+        "cancelled"
+      ])
+      expect(saved?.proposal?.status).toBe("cancelled")
+    } finally {
+      sequences.clear()
+    }
   })
 
   it("has nothing to show for no, finished or other chains' recoveries", async () => {

@@ -21,7 +21,9 @@ const request: SliceWalletRecoveryRequest = {
   configurationEpoch: 3n,
   factoryVersion: "slice-kernel-v4-ep09-r1",
   finalizer: alice.address,
-  nonce: (getSliceWalletRecoveryNonceKey(permissionId) << 64n) | 4n,
+  nonce:
+    getSliceWalletRecoveryNonceKey({ permissionId, requestKey: 0x51c3n }) <<
+    64n,
   permissionId,
   replacement: {
     credentialIdHash: `0x${"11".repeat(32)}`,

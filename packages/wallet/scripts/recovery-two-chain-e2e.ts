@@ -2,23 +2,39 @@
 
 /**
  * Recovery end to end on two chains with Slice's Kernel v4 contracts
- * (zerodevapp/kernel c960b42) and ZeroDev's PR #61 modules: the runtime
- * groups current recovery nonces and signs each group's proposal and
- * execution with the guardians (WeightedECDSASigner, no chain in its
- * domain), deploying the account where it is missing and paying every
- * transaction from an externally owned account.
+ * (zerodevapp/kernel c960b42) and ZeroDev's PR #61 modules. Each request
+ * runs on a nonce key of its own, unused on both chains, so the guardians
+ * (WeightedECDSASigner, no chain in its domain) sign one proposal and one
+ * execution for both, whatever each chain ran before. The runtime deploys
+ * the account where it is missing and pays every transaction from an
+ * externally owned account.
  *
  *   bun --conditions=development scripts/recovery-two-chain-e2e.ts <rpcA> <rpcB>
  *
  * Both RPCs serve Anvil seeded by SeedKernel, with chain ids 10 and 8453.
  *
- * 1. A recovery key: proposed on both chains (Base deployed first), stopped
- *    by the root passkey (cancelled and its nonce burned), started over,
- *    executed after the delay with different recovery nonces. The recovered
- *    passkey then changes the root with each chain's live root nonce.
+ * 1. A recovery key.
+ *    - A request proposed on both chains (Base deployed first) with one
+ *      signature each for its proposal and its execution, then stopped by
+ *      the root passkey: cancelled, its key burned twice. Replayed by
+ *      anyone afterwards, neither signed operation runs on either chain.
+ *    - A request that reaches one chain only, stopped the same way: its
+ *      signed proposal can't start on the chain it never reached, and its
+ *      signed execution runs on neither.
+ *    - The chains now stand at different sequences on the keys they used.
+ *      A new request draws those keys first, takes one both chains show
+ *      unused and is recovered with one proposal signature and one
+ *      execution signature, while a second request waits on a key of its
+ *      own: replaying either's operations takes nothing from the other.
+ *      The recovered passkey stops the second, then changes the root with
+ *      each chain's live root nonce.
  * 2. Two wallets, both needed: the asking wallet only signs, a key in the
  *    page pays; the account is deployed on both chains before the other
  *    guardian approves.
+ * 3. The same guardians set again on one chain: its signer stands at
+ *    another configuration epoch, so the request's two operations are
+ *    signed once per epoch, on the same key. Each chain takes its own
+ *    epoch's signature and refuses the other's.
  */
 
 import {
@@ -31,8 +47,14 @@ import {
   type Hex,
   http,
   numberToHex,
+  type Transport,
   zeroAddress
 } from "viem"
+import {
+  entryPoint09Abi,
+  entryPoint09Address,
+  toPackedUserOperation
+} from "viem/account-abstraction"
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts"
 import { encodeKernelCalls } from "../src/kernel/execution"
 import {
@@ -41,39 +63,55 @@ import {
 } from "../src/p256"
 import {
   buildRecoveryPermissionInitConfig,
+  createRecoveryPermission,
   createSliceWalletRecoveryKeyGuardians,
   encodeSliceWalletRecoveryGuardianSignature,
   getSliceWalletRecoveryApprovalTypedData,
   getSliceWalletRecoveryFinalizationTypedData,
   normalizeSliceWalletRecoveryGuardians,
+  readSliceWalletRecoveryConfigurationEpoch,
   type SliceWalletRecoveryGuardians,
   sliceRecoveryTimelockDelaySec
 } from "../src/protocol/index"
 import {
+  encodeKernelInstallPackagesCall,
+  encodeKernelPermissionUninstallCalls,
   getKernelEntryPointNonce,
+  getKernelPermissionInstalls,
   getKernelReplayableRootNonceKey,
   resolveSliceWalletDeployment,
-  sliceWalletKernelV4Ep09R1DeploymentProfileId
+  sliceWalletKernelV4Ep09R1DeploymentProfileId,
+  splitKernelNonce
 } from "../src/protocol/kernel"
 import {
   buildRecoveryCancelCall,
   buildRecoveryProposalCall,
-  buildRecoveryRotationCalls
+  buildRecoveryRequestBurnCalls,
+  buildRecoveryRotationCalls,
+  parseSliceWalletRecoveryNonce
 } from "../src/recovery"
 import { encodeSliceWalletRecoveryCode } from "../src/recoveryCode"
-import { SliceWalletRecoveryCancelledError } from "../src/recoveryRuntime/errors"
+import {
+  SliceWalletRecoveryCancelledError,
+  SliceWalletRecoveryIncompleteError
+} from "../src/recoveryRuntime/errors"
 import { createSliceWalletRecoveryRuntime } from "../src/recoveryRuntime/runtime"
+import {
+  parseSliceWalletRecoverySession,
+  sliceWalletRecoverySessionStorageKey
+} from "../src/recoveryRuntime/session"
 import {
   getSliceWalletRootValidatorPublicKey,
   parseSliceWalletUncompressedPublicKey
 } from "../src/rootValidator"
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
 import {
-  buildSliceWalletRotationNonceBurnCall,
   encodeSliceWalletChangeCallData,
-  prepareSliceWalletReplayableOperationGroups
+  prepareSliceWalletReplayableOperationGroups,
+  toSliceWalletReplayableViemUserOperation
 } from "../src/rotation/operation"
 import { createSliceWalletEoaRotationPayer } from "../src/rotation/payers"
+import { parseSliceWalletReplayableUserOperation } from "../src/rotation/serialization"
 import {
   getSliceWalletAccountChangeScope,
   isSameSliceWalletAccountState,
@@ -81,8 +119,10 @@ import {
 } from "../src/rotation/state"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
+  SliceWalletPendingRecovery,
   SliceWalletRecoveryApprove
 } from "../src/types/recoveryRuntime"
+import type { SliceWalletReplayableUserOperation } from "../src/types/rotation"
 
 // Anvil's third account sends what an account's own passkey changes need.
 const relayKey =
@@ -103,9 +143,15 @@ const defineAnvil = (chainId: number, rpcUrl: string) =>
     rpcUrls: { default: { http: [rpcUrl] } }
   })
 
+// The runner starts both chains on ports the system assigns: no port is known
+// beforehand to fall back to.
+const rpcUrlArgument = (index: number) =>
+  process.argv[index] ??
+  fail("run scripts/run-rotation-two-chain-e2e.sh, which passes both RPC URLs.")
+
 const chains = [
-  { chainId: 10, rpcUrl: process.argv[2] ?? "http://127.0.0.1:8565" },
-  { chainId: 8453, rpcUrl: process.argv[3] ?? "http://127.0.0.1:8566" }
+  { chainId: 10, rpcUrl: rpcUrlArgument(2) },
+  { chainId: 8453, rpcUrl: rpcUrlArgument(3) }
 ].map(({ chainId, rpcUrl }) => {
   const chain = defineAnvil(chainId, rpcUrl)
   return {
@@ -160,6 +206,122 @@ const expectRootEverywhere = async (account: Address, publicKey: Hex) => {
     if (root === null || root.x !== expected.x || root.y !== expected.y)
       fail(`chain ${chainId}'s root is not the expected passkey.`)
   }
+}
+
+/**
+ * A chain the runtime can't reach while it is in `unreachable`: every
+ * request fails, as an RPC that is down would. `cutAfterSend` cuts a chain
+ * off once another chain takes its next transaction, so a request reaches
+ * that one alone.
+ */
+const unreachable = new Set<number>()
+let cutAfterSend: { on: number; cut: number } | null = null
+const reach =
+  (chainId: number, rpcUrl: string): Transport =>
+  (config) => {
+    const inner = http(rpcUrl)(config)
+    return {
+      ...inner,
+      request: (async (args: { method: string }) => {
+        if (unreachable.has(chainId))
+          throw new Error(`Chain ${chainId} is unreachable.`)
+        const result = await inner.request(args as never)
+        if (
+          args.method === "eth_sendRawTransaction" &&
+          cutAfterSend?.on === chainId
+        ) {
+          unreachable.add(cutAfterSend.cut)
+          cutAfterSend = null
+        }
+        return result
+      }) as typeof inner.request
+    }
+  }
+
+/** The request a pending recovery's proposal belongs to: its own key. */
+const requestOf = (pending: SliceWalletPendingRecovery) => {
+  const nonce = BigInt(pending.proposals[0]?.nonce ?? 0)
+  const request = parseSliceWalletRecoveryNonce(nonce)
+  if (request === null || request.sequence !== 1n)
+    return fail("a proposal isn't at sequence 1 of a request's own key.")
+  return { ...request, key: splitKernelNonce(nonce).key }
+}
+
+/** The journaled request of `storage`'s recovery, as the runtime keeps it. */
+const journalOf = (storage: Storage) => {
+  const requests =
+    parseSliceWalletRecoverySession(
+      storage.getItem(sliceWalletRecoverySessionStorageKey)
+    )?.accounts[0]?.requests ?? []
+  return requests.map(
+    ({ chainIds, configurationEpoch, creation, proposal }) => ({
+      chainIds,
+      configurationEpoch,
+      /** The signed proposal: public once it reached any chain. */
+      creation: parseSliceWalletReplayableUserOperation(creation),
+      proposal
+    })
+  )
+}
+
+/** Where a key of the account stands on each chain. */
+const sequencesOf = async (account: Address, key: bigint) =>
+  (
+    await Promise.all(
+      chains.map(
+        async ({ client }) =>
+          splitKernelNonce(
+            await getKernelEntryPointNonce({ account, client, key })
+          ).sequence
+      )
+    )
+  ).join(",")
+
+/**
+ * Sends a signed operation to EntryPoint as anyone holding its bytes could.
+ * Answers why EntryPoint refuses it, or null when it would run.
+ */
+const replay = async (
+  chainId: number,
+  userOperation: SliceWalletReplayableUserOperation
+) => {
+  const target = chains.find((chain) => chain.chainId === chainId)
+  if (target === undefined) return fail(`no chain ${chainId}`)
+  const sender = privateKeyToAccount(relayKey).address
+  try {
+    await target.client.simulateContract({
+      abi: entryPoint09Abi,
+      account: sender,
+      address: entryPoint09Address,
+      args: [
+        [
+          toPackedUserOperation(
+            toSliceWalletReplayableViemUserOperation(userOperation)
+          )
+        ],
+        sender
+      ],
+      functionName: "handleOps",
+      gas: 7_000_000n
+    })
+    return null
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+/** Fails unless EntryPoint refuses the operation on `chainId` for `reason`. */
+const expectRefused = async (
+  chainId: number,
+  userOperation: SliceWalletReplayableUserOperation,
+  reason: "AA24" | "AA25",
+  what: string
+) => {
+  const refusal = await replay(chainId, userOperation)
+  if (refusal === null) fail(`${what} still runs on chain ${chainId}.`)
+  if (!refusal?.includes(reason))
+    fail(
+      `${what} was refused on chain ${chainId}, but not for ${reason}: ${refusal}`
+    )
 }
 
 type Passkey = Awaited<ReturnType<typeof generateSliceWalletP256KeyPair>>
@@ -271,7 +433,7 @@ const host = ({
     return {
       batchFetch: async () => [],
       chain: target.chain,
-      transport: http(target.rpcUrl)
+      transport: reach(target.chainId, target.rpcUrl)
     }
   },
   createReplacementCredential: async () => {
@@ -299,6 +461,15 @@ const requestStates = async (
   runtime: Awaited<ReturnType<typeof createSliceWalletRecoveryRuntime>>
 ) => (await runtime.getStatus()).chains.map(({ request }) => request).join(",")
 
+// What part 3 goes on with: the key's account, its creation and its root.
+let keyRecovery: {
+  account: Address
+  creation: ReturnType<typeof getSliceWalletAccountCreation>
+  guardians: SliceWalletRecoveryGuardians
+  recoveryCode: string
+  root: Passkey
+} | null = null
+
 // 1. A recovery key.
 {
   const recoveryKey = generatePrivateKey()
@@ -320,28 +491,66 @@ const requestStates = async (
   // The account exists on chain 10 only.
   await deployOn(10, creation)
   const replacements: Passkey[] = []
+  const storage = createStorage()
+  const recoveryCode = encodeSliceWalletRecoveryCode({
+    account,
+    accountIndex: 0,
+    chainId: 10,
+    credentialIdHash: credentialOf(rootKey, 11).credentialIdHash,
+    credentialPublicKey: rootKey.publicKeyHex,
+    recoveryPrivateKey: recoveryKey
+  })
+  const source = {
+    allowedChainIds: [10, 8453],
+    kind: "code",
+    recoveryCode
+  } as const
   const runtime = await createSliceWalletRecoveryRuntime({
     ...host({ replacements }),
-    source: {
-      allowedChainIds: [10, 8453],
-      kind: "code",
-      recoveryCode: encodeSliceWalletRecoveryCode({
-        account,
-        accountIndex: 0,
-        chainId: 10,
-        credentialIdHash: credentialOf(rootKey, 11).credentialIdHash,
-        credentialPublicKey: rootKey.publicKeyHex,
-        recoveryPrivateKey: recoveryKey
-      })
-    }
+    source,
+    storage
   })
+  /** The request this browser holds: its key and both signed operations. */
+  const held = (pending: SliceWalletPendingRecovery | null) => {
+    const [journal] = journalOf(storage)
+    const execution = runtime.getSignedExecutions()[0]?.userOperation
+    if (journal === undefined || execution === undefined)
+      return fail("no signed request.")
+    const nonce = BigInt(journal.proposal.nonce)
+    const request = parseSliceWalletRecoveryNonce(nonce)
+    if (request === null) return fail("the request isn't on a key of its own.")
+    if (pending !== null && requestOf(pending).key !== nonce >> 64n)
+      fail("the pending proposal isn't the journaled request's.")
+    return {
+      cancel: buildRecoveryCancelCall({
+        account,
+        callData: journal.proposal.callData,
+        nonce,
+        permissionId: journal.proposal.permissionId
+      }),
+      execution,
+      key: nonce >> 64n,
+      proposal: journal.creation,
+      request
+    }
+  }
+
   const first = await runtime.propose()
   if ((await requestStates(runtime)) !== "proposed,proposed")
     fail(`the proposal stands at ${await requestStates(runtime)}.`)
   if ((await chains[1]?.client.getCode({ address: account })) === undefined)
     fail("Base has no account after the proposal.")
+  if (
+    first.proposals.length !== 1 ||
+    journalOf(storage).length !== 1 ||
+    runtime.getSignedExecutions().length !== 1
+  )
+    fail("one request should serve both chains with one signature each.")
+  const one = held(first)
+  if ((await sequencesOf(account, one.key)) !== "1,1")
+    fail(`the request's key stands at ${await sequencesOf(account, one.key)}.`)
   console.log(
-    "✓ one guardian signature proposed on chains 10 and 8453, Base deployed first"
+    "✓ one proposal signature and one execution signature, on a key of the request's own, proposed on chains 10 and 8453 (Base deployed first)"
   )
 
   // An owner's own flows read each chain once, with no scan, and count the
@@ -375,28 +584,16 @@ const requestStates = async (
   const waiting = await readStates()
   if (
     scope.proposals.length !== 1 ||
+    !scope.keys.includes(one.key) ||
     !isSameSliceWalletAccountState(...waiting)
   )
     fail("a proposal waiting on both chains reads as two states.")
 
-  // The root passkey stops it on both chains: cancels the proposal and
-  // burns the recovery's next nonce.
-  const signed = runtime.getSignedExecutions()[0]?.userOperation
-  if (signed === undefined) fail("no pre-signed execution.")
+  // The root passkey stops it on both chains, where both hold it as
+  // pending: its cancel and its key's two burns, in one signed change.
   await changeRoot({
     account,
-    calls: [
-      buildRecoveryCancelCall({
-        account,
-        callData: first.proposals[0]?.callData,
-        nonce: BigInt(first.proposals[0]?.nonce),
-        permissionId: first.proposals[0]?.permissionId
-      }),
-      buildSliceWalletRotationNonceBurnCall({
-        kind: "permission",
-        permissionId: first.proposals[0]?.permissionId
-      })
-    ],
+    calls: [one.cancel, ...buildRecoveryRequestBurnCalls(one.request)],
     creation,
     signer: rootKey
   })
@@ -418,36 +615,139 @@ const requestStates = async (
     halted[0].digest === waiting[0].digest
   )
     fail("a stopped proposal reads like one that can still run.")
+  if ((await sequencesOf(account, one.key)) !== "3,3")
+    fail(`the stopped key stands at ${await sequencesOf(account, one.key)}.`)
+  // Anyone may send the signed operations again, wait or no wait: neither
+  // chain takes either.
+  await advance(BigInt(sliceRecoveryTimelockDelaySec) + 60n)
+  for (const { chainId } of chains) {
+    await expectRefused(chainId, one.proposal, "AA25", "the stopped proposal")
+    await expectRefused(chainId, one.execution, "AA25", "the stopped execution")
+  }
   console.log(
-    "✓ the root passkey stopped it on both chains: cancelled, nonce burned"
+    "✓ the root passkey stopped it on both chains: cancelled, its key burned twice; replayed, neither signed operation runs"
   )
   console.log(
     "✓ one read per chain tells a waiting proposal from a stopped one, the same on both chains"
   )
 
-  // Different sequence counters do not change the currently installed guardians.
+  // A new request reaches chain 10 alone: Base goes down as it lands there.
+  cutAfterSend = { cut: 8453, on: 10 }
+  const partial = await runtime.propose({ restart: true }).then(
+    () => null,
+    (error: unknown) => error
+  )
+  unreachable.clear()
+  if (!(partial instanceof SliceWalletRecoveryIncompleteError))
+    fail("a request that missed Base was reported as started everywhere.")
+  if ((await requestStates(runtime)) !== "proposed,requested")
+    fail(`the partial request stands at ${await requestStates(runtime)}.`)
+  const two = held(null)
+  if (two.key === one.key) fail("the new request reused the stopped key.")
+  if ((await sequencesOf(account, two.key)) !== "1,0")
+    fail(`the partial key stands at ${await sequencesOf(account, two.key)}.`)
+  // Its signed proposal is public on chain 10 and would still start on
+  // Base. The owner stops it: Base holds no proposal, and a cancel there
+  // would revert the whole change, so the one change for both chains is
+  // the two burns. Chain 10's proposal is cancelled by a change of its own.
+  if ((await replay(8453, two.proposal)) !== null)
+    fail("the signed proposal should still be able to start on Base.")
   await changeRoot({
     account,
-    calls: [
-      buildSliceWalletRotationNonceBurnCall({
-        kind: "permission",
-        permissionId: first.proposals[0]?.permissionId
-      })
-    ],
+    calls: buildRecoveryRequestBurnCalls(two.request),
     creation,
-    signer: rootKey,
-    onlyChainIds: [10]
+    signer: rootKey
   })
-  const again = await runtime.propose({ restart: true })
-  if (
-    again.proposals.length !== 2 ||
-    runtime.getSignedExecutions().length !== 2
+  if ((await sequencesOf(account, two.key)) !== "3,2")
+    fail(`the burned key stands at ${await sequencesOf(account, two.key)}.`)
+  // The burns alone already retire both operations, on the chain the
+  // proposal reached and on the one it didn't, before any cancel.
+  await advance(BigInt(sliceRecoveryTimelockDelaySec) + 60n)
+  await expectRefused(8453, two.proposal, "AA25", "the proposal Base never ran")
+  for (const { chainId } of chains)
+    await expectRefused(chainId, two.execution, "AA25", "its execution")
+  await changeRoot({
+    account,
+    calls: [two.cancel],
+    creation,
+    onlyChainIds: [10],
+    signer: rootKey
+  })
+  if ((await requestStates(runtime)) !== "cancelled,cancelled")
+    fail(`the stopped partial request: ${await requestStates(runtime)}.`)
+  for (const { chainId } of chains)
+    await expectRefused(chainId, two.execution, "AA25", "its execution")
+  console.log(
+    "✓ a request that reached chain 10 alone was stopped everywhere: its signed proposal can't start on Base, its execution runs on neither chain"
   )
+
+  // The chains stand at different sequences on the keys they used (3 and 2
+  // on the last one). A new request draws those keys first: it reads them
+  // used and takes one both chains show unused.
+  const random = crypto.getRandomValues.bind(crypto)
+  crypto.getRandomValues = ((values: ArrayBufferView) => {
+    if (!(values instanceof Uint16Array) || values.length !== 4)
+      return random(values as never)
+    values.set([
+      Number(two.request.requestKey),
+      Number(one.request.requestKey),
+      0x51c3,
+      0x51c4
+    ])
+    return values
+  }) as typeof crypto.getRandomValues
+  const again = await runtime.propose({ restart: true }).finally(() => {
+    crypto.getRandomValues = random
+  })
+  if (
+    again.proposals.length !== 1 ||
+    journalOf(storage).length !== 1 ||
+    runtime.getSignedExecutions().length !== 1
+  )
+    fail("chains with different recovery pasts took more than one signature.")
+  const three = held(again)
+  if (three.request.requestKey !== 0x51c3n)
     fail(
-      "different recovery nonces should produce independently authorized contexts."
+      `the request took key ${three.request.requestKey}, not the first unused.`
     )
-  if (BigInt(again.proposals[0]?.nonce) <= BigInt(first.proposals[0]?.nonce))
-    fail("the new request reused a burned nonce.")
+  if ((await requestStates(runtime)) !== "proposed,proposed")
+    fail(`the new request stands at ${await requestStates(runtime)}.`)
+  console.log(
+    "✓ chains at different sequences on used keys: one proposal signature and one execution signature, on the first key both show unused"
+  )
+
+  // A second request waits at the same time, from another browser, on a
+  // key of its own.
+  const otherReplacements: Passkey[] = []
+  const otherStorage = createStorage()
+  const other = await createSliceWalletRecoveryRuntime({
+    ...host({ replacements: otherReplacements }),
+    source,
+    storage: otherStorage
+  })
+  const otherPending = await other.propose()
+  const four = requestOf(otherPending)
+  const [otherJournal] = journalOf(otherStorage)
+  const otherExecution = other.getSignedExecutions()[0]?.userOperation
+  if (otherJournal === undefined || otherExecution === undefined)
+    fail("the second request isn't signed.")
+  if (four.key === three.key) fail("two requests share a key.")
+  if (
+    (await requestStates(runtime)) !== "proposed,proposed" ||
+    (await requestStates(other)) !== "proposed,proposed"
+  )
+    fail("two requests don't wait side by side.")
+  // Replaying either's signed proposal takes nothing from the other: they
+  // share no nonce, so no replay can use up what a request still needs.
+  for (const { chainId } of chains) {
+    await expectRefused(chainId, three.proposal, "AA25", "a landed proposal")
+    await expectRefused(
+      chainId,
+      otherJournal?.creation as SliceWalletReplayableUserOperation,
+      "AA25",
+      "the other landed proposal"
+    )
+  }
   await runtime
     .execute()
     .then(() => fail("executed before the delay."))
@@ -455,8 +755,13 @@ const requestStates = async (
       if (!error.message.includes("not executable yet")) throw error
     })
   await advance(BigInt(sliceRecoveryTimelockDelaySec) + 60n)
-  if ((await requestStates(runtime)) !== "executable,executable")
-    fail(`after the delay: ${await requestStates(runtime)}.`)
+  if (
+    (await requestStates(runtime)) !== "executable,executable" ||
+    (await requestStates(other)) !== "executable,executable"
+  )
+    fail(
+      `after the delay: ${await requestStates(runtime)} and ${await requestStates(other)}.`
+    )
   await runtime.execute()
   const recovered = replacements.at(-1)
   if (recovered === undefined) fail("no replacement passkey.")
@@ -464,7 +769,38 @@ const requestStates = async (
   if ((await requestStates(runtime)) !== "executed,executed")
     fail(`after executing: ${await requestStates(runtime)}.`)
   console.log(
-    "✓ started over and executed with the pre-signed operation: the recovered passkey is the root on both chains"
+    "✓ executed with the one pre-signed operation: the recovered passkey is the root on both chains"
+  )
+  // The other request is its own: finishing one doesn't end it. The
+  // recovered passkey stops it like any other, by its own key.
+  if ((await requestStates(other)) !== "executable,executable")
+    fail(`the other request stands at ${await requestStates(other)}.`)
+  await changeRoot({
+    account,
+    calls: [
+      buildRecoveryCancelCall({
+        account,
+        callData: otherPending.proposals[0]?.callData as Hex,
+        nonce: BigInt(otherPending.proposals[0]?.nonce ?? 0),
+        permissionId: four.permissionId
+      }),
+      ...buildRecoveryRequestBurnCalls(four)
+    ],
+    creation,
+    signer: recovered as Passkey
+  })
+  if ((await requestStates(other)) !== "cancelled,cancelled")
+    fail(`the other request, stopped: ${await requestStates(other)}.`)
+  for (const { chainId } of chains)
+    await expectRefused(
+      chainId,
+      otherExecution as SliceWalletReplayableUserOperation,
+      "AA25",
+      "the other request's execution"
+    )
+  await expectRootEverywhere(account, (recovered as Passkey).publicKeyHex)
+  console.log(
+    "✓ two requests waited at once on their own keys: replays took nothing from either, and the second was stopped by its own key"
   )
 
   // The recovered passkey changes the root on both chains with one
@@ -478,8 +814,9 @@ const requestStates = async (
   })
   await expectRootEverywhere(account, next.publicKeyHex)
   console.log(
-    "✓ independent recovery nonces recovered the same root; its handover used each live root nonce"
+    "✓ the recovered root's handover used each chain's live root nonce"
   )
+  keyRecovery = { account, creation, guardians, recoveryCode, root: next }
 }
 
 // 2. Two wallets, both needed.
@@ -657,5 +994,128 @@ const requestStates = async (
     fail("the page's key didn't pay on every chain.")
   console.log(
     "✓ executed with the wallet signing only: the page's key paid on both chains"
+  )
+}
+
+// 3. The same guardians, set again on one chain.
+{
+  if (keyRecovery === null) fail("part 1 left no account.")
+  const { account, creation, guardians, recoveryCode, root } =
+    keyRecovery as NonNullable<typeof keyRecovery>
+  // The root removes the recovery method on chain 10 and installs the same
+  // one again: the same guardians, at another configuration epoch there.
+  const permission = createRecoveryPermission({
+    chainId: 10,
+    recoveryGuardians: guardians
+  })
+  await changeRoot({
+    account,
+    calls: [
+      ...encodeKernelPermissionUninstallCalls(account, permission),
+      {
+        data: encodeKernelInstallPackagesCall(
+          getKernelPermissionInstalls(permission)
+        ),
+        to: account,
+        value: 0n
+      }
+    ],
+    creation,
+    onlyChainIds: [10],
+    signer: root
+  })
+  const signerModule = resolveSliceWalletDeployment({ chainId: 10 }).manifest
+    .contracts.weightedEcdsaSigner.address
+  const epochs = (
+    await Promise.all(
+      chains.map(({ client }) =>
+        readSliceWalletRecoveryConfigurationEpoch({
+          account,
+          client,
+          permissionId: permission.id,
+          signerModule
+        })
+      )
+    )
+  ).join(",")
+  if (epochs !== "2,1") fail(`the guardians' epochs stand at ${epochs}.`)
+
+  const replacements: Passkey[] = []
+  const storage = createStorage()
+  const runtime = await createSliceWalletRecoveryRuntime({
+    ...host({ replacements }),
+    source: { allowedChainIds: [10, 8453], kind: "code", recoveryCode },
+    storage
+  })
+  // Base goes down as the proposal lands on chain 10, so Base still stands
+  // at the request's first nonce when chain 10's signature is tried there.
+  cutAfterSend = { cut: 8453, on: 10 }
+  const partial = await runtime.propose().then(
+    () => null,
+    (error: unknown) => error
+  )
+  unreachable.clear()
+  if (!(partial instanceof SliceWalletRecoveryIncompleteError))
+    fail("a request that missed Base was reported as started everywhere.")
+  const journal = journalOf(storage)
+  const [forTen, forBase] = journal
+  if (
+    journal.length !== 2 ||
+    forTen === undefined ||
+    forBase === undefined ||
+    journal
+      .map(
+        ({ chainIds, configurationEpoch }) =>
+          `${chainIds}@${configurationEpoch}`
+      )
+      .join(" ") !== "10@2 8453@1"
+  )
+    fail("the request isn't signed once per guardian epoch.")
+  // One request on one key: the same two operations, signed apart.
+  if (
+    forTen?.proposal.nonce !== forBase?.proposal.nonce ||
+    forTen?.proposal.callData !== forBase?.proposal.callData ||
+    forTen?.creation.nonce !== forBase?.creation.nonce ||
+    forTen?.creation.callData !== forBase?.creation.callData ||
+    forTen?.creation.signature === forBase?.creation.signature
+  )
+    fail(
+      "the epochs' requests aren't the same operations under two signatures."
+    )
+  // Base stands at the proposal's nonce and refuses chain 10's signature,
+  // which names another epoch; its own it takes.
+  await expectRefused(
+    8453,
+    forTen?.creation as SliceWalletReplayableUserOperation,
+    "AA24",
+    "chain 10's signed proposal on Base"
+  )
+  const pending = await runtime.propose()
+  if ((await requestStates(runtime)) !== "proposed,proposed")
+    fail(`the proposal stands at ${await requestStates(runtime)}.`)
+  const executions = runtime.getSignedExecutions()
+  if (
+    pending.proposals.length !== 2 ||
+    executions.length !== 2 ||
+    executions[0]?.userOperation.nonce !== executions[1]?.userOperation.nonce
+  )
+    fail("the two epochs don't share one request.")
+  await advance(BigInt(sliceRecoveryTimelockDelaySec) + 60n)
+  // Each chain refuses the other epoch's signed execution too.
+  for (const { chainIds, userOperation } of executions)
+    for (const { chainId } of chains)
+      if (!chainIds.includes(chainId))
+        await expectRefused(
+          chainId,
+          userOperation,
+          "AA24",
+          "another epoch's signed execution"
+        )
+  await runtime.execute()
+  const recovered = replacements.at(-1)
+  if (recovered === undefined) fail("no replacement passkey.")
+  await expectRootEverywhere(account, (recovered as Passkey).publicKeyHex)
+  console.log(
+    "✓ guardians at different epochs: the same two operations on one key, signed once per epoch; each chain took its own signature and refused the other's"
   )
 }

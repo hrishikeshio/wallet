@@ -8,7 +8,10 @@ import {
   stringToBytes
 } from "viem"
 import { z } from "zod/mini"
-import { getSliceWalletRecoveryNonceKey } from "./recovery"
+import {
+  getSliceWalletRecoveryNonceKey,
+  parseSliceWalletRecoveryNonce
+} from "./recovery"
 import {
   check,
   fromBase64Url,
@@ -24,7 +27,8 @@ import {
 } from "./recoverySignatureEncoding"
 import type { SliceWalletRecoveryFinish } from "./types"
 
-const compactPrefix = "SLF2-"
+const compactPrefix = "SLF3-"
+const compactVersion = 3
 const finishSchema = z.strictObject({
   account: z.string().check(z.regex(/^0x[0-9a-fA-F]{40}$/)),
   chainIds: z
@@ -55,11 +59,14 @@ export const assertSliceWalletRecoveryFinish = (
   finishSchema.parse(finish)
   if (new Set(finish.chainIds).size !== finish.chainIds.length)
     throw new Error("The recovery finish's chains are invalid.")
+  // The execution of a request: sequence 1 of the request's own key.
+  const key = parseSliceWalletRecoveryNonce(finish.nonce)
   if (
-    finish.nonce >> 64n !==
-    getSliceWalletRecoveryNonceKey(finish.permissionId)
+    key === null ||
+    key.sequence !== 1n ||
+    key.permissionId.toLowerCase() !== finish.permissionId.toLowerCase()
   )
-    throw new Error("The recovery finish's nonce isn't its permission's.")
+    throw new Error("The recovery finish's nonce isn't a request's execution.")
   if (stringToBytes(finish.factoryVersion).length > 64)
     throw new Error("The recovery finish's account version is invalid.")
 }
@@ -90,27 +97,32 @@ const readChain = (read: ReturnType<typeof reader>) => {
 }
 
 /**
- * A compact, self-contained v2 finish. The nonce key and public-key prefix
- * are reconstructed; ABI zeroes are packed only when this saves bytes.
+ * A compact, self-contained v3 finish. Of the nonce it carries the request's
+ * 2-byte nonce key alone: the rest of the key is the permission's, and an
+ * execution's sequence is always 1. The public-key prefix is reconstructed
+ * too; ABI zeroes are packed only when this saves bytes.
  */
 export const encodeSliceWalletRecoveryFinish = (
   finish: SliceWalletRecoveryFinish
 ) => {
   assertSliceWalletRecoveryFinish(finish)
+  const requestKey = parseSliceWalletRecoveryNonce(finish.nonce)?.requestKey
+  if (requestKey === undefined)
+    throw new Error("The recovery finish's nonce isn't a request's execution.")
   const signature = hexToBytes(finish.signature)
   const packed = packRecoverySignature(signature)
   const compressed = packed.length < signature.length
   const payload = compressed ? packed : signature
   const factory = stringToBytes(finish.factoryVersion)
   const body = concat([
-    uint(2, 1),
+    uint(compactVersion, 1),
     getAddress(finish.account),
     uint(finish.chainIds.length, 1),
     ...finish.chainIds.map(chainBytes),
     uint(factory.length, 1),
     bytesToHex(factory),
     finish.permissionId,
-    uint(finish.nonce & 0xffffffffffffffffn, 8),
+    uint(requestKey, 2),
     finish.replacement.credentialIdHash,
     slice(finish.replacement.publicKey, 1),
     uint(compressed ? 1 : 0, 1),
@@ -134,7 +146,8 @@ export const readSliceWalletRecoveryFinish = (
   if (bytesToHex(bytes.slice(-recoveryLinkCheckLength)) !== check(body))
     throw new Error("Finish check mismatch.")
   const read = reader(hexToBytes(body))
-  if (read.uint(1) !== 2n) throw new Error("Bad finish version.")
+  if (read.uint(1) !== BigInt(compactVersion))
+    throw new Error("Bad finish version.")
   const account = getAddress(read.hex(20))
   const chains = Number(read.uint(1))
   if (chains < 1 || chains > 16) throw new Error("Bad chain count.")
@@ -145,7 +158,12 @@ export const readSliceWalletRecoveryFinish = (
   const factoryVersion = bytesToString(read.take(factoryLength))
   const permissionId = read.hex(4)
   const nonce =
-    (getSliceWalletRecoveryNonceKey(permissionId) << 64n) | read.uint(8)
+    (getSliceWalletRecoveryNonceKey({
+      permissionId,
+      requestKey: read.uint(2)
+    }) <<
+      64n) |
+    1n
   const replacement = {
     credentialIdHash: read.hex(32),
     publicKey: concat(["0x04", read.hex(64)])

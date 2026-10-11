@@ -24,7 +24,9 @@ import {
 } from "../protocol/kernel"
 import {
   buildRecoveryCancelCall,
-  buildRecoveryRotationCalls
+  buildRecoveryRequestBurnCalls,
+  buildRecoveryRotationCalls,
+  getSliceWalletRecoveryNonceKey
 } from "../recovery"
 import type {
   SliceWalletAccountChangeCandidate,
@@ -42,7 +44,6 @@ import { prepareSliceWalletAccountChange } from "./change"
 import { getSliceWalletRegistryAccountCreation } from "./creation"
 import { SliceWalletUnreadableInstallError } from "./installs"
 import {
-  buildSliceWalletRotationNonceBurnCall,
   createSliceWalletRotationEntry,
   encodeSliceWalletChangeCallData,
   getSliceWalletReplayableEntryPointHash,
@@ -166,13 +167,29 @@ const statuses = (outcomes: readonly { status: string }[]) =>
 const sentCounts = (chains: readonly Chain[]) =>
   chains.map((chain) => chain.sentCount())
 
+/** The recovery request these tests run: a nonce key of its own. */
+const recoveryRequest = {
+  permissionId: recovery.permissionId,
+  requestKey: 0x51c3n
+}
+const recoveryRequestKey = getSliceWalletRecoveryNonceKey(recoveryRequest)
+/** A stop's two burns of the request's key, and one of them alone. */
+const burnRecoveryRequest = buildRecoveryRequestBurnCalls(recoveryRequest)
+const [burnRecoveryKey] = burnRecoveryRequest as [
+  (typeof burnRecoveryRequest)[number],
+  ...typeof burnRecoveryRequest
+]
+
 /**
  * A recovery, as its guardians sign it once for every chain: the proposal
- * to make `next` the main passkey, its execution at the nonce after, and
- * the owner's call that stops it.
+ * to make `next` the main passkey at the start of the request's own key,
+ * its execution at the nonce after, and the owner's call that stops it.
  */
-const recoveryOf = (next: ReturnType<typeof passkey>) => {
-  const nonce = getSliceWalletRotationNonceKey(recoveryAuthority) << 64n
+const recoveryOf = (
+  next: ReturnType<typeof passkey>,
+  request = recoveryRequest
+) => {
+  const nonce = getSliceWalletRecoveryNonceKey(request) << 64n
   const proposal = {
     callData: encodeKernelCalls(buildRecoveryRotationCalls(next)),
     nonce: nonce + 1n,
@@ -224,8 +241,6 @@ const recoveryOf = (next: ReturnType<typeof passkey>) => {
     stop: buildRecoveryCancelCall({ account, ...proposal })
   }
 }
-const burnRecoveryKey = buildSliceWalletRotationNonceBurnCall(recoveryAuthority)
-
 describe("an account's state, in one read", () => {
   test("refuses to infer intended configuration from larger counters or a chain majority", async () => {
     const chains = createChains()
@@ -301,7 +316,7 @@ describe("an account's state, in one read", () => {
     const phone = device(0x22)
     const proposal = {
       callData: "0x1234" as Hex,
-      nonce: (getSliceWalletRotationNonceKey(recoveryAuthority) << 64n) | 1n,
+      nonce: (recoveryRequestKey << 64n) | 1n,
       permissionId: recovery.permissionId
     }
     const entries = [
@@ -309,7 +324,7 @@ describe("an account's state, in one read", () => {
       await signChange({
         calls: [
           buildRecoveryCancelCall({ account, ...proposal }),
-          buildSliceWalletRotationNonceBurnCall(recoveryAuthority)
+          ...burnRecoveryRequest
         ],
         sequence: 1n,
         signer: first
@@ -323,9 +338,26 @@ describe("an account's state, in one read", () => {
     expect(scope.keys).toContain(
       getSliceWalletRotationNonceKey(phone.authority)
     )
+    // The request's own key, and the permission's change key besides.
+    expect(scope.keys).toContain(recoveryRequestKey)
     expect(scope.keys).toContain(
       getSliceWalletRotationNonceKey(recoveryAuthority)
     )
+    // A cancel alone names the request's key too: its proposal counts only
+    // while EntryPoint hasn't moved past its nonce.
+    expect(
+      getSliceWalletAccountChangeScope({
+        account,
+        creation,
+        entries: [
+          await signChange({
+            calls: [buildRecoveryCancelCall({ account, ...proposal })],
+            sequence: 0n,
+            signer: first
+          })
+        ]
+      }).keys
+    ).toContain(recoveryRequestKey)
     expect(scope.devicePermissionIds).toEqual([
       phone.permissionId.toLowerCase() as Hex
     ])
@@ -405,7 +437,7 @@ describe("an account's state, in one read", () => {
 
   test("counts a proposal only by whether it can still run", async () => {
     const { chain, digest, proposal, proposed, stop } = await withProposal()
-    const recoveryKey = getSliceWalletRotationNonceKey(recoveryAuthority)
+    const recoveryKey = recoveryRequestKey
     const without = await digest()
     include(chain, proposed)
     const waiting = await digest()
@@ -1279,7 +1311,7 @@ describe("a chain that stands elsewhere", () => {
     // Stopping it on Ethereum leaves the others where they were: the
     // proposal has to run there before the change that stops it.
     const stop = await signChange({
-      calls: [buildSliceWalletRotationNonceBurnCall(recoveryAuthority)],
+      calls: burnRecoveryRequest,
       sequence: 0n,
       signer: first
     })
@@ -1327,7 +1359,7 @@ describe("a recovery's own life is never another history", () => {
   test("stopped on the one chain that ran it, unknown to the others, at the same sequences: in sync", async () => {
     const { chains, creation: proposed, ethereum, stop } = setup()
     const stopped = await stopping(stop)
-    const key = getSliceWalletRotationNonceKey(recoveryAuthority)
+    const key = recoveryRequestKey
     // Ethereum ran the proposal, then the change that stops it.
     include(ethereum, proposed)
     expect(include(ethereum, stopped).success).toBe(true)
@@ -1387,6 +1419,94 @@ describe("a recovery's own life is never another history", () => {
     )
   })
 
+  test("stopped by its key's two burns, wherever its proposal landed: neither signed operation validates on any chain again", async () => {
+    const {
+      base,
+      chains,
+      creation: proposed,
+      ethereum,
+      execution,
+      optimism,
+      stop
+    } = setup()
+    // The proposal reached Ethereum alone: its key stands at 1 there, at 0
+    // on the others.
+    include(ethereum, proposed)
+    // Not pending everywhere, so the one change is the two burns alone,
+    // the same calls on every chain.
+    const burned = await signChange({
+      calls: burnRecoveryRequest,
+      sequence: 0n,
+      signer: first
+    })
+    const { outcomes } = await act({ chains, pending: [burned] })
+    expect(statuses(outcomes)).toEqual(["synced", "synced", "synced"])
+    expect(digests(outcomes)).toBe(1)
+    // Past the execution's sequence on every chain, wherever each stood.
+    expect(
+      outcomes.map(({ state }) => state.nonces.get(recoveryRequestKey))
+    ).toEqual([3n, 2n, 2n])
+    // The signed proposal can't start on a chain it never reached, and the
+    // pre-signed execution can't run anywhere: on Ethereum its proposal is
+    // still recorded, and EntryPoint refuses its nonce all the same.
+    for (const chain of [optimism, base]) {
+      expect(() => include(chain, proposed)).toThrow("AA25")
+      expect(() => include(chain, execution)).toThrow("AA25")
+    }
+    expect(() => include(ethereum, execution)).toThrow("AA25")
+    // Its chain-bound cancel clears Ethereum's record, moving no key.
+    expect(ethereum.execute([stop])).toBe(true)
+    const after = await act({ candidates: own([burned]), chains })
+    expect(statuses(after.outcomes)).toEqual(["synced", "synced", "synced"])
+    expect(
+      after.outcomes.map(({ state }) => state.nonces.get(recoveryRequestKey))
+    ).toEqual([3n, 2n, 2n])
+  })
+
+  test("a single burn would leave the execution at its own nonce where the proposal never landed", async () => {
+    const { chains, creation: proposed, execution, optimism } = setup()
+    const once = await signChange({
+      calls: [burnRecoveryKey],
+      sequence: 0n,
+      signer: first
+    })
+    await act({ chains, pending: [once] })
+    // The proposal is dead there, but the execution's nonce is the next:
+    // only the timelock's missing proposal refuses it. Two burns leave
+    // nothing for a recorded proposal to revive.
+    expect(() => include(optimism, proposed)).toThrow("AA25")
+    expect(() => include(optimism, execution)).not.toThrow("AA25")
+    expect(() => include(optimism, execution)).toThrow()
+  })
+
+  test("two requests wait at once, each on its own key: stopping one leaves the other able to run", async () => {
+    const { chains, creation: proposed, execution, next } = setup()
+    // A second request by the same guardians, for the same passkey, on
+    // another key: its operations share no nonce with the first's.
+    const otherRequest = {
+      permissionId: recovery.permissionId,
+      requestKey: 0x51c4n
+    }
+    const other = recoveryOf(next, otherRequest)
+    for (const chain of chains) {
+      expect(include(chain, proposed).success).toBe(true)
+      expect(include(chain, other.creation).success).toBe(true)
+    }
+    // The owner stops the first: its cancel and its key's burns.
+    const stopped = await signChange({
+      calls: [recoveryOf(next).stop, ...burnRecoveryRequest],
+      sequence: 0n,
+      signer: first
+    })
+    const { outcomes } = await act({ chains, pending: [stopped] })
+    expect(statuses(outcomes)).toEqual(["synced", "synced", "synced"])
+    for (const chain of chains) {
+      expect(() => include(chain, execution)).toThrow("AA25")
+      // The other request never shared its sequence: it still runs.
+      expect(include(chain, other.execution).success).toBe(true)
+    }
+  })
+
   test("stopped by a burn everywhere and a cancel of its own on one chain: in sync", async () => {
     const { chains, creation: proposed, ethereum, stop } = setup()
     for (const chain of chains) include(chain, proposed)
@@ -1442,7 +1562,7 @@ describe("a recovery's own life is never another history", () => {
     expect(digests(outcomes)).toBe(1)
   })
 
-  test("executed on one chain, waiting on another, unknown to a third: blocked, whoever looks", async () => {
+  test("executed on one chain, waiting on another, unknown to a third: never sent, blocked for whoever knows the request", async () => {
     const {
       chains,
       creation: proposed,
@@ -1455,13 +1575,22 @@ describe("a recovery's own life is never another history", () => {
     include(ethereum, execution)
     include(optimism, proposed)
     // The new main passkey holds Ethereum: the others miss the guardians'
-    // operations.
+    // operations. Nothing it holds names the request, whose key is its
+    // own, so no read tells that key moved: the chains wait, unsent.
     const recovered = await act({ chains, credential: next })
     expect(statuses(recovered.outcomes)).toEqual([
       "synced",
-      "blocked",
-      "blocked"
+      "pending",
+      "pending"
     ])
+    // With the request named, they are told apart: only its guardians
+    // hold what those chains miss.
+    const named = await act({
+      chains,
+      credential: next,
+      scopeEntries: [proposed]
+    })
+    expect(statuses(named.outcomes)).toEqual(["synced", "blocked", "blocked"])
     // The earlier passkey still holds the other two. Ethereum ran more of
     // the recovery than they did: under way, not another history.
     const earlier = await act({
@@ -1558,11 +1687,11 @@ describe("this device's own pending changes", () => {
     expect(sentCounts(chains)).toEqual([1, 1, 1])
   })
 
-  test("burn a recovery key on every chain", async () => {
+  test("burn a recovery request's key on every chain, twice", async () => {
     const chains = createChains()
-    const key = getSliceWalletRotationNonceKey(recoveryAuthority)
+    const key = recoveryRequestKey
     const cancel = await signChange({
-      calls: [buildSliceWalletRotationNonceBurnCall(recoveryAuthority)],
+      calls: burnRecoveryRequest,
       sequence: 0n,
       signer: first
     })
@@ -1572,22 +1701,22 @@ describe("this device's own pending changes", () => {
         pending: [cancel],
         reference
       }).get(key)
-    ).toBe(1n)
+    ).toBe(2n)
     expect(statuses(outcomes)).toEqual(["synced", "synced", "synced"])
-    for (const { state } of outcomes) expect(state.nonces.get(key)).toBe(1n)
+    for (const { state } of outcomes) expect(state.nonces.get(key)).toBe(2n)
   })
 
   test("that burn a key outside what was read still count as done by what was read", async () => {
     const chains = createChains()
     // A recovery permission nothing kept for the account names.
-    const unknown = { kind: "permission", permissionId: "0x0badf00d" } as const
+    const unknown = { permissionId: "0x0badf00d", requestKey: 0x51c3n } as const
     const cancel = await signChange({
-      calls: [buildSliceWalletRotationNonceBurnCall(unknown)],
+      calls: buildRecoveryRequestBurnCalls(unknown),
       sequence: 0n,
       signer: first
     })
     const scope = getSliceWalletAccountChangeScope({ account, creation })
-    expect(scope.keys).not.toContain(getSliceWalletRotationNonceKey(unknown))
+    expect(scope.keys).not.toContain(getSliceWalletRecoveryNonceKey(unknown))
     const states = await Promise.all(
       chains.map(({ chainId, client }) =>
         readSliceWalletAccountState({ account, chainId, client, scope })

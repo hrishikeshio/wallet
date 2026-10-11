@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test"
+import { toHex } from "viem"
+import { getKernelPermissionNonceKey } from "../protocol/kernel"
 import {
   buildRecoveryRotationCalls,
   getSliceWalletRecoveryNonceKey,
@@ -62,18 +64,22 @@ const createRequest = (
   replacement: { credentialIdHash: `0x${string}`; publicKey: `0x${string}` } = {
     credentialIdHash: temporaryCredential.credentialIdHash,
     publicKey: temporaryCredential.credentialPublicKey
-  }
+  },
+  {
+    chainIds = [1, 8453],
+    requestKey = 0x51c3n
+  }: { chainIds?: readonly number[]; requestKey?: bigint } = {}
 ): SliceWalletRecoverySessionRequest => {
   const { groups, proposal } = prepareSliceWalletRecoveryProposal({
     account,
     calls: buildRecoveryRotationCalls(replacement),
-    chainIds: [1, 8453],
-    nonce: getSliceWalletRecoveryNonceKey(permissionId) << 64n,
+    chainIds,
+    nonce: getSliceWalletRecoveryNonceKey({ permissionId, requestKey }) << 64n,
     permissionId
   })
   const [execution] = prepareSliceWalletRecoveryExecution({
     account,
-    chainIds: [1, 8453],
+    chainIds,
     proposal
   })
   const [creation] = groups
@@ -193,6 +199,14 @@ describe("recovery session checkpoints", () => {
     const [entry] = createSession().accounts
     const request = createRequest()
     const otherAccount = "0x3333333333333333333333333333333333333333"
+    const request0 = BigInt(request.creation.nonce ?? "0x0")
+    /** The same operations moved to `nonce` and the one after it. */
+    const onKey = (nonce: bigint) => ({
+      ...request,
+      creation: { ...request.creation, nonce: toHex(nonce) },
+      execution: { ...request.execution, nonce: toHex(nonce + 1n) },
+      proposal: { ...request.proposal, nonce: (nonce + 1n).toString() }
+    })
     for (const broken of [
       // The execution isn't the proposal the creation records.
       { ...request, proposal: { ...request.proposal, callData: "0x1234" } },
@@ -201,6 +215,19 @@ describe("recovery session checkpoints", () => {
       { ...request, execution: { ...request.execution, sender: otherAccount } },
       // The creation isn't just before the execution.
       { ...request, creation: request.execution },
+      // Not on a key of the request's own: the permission's change key.
+      onKey(
+        getKernelPermissionNonceKey({ permissionId, replayable: true }) << 64n
+      ),
+      // Its key isn't new: the proposal would start past sequence 0.
+      onKey(request0 + 1n),
+      // Another permission's key.
+      onKey(
+        getSliceWalletRecoveryNonceKey({
+          permissionId: "0x12345679",
+          requestKey: 0x51c3n
+        }) << 64n
+      ),
       // Not an operation at all.
       { ...request, creation: { callData: "0x" } },
       { ...request, configurationEpoch: "one" }
@@ -213,6 +240,46 @@ describe("recovery session checkpoints", () => {
           })
         )
       ).toBeNull()
+  })
+
+  it("keeps one request per guardian epoch only when they are the same request", () => {
+    const [entry] = createSession().accounts
+    const parse = (requests: readonly SliceWalletRecoverySessionRequest[]) =>
+      parseSliceWalletRecoverySession(
+        JSON.stringify({
+          ...createSession(),
+          accounts: [{ ...entry, requests }]
+        })
+      )
+    // Chains at two guardian epochs: the same two operations, signed apart.
+    expect(
+      parse([
+        createRequest(undefined, { chainIds: [1] }),
+        {
+          ...createRequest(undefined, { chainIds: [8453] }),
+          configurationEpoch: "2"
+        }
+      ])
+    ).not.toBeNull()
+    // Never two requests: another key, or another passkey.
+    expect(
+      parse([
+        createRequest(undefined, { chainIds: [1] }),
+        createRequest(undefined, { chainIds: [8453], requestKey: 0x51c4n })
+      ])
+    ).toBeNull()
+    expect(
+      parse([
+        createRequest(undefined, { chainIds: [1] }),
+        createRequest(
+          {
+            credentialIdHash: `0x${"66".repeat(32)}`,
+            publicKey: `0x04${"77".repeat(64)}`
+          },
+          { chainIds: [8453] }
+        )
+      ])
+    ).toBeNull()
   })
 
   it("keeps a request exactly while the account isn't verified, on any number of chains", () => {

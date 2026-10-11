@@ -54,7 +54,11 @@ const createRequest = (
       publicKey: replacement.credentialPublicKey
     }),
     chainIds: [1, 8453],
-    nonce: getSliceWalletRecoveryNonceKey("0x12345678") << 64n,
+    nonce:
+      getSliceWalletRecoveryNonceKey({
+        permissionId: "0x12345678",
+        requestKey: 0x51c3n
+      }) << 64n,
     permissionId: "0x12345678"
   })
   const [execution] = prepareSliceWalletRecoveryExecution({

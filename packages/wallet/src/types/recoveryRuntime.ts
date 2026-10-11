@@ -45,8 +45,8 @@ export type SliceWalletRecoverySiblingPhase =
 
 /**
  * What a recovery's execution is keyed by on every chain (TimelockPolicy's
- * proposal): its calls, its nonce as a decimal string, and the recovery
- * permission. Chains sharing the current authorization context reuse it.
+ * proposal): its calls, its nonce as a decimal string (sequence 1 of the
+ * request's own key), and the recovery permission. The same on every chain.
  */
 export type SliceWalletRecoveryProposalRecord = {
   callData: Hex
@@ -56,17 +56,20 @@ export type SliceWalletRecoveryProposalRecord = {
 
 /**
  * A recovery's request as this browser journals it, before anyone signs:
- * both replayable operations as JSON (quantities as hex), prepared once at
- * the guardians' configuration epoch, so a retry signs and sends the same
- * hashes. Each carries its signature once signed ("0x" until then).
+ * both replayable operations as JSON (quantities as hex), prepared once on
+ * the request's own nonce key, so a retry signs and sends the same hashes.
+ * Each carries its signature once signed ("0x" until then). One entry
+ * covers every chain; chains whose guardians stand at another configuration
+ * epoch have an entry of their own, with the same two operations under the
+ * signature that names their epoch.
  */
 export type SliceWalletRecoverySessionRequest = {
-  /** Chains sharing this nonce and guardian epoch; other chains sign independently. */
+  /** The chains at this guardian epoch: every chain, unless epochs differ. */
   chainIds: readonly number[]
   configurationEpoch: string
   /** Records the proposal: the account's `createProposal` of the execution. */
   creation: Record<string, string>
-  /** Runs the rotation once the delay passed, on this group's chains. */
+  /** Runs the rotation once the delay passed, on these chains. */
   execution: Record<string, string>
   proposal: SliceWalletRecoveryProposalRecord
 }
@@ -198,8 +201,6 @@ export type SliceWalletRecoveryChain = {
   readDeployed: () => Promise<boolean>
   /** The guardians the account holds here; null when none. */
   readGuardians: () => Promise<SliceWalletRecoveryGuardians | null>
-  /** The recovery permission's replayable EntryPoint sequence. */
-  readRecoverySequence: () => Promise<bigint>
   /** The root passkey's key; none before the account is deployed here. */
   readRootPublicKey: () => Promise<{ x: bigint; y: bigint } | null>
   /** The guardian signer module, the same address on every chain. */
@@ -370,11 +371,14 @@ export type SliceWalletRecoveryRuntimeSource =
 export type SliceWalletRecoveryApprovalRequest = {
   account: Address
   accountIndex: number
-  /** Every chain both operations run on, the authorization chain first. */
+  /**
+   * The chains these signatures are for: every chain, unless some stand at
+   * another guardian epoch and take a request of their own.
+   */
   chainIds: readonly number[]
   /** Every home chain whose guardians the approving page must check. */
   scopeChainIds?: readonly number[]
-  /** The guardian epoch for these operations. */
+  /** The guardian epoch every signature of this request names. */
   configurationEpoch: bigint
   factoryVersion: string
   /** The requester, who signs after the approvals. */
@@ -438,7 +442,8 @@ export type SliceWalletRecoveryRuntime = {
   factoryVersion: string
   /**
    * The recovery's execution, fully signed, when this browser holds it:
-   * anyone may send it on any chain once the delay passed.
+   * anyone may send it on its chains once the delay passed. One for every
+   * chain, unless chains differ in guardian epoch.
    */
   getSignedExecutions: () => readonly {
     chainIds: readonly number[]

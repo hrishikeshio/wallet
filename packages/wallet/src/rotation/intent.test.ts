@@ -8,11 +8,9 @@ import {
   getKernelPermissionInstalls,
   kernelWebAuthnValidatorLifecycleAbi
 } from "../protocol/kernel"
+import { buildRecoveryRequestBurnCalls } from "../recovery"
 import { getSliceWalletAccountChangeIntent } from "./intent"
-import {
-  buildSliceWalletRotationNonceBurnCall,
-  getSliceWalletRotationOperation
-} from "./operation"
+import { getSliceWalletRotationOperation } from "./operation"
 import {
   account,
   device,
@@ -80,15 +78,15 @@ describe("signed reinstall intentions", () => {
     expect(await intent([cleanup, install])).not.toBe(
       await intent(device(0x56).install)
     )
-    const burn = buildSliceWalletRotationNonceBurnCall({
-      kind: "permission",
-      permissionId: phone.permissionId
+    const burn = buildRecoveryRequestBurnCalls({
+      permissionId: phone.permissionId,
+      requestKey: 0x51c3n
     })
-    expect(await intent([cleanup, install, burn])).not.toBe(
+    expect(await intent([cleanup, install, ...burn])).not.toBe(
       await intent([install])
     )
-    expect(await intent([cleanup, install, burn])).toBe(
-      await intent([install, burn])
+    expect(await intent([cleanup, install, ...burn])).toBe(
+      await intent([install, ...burn])
     )
   })
 

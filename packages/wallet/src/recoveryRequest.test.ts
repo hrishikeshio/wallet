@@ -35,6 +35,7 @@ import {
   getSliceWalletRecoveryRequestCode,
   getSliceWalletRecoveryRequestLink,
   getSliceWalletRecoveryRequestOperations,
+  getSliceWalletRecoveryRequestSplit,
   isSliceWalletRecoveryRequestScope,
   parseSliceWalletRecoveryApprovalCode,
   readSliceWalletRecoveryRequestState,
@@ -67,7 +68,9 @@ const request: SliceWalletRecoveryRequest = {
   configurationEpoch: 3n,
   factoryVersion: "slice-kernel-v4-ep09-r1",
   finalizer: alice.address,
-  nonce: (getSliceWalletRecoveryNonceKey(permissionId) << 64n) | 4n,
+  nonce:
+    getSliceWalletRecoveryNonceKey({ permissionId, requestKey: 0x51c3n }) <<
+    64n,
   permissionId,
   replacement: {
     credentialIdHash: `0x${"11".repeat(32)}`,
@@ -106,7 +109,11 @@ describe("recovery request link", () => {
     expect(
       getSliceWalletRecoveryRequestCode({
         ...request,
-        nonce: request.nonce + 1n
+        nonce:
+          getSliceWalletRecoveryNonceKey({
+            permissionId,
+            requestKey: 0x51c4n
+          }) << 64n
       })
     ).not.toBe(getSliceWalletRecoveryRequestCode(request))
   })
@@ -118,10 +125,21 @@ describe("recovery request link", () => {
       expect(() => decodeSliceWalletRecoveryRequest(input)).toThrow(
         "This recovery link is damaged."
       )
-    // A nonce on another permission's sequence is never this recovery's.
-    expect(() =>
-      encodeSliceWalletRecoveryRequest({ ...request, nonce: 4n })
-    ).toThrow("isn't its permission's")
+    // Only sequence 0 of a key of the request's own, on its permission:
+    // not another validation's nonce, the permission's change key (nonce
+    // key 0), another permission's key or a later sequence.
+    for (const nonce of [
+      4n,
+      request.nonce & ~(0xffffn << 64n),
+      getSliceWalletRecoveryNonceKey({
+        permissionId: "0x5ec0e7ee",
+        requestKey: 0x51c3n
+      }) << 64n,
+      request.nonce + 1n
+    ])
+      expect(() =>
+        encodeSliceWalletRecoveryRequest({ ...request, nonce })
+      ).toThrow("isn't a request's own")
   })
 })
 
@@ -374,7 +392,7 @@ describe("finishing a request", () => {
 describe("a request's chain state", () => {
   const signerModule =
     getSliceWalletRecoveryRequestOperations(request).signerModule
-  /** A chain where the account's sequence stands at `sequence`. */
+  /** A chain where the request's own key stands at `sequence`. */
   const chain = ({
     authority = "active",
     delay = 259_200,
@@ -457,24 +475,24 @@ describe("a request's chain state", () => {
       "foreignSigner",
       "foreignPolicy"
     ] as const) {
-      const read = await state(chain({ authority, sequence: 4n }))
+      const read = await state(chain({ authority, sequence: 0n }))
       expect(read.recoveryGuardians).not.toBeNull()
       expect(read.delaySec).toBe(259_200)
       expect(read.status).toBe("cancelled")
     }
     // An unreadable permission is not definite proof of cancellation.
     await expect(
-      state(chain({ authority: "unreadable", sequence: 4n }))
+      state(chain({ authority: "unreadable", sequence: 0n }))
     ).rejects.toThrow("Authority unavailable")
     // Executed proposals retain their completed result after revocation.
     expect(
-      (await state(chain({ authority: "removed", proposal: 2, sequence: 6n })))
+      (await state(chain({ authority: "removed", proposal: 2, sequence: 2n })))
         .status
     ).toBe("executed")
   })
 
   it("tells waiting, proposed, executed and cancelled apart", async () => {
-    const waiting = await state(chain({ sequence: 4n }))
+    const waiting = await state(chain({ sequence: 0n }))
     expect(waiting).toMatchObject({
       delaySec: 259_200,
       epochMatches: true,
@@ -485,27 +503,27 @@ describe("a request's chain state", () => {
     expect(
       waiting.recoveryGuardians?.guardians.map(({ address }) => address)
     ).toEqual([alice.address, bob.address].sort())
-    // A chain behind the account's other changes waits, and says so.
-    expect(await state(chain({ sequence: 2n }))).toMatchObject({
-      nonceMatches: false,
-      status: "requested"
-    })
-    expect((await state(chain({ delay: null, sequence: 4n }))).delaySec).toBe(
+    expect((await state(chain({ delay: null, sequence: 0n }))).delaySec).toBe(
       null
     )
-    expect((await state(chain({ proposal: 1, sequence: 5n }))).status).toBe(
+    expect((await state(chain({ proposal: 1, sequence: 1n }))).status).toBe(
       "proposed"
     )
-    expect((await state(chain({ proposal: 2, sequence: 6n }))).status).toBe(
+    expect((await state(chain({ proposal: 2, sequence: 2n }))).status).toBe(
       "executed"
     )
-    expect((await state(chain({ proposal: 3, sequence: 6n }))).status).toBe(
+    expect((await state(chain({ proposal: 3, sequence: 3n }))).status).toBe(
       "cancelled"
     )
-    // The nonce burned before any proposal: cancelled from a passkey.
-    expect((await state(chain({ sequence: 5n }))).status).toBe("cancelled")
+    // The key burned before any proposal: stopped by a passkey, with no
+    // proposal for its execution to run.
+    for (const sequence of [1n, 2n])
+      expect(await state(chain({ sequence }))).toMatchObject({
+        nonceMatches: false,
+        status: "cancelled"
+      })
     // The guardians changed since the request.
-    expect((await state(chain({ epoch: 4n, sequence: 4n }))).epochMatches).toBe(
+    expect((await state(chain({ epoch: 4n, sequence: 0n }))).epochMatches).toBe(
       false
     )
   })
@@ -561,8 +579,8 @@ describe("checking a request across its chains", () => {
     expect((await check(readAs({ 8453: { epochMatches: false } }))).kind).toBe(
       "stale"
     )
-    // A chain that can't show the guardians or the waiting period, or that
-    // isn't at the request's nonce, leaves the request unchecked there.
+    // A chain that can't show the guardians or the waiting period, or
+    // where the request's key already moved, leaves the request unchecked.
     for (const state of [
       { recoveryGuardians: null },
       { delaySec: null },
@@ -576,7 +594,7 @@ describe("checking a request across its chains", () => {
     expect(open.kind === "open" && open.delaySec).toBe(259_200)
   })
 
-  it("checks all home guardians but only the operation's chain context", async () => {
+  it("checks all home guardians but only its own chains' epoch and key", async () => {
     const cohort = { ...request, chainIds: [1], scopeChainIds: [1, 8453] }
     const otherContext = {
       epochMatches: false,
@@ -604,6 +622,23 @@ describe("checking a request across its chains", () => {
     expect(getSliceWalletRecoveryRequestCode(cohort)).not.toBe(
       getSliceWalletRecoveryRequestCode({ ...cohort, scopeChainIds: [1] })
     )
+  })
+
+  it("tells the one request for every chain from one of several", () => {
+    expect(getSliceWalletRecoveryRequestSplit(request)).toBeNull()
+    expect(
+      getSliceWalletRecoveryRequestSplit({
+        ...request,
+        scopeChainIds: [8453, 1]
+      })
+    ).toBeNull()
+    // Chains at another guardian epoch take a request of their own.
+    expect(
+      getSliceWalletRecoveryRequestSplit({
+        chainIds: [1],
+        scopeChainIds: [1, 10, 8453]
+      })
+    ).toEqual({ chainIds: [1], otherChainIds: [10, 8453] })
   })
 
   it("is checked on exactly every chain the account lives on", async () => {
@@ -776,7 +811,7 @@ describe("a recovery's finish", () => {
     ).toBeNull()
   })
 
-  it("refuses a damaged link, another permission's nonce, or a finish nobody signed", () => {
+  it("refuses a damaged link, a nonce that isn't a request's execution, or a finish nobody signed", () => {
     const fragment = encodeSliceWalletRecoveryFinish(finish)
     for (const input of [fragment.slice(0, -6), "nope"])
       expect(() => decodeSliceWalletRecoveryFinish(input)).toThrow(
@@ -785,9 +820,10 @@ describe("a recovery's finish", () => {
     expect(() =>
       encodeSliceWalletRecoveryFinish({ ...finish, signature: "0x" })
     ).toThrow()
-    expect(() =>
-      encodeSliceWalletRecoveryFinish({ ...finish, nonce: 5n })
-    ).toThrow("The recovery finish's nonce isn't its permission's.")
+    for (const nonce of [5n, request.nonce, finish.nonce + 1n])
+      expect(() =>
+        encodeSliceWalletRecoveryFinish({ ...finish, nonce })
+      ).toThrow("The recovery finish's nonce isn't a request's execution.")
     // A gas or calls field has no place in a finish.
     const withGas = { ...finish, gas: 1n }
     expect(() => encodeSliceWalletRecoveryFinish(withGas)).toThrow()

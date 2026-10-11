@@ -28,7 +28,13 @@ const finish: SliceWalletRecoveryFinish = {
   chainIds: [1, 10, 8453, 42161],
   factoryVersion: "slice-kernel-v4-ep09-r1",
   permissionId: "0x5ec0e7ed",
-  nonce: (getSliceWalletRecoveryNonceKey("0x5ec0e7ed") << 64n) | 5n,
+  nonce:
+    (getSliceWalletRecoveryNonceKey({
+      permissionId: "0x5ec0e7ed",
+      requestKey: 0xbeefn
+    }) <<
+      64n) |
+    1n,
   replacement: {
     credentialIdHash: `0x${"11".repeat(32)}`,
     publicKey: `0x04${"22".repeat(64)}`
@@ -41,17 +47,16 @@ const finish: SliceWalletRecoveryFinish = {
 
 const withCheck = (body: Uint8Array) => {
   const hex = bytesToHex(body)
-  return `SLF2-${Buffer.from(hexToBytes(concat([hex, slice(keccak256(hex), 0, 4)]))).toString("base64url")}`
+  return `SLF3-${Buffer.from(hexToBytes(concat([hex, slice(keccak256(hex), 0, 4)]))).toString("base64url")}`
 }
 
 describe("compact recovery finishes", () => {
-  it("carries independent nonces and signatures in one resumable finish", () => {
+  it("carries each guardian epoch's signature of the one execution in one resumable finish", () => {
     const finishes = [
       { ...finish, chainIds: [1, 10] },
       {
         ...finish,
         chainIds: [8453, 42161],
-        nonce: finish.nonce + 4n,
         signature: `0x${"cd".repeat(140)}` as const
       }
     ]
@@ -69,11 +74,22 @@ describe("compact recovery finishes", () => {
     ).toEqual([finish])
   })
 
-  it("refuses overlapping networks, mixed roots and noncanonical bundles", () => {
+  it("refuses overlapping networks, mixed roots or requests and noncanonical bundles", () => {
     const left = { ...finish, chainIds: [1] }
-    const right = { ...finish, chainIds: [8453], nonce: finish.nonce + 2n }
+    const right = { ...finish, chainIds: [8453] }
     for (const other of [
       left,
+      // Another request's execution: its own key.
+      {
+        ...right,
+        nonce:
+          (getSliceWalletRecoveryNonceKey({
+            permissionId: finish.permissionId,
+            requestKey: 0xbef0n
+          }) <<
+            64n) |
+          1n
+      },
       {
         ...right,
         account: getAddress("0x000000000000000000000000000000000000baad")
@@ -100,8 +116,8 @@ describe("compact recovery finishes", () => {
 
   it("removes ABI padding overhead without changing the exact signed operation", () => {
     const fragment = encodeSliceWalletRecoveryFinish(finish)
-    expect(fragment.startsWith("SLF2-")).toBe(true)
-    expect(fragment.length).toBe(344)
+    expect(fragment.startsWith("SLF3-")).toBe(true)
+    expect(fragment.length).toBe(336)
     expect(decodeSliceWalletRecoveryFinish(`#${fragment}`)).toEqual(finish)
     expect(
       getSliceWalletRecoveryFinishOperation(
@@ -128,13 +144,54 @@ describe("compact recovery finishes", () => {
     }
   })
 
-  it("packs large chain identifiers and the full nonce sequence losslessly", () => {
+  it("carries the request's key alone of the nonce, and refuses any other nonce", () => {
+    // Six bytes shorter than a sequence would be: the key is two.
+    const other = {
+      ...finish,
+      nonce:
+        (getSliceWalletRecoveryNonceKey({
+          permissionId: finish.permissionId,
+          requestKey: 1n
+        }) <<
+          64n) |
+        1n
+    }
+    expect(encodeSliceWalletRecoveryFinish(other)).not.toBe(
+      encodeSliceWalletRecoveryFinish(finish)
+    )
+    expect(
+      decodeSliceWalletRecoveryFinish(encodeSliceWalletRecoveryFinish(other))
+    ).toEqual(other)
+    for (const nonce of [
+      // The proposal's own nonce, and a sequence past the execution's.
+      finish.nonce - 1n,
+      finish.nonce + 1n,
+      // The permission's change key: never a request's.
+      finish.nonce & ~(0xffffn << 64n),
+      // Another permission's request.
+      (getSliceWalletRecoveryNonceKey({
+        permissionId: "0x5ec0e7ee",
+        requestKey: 0xbeefn
+      }) <<
+        64n) |
+        1n
+    ])
+      expect(() =>
+        encodeSliceWalletRecoveryFinish({ ...finish, nonce })
+      ).toThrow()
+  })
+
+  it("packs large chain identifiers and the widest request key losslessly", () => {
     const candidate = {
       ...finish,
       chainIds: [1, Number.MAX_SAFE_INTEGER],
       nonce:
-        (getSliceWalletRecoveryNonceKey(finish.permissionId) << 64n) |
-        0xffffffffffffffffn
+        (getSliceWalletRecoveryNonceKey({
+          permissionId: finish.permissionId,
+          requestKey: 0xffffn
+        }) <<
+          64n) |
+        1n
     }
     expect(
       readSliceWalletRecoveryFinish(encodeSliceWalletRecoveryFinish(candidate))
@@ -166,7 +223,7 @@ describe("compact recovery finishes", () => {
     sparseBody[header + 2] = 0x01 // 4097 decoded bytes, rejected before allocation.
     for (const input of [
       fragment.slice(0, -6),
-      `SLF2-${Buffer.from(concat([bytesToHex(damaged), bytesToHex(bytes.subarray(-4))]).slice(2), "hex").toString("base64url")}`,
+      `SLF3-${Buffer.from(concat([bytesToHex(damaged), bytesToHex(bytes.subarray(-4))]).slice(2), "hex").toString("base64url")}`,
       withCheck(Uint8Array.from([...body, 0])),
       withCheck(sparseBody),
       "a".repeat(16_385)

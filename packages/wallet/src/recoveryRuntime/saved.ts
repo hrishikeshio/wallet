@@ -1,4 +1,5 @@
 import { createPublicClient } from "viem"
+import { getKernelEntryPointNonce, splitKernelNonce } from "../protocol/kernel"
 import { getRecoveryConfig, getRecoveryState } from "../recovery"
 import type {
   SliceWalletRecoveryNetwork,
@@ -36,7 +37,8 @@ export const readSliceWalletSavedRecovery = async ({
       candidate.phase !== "verified" && candidate.requests !== undefined
   )
   if (sibling === undefined || sibling.requests === undefined) return null
-  // One proposal for every chain, read on each.
+  // One proposal for every chain, read on each, with where the request's
+  // own key stands there: both are direct reads of the chain.
   const chains = await Promise.all(
     session.chainIds.map(async (chainId) => {
       const proposal = sibling.requests?.find((request) =>
@@ -49,7 +51,8 @@ export const readSliceWalletSavedRecovery = async ({
         chain: network.chain,
         transport: network.transport
       })
-      const [state, config, block] = await Promise.all([
+      const execution = splitKernelNonce(BigInt(proposal.nonce))
+      const [state, config, block, nonce] = await Promise.all([
         getRecoveryState({
           account: sibling.account,
           callData: proposal.callData,
@@ -62,13 +65,26 @@ export const readSliceWalletSavedRecovery = async ({
           client,
           permissionId: proposal.permissionId
         }),
-        client.getBlock()
+        client.getBlock(),
+        getKernelEntryPointNonce({
+          account: sibling.account,
+          client,
+          key: execution.key
+        })
       ])
+      // The key moved past what the request has left to run there (its
+      // execution, or its proposal where none is recorded): one of the
+      // account's passkeys stopped it and burned the key.
+      const { sequence } = splitKernelNonce(nonce)
+      const burned =
+        state.status === "pending"
+          ? sequence > execution.sequence
+          : state.status === "none" && sequence >= execution.sequence
       return {
         blockTimestamp: block.timestamp,
         chainId,
         config,
-        proposal: state
+        proposal: burned ? { ...state, status: "cancelled" as const } : state
       }
     })
   )

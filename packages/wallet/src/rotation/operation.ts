@@ -2,13 +2,11 @@ import {
   type Address,
   decodeAbiParameters,
   encodeAbiParameters,
-  encodeFunctionData,
   getAddress,
   type Hex,
   isAddressEqual
 } from "viem"
 import {
-  entryPoint09Abi,
   getUserOperationHash,
   type UserOperation
 } from "viem/account-abstraction"
@@ -47,25 +45,6 @@ export const getSliceWalletRotationNonceKey = (
         permissionId: authority.permissionId,
         replayable: true
       })
-
-/**
- * The account burns the next sequence of one of its rotation keys on
- * EntryPoint (`incrementNonce`, which only ever touches the caller's own
- * nonces). An operation signed for that sequence and not yet run, anywhere,
- * can then never run: a cancelled recovery's signed proposal can't be
- * replayed on a chain it never reached.
- */
-export const buildSliceWalletRotationNonceBurnCall = (
-  authority: SliceWalletRotationAuthority
-) => ({
-  data: encodeFunctionData({
-    abi: entryPoint09Abi,
-    args: [getSliceWalletRotationNonceKey(authority)],
-    functionName: "incrementNonce"
-  }),
-  to: kernelEntryPoint.address,
-  value: 0n
-})
 
 /** Encodes an atomic account change without a separate logging call. */
 export const encodeSliceWalletChangeCallData = ({

@@ -26,7 +26,10 @@ import {
   createSliceWalletRecoveryKeyGuardians
 } from "../protocol/recovery"
 import type { SliceKernelPermissionData } from "../protocol/types/kernel"
-import { buildRecoveryProposalCall } from "../recovery"
+import {
+  buildRecoveryProposalCall,
+  getSliceWalletRecoveryNonceKey
+} from "../recovery"
 import { encodeSliceWalletChangeCallData } from "./operation"
 
 const sender = "0x7100000000000000000000000000000000000001" as Address
@@ -111,6 +114,12 @@ const replayableRecovery =
 const replayableDevice =
   getKernelPermissionNonceKey({ permissionId: device.id, replayable: true }) <<
   64n
+/** A recovery request's proposal: sequence 0 of a key of its own. */
+const recoveryRequest =
+  getSliceWalletRecoveryNonceKey({
+    permissionId: recovery.id,
+    requestKey: 0x51c3n
+  }) << 64n
 
 type Call = { data: Hex; to: Address; value: bigint }
 
@@ -154,7 +163,7 @@ const acceptsChange = (
 
 const propose = ({
   callData = encodeKernelCalls(rootRotation),
-  nonce = replayableRecovery + 1n,
+  nonce = recoveryRequest + 1n,
   permissionId = recovery.id
 }: {
   callData?: Hex
@@ -236,18 +245,27 @@ describe("replayable rotation admission", () => {
     expect(accepts([cancel], replayableDevice)).toBe(true)
   })
 
-  test("a recovery's execution is the root's rotation alone, with no record", () => {
-    expect(accepts(rootRotation, replayableRecovery)).toBe(true)
-    // RPC admission cannot distinguish recovery from device permission IDs.
-    // The installed recovery CallPolicy enforces its narrower authority.
+  test("a recovery's execution is the root's rotation alone, at sequence 1 of its request's key", () => {
+    expect(accepts(rootRotation, recoveryRequest + 1n)).toBe(true)
+    // Nothing but the rotation runs on a request's key, and only there:
+    // sequence 0 is its proposal's, and a request has no later one.
+    expect(accepts(rootRotation, recoveryRequest)).toBe(false)
+    expect(accepts(rootRotation, recoveryRequest + 2n)).toBe(false)
+    expect(accepts([...rootRotation, cancel], recoveryRequest + 1n)).toBe(false)
+    expect(accepts([install(device)], recoveryRequest + 1n)).toBe(false)
+    expect(accepts([cancel], recoveryRequest + 1n)).toBe(false)
+    expect(
+      accepts(
+        [{ ...(rootRotation[0] as Call), value: 1n }],
+        recoveryRequest + 1n
+      )
+    ).toBe(false)
+    // A permission's nonce key 0 is where its own account changes run. RPC
+    // admission cannot tell a recovery's permission id from a device's
+    // there; the installed recovery CallPolicy refuses what isn't a rotation.
     expect(accepts(rootRotation, replayableDevice)).toBe(true)
-    // These are admitted administration calls; a recovery permission's
-    // onchain CallPolicy still refuses them.
     expect(accepts([...rootRotation, cancel], replayableRecovery)).toBe(true)
     expect(accepts([install(device)], replayableRecovery)).toBe(true)
-    expect(
-      accepts([{ ...(rootRotation[0] as Call), value: 1n }], replayableRecovery)
-    ).toBe(false)
   })
 
   test("refuses anything an app is granted, or any other call", () => {
@@ -304,30 +322,58 @@ describe("replayable rotation admission", () => {
       })
     ).toBe(false)
     expect(
-      accepts(rootRotation, replayableRecovery, {
+      accepts(rootRotation, recoveryRequest + 1n, {
         paymaster: "0x2222222222222222222222222222222222222222"
       })
     ).toBe(false)
+    // A request's key in another form: bytes Kernel ignores after the
+    // permission id, or enable mode.
+    expect(accepts(rootRotation, (recoveryRequest + 1n) | (1n << 100n))).toBe(
+      false
+    )
+    expect(
+      accepts(
+        rootRotation,
+        (getKernelPermissionNonceKey({
+          customKey: 0x51c3n,
+          enable: true,
+          permissionId: recovery.id,
+          replayable: true
+        }) <<
+          64n) |
+          1n
+      )
+    ).toBe(false)
   })
 
-  test("accepts the recovery permission's proposal of the root's rotation at its next nonce", () => {
-    expect(accepts([propose()], replayableRecovery)).toBe(true)
+  test("accepts a recovery request's proposal of the root's rotation: sequence 0 of its key, for sequence 1", () => {
+    expect(accepts([propose()], recoveryRequest)).toBe(true)
   })
 
   test("refuses any other proposal", () => {
     // Not the operation's own permission, or not its next nonce.
     expect(
-      accepts([propose({ permissionId: "0x0a0b0c0d" })], replayableRecovery)
+      accepts([propose({ permissionId: "0x0a0b0c0d" })], recoveryRequest)
     ).toBe(false)
     expect(
-      accepts([propose({ nonce: replayableRecovery + 2n })], replayableRecovery)
+      accepts([propose({ nonce: recoveryRequest + 2n })], recoveryRequest)
     ).toBe(false)
     expect(accepts([propose()], replayableRoot)).toBe(false)
+    // Not on the permission's change key (nonce key 0), as recovery ran
+    // before each request had a key of its own.
+    expect(
+      accepts([propose({ nonce: replayableRecovery + 1n })], replayableRecovery)
+    ).toBe(false)
+    // Never past the start of its key: a request's proposal is its first
+    // operation, and another request takes another key.
+    expect(
+      accepts([propose({ nonce: recoveryRequest + 2n })], recoveryRequest + 1n)
+    ).toBe(false)
     // Proposing anything but the root's rotation.
     expect(
       accepts(
         [propose({ callData: encodeKernelCalls([install(device)]) })],
-        replayableRecovery
+        recoveryRequest
       )
     ).toBe(false)
     expect(
@@ -343,17 +389,15 @@ describe("replayable rotation admission", () => {
             ])
           })
         ],
-        replayableRecovery
+        recoveryRequest
       )
     ).toBe(false)
     // A proposal is its operation's one call, with no value and no record.
-    expect(accepts([propose(), cancel], replayableRecovery)).toBe(false)
-    expect(acceptsChange([propose()], replayableRecovery)).toBe(true)
-    expect(accepts([{ ...propose(), value: 1n }], replayableRecovery)).toBe(
-      false
-    )
+    expect(accepts([propose(), cancel], recoveryRequest)).toBe(false)
+    expect(acceptsChange([propose()], recoveryRequest)).toBe(true)
+    expect(accepts([{ ...propose(), value: 1n }], recoveryRequest)).toBe(false)
     expect(
-      accepts([propose()], replayableRecovery, {
+      accepts([propose()], recoveryRequest, {
         paymaster: "0x2222222222222222222222222222222222222222"
       })
     ).toBe(false)
@@ -369,6 +413,7 @@ describe("replayable rotation admission", () => {
     expect(cancellation(0n)).toBe(true)
     expect(cancellation(replayableRoot)).toBe(false)
     expect(cancellation(replayableRecovery)).toBe(false)
+    expect(cancellation(recoveryRequest)).toBe(false)
     expect(
       isAcceptedSliceRecoveryCancellationUserOperation({
         chainId,

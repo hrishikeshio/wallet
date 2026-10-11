@@ -54,7 +54,7 @@ import {
   buildRecoveryRotationCalls,
   getRecoveryConfig,
   getRecoveryState,
-  getSliceWalletRecoveryNonceKey,
+  parseSliceWalletRecoveryNonce,
   prepareSliceWalletRecoveryExecution,
   sliceWalletRecoveryOperationGas
 } from "./recovery"
@@ -102,7 +102,7 @@ import type { SliceWalletReplayableUserOperation } from "./types/rotation"
 
 const requestVersion = 1
 const approvalCodePrefix = "SLA1-"
-/** The permission's replayable sequence key, as a nonce's top 192 bits. */
+/** The request's own key, as its nonce's top 192 bits. */
 const nonceKeyOf = (nonce: bigint) => nonce >> 64n
 
 const assertRequest = (request: SliceWalletRecoveryRequest) => {
@@ -140,11 +140,15 @@ const assertRequest = (request: SliceWalletRecoveryRequest) => {
     request.configurationEpoch >= 1n << 64n
   )
     throw new Error("The recovery request's epoch is invalid.")
+  // Sequence 0 of a key of the request's own: its proposal runs first
+  // there on every chain, and its execution next.
+  const key = parseSliceWalletRecoveryNonce(request.nonce)
   if (
-    nonceKeyOf(request.nonce) !==
-    getSliceWalletRecoveryNonceKey(request.permissionId)
+    key === null ||
+    key.sequence !== 0n ||
+    key.permissionId.toLowerCase() !== request.permissionId.toLowerCase()
   )
-    throw new Error("The recovery request's nonce isn't its permission's.")
+    throw new Error("The recovery request's nonce isn't a request's own.")
   if (
     size(request.replacement.credentialIdHash) !== 32 ||
     size(request.replacement.publicKey) !== 65 ||
@@ -257,12 +261,6 @@ export const getSliceWalletRecoveryRequestLink = ({
 }
 
 /**
- * Rebuilds what a request stands for: the execution rotates the account's
- * root to the request's passkey, and the creation records that execution as
- * the permission's proposal. Nothing else can be approved through a request.
- * Both are one zero-fee operation for every chain.
- */
-/**
  * The root rotation to `replacement`, the same calls on every chain, and the
  * guardian signer module they share.
  */
@@ -301,6 +299,12 @@ const rebuildRotation = ({
   return { rotation: rotation as Hex, signerModule: getAddress(signerModule) }
 }
 
+/**
+ * Rebuilds what a request stands for: the execution rotates the account's
+ * root to the request's passkey, and the creation records that execution as
+ * the permission's proposal. Nothing else can be approved through a request.
+ * Both are one zero-fee operation for every chain, on the request's own key.
+ */
 export const getSliceWalletRecoveryRequestOperations = (
   request: SliceWalletRecoveryRequest
 ): SliceWalletRecoveryRequestOperations => {
@@ -616,9 +620,9 @@ export const assembleSliceWalletRecoverySignerSignatures = async ({
 
 /**
  * Where a request stands on one chain, read by a guardian before it
- * approves: the account's guardians and epoch there, and how far the
- * permission's replayable sequence went. A sequence past the request with
- * no proposal recorded means a passkey cancelled it and burned its nonce.
+ * approves: the account's guardians and epoch there, and where the
+ * request's own key stands. A key that moved with no proposal recorded
+ * means a passkey stopped the request and burned it.
  */
 export const readSliceWalletRecoveryRequestState = async ({
   chainId,
@@ -718,14 +722,35 @@ export const isSliceWalletRecoveryRequestScope = (
   )
 
 /**
+ * Whether a request is one of several for the same recovery, and how they
+ * split: the chains this one's signatures are for, and the chains a request
+ * of their own covers. Null for the one request that covers every chain,
+ * which is every recovery unless the guardians' signer stands at different
+ * configuration epochs across chains (the same guardians, set again on
+ * some): a guardian signature names its epoch, so those chains take the
+ * same two operations under signatures of their own.
+ */
+export const getSliceWalletRecoveryRequestSplit = (
+  request: Pick<SliceWalletRecoveryRequest, "chainIds" | "scopeChainIds">
+) => {
+  const otherChainIds = (request.scopeChainIds ?? []).filter(
+    (chainId) => !request.chainIds.includes(chainId)
+  )
+  return otherChainIds.length === 0
+    ? null
+    : { chainIds: request.chainIds, otherChainIds }
+}
+
+/**
  * Reads the request on every chain of the checking page's environment
  * (`chains`), which the request must cover exactly: an approval is
  * replayable, valid on every chain where the account has these guardians at
- * this nonce, so it is only checked where all of those are. Anything past
- * `requested` on one chain decides: the recovery started, finished or was
- * cancelled there. Guardians, waiting period and epoch must agree on every
- * chain, and each must stand at the request's nonce, or there is nothing to
- * approve yet.
+ * this epoch and the request's key is unused, so it is only checked where
+ * all of those are. Anything past `requested` on one of the request's
+ * chains decides: the recovery started, finished or was cancelled there.
+ * Guardians and waiting period must agree on every chain; the request's own
+ * chains must stand at its epoch with its key unused, or there is nothing
+ * to approve yet.
  */
 export const checkSliceWalletRecoveryRequest = async ({
   chains,
@@ -762,9 +787,9 @@ export const checkSliceWalletRecoveryRequest = async ({
       )
     )
       return { kind }
-  // The requester brings every chain up to date before asking: a chain
-  // without guardians or a waiting period, or behind the request's nonce,
-  // can't be checked.
+  // The requester deploys the account on every chain before asking: a
+  // chain without guardians or a waiting period, or where the request's
+  // key already moved, can't be checked.
   const [first, ...rest] = states
   if (
     first === undefined ||

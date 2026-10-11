@@ -80,8 +80,10 @@ import {
   verifySliceWalletRecoveredRoot
 } from "./completion"
 import {
+  drawSliceWalletRecoveryRequestKeys,
   readSliceWalletRecoveryContext,
-  readSliceWalletRecoveryRequestContext
+  readSliceWalletRecoveryRequestContext,
+  selectSliceWalletRecoveryRequestKey
 } from "./context"
 import {
   SliceWalletRecoveryCancelledError,
@@ -235,9 +237,14 @@ const isSigned = (userOperation: SliceWalletReplayableUserOperation) =>
  * recorded, then every other chain of its environment, deployed where
  * missing.
  *
- * Live guardian configuration and timelocks authorize a recovery. Each group
- * of chains with the same current nonce and signer epoch gets its own signed
- * proposal and execution; histories and root nonces need not match. Both
+ * Live guardian configuration and timelocks authorize a recovery. Each
+ * request runs on a nonce key of its own, unused on every chain, so its
+ * proposal is at sequence 0 and its execution at 1 everywhere: one signed
+ * proposal and one signed execution serve every chain, whatever each went
+ * through before, and no other request's operations can take their place.
+ * Only the guardians' configuration epoch, which every guardian signature
+ * names, can still ask for more than one signature: chains at another epoch
+ * take the same two operations under a signature of their own. Both
  * operations charge the account nothing. The EOA payer sends them directly
  * and deploys missing accounts from their authenticated creation data.
  * A step is done only once every home chain ran its operation.
@@ -523,7 +530,11 @@ export const createSliceWalletRecoveryRuntime = async ({
     else saveSliceWalletRecoverySession(storage, { ...session, accounts })
   }
 
-  /** The journaled request, its operations parsed back. */
+  /**
+   * The journaled request as one epoch's chains run it, its operations
+   * parsed back. Several only where chains differ in guardian epoch: the
+   * same two operations, each under its own signature.
+   */
   type StoredRequest = {
     chainIds: readonly number[]
     configurationEpoch: bigint
@@ -628,7 +639,7 @@ export const createSliceWalletRecoveryRuntime = async ({
       })
     )
 
-  /** Sends only the operation prepared for the chain's current authorization context. */
+  /** Sends each chain the request's operation, under the signature for its epoch. */
   const sendOperations = async (
     requests: readonly StoredRequest[],
     phase: "creation" | "execution",
@@ -901,7 +912,7 @@ export const createSliceWalletRecoveryRuntime = async ({
     return pending
   }
 
-  /** Prepare each chain's live authorization context without replaying history. */
+  /** Prepares one request for every chain from live state, replaying no history. */
   const startRequest = async (): Promise<SliceWalletPendingRecovery> => {
     const deployed = await Promise.all(
       chains.map((chain) => chain.readDeployed())
@@ -923,7 +934,9 @@ export const createSliceWalletRecoveryRuntime = async ({
     // no code, then the proposal.
     for (const [index, chain] of chains.entries())
       await chain.assertFunded(deployed[index] ? 1 : 2)
-    // Current RPC state is authority. Histories and nonces need not coincide.
+    // Current RPC state is authority. Histories need not coincide: the
+    // request takes a nonce key no chain has used, read with the rest.
+    const requestKeys = drawSliceWalletRecoveryRequestKeys()
     const readied = await Promise.all(
       chains.map((chain, index) =>
         readSliceWalletRecoveryContext({
@@ -931,7 +944,8 @@ export const createSliceWalletRecoveryRuntime = async ({
           chain,
           createdWithRecovery,
           deployed: deployed[index] ?? false,
-          expectedGuardians: guardians
+          expectedGuardians: guardians,
+          requestKeys
         })
       )
     )
@@ -961,6 +975,14 @@ export const createSliceWalletRecoveryRuntime = async ({
       throw createSliceWalletRecoveryNotice(
         `The recovery timelock on ${formatChainNames(differentTimelocks.map(({ chain }) => chain.chain.name))} differs from this account's recovery configuration.`
       )
+    const requestKey = selectSliceWalletRecoveryRequestKey({
+      candidates: requestKeys,
+      chains: readied
+    })
+    if (requestKey === null)
+      throw createSliceWalletRecoveryNotice(
+        "Recovery couldn’t pick a new request number. Try again."
+      )
     const credential = await createReplacementCredential({
       account,
       accountIndex
@@ -969,51 +991,46 @@ export const createSliceWalletRecoveryRuntime = async ({
       credentialIdHash: getSliceWalletCredentialIdHash(credential.id),
       publicKey: credential.publicKey
     }
-    const contexts = new Map<
-      string,
-      { chainIds: number[]; epoch: bigint; nonce: bigint }
-    >()
-    for (const { chain, epoch, sequence } of readied) {
-      const context = `${epoch}:${sequence}`
-      const group = contexts.get(context) ?? {
-        chainIds: [],
-        epoch,
-        nonce: (getSliceWalletRecoveryNonceKey(permissionId) << 64n) | sequence
-      }
-      group.chainIds.push(chain.chainId)
-      contexts.set(context, group)
-    }
-    const requests: SliceWalletRecoverySessionRequest[] = [
-      ...contexts.values()
-    ].map((context) => {
-      const request = getSliceWalletRecoveryRequestOperations({
-        account,
-        accountIndex,
-        chainIds: context.chainIds,
-        scopeChainIds: chainIds,
-        configurationEpoch: context.epoch,
-        factoryVersion,
-        finalizer: guardianAddress,
-        nonce: context.nonce,
-        permissionId,
-        replacement
-      })
-      return {
-        chainIds: context.chainIds,
-        configurationEpoch: context.epoch.toString(),
-        creation: serializeSliceWalletReplayableUserOperation(
-          request.creation.userOperation
-        ),
-        execution: serializeSliceWalletReplayableUserOperation(
-          request.execution.userOperation
-        ),
-        proposal: {
-          callData: request.proposal.callData,
-          nonce: request.proposal.nonce.toString(),
-          permissionId
+    // The proposal at sequence 0 of the request's key, the execution at 1,
+    // on every chain: the same two operations everywhere. A guardian
+    // signature names its signer's configuration epoch, so chains at
+    // another epoch take those operations under a signature of their own.
+    const nonce =
+      getSliceWalletRecoveryNonceKey({ permissionId, requestKey }) << 64n
+    const epochs = new Map<bigint, number[]>()
+    for (const { chain, epoch } of readied)
+      epochs.set(epoch, [...(epochs.get(epoch) ?? []), chain.chainId])
+    const requests: SliceWalletRecoverySessionRequest[] = [...epochs].map(
+      ([epoch, epochChainIds]) => {
+        const request = getSliceWalletRecoveryRequestOperations({
+          account,
+          accountIndex,
+          chainIds: epochChainIds,
+          scopeChainIds: chainIds,
+          configurationEpoch: epoch,
+          factoryVersion,
+          finalizer: guardianAddress,
+          nonce,
+          permissionId,
+          replacement
+        })
+        return {
+          chainIds: epochChainIds,
+          configurationEpoch: epoch.toString(),
+          creation: serializeSliceWalletReplayableUserOperation(
+            request.creation.userOperation
+          ),
+          execution: serializeSliceWalletReplayableUserOperation(
+            request.execution.userOperation
+          ),
+          proposal: {
+            callData: request.proposal.callData,
+            nonce: request.proposal.nonce.toString(),
+            permissionId
+          }
         }
       }
-    })
+    )
     // Journaled before anyone signs: a retry asks for the same hashes.
     checkpointSliceWalletRecoveryRequest({
       account,

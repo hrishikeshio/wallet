@@ -83,8 +83,8 @@ export type SliceWalletRecoveryCall = {
 
 /**
  * What a recovery proposal commits to: the execution's callData and the
- * nonce it runs at, the proposal's own nonce plus one, on the recovery
- * permission's replayable key.
+ * nonce it runs at, the proposal's own nonce plus one: sequence 1 of the
+ * request's own key (`getSliceWalletRecoveryNonceKey`).
  */
 export type SliceWalletRecoveryProposal = {
   callData: Hex

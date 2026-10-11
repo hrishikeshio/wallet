@@ -16,14 +16,9 @@ import {
   sliceRecoveryTimelockDelaySec,
   sliceRecoveryTimelockExpirationSec
 } from "../protocol/index"
-import {
-  getKernelEntryPointNonce,
-  resolveSliceWalletDeployment,
-  splitKernelNonce
-} from "../protocol/kernel"
+import { resolveSliceWalletDeployment } from "../protocol/kernel"
 import {
   getRecoveryConfig,
-  getSliceWalletRecoveryNonceKey,
   sliceWalletRecoveryOperationGas,
   submitRecoveryHandleOps
 } from "../recovery"
@@ -220,14 +215,6 @@ export const connectSliceWalletRecoveryChain = async ({
         permissionId,
         signerModule
       }),
-    readRecoverySequence: async () =>
-      splitKernelNonce(
-        await getKernelEntryPointNonce({
-          account,
-          client: publicClient,
-          key: getSliceWalletRecoveryNonceKey(permissionId)
-        })
-      ).sequence,
     readRootPublicKey,
     signerModule,
     submit

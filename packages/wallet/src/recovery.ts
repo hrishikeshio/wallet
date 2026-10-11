@@ -45,9 +45,11 @@ import {
   encodeKernelPermissionUninstallCalls,
   getKernelPermissionDetachedCleanupCalls,
   getKernelPermissionInstalls,
+  getKernelPermissionNonceKey,
   kernelAccountAbi,
   kernelDummyEcdsaSignature,
   kernelWebAuthnValidatorLifecycleAbi,
+  parseKernelReplayablePermissionNonce,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import {
@@ -56,10 +58,7 @@ import {
   sliceWalletTimelockPolicyConfigAbi
 } from "./protocol/recoveryAbi"
 import { createSliceWalletRootValidator } from "./rootValidator"
-import {
-  getSliceWalletRotationNonceKey,
-  prepareSliceWalletReplayableOperationGroups
-} from "./rotation/operation"
+import { prepareSliceWalletReplayableOperationGroups } from "./rotation/operation"
 import type {
   CreateDeployedRecoveryPermissionAccountParameters,
   CreateRecoveryPermissionAccountParameters,
@@ -570,11 +569,74 @@ export const buildRecoveryProposalCall = ({
 })
 
 /**
- * The recovery permission's replayable nonce key: every chain's proposals
- * and executions share its sequence, so each is signed once for all of them.
+ * A recovery request's own EntryPoint key: the recovery permission's
+ * replayable key under the request's nonce key (Kernel's 2-byte `nonceKey`,
+ * 1 to 65,535), which nothing else uses. Every such key is a sequence of
+ * its own starting at 0, so a request's proposal runs at sequence 0 and its
+ * execution at 1 on every chain, whatever ran there before: one signed
+ * proposal and one signed execution serve every chain, and no other
+ * request's operations can take their nonces. Nonce key 0 is never a
+ * request's: it stays the key a permission's own account changes run on
+ * (`getSliceWalletRotationNonceKey`).
  */
-export const getSliceWalletRecoveryNonceKey = (permissionId: Hex) =>
-  getSliceWalletRotationNonceKey({ kind: "permission", permissionId })
+export const getSliceWalletRecoveryNonceKey = ({
+  permissionId,
+  requestKey
+}: {
+  permissionId: Hex
+  requestKey: bigint
+}) => {
+  if (requestKey < 1n)
+    throw new Error("A recovery request's nonce key is 1 to 65,535.")
+  return getKernelPermissionNonceKey({
+    customKey: requestKey,
+    permissionId,
+    replayable: true
+  })
+}
+
+/**
+ * What a recovery request's nonce names: its permission, its own nonce key
+ * and the sequence (0 for its proposal, 1 for its execution). Null for any
+ * nonce that isn't a request's.
+ */
+export const parseSliceWalletRecoveryNonce = (nonce: bigint) => {
+  const parsed = parseKernelReplayablePermissionNonce(nonce)
+  return parsed === null || parsed.customKey === 0n
+    ? null
+    : {
+        permissionId: parsed.permissionId,
+        requestKey: parsed.customKey,
+        sequence: parsed.sequence
+      }
+}
+
+/**
+ * The calls with which the account retires a recovery request for good,
+ * the same on every chain: two `incrementNonce` of the request's key on
+ * EntryPoint, which only ever moves the caller's own nonces. One per
+ * sequence the request uses. A chain its proposal never reached stands at 0
+ * and ends at 2; one it reached stands at 1 and ends at 3. Past 1
+ * everywhere, neither signed operation can validate on any chain again,
+ * whatever TimelockPolicy holds there: EntryPoint's sequences only grow. A
+ * single burn would leave a chain the proposal never reached at 1, the
+ * execution's own nonce, with only the missing proposal in its way.
+ */
+export const buildRecoveryRequestBurnCalls = (request: {
+  permissionId: Hex
+  requestKey: bigint
+}): SliceWalletRecoveryCall[] => {
+  const burn: SliceWalletRecoveryCall = {
+    data: encodeFunctionData({
+      abi: entryPoint09Abi,
+      args: [getSliceWalletRecoveryNonceKey(request)],
+      functionName: "incrementNonce"
+    }),
+    to: entryPoint09Address,
+    value: 0n
+  }
+  return [burn, burn]
+}
 
 /** One replayable operation for every chain, with the recovery gas. */
 const prepareSliceWalletRecoveryOperationGroups = ({
@@ -601,10 +663,10 @@ const prepareSliceWalletRecoveryOperationGroups = ({
 
 /**
  * The operation that proposes a recovery on every chain of `chainIds`: at
- * the permission's next replayable nonce, the account's `createProposal` of
- * `calls` at the nonce after it. Its one group's `hash` is what the recovery
- * signer (every guardian) signs once; `attachSliceWalletRecoverySignature`
- * then completes it.
+ * sequence 0 of the request's own key, the account's `createProposal` of
+ * `calls` at sequence 1. Its one group's `hash` is what the recovery signer
+ * (every guardian) signs once; `attachSliceWalletRecoverySignature` then
+ * completes it.
  */
 export const prepareSliceWalletRecoveryProposal = ({
   account,
@@ -617,14 +679,18 @@ export const prepareSliceWalletRecoveryProposal = ({
   /** What the execution will run: the rotation of the root. */
   calls: readonly SliceWalletRecoveryCall[]
   chainIds: readonly number[]
-  /** Current EntryPoint nonce of this permission, read on the cohort. */
+  /** The request's key at sequence 0, unused on every chain. */
   nonce: bigint
   permissionId: Hex
 }) => {
-  if (nonce >> 64n !== getSliceWalletRecoveryNonceKey(permissionId))
+  const request = parseSliceWalletRecoveryNonce(nonce)
+  if (
+    request === null ||
+    request.permissionId.toLowerCase() !== permissionId.toLowerCase()
+  )
     throw new Error("The recovery nonce belongs to another validation key.")
-  if ((nonce & ((1n << 64n) - 1n)) === (1n << 64n) - 1n)
-    throw new Error("The recovery nonce has no remaining execution sequence.")
+  if (request.sequence !== 0n)
+    throw new Error("A recovery request starts its own key's sequence.")
   const proposal: SliceWalletRecoveryProposal = {
     callData: encodeKernelCalls(calls),
     nonce: nonce + 1n
