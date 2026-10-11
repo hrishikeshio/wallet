@@ -60,16 +60,28 @@ const registeredRootCredential = {
   publicKey: rootKey.publicKeyHex
 }
 
+// The runner starts both chains and bundlers on ports the system assigns: no
+// port is known beforehand to fall back to, the dev stack's least of all.
+const urlArgument = (index: number) => {
+  const url = process.argv[index]
+  if (url === undefined) {
+    throw new Error(
+      "Wallet e2e: run scripts/run-wallet-two-chain-e2e.sh, which passes the RPC and bundler URLs."
+    )
+  }
+  return url
+}
+
 const configurations = [
   {
-    bundlerUrl: process.argv[4] ?? "http://127.0.0.1:4337",
+    bundlerUrl: urlArgument(4),
     chainId: 31_337,
-    rpcUrl: process.argv[2] ?? "http://127.0.0.1:8545"
+    rpcUrl: urlArgument(2)
   },
   {
-    bundlerUrl: process.argv[5] ?? "http://127.0.0.1:4338",
+    bundlerUrl: urlArgument(5),
     chainId: 10,
-    rpcUrl: process.argv[3] ?? "http://127.0.0.1:8546"
+    rpcUrl: urlArgument(3)
   }
 ] as const
 

@@ -328,3 +328,42 @@ The locally served artifact is the preferred recovery surface because a hosted
 copy can access decrypted recovery material. Production releases that change
 the root ceremony, signer frame, co-signer, or recovery application require
 independent two-person approval.
+
+## Chain-backed tests
+
+Three suites run the wallet against real contracts on local chains. They are
+part of the default `bun run test`, and each has its own script:
+
+| Script | Starts | Covers |
+| --- | --- | --- |
+| `test:e2e:account-changes` | Two Anvil chains, ids 10 and 8453 | A device aligning an account from current chain state and stored signed changes, and recovery by a key and by two wallets |
+| `test:e2e:two-chain` (monorepo only) | Two Anvil chains, ids 31337 and 10, and an Alto bundler for each | One account at the same address on both chains, its deployment through Slice's Staker, and an app grant's UserOperation |
+| `test:fork` (monorepo only) | One Anvil fork of Base and an Alto bundler | The Kernel passkey suite against Base's state |
+
+Two chains are needed because the subject is what happens across chains: one
+signature that more than one chain accepts, an account missing on one chain
+and deployed on the other, and one chain catching up with another. A single
+chain shows none of these. The chain ids differ, so a signature bound to one
+chain would not pass on the other.
+
+Every run seeds its chains with Slice's Kernel v4 contracts
+(`SeedKernel.s.sol`) and shares nothing with another run, another checkout or
+the dev stack (`scripts/lib/local-chain-run.sh`):
+
+- Anvil and Alto bind ports the system assigns (`--port 0`) and the run reads
+  them from their logs. No port is fixed, so runs started at the same moment
+  do not meet.
+- Foundry compiles and broadcasts into the run's own temporary directory, which
+  also holds chain state and logs. The contracts' `out`, `cache` and
+  `broadcast` directories are not written, so a `forge test` can run alongside.
+- When the run ends, by success, failure, `SIGINT`, `SIGTERM` or `SIGHUP`, it
+  stops the processes it started and removes its directory. Each process is
+  identified by PID and start time, never by name or port. A watcher does the
+  same when the runner itself is killed outright.
+
+They need Foundry (`anvil`, `forge`, `cast`), Bun, Node.js, `jq`, the
+contracts' Solidity dependencies (`forge soldeer install` in
+`packages/contracts/wallet`) and `SLICEGLOBAL_INTERNAL_ALCHEMY_ID` in the
+repository's `.env`: seeding copies EntryPoint and the P-256 verifiers from
+Base, and the fork suite forks Base. The two-chain suites also accept
+`SEED_KERNEL_SOURCE_RPC`, any Base RPC URL, in place of the key.

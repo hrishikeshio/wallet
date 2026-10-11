@@ -99,9 +99,15 @@ const connect = (chainId: number, rpcUrl: string) => {
   return { chain, chainId, client, rpcUrl, walletClient }
 }
 
+// The runner starts both chains on ports the system assigns: no port is known
+// beforehand to fall back to.
+const rpcUrlArgument = (index: number) =>
+  process.argv[index] ??
+  fail("run scripts/run-rotation-two-chain-e2e.sh, which passes both RPC URLs.")
+
 const chains = [
-  connect(10, process.argv[2] ?? "http://127.0.0.1:8565"),
-  connect(8453, process.argv[3] ?? "http://127.0.0.1:8566")
+  connect(10, rpcUrlArgument(2)),
+  connect(8453, rpcUrlArgument(3))
 ] as const
 for (const { chainId, client } of chains)
   if ((await client.getChainId()) !== chainId)

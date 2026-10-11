@@ -152,7 +152,9 @@ if (forkRpcUrl && !/^0x[0-9a-fA-F]{64}$/.test(forkSubmitterPrivateKey ?? "")) {
 }
 
 const runForkTests = forkRpcUrl ? describe : describe.skip
-const rpcUrl = forkRpcUrl ?? "http://127.0.0.1:8547"
+// The fork runner passes the URL of the chain it started, on a port the system
+// assigned. Without one the suite is skipped and nothing connects.
+const rpcUrl = forkRpcUrl ?? "http://127.0.0.1:0"
 // Base's state served as Anvil's chain, like the staging fork: the SDK uses the
 // development manifest, whose Slice Staker seeding deploys (Base has none
 // until Slice's multisig owns one). Slice commerce addresses mirror Base.
@@ -1617,10 +1619,13 @@ runForkTests("KernelUUPS v4 Base fork", () => {
   }, 300_000)
 })
 
-const kernelPolicyProbeArtifact = new URL(
-  "../../../contracts/wallet/out/KernelPolicyProbe.sol/KernelPolicyProbe.json",
-  import.meta.url
-)
+// The fork runner builds the probe into its own directory and passes the path.
+const kernelPolicyProbeArtifact =
+  process.env.KERNEL_PASSKEY_FORK_POLICY_PROBE_ARTIFACT ??
+  new URL(
+    "../../../contracts/wallet/out/KernelPolicyProbe.sol/KernelPolicyProbe.json",
+    import.meta.url
+  )
 const kernelPolicyProbeAbi = parseAbi([
   "function snapshots(address account) view returns ((bool policyInstalled, bool signerInstalled, bool validationInstalled)[])"
 ])

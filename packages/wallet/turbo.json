@@ -33,12 +33,7 @@
     },
     "test:e2e:two-chain": {
       "dependsOn": ["test:inputs", "@slice/contracts#test:inputs"],
-      "env": [
-        "WALLET_E2E_BUNDLER_PORT_A",
-        "WALLET_E2E_BUNDLER_PORT_B",
-        "WALLET_E2E_RPC_PORT_A",
-        "WALLET_E2E_RPC_PORT_B"
-      ]
+      "env": ["SEED_KERNEL_SOURCE_RPC"]
     },
     "test:fork": {
       "dependsOn": ["test:inputs", "@slice/contracts#test:inputs"],
@@ -46,7 +41,7 @@
     },
     "test:e2e:account-changes": {
       "dependsOn": ["test:inputs", "@slice/contracts#test:inputs"],
-      "env": ["ROTATION_E2E_RPC_PORT_A", "ROTATION_E2E_RPC_PORT_B"]
+      "env": ["SEED_KERNEL_SOURCE_RPC"]
     }
   }
 }
