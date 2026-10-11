@@ -444,7 +444,7 @@ describe("classifySliceSmartAccountCall", () => {
     }
   })
 
-  it("admits the root's install and removal of an app grant, SignaturePolicy included", () => {
+  it("admits the root's install and removal of an app grant, DenySignaturePolicy included", () => {
     const policy = {
       account: sender,
       calls: [

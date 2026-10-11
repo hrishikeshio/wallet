@@ -324,10 +324,11 @@ describe("log queries through Slice's RPC", () => {
   })
 })
 
-describe("telling an app's replayable operation apart through Slice's RPC", () => {
-  it("reads a permission as Kernel held it at the operation's block", () => {
-    // History reads prove an app's key foreign from Kernel's record of it at
-    // the block its operation ran in: the relay must serve that past state.
+describe("reading an account at a given block through Slice's RPC", () => {
+  it("relays a call at a block number, as a change is read back at its receipt's block", () => {
+    // An account change reads the account's state once more at the block of
+    // its last receipt (`readSliceWalletAccountState` with `blockNumber`):
+    // the relay must serve a call at a block number as well as at the head.
     const call = (block: string) => ({
       id: 1,
       jsonrpc: "2.0",

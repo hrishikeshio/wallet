@@ -55,7 +55,7 @@ abstract contract AppGrantFixture is KernelV4Harness {
     CallPolicy internal callPolicy;
     TimestampPolicy internal timestampPolicy;
     RateLimitPolicy internal rateLimitPolicy;
-    DenySignaturePolicy internal signaturePolicy;
+    DenySignaturePolicy internal denySignaturePolicy;
     WebAuthnSigner internal webAuthnSigner;
     CallRecorder internal recorder;
     uint48 internal validAfter;
@@ -68,7 +68,7 @@ abstract contract AppGrantFixture is KernelV4Harness {
         callPolicy = new CallPolicy();
         timestampPolicy = new TimestampPolicy();
         rateLimitPolicy = new RateLimitPolicy();
-        signaturePolicy = new DenySignaturePolicy();
+        denySignaturePolicy = new DenySignaturePolicy();
         webAuthnSigner = new WebAuthnSigner();
         recorder = new CallRecorder();
         validAfter = uint48(block.timestamp);
@@ -103,7 +103,7 @@ abstract contract AppGrantFixture is KernelV4Harness {
         installs[0] = _policyInstall(id, address(callPolicy), callRules);
         installs[1] = _policyInstall(id, address(timestampPolicy), abi.encode(validAfter, validUntil));
         installs[2] = _policyInstall(id, address(rateLimitPolicy), abi.encodePacked(INTERVAL, COUNT, validAfter));
-        installs[3] = _policyInstall(id, address(signaturePolicy), "");
+        installs[3] = _policyInstall(id, address(denySignaturePolicy), "");
         installs[4] = _signerInstall(id, address(webAuthnSigner), _webAuthnInstallData(SESSION_KEY));
     }
 
@@ -112,7 +112,7 @@ abstract contract AppGrantFixture is KernelV4Harness {
         modules[0] = address(callPolicy);
         modules[1] = address(timestampPolicy);
         modules[2] = address(rateLimitPolicy);
-        modules[3] = address(signaturePolicy);
+        modules[3] = address(denySignaturePolicy);
         modules[4] = address(webAuthnSigner);
     }
 

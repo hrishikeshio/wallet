@@ -84,8 +84,7 @@ const getPackageKeys = (
 const getSelfCallKeys = (
   account: Address,
   data: Hex,
-  depth: number,
-  nonce: bigint
+  depth: number
 ): bigint[] => {
   // Too short for a function: nothing it runs installs anything.
   if (size(data) < 4) return []
@@ -110,7 +109,7 @@ const getSelfCallKeys = (
       }
       return calls.flatMap((call) =>
         isAddressEqual(call.to, account)
-          ? getSelfCallKeys(account, call.data ?? "0x", depth + 1, nonce)
+          ? getSelfCallKeys(account, call.data ?? "0x", depth + 1)
           : []
       )
     }
@@ -142,22 +141,17 @@ const getSelfCallKeys = (
 }
 
 /**
- * The keys a change that ran installs, from its own calldata (what the
- * EntryPoint had the account run), read strictly: an install, removal or
- * execution it can't account for in full, or a call to the account change
- * log that isn't the change's own record, throws
- * `SliceWalletUnreadableInstallError`.
+ * The keys a change installs, from its own calldata (what the EntryPoint
+ * has the account run), read strictly: an install, removal or execution it
+ * can't account for in full throws `SliceWalletUnreadableInstallError`.
  */
 export const getSliceWalletChangeInstallKeys = ({
   callData,
-  nonce,
   sender
 }: {
   callData: Hex
-  /** The operation's own nonce: what its record must carry. */
-  nonce: bigint
   sender: Address
-}) => getSelfCallKeys(sender, callData, 0, nonce)
+}) => getSelfCallKeys(sender, callData, 0)
 
 /**
  * The keys the account's creation installs, from KernelFactory's deploy

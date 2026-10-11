@@ -128,7 +128,7 @@ The retained `factoryVersion` field is a deployment-profile selector, not only a
 
 The Kernel contracts are built from `zerodevapp/kernel` commit `c960b42d2ed4adb0d5328f6e762962debdf8e57a` by `packages/contracts/scripts/build-kernel-release.sh`; see the wallet contracts README. Against that release, a permission's signer install data is `permissionId ‖ execute`, which grants the permission the ERC-7579 `execute` selector alone. ERC-1271 signatures lead with the one-byte validation type: `0x00 ‖ signature` for the passkey root and `0x02 ‖ permissionId ‖ signatures` for a permission, before any ERC-7739 appendix. Kernel and EntryPoint `0.9` accept a validity window strictly after `validAfter` and through `validUntil`, and the session signers refuse to sign at `validAfter`.
 
-Profiles are immutable. A future deployment is added under a new profile ID and new manifest facts; it does not edit r1 or reinterpret a persisted credential. New credentials store the canonical profile ID. Fixed-format recovery codes have no selector field and therefore default to the current profile; this is defaulting, not alias resolution.
+Profiles are immutable. A future deployment is added under a new profile ID and new manifest facts; it does not edit r1 or reinterpret a persisted credential. New credentials store the canonical profile ID. Recovery codes have no selector field and therefore default to the current profile; this is defaulting, not alias resolution.
 
 Recovery restores WebAuthn root authority through the existing timelocked uninstall/install lifecycle. It does not authorize account self-calls, arbitrary module administration, or implementation upgrades. Any future implementation upgrade requires a separate root-authorized ceremony and an independently audited, code-hash-pinned admission target.
 
@@ -158,7 +158,7 @@ The application supplies one to 16 rules built from four templates:
 
 Every grant has one shared UserOperation rate limit (`count` 1–100 and `intervalSec` from 60 seconds through the grant lifetime) and expires within 30 days. The counter counts delegated UserOperations, not inner calls. One-use access is `count: 1` with an interval equal to the requested lifetime. The wallet keeps one active grant for each exact origin, account, and chain; rotation replaces that grant and revocation disables it onchain.
 
-The browser key is a non-extractable P-256 key isolated by exact origin, account, chain, and grant kind. Generic execution requires its signature plus the standard Kernel-compatible Call, Timestamp, and Rate Limit policies. The Call Policy validates every leg of an atomic batch against the granted rules; value and amount limits apply per inner call, while the rate limit counts the batch as one UserOperation. The key signs UserOperations only: every grant ends with ZeroDev's Signature policy, installed with no caller listed, so the account's ERC-1271 answer to any message or typed data signed with the key (a token permit, an off-chain order) is invalid. `assertWalletPermissionSignsNoMessages` refuses to build a grant without it; messages are signed by the passkey. The consent ceremony displays the canonical origin, chain, expiry, raw target/token and recipient/spender addresses, maximum amount, operation, and rate. The app never supplies a signer, permission ID, policy hash, enable signature, or UserOperation. Registry metadata is not execution authority, so an already installed, locally hydrated grant remains usable through an auth-registry outage.
+The browser key is a non-extractable P-256 key isolated by exact origin, account, chain, and grant kind. Generic execution requires its signature plus the standard Kernel-compatible Call, Timestamp, and Rate Limit policies. The Call Policy validates every leg of an atomic batch against the granted rules; value and amount limits apply per inner call, while the rate limit counts the batch as one UserOperation. The key signs UserOperations only: every app grant ends with `DenySignaturePolicy`, a Slice policy without state or configuration that passes every operation and refuses every signature request, so the account's ERC-1271 answer to any message or typed data signed with the key (a token permit, an off-chain order) is invalid. `assertWalletPermissionSignsNoMessages` refuses to build a grant whose policies would let a message through; messages are signed by the passkey. The consent ceremony displays the canonical origin, chain, expiry, raw target/token and recipient/spender addresses, maximum amount, operation, and rate. The app never supplies a signer, permission ID, policy hash, enable signature, or UserOperation. Registry metadata is not execution authority, so an already installed, locally hydrated grant remains usable through an auth-registry outage.
 
 ### Capability discovery and errors
 
@@ -306,7 +306,7 @@ Checkout allowances use canonical unsigned 128-bit micro-USD strings and either 
 
 ## Recovery
 
-Recovery secrets remain exclusively in the user-held recovery code or encrypted bundle. Recovery can rotate control after its timelock even when hosted wallet services and their databases are unavailable; it does not reverse confirmed transactions. After control is restored, the recovered root can revoke both generic and Slice service permissions onchain, and registry reconciliation records the resulting lifecycle state when services return.
+A recovery key exists only in the recovery code its owner keeps (`encodeSliceWalletRecoveryCode`): `SLW-` and base32 groups holding the chain it was made on, the account and its number, the key, the id hash and public key of the passkey the account was created with, a checksum, and, for a key made for an existing account, the account's creation installs. A recovery wallet keeps its own key. Recovery can rotate control after its timelock even when hosted wallet services and their databases are unavailable; it does not reverse confirmed transactions. After control is restored, the recovered root can revoke both generic and Slice service permissions onchain, and registry reconciliation records the resulting lifecycle state when services return.
 
 ### Every chain at once
 
@@ -322,7 +322,7 @@ The recovery permission's id is the first 4 bytes of a hash of its configuration
 
 Each request runs on a nonce key of its own. Kernel's nonce is `[1 byte mode | 1 byte type | 20 bytes validation id | 2 bytes nonce key | 8 bytes sequence]`: every 2-byte nonce key is a separate sequence of the recovery permission, starting at 0. A request draws a few random keys (1 to 65,535), reads where each stands on every chain in that same batch and takes the first one unused everywhere (`getSliceWalletRecoveryNonceKey`). Its proposal is then at sequence 0 and its pre-signed execution at 1 on every chain, so one signed proposal and one signed execution serve them all, whatever each chain ran before, and no other request's operations share their nonces. Random keys keep requests prepared apart from colliding; the read is what makes a key usable. Both operations are signed when recovery starts, so finishing asks no guardian again.
 
-Two things can still ask for more signatures. Both operations name the permission id, in their nonce and in the proposal they record, so chains that hold the guardians under another generation (set up again on some chains only) take a request of their own: another key, another pair of operations. And a guardian signature names its signer's configuration epoch, so chains at another epoch take the same two operations, on the same key, under signatures of their own.
+Two things can still ask for more signatures. Both operations name the permission id, in their nonce and in the proposal they record, so chains that hold the guardians under another generation (set up again on some chains only) take a request of their own: another key, another pair of operations. And a guardian signature names its signer's configuration epoch, which the signer raises at each install, so chains at another epoch take the same two operations, on the same key, under signatures of their own. CallPolicy installs a permission id once per chain, so an installed recovery permission stands at epoch 1 on every chain and nothing Slice ID does leads to this second case; the runtime handles it all the same.
 
 The payer, the recovery key itself or a key the host keeps in the page for a wallet guardian, deploys missing accounts from their original creation material and sends each operation with `handleOps`. The session journals every request before signing it, so retries and approval collections reuse the original hashes on unfinished chains. A guardian below the threshold collects the others' approvals through `approve`. Each chain keeps its own proposal and waiting period; a step completes when every chain the recovery runs on has completed it. A signed finish can be shared for anyone to send after the delay.
 
@@ -332,12 +332,15 @@ Any of the account's passkeys can stop a request during its waiting period. A st
 
 An owner's own account changes (`syncSliceWalletAccountChanges`) reach a lagging chain from kept signed operations: a replay simulation reports each operation and skips what EntryPoint refuses, and a chain the kept operations don't bring to the reference is `pending`, never `diverged`.
 
-The recovery application is designed to be downloaded as a reproducible,
-checksummed release artifact and served from localhost without `id.slice.so`.
-The locally served artifact is the preferred recovery surface because a hosted
-copy can access decrypted recovery material. Production releases that change
-the root ceremony, signer frame, co-signer, or recovery application require
-independent two-person approval.
+Slice ID's `/recover` page and the self-hosted recovery application
+(`apps/recovery`) run this same runtime. The application is downloaded as a
+reproducible, checksummed release artifact and served from localhost: it
+recovers the account on the RPCs its user enters, without `id.slice.so`, which
+it needs only to hand the recovered account to a Slice ID passkey. It is for
+someone who would rather not enter a recovery key on a hosted page, which can
+read what is typed into it, or for when that page is unavailable. Production
+releases that change the root ceremony, signer frame, co-signer, or recovery
+application require independent two-person approval.
 
 ## Chain-backed tests
 

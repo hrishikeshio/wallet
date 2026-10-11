@@ -1,13 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import { toHex } from "viem"
 import type { SliceWalletRecoveryGuardians } from "../protocol/index"
-import { getKernelPermissionNonceKey } from "../protocol/kernel"
 import {
-  buildRecoveryRotationCalls,
-  getSliceWalletRecoveryNonceKey,
-  prepareSliceWalletRecoveryExecution,
-  prepareSliceWalletRecoveryProposal
-} from "../recovery"
+  getKernelPermissionNonceKey,
+  sliceWalletKernelV4Ep09R1DeploymentProfileId
+} from "../protocol/kernel"
+import { getSliceWalletRecoveryNonceKey } from "../recovery"
+import { getSliceWalletRecoveryRequestOperations } from "../recoveryRequest"
 import { serializeSliceWalletReplayableUserOperation } from "../rotation/serialization"
 import type {
   SliceWalletRecoverySession,
@@ -76,22 +75,20 @@ const createRequest = (
     requestKey?: bigint
   } = {}
 ): SliceWalletRecoverySessionRequest => {
-  const { groups, proposal } = prepareSliceWalletRecoveryProposal({
-    account,
-    calls: buildRecoveryRotationCalls(replacement),
-    chainIds,
-    nonce:
-      getSliceWalletRecoveryNonceKey({ permissionId: id, requestKey }) << 64n,
-    permissionId: id
-  })
-  const [execution] = prepareSliceWalletRecoveryExecution({
-    account,
-    chainIds,
-    proposal
-  })
-  const [creation] = groups
-  if (creation === undefined || execution === undefined)
-    throw new Error("Expected both operations.")
+  // Built as the runtime builds them, from the request alone.
+  const { creation, execution, proposal } =
+    getSliceWalletRecoveryRequestOperations({
+      account,
+      accountIndex: 0,
+      chainIds,
+      configurationEpoch: 1n,
+      factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
+      finalizer: guardianAddress,
+      nonce:
+        getSliceWalletRecoveryNonceKey({ permissionId: id, requestKey }) << 64n,
+      permissionId: id,
+      replacement
+    })
   return {
     chainIds: creation.chainIds,
     configurationEpoch: "1",
@@ -299,7 +296,9 @@ describe("recovery session checkpoints", () => {
     const [entry] = createSession().accounts
     const [verified] = createSession("verified").accounts
     for (const accounts of [
-      [{ ...entry, requests: [undefined] }],
+      // Serialized without the field: an unverified account with no request.
+      [{ ...entry, requests: undefined }],
+      [{ ...entry, requests: [] }],
       [{ ...verified, requests: [createRequest()] }]
     ])
       expect(

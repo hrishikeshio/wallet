@@ -7,7 +7,7 @@ and scripts needed to reproduce them.
 
 ## Scope
 
-This project builds six Slice-owned contracts:
+This project builds seven Slice-owned contracts:
 
 - `AuthorizationRevocationRegistry`: issuer-scoped revocation IDs and monotonic
   epochs for ERC-8128 delegation profiles.
@@ -24,6 +24,8 @@ This project builds six Slice-owned contracts:
 - `DenySignaturePolicy`: passes every user operation and refuses every
   ERC-1271 signature, with no state and no configuration. See
   [App grants sign no messages](#app-grants-sign-no-messages).
+- `DelegationVerifier`: stateless verification of ERC-8395 grant proofs, with
+  its own notes in [`src/verification/README.md`](./src/verification/README.md).
 
 It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
 from the pinned commit without source changes, compiled with this project's
@@ -221,24 +223,48 @@ the stake; for the multisig it prints the two calls the multisig must send.
 `scripts/deploy-wallet-contracts.sh` runs it on every supported chain once
 `contracts.sliceStaker.owner` is set.
 
-## Account state and pending work
+## How the wallet reads and uses these contracts
 
-Recovery reads the current root, installed recovery authority, guardian
-membership, timelock configuration, signer epoch and operation nonce through
-bounded RPC batches on each home chain. It does not reconstruct account history
-or require equal nonces. Chains with different signing contexts receive
-independently signed proposals and executions for the same replacement root.
-Conflicting guardian or timelock configuration is flagged for alignment under
-the authority that actually controls each chain.
+Everything the wallet decides about an account comes from the chain's current
+state, read through the contracts' own views with a fixed number of calls. It
+queries no event log, and chains need not share a history or nonces.
 
-The authenticated ID registry stores account creation material and signed
-pending operations, so another device can resume approved work. It does not
-mirror current onchain state. Replaying an already-signed operation still needs
-the nonce that signature approved. A recovery request runs on an unused nonce
-key of its own: its proposal at sequence 0 and its execution at 1, on every
-chain. No additional event emitter, running hash or event indexer is needed
-for this model. See
-[`plan_slice-id-state-alignment.md`](../../../plans/plan_slice-id-state-alignment.md).
+- **What is live.** Kernel's `validationInfo` says whether a permission is
+  installed, with which signer and policies. A module's own storage for a
+  permission Kernel no longer holds gives no authority and is ignored (see
+  [A permission id is installed once](#a-permission-id-is-installed-once)).
+- **The recovery method.** Its permission id commits to the call rules, the
+  timelock settings, the guardians and a generation from 0 to 7, the number of
+  the setup of that exact configuration. An account is created with
+  generation 0, and a method that returns installs under its next one.
+  Nothing lists an account's permissions, so each read asks about all eight
+  generations in one call per chain. Setting a method up reads
+  `validationInfo`, `CallPolicy.status`, `TimelockPolicy.timelockConfig` and
+  `WeightedECDSASigner.weightedStorage` to find a generation the account
+  holds or never used. Recovering reads `validationInfo`, `timelockConfig`,
+  `weightedStorage`, `configurationEpoch` and each expected guardian's entry,
+  and walks the whole guardian list so an extra guardian cannot hide.
+- **A recovery request.** Kernel's nonce for a permission has a 2-byte key
+  that only separates EntryPoint sequences. A request takes a key from 1 to
+  65,535 that `EntryPoint.getNonce` shows unused on every chain, and signs
+  its two operations in Kernel's replayable mode, which leaves the chain id
+  out of the signed hash: the account's `createProposal` at sequence 0 and
+  the root rotation it proposes at sequence 1. One guardian signature for
+  each therefore serves every chain that holds the method under the same id,
+  whatever each chain ran before. A chain that holds it under another
+  generation takes a request of its own. A chain whose recovery is other
+  guardians is left alone: nothing gives one chain's guardians authority on
+  another.
+- **Stopping a request.** The account calls `EntryPoint.incrementNonce` twice
+  on the request's key, so the sequence passes 1 on every chain whether or
+  not the proposal reached it and neither signed operation can validate
+  again, and `TimelockPolicy.cancelProposal` where a proposal is pending.
+- **The account's own changes** (a passkey added or removed, recovery set or
+  removed) are replayable operations of the root or of a device passkey. The
+  ID registry keeps their signed bytes so another device can send one to a
+  chain that has not run it. The registry mirrors no onchain state and cannot
+  forge an operation: each chain validates what it runs, at the nonce the
+  signature covers.
 
 ## App grants sign no messages
 
@@ -283,7 +309,7 @@ build an app grant without it (`assertWalletPermissionSignsNoMessages`).
 - **Request authentication.** An ERC-8128 session still signs delegated HTTP
   requests with its own key; it does not need to sign arbitrary messages as the
   account through ERC-1271.
-- **Verification.** `test/SignaturePolicy/SignaturePolicyKernel.t.sol` runs the
+- **Verification.** `test/DenySignaturePolicy/DenySignaturePolicyKernel.t.sol` runs the
   grant through Kernel v4 and EntryPoint v0.9 against the same grant without
   the policy: every form Kernel takes a signature in is refused (personal,
   typed and chain-agnostic, each also inside ERC-6492), the root and device

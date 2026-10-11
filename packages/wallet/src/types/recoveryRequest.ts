@@ -116,10 +116,9 @@ export type SliceWalletRecoveryRequestChainState = {
 /**
  * Where a request stands across every chain it runs on: `open` to approve,
  * or why there is nothing to approve:
- * - `scope`: the request doesn't cover exactly every chain of its
- *   environment. Approvals are replayable, so they hold on every chain where
- *   the account exists: one checked on fewer chains than that would be
- *   consented to on fewer than it grants.
+ * - `scope`: the request names a chain the checking page doesn't serve, so
+ *   it can't be read there. A request may cover fewer chains than the page
+ *   serves: a recovery runs where the guardians are the account's recovery.
  * - `cancelled`, `executed`, `proposed`: as on any one chain.
  * - `stale`: the guardians or the waiting period changed since the request.
  * - `foreign`: the request names a non-guardian as asking.

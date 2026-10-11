@@ -51,8 +51,8 @@ import {
   getSliceWalletChangeInstallKeys,
   getSliceWalletCreationInstallKeys
 } from "./installs"
-import { getSliceWalletRotationEntryBurns } from "./log"
 import {
+  getSliceWalletRotationEntryBurns,
   getSliceWalletRotationNonceKey,
   isSliceWalletChangeCallData
 } from "./operation"
@@ -259,7 +259,6 @@ export const getSliceWalletAccountChangeScope = ({
     addKey(splitKernelNonce(nonce).key)
     for (const key of getSliceWalletChangeInstallKeys({
       callData,
-      nonce,
       sender: account
     }))
       addKey(key)

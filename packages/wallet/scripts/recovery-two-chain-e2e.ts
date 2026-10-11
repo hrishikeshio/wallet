@@ -31,10 +31,11 @@
  * 2. Two wallets, both needed: the asking wallet only signs, a key in the
  *    page pays; the account is deployed on both chains before the other
  *    guardian approves.
- * 3. The same guardians set again on one chain: its signer stands at
- *    another configuration epoch, so the request's two operations are
- *    signed once per epoch, on the same key. Each chain takes its own
- *    epoch's signature and refuses the other's.
+ * 3. The same guardians set again on one chain: a removed permission id is
+ *    never installed again, so they come back there under the next
+ *    generation of their permission, another id than on the other chain.
+ *    Each id takes a request of its own (its own key and two operations),
+ *    and each chain refuses the other id's operations.
  */
 
 import {
@@ -809,8 +810,8 @@ let keyRecovery: {
     "✓ two requests waited at once on their own keys: replays took nothing from either, and the second was stopped by its own key"
   )
 
-  // The recovered passkey changes the root on both chains with one
-  // signature, on top of the log that holds the recovery.
+  // The recovered passkey changes the root on both chains at each chain's
+  // live root nonce: one signature where the nonces match.
   const next = await generateSliceWalletP256KeyPair()
   await changeRoot({
     account,

@@ -1,11 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import type { Address, Hex } from "viem"
-import {
-  buildRecoveryRotationCalls,
-  getSliceWalletRecoveryNonceKey,
-  prepareSliceWalletRecoveryExecution,
-  prepareSliceWalletRecoveryProposal
-} from "../recovery"
+import { sliceWalletKernelV4Ep09R1DeploymentProfileId } from "../protocol/kernel"
+import { getSliceWalletRecoveryNonceKey } from "../recovery"
+import { getSliceWalletRecoveryRequestOperations } from "../recoveryRequest"
 import { parseSliceWalletUncompressedPublicKey } from "../rootValidator"
 import { serializeSliceWalletReplayableUserOperation } from "../rotation/serialization"
 import type {
@@ -47,28 +44,26 @@ const createRequest = (
   owner: Address,
   replacement: { credentialIdHash: Hex; credentialPublicKey: Hex }
 ): SliceWalletRecoverySessionRequest => {
-  const { groups, proposal } = prepareSliceWalletRecoveryProposal({
-    account: owner,
-    calls: buildRecoveryRotationCalls({
-      credentialIdHash: replacement.credentialIdHash,
-      publicKey: replacement.credentialPublicKey
-    }),
-    chainIds: [1, 8453],
-    nonce:
-      getSliceWalletRecoveryNonceKey({
-        permissionId: "0x12345678",
-        requestKey: 0x51c3n
-      }) << 64n,
-    permissionId: "0x12345678"
-  })
-  const [execution] = prepareSliceWalletRecoveryExecution({
-    account: owner,
-    chainIds: [1, 8453],
-    proposal
-  })
-  const [creation] = groups
-  if (creation === undefined || execution === undefined)
-    throw new Error("Expected both operations.")
+  // Built as the runtime builds them, from the request alone.
+  const { creation, execution, proposal } =
+    getSliceWalletRecoveryRequestOperations({
+      account: owner,
+      accountIndex: 0,
+      chainIds: [1, 8453],
+      configurationEpoch: 1n,
+      factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
+      finalizer: sibling,
+      nonce:
+        getSliceWalletRecoveryNonceKey({
+          permissionId: "0x12345678",
+          requestKey: 0x51c3n
+        }) << 64n,
+      permissionId: "0x12345678",
+      replacement: {
+        credentialIdHash: replacement.credentialIdHash,
+        publicKey: replacement.credentialPublicKey
+      }
+    })
   return {
     chainIds: creation.chainIds,
     configurationEpoch: "1",

@@ -72,10 +72,10 @@ import {
 // through. On those alone an app grant's key would sign any message for the
 // account (a token permit, an off-chain order), outside its call rules and
 // its validity window. The guard is `assertWalletPermissionSignsNoMessages`:
-// `toWalletPermissionPolicies` ends every app grant with SignaturePolicy, no
-// caller listed, and refuses to build a grant whose key could sign. The last
-// tests run every permission builder through it: only a device passkey's
-// permission signs messages for the account.
+// `toWalletPermissionPolicies` ends every app grant with DenySignaturePolicy,
+// which takes no configuration, and refuses to build a grant whose key could
+// sign. The last tests run every permission builder through it: only a
+// device passkey's permission signs messages for the account.
 
 const chainId = 8453
 const account = "0x2222222222222222222222222222222222222222" as Address

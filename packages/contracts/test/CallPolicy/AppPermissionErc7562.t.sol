@@ -139,7 +139,7 @@ contract AppPermissionErc7562Test is AppGrantFixture {
 
     /// @dev DenySignaturePolicy touches no storage at all.
     function _assertStateless(Vm.DebugStep[] memory steps, address account) private view {
-        Erc7562Trace.Report memory report = _assertFollowsTheRules(steps, account, address(signaturePolicy), false);
+        Erc7562Trace.Report memory report = _assertFollowsTheRules(steps, account, address(denySignaturePolicy), false);
         assertEq(report.reads, 0);
     }
 }

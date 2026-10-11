@@ -11,10 +11,10 @@ import type {
   SliceWalletStoredAccountChange
 } from "../types/rotation"
 import { getSliceWalletChangeInstallKeys } from "./installs"
-import { getSliceWalletRotationEntryBurns } from "./log"
 import {
   adaptSliceWalletReplayableSignature,
   assertSliceWalletReplayableUserOperation,
+  getSliceWalletRotationEntryBurns,
   getSliceWalletRotationGroup,
   sliceWalletRotationGroups
 } from "./operation"

@@ -19,8 +19,8 @@ import {
   SliceWalletRotationRelayRequiredError,
   SliceWalletRotationUnfundedError
 } from "./errors"
-import { getSliceWalletRotationEntryBurns } from "./log"
 import {
+  getSliceWalletRotationEntryBurns,
   getSliceWalletRotationGroup,
   getSliceWalletRotationNonceKey,
   getSliceWalletRotationOperation

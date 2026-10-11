@@ -23,7 +23,7 @@ import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
 ///      wallet's parameter conditions (equal 0, greater_than 1, less_than_or_equal 4, not_equal 5),
 ///      TimestampPolicy's validity window and RateLimitPolicy's spaced, finite budget
 ///      (kernel-7579-plugins 00746ff5), then Slice's DenySignaturePolicy, signed by a session key
-///      through PR #61's WebAuthnSigner. test/SignaturePolicy covers the messages that last policy
+///      through PR #61's WebAuthnSigner. test/DenySignaturePolicy covers the messages that last policy
 ///      keeps the key from signing, and AppPermissionRevocation.t.sol what revoking the grant ends.
 contract AppPermissionKernelTest is KernelV4Harness {
     bytes4 private constant APP_ID = 0xa9910001;
@@ -38,7 +38,7 @@ contract AppPermissionKernelTest is KernelV4Harness {
     CallPolicy private callPolicy;
     TimestampPolicy private timestampPolicy;
     RateLimitPolicy private rateLimitPolicy;
-    DenySignaturePolicy private signaturePolicy;
+    DenySignaturePolicy private denySignaturePolicy;
     WebAuthnSigner private webAuthnSigner;
     CallRecorder private recorder;
     KernelInstall[] private packages;
@@ -54,7 +54,7 @@ contract AppPermissionKernelTest is KernelV4Harness {
         callPolicy = new CallPolicy();
         timestampPolicy = new TimestampPolicy();
         rateLimitPolicy = new RateLimitPolicy();
-        signaturePolicy = new DenySignaturePolicy();
+        denySignaturePolicy = new DenySignaturePolicy();
         webAuthnSigner = new WebAuthnSigner();
         recorder = new CallRecorder();
         validAfter = uint48(block.timestamp);
@@ -64,7 +64,7 @@ contract AppPermissionKernelTest is KernelV4Harness {
         packages.push(_policyInstall(APP_ID, address(callPolicy), _callRules()));
         packages.push(_policyInstall(APP_ID, address(timestampPolicy), abi.encode(validAfter, validUntil)));
         packages.push(_policyInstall(APP_ID, address(rateLimitPolicy), abi.encodePacked(INTERVAL, COUNT, validAfter)));
-        packages.push(_policyInstall(APP_ID, address(signaturePolicy), ""));
+        packages.push(_policyInstall(APP_ID, address(denySignaturePolicy), ""));
         packages.push(_signerInstall(APP_ID, address(webAuthnSigner), _webAuthnInstallData(SESSION_KEY)));
         account = _accountAddress(packages, 0);
         kernelFactory.deploy(packages, 0);

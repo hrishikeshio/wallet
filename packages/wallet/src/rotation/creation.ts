@@ -81,15 +81,16 @@ export class SliceWalletAccountCreationError extends Error {
 /**
  * Refuses a creation unless it is exactly KernelFactory's `deploy` on this
  * chain, for a Slice account whose root is the WebAuthn root validator, and
- * derives the account it names. A log, cached or rebuilt, is not trusted:
- * whoever sends this call signs it with their own key.
+ * derives the account it names. A creation read from storage, a link or a
+ * registry answer is not trusted: whoever sends this call signs it with
+ * their own key.
  */
 export const assertSliceWalletAccountCreation = ({
   account,
   chainId,
   creation
 }: {
-  /** The account the log belongs to. */
+  /** The account the creation must derive. */
   account: Address
   chainId: number
   creation: SliceWalletAccountCreation

@@ -1,12 +1,14 @@
 import {
   type Address,
   decodeAbiParameters,
+  decodeFunctionData,
   encodeAbiParameters,
   getAddress,
   type Hex,
   isAddressEqual
 } from "viem"
 import {
+  entryPoint09Abi,
   getUserOperationHash,
   type UserOperation
 } from "viem/account-abstraction"
@@ -46,7 +48,10 @@ export const getSliceWalletRotationNonceKey = (
         replayable: true
       })
 
-/** Encodes an atomic account change without a separate logging call. */
+/**
+ * An account change's call data: the atomic batch of its calls, for a
+ * replayable nonce.
+ */
 export const encodeSliceWalletChangeCallData = ({
   calls,
   nonce
@@ -78,6 +83,35 @@ export const isSliceWalletChangeCallData = ({
   } catch {
     return false
   }
+}
+
+/**
+ * The EntryPoint keys an entry burns: its calls to EntryPoint's
+ * `incrementNonce`, which advance the account's own sequence on that key
+ * without an operation (a stopped recovery request's signed operations die
+ * so).
+ */
+export const getSliceWalletRotationEntryBurns = (
+  entry: Pick<SliceWalletRotationEntry, "callData">
+): bigint[] => {
+  let calls: ReturnType<typeof decodeKernelCalls>
+  try {
+    calls = decodeKernelCalls(entry.callData)
+  } catch {
+    return []
+  }
+  return calls.flatMap((call) => {
+    if (!isAddressEqual(call.to, kernelEntryPoint.address)) return []
+    try {
+      const decoded = decodeFunctionData({
+        abi: entryPoint09Abi,
+        data: call.data ?? "0x"
+      })
+      return decoded.functionName === "incrementNonce" ? [decoded.args[0]] : []
+    } catch {
+      return []
+    }
+  })
 }
 
 /**

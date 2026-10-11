@@ -44,9 +44,11 @@ export type SliceWalletRecoverySiblingPhase =
   | "verified"
 
 /**
- * What a recovery's execution is keyed by on every chain (TimelockPolicy's
- * proposal): its calls, its nonce as a decimal string (sequence 1 of the
- * request's own key), and the recovery permission. The same on every chain.
+ * What a recovery's execution is keyed by (TimelockPolicy's proposal): its
+ * calls, its nonce as a decimal string (sequence 1 of the request's own
+ * key), and the recovery permission. The same on every chain that holds the
+ * guardians under this permission id; chains that hold them under another
+ * generation have a record of their own.
  */
 export type SliceWalletRecoveryProposalRecord = {
   callData: Hex
@@ -130,7 +132,10 @@ export type SliceWalletRecoverySession = {
   signer?: "wallet"
 }
 
-/** A started recovery: its proposal, the same on every chain, and what it installs. */
+/**
+ * A started recovery: each request's proposal with the chains it is for,
+ * and the passkey it installs.
+ */
 export type SliceWalletPendingRecovery = {
   account: Address
   credentialId: string
@@ -156,8 +161,9 @@ export type SliceWalletPendingIdHandoff = {
   /** `rotated` once the Slice ID passkey is the root on every chain. */
   phase: "registered" | "rotated"
   /**
-   * The recovered root's signed handover to the Slice ID passkey, one
-   * replayable operation for every chain, kept until every chain ran it.
+   * The recovered root's signed handover to the Slice ID passkey: one
+   * replayable operation for each group of chains whose root key stands at
+   * the same nonce, kept until every chain ran it.
    */
   rotations?: readonly {
     chainIds: readonly number[]

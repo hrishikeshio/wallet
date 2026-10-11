@@ -114,7 +114,8 @@ const assertCanonicalEntryPoint = (chainId: number) => {
  * paymaster is involved and an operation lands whatever its fees. Recovery
  * pays this way, from the recovery key or the recovery wallet. Every call it
  * signs goes to Slice's KernelFactory or the canonical EntryPoint, for
- * `account` alone: a forged log can't direct its key elsewhere.
+ * `account` alone: a forged creation or operation can't direct its key
+ * elsewhere.
  */
 export const createSliceWalletEoaRotationPayer = ({
   account,

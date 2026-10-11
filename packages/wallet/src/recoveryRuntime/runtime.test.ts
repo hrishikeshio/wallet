@@ -276,9 +276,8 @@ const createChain = ({
       to: Address
     }
   >()
-  const events: Log[] = []
   const refused: string[] = []
-  /** Each transaction sent: "deploy", "depositTo" or "handleOps". */
+  /** Each transaction sent: "deploy" or "handleOps". */
   const sent: string[] = []
   /** The operations each `handleOps` ran, in order. */
   const operations: SliceWalletReplayableUserOperation[] = []
@@ -582,7 +581,6 @@ const createChain = ({
       }
     } else assertNextNonce()
     transactionCounts.set(from.toLowerCase(), count + 1)
-    events.push(...logs)
     transactions.set(transactionHash, {
       blockNumber,
       from,
@@ -864,7 +862,7 @@ const createChain = ({
     chainId,
     /** Deploys the account as its creation would, before any test step. */
     deploy: () => {
-      events.push(...deploy(keccak256(toHex(`${chainId}:seed-deploy`))))
+      deploy(keccak256(toHex(`${chainId}:seed-deploy`)))
       blockNumber += 1n
     },
     get deployed() {
@@ -877,7 +875,6 @@ const createChain = ({
         toHex(`${chainId}:outside:${blockNumber}`)
       )
       const log = run(userOperation, transactionHash)
-      events.push(log)
       transactions.set(transactionHash, {
         blockNumber,
         from: guardianAddress,
@@ -922,7 +919,7 @@ const createChain = ({
       const transactionHash = keccak256(
         toHex(`${chainId}:replay:${blockNumber}`)
       )
-      events.push(run(userOperation, transactionHash))
+      run(userOperation, transactionHash)
       blockNumber += 1n
     },
     setEpoch: (next: bigint) => {
@@ -1408,12 +1405,7 @@ describe("recovery runtime", () => {
     expect(execution?.callData).toBe(pending.proposals[0]?.callData)
     expect(execution?.nonce).toBe(BigInt(pending.proposals[0]?.nonce))
     expect(readSession(storage)?.accounts[0]?.phase).toBe("rotation_proposed")
-    // Live reads suffice: no historical scan or mirrored chain checkpoint.
-    expect(
-      storage.getItem(
-        `slice-wallet-rotation-checkpoint:${keyAccount.toLowerCase()}:${mainnet.id}`
-      )
-    ).toBeNull()
+    // Live reads suffice: no chain was asked for logs.
     expect(
       chains.every(({ methods }) => !methods.includes("eth_getLogs"))
     ).toBe(true)

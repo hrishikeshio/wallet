@@ -7,13 +7,13 @@ import {
   zeroAddress
 } from "viem"
 import { base, mainnet } from "viem/chains"
-import { kernelEntryPoint, kernelEntryPointNonceAbi } from "../protocol/kernel"
 import {
-  buildRecoveryRotationCalls,
-  getSliceWalletRecoveryNonceKey,
-  prepareSliceWalletRecoveryExecution,
-  prepareSliceWalletRecoveryProposal
-} from "../recovery"
+  kernelEntryPoint,
+  kernelEntryPointNonceAbi,
+  sliceWalletKernelV4Ep09R1DeploymentProfileId
+} from "../protocol/kernel"
+import { getSliceWalletRecoveryNonceKey } from "../recovery"
+import { getSliceWalletRecoveryRequestOperations } from "../recoveryRequest"
 import { serializeSliceWalletReplayableUserOperation } from "../rotation/serialization"
 import type {
   SliceWalletRecoverySession,
@@ -30,28 +30,26 @@ const temporaryCredential = {
 } as const
 /** The request the runtime journaled: one proposal for both chains. */
 const request = ((): SliceWalletRecoverySessionRequest => {
-  const { groups, proposal } = prepareSliceWalletRecoveryProposal({
-    account,
-    calls: buildRecoveryRotationCalls({
-      credentialIdHash: temporaryCredential.credentialIdHash,
-      publicKey: temporaryCredential.credentialPublicKey
-    }),
-    chainIds: [mainnet.id, base.id],
-    nonce:
-      getSliceWalletRecoveryNonceKey({
-        permissionId: "0x12345678",
-        requestKey: 0x51c3n
-      }) << 64n,
-    permissionId: "0x12345678"
-  })
-  const [execution] = prepareSliceWalletRecoveryExecution({
-    account,
-    chainIds: [mainnet.id, base.id],
-    proposal
-  })
-  const [creation] = groups
-  if (creation === undefined || execution === undefined)
-    throw new Error("Expected both operations.")
+  // Built as the runtime builds them, from the request alone.
+  const { creation, execution, proposal } =
+    getSliceWalletRecoveryRequestOperations({
+      account,
+      accountIndex: 2,
+      chainIds: [mainnet.id, base.id],
+      configurationEpoch: 1n,
+      factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
+      finalizer: "0x3333333333333333333333333333333333333333",
+      nonce:
+        getSliceWalletRecoveryNonceKey({
+          permissionId: "0x12345678",
+          requestKey: 0x51c3n
+        }) << 64n,
+      permissionId: "0x12345678",
+      replacement: {
+        credentialIdHash: temporaryCredential.credentialIdHash,
+        publicKey: temporaryCredential.credentialPublicKey
+      }
+    })
   return {
     chainIds: creation.chainIds,
     configurationEpoch: "1",

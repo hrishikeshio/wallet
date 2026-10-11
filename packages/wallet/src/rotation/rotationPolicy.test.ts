@@ -30,7 +30,6 @@ import {
   buildRecoveryProposalCall,
   getSliceWalletRecoveryNonceKey
 } from "../recovery"
-import { encodeSliceWalletChangeCallData } from "./operation"
 
 const sender = "0x7100000000000000000000000000000000000001" as Address
 const chainId = 8453
@@ -134,7 +133,7 @@ const operation = (
   ...extra
 })
 
-/** An operation of exactly `calls`: a recovery's, or a change with no record. */
+/** Whether the rotation admission takes an operation of exactly `calls`. */
 const accepts = (
   calls: readonly Call[],
   nonce = replayableRoot,
@@ -143,22 +142,6 @@ const accepts = (
   isAcceptedSliceRotationUserOperation({
     chainId,
     userOperation: operation(calls, nonce, extra)
-  })
-
-/** A root/device administration envelope, including malformed nonce fixtures. */
-const acceptsChange = (
-  calls: readonly Call[],
-  nonce = replayableRoot,
-  extra: Record<string, Hex> = {}
-) =>
-  isAcceptedSliceRotationUserOperation({
-    chainId,
-    userOperation: {
-      callData: encodeKernelCalls(calls),
-      nonce: numberToHex(nonce),
-      sender,
-      ...extra
-    }
   })
 
 const propose = ({
@@ -207,21 +190,21 @@ describe("replayable rotation nonces", () => {
 })
 
 describe("replayable rotation admission", () => {
-  test("accepts root rotation, recovery and device changes, and cancellation, each with its record", () => {
-    expect(acceptsChange(rootRotation)).toBe(true)
-    expect(acceptsChange([install(recovery)])).toBe(true)
+  test("accepts root rotation, recovery and device changes, and cancellation", () => {
+    expect(accepts(rootRotation)).toBe(true)
+    expect(accepts([install(recovery)])).toBe(true)
     expect(
-      acceptsChange([
+      accepts([
         install(recovery),
         ...encodeKernelPermissionUninstallCalls(sender, device)
       ])
     ).toBe(true)
-    expect(acceptsChange([install(device)])).toBe(true)
-    expect(acceptsChange([cancel])).toBe(true)
+    expect(accepts([install(device)])).toBe(true)
+    expect(accepts([cancel])).toBe(true)
     // A device passkey's own changes, on its permission's key.
-    expect(acceptsChange(rootRotation, replayableDevice)).toBe(true)
+    expect(accepts(rootRotation, replayableDevice)).toBe(true)
     expect(
-      acceptsChange(
+      accepts(
         [
           ...rootRotation,
           ...encodeKernelPermissionUninstallCalls(sender, device)
@@ -229,13 +212,6 @@ describe("replayable rotation admission", () => {
         replayableDevice
       )
     ).toBe(true)
-  })
-
-  test("admits root and device changes without any logging call", () => {
-    expect(accepts(rootRotation)).toBe(true)
-    expect(accepts([install(recovery)])).toBe(true)
-    expect(accepts([install(device)])).toBe(true)
-    expect(accepts([cancel])).toBe(true)
     expect(
       accepts(
         encodeKernelPermissionUninstallCalls(sender, device),
@@ -269,39 +245,37 @@ describe("replayable rotation admission", () => {
   })
 
   test("refuses anything an app is granted, or any other call", () => {
-    for (const admit of [accepts, acceptsChange]) {
-      expect(admit([install(session)])).toBe(false)
-      expect(admit(encodeKernelPermissionUninstallCalls(sender, session))).toBe(
-        false
-      )
-      expect(
-        admit([
-          {
-            data: "0x",
-            to: "0x9999999999999999999999999999999999999999",
-            value: 1n
-          }
-        ])
-      ).toBe(false)
-      // A recovery whose call policy allows more than rotation.
-      expect(
-        admit([
-          install({
-            ...recovery,
-            policies: [
-              { ...recovery.policies[0], data: "0x1234" } as never,
-              recovery.policies[1] as never
-            ]
-          })
-        ])
-      ).toBe(false)
-    }
+    expect(accepts([install(session)])).toBe(false)
+    expect(accepts(encodeKernelPermissionUninstallCalls(sender, session))).toBe(
+      false
+    )
+    expect(
+      accepts([
+        {
+          data: "0x",
+          to: "0x9999999999999999999999999999999999999999",
+          value: 1n
+        }
+      ])
+    ).toBe(false)
+    // A recovery whose call policy allows more than rotation.
+    expect(
+      accepts([
+        install({
+          ...recovery,
+          policies: [
+            { ...recovery.policies[0], data: "0x1234" } as never,
+            recovery.policies[1] as never
+          ]
+        })
+      ])
+    ).toBe(false)
   })
 
   test("refuses a chain-bound or non-canonical key, a deployment or a paymaster", () => {
-    expect(acceptsChange(rootRotation, 0n)).toBe(false)
+    expect(accepts(rootRotation, 0n)).toBe(false)
     expect(
-      acceptsChange(
+      accepts(
         rootRotation,
         getKernelPermissionNonceKey({
           enable: true,
@@ -311,13 +285,13 @@ describe("replayable rotation admission", () => {
       )
     ).toBe(false)
     expect(
-      acceptsChange(rootRotation, replayableRoot, {
+      accepts(rootRotation, replayableRoot, {
         factory: sliceWalletKernelAddresses.factory,
         factoryData: "0x1234"
       })
     ).toBe(false)
     expect(
-      acceptsChange(rootRotation, replayableRoot, {
+      accepts(rootRotation, replayableRoot, {
         paymaster: "0x2222222222222222222222222222222222222222"
       })
     ).toBe(false)
@@ -392,9 +366,8 @@ describe("replayable rotation admission", () => {
         recoveryRequest
       )
     ).toBe(false)
-    // A proposal is its operation's one call, with no value and no record.
+    // A proposal is its operation's one call, with no value.
     expect(accepts([propose(), cancel], recoveryRequest)).toBe(false)
-    expect(acceptsChange([propose()], recoveryRequest)).toBe(true)
     expect(accepts([{ ...propose(), value: 1n }], recoveryRequest)).toBe(false)
     expect(
       accepts([propose()], recoveryRequest, {
@@ -414,23 +387,10 @@ describe("replayable rotation admission", () => {
     expect(cancellation(replayableRoot)).toBe(false)
     expect(cancellation(replayableRecovery)).toBe(false)
     expect(cancellation(recoveryRequest)).toBe(false)
+    // Replayable, it goes through the rotation admission.
+    expect(accepts([cancel])).toBe(true)
     expect(
-      isAcceptedSliceRecoveryCancellationUserOperation({
-        chainId,
-        userOperation: {
-          callData: encodeSliceWalletChangeCallData({
-            calls: [cancel],
-            nonce: replayableRoot
-          }),
-          nonce: numberToHex(replayableRoot),
-          sender
-        }
-      })
-    ).toBe(false)
-    // Replayable, it goes through the rotation admission, with its record.
-    expect(acceptsChange([cancel])).toBe(true)
-    expect(
-      acceptsChange([cancel], replayableRoot, {
+      accepts([cancel], replayableRoot, {
         paymaster: "0x2222222222222222222222222222222222222222"
       })
     ).toBe(false)

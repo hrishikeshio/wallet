@@ -48,7 +48,7 @@ interface IKernelV4Validation {
 ///      operation and refuses every signature. The grant here is the one
 ///      `toWalletPermissionPolicies` builds, through EntryPoint v0.9 `handleOps`; the same key on
 ///      the same policies without DenySignaturePolicy shows what it removes.
-contract SignaturePolicyKernelTest is KernelV4Harness {
+contract DenySignaturePolicyKernelTest is KernelV4Harness {
     enum Form {
         PersonalSign,
         TypedDataSign,
@@ -85,7 +85,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
     CallPolicy private callPolicy;
     TimestampPolicy private timestampPolicy;
     RateLimitPolicy private rateLimitPolicy;
-    DenySignaturePolicy private signaturePolicy;
+    DenySignaturePolicy private denySignaturePolicy;
     SudoPolicy private sudoPolicy;
     WebAuthnSigner private webAuthnSigner;
     CallRecorder private recorder;
@@ -110,10 +110,10 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         (bool deployed,) = DETERMINISTIC_DEPLOYER.call(
             bytes.concat(keccak256("slice.kernel.deny-signature-policy.v1"), type(DenySignaturePolicy).creationCode)
         );
-        signaturePolicy = DenySignaturePolicy(
+        denySignaturePolicy = DenySignaturePolicy(
             vm.parseJsonAddress(vm.readFile("deployments/addresses.json"), ".contracts.denySignaturePolicy.address")
         );
-        require(deployed && address(signaturePolicy).code.length != 0, "DenySignaturePolicy deployment failed");
+        require(deployed && address(denySignaturePolicy).code.length != 0, "DenySignaturePolicy deployment failed");
         validAfter = uint48(block.timestamp);
         validUntil = uint48(block.timestamp + 1 days);
 
@@ -241,7 +241,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
 
         vm.prank(requester);
         assertEq(IKernelV4Validation(account).isValidSignature(message.hash, signature), ERC1271_INVALID);
-        assertEq(signaturePolicy.checkSignaturePolicy(bytes32(APP_ID), requester, message.hash, signature), 1);
+        assertEq(denySignaturePolicy.checkSignaturePolicy(bytes32(APP_ID), requester, message.hash, signature), 1);
     }
 
     /// @dev The key is its own permission's signer and nothing else of the account's.
@@ -317,7 +317,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         assertEq(info.policies[0], address(callPolicy));
         assertEq(info.policies[1], address(timestampPolicy));
         assertEq(info.policies[2], address(rateLimitPolicy));
-        assertEq(info.policies[3], address(signaturePolicy));
+        assertEq(info.policies[3], address(denySignaturePolicy));
 
         // Installed: the next operation carries no approval, and the key signs no message.
         vm.warp(block.timestamp + INTERVAL);
@@ -427,7 +427,7 @@ contract SignaturePolicyKernelTest is KernelV4Harness {
         installs[1] = _policyInstall(id, address(timestampPolicy), abi.encode(validAfter, validUntil));
         installs[2] = _policyInstall(id, address(rateLimitPolicy), abi.encodePacked(INTERVAL, COUNT, validAfter));
         if (refusesSignatures) {
-            installs[3] = _policyInstall(id, address(signaturePolicy), bytes(""));
+            installs[3] = _policyInstall(id, address(denySignaturePolicy), bytes(""));
         }
         installs[installs.length - 1] = _signerInstall(id, address(webAuthnSigner), _webAuthnInstallData(SESSION_KEY));
     }

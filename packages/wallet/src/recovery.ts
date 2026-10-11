@@ -672,56 +672,14 @@ const prepareSliceWalletRecoveryOperationGroups = ({
   })
 
 /**
- * The operation that proposes a recovery on every chain of `chainIds`: at
- * sequence 0 of the request's own key, the account's `createProposal` of
- * `calls` at sequence 1. Its one group's `hash` is what the recovery signer
- * (every guardian) signs once; `attachSliceWalletRecoverySignature` then
- * completes it.
- */
-export const prepareSliceWalletRecoveryProposal = ({
-  account,
-  calls,
-  chainIds,
-  nonce,
-  permissionId
-}: {
-  account: Address
-  /** What the execution will run: the rotation of the root. */
-  calls: readonly SliceWalletRecoveryCall[]
-  chainIds: readonly number[]
-  /** The request's key at sequence 0, unused on every chain. */
-  nonce: bigint
-  permissionId: Hex
-}) => {
-  const request = parseSliceWalletRecoveryNonce(nonce)
-  if (
-    request === null ||
-    request.permissionId.toLowerCase() !== permissionId.toLowerCase()
-  )
-    throw new Error("The recovery nonce belongs to another validation key.")
-  if (request.sequence !== 0n)
-    throw new Error("A recovery request starts its own key's sequence.")
-  const proposal: SliceWalletRecoveryProposal = {
-    callData: encodeKernelCalls(calls),
-    nonce: nonce + 1n
-  }
-  return {
-    groups: prepareSliceWalletRecoveryOperationGroups({
-      account,
-      callData: encodeKernelCalls([
-        buildRecoveryProposalCall({ ...proposal, permissionId })
-      ]),
-      chainIds,
-      nonce
-    }),
-    proposal
-  }
-}
-
-/**
- * The operation that executes a matured proposal on every chain of
- * `chainIds`: exactly the callData and nonce the proposal committed to. It
- * can be signed with the proposal and sent by anyone once the delay passes.
+ * One of a recovery request's two operations for every chain of `chainIds`:
+ * `proposal`'s callData at its nonce, with the recovery gas. For the
+ * execution that is exactly what the proposal committed to: it can be signed
+ * with the proposal and sent by anyone once the delay passes.
+ * `getSliceWalletRecoveryRequestOperations` builds the proposal's own
+ * operation the same way, from its `createProposal` call at the nonce before.
+ * `attachSliceWalletRecoverySignature` completes either with the guardians'
+ * signature.
  */
 export const prepareSliceWalletRecoveryExecution = ({
   account,

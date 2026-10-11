@@ -28,7 +28,7 @@ import type {
  * WeightedECDSASigner (kernel-7579-plugins PR #61, vendored in
  * packages/contracts/wallet) as recovery reads it: its guardian list, kept
  * as a linked list per permission and account, and the configuration epoch
- * every signature binds.
+ * every signature binds. Views only: nothing reads its events.
  */
 export const weightedEcdsaSignerAbi = [
   {
@@ -68,16 +68,6 @@ export const weightedEcdsaSignerAbi = [
     outputs: [{ name: "", type: "uint256" }],
     stateMutability: "view",
     type: "function"
-  },
-  {
-    anonymous: false,
-    inputs: [
-      { indexed: true, name: "guardian", type: "address" },
-      { indexed: true, name: "kernel", type: "address" },
-      { indexed: false, name: "weight", type: "uint24" }
-    ],
-    name: "GuardianAdded",
-    type: "event"
   }
 ] as const
 

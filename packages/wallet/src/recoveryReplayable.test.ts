@@ -8,7 +8,10 @@ import {
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { encodeKernelCalls } from "./kernel/execution"
-import { getKernelPermissionNonceKey } from "./protocol/kernel"
+import {
+  getKernelPermissionNonceKey,
+  sliceWalletKernelV4Ep09R1DeploymentProfileId
+} from "./protocol/kernel"
 import {
   attachSliceWalletRecoverySignature,
   buildRecoveryProposalCall,
@@ -17,9 +20,9 @@ import {
   getSliceWalletRecoveryNonceKey,
   parseSliceWalletRecoveryNonce,
   prepareSliceWalletRecoveryExecution,
-  prepareSliceWalletRecoveryProposal,
   sliceWalletRecoveryOperationGas
 } from "./recovery"
+import { getSliceWalletRecoveryRequestOperations } from "./recoveryRequest"
 import { getSliceWalletReplayableOperationHash } from "./rotation/operation"
 
 const account = "0x7100000000000000000000000000000000000001" as Address
@@ -28,10 +31,27 @@ const requestKey = 0x2a17n
 const nonce =
   getSliceWalletRecoveryNonceKey({ permissionId, requestKey }) << 64n
 const chainIds = [1, 10, 8453, 42_161]
-const calls = buildRecoveryRotationCalls({
+const replacement = {
   credentialIdHash: pad("0x01", { size: 32 }),
   publicKey: `0x04${"11".repeat(64)}`
-})
+} as const
+const calls = buildRecoveryRotationCalls(replacement)
+/** A request's two operations, built as the recovery runtime builds them. */
+const operationsOf = (
+  request: { chainIds?: readonly number[]; nonce?: bigint } = {}
+) =>
+  getSliceWalletRecoveryRequestOperations({
+    account,
+    accountIndex: 0,
+    chainIds,
+    configurationEpoch: 1n,
+    factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
+    finalizer: "0x7200000000000000000000000000000000000002",
+    nonce,
+    permissionId,
+    replacement,
+    ...request
+  })
 const signerSignature = pad("0x1b", { size: 65 })
 
 const decodeSignature = (signature: Hex) =>
@@ -90,15 +110,7 @@ describe("replayable recovery", () => {
       requestKey
     })
     for (const invalid of [0n, changeKey << 64n, other << 64n, nonce | 29n])
-      expect(() =>
-        prepareSliceWalletRecoveryProposal({
-          account,
-          calls,
-          chainIds,
-          nonce: invalid,
-          permissionId
-        })
-      ).toThrow()
+      expect(() => operationsOf({ nonce: invalid })).toThrow()
   })
 
   test("a stop burns the request's key twice: past its execution wherever it stands", () => {
@@ -114,28 +126,17 @@ describe("replayable recovery", () => {
         functionName: "incrementNonce"
       })
     }
-    // Sequence 0 (the proposal never ran) and 1 (it ran) both end past 1.
-    for (const standing of [0n, 1n])
-      expect(standing + BigInt(burns.length)).toBeGreaterThan(1n)
   })
 
   test("a proposal is the account's createProposal of the next nonce, at the next nonce", () => {
-    const { groups, proposal } = prepareSliceWalletRecoveryProposal({
-      account,
-      calls,
-      chainIds,
-      nonce,
-      permissionId
-    })
+    const { creation: group, proposal } = operationsOf()
     const key = getSliceWalletRecoveryNonceKey({ permissionId, requestKey })
     expect(proposal).toEqual({
       callData: encodeKernelCalls(calls),
       nonce: (key << 64n) | 1n
     })
     // One signature for every chain, Ethereum included.
-    expect(groups.map(({ chainIds }) => chainIds)).toEqual([chainIds])
-    const [group] = groups
-    if (group === undefined) throw new Error("missing group")
+    expect(group.chainIds).toEqual(chainIds)
     expect(group.userOperation.nonce).toBe(key << 64n)
     expect(group.userOperation.callData).toBe(
       encodeKernelCalls([
@@ -148,33 +149,14 @@ describe("replayable recovery", () => {
   })
 
   test("both operations are free for the account, with fixed limits", () => {
-    const { groups, proposal } = prepareSliceWalletRecoveryProposal({
-      account,
-      calls,
-      chainIds,
-      nonce,
-      permissionId
-    })
-    const executions = prepareSliceWalletRecoveryExecution({
-      account,
-      chainIds,
-      proposal
-    })
-    for (const { userOperation } of [...groups, ...executions]) {
+    const { creation, execution } = operationsOf()
+    for (const { userOperation } of [creation, execution]) {
       expect(userOperation).toMatchObject(sliceWalletRecoveryOperationGas)
     }
   })
 
   test("attaching leaves both policy slots empty and the hash alone", () => {
-    const { groups } = prepareSliceWalletRecoveryProposal({
-      account,
-      calls,
-      chainIds,
-      nonce,
-      permissionId
-    })
-    const [group] = groups
-    if (group === undefined) throw new Error("missing group")
+    const { creation: group } = operationsOf()
     const signed = attachSliceWalletRecoverySignature({
       signerSignature,
       userOperation: group.userOperation
@@ -188,13 +170,7 @@ describe("replayable recovery", () => {
   })
 
   test("an execution runs exactly the proposal", () => {
-    const { proposal } = prepareSliceWalletRecoveryProposal({
-      account,
-      calls,
-      chainIds,
-      nonce,
-      permissionId
-    })
+    const { proposal } = operationsOf()
     const groups = prepareSliceWalletRecoveryExecution({
       account,
       chainIds,
@@ -208,14 +184,8 @@ describe("replayable recovery", () => {
   })
 
   test("development and production chains never share an operation", () => {
-    expect(() =>
-      prepareSliceWalletRecoveryProposal({
-        account,
-        calls,
-        chainIds: [8453, 31_337],
-        nonce,
-        permissionId
-      })
-    ).toThrow()
+    expect(() => operationsOf({ chainIds: [8453, 31_337] })).toThrow(
+      "A change can't span development and production chains."
+    )
   })
 })

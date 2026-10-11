@@ -382,8 +382,7 @@ const createAccountModel = (account: Address) => {
         if (proposal?.status !== 1) revert("ProposalNotPending")
         if (proposal !== undefined) proposal.status = 3
       }
-      // Any other call (the change log's record among them) keeps no state
-      // an account change reads.
+      // Any other call keeps no state an account change reads.
     }
   }
 

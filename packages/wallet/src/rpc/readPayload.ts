@@ -9,9 +9,10 @@ const allowedRpcMethods = new Set([
   "eth_blockNumber",
   "eth_call",
   "eth_chainId",
-  // Recovery: a recovery key's own transactions (its nonce, gas, and only an
-  // EntryPoint deposit or handleOps). No log query: nothing here scans a
-  // chain, and `eth_getLogs` is refused whatever its range.
+  // Recovery: a payer's own transactions (its nonce, gas, and only an
+  // EntryPoint deposit or handleOps, or KernelFactory's deployment of a
+  // Slice account). No log query: nothing here scans a chain, and
+  // `eth_getLogs` is refused whatever its range.
   "eth_estimateGas",
   "eth_getBalance",
   "eth_getBlockByNumber",
