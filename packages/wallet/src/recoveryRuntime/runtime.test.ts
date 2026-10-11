@@ -1190,6 +1190,68 @@ describe("recovery runtime", () => {
     )
   })
 
+  it("recovers with a replacement key using original creation after root rotation", async () => {
+    const originalGuardians = createSliceWalletRecoveryKeyGuardians(
+      "0x4444444444444444444444444444444444444444"
+    )
+    const original = await buildRecoveryPermissionInitConfig({
+      chainId: base.id,
+      recoveryGuardians: originalGuardians
+    })
+    const account = await predictSliceWalletKernelAccountAddress({
+      chainId: base.id,
+      credential,
+      recoveryGuardians: originalGuardians
+    })
+    const code = encodeSliceWalletRecoveryCode({
+      account,
+      accountIndex: 0,
+      chainId: base.id,
+      credentialIdHash: credential.credentialIdHash,
+      credentialPublicKey: credential.publicKey,
+      initConfig: original.initConfig,
+      recoveryPrivateKey
+    })
+    const permissionId = await permissionIdOf(keyGuardians)
+    const chains = [mainnet.id, base.id].map((chainId) =>
+      createChain({
+        account,
+        chainId,
+        creationGuardians: originalGuardians,
+        now: 1_000n,
+        permissionId
+      })
+    )
+    for (const chain of chains) {
+      chain.deploy()
+      chain.setGuardians(keyGuardians)
+      chain.include(
+        createRootChanges(account)({
+          calls: buildRecoveryRotationCalls({
+            credentialIdHash: `0x${"66".repeat(32)}`,
+            publicKey: `0x04${"77".repeat(64)}`
+          }),
+          fee: false
+        })
+      )
+    }
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains),
+      source: { ...keySource, recoveryCode: code }
+    })
+    await runtime.propose()
+    advanceAll(chains, delay + 10n)
+    await runtime.execute()
+    expect((await runtime.getStatus()).recoveredRoot?.account).toBe(account)
+    for (const chain of chains)
+      expect(chain.root).toEqual(
+        parseSliceWalletUncompressedPublicKey(replacement.publicKey)
+      )
+    expect(
+      chains.every(({ methods }) => !methods.includes("eth_getLogs"))
+    ).toBe(true)
+  })
+
   it("signs independent live nonces and guardian epochs and resumes partial execution", async () => {
     const chains = await createChains({
       account: keyAccount,

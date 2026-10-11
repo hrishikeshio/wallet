@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test"
 import {
   createPublicClient,
   custom,
+  decodeFunctionData,
   encodeFunctionData,
   type Hex,
   pad,
   parseAbi,
   toHex
 } from "viem"
+import { entryPoint09Abi } from "viem/account-abstraction"
 import { base } from "viem/chains"
 import { getSliceWalletDevicePermissionId } from "../deviceValidator"
 import { encodeKernelCalls } from "../kernel/execution"
@@ -34,7 +36,6 @@ import {
 import { parseSliceWalletStoredAccountChanges } from "./candidates"
 import { prepareSliceWalletAccountChange } from "./change"
 import { getSliceWalletRegistryAccountCreation } from "./creation"
-import { SliceWalletRotationForkError } from "./errors"
 import { SliceWalletUnreadableInstallError } from "./installs"
 import {
   buildSliceWalletRotationNonceBurnCall,
@@ -89,6 +90,8 @@ const act = async ({
   credential = first,
   payers,
   pending = [],
+  permissionIds = [],
+  scopeEntries = [],
   unavailable
 }: {
   candidates?: readonly SliceWalletAccountChangeCandidate[]
@@ -96,14 +99,17 @@ const act = async ({
   credential?: ReturnType<typeof passkey>
   payers?: (chain: Chain) => Chain["payer"] | null
   pending?: readonly SliceWalletRotationEntry[]
+  permissionIds?: readonly Hex[]
+  scopeEntries?: readonly SliceWalletRotationEntry[]
   unavailable?: string
 }) => {
   const scope = getSliceWalletAccountChangeScope({
     account,
     creation,
-    entries: [...candidates, ...pending],
+    entries: [...candidates, ...pending, ...scopeEntries],
     permissionIds: [
-      getSliceWalletDevicePermissionId(credential.credentialIdHash)
+      getSliceWalletDevicePermissionId(credential.credentialIdHash),
+      ...permissionIds
     ]
   })
   const states = await Promise.all(
@@ -654,7 +660,7 @@ describe("a chain behind", () => {
     expect(base.methods()).toEqual(["eth_call", "eth_simulateV1", "eth_call"])
   })
 
-  test("mirrors a change whose calls reverted where it first ran", async () => {
+  test("does not replay a reverted change whose current state already matches", async () => {
     const { base, chains, ethereum, optimism, phone } = await setup()
     // Removing a passkey that was never added: mined, and its calls reverted.
     const removal = await signChange({
@@ -665,10 +671,11 @@ describe("a chain behind", () => {
     expect(include(ethereum, removal).success).toBe(false)
     include(optimism, removal)
     const { outcomes } = await act({ candidates: own([removal]), chains })
-    // Base runs the same bytes to the same end: its nonce used, nothing else.
+    // A reverted call changed only the counters, so Base already matches.
     expect(statuses(outcomes)).toEqual(["synced", "synced", "synced"])
-    expect(outcomes[2]?.reverted).toEqual([0])
-    expect(base.sentCount()).toBe(1)
+    expect(outcomes[2]?.reverted).toBeUndefined()
+    expect(base.sentCount()).toBe(0)
+    expect(base.methods()).toEqual(["eth_call"])
   })
 
   test("that another device brought up meanwhile, with its own copy, reads synced", async () => {
@@ -705,6 +712,7 @@ describe("a chain behind", () => {
     include(optimism, install)
     const { outcomes } = await act({
       chains,
+      permissionIds: [device(0x22).permissionId],
       unavailable: "Slice ID couldn't read the account's stored changes."
     })
     expect(statuses(outcomes)).toEqual(["synced", "synced", "pending"])
@@ -805,9 +813,28 @@ describe("a chain behind", () => {
     })
     // Optimism misses all seventeen.
     expect(statuses(outcomes)).toEqual(["synced", "pending", "synced"])
-    expect(outcomes[1]?.error).toContain("more than the 16")
+    expect(outcomes[1]?.error).toContain("8 simulations")
     expect(chains[1]?.sentCount()).toBe(0)
-    expect(chains[1]?.methods()).toEqual(["eth_call"])
+    const simulations = chains[1]?.requests.filter(
+      ({ method }) => method === "eth_simulateV1"
+    )
+    expect(simulations).toHaveLength(sliceWalletAccountChangeReplayAttempts)
+    const parameters = simulations?.[0]?.params as [
+      { blockStateCalls: [{ calls: { data: Hex }[] }] }
+    ]
+    const calls = parameters[0].blockStateCalls[0].calls
+    expect(calls).toHaveLength(17)
+    for (const [index, call] of calls.slice(0, 16).entries()) {
+      const decoded = decodeFunctionData({
+        abi: entryPoint09Abi,
+        data: call.data
+      })
+      if (decoded.functionName !== "handleOps")
+        throw new Error("missing operation")
+      expect(decoded.args[0][0]?.nonce).toBe(
+        (getSliceWalletRotationNonceKey(rootAuthority) << 64n) | BigInt(index)
+      )
+    }
   })
 })
 
@@ -864,10 +891,14 @@ describe("what the registry holds besides what ran", () => {
   })
 
   test("sends nothing when only the abandoned one is kept: it runs, and leads elsewhere", async () => {
-    const { abandoned, chains } = await setup()
+    const { abandoned, chains, tablet } = await setup()
     const store = createStore()
     store.write(abandoned)
-    const { outcomes } = await act({ candidates: store.read(), chains })
+    const { outcomes } = await act({
+      candidates: store.read(),
+      chains,
+      permissionIds: [tablet.permissionId]
+    })
     expect(statuses(outcomes)).toEqual(["synced", "diverged", "diverged"])
     expect(sentCounts(chains)).toEqual([0, 0, 0])
   })
@@ -891,7 +922,7 @@ describe("what the registry holds besides what ran", () => {
   })
 
   test("stops after a bounded number of simulations", async () => {
-    const { chains, optimism } = await setup()
+    const { chains, optimism, tablet } = await setup()
     const store = createStore()
     // Many operations kept for the nonce, none of them the one that ran.
     for (
@@ -908,7 +939,8 @@ describe("what the registry holds besides what ran", () => {
       )
     const { outcomes } = await act({
       candidates: store.read(),
-      chains: [chains[0] as Chain, optimism]
+      chains: [chains[0] as Chain, optimism],
+      permissionIds: [tablet.permissionId]
     })
     expect(statuses(outcomes)).toEqual(["synced", "pending"])
     expect(
@@ -981,9 +1013,13 @@ describe("a registry that answers anything", () => {
 
   for (const [name, poison] of Object.entries(poisons)) {
     test(`sends nothing for ${name}`, async () => {
-      const { base, chains, store } = await setup()
+      const { base, chains, store, tablet } = await setup()
       store.items.splice(0, store.items.length, ...store.items.map(poison))
-      const { outcomes } = await act({ candidates: store.read(), chains })
+      const { outcomes } = await act({
+        candidates: store.read(),
+        chains,
+        permissionIds: [tablet.permissionId]
+      })
       expect(statuses(outcomes)).toEqual(["synced", "synced", "pending"])
       expect(sentCounts(chains)).toEqual([0, 0, 0])
       expect(base.methods()).not.toContain("eth_getLogs")
@@ -1029,8 +1065,8 @@ describe("a chain that stands elsewhere", () => {
       signer: first
     })
     const { outcomes } = await act({ chains, pending: [pending] })
-    expect(statuses(outcomes)).toEqual(["synced", "diverged", "synced"])
-    expect(outcomes[1]?.error).toContain("same sequences in another state")
+    expect(statuses(outcomes)).toEqual(["synced", "pending", "synced"])
+    expect(outcomes[1]?.error).toContain("isn't kept at its current nonce")
     expect(sentCounts(chains)).toEqual([1, 0, 1])
   })
 
@@ -1067,11 +1103,11 @@ describe("a chain that stands elsewhere", () => {
       chains,
       pending: [pending]
     })
-    expect(statuses(outcomes)).toEqual(["synced", "diverged", "synced"])
+    expect(statuses(outcomes)).toEqual(["synced", "pending", "synced"])
     expect(sentCounts(chains)).toEqual([1, 0, 1])
   })
 
-  test("two chains the passkey holds that each ran what the other didn't stop everything", async () => {
+  test("mixed counters and different configurations stay unresolved without matching authorization", async () => {
     const chains = createChains()
     const [ethereum, optimism] = chains
     if (ethereum === undefined || optimism === undefined)
@@ -1098,9 +1134,12 @@ describe("a chain that stands elsewhere", () => {
       signer: phone.credential
     })
     include(optimism, other)
-    expect(act({ candidates: own([install, other]), chains })).rejects.toThrow(
-      SliceWalletRotationForkError
-    )
+    const { outcomes } = await act({
+      candidates: own([install, other]),
+      chains,
+      permissionIds: [device(0x33).permissionId]
+    })
+    expect(statuses(outcomes)).toEqual(["synced", "pending", "diverged"])
     expect(sentCounts(chains)).toEqual([0, 0, 0])
   })
 
@@ -1111,7 +1150,7 @@ describe("a chain that stands elsewhere", () => {
     // The guardians proposed a recovery, and it ran on Ethereum alone.
     const { creation: proposal } = recoveryOf(passkey(0x99))
     expect(include(ethereum, proposal).success).toBe(true)
-    const { outcomes } = await act({ chains })
+    const { outcomes } = await act({ chains, scopeEntries: [proposal] })
     expect(statuses(outcomes)).toEqual(["synced", "blocked", "blocked"])
     expect(sentCounts(chains)).toEqual([0, 0, 0])
     // Stopping it on Ethereum leaves the others where they were: the
@@ -1121,7 +1160,11 @@ describe("a chain that stands elsewhere", () => {
       sequence: 0n,
       signer: first
     })
-    const stopped = await act({ chains, pending: [stop] })
+    const stopped = await act({
+      chains,
+      pending: [stop],
+      scopeEntries: [proposal]
+    })
     expect(statuses(stopped.outcomes)).toEqual(["synced", "blocked", "blocked"])
     expect(sentCounts(chains)).toEqual([1, 0, 0])
   })
@@ -1202,7 +1245,7 @@ describe("a recovery's own life is never another history", () => {
     expect(statuses(added.outcomes)).toEqual(["synced", "synced", "synced"])
   })
 
-  test("landed on one chain and stopped there: the others wait for it, then follow", async () => {
+  test("landed on one chain and stopped there: known proposals follow, untouched chains already align", async () => {
     const { chains, creation: proposed, ethereum, optimism, stop } = setup()
     include(ethereum, proposed)
     const stopped = await stopping(stop)
@@ -1213,8 +1256,8 @@ describe("a recovery's own life is never another history", () => {
     // The signed proposal reaches Optimism later: it can start there still.
     expect(include(optimism, proposed).success).toBe(true)
     const later = await act({ candidates: own([stopped]), chains })
-    // The kept change stops it there too; Base still waits.
-    expect(statuses(later.outcomes)).toEqual(["synced", "synced", "blocked"])
+    // The kept change stops it there too; Base already has no active proposal.
+    expect(statuses(later.outcomes)).toEqual(["synced", "synced", "synced"])
     expect(sentCounts(chains)).toEqual([1, 1, 0])
     expect(later.outcomes[1]?.state.digest).toBe(
       later.outcomes[0]?.state.digest as Hex
@@ -1298,14 +1341,14 @@ describe("a recovery's own life is never another history", () => {
     ])
     // The earlier passkey still holds the other two. Ethereum ran more of
     // the recovery than they did: under way, not another history.
-    const earlier = await act({ chains })
+    const earlier = await act({ chains, scopeEntries: [proposed] })
     expect(earlier.reference.chainId).toBe(optimism.chainId)
     expect(statuses(earlier.outcomes)).toEqual(["blocked", "synced", "blocked"])
     expect(earlier.outcomes[0]?.error).toContain("only its guardians hold it")
     expect(sentCounts(chains)).toEqual([0, 0, 0])
   })
 
-  test("in flight on a chain that is itself behind on the owner's changes: blocked, and the rest goes on", async () => {
+  test("a known pending proposal leaves its chain unresolved while the others continue", async () => {
     const { chains, creation: proposed, ethereum } = setup()
     const install = await signChange({
       calls: device(0x22).install,
@@ -1324,11 +1367,12 @@ describe("a recovery's own life is never another history", () => {
     const { outcomes, reference } = await act({
       candidates: own([install]),
       chains,
-      pending: [pending]
+      pending: [pending],
+      scopeEntries: [proposed]
     })
     // Measured against the chain that ran the most of the owner's changes.
     expect(reference.chainId).toBe(10)
-    expect(statuses(outcomes)).toEqual(["blocked", "synced", "synced"])
+    expect(statuses(outcomes)).toEqual(["diverged", "synced", "synced"])
     expect(sentCounts(chains)).toEqual([0, 1, 1])
   })
 
@@ -1344,8 +1388,8 @@ describe("a recovery's own life is never another history", () => {
     store.write(other.creation)
     const { outcomes, scope } = await act({ candidates: store.read(), chains })
     expect(scope.proposals).toHaveLength(2)
-    expect(statuses(outcomes)).toEqual(["synced", "diverged", "diverged"])
-    expect(outcomes[1]?.error).toContain("same sequences in another state")
+    expect(statuses(outcomes)).toEqual(["synced", "pending", "pending"])
+    expect(outcomes[1]?.error).toContain("isn't kept at its current nonce")
   })
 })
 

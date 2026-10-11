@@ -34,10 +34,10 @@ const parameters = {
 }
 
 const vectors = [
-  [0n, "0x990DcF87C4Fe44e2A6d9EDF9561EFC46c177d206"],
-  [1n, "0xBF479A52058bdC527FC054567Eb63927bF8336d5"],
-  [7n, "0x7064EeA29eace806dF6DeC21099f9Dc5E5928Fc3"],
-  [31n, "0x73e03E2Fb6647C170231Ec360Eb728E29850576F"]
+  [0n, "0xa91517CC74B5c773ad50Ed7d3080DB9b89EE3C5c"],
+  [1n, "0x40F95db5440D18A6F3d11402b1D86da1B6730b7b"],
+  [7n, "0x5C3A06829aC4E249e8428cfe8fC23AEc6f5FDaea"],
+  [31n, "0x218AA467661bc37000f4cFa231aBD067f6607F71"]
 ] as const
 
 const client = createPublicClient({
@@ -126,6 +126,30 @@ describe("KernelUUPS v4 account prediction", () => {
     })
     expect(resolved.account).toBe(vectors[2][1])
     expect(resolved.initConfig).toHaveLength(3)
+  })
+  test("uses explicit genesis installs when the current recovery key changed", async () => {
+    const original = await buildRecoveryPermissionInitConfig(parameters)
+    const replacement = {
+      ...parameters,
+      account: vectors[0][1],
+      accountIndex: 0,
+      index: 7n,
+      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+        "0x0000000000000000000000000000000000000002"
+      )
+    }
+    await expect(
+      resolveSliceWalletRecoveryAccount(replacement)
+    ).rejects.toThrow("does not match")
+    const resolved = await resolveSliceWalletRecoveryAccount({
+      ...replacement,
+      initConfig: original.initConfig
+    })
+    expect(resolved.account).toBe(vectors[2][1])
+    expect(resolved.initConfig).toEqual(original.initConfig)
+    await expect(
+      resolveSliceWalletRecoveryAccount({ ...replacement, initConfig: [] })
+    ).rejects.toThrow("does not match")
   })
   test("matches pinned release factory vectors", async () => {
     expect(sliceWalletKernelProxyInitCodeHash).toBe(

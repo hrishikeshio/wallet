@@ -5,11 +5,11 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {
-    CallPolicy,
+    SliceCallPolicy as CallPolicy,
     ParamCondition,
     ParamRule,
     Permission
-} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+} from "../../src/policies/SliceCallPolicy.sol";
 import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
@@ -19,7 +19,7 @@ import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/We
 import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
 /// @dev An app permission as `@slicekit/wallet` installs it (`toWalletPermissionPolicies`), on
-///      Kernel v4 (c960b42) through EntryPoint v0.9 `handleOps`: CallPolicy v0.0.4 with the
+///      Kernel v4 (c960b42) through EntryPoint v0.9 `handleOps`: SliceCallPolicy with the
 ///      wallet's parameter conditions (equal 0, greater_than 1, less_than_or_equal 4, not_equal 5),
 ///      TimestampPolicy's validity window, RateLimitPolicy's spaced, finite budget and
 ///      Slice's DenySignaturePolicy, signed by a session

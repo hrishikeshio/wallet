@@ -95,8 +95,8 @@ const canonicalContracts = {
     address: "0xFCd047fd83cC5860764E37De1e13Bf4202Cb1816"
   },
   callPolicy: {
-    address: "0x365266C4Df59dFe384b076192489E82c47A6422b",
-    version: "0.0.4"
+    address: "0xbaa648D99ea359B5851De45E79F2F0bD3755fED5",
+    version: "slice-1"
   },
   timestampPolicy: {
     address: "0xCac601D9A33447a687dF4277EE453609BFcBD0Be"

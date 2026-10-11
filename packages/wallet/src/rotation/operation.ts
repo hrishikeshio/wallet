@@ -36,8 +36,7 @@ import type {
 
 /**
  * The EntryPoint key a replayable change is signed on: the root's dedicated
- * replayable key, or the permission's. Only rotations use these keys, so
- * their sequences advance together on every chain.
+ * replayable key, or the permission's. Each chain keeps its own sequence.
  */
 export const getSliceWalletRotationNonceKey = (
   authority: SliceWalletRotationAuthority

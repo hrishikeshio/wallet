@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import { generatePrivateKey } from "viem/accounts"
 import {
+  buildRecoveryPermissionInitConfig,
+  createSliceWalletRecoveryKeyGuardians
+} from "./protocol/index"
+import {
   encodeSliceWalletRecoveryCode,
   isSliceWalletRecoveryCodeShaped,
   parseSliceWalletRecoveryCode,
@@ -43,6 +47,75 @@ describe("Slice wallet recovery codes", () => {
         parseSliceWalletRecoveryCode(encodeSliceWalletRecoveryCode(payload))
       ).toEqual(payload)
     }
+  })
+
+  it("keeps compact, self-contained genesis installs for replacement recovery keys", async () => {
+    const recovery = await buildRecoveryPermissionInitConfig({
+      chainId: fixedPayload.chainId,
+      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
+        "0x3333333333333333333333333333333333333333"
+      )
+    })
+    for (const initConfig of [[], recovery.initConfig]) {
+      const payload = { ...fixedPayload, initConfig }
+      const code = encodeSliceWalletRecoveryCode(payload)
+      expect(parseSliceWalletRecoveryCode(code)).toEqual(payload)
+      expect(code.length).toBeLessThan(1_000)
+      expect(code).not.toBe(fixedCode)
+      expect(() => parseSliceWalletRecoveryCode(`${code}00000000`)).toThrow(
+        "checksum"
+      )
+      expect(() =>
+        parseSliceWalletRecoveryCode(`${code.slice(0, -1)}Z`)
+      ).toThrow("checksum")
+    }
+  })
+
+  it("bounds encoded genesis data before ABI work and supports the guardian limit", async () => {
+    const recovery = await buildRecoveryPermissionInitConfig({
+      chainId: fixedPayload.chainId,
+      recoveryGuardians: {
+        guardians: Array.from({ length: 16 }, (_, index) => ({
+          address: `0x${(index + 1).toString(16).padStart(40, "0")}` as const,
+          weight: 1
+        })),
+        threshold: 8
+      }
+    })
+    const payload = { ...fixedPayload, initConfig: recovery.initConfig }
+    expect(
+      parseSliceWalletRecoveryCode(encodeSliceWalletRecoveryCode(payload))
+    ).toEqual(payload)
+    const install = {
+      internalData: "0x",
+      module: fixedPayload.account,
+      moduleData: "0x",
+      moduleType: 1n
+    } as const
+    expect(() =>
+      encodeSliceWalletRecoveryCode({
+        ...fixedPayload,
+        initConfig: Array.from({ length: 17 }, () => install)
+      })
+    ).toThrow("genesis installs are invalid")
+    expect(() =>
+      encodeSliceWalletRecoveryCode({
+        ...fixedPayload,
+        initConfig: [{ ...install, moduleType: -1n }]
+      })
+    ).toThrow("genesis installs are invalid")
+    expect(() =>
+      encodeSliceWalletRecoveryCode({
+        ...fixedPayload,
+        initConfig: [{ ...install, moduleData: `0x${"11".repeat(4_097)}` }]
+      })
+    ).toThrow("genesis installs are invalid")
+    expect(() =>
+      encodeSliceWalletRecoveryCode({
+        ...fixedPayload,
+        initConfig: [{ ...install, moduleData: `0x${"11".repeat(4_096)}` }]
+      })
+    ).toThrow("genesis installs are too large")
   })
 
   it("uses a single unversioned recovery-code format", () => {

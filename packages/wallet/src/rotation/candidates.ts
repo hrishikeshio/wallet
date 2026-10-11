@@ -202,16 +202,10 @@ const getCandidateOperations = ({
 }
 
 /**
- * The replay that would bring a chain up to a reference, from the changes
- * kept for the account (this device's and the registry's): one slot per
- * nonce the chain misses, in the order the newest operation of each was
- * recorded, holding every operation kept for it, newest first.
- *
- * - `ready`: the slots to check (`verifySliceWalletAccountChangeReplay`).
- * - `blocked`: what is missing sits on a recovery permission's key alone:
- *   a guardians' operation, which only they hold and a bundler can't send.
- * - `pending`: a change the chain misses isn't kept, or it misses more
- *   than one sync replays.
+ * Bounded candidate prefixes starting at this chain's live counters. Each
+ * slot holds admitted alternatives for one nonce. Future nonce cohorts
+ * separated by gaps are left out; reference counters never define a gap
+ * that must be replayed. Kernel simulation decides which prefix aligns.
  */
 export const planSliceWalletAccountChangeReplay = ({
   account,
@@ -250,15 +244,7 @@ export const planSliceWalletAccountChangeReplay = ({
   for (const candidate of candidates) {
     const { key, sequence } = splitKernelNonce(candidate.nonce)
     const from = state.nonces.get(key)
-    const to = reference.nonces.get(key)
-    // Only what lies between the chain and the reference is missing here.
-    if (
-      from === undefined ||
-      to === undefined ||
-      sequence < from ||
-      sequence >= to
-    )
-      continue
+    if (from === undefined || sequence < from) continue
     const operations = getCandidateOperations({
       account,
       candidate,
@@ -281,65 +267,65 @@ export const planSliceWalletAccountChangeReplay = ({
       if (count > (most.get(key) ?? 0n)) most.set(key, count)
     burnsByNonce.set(candidate.nonce, most)
   }
-  const burns = new Map<bigint, bigint>()
-  for (const most of burnsByNonce.values())
-    for (const [key, count] of most)
-      burns.set(key, (burns.get(key) ?? 0n) + count)
-  // A key can only reach the reference through the changes kept on it and
-  // the burns kept changes make: short of that, a change isn't kept.
-  const short: bigint[] = []
-  for (const [key, to] of reference.nonces) {
-    const from = state.nonces.get(key) ?? 0n
-    const kept = [...slots.keys()].filter(
-      (nonce) => splitKernelNonce(nonce).key === key
-    ).length
-    if (to - from > BigInt(kept) + (burns.get(key) ?? 0n)) short.push(key)
-  }
-  if (short.length > 0) {
-    const guardians = short.every((key) =>
-      isSliceWalletRecoveryNonceKey(scope, key)
-    )
-    return guardians
-      ? {
-          error:
-            "A recovery operation the chain misses has to go through there first, and only its guardians hold it.",
-          status: "blocked"
-        }
-      : {
-          error: "A change the chain misses isn't kept for the account.",
-          status: "pending"
-        }
-  }
-  if (slots.size > sliceWalletAccountChangeReplayLimit)
-    return {
-      error: `The chain misses ${slots.size} changes, more than the ${sliceWalletAccountChangeReplayLimit} one sync replays.`,
-      status: "pending"
-    }
   const newest = (
     operations: readonly { ordinal: number | null }[]
   ): number | null =>
     operations.some(({ ordinal }) => ordinal === null)
       ? null
       : Math.max(...operations.map(({ ordinal }) => ordinal ?? 0))
+  const sequences = new Map(state.nonces)
+  const ordered: ReturnType<typeof getCandidateOperations>[] = []
+  while (ordered.length < sliceWalletAccountChangeReplayLimit) {
+    const [next] = [...slots]
+      .filter(([nonce]) => {
+        const { key, sequence } = splitKernelNonce(nonce)
+        return sequence === (sequences.get(key) ?? 0n)
+      })
+      .sort(([, left], [, right]) => byOrdinal(newest(left), newest(right)))
+    if (next === undefined) break
+    const [nonce, operations] = next
+    slots.delete(nonce)
+    ordered.push(operations)
+    const { key, sequence } = splitKernelNonce(nonce)
+    sequences.set(key, sequence + 1n)
+    // Alternatives may burn differently. This is only a reachability bound;
+    // every actual chosen sequence and burn is checked by EntryPoint.
+    for (const [burned, count] of burnsByNonce.get(nonce) ?? [])
+      sequences.set(burned, (sequences.get(burned) ?? 0n) + count)
+  }
+  if (ordered.length === 0) {
+    const different = [...reference.nonces].filter(
+      ([key, sequence]) => sequence !== state.nonces.get(key)
+    )
+    return different.length > 0 &&
+      different.every(([key]) => isSliceWalletRecoveryNonceKey(scope, key))
+      ? {
+          error:
+            "A recovery operation must go through there first, and only its guardians hold it.",
+          status: "blocked"
+        }
+      : {
+          error: "A change the chain misses isn't kept at its current nonce.",
+          status: "pending"
+        }
+  }
   return {
-    slots: [...slots.values()]
-      .sort((left, right) => byOrdinal(newest(left), newest(right)))
-      .map((operations) => {
-        // The same signed bytes kept twice (this device's and the
-        // registry's copy) are one operation.
-        const seen = new Set<string>()
-        return operations
-          .sort((left, right) => byOrdinal(right.ordinal, left.ordinal))
-          .map(({ userOperation }) => userOperation)
-          .filter((userOperation) => {
-            const id = JSON.stringify(userOperation, (_key, value) =>
-              typeof value === "bigint" ? value.toString() : value
-            ).toLowerCase()
-            if (seen.has(id)) return false
-            seen.add(id)
-            return true
-          })
-      }),
+    slots: ordered.map((operations) => {
+      // The same signed bytes kept twice (this device's and the
+      // registry's copy) are one operation.
+      const seen = new Set<string>()
+      return operations
+        .sort((left, right) => byOrdinal(right.ordinal, left.ordinal))
+        .map(({ userOperation }) => userOperation)
+        .filter((userOperation) => {
+          const id = JSON.stringify(userOperation, (_key, value) =>
+            typeof value === "bigint" ? value.toString() : value
+          ).toLowerCase()
+          if (seen.has(id)) return false
+          seen.add(id)
+          return true
+        })
+    }),
     status: "ready"
   }
 }

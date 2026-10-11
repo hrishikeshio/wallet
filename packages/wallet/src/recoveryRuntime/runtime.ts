@@ -326,6 +326,7 @@ export const createSliceWalletRecoveryRuntime = async ({
       credential,
       factoryVersion,
       index: BigInt(accountIndex),
+      ...(code.initConfig === undefined ? {} : { initConfig: code.initConfig }),
       recoveryGuardians: keyGuardians
     })
     account = resolved.account

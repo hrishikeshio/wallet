@@ -16,7 +16,6 @@ import type {
 import { planSliceWalletAccountChangeReplay } from "./candidates"
 import { assertSliceWalletAccountCreation } from "./creation"
 import {
-  SliceWalletRotationForkError,
   SliceWalletRotationRelayRequiredError,
   SliceWalletRotationUnfundedError
 } from "./errors"
@@ -29,7 +28,6 @@ import {
 import { verifySliceWalletAccountChangeReplay } from "./replay"
 import {
   compareSliceWalletAccountNonces,
-  isSameSliceWalletAccountState,
   isSliceWalletRecoveryNonceKey,
   readSliceWalletAccountState
 } from "./state"
@@ -38,17 +36,11 @@ const describe = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
 /**
- * The state every other chain is measured against: among the chains the
- * acting passkey holds the account on (`anchorChainIds`), the one that ran
- * the most of the owner's changes and, among those, the most of a
- * recovery's (its guardians' operations, on its own keys); the first of
- * `states` when several stand there. Null without such a chain.
- *
- * Two held chains that each ran an owner's change the other didn't follow
- * different histories: nothing can be signed on top of both
- * (`SliceWalletRotationForkError`). A recovery's operation that reached one
- * chain and not another is no such thing: it is a recovery under way, and
- * the chains it is ahead on are told as `blocked` by the sync.
+ * A reference among deployed chains the acting passkey holds, or null.
+ * Equal security digests prefer a clear all-key nonce dominator, otherwise
+ * the first chain. Different digests prefer owner-counter dominance, then
+ * recovery-counter dominance. Mixed counters retain the first anchor;
+ * counters alone never prove which configuration is the intended target.
  */
 export const resolveSliceWalletAccountChangeReference = ({
   anchorChainIds,
@@ -70,15 +62,16 @@ export const resolveSliceWalletAccountChangeReference = ({
       reference = anchor
       continue
     }
+    if (anchor.digest === reference.digest) {
+      if (compareSliceWalletAccountNonces(anchor, reference) === "ahead")
+        reference = anchor
+      continue
+    }
     const owner = compareSliceWalletAccountNonces(
       anchor,
       reference,
       (key) => !recovery(key)
     )
-    if (owner === "forked")
-      throw new SliceWalletRotationForkError(
-        `The account's changes on chain ${anchor.chainId} disagree with chain ${reference.chainId}.`
-      )
     if (
       owner === "ahead" ||
       (owner === "equal" &&
@@ -91,9 +84,8 @@ export const resolveSliceWalletAccountChangeReference = ({
 }
 
 /**
- * Where every key stands once `pending` ran on top of `reference`: each
- * entry moves its own key by one and each key it burns by one. Throws when
- * an entry isn't the next of its key: it doesn't continue the reference.
+ * Expected counters after `pending`: advance each entry's key and its burns.
+ * Refuses an entry that does not continue that key's current sequence.
  */
 export const getSliceWalletAccountChangeSequences = ({
   pending,
@@ -121,11 +113,8 @@ export const getSliceWalletAccountChangeSequences = ({
 }
 
 /**
- * This device's own entries against a reference, in the order it signed
- * them: `before` holds those whose nonce the reference is past (they ran
- * there, or another operation took their nonce), `pending` those that
- * continue it, each the next of its key. It stops at the first entry that
- * does neither: nothing after a gap can run.
+ * Split signed entries into consumed nonces and contiguous pending entries.
+ * Stop at the first gap, since nothing after it can run.
  */
 export const splitSliceWalletAccountChanges = <
   Entry extends Pick<SliceWalletRotationEntry, "callData" | "nonce">
@@ -159,8 +148,7 @@ export const splitSliceWalletAccountChanges = <
 }
 
 /**
- * The nonce the next change signed by `authority` takes: its key's sequence
- * on the reference, after this device's own pending entries.
+ * The acting key's next nonce after this device's pending entries.
  */
 export const getSliceWalletAccountChangeNonce = ({
   authority,
@@ -185,32 +173,13 @@ export const getSliceWalletAccountChangeNonce = ({
 const confirmationReads = 3
 
 /**
- * Brings every chain up to an account's changes without reading any
- * history: each chain's state was read once (`readSliceWalletAccountState`),
- * and a chain is where the reference is when its sequences and digest are
- * the reference's.
- *
- * A chain behind gets the changes it misses from `candidates` (this
- * device's own and the registry's), and only once they are checked, by what
- * they do, against the reference (`verifySliceWalletAccountChangeReplay`):
- * nothing kept by anyone is sent on trust. Then `pending`, this device's own
- * entries no chain ran yet, go to every chain that stands at the reference,
- * in order. A chain that received anything is read again, once, at the
- * block of its last receipt: `synced` means its sequences stand exactly
- * where the changes leave them and its state is the one the other synced
- * chains hold. Nothing is sent to a chain that stands elsewhere than the
- * reference (`diverged`), and a change whose calls reverted there is
- * `failed`, never done.
- *
- * A recovery's own life is never `diverged`. Its guardians' operations move
- * its keys alone, so a chain that misses one, or ran one the reference
- * didn't, is `blocked`: it waits for an operation only they hold. And a
- * proposal counts in the digest only by whether it can still run, so chains
- * where it ended differently (stopped here, never proposed there) are the
- * same.
- *
- * `applied` counts the operations this sync got included on the chain;
- * `reverted` the positions, among them, of those whose calls reverted.
+ * Align current security state without fetching chain history. Matching
+ * digests need no replay; each pending entry must fit the target's own nonce.
+ * Different states use bounded candidate simulation against the exact
+ * reference before replay. Recovery operations require guardian authority.
+ * Read sent changes back at their receipt block, check local expected counters
+ * and a common final digest, and refuse reverted pending calls as failed.
+ * `applied` counts included operations; `reverted` holds their queue positions.
  */
 export const syncSliceWalletAccountChanges = async ({
   account,
@@ -243,6 +212,7 @@ export const syncSliceWalletAccountChanges = async ({
   unavailable?: string
 }): Promise<SliceWalletAccountChangeOutcome[]> => {
   const expected = getSliceWalletAccountChangeSequences({ pending, reference })
+  const alignedSequences = new Map<number, Map<bigint, bigint>>()
 
   const run = async ({
     chainId,
@@ -265,37 +235,22 @@ export const syncSliceWalletAccountChanges = async ({
       status
     })
     let behind: boolean
-    if (state.deployed) {
-      const standing = compareSliceWalletAccountNonces(state, reference)
-      if (standing === "ahead" || standing === "forked") {
-        // Past the reference on a recovery's keys alone: an operation of
-        // its guardians ran here and not there yet. That is a recovery
-        // under way, not another history, and only its guardians can send
-        // it where it is missing.
-        const owner = compareSliceWalletAccountNonces(
-          state,
-          reference,
-          (key) => !isSliceWalletRecoveryNonceKey(scope, key)
+    if (state.deployed && state.digest === reference.digest) {
+      // Equal configuration needs no replay. Only the pending entry's own
+      // nonce must fit; unrelated keys keep this chain's counters.
+      try {
+        alignedSequences.set(
+          chainId,
+          getSliceWalletAccountChangeSequences({ pending, reference: state })
         )
-        if (owner === "equal" || owner === "behind")
-          return outcome(
-            "blocked",
-            "A recovery operation ran there that the up-to-date chain hasn't run, and only its guardians hold it."
-          )
-        return outcome(
-          "diverged",
-          standing === "ahead"
-            ? "The chain ran changes the up-to-date chain doesn't hold."
-            : "The chain ran other changes than the up-to-date chain."
-        )
+      } catch (cause) {
+        return outcome("diverged", describe(cause))
       }
-      // Equal sequences are not enough: the state they left must be the same.
-      if (standing === "equal" && state.digest !== reference.digest)
-        return outcome(
-          "diverged",
-          "The chain stands at the same sequences in another state."
-        )
-      behind = standing === "behind"
+      behind = false
+    } else if (state.deployed) {
+      // A different configuration may be aligned by an operation at its
+      // actual nonce, whatever the reference's counter direction.
+      behind = true
     } else {
       if ([...state.nonces.values()].some((sequence) => sequence > 0n))
         return outcome(
@@ -350,6 +305,13 @@ export const syncSliceWalletAccountChanges = async ({
         if (verified.status !== "verified")
           return outcome(verified.ran ? "diverged" : "pending", verified.reason)
         missed = verified.operations
+        alignedSequences.set(
+          chainId,
+          getSliceWalletAccountChangeSequences({
+            pending,
+            reference: verified.state
+          })
+        )
       } catch (error) {
         // Unchecked is unsent.
         return outcome("pending", describe(error))
@@ -424,8 +386,7 @@ export const syncSliceWalletAccountChanges = async ({
           error = cause.message
           break
         }
-        // Its confirmation may be all that was lost: the payer's own record
-        // of the operation, by its hash, tells. No log is searched.
+        // Recover a lost confirmation from the payer's record by exact hash.
         const found =
           payer.find === undefined
             ? undefined
@@ -462,24 +423,19 @@ export const syncSliceWalletAccountChanges = async ({
     if (absent !== undefined) {
       const { key, sequence } = splitKernelNonce(absent.nonce)
       if ((state.nonces.get(key) ?? 0n) > sequence) {
-        // The nonce is used and the payer never saw this operation. Someone
-        // else brought the chain to the reference meanwhile, with their own
-        // copy of what it missed; or another operation took the nonce, and
-        // the chain no longer follows these changes.
-        if (
-          pending.length === 0 &&
-          isSameSliceWalletAccountState(state, reference)
-        )
+        // An unseen operation consumed the nonce. Accept only an exact
+        // reference reached meanwhile, with no pending work left.
+        if (pending.length === 0 && state.digest === reference.digest) {
+          alignedSequences.set(chainId, new Map(state.nonces))
           return outcome("synced")
+        }
         return outcome(
           "diverged",
           `A change's nonce was consumed by another operation (${error}).`
         )
       }
     }
-    // What the chain missed was checked by where it leaves the chain,
-    // reverted calls included. This device's own change is done only where
-    // its calls ran.
+    // Pending calls must run; replay already verified any reverted calls.
     if (
       status === "synced" &&
       reverted.some((position) => position >= missed.length)
@@ -492,17 +448,18 @@ export const syncSliceWalletAccountChanges = async ({
   }
 
   const outcomes = await Promise.all(targets.map(run))
-  // Synced is what the chain shows, not what was sent: every sequence where
-  // the changes leave it, and one state across the chains that got there.
+  // Confirm expected counters and one final state across synced chains.
   let standard: Hex | undefined =
     pending.length === 0 && reference.deployed ? reference.digest : undefined
   return outcomes.map((outcome) => {
     if (outcome.status !== "synced" || !outcome.state.deployed) return outcome
-    // Every key that was read. One a pending change burns outside the scope
-    // can't be told here: the scope is what the caller chose to read.
-    const moved = [...outcome.state.nonces].some(
-      ([key, sequence]) => expected.get(key) !== sequence
-    )
+    const sequences = alignedSequences.get(outcome.chainId) ?? expected
+    const moved =
+      compareSliceWalletAccountNonces(outcome.state, {
+        nonces: new Map(
+          [...sequences].filter(([key]) => scope.keys.includes(key))
+        )
+      }) !== "equal"
     if (moved)
       return {
         ...outcome,

@@ -132,25 +132,31 @@ export const predictSliceWalletKernelAccountAddress = async (
         })
       ).account
 
-// Recovery may be installed at creation or later. Validate the encoded account
-// against both supported lineages before deriving another account or factory args.
+// Recovery may be installed at creation or later, or replaced with another key.
+// Explicit genesis installs preserve that original lineage; otherwise infer
+// recovery-at-creation or root-only creation from the code's original passkey.
 // accountIndex belongs to the encoded source account; parameters.index is the
 // requested destination/sibling index (default 0), not an alias of accountIndex.
 export const resolveSliceWalletRecoveryAccount = async ({
   account,
   accountIndex,
+  initConfig: genesis,
   ...parameters
 }: PredictSliceWalletKernelAccountAddressParameters & {
   account: Address
   accountIndex: number
+  initConfig?: readonly SliceKernelInstall[]
 }) => {
-  const recovery = await buildRecoveryPermissionInitConfig(parameters)
   const encoded = { ...parameters, index: BigInt(accountIndex) }
-  const initial = predictSliceWalletKernelAccountAddressFromInitConfig({
-    ...encoded,
-    initConfig: recovery.initConfig
-  })
-  const initConfig = isAddressEqual(initial, account) ? recovery.initConfig : []
+  let initConfig = genesis
+  if (initConfig === undefined) {
+    const recovery = await buildRecoveryPermissionInitConfig(parameters)
+    const initial = predictSliceWalletKernelAccountAddressFromInitConfig({
+      ...encoded,
+      initConfig: recovery.initConfig
+    })
+    initConfig = isAddressEqual(initial, account) ? recovery.initConfig : []
+  }
   if (
     !isAddressEqual(
       predictSliceWalletKernelAccountAddressFromInitConfig({

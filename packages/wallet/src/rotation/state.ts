@@ -6,6 +6,7 @@ import {
   decodeFunctionResult,
   encodeAbiParameters,
   encodeFunctionData,
+  encodeFunctionResult,
   type Hex,
   hexToBigInt,
   isAddressEqual,
@@ -368,6 +369,7 @@ type StateRead = {
     | { type: "deviceKey"; permissionId: Hex }
     | { type: "timelock"; permissionId: Hex }
     | { type: "timelockEpoch"; permissionId: Hex }
+    | { type: "signerEpoch" }
     | { type: "module" }
     | { type: "proposal"; nonce: bigint; permissionId: Hex }
   target: Address
@@ -471,7 +473,9 @@ const planStateRead = (
           ? []
           : [
               module(weightedEcdsaSigner, "weightedStorage"),
-              module(weightedEcdsaSigner, "configurationEpoch"),
+              module(weightedEcdsaSigner, "configurationEpoch", {
+                type: "signerEpoch"
+              }),
               module(timelockPolicy, "timelockConfig", {
                 permissionId,
                 type: "timelock"
@@ -615,15 +619,18 @@ export const encodeSliceWalletAccountStateRead = ({
         timelocks.set(id, known)
         return known
       }
-      // The digest holds what decides whether an operation validates on
-      // this chain, and nothing else a chain keeps. The layout comes first,
+      // The digest compares current managed security configuration. The layout comes first,
       // so states read through different scopes never compare. Then, in the
       // layout's order: the root and its key; each permission's signer and
       // policies and what those modules keep for it; each guardian; and
       // each proposal as a single answer, whether it can still run here
       // (see `proposal` below). Two chains with one digest take the same
-      // operations next, whatever each went through to get there.
-      // Sequences stay out: they are compared on their own, key by key.
+      // fresh owner changes next, whatever each went through to get there.
+      // Sequences and module epochs are authorization context, not configuration.
+      // Reusing signed operations still checks their actual nonce and simulates
+      // every signature against the chain's current modules and epochs.
+      // Kernel exposes no selector-grant view: exact operation simulation checks
+      // selector admission; this digest does not enumerate arbitrary grants.
       const parts: Hex[] = [layout]
       for (const [index, { kind, target }] of reads.entries()) {
         const answer = results[index]
@@ -676,7 +683,35 @@ export const encodeSliceWalletAccountStateRead = ({
                 signer:
                   info?.signer ?? "0x0000000000000000000000000000000000000000"
               })
+              if (info !== null) {
+                // A reinstall can restore the same permission with another
+                // selector generation. Compare its actual module configuration.
+                parts.push(
+                  encodeFunctionResult({
+                    abi: stateAbi,
+                    functionName: "validationInfo",
+                    result: { ...info, nonce: 0 }
+                  })
+                )
+                continue
+              }
               break
+            }
+            case "rootValidation": {
+              if (!deployed) break
+              const info = decodeFunctionResult({
+                abi: stateAbi,
+                data,
+                functionName: "validationInfo"
+              })
+              parts.push(
+                encodeFunctionResult({
+                  abi: stateAbi,
+                  functionName: "validationInfo",
+                  result: { ...info, nonce: 0 }
+                })
+              )
+              continue
             }
             case "deviceKey": {
               const permission = permissions.get(
@@ -698,7 +733,15 @@ export const encodeSliceWalletAccountStateRead = ({
                 data,
                 functionName: "currentEpoch"
               })
-              break
+              continue
+            case "signerEpoch":
+              // Decode before omitting it so malformed chain answers still fail.
+              decodeFunctionResult({
+                abi: stateAbi,
+                data,
+                functionName: "configurationEpoch"
+              })
+              continue
             case "proposal": {
               // A proposal counts for one thing: whether its operation can
               // still validate on this chain. TimelockPolicy takes it only
@@ -868,7 +911,7 @@ export const compareSliceWalletAccountNonces = (
         : ("equal" as const)
 }
 
-/** Whether two states take the same changes next: sequences and digest. */
+/** Exact snapshot comparison; configuration alignment alone compares digests. */
 export const isSameSliceWalletAccountState = (
   left: Pick<SliceWalletAccountState, "digest" | "nonces">,
   right: Pick<SliceWalletAccountState, "digest" | "nonces">

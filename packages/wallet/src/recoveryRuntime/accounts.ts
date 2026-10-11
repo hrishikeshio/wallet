@@ -42,6 +42,7 @@ const enumerate = async ({
   credentialPublicKey,
   factoryVersion,
   initConfig,
+  sourceIndex,
   showAll = false,
   tokens
 }: SliceWalletRecoveryAccountEnumeration & {
@@ -50,6 +51,7 @@ const enumerate = async ({
   credentialPublicKey: Hex
   factoryVersion: string
   initConfig: readonly SliceKernelInstall[]
+  sourceIndex: number
 }): Promise<SliceWalletRecoveryAccount[]> => {
   const accounts = Array.from(
     { length: sliceWalletRecoveryAccountCount },
@@ -80,13 +82,15 @@ const enumerate = async ({
     ? rows
     : rows.filter(
         ({ accountIndex, activity: value }) =>
-          accountIndex === 0 || hasActivity(value)
+          accountIndex === 0 ||
+          accountIndex === sourceIndex ||
+          hasActivity(value)
       )
 }
 
 /**
- * The accounts a recovery key can recover: the first, and every sibling with
- * code or funds (or all of them with `showAll`).
+ * The accounts a recovery key can recover: the first, the account named by the
+ * backup, and every sibling with code or funds (or all of them with `showAll`).
  */
 export const enumerateSliceWalletRecoveryCodeAccounts = async ({
   recoveryCode,
@@ -106,6 +110,9 @@ export const enumerateSliceWalletRecoveryCodeAccounts = async ({
     },
     factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
     index: BigInt(payload.accountIndex),
+    ...(payload.initConfig === undefined
+      ? {}
+      : { initConfig: payload.initConfig }),
     recoveryGuardians
   })
   return enumerate({
@@ -114,6 +121,7 @@ export const enumerateSliceWalletRecoveryCodeAccounts = async ({
     credentialIdHash: payload.credentialIdHash,
     credentialPublicKey: payload.credentialPublicKey,
     factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-    initConfig
+    initConfig,
+    sourceIndex: payload.accountIndex
   })
 }

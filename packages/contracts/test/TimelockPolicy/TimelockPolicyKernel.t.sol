@@ -4,11 +4,7 @@ pragma solidity ^0.8.30;
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {
-    CallPolicy,
-    ParamRule,
-    Permission
-} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {SliceCallPolicy as CallPolicy, ParamRule, Permission} from "../../src/policies/SliceCallPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
 import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
@@ -16,8 +12,13 @@ import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {GuardianSignatures} from "../WeightedECDSASigner/GuardianSignatures.sol";
 import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
+interface IRecoveryModuleLifecycle {
+    function installModule(KernelInstall[] calldata installs) external payable;
+    function uninstallModule(uint256 moduleType, address module, bytes calldata data) external payable;
+}
+
 /// @dev Slice ID recovery through Kernel v4 (c960b42) and EntryPoint v0.9 `handleOps`: a WebAuthn
-///      root (kernel-7579-plugins PR #61) and a recovery permission of CallPolicy (v0.0.4) admitting
+///      root (kernel-7579-plugins PR #61) and a recovery permission of SliceCallPolicy admitting
 ///      only `createProposal` and the root's rotation, TimelockPolicy, and a 1-of-1
 ///      WeightedECDSASigner. Every operation is zero-fee and sent by an EOA that pays for it.
 contract TimelockPolicyKernelTest is KernelV4Harness {
@@ -58,6 +59,43 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
     }
 
     // ==================== Recovery ====================
+
+    function testRemovedRecoveryCanBeEnabledAgainWithTheSameConfiguration() public {
+        (PackedUserOperation memory stale,) = _recovery(false, false);
+        _deployAccount();
+        // Kernel removes a permission's policies in reverse order, then its signer.
+        uint256[3] memory uninstallOrder = [uint256(2), 1, 3];
+        for (uint256 i; i < uninstallOrder.length; i++) {
+            KernelInstall memory install = packages[uninstallOrder[i]];
+            vm.prank(account);
+            IRecoveryModuleLifecycle(account)
+                .uninstallModule(
+                    install.moduleType, install.module, abi.encode(install.moduleData, install.internalData)
+                );
+        }
+        assertEq(uint256(callPolicy.status(ID, account)), 0);
+
+        KernelInstall[] memory reinstall = new KernelInstall[](3);
+        for (uint256 i; i < reinstall.length; i++) {
+            reinstall[i] = packages[i + 1];
+        }
+        vm.prank(account);
+        IRecoveryModuleLifecycle(account).installModule(reinstall);
+        assertEq(uint256(callPolicy.status(ID, account)), 1);
+        assertEq(signer.configurationEpoch(ID, account), 2);
+        assertEq(timelock.currentEpoch(ID, account), 2);
+
+        // Restoring the method does not revive approvals from its earlier signer epoch.
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(stale);
+        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(false, false);
+        _submit(propose);
+        vm.warp(block.timestamp + DELAY + 1);
+        _submit(execute);
+        (uint256 x,) = rootValidator.webAuthnValidatorStorage(account);
+        (uint256 newX,) = _webAuthnKey(NEW_ROOT_KEY);
+        assertEq(x, newX);
+    }
 
     function testRecoveryRotatesTheRootOfACounterfactualAccount() public {
         (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(false, true);
@@ -246,7 +284,13 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         op.signature = _permissionSignature(
             POLICIES,
             GuardianSignatures.sign(
-                RECOVERY_KEY, GuardianSignatures.finalDigest(address(signer), _signingHash(op), 1, replayable)
+                RECOVERY_KEY,
+                GuardianSignatures.finalDigest(
+                    address(signer),
+                    _signingHash(op),
+                    account.code.length == 0 ? 1 : signer.configurationEpoch(ID, account),
+                    replayable
+                )
             )
         );
     }

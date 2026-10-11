@@ -7,7 +7,7 @@ import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
 import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
-import {CallPolicy} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {SliceCallPolicy as CallPolicy} from "../../src/policies/SliceCallPolicy.sol";
 import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
@@ -27,6 +27,7 @@ contract ManifestAddressesTest is Test {
     }
 
     function testSliceModulesSitAtTheirManifestAddresses() public view {
+        _assertManifest("callPolicy", "slice.kernel.call-policy.v1", type(CallPolicy).creationCode);
         _assertManifest(
             "denySignaturePolicy", "slice.kernel.deny-signature-policy.v1", type(DenySignaturePolicy).creationCode
         );
@@ -58,7 +59,6 @@ contract ManifestAddressesTest is Test {
         );
         _assertManifest("webAuthnSigner", "slice.kernel.webauthn-signer.v1", type(WebAuthnSigner).creationCode);
         _assertManifest("sudoPolicy", "slice.kernel.sudo-policy.v1", type(SudoPolicy).creationCode);
-        _assertManifest("callPolicy", "slice.kernel.call-policy.v1", type(CallPolicy).creationCode);
         _assertManifest("timestampPolicy", "slice.kernel.timestamp-policy.v1", type(TimestampPolicy).creationCode);
         _assertManifest("rateLimitPolicy", "slice.kernel.rate-limit-policy.v1", type(RateLimitPolicy).creationCode);
     }

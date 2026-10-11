@@ -190,8 +190,9 @@ const isAccountStateRead = (
  * chain that missed them, as an account change checks them before sending
  * any: in one block, KernelFactory's deployment of the account where it has
  * no code, then up to `sliceWalletAccountChangeReplayLimit` of its changes,
- * each alone in a `handleOps`, then one read of its state. Every call is
- * from the simulation's caller and bounded in gas; the one override is the
+ * each alone in a `handleOps`, then one read of its state. A canonical
+ * deployment followed by its state read also verifies an unchanged genesis.
+ * Every call is from the simulation's caller and bounded in gas; the one override is the
  * account's own balance, at a fixed amount. Nothing else is simulated: no
  * other sender, no code or storage override, no other target.
  */
@@ -231,7 +232,7 @@ export const isSliceWalletAccountChangeReplayBlock = (block: JsonRpcRecord) => {
   const changes = deploys ? runs.slice(1) : runs
   return (
     (!deploys || (first !== null && isAccountDeployment(first, account))) &&
-    changes.length > 0 &&
+    (deploys || changes.length > 0) &&
     changes.length <= sliceWalletAccountChangeReplayLimit &&
     changes.every((call) => call !== null && isAccountChangeRun(call, account))
   )

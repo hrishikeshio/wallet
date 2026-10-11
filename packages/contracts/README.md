@@ -7,7 +7,7 @@ and scripts needed to reproduce them.
 
 ## Scope
 
-This project builds six Slice-owned contracts:
+This project builds seven Slice-owned contracts:
 
 - `AuthorizationRevocationRegistry`: issuer-scoped revocation IDs and monotonic
   epochs for ERC-8128 delegation profiles.
@@ -24,12 +24,15 @@ This project builds six Slice-owned contracts:
 - `DenySignaturePolicy`: permits an installed grant's user operations while
   refusing all ERC-1271 account messages, using the current policy interface.
   See [App grants sign no messages](#app-grants-sign-no-messages).
+- `SliceCallPolicy`: preserves ZeroDev's call-rule encoding and checks while
+  using the current policy interface. Removal clears a bounded inventory of
+  rules, allowing the same permission configuration to be enabled again.
 
 It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
 from the pinned commit without source changes, compiled with this project's
 settings and constructed with Slice's owner (see [Slice Staker](#slice-staker)).
 
-Every ZeroDev module the wallet uses is vendored here without source changes,
+The unmodified ZeroDev modules the wallet uses are vendored here,
 compiled with this project's settings and deployed by Slice under its own
 CREATE2 salt (`slice.kernel.<module>.v1`), never taken from an earlier
 deployment:
@@ -38,8 +41,9 @@ deployment:
   snapshot), in `src/kernel-7579-plugins/`: `WebAuthnValidator` (the root
   validator), `WebAuthnSigner`, `SudoPolicy` and `WeightedECDSASigner`.
 - From the last kernel-7579-plugins master commit carrying them, in
-  `src/kernel-7579-plugins-v3/`: `CallPolicy` (v0.0.4), `RateLimitPolicy`,
-  and `TimestampPolicy`, which PR #61 drops or redesigns.
+  `src/kernel-7579-plugins-v3/`: `RateLimitPolicy` and `TimestampPolicy`, which
+  PR #61 drops or redesigns. The original `CallPolicy` source is retained for
+  provenance; active grants use `SliceCallPolicy`.
   They build on the Kernel v3.1 SDK base in `src/kernel-v3/`.
 
 `test/Deployments/ManifestAddresses.t.sol` checks that each one, like every
@@ -70,6 +74,12 @@ upstream.
   `379417c7d4932537ec0781fe83d97239244bd11a`. ZeroDev validated PR #61 against
   Kernel `a836274`; the Kernel v4 tests here run every module on `c960b42`
   through EntryPoint v0.9 `handleOps`.
+- `SliceCallPolicy` retains the call-rule ABI and checker from CallPolicy
+  v0.0.4, builds on PR #61's `PolicyBase`, and replaces permanent deprecation
+  with bounded uninstall cleanup. Install data and stored rule bytes are
+  limited to 32 KiB and at most 64 call rules. Its current deployment address
+  is generated locally; production runtime hashes remain unprovisioned until
+  an explicit deployment and verification.
 - `SlicerRegistryPolicy` and `WeightedP256Signer` build on the policy and
   signer bases of kernel-7579-plugins commit
   `332deed6eeef3d6279cde50aa1d51eff53728bd4`, adapted in `src/base/`.

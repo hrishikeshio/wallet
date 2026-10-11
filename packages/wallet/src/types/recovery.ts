@@ -1,6 +1,7 @@
 import type { Address, Hex, LocalAccount } from "viem"
 import type {
   SliceKernelFactoryArgs,
+  SliceKernelInstall,
   SliceTimelockPolicyParameters,
   SliceWalletRecoveryGuardians,
   SliceWalletRegisteredRootCredential
@@ -62,6 +63,8 @@ export type SliceWalletRecoveryCodePayload = {
   credentialIdHash: Hex
   credentialPublicKey: Hex
   recoveryPrivateKey: Hex
+  /** The original installs when a replacement recovery key cannot infer the account's genesis. */
+  initConfig?: readonly SliceKernelInstall[]
 }
 
 export type RecoveryUserOperationGas = {

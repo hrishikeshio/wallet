@@ -7,7 +7,10 @@ import {
   multicall3Abi
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { sliceWalletSimulationCaller } from "../protocol/constants"
+import {
+  sliceWalletSimulationCaller,
+  sliceWalletSimulationMulticall
+} from "../protocol/constants"
 import {
   resolveSliceWalletAccountChangeReference,
   syncSliceWalletAccountChanges
@@ -152,6 +155,56 @@ describe("an account change's reads through Slice's RPC", () => {
     ).not.toBeNull()
   })
 
+  it("verifies an undeployed target's genesis before sending its first change", async () => {
+    const chains = createChains([1, 10])
+    const [ethereum, , base] = chains
+    if (ethereum === undefined || base === undefined)
+      throw new Error("missing chain")
+    const pending = await signChange({
+      calls: device(0x22).install,
+      sequence: 0n,
+      signer: first
+    })
+    const scope = getSliceWalletAccountChangeScope({
+      account,
+      creation,
+      entries: [pending]
+    })
+    const read = ({ chainId, client }: (typeof chains)[number]) =>
+      readSliceWalletAccountState({ account, chainId, client, scope })
+    const [reference, state] = await Promise.all([read(ethereum), read(base)])
+    if (reference === undefined || state === undefined)
+      throw new Error("missing state")
+    const outcomes = await syncSliceWalletAccountChanges({
+      account,
+      creation,
+      pending: [pending],
+      reference,
+      scope,
+      targets: [
+        {
+          chainId: base.chainId,
+          client: base.client,
+          payer: base.payerWithDeployment,
+          state
+        }
+      ]
+    })
+    expect(outcomes[0]?.status).toBe("synced")
+    expect(outcomes[0]?.applied).toBe(1)
+    expect(base.model.deployed).toBe(true)
+    const simulation = base.requests.find(
+      ({ method }) => method === "eth_simulateV1"
+    )?.params as Simulation
+    const calls = simulation[0].blockStateCalls[0].calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.to.toLowerCase()).toBe(creation.factory.toLowerCase())
+    expect(calls[0]?.data).toBe(creation.factoryData)
+    expect(calls[1]?.to).toBe(sliceWalletSimulationMulticall)
+    expect(request("eth_simulateV1", simulation)).not.toBeNull()
+    expect(base.methods()).toEqual(["eth_call", "eth_simulateV1", "eth_call"])
+  })
+
   it("relays nothing broader", async () => {
     const { simulation } = await record()
     const [deploy, change, state] = simulation[0].blockStateCalls[0].calls
@@ -292,10 +345,13 @@ describe("an account change's reads through Slice's RPC", () => {
           state
         ]
       })),
-      "no change at all": withBlock(simulation, (block) => ({
-        ...block,
-        calls: [deploy, state]
-      })),
+      "neither a canonical deployment nor a change": withBlock(
+        simulation,
+        (block) => ({
+          ...block,
+          calls: [state]
+        })
+      ),
       "no state override": withBlock(simulation, ({ calls }) => ({ calls })),
       "no state read": withBlock(simulation, (block) => ({
         ...block,

@@ -29,10 +29,7 @@ import {
   getSliceWalletReplayableEntryPointHash,
   toSliceWalletReplayableViemUserOperation
 } from "./operation"
-import {
-  encodeSliceWalletAccountStateRead,
-  isSameSliceWalletAccountState
-} from "./state"
+import { encodeSliceWalletAccountStateRead } from "./state"
 
 /** The simulations one chain's replay is checked with at most. */
 export const sliceWalletAccountChangeReplayAttempts = 8
@@ -194,9 +191,8 @@ export const simulateSliceWalletAccountChanges = async ({
 
 /**
  * Checks, before anything is sent, that the operations kept for a chain's
- * missing changes are the ones the reference ran, by what they do: run in
- * order on the chain as it stands (`eth_simulateV1`), they must leave it
- * with the reference's sequences and digest.
+ * changes align current security state: a validated prefix must reach the
+ * reference digest. Its nonce counters remain this chain's own.
  *
  * Each of `slots` is one nonce the chain misses, in the order to run them,
  * with the operations kept for it: several when the account signed that
@@ -208,7 +204,7 @@ export const simulateSliceWalletAccountChanges = async ({
  * What a match proves: each operation validates on this chain against the
  * account's authority there (EntryPoint runs Kernel's own validation, and
  * so the signers'), and together they bring the chain to the reference's
- * sequences and validation state. What it doesn't: that these are the very
+ * validation state. What it doesn't: that these are the very
  * bytes the reference ran. Two operations the account signed for one nonce
  * that end in the same digest (one change at other fees; two changes that
  * differ only outside the digest) can't be told apart, and the first that
@@ -240,6 +236,7 @@ export const verifySliceWalletAccountChangeReplay = async ({
 }): Promise<
   | {
       operations: readonly SliceWalletReplayableUserOperation[]
+      state: SliceWalletAccountState
       status: "verified"
     }
   | { ran: boolean; reason: string; status: "unverified" }
@@ -256,21 +253,31 @@ export const verifySliceWalletAccountChangeReplay = async ({
       reason: "No operation is kept for a change the chain misses.",
       status: "unverified"
     }
-  const choice = slots.map(() => 0)
-  /** The next combination: another operation at `from`, or before it. */
-  const advance = (from: number) => {
+  const queue = [{ choice: slots.map(() => 0), length: slots.length }]
+  const seen = new Set<string>()
+  /** Preserve another branch when a shorter validated prefix is checked. */
+  const advance = (choice: readonly number[], from: number) => {
+    const next = [...choice]
     for (let slot = from; slot >= 0; slot -= 1) {
-      if ((choice[slot] ?? 0) + 1 < (slots[slot]?.length ?? 0)) {
-        choice[slot] = (choice[slot] ?? 0) + 1
-        choice.fill(0, slot + 1)
-        return true
+      if ((next[slot] ?? 0) + 1 < (slots[slot]?.length ?? 0)) {
+        next[slot] = (next[slot] ?? 0) + 1
+        next.fill(0, slot + 1)
+        return next
       }
     }
-    return false
+    return null
   }
   let ran = false
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const operations = slots.flatMap((candidates, slot) => {
+  let simulations = 0
+  while (simulations < attempts && queue.length > 0) {
+    const branch = queue.shift()
+    if (branch === undefined) break
+    const { choice, length } = branch
+    const id = `${length}:${choice.slice(0, length).join(",")}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    simulations += 1
+    const operations = slots.slice(0, length).flatMap((candidates, slot) => {
       const operation = candidates[choice[slot] ?? 0]
       return operation === undefined ? [] : [operation]
     })
@@ -283,22 +290,25 @@ export const verifySliceWalletAccountChangeReplay = async ({
       scope
     })
     if (outcome.failed === null) {
-      if (isSameSliceWalletAccountState(outcome.state, reference))
-        return { operations, status: "verified" }
+      if (outcome.state.digest === reference.digest)
+        return { operations, state: outcome.state, status: "verified" }
       ran = true
     }
-    if (!advance(outcome.failed ?? slots.length - 1))
-      return {
-        ran,
-        reason: ran
-          ? "The operations kept for the chain leave it in another state than the up-to-date chain's."
-          : "An operation kept for the chain can't run there.",
-        status: "unverified"
-      }
+    const from = outcome.failed ?? length - 1
+    // Check the earlier prefix before spending the budget on a later nonce's
+    // alternatives. Every returned prefix has its own complete simulation.
+    if (from > 0) queue.push({ choice, length: from })
+    const next = advance(choice, from)
+    if (next !== null) queue.push({ choice: next, length })
   }
   return {
-    ran: false,
-    reason: `No operation kept for the chain matched in ${attempts} simulations.`,
+    ran: queue.length > 0 ? false : ran,
+    reason:
+      queue.length > 0
+        ? `No operation kept for the chain matched in ${attempts} simulations.`
+        : ran
+          ? "The operations kept for the chain leave it in another state than the up-to-date chain's."
+          : "An operation kept for the chain can't run there.",
     status: "unverified"
   }
 }

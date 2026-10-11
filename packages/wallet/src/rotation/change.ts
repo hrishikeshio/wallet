@@ -48,8 +48,8 @@ export const estimateSliceWalletRotationFees = async (
  * The operations a new change needs, one per group of `chainIds`, at
  * `nonce`: the next of its signer's key once everything signed before it has
  * run, whatever each chain has applied yet, so a chain behind takes it after
- * the entries it misses. Its callData is `calls` followed by the account's
- * record of that nonce (`encodeSliceWalletChangeCallData`).
+ * the entries it misses. Its callData is the atomic batch encoded by
+ * `encodeSliceWalletChangeCallData`.
  */
 export const prepareSliceWalletAccountChange = async ({
   account,
@@ -61,7 +61,7 @@ export const prepareSliceWalletAccountChange = async ({
   nonce
 }: {
   account: Address
-  /** What the change runs. Its record is added here, with its nonce. */
+  /** The calls the account runs atomically. */
   calls: readonly SliceKernelCall[]
   chainIds: readonly number[]
   /**

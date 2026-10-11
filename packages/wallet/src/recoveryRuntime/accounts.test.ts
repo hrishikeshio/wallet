@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
 import {
+  buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,
   predictSliceWalletKernelAccountAddress
 } from "../protocol/index"
@@ -38,6 +39,51 @@ const batchFetch =
     }))
 
 describe("recovery account enumeration", () => {
+  it("derives the original family after a recovery key replacement", async () => {
+    const originalGuardians = createSliceWalletRecoveryKeyGuardians(
+      "0x4444444444444444444444444444444444444444"
+    )
+    const account = await predictSliceWalletKernelAccountAddress({
+      chainId: base.id,
+      credential,
+      index: 7n,
+      recoveryGuardians: originalGuardians
+    })
+    const original = await buildRecoveryPermissionInitConfig({
+      chainId: base.id,
+      recoveryGuardians: originalGuardians
+    })
+    const recoveryCode = encodeSliceWalletRecoveryCode({
+      account,
+      accountIndex: 7,
+      chainId: base.id,
+      credentialIdHash: credential.credentialIdHash,
+      credentialPublicKey,
+      initConfig: original.initConfig,
+      recoveryPrivateKey
+    })
+    const all = await enumerateSliceWalletRecoveryCodeAccounts({
+      batchFetch: batchFetch(),
+      recoveryCode,
+      showAll: true
+    })
+    expect(all[7]?.account).toBe(account)
+    expect(all[0]?.account).toBe(
+      await predictSliceWalletKernelAccountAddress({
+        chainId: base.id,
+        credential,
+        recoveryGuardians: originalGuardians
+      })
+    )
+    // This chain may be empty while the named account lives on another home
+    // chain. Its backup must still offer that exact account.
+    const visible = await enumerateSliceWalletRecoveryCodeAccounts({
+      batchFetch: batchFetch(),
+      recoveryCode
+    })
+    expect(visible.map(({ accountIndex }) => accountIndex)).toEqual([0, 7])
+    expect(visible[1]?.account).toBe(account)
+  })
   it("lists index zero and every sibling a recovery key holds funds in, or all of them", async () => {
     const account = await predictSliceWalletKernelAccountAddress({
       chainId: base.id,
