@@ -117,6 +117,55 @@ export const assertSliceWalletRootCredentialControlsAccount = async ({
   }
 }
 
+/**
+ * Whether `authorizationSignature` is `rootCredential`'s WebAuthn assertion
+ * over `challenge`, made at Slice ID's origin with user verification, in the
+ * encoding the WebAuthn modules take. It reads no chain: whether that passkey
+ * is an account's root is the caller's to establish.
+ */
+export const verifySliceWalletRootAssertion = ({
+  authorizationSignature,
+  challenge,
+  idOrigin,
+  rootCredential
+}: {
+  authorizationSignature: Hex
+  challenge: Hex
+  idOrigin: string
+  rootCredential: SliceWalletRegisteredRootCredential
+}) => {
+  const assertion = decodeSliceWalletWebAuthnAssertion(authorizationSignature)
+  const typeIndex = Number(assertion.responseTypeLocation)
+  const expectedTypeIndex = assertion.clientDataJSON.indexOf(
+    '"type":"webauthn.get"'
+  )
+  if (
+    !Number.isSafeInteger(typeIndex) ||
+    typeIndex !== expectedTypeIndex ||
+    assertion.r <= 0n ||
+    assertion.r >= p256Order ||
+    assertion.s <= 0n ||
+    assertion.s > p256Order / 2n
+  ) {
+    return false
+  }
+  const origin = new URL(idOrigin).origin
+  return WebAuthnP256.verify({
+    challenge,
+    metadata: {
+      authenticatorData: assertion.authenticatorData,
+      challengeIndex: assertion.clientDataJSON.indexOf('"challenge"'),
+      clientDataJSON: assertion.clientDataJSON,
+      typeIndex,
+      userVerificationRequired: true
+    },
+    origin,
+    publicKey: PublicKey.fromHex(rootCredential.publicKey),
+    rpId: new URL(origin).hostname,
+    signature: { r: assertion.r, s: assertion.s }
+  })
+}
+
 export const verifySliceWalletPermissionAuthorization = async ({
   account,
   accountFactory,
@@ -194,34 +243,10 @@ export const verifySliceWalletRootAuthorization = async ({
     client,
     credential: rootCredential
   })
-  const assertion = decodeSliceWalletWebAuthnAssertion(authorizationSignature)
-  const typeIndex = Number(assertion.responseTypeLocation)
-  const expectedTypeIndex = assertion.clientDataJSON.indexOf(
-    '"type":"webauthn.get"'
-  )
-  if (
-    !Number.isSafeInteger(typeIndex) ||
-    typeIndex !== expectedTypeIndex ||
-    assertion.r <= 0n ||
-    assertion.r >= p256Order ||
-    assertion.s <= 0n ||
-    assertion.s > p256Order / 2n
-  ) {
-    return false
-  }
-  const origin = new URL(idOrigin).origin
-  return WebAuthnP256.verify({
+  return verifySliceWalletRootAssertion({
+    authorizationSignature,
     challenge,
-    metadata: {
-      authenticatorData: assertion.authenticatorData,
-      challengeIndex: assertion.clientDataJSON.indexOf('"challenge"'),
-      clientDataJSON: assertion.clientDataJSON,
-      typeIndex,
-      userVerificationRequired: true
-    },
-    origin,
-    publicKey: PublicKey.fromHex(rootCredential.publicKey),
-    rpId: new URL(origin).hostname,
-    signature: { r: assertion.r, s: assertion.s }
+    idOrigin,
+    rootCredential
   })
 }

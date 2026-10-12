@@ -20,6 +20,8 @@ export * from "./ceremony/rootSignerClient"
 export * from "./ceremony/rootSurface"
 export * from "./ceremony/sessionUnlock"
 export * from "./credential"
+export * from "./deviceAccount"
+export * from "./deviceApproval"
 export * from "./deviceValidator"
 export * from "./executionSafety"
 export {

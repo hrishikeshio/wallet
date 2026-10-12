@@ -140,7 +140,8 @@ export type SliceKernelAccount = SmartAccount<
 
 export type SliceKernelInstallTypedData = {
   domain: {
-    chainId: number
+    /** Absent from an approval every chain accepts. */
+    chainId?: number
     name: "Kernel"
     verifyingContract: Address
     version: "0.4.0"

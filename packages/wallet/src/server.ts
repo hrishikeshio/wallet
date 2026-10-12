@@ -6,6 +6,10 @@ export {
   isSliceWalletDevicePermissionActive
 } from "./credentialClassification"
 export {
+  parseSliceWalletDeviceApproval,
+  verifySliceWalletDeviceApproval
+} from "./deviceApproval"
+export {
   getSliceWalletDevicePermissionId,
   isSliceWalletDevicePermissionIdAvailable
 } from "./deviceValidator"
@@ -48,6 +52,7 @@ export type {
   CreateSliceWalletKernelAccountParameters,
   SliceWalletPublicClient
 } from "./types/account"
+export type { SliceWalletDeviceApproval } from "./types/device"
 export type {
   CreateSliceWalletPermissionAccountParameters,
   SliceWalletCheckoutCoSignerClient

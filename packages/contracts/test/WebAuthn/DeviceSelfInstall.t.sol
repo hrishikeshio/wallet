@@ -304,7 +304,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     ///      that installed it is refused by the device's next enabling operation and by the
     ///      account's open entry alike. The nonce is all that holds a removed device back: unlike
     ///      CallPolicy, SudoPolicy and WebAuthnSigner keep no record of a removed id, and an
-    ///      approval of the same device at the key's next nonce installs it again.
+    ///      approval of the same device on its next key (approval index 1) installs it again.
     function testADevicesApprovalInstallsItOnce() public {
         Approval memory approval = _approve(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
         _submit(_selfInstall(account, SELF_INSTALL_MODE, "", DEVICE_ID, approval, DEVICE_KEY));
@@ -321,7 +321,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         assertFalse(_installed(account, DEVICE_ID));
 
         _signSelfInstall(
-            again, _approveAt(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY, approval.nonce + 1, false), DEVICE_KEY
+            again, _approveAt(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY, _approvalNonce(DEVICE_ID, 1), false), DEVICE_KEY
         );
         _submit(again);
         _assertInstalled(account, DEVICE_ID, DEVICE_KEY);
@@ -417,6 +417,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     /// @dev Kernel keeps one floor under every key's sequence as well (`setValidNonceFrom`).
     ///      Raising it ends every unused approval of the account on that chain at once, and an
     ///      approval then has to be signed at the floor: no longer the nonce other chains expect.
+    ///      A fresh key is no way around it, since the floor is under every key.
     function testRaisingTheInstallNonceFloorEndsEveryUnusedApprovalAtOnce() public {
         Approval memory approval = _approve(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
         Approval memory other = _approve(account, ROOT_KEY, OTHER_DEVICE_ID, OTHER_DEVICE_KEY);
@@ -428,6 +429,9 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         assertEq(_kernel(account).nonce(_approvalKey(DEVICE_ID)), approval.nonce + 1);
         vm.expectRevert(IKernelV4Installs.InvalidNonce.selector);
         _kernel(account).installModule(true, approval.nonce, approval.installs, approval.signature);
+        vm.expectRevert(IKernelV4Installs.InvalidNonce.selector);
+        _kernel(account).installModule(true, other.nonce, other.installs, other.signature);
+        other = _approveAt(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY, _approvalNonce(DEVICE_ID, 1), false);
         vm.expectRevert(IKernelV4Installs.InvalidNonce.selector);
         _kernel(account).installModule(true, other.nonce, other.installs, other.signature);
 
@@ -912,6 +916,62 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         return measured == Measured.SelfInstall || measured == Measured.DeployingSelfInstall;
     }
 
+    // ==================== The wallet SDK's encoding ====================
+
+    /// @dev What `@slicekit/wallet` builds for one device, as the helpers above build it for the
+    ///      Kernel these tests run: the same literals are asserted in the SDK's
+    ///      `deviceApproval.test.ts`. The account, the device (permission id 0xf2fd7058, key
+    ///      coordinates 1 and 2) and the signatures are placeholders; the modules are at the
+    ///      addresses Slice's manifest pins.
+    function testTheWalletSdksDeviceApprovalEncodingIsTheOneKernelChecks() public pure {
+        address owner = 0x2222222222222222222222222222222222222222;
+        bytes4 id = 0xf2fd7058;
+        KernelInstall[] memory installs = new KernelInstall[](2);
+        installs[0] = _policyInstall(id, 0xb58fB922198a436c0C8f1119129B477FC4Bddb1D, "");
+        installs[1] = _signerInstall(
+            id,
+            0x7829d99a4aB98f61d2170f69d386A1f452141fc1,
+            abi.encode(
+                uint256(1), uint256(2), bytes32(0x1111111111111111111111111111111111111111111111111111111111111111)
+            )
+        );
+
+        // The device's install-nonce key and its approval's nonce, for its first two approvals.
+        assertEq(_approvalKey(id, 0), 0x01f2fd705800000000000000000000000000000000000000);
+        assertEq(_approvalNonce(id, 0), 0x01f2fd7058000000000000000000000000000000000000000000000000000000);
+        assertEq(_approvalNonce(id, 1), 0x01f2fd7058000000000000000000000000000000000000010000000000000000);
+        // The digest the root passkey signs, with no chain id in its domain.
+        assertEq(
+            _anyChainInstallDigest(owner, _approvalNonce(id, 0), installs),
+            0x1a54380ba84123980a8b43b8ae9ec28fce8d8b023e72bd6b65cbf130427f1f56
+        );
+        assertEq(
+            _anyChainInstallDigest(owner, _approvalNonce(id, 1), installs),
+            0xa59819815b068b5401ae25bb6ef52a59fff977540d2881bdedc3a195ccd99b46
+        );
+        // The enabling operation's nonce, and the replayable form's.
+        assertEq(
+            _deviceNonce(SELF_INSTALL_MODE, id, 0), 0x0c02f2fd70580000000000000000000000000000000000000000000000000000
+        );
+        assertEq(
+            _deviceNonce(REPLAYABLE_SELF_INSTALL_MODE, id, 0),
+            0x4c02f2fd70580000000000000000000000000000000000000000000000000000
+        );
+        // The enable envelope around the device's own signature.
+        bytes memory envelope = _enableSignature(
+            _approvalNonce(id, 0), installs, _filled(0xaa, 40), _permissionSignature(1, _filled(0xbb, 40))
+        );
+        assertEq(envelope.length, 1216);
+        assertEq(keccak256(envelope), 0x2b46cda971bf733d2277fda92903cdd305b8a0b17082afa0194736d70d11ffb1);
+    }
+
+    function _filled(bytes1 value, uint256 length) private pure returns (bytes memory filled) {
+        filled = new bytes(length);
+        for (uint256 i = 0; i < length; i++) {
+            filled[i] = value;
+        }
+    }
+
     // ==================== Approvals ====================
 
     /// @dev A device's permission as Slice ID installs it: SudoPolicy, then the passkey's signer.
@@ -921,15 +981,26 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         installs[1] = _signerInstall(id, address(webAuthnSigner), _webAuthnInstallData(key));
     }
 
-    /// @dev The device's own install-nonce key, here its permission id. Kernel's install nonces
-    ///      are `[24B key][8B sequence]`, apart from EntryPoint's.
-    function _approvalKey(bytes4 id) private pure returns (uint192) {
-        return uint192(uint32(id));
+    /// @dev The device's own install-nonce key, as the wallet SDK derives it
+    ///      (`getSliceWalletDeviceInstallNonceKey`): `[1B 0x01][4B permission id][15B zero][4B
+    ///      approval index]`. The first byte keeps it apart from key 0, the index tells apart the
+    ///      approvals of a passkey that is added again. Kernel's install nonces are `[24B
+    ///      key][8B sequence]`, apart from EntryPoint's.
+    function _approvalKey(bytes4 id, uint32 index) private pure returns (uint192) {
+        return uint192(1) << 184 | uint192(uint32(id)) << 152 | index;
     }
 
-    /// @dev The key's first nonce: where every chain's sequence starts.
+    function _approvalKey(bytes4 id) private pure returns (uint192) {
+        return _approvalKey(id, 0);
+    }
+
+    /// @dev A key's first nonce: where every chain's sequence starts.
+    function _approvalNonce(bytes4 id, uint32 index) private pure returns (uint256) {
+        return uint256(_approvalKey(id, index)) << 64;
+    }
+
     function _approvalNonce(bytes4 id) private pure returns (uint256) {
-        return uint256(_approvalKey(id)) << 64;
+        return _approvalNonce(id, 0);
     }
 
     /// @dev The root's approval of a device for every chain, at the first nonce of its key.

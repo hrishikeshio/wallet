@@ -19,6 +19,16 @@ export const kernelModuleType = {
   validator: 1n
 } as const
 
+/**
+ * The first byte of a UserOperation nonce (Kernel v4 c960b42, `Types.sol`),
+ * as bits:
+ * - `enable` (0x08): the signature carries modules Kernel installs while it
+ *   validates the operation, with the root's approval of them.
+ * - `enableReplayable` (0x0c): `enable`, with that approval checked without
+ *   the chain id (bit 0x04), so one approval serves every chain.
+ * - `replayable` (0x40): the operation itself is checked over the
+ *   chain-agnostic hash. It combines with either enable mode (0x48, 0x4c).
+ */
 export const kernelValidationMode = {
   enable: 0x08,
   enableReplayable: 0x0c,

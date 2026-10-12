@@ -1,0 +1,624 @@
+#!/usr/bin/env bun
+
+/**
+ * Device approvals end to end on two chains with Slice's Kernel v4 contracts
+ * (zerodevapp/kernel c960b42) and an Alto bundler each. The main passkey
+ * signs one approval of a device passkey, with no chain in it, and the
+ * device installs itself with the first operation it sends on each chain.
+ * Every operation is built, signed and decided by the SDK alone, and sent
+ * through the chain's bundler.
+ *
+ *   bun --conditions=development scripts/device-approval-two-chain-e2e.ts \
+ *     <rpcA> <rpcB> <bundlerA> <bundlerB>
+ *
+ * Both RPCs serve Anvil seeded by SeedKernel. Chain A is local development
+ * (31337), whose manifest names Slice's Staker: the account has no code
+ * there, and the device's first operation deploys it. Chain B is chain 10,
+ * where anyone created the account through KernelFactory beforehand.
+ *
+ * 1. A phone. One approval, kept as the registry and the device keep it and
+ *    verified with no chain. It installs the phone on chain B, where the
+ *    account stands, and on chain A, in the operation that deploys the
+ *    account. The phone's second operation on each chain is a plain one.
+ * 2. A tablet whose approval is burned on chain B before it is used (the
+ *    phone, a device like any other, burns it): the tablet cannot act there,
+ *    Kernel refuses the enabling operation all the same, and chain A, where
+ *    nothing was burned, would still take the approval.
+ * 3. A laptop whose approval a stranger hands to the account. On chain B it
+ *    happens after the laptop signed its enabling operation: the bundler
+ *    refuses that operation, and the one the laptop prepares next is a plain
+ *    one. On chain A it happens before the laptop does anything: its first
+ *    operation is a plain one.
+ */
+
+import {
+  type Address,
+  createPublicClient,
+  createWalletClient,
+  defineChain,
+  type Hex,
+  hashTypedData,
+  http,
+  isAddressEqual,
+  parseEventLogs,
+  zeroAddress
+} from "viem"
+import {
+  createBundlerClient,
+  entryPoint09Abi,
+  getUserOperationHash,
+  toPackedUserOperation,
+  type UserOperation
+} from "viem/account-abstraction"
+import { privateKeyToAccount, toAccount } from "viem/accounts"
+import {
+  createSliceWalletDeviceKernelAccount,
+  SliceWalletDeviceUnavailableError
+} from "../src/deviceAccount"
+import {
+  buildSliceWalletDeviceApprovalBurnCalls,
+  buildSliceWalletDeviceApprovalTypedData,
+  getSliceWalletDeviceInstallNonceKey,
+  isSliceWalletDeviceApprovalSpentRejection,
+  parseSliceWalletDeviceApproval,
+  readSliceWalletDeviceState,
+  resolveSliceWalletDeviceAction,
+  serializeSliceWalletDeviceApproval,
+  verifySliceWalletDeviceApproval
+} from "../src/deviceApproval"
+import {
+  getSliceWalletDevicePermissionData,
+  toSliceWalletDeviceSigner
+} from "../src/deviceValidator"
+import { getSliceWalletExecutionSafetyEnvelope } from "../src/executionSafety"
+import { encodeKernelCalls } from "../src/kernel/execution"
+import {
+  encodeSliceWalletSyntheticWebAuthnSignature,
+  generateSliceWalletP256KeyPair
+} from "../src/p256"
+import {
+  buildRecoveryPermissionInitConfig,
+  createSliceWalletRecoveryKeyGuardians,
+  getSliceWalletChainPolicy,
+  sliceWalletEntryPoint,
+  sliceWalletKernelAddresses
+} from "../src/protocol/index"
+import {
+  decodeKernelNonce,
+  encodeKernelEnableSignature,
+  encodeKernelPermissionSignature,
+  getKernelPermissionInstalls,
+  getKernelPermissionNonceKey,
+  kernelFactoryAbi,
+  kernelInstallAbiParameter
+} from "../src/protocol/kernel"
+import { createSliceWalletRegisteredKernelAccount } from "../src/rootValidator"
+import type { SliceWalletDeviceApproval } from "../src/types/device"
+
+// Anvil's first account funds the account and creates it on chain B; its
+// fifth is the stranger. Neither holds any of the account's keys.
+const broadcaster = privateKeyToAccount(
+  "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+)
+const stranger = privateKeyToAccount(
+  "0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a"
+)
+const recipient = "0x0000000000000000000000000000000000008128" as const
+const idOrigin = "http://localhost"
+const depositValue = 50_000_000_000_000_000n
+
+/** Kernel v4's install by a root's approval, which checks no caller. */
+const installByApprovalAbi = [
+  {
+    inputs: [
+      { name: "replayable", type: "bool" },
+      { name: "nonce", type: "uint256" },
+      kernelInstallAbiParameter,
+      { name: "signature", type: "bytes" }
+    ],
+    name: "installModule",
+    outputs: [],
+    stateMutability: "payable",
+    type: "function"
+  }
+] as const
+
+const fail = (message: string): never => {
+  throw new Error(`Device approval e2e: ${message}`)
+}
+
+// The runner starts both chains and bundlers on ports the system assigns: no
+// port is known beforehand to fall back to.
+const urlArgument = (index: number) =>
+  process.argv[index] ??
+  fail(
+    "run scripts/run-wallet-two-chain-e2e.sh, which passes the RPC and bundler URLs."
+  )
+
+const connect = async (chainId: number, rpcUrl: string, bundlerUrl: string) => {
+  const chain = defineChain({
+    contracts: {
+      multicall3: { address: "0xcA11bde05977b3631167028862bE2a173976CA11" }
+    },
+    id: chainId,
+    name: `Slice Wallet Anvil ${chainId}`,
+    nativeCurrency: { decimals: 18, name: "Ether", symbol: "ETH" },
+    rpcUrls: { default: { http: [rpcUrl] } }
+  })
+  const client = createPublicClient({ chain, transport: http(rpcUrl) })
+  if ((await client.getChainId()) !== chainId)
+    fail(`the RPC for ${chainId} serves another chain.`)
+  const walletOf = (account: typeof broadcaster) =>
+    createWalletClient({ account, chain, transport: http(rpcUrl) })
+  return { bundlerUrl, chain, chainId, client, walletOf }
+}
+type Target = Awaited<ReturnType<typeof connect>>
+
+const undeployedChain = await connect(31_337, urlArgument(2), urlArgument(4))
+const deployedChain = await connect(10, urlArgument(3), urlArgument(5))
+const chains = [undeployedChain, deployedChain] as const
+
+/**
+ * An operation's fees: twice what the chain suggests, as viem takes them,
+ * kept within the gas envelope the device account signs under. Anvil's
+ * suggested tip follows the tips its last blocks paid, which this run's own
+ * operations raise past chain 10's envelope.
+ */
+const feesOn = async ({ chainId, client }: Target) => {
+  const envelope = getSliceWalletExecutionSafetyEnvelope(chainId)
+  const fees = await client.estimateFeesPerGas()
+  const least = (left: bigint, right: bigint) => (left < right ? left : right)
+  return {
+    maxFeePerGas: least(2n * fees.maxFeePerGas, envelope.maxFeePerGas),
+    maxPriorityFeePerGas: least(
+      2n * fees.maxPriorityFeePerGas,
+      envelope.maxPriorityFeePerGas
+    )
+  }
+}
+
+type Passkey = Awaited<ReturnType<typeof generateSliceWalletP256KeyPair>>
+
+/** A passkey's assertion over `challenge`, as a browser's authenticator gives it. */
+const assertionOf = (key: Passkey, challenge: Hex) =>
+  encodeSliceWalletSyntheticWebAuthnSignature({
+    chainId: 31_337,
+    challenge,
+    key: key.privateKey,
+    origin: idOrigin,
+    rpId: new URL(idOrigin).hostname,
+    usePrecompiled: false
+  })
+
+// The account: created with a main passkey and a recovery key.
+const rootKey = await generateSliceWalletP256KeyPair()
+const rootCredential = {
+  credentialIdHash: `0x${"a5".repeat(32)}`,
+  publicKey: rootKey.publicKeyHex
+} as const
+const { initConfig } = await buildRecoveryPermissionInitConfig({
+  chainId: deployedChain.chainId,
+  recoveryGuardians: createSliceWalletRecoveryKeyGuardians(broadcaster.address)
+})
+// The root's own account, only to derive the address and the creation: the
+// main passkey signs approvals here and no operation.
+const rootAccounts = await Promise.all(
+  chains.map(({ chainId, client }) =>
+    createSliceWalletRegisteredKernelAccount({
+      chainId,
+      client,
+      credential: rootCredential,
+      initConfig
+    })
+  )
+)
+const account: Address = rootAccounts[0]?.address ?? fail("no account.")
+if (!rootAccounts.every(({ address }) => isAddressEqual(address, account)))
+  fail("the account's address differs between the chains.")
+
+for (const [index, { chainId, client, walletOf }] of chains.entries()) {
+  const wallet = walletOf(broadcaster)
+  if (chainId === deployedChain.chainId) {
+    // Anyone creates the account: KernelFactory checks no caller.
+    await client.waitForTransactionReceipt({
+      hash: await wallet.writeContract({
+        abi: kernelFactoryAbi,
+        address: sliceWalletKernelAddresses.factory,
+        args: [
+          rootAccounts[index]?.initialPackages ?? fail("no creation."),
+          0n
+        ],
+        functionName: "deploy"
+      })
+    })
+  }
+  await client.waitForTransactionReceipt({
+    hash: await wallet.writeContract({
+      abi: entryPoint09Abi,
+      address: sliceWalletEntryPoint.address,
+      args: [account],
+      functionName: "depositTo",
+      value: depositValue
+    })
+  })
+  const code = await client.getCode({ address: account })
+  const deployed = code !== undefined && code !== "0x"
+  if (deployed !== (chainId === deployedChain.chainId))
+    fail(`the account ${deployed ? "has" : "has no"} code on chain ${chainId}.`)
+}
+
+/**
+ * A device passkey: its credential, the main passkey's one approval of it
+ * (signed here, kept as JSON and read back, as the device keeps its copy)
+ * and its account on each chain.
+ */
+const addDevice = async (id: number) => {
+  const key = await generateSliceWalletP256KeyPair()
+  const credential = {
+    credentialIdHash: `0x${id.toString(16).padStart(64, "0")}`,
+    publicKey: key.publicKeyHex
+  } as const
+  const permission = getSliceWalletDevicePermissionData(credential)
+  const typedData = buildSliceWalletDeviceApprovalTypedData({
+    account,
+    credential
+  })
+  if (typedData.domain.chainId !== undefined)
+    fail("the approval's typed data names a chain.")
+  const signed: SliceWalletDeviceApproval = {
+    index: 0,
+    root: rootCredential,
+    signature: await assertionOf(rootKey, hashTypedData(typedData))
+  }
+  const approval = parseSliceWalletDeviceApproval(
+    JSON.parse(JSON.stringify(serializeSliceWalletDeviceApproval(signed)))
+  )
+  // What the registry checks before it keeps one, with no chain to ask.
+  if (
+    !verifySliceWalletDeviceApproval({
+      account,
+      approval,
+      credential,
+      idOrigin,
+      rootCredential
+    })
+  )
+    fail("the root's approval doesn't verify.")
+  const signer = toSliceWalletDeviceSigner({
+    account: toAccount({
+      address: zeroAddress,
+      signMessage: ({ message }) =>
+        typeof message === "string" || typeof message.raw !== "string"
+          ? fail("a device signs a hash.")
+          : assertionOf(key, message.raw),
+      signTransaction: async () => fail("a device signs no transaction."),
+      signTypedData: async () => fail("a device signs no typed data here.")
+    }),
+    credential
+  })
+  const on = async (target: Target, given: { approval?: typeof approval }) => {
+    const deviceAccount = await createSliceWalletDeviceKernelAccount({
+      account,
+      accountIndex: 0n,
+      ...given,
+      chainId: target.chainId,
+      client: target.client,
+      credential,
+      initConfig,
+      rootCredential,
+      signer
+    })
+    return {
+      bundler: createBundlerClient({
+        account: deviceAccount,
+        chain: target.chain,
+        client: target.client,
+        transport: http(target.bundlerUrl),
+        userOperation: { estimateFeesPerGas: () => feesOn(target) }
+      }),
+      deviceAccount
+    }
+  }
+  const stateOn = (target: Target) =>
+    readSliceWalletDeviceState({ account, client: target.client, credential })
+  const actionOn = async (target: Target) =>
+    resolveSliceWalletDeviceAction({
+      approval,
+      creationRoot: rootCredential,
+      state: await stateOn(target)
+    })
+  return {
+    actionOn,
+    approval,
+    credential,
+    installNonce:
+      getSliceWalletDeviceInstallNonceKey({ permissionId: permission.id }) <<
+      64n,
+    key,
+    on,
+    packages: getKernelPermissionInstalls(permission),
+    permission,
+    stateOn
+  }
+}
+type Device = Awaited<ReturnType<typeof addDevice>>
+
+/** The mode byte of an included operation's nonce (a bundler answers it as hex). */
+const modeOf = ({ nonce }: { nonce: bigint | Hex }) =>
+  decodeKernelNonce(BigInt(nonce)).validationMode
+
+/** Sends one of the device's operations through the bundler; its mode byte. */
+const send = async (
+  target: Target,
+  device: Device,
+  calls: readonly { data?: Hex; to: Address; value?: bigint }[] = [
+    { data: "0x", to: recipient, value: 0n }
+  ],
+  given: { approval?: SliceWalletDeviceApproval } = {
+    approval: device.approval
+  }
+) => {
+  const { bundler } = await device.on(target, given)
+  const receipt = await bundler.waitForUserOperationReceipt({
+    hash: await bundler.sendUserOperation({ calls: [...calls] })
+  })
+  if (!receipt.success)
+    fail(`an operation's calls reverted on chain ${target.chainId}.`)
+  return { mode: modeOf(receipt), receipt }
+}
+
+const expectAction = async (
+  target: Target,
+  device: Device,
+  expected: string
+) => {
+  const action = await device.actionOn(target)
+  const got = action.mode === "unavailable" ? action.reason : action.mode
+  if (got !== expected)
+    fail(
+      `a device should be ${expected} on chain ${target.chainId}, and is ${got}.`
+    )
+}
+
+// 1. A phone installs itself on both chains from the one approval.
+const phone = await addDevice(0x11)
+{
+  await expectAction(deployedChain, phone, "enable")
+  await expectAction(undeployedChain, phone, "enable")
+
+  // Chain B: the account stands. The first operation enables.
+  const first = await send(deployedChain, phone)
+  if (first.mode !== 0x0c)
+    fail(`the phone's first operation on chain B ran in mode ${first.mode}.`)
+  const installed = await phone.stateOn(deployedChain)
+  if (
+    !installed.installed ||
+    installed.installNonce !== phone.installNonce + 1n
+  )
+    fail("the phone isn't installed on chain B with its approval spent.")
+
+  // Chain A: no code. The same approval, in the operation that deploys.
+  const deploying = await send(undeployedChain, phone)
+  if (deploying.mode !== 0x0c)
+    fail(
+      `the phone's first operation on chain A ran in mode ${deploying.mode}.`
+    )
+  const [deployment] = parseEventLogs({
+    abi: entryPoint09Abi,
+    eventName: "AccountDeployed",
+    logs: deploying.receipt.receipt.logs
+  })
+  const staker = getSliceWalletChainPolicy(undeployedChain.chainId).contracts
+    .sliceStaker.address
+  if (
+    deployment === undefined ||
+    staker === null ||
+    !isAddressEqual(deployment.args.sender, account) ||
+    !isAddressEqual(deployment.args.factory, staker)
+  )
+    fail("the phone's operation didn't deploy the account through the Staker.")
+  if (!(await phone.stateOn(undeployedChain)).installed)
+    fail("the phone isn't installed on chain A.")
+
+  // The second use on each chain is a plain operation, of the same account.
+  for (const target of chains) {
+    await expectAction(target, phone, "plain")
+    const second = await send(target, phone)
+    if (second.mode !== 0x00)
+      fail(
+        `the phone's second operation on chain ${target.chainId} ran in mode ${second.mode}.`
+      )
+  }
+  console.log(
+    "✓ one approval installed a device on a chain where the account stood and on one its first operation deployed it; its next operations were plain"
+  )
+}
+
+// 2. A tablet whose approval is burned on chain B before it is used.
+const tablet = await addDevice(0x12)
+{
+  const burn = buildSliceWalletDeviceApprovalBurnCalls({
+    account,
+    state: await tablet.stateOn(deployedChain)
+  })
+  if (burn.length !== 1) fail("an unused approval takes one call to burn.")
+  // The phone removes it: an installed device changes the account.
+  await send(deployedChain, phone, burn)
+  const burned = await tablet.stateOn(deployedChain)
+  if (
+    burned.installed ||
+    burned.installNonce !== tablet.installNonce + 1n ||
+    buildSliceWalletDeviceApprovalBurnCalls({ account, state: burned })
+      .length !== 0
+  )
+    fail("the tablet's approval isn't burned on chain B.")
+  await expectAction(deployedChain, tablet, "approval_spent")
+
+  // Its account refuses before it signs anything.
+  const { bundler } = await tablet.on(deployedChain, {
+    approval: tablet.approval
+  })
+  const refusal = await bundler
+    .sendUserOperation({ calls: [{ data: "0x", to: recipient, value: 0n }] })
+    .then(
+      () => null,
+      (error: Error) => error
+    )
+  const unavailable = (() => {
+    for (
+      let current: unknown = refusal;
+      current instanceof Error;
+      current = current.cause
+    )
+      if (current instanceof SliceWalletDeviceUnavailableError) return current
+    return null
+  })()
+  if (unavailable?.reason !== "approval_spent")
+    fail(`the tablet's account didn't refuse a burned approval: ${refusal}`)
+
+  // And Kernel refuses the enabling operation itself, built by hand.
+  const unsigned = {
+    callData: encodeKernelCalls([{ data: "0x", to: recipient, value: 0n }]),
+    callGasLimit: 300_000n,
+    ...(await feesOn(deployedChain)),
+    nonce:
+      getKernelPermissionNonceKey({
+        enable: true,
+        enableReplayable: true,
+        permissionId: tablet.permission.id
+      }) << 64n,
+    preVerificationGas: 200_000n,
+    sender: account,
+    signature: "0x",
+    verificationGasLimit: 1_500_000n
+  } satisfies UserOperation<"0.9">
+  const enabling = {
+    ...unsigned,
+    signature: encodeKernelEnableSignature({
+      enableSignature: tablet.approval.signature,
+      installNonce: tablet.installNonce,
+      packages: tablet.packages,
+      userOperationSignature: encodeKernelPermissionSignature({
+        policySignatures: ["0x"],
+        signerSignature: await assertionOf(
+          tablet.key,
+          getUserOperationHash({
+            chainId: deployedChain.chainId,
+            entryPointAddress: sliceWalletEntryPoint.address,
+            entryPointVersion: "0.9",
+            userOperation: unsigned
+          })
+        )
+      })
+    })
+  } satisfies UserOperation<"0.9">
+  const simulate = (target: Target, userOperation: UserOperation<"0.9">) =>
+    target.client
+      .simulateContract({
+        abi: entryPoint09Abi,
+        account: broadcaster.address,
+        address: sliceWalletEntryPoint.address,
+        args: [[toPackedUserOperation(userOperation)], broadcaster.address],
+        functionName: "handleOps",
+        gas: 7_000_000n
+      })
+      .then(
+        () => null,
+        (error: Error) => error.message
+      )
+  const kernelRefusal = await simulate(deployedChain, enabling)
+  // Kernel's InvalidNonce(), reverting the operation's validation.
+  if (
+    kernelRefusal === null ||
+    !kernelRefusal.includes("AA23") ||
+    !kernelRefusal.toLowerCase().includes("756688fe")
+  )
+    fail(
+      `a burned approval's operation was not refused for AA23: ${kernelRefusal}`
+    )
+
+  // The burn is chain B's alone: chain A never saw it.
+  await expectAction(undeployedChain, tablet, "enable")
+  console.log(
+    "✓ an approval burned on one chain can't be used there: its account refuses before signing and Kernel refuses its operation; the other chain is untouched"
+  )
+}
+
+// 3. A laptop whose approval a stranger hands to the account first.
+const laptop = await addDevice(0x13)
+{
+  const handIn = async (target: Target) => {
+    await target.client.waitForTransactionReceipt({
+      hash: await target.walletOf(stranger).writeContract({
+        abi: installByApprovalAbi,
+        address: account,
+        args: [
+          true,
+          laptop.installNonce,
+          [...laptop.packages],
+          laptop.approval.signature
+        ],
+        functionName: "installModule"
+      })
+    })
+  }
+
+  // Chain B: after the laptop signed its enabling operation.
+  const { bundler, deviceAccount } = await laptop.on(deployedChain, {
+    approval: laptop.approval
+  })
+  const prepared = await bundler.prepareUserOperation({
+    calls: [{ data: "0x", to: recipient, value: 0n }]
+  })
+  if (decodeKernelNonce(prepared.nonce).validationMode !== 0x0c)
+    fail("the laptop's first operation on chain B isn't an enabling one.")
+  const signature = await deviceAccount.signUserOperation(prepared)
+  await handIn(deployedChain)
+  const rejection = await bundler
+    .sendUserOperation({ ...prepared, signature })
+    .then(
+      () => null,
+      (error: Error) => error
+    )
+  if (rejection === null)
+    fail("an enabling operation ran after its approval was handed in.")
+  if (!isSliceWalletDeviceApprovalSpentRejection(rejection))
+    fail(
+      `the bundler's refusal isn't recognized as a spent approval: ${rejection}`
+    )
+  // The caller prepares the operation again, with the same account.
+  await expectAction(deployedChain, laptop, "plain")
+  const retried = await bundler.waitForUserOperationReceipt({
+    hash: await bundler.sendUserOperation({
+      calls: [{ data: "0x", to: recipient, value: 0n }]
+    })
+  })
+  if (!retried.success || modeOf(retried) !== 0x00)
+    fail("the laptop's next operation on chain B wasn't a plain one that ran.")
+
+  // Chain A: before the laptop does anything there.
+  await expectAction(undeployedChain, laptop, "enable")
+  await handIn(undeployedChain)
+  await expectAction(undeployedChain, laptop, "plain")
+  const first = await send(undeployedChain, laptop)
+  if (first.mode !== 0x00)
+    fail(`the laptop's first operation on chain A ran in mode ${first.mode}.`)
+  // It needs no approval at hand to keep acting there.
+  const later = await send(undeployedChain, laptop, undefined, {})
+  if (later.mode !== 0x00) fail("the laptop's later operation wasn't plain.")
+  console.log(
+    "✓ an approval handed in by a stranger left the device able to act: a plain operation, at once where it was handed in first, after one refusal where it was handed in mid-flight"
+  )
+}
+
+console.log(
+  JSON.stringify(
+    {
+      account,
+      chains: chains.map(({ chainId }) => chainId),
+      devices: [phone, tablet, laptop].map(({ permission }) => permission.id)
+    },
+    null,
+    2
+  )
+)

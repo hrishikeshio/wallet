@@ -23,7 +23,7 @@ import {
   buildRecoveryProposalUserOperation,
   buildRecoveryRotationCalls,
   buildRecoveryUserOperation,
-  buildSliceWalletDeviceEnableTypedData,
+  buildSliceWalletDeviceApprovalTypedData,
   createDeployedRecoveryPermissionAccount,
   createSliceWalletCeremonyKernelAccount,
   createSliceWalletDeviceKernelAccount,
@@ -37,6 +37,7 @@ import {
   getSliceWalletRootValidatorPublicKey,
   parseSliceWalletCeremonyRootSignRequest,
   parseSliceWalletUncompressedPublicKey,
+  readSliceWalletDeviceState,
   type SliceWalletSignerFrameClient,
   signSliceWalletP256,
   toSliceWalletDeviceSigner
@@ -553,6 +554,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const {
       account: rootAccount,
       credential: rootCredential,
+      initConfig,
       keyPair
     } = await createForkAccount()
     const deviceKey = await generateSliceWalletP256KeyPair()
@@ -590,28 +592,33 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       }),
       credential: deviceCredential
     })
-    const enableTypedData = await buildSliceWalletDeviceEnableTypedData({
-      account: rootAccount.address,
-      chainId: forkChain.id,
-      client: publicClient,
-      credential: deviceCredential,
-      signer: deviceSigner
-    })
-    const enableSignature = await encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId: forkChain.id,
-      challenge: hashTypedData(enableTypedData),
-      key: keyPair.privateKey,
-      origin: "https://id.slice.so",
-      rpId: "id.slice.so",
-      usePrecompiled: false
-    })
+    // The root approves the device once, for every chain; the device's first
+    // operation carries the approval, deploys the account and installs it.
+    const approval = {
+      index: 0,
+      root: rootCredential,
+      signature: await encodeSliceWalletSyntheticWebAuthnSignature({
+        chainId: forkChain.id,
+        challenge: hashTypedData(
+          buildSliceWalletDeviceApprovalTypedData({
+            account: rootAccount.address,
+            credential: deviceCredential
+          })
+        ),
+        key: keyPair.privateKey,
+        origin: "https://id.slice.so",
+        rpId: "id.slice.so",
+        usePrecompiled: false
+      })
+    }
     const deviceAccount = await createSliceWalletDeviceKernelAccount({
       account: rootAccount.address,
       accountIndex: 0n,
+      approval,
       chainId: forkChain.id,
       client: publicClient,
       credential: deviceCredential,
-      enableSignature,
+      initConfig,
       rootCredential,
       signer: deviceSigner
     })
@@ -620,10 +627,17 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const enableOperation = await buildUserOperation({
       account: deviceAccount,
       calls: [{ data: "0x", to: recipient, value: 0n }],
-      factoryArgs: await rootAccount.getFactoryArgs()
+      factoryArgs: await deviceAccount.getFactoryArgs()
     })
-    expect(enableOperation.nonce >> 248n).toBe(8n)
+    expect(enableOperation.nonce >> 248n).toBe(12n)
     expect(await submitUserOperation(enableOperation)).toBe(true)
+    // Installed: its next operation is a plain one.
+    const plainOperation = await buildUserOperation({
+      account: deviceAccount,
+      calls: [{ data: "0x", to: recipient, value: 0n }]
+    })
+    expect(plainOperation.nonce >> 248n).toBe(0n)
+    expect(await submitUserOperation(plainOperation)).toBe(true)
 
     const uninstall = await buildDeviceUninstallCalls({
       account: rootAccount.address,
@@ -1871,30 +1885,32 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
       }),
       credential: deviceCredential
     })
-    const enableTypedData = await buildSliceWalletDeviceEnableTypedData({
-      account: rootAccount.address,
-      chainId: forkChain.id,
-      client: publicClient,
-      credential: deviceCredential,
-      signer: deviceSigner
-    })
-    // The enable digest is right, but another passkey signs it.
-    const forgedEnableSignature =
-      await encodeSliceWalletSyntheticWebAuthnSignature({
+    // The approval's digest is right and it names the root, but another
+    // passkey signed it.
+    const forgedApproval = {
+      index: 0,
+      root: rootCredential,
+      signature: await encodeSliceWalletSyntheticWebAuthnSignature({
         chainId: forkChain.id,
-        challenge: hashTypedData(enableTypedData),
+        challenge: hashTypedData(
+          buildSliceWalletDeviceApprovalTypedData({
+            account: rootAccount.address,
+            credential: deviceCredential
+          })
+        ),
         key: forgedRootKey.privateKey,
         origin: "https://id.slice.so",
         rpId: "id.slice.so",
         usePrecompiled: false
       })
+    }
     const deviceAccount = await createSliceWalletDeviceKernelAccount({
       account: rootAccount.address,
       accountIndex: 0n,
+      approval: forgedApproval,
       chainId: forkChain.id,
       client: publicClient,
       credential: deviceCredential,
-      enableSignature: forgedEnableSignature,
       rootCredential,
       signer: deviceSigner
     })
@@ -1902,7 +1918,12 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
       account: deviceAccount,
       calls: [{ data: "0x", to: recipient, value: 0n }]
     })
-    expect(userOperation.nonce >> 248n).toBe(8n)
+    expect(userOperation.nonce >> 248n).toBe(12n)
+    const deviceStateBefore = await readSliceWalletDeviceState({
+      account: rootAccount.address,
+      client: publicClient,
+      credential: deviceCredential
+    })
     const devicePermission = deviceAccount.permission
     if (devicePermission === undefined) {
       throw new Error("The device account is missing its permission.")
@@ -1956,6 +1977,14 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
         permission: devicePermission
       })
     ).resolves.toEqual(stateBefore)
+    // Nor did it spend the device's install nonce: a true approval still works.
+    await expect(
+      readSliceWalletDeviceState({
+        account: rootAccount.address,
+        client: publicClient,
+        credential: deviceCredential
+      })
+    ).resolves.toEqual(deviceStateBefore)
   }, 240_000)
 
   it("revokes permission authority before Kernel runs uninstall callbacks", async () => {

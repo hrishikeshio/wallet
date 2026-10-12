@@ -31,24 +31,43 @@ export const getKernelReplayableRootNonceKey = (customKey = 0n) => {
   )
 }
 
+/**
+ * The nonce's mode byte: 0x00, 0x08 (`enable`), 0x0c (`enable` with
+ * `enableReplayable`), and each with 0x40 (`replayable`).
+ */
 const getKernelValidationModeByte = ({
   enable,
+  enableReplayable,
   replayable
 }: {
   enable: boolean
+  enableReplayable: boolean
   replayable: boolean
-}) =>
-  (enable ? kernelValidationMode.enable : kernelValidationMode.normal) |
-  (replayable ? kernelValidationMode.replayable : kernelValidationMode.normal)
+}) => {
+  if (enableReplayable && !enable) {
+    throw new Error("A replayable enable approval needs enable mode.")
+  }
+  return (
+    (enableReplayable
+      ? kernelValidationMode.enableReplayable
+      : enable
+        ? kernelValidationMode.enable
+        : kernelValidationMode.normal) |
+    (replayable ? kernelValidationMode.replayable : kernelValidationMode.normal)
+  )
+}
 
 export const getKernelValidatorNonceKey = ({
   customKey = 0n,
   enable = false,
+  enableReplayable = false,
   replayable = false,
   validator
 }: {
   customKey?: bigint
   enable?: boolean
+  /** With `enable`: Kernel checks the enable approval without the chain id. */
+  enableReplayable?: boolean
   /** The validator checks the chain-agnostic UserOperation hash. */
   replayable?: boolean
   validator: Address
@@ -56,7 +75,10 @@ export const getKernelValidatorNonceKey = ({
   assertKernelCustomKey(customKey)
   return toKernelNonceKey(
     concat([
-      toHex(getKernelValidationModeByte({ enable, replayable }), { size: 1 }),
+      toHex(
+        getKernelValidationModeByte({ enable, enableReplayable, replayable }),
+        { size: 1 }
+      ),
       toHex(kernelValidationType.validator, { size: 1 }),
       validator,
       toHex(customKey, { size: 2 })
@@ -67,11 +89,18 @@ export const getKernelValidatorNonceKey = ({
 export const getKernelPermissionNonceKey = ({
   customKey = 0n,
   enable = false,
+  enableReplayable = false,
   permissionId,
   replayable = false
 }: {
   customKey?: bigint
   enable?: boolean
+  /**
+   * With `enable`: Kernel checks the enable approval without the chain id
+   * (mode 0x0c), so the one approval installs the permission on every chain.
+   * The operation is still signed for its own chain unless `replayable`.
+   */
+  enableReplayable?: boolean
   permissionId: Hex
   /** The permission's signer checks the chain-agnostic UserOperation hash. */
   replayable?: boolean
@@ -82,7 +111,10 @@ export const getKernelPermissionNonceKey = ({
   }
   return toKernelNonceKey(
     concat([
-      toHex(getKernelValidationModeByte({ enable, replayable }), { size: 1 }),
+      toHex(
+        getKernelValidationModeByte({ enable, enableReplayable, replayable }),
+        { size: 1 }
+      ),
       toHex(kernelValidationType.permission, { size: 1 }),
       pad(permissionId, { dir: "right", size: 20 }),
       toHex(customKey, { size: 2 })
@@ -146,6 +178,20 @@ export const parseKernelReplayablePermissionNonce = (nonce: bigint) => {
 /** Kernel's `isReplayable`: the operation is signed over the chain-agnostic hash. */
 export const isKernelReplayableValidationMode = (validationMode: number) =>
   (validationMode & kernelValidationMode.replayable) !== 0
+
+/** Kernel's `isEnable`: the signature carries modules to install and their approval. */
+export const isKernelEnableValidationMode = (validationMode: number) =>
+  (validationMode & kernelValidationMode.enable) !== 0
+
+/**
+ * Kernel's `isEnableReplayable` in enable mode: the approval of the modules
+ * is checked without the chain id.
+ */
+export const isKernelEnableReplayableValidationMode = (
+  validationMode: number
+) =>
+  (validationMode & kernelValidationMode.enableReplayable) ===
+  kernelValidationMode.enableReplayable
 
 /** The 192-bit EntryPoint key and the 64-bit sequence of a full nonce. */
 export const splitKernelNonce = (nonce: bigint) => ({

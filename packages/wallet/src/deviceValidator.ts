@@ -9,8 +9,6 @@ import {
 } from "viem"
 import { getCode, multicall, readContract } from "viem/actions"
 import { getAction } from "viem/utils"
-import { assertSliceWalletExecutionSafety } from "./executionSafety"
-import { createKernelV4Account } from "./kernel/account"
 import {
   encodeSliceWalletWebAuthnSignerData,
   toSliceWalletWebAuthnSigner
@@ -18,23 +16,19 @@ import {
 import {
   getSliceWalletChainPolicy,
   type SliceKernelPermission,
+  type SliceKernelPermissionData,
   sliceWalletKernelAddresses
 } from "./protocol/index"
 import {
-  buildKernelInstallTypedData,
   encodeKernelInstallPackagesCall,
   encodeKernelPermissionUninstallCalls,
-  getKernelPermissionInstallState,
   getKernelPermissionInstalls,
   kernelAccountAbi,
-  kernelModuleType,
-  resolveSliceWalletDeployment
+  kernelModuleType
 } from "./protocol/kernel"
 import { buildRecoveryRotationCalls } from "./recovery"
-import { createSliceWalletRootValidator } from "./rootValidator"
 import type {
   BuildSliceWalletDeviceCallsParameters,
-  CreateSliceWalletDeviceKernelAccountParameters,
   CreateSliceWalletDeviceSignerParameters,
   CreateSliceWalletDeviceValidatorParameters,
   SliceWalletDeviceCall,
@@ -72,34 +66,42 @@ export const toSliceWalletDeviceSigner = ({
   })
 }
 
+/**
+ * A device passkey's permission as an account installs it: SudoPolicy, and
+ * WebAuthnSigner keeping the passkey's key, under the id its credential
+ * fixes. The modules are at the same addresses on every chain, so the same
+ * packages install it everywhere.
+ */
+export const getSliceWalletDevicePermissionData = (
+  credential: SliceWalletDeviceCredential
+): SliceKernelPermissionData => ({
+  id: getSliceWalletDevicePermissionId(credential.credentialIdHash),
+  policies: [
+    { address: sliceWalletKernelAddresses.sudoPolicy, data: "0x", kind: "sudo" }
+  ],
+  signer: {
+    address: sliceWalletKernelAddresses.webAuthnSigner,
+    data: encodeSliceWalletWebAuthnSignerData(credential)
+  }
+})
+
 export const createSliceWalletDeviceValidator = async ({
   chainId,
   credential,
   signer
 }: CreateSliceWalletDeviceValidatorParameters): Promise<SliceKernelPermission> => {
   const manifest = getSliceWalletChainPolicy(chainId)
+  const permission = getSliceWalletDevicePermissionData(credential)
   if (
+    !isAddressEqual(permission.signer.address, signer.address) ||
     !isAddressEqual(signer.address, manifest.contracts.webAuthnSigner.address)
   ) {
     throw new Error("Device signer does not use the pinned WebAuthnSigner.")
   }
-  if (
-    signer.data.toLowerCase() !==
-    encodeSliceWalletWebAuthnSignerData(credential).toLowerCase()
-  ) {
+  if (signer.data.toLowerCase() !== permission.signer.data.toLowerCase()) {
     throw new Error("Device signer data does not match the credential.")
   }
-  return {
-    id: getSliceWalletDevicePermissionId(credential.credentialIdHash),
-    policies: [
-      {
-        address: manifest.contracts.sudoPolicy.address,
-        data: "0x",
-        kind: "sudo"
-      }
-    ],
-    signer
-  }
+  return { ...permission, signer }
 }
 
 const getDeviceInstallation = async (
@@ -223,81 +225,4 @@ export const buildDevicePromotionCalls = async ({
     ],
     permissionId: uninstall.permissionId
   }
-}
-
-export const buildSliceWalletDeviceEnableTypedData = async (
-  parameters: BuildSliceWalletDeviceCallsParameters
-) => {
-  const permission = await createSliceWalletDeviceValidator(parameters)
-  const { installNonce } = await getKernelPermissionInstallState({
-    account: parameters.account,
-    client: parameters.client,
-    permission
-  })
-  return buildKernelInstallTypedData({
-    account: parameters.account,
-    chainId: parameters.chainId,
-    nonce: installNonce,
-    packages: getKernelPermissionInstalls(permission)
-  })
-}
-
-export const createSliceWalletDeviceKernelAccount = async ({
-  account,
-  accountIndex,
-  chainId,
-  client,
-  enableSignature,
-  factoryVersion,
-  rootCredential,
-  ...parameters
-}: CreateSliceWalletDeviceKernelAccountParameters) => {
-  const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
-  const [permission, rootValidator] = await Promise.all([
-    createSliceWalletDeviceValidator({
-      chainId,
-      client,
-      factoryVersion: deployment.profile.id,
-      ...parameters
-    }),
-    createSliceWalletRootValidator({
-      chainId,
-      credential: rootCredential,
-      factoryVersion: deployment.profile.id
-    })
-  ])
-  const deviceAccount = await createKernelV4Account({
-    address: account,
-    client,
-    ...(enableSignature === undefined ? {} : { enableSignature }),
-    entryPoint: deployment.entryPoint,
-    ...(deployment.erc6492BootstrapFactory === undefined
-      ? {}
-      : {
-          erc6492BootstrapFactory: deployment.erc6492BootstrapFactory
-        }),
-    factory: deployment.factory,
-    implementation: deployment.implementation,
-    staker: deployment.staker,
-    nonce: accountIndex,
-    permission,
-    rootValidator
-  })
-  const signUserOperation: typeof deviceAccount.signUserOperation = async (
-    userOperation
-  ) => {
-    const effectiveChainId = userOperation.chainId ?? chainId
-    if (effectiveChainId !== chainId) {
-      throw new Error("Device operation chain does not match the wallet chain.")
-    }
-    assertSliceWalletExecutionSafety({
-      chainId,
-      userOperation: {
-        ...userOperation,
-        sender: userOperation.sender ?? account
-      }
-    })
-    return deviceAccount.signUserOperation(userOperation)
-  }
-  return { ...deviceAccount, signUserOperation }
 }
