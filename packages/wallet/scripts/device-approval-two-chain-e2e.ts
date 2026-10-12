@@ -29,6 +29,13 @@
  *    refuses that operation, and the one the laptop prepares next is a plain
  *    one. On chain A it happens before the laptop does anything: its first
  *    operation is a plain one.
+ * 0. Before any of it: the phone, holding only its approval, signs a grant
+ *    as a sign-in does. Its ERC-1271 signature rides in an ERC-6492 wrapper
+ *    whose preparation hands the account the approval (after creating the
+ *    account, where it has no code). viem's `verifyHash`, which the Slice
+ *    API calls, accepts it on both chains with nothing sent; it keeps
+ *    accepting once the phone is installed, and refuses the tablet's where
+ *    its approval was burned.
  * 4. A watch, and what Slice's relays make of all of the above. Every
  *    operation of this script reaches its bundler through the relay's own
  *    handler (`handleSliceBundlerRequest`) under the admission the Slice
@@ -55,7 +62,9 @@ import {
   hashTypedData,
   http,
   isAddressEqual,
+  multicall3Abi,
   parseEventLogs,
+  serializeErc6492Signature,
   zeroAddress
 } from "viem"
 import {
@@ -84,6 +93,7 @@ import { toSliceWalletDeviceSigner } from "../src/deviceValidator"
 import { handleSliceBundlerRequest } from "../src/execution/utils/sliceBundler"
 import { getSliceWalletExecutionSafetyEnvelope } from "../src/executionSafety"
 import { encodeKernelCalls } from "../src/kernel/execution"
+import { signKernelPermissionTypedData } from "../src/kernel/signatures"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
@@ -129,6 +139,7 @@ const stranger = privateKeyToAccount(
   "0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a"
 )
 const recipient = "0x0000000000000000000000000000000000008128" as const
+const multicall3Address = "0xcA11bde05977b3631167028862bE2a173976CA11" as const
 const idOrigin = "http://localhost"
 const depositValue = 50_000_000_000_000_000n
 
@@ -436,6 +447,7 @@ const addDevice = async (id: number) => {
     on,
     packages: getKernelPermissionInstalls(permission),
     permission,
+    signer,
     stateOn
   }
 }
@@ -478,8 +490,164 @@ const expectAction = async (
     )
 }
 
-// 1. A phone installs itself on both chains from the one approval.
+/**
+ * A sign-in grant's typed data, as a verifier hashes it: what the account
+ * signs with ERC-1271. Any contents do here; the types are a grant's.
+ */
+const grantOn = (target: Target) =>
+  ({
+    domain: {
+      chainId: target.chainId,
+      name: "ERC-8128 Delegation",
+      verifyingContract: recipient,
+      version: "1"
+    },
+    message: {
+      audienceScopes: [{ audience: "https://app.example", scopes: ["base"] }],
+      delegate: "urn:ietf:params:oauth:jwk-thumbprint:sha-256:device",
+      id: `0x${"11".repeat(32)}`,
+      issuer: `eip155:${target.chainId}:${account.toLowerCase()}`
+    },
+    primaryType: "Delegation",
+    types: {
+      AudienceScope: [
+        { name: "audience", type: "string" },
+        { name: "scopes", type: "string[]" }
+      ],
+      Delegation: [
+        { name: "issuer", type: "string" },
+        { name: "delegate", type: "string" },
+        { name: "audienceScopes", type: "AudienceScope[]" },
+        { name: "id", type: "bytes32" }
+      ]
+    }
+  }) as const
+
+/**
+ * A device's signature of a grant for a chain that does not hold the device:
+ * its own ERC-1271 signature (Kernel's `TypedDataSign`, as an installed
+ * device signs today) inside an ERC-6492 wrapper whose preparation hands the
+ * account the root's approval of it. Where the account has no code the
+ * preparation is Multicall3's `aggregate3` of KernelFactory's `deploy` and
+ * that hand-in; where it has code, the hand-in alone, to the account. A
+ * verifier runs the preparation in simulation: nothing is sent.
+ */
+const signInProof = async (
+  target: Target,
+  device: Device,
+  layout: "account" | "multicall"
+) => {
+  const grant = grantOn(target)
+  const signature = await signKernelPermissionTypedData({
+    account,
+    chainId: target.chainId,
+    permission: { ...device.permission, signer: device.signer },
+    source: grant as never
+  })
+  const handIn = encodeFunctionData({
+    abi: installByApprovalAbi,
+    args: [
+      true,
+      device.installNonce,
+      [...device.packages],
+      device.approval.signature
+    ],
+    functionName: "installModule"
+  })
+  const proof =
+    layout === "account"
+      ? serializeErc6492Signature({ address: account, data: handIn, signature })
+      : serializeErc6492Signature({
+          address: multicall3Address,
+          data: encodeFunctionData({
+            abi: multicall3Abi,
+            args: [
+              [
+                {
+                  // The account may exist already: then this changes nothing.
+                  allowFailure: true,
+                  callData: encodeFunctionData({
+                    abi: kernelFactoryAbi,
+                    args: [
+                      rootAccounts[0]?.initialPackages ?? fail("no creation."),
+                      0n
+                    ],
+                    functionName: "deploy"
+                  }),
+                  target: sliceWalletKernelAddresses.factory
+                },
+                { allowFailure: false, callData: handIn, target: account }
+              ]
+            ],
+            functionName: "aggregate3"
+          }),
+          signature
+        })
+  return { hash: hashTypedData(grant), proof }
+}
+/** What a verifier answers: viem's `verifyHash`, as the Slice API calls it. */
+const verifies = (
+  target: Target,
+  { hash, proof }: Awaited<ReturnType<typeof signInProof>>
+) => target.client.verifyHash({ address: account, hash, signature: proof })
+
+// 0. A phone that holds only its approval signs in, with no transaction.
 const phone = await addDevice(0x11)
+const phoneProofs = {
+  deployed: await signInProof(deployedChain, phone, "account"),
+  deployedThroughMulticall: await signInProof(
+    deployedChain,
+    phone,
+    "multicall"
+  ),
+  undeployed: await signInProof(undeployedChain, phone, "multicall")
+}
+{
+  for (const [name, target, proof] of [
+    ["no code", undeployedChain, phoneProofs.undeployed],
+    ["code, to the account", deployedChain, phoneProofs.deployed],
+    [
+      "code, through Multicall3",
+      deployedChain,
+      phoneProofs.deployedThroughMulticall
+    ]
+  ] as const) {
+    if (!(await verifies(target, proof)))
+      fail(`a device's sign-in proof doesn't verify (${name}).`)
+    console.log(
+      `  sign-in proof (${name}): ${(proof.proof.length - 2) / 2} bytes`
+    )
+  }
+  // Nothing was sent: the account has no code on chain A and holds no phone
+  // on chain B.
+  const code = await undeployedChain.client.getCode({ address: account })
+  if (code !== undefined && code !== "0x")
+    fail("verifying a sign-in proof deployed the account.")
+  if ((await phone.stateOn(deployedChain)).installed)
+    fail("verifying a sign-in proof installed the device.")
+  // Another passkey's signature inside the phone's proof proves nothing.
+  const other = await addDevice(0x1f)
+  const forged = await signInProof(
+    deployedChain,
+    { ...phone, signer: other.signer },
+    "account"
+  )
+  if (await verifies(deployedChain, forged))
+    fail("another passkey signed in through the phone's approval.")
+  // A proof for one chain's grant is no proof of another's.
+  if (
+    await verifies(deployedChain, {
+      hash: phoneProofs.undeployed.hash,
+      proof: phoneProofs.deployed.proof
+    })
+  )
+    fail("a sign-in proof verified for another grant.")
+  console.log(
+    "✓ a device that holds only its approval signed a grant that viem's verifyHash accepts where the account has no code and where it stands without the device; nothing was sent to either chain"
+  )
+}
+
+// 1. A phone installs itself on both chains from the one approval.
 {
   await expectAction(deployedChain, phone, "enable")
   await expectAction(undeployedChain, phone, "enable")
@@ -527,8 +695,18 @@ const phone = await addDevice(0x11)
         `the phone's second operation on chain ${target.chainId} ran in mode ${second.mode}.`
       )
   }
+  // The proofs it signed before still verify now that it is installed and
+  // its approval spent: the account accepts the signature without the
+  // preparation, which would revert.
+  for (const [target, proof] of [
+    [undeployedChain, phoneProofs.undeployed],
+    [deployedChain, phoneProofs.deployed],
+    [deployedChain, phoneProofs.deployedThroughMulticall]
+  ] as const)
+    if (!(await verifies(target, proof)))
+      fail("a sign-in proof stopped verifying once its device was installed.")
   console.log(
-    "✓ one approval installed a device on a chain where the account stood and on one its first operation deployed it; its next operations were plain"
+    "✓ one approval installed a device on a chain where the account stood and on one its first operation deployed it; its next operations were plain, and the grants it signed before still verify"
   )
 }
 
@@ -637,8 +815,23 @@ const tablet = await addDevice(0x12)
 
   // The burn is chain B's alone: chain A never saw it.
   await expectAction(undeployedChain, tablet, "enable")
+  // Its sign-in proof fails where its approval was burned, and only there.
+  if (
+    await verifies(
+      deployedChain,
+      await signInProof(deployedChain, tablet, "account")
+    )
+  )
+    fail("a burned approval still signed in on chain B.")
+  if (
+    !(await verifies(
+      undeployedChain,
+      await signInProof(undeployedChain, tablet, "multicall")
+    ))
+  )
+    fail("the tablet's approval no longer signs in on chain A.")
   console.log(
-    "✓ an approval burned on one chain can't be used there: its account refuses before signing and Kernel refuses its operation; the other chain is untouched"
+    "✓ an approval burned on one chain can't be used there, to act or to sign in: its account refuses before signing and Kernel refuses its operation; the other chain is untouched"
   )
 }
 
