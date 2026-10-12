@@ -61,6 +61,10 @@ import {
   isAcceptedSliceRecoveryProposalCall,
   isAcceptedSliceRotationCall
 } from "./sliceCallPolicy"
+import {
+  isSliceWalletChainAgnosticEnableNonce,
+  parseSliceWalletDeviceEnablingUserOperation
+} from "./sliceDeviceEnablingOperation"
 import { sliceKernelTimelockPolicyAddress } from "./sliceKernelAddresses"
 import {
   getSliceSmartAccountCalls,
@@ -632,9 +636,24 @@ const verifySliceSenderAccount = async ({
 }
 
 /**
+ * Whether the operation's nonce is one a Slice relay takes at all. A nonce
+ * that installs modules approved without a chain id (mode bits 0x0c) is
+ * taken only as a device passkey's enabling operation, exactly
+ * (`parseSliceWalletDeviceEnablingUserOperation`): the one approval the
+ * account's root signs for every chain. Every other nonce is the caller's
+ * own policy to judge.
+ */
+const isAcceptedSliceEnableApprovalNonce = (
+  userOperation: SliceUserOperation
+) =>
+  !isSliceWalletChainAgnosticEnableNonce(userOperation.nonce) ||
+  parseSliceWalletDeviceEnablingUserOperation(userOperation) !== null
+
+/**
  * Public wallet bundlers do not sponsor calls, so they constrain account
  * identity rather than call intent. Only the canonical KernelUUPS v4 account
- * and EntryPoint v0.9 deployment path are accepted.
+ * and EntryPoint v0.9 deployment path are accepted, and of the operations
+ * approved without a chain id, a device passkey's enabling operation alone.
  */
 export const isAcceptedSliceWalletSenderUserOperation = async ({
   acceptedChainIds = [defaultSliceChainId],
@@ -654,7 +673,8 @@ export const isAcceptedSliceWalletSenderUserOperation = async ({
     normalizeAddress(entryPoint) !== normalizeAddress(entryPoint09Address) ||
     userOperation.eip7702Auth !== undefined ||
     userOperation.initCode !== undefined ||
-    userOperation.factory === eip7702FactoryMarker
+    userOperation.factory === eip7702FactoryMarker ||
+    !isAcceptedSliceEnableApprovalNonce(userOperation)
   ) {
     return false
   }
@@ -777,7 +797,17 @@ export const isAcceptedSliceUserOperation = async ({
 
   const nonce = parseUserOperationNonce(userOperation.nonce)
   if (nonce === null) return false
+  if (!isAcceptedSliceEnableApprovalNonce(userOperation)) return false
   const isRootValidation = isKernelRootValidationNonce(nonce)
+  // A device passkey's enabling operation installs, by its own payload, a
+  // permission with SudoPolicy that the account's root approved: Kernel runs
+  // it with the root's authority over the account or not at all. So its
+  // calls are judged as the root's are, through `execute` (Kernel takes no
+  // direct self-call from a permission). An installed permission's nonce
+  // alone tells nothing of its policy, so it administers nothing here.
+  const administers =
+    isRootValidation ||
+    parseSliceWalletDeviceEnablingUserOperation(userOperation) !== null
   const calls = getSliceUserOperationCalls({
     allowDirectAccountAdministration: isRootValidation,
     userOperation
@@ -785,7 +815,7 @@ export const isAcceptedSliceUserOperation = async ({
   if (calls === null) return false
   const batch = classifySliceSmartAccountCallsBatch(calls, {
     acceptedTokenApprovalSpenders,
-    allowAccountAdministration: isRootValidation,
+    allowAccountAdministration: administers,
     chainId: parsedChainId,
     sender: userOperation.sender
   })

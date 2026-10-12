@@ -14,8 +14,12 @@ import {
 } from "viem"
 import { multicall } from "viem/actions"
 import { getAction } from "viem/utils"
-import { getSliceWalletDevicePermissionData } from "./deviceValidator"
 import { verifySliceWalletRootAssertion } from "./protocol/authorization"
+import {
+  assertSliceWalletDeviceApprovalIndex,
+  getSliceWalletDeviceInstallNonceKey,
+  getSliceWalletDevicePermissionData
+} from "./protocol/devicePermission"
 import {
   type SliceWalletRegisteredRootCredential,
   sliceWalletKernelAddresses
@@ -39,54 +43,8 @@ import type {
   SliceWalletDeviceState
 } from "./types/device"
 
-/** The first byte of a device approval's install-nonce key. */
-const deviceInstallNonceKeyKind = 0x01n
-const maximumApprovalIndex = 0xffff_ffff
 /** A passkey's assertion is a few hundred bytes; nothing near this is one. */
 const maximumApprovalSignatureSize = 4_096
-
-const assertApprovalIndex = (approvalIndex: number) => {
-  if (
-    !Number.isInteger(approvalIndex) ||
-    approvalIndex < 0 ||
-    approvalIndex > maximumApprovalIndex
-  ) {
-    throw new Error("A device approval index is an unsigned 32-bit integer.")
-  }
-}
-
-/**
- * The install-nonce key a device passkey's approval is signed on. Kernel's
- * install nonces are `[24-byte key][8-byte sequence]`, each key counting on
- * its own, and app grants are approved on key 0. A device's key is
- *
- *   [1 byte 0x01][4 bytes permission id][15 zero bytes][4 bytes approval index]
- *
- * The first byte keeps it apart from key 0 and from any key used for another
- * purpose, whatever the permission id. The id is fixed by the passkey's
- * credential, so the approval index tells one passkey's approvals apart: 0
- * for its first, the next one each time it is added again after a removal
- * (which spends or burns the key before it). An approval is signed at its
- * key's sequence 0, where the key stands on every chain until it is used or
- * burned there, so the approval's nonce is this key shifted left by 64 bits.
- */
-export const getSliceWalletDeviceInstallNonceKey = ({
-  approvalIndex = 0,
-  permissionId
-}: {
-  approvalIndex?: number
-  permissionId: Hex
-}) => {
-  assertApprovalIndex(approvalIndex)
-  if (!isHex(permissionId, { strict: true }) || size(permissionId) !== 4) {
-    throw new Error("Kernel permission id must be four bytes.")
-  }
-  return (
-    (deviceInstallNonceKeyKind << 184n) |
-    (BigInt(permissionId) << 152n) |
-    BigInt(approvalIndex)
-  )
-}
 
 /**
  * What the main passkey signs to approve a device passkey on every chain:
@@ -142,7 +100,7 @@ export const parseSliceWalletDeviceApproval = (
     throw new Error("A device approval is not an object naming its root.")
   if (typeof value.index !== "number")
     throw new Error("Device approval field index is not a number.")
-  assertApprovalIndex(value.index)
+  assertSliceWalletDeviceApprovalIndex(value.index)
   const credentialIdHash = readHex(
     value.root.credentialIdHash,
     "root.credentialIdHash"

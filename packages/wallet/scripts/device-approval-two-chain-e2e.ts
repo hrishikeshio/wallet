@@ -29,13 +29,28 @@
  *    refuses that operation, and the one the laptop prepares next is a plain
  *    one. On chain A it happens before the laptop does anything: its first
  *    operation is a plain one.
+ * 4. A watch, and what Slice's relays make of all of the above. Every
+ *    operation of this script reaches its bundler through the relay's own
+ *    handler (`handleSliceBundlerRequest`) under the admission the Slice
+ *    API's public wallet bundler applies
+ *    (`isAcceptedSliceWalletSenderUserOperation`), reading the sender from
+ *    the chain as the API does. The enabling operations that ran above were
+ *    all admitted. Operations the root really approved and Kernel would run,
+ *    but that install more than one device permission or spend an approval
+ *    on the app grants' key, are refused before the bundler sees them. The
+ *    sponsorship policy (`isAcceptedSliceUserOperation`) takes the watch's
+ *    enabling operation with an account change in it, on both chains, and
+ *    the same change from the installed watch not: an installed
+ *    permission's nonce tells nothing of its policy.
  */
 
 import {
   type Address,
   createPublicClient,
   createWalletClient,
+  custom,
   defineChain,
+  encodeFunctionData,
   type Hex,
   hashTypedData,
   http,
@@ -58,7 +73,6 @@ import {
 import {
   buildSliceWalletDeviceApprovalBurnCalls,
   buildSliceWalletDeviceApprovalTypedData,
-  getSliceWalletDeviceInstallNonceKey,
   isSliceWalletDeviceApprovalSpentRejection,
   parseSliceWalletDeviceApproval,
   readSliceWalletDeviceState,
@@ -66,16 +80,24 @@ import {
   serializeSliceWalletDeviceApproval,
   verifySliceWalletDeviceApproval
 } from "../src/deviceApproval"
-import {
-  getSliceWalletDevicePermissionData,
-  toSliceWalletDeviceSigner
-} from "../src/deviceValidator"
+import { toSliceWalletDeviceSigner } from "../src/deviceValidator"
+import { handleSliceBundlerRequest } from "../src/execution/utils/sliceBundler"
 import { getSliceWalletExecutionSafetyEnvelope } from "../src/executionSafety"
 import { encodeKernelCalls } from "../src/kernel/execution"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "../src/p256"
+import {
+  getSliceWalletDeviceInstallNonceKey,
+  getSliceWalletDevicePermissionData
+} from "../src/protocol/devicePermission"
+import {
+  createSliceSenderAccountFetch,
+  isAcceptedSliceUserOperation,
+  isAcceptedSliceWalletSenderUserOperation,
+  parseSliceWalletDeviceEnablingUserOperation
+} from "../src/protocol/execution"
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,
@@ -84,13 +106,16 @@ import {
   sliceWalletKernelAddresses
 } from "../src/protocol/index"
 import {
+  buildKernelInstallTypedData,
   decodeKernelNonce,
   encodeKernelEnableSignature,
   encodeKernelPermissionSignature,
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
+  kernelAccountAbi,
   kernelFactoryAbi,
-  kernelInstallAbiParameter
+  kernelInstallAbiParameter,
+  kernelValidationManagementAbi
 } from "../src/protocol/kernel"
 import { createSliceWalletRegisteredKernelAccount } from "../src/rootValidator"
 import type { SliceWalletDeviceApproval } from "../src/types/device"
@@ -150,9 +175,82 @@ const connect = async (chainId: number, rpcUrl: string, bundlerUrl: string) => {
     fail(`the RPC for ${chainId} serves another chain.`)
   const walletOf = (account: typeof broadcaster) =>
     createWalletClient({ account, chain, transport: http(rpcUrl) })
-  return { bundlerUrl, chain, chainId, client, walletOf }
+  return { bundlerUrl, chain, chainId, client, rpcUrl, walletOf }
 }
 type Target = Awaited<ReturnType<typeof connect>>
+
+/** What the relay made of each operation it was handed, in order. */
+const relayed: {
+  /** The public wallet bundler's admission. */
+  accepted: boolean
+  chainId: number
+  /** The operation read as a device's enabling one, when it is. */
+  enabling: ReturnType<typeof parseSliceWalletDeviceEnablingUserOperation>
+  method: string
+  nonce: Hex
+  /** The sponsorship policy's answer for the same operation. */
+  sponsorable: boolean
+}[] = []
+
+/**
+ * Slice's relay in front of a chain's bundler: the handler Slice ID's
+ * Worker and the API forward through, under the admission of the API's
+ * public wallet bundler, with the sender read from the chain. A refusal
+ * comes back as the relay answers it, a bundler's error as the bundler
+ * worded it.
+ */
+const relay = (target: Target) => {
+  const fetchSenderAccount = createSliceSenderAccountFetch({
+    rpcUrl: target.rpcUrl
+  })
+  return custom({
+    async request({ method, params }) {
+      const response = await handleSliceBundlerRequest(
+        new Request("http://localhost/relay", {
+          body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params }),
+          method: "POST"
+        }),
+        {
+          authorizeUserOperation: async (input) => {
+            const accepted = await isAcceptedSliceWalletSenderUserOperation({
+              ...input,
+              acceptedChainIds: [target.chainId],
+              fetchSenderAccount
+            })
+            relayed.push({
+              accepted,
+              chainId: target.chainId,
+              enabling: parseSliceWalletDeviceEnablingUserOperation(
+                input.userOperation
+              ),
+              method,
+              nonce: input.userOperation.nonce,
+              sponsorable: await isAcceptedSliceUserOperation({
+                ...input,
+                acceptedChainIds: [target.chainId],
+                fetchSenderAccount,
+                requireVerifiedSender: true
+              })
+            })
+            return accepted
+          },
+          bundlerRpcUrl: target.bundlerUrl,
+          chainId: target.chainId
+        }
+      )
+      const body = (await response.json()) as {
+        error?: { code: number; data?: unknown; message: string }
+        result?: unknown
+      }
+      if (body.error !== undefined)
+        throw Object.assign(new Error(body.error.message), {
+          code: body.error.code,
+          data: body.error.data
+        })
+      return body.result
+    }
+  })
+}
 
 const undeployedChain = await connect(31_337, urlArgument(2), urlArgument(4))
 const deployedChain = await connect(10, urlArgument(3), urlArgument(5))
@@ -313,7 +411,7 @@ const addDevice = async (id: number) => {
         account: deviceAccount,
         chain: target.chain,
         client: target.client,
-        transport: http(target.bundlerUrl),
+        transport: relay(target),
         userOperation: { estimateFeesPerGas: () => feesOn(target) }
       }),
       deviceAccount
@@ -611,12 +709,162 @@ const laptop = await addDevice(0x13)
   )
 }
 
+// 4. A watch, and what Slice's relays made of every operation above.
+const watch = await addDevice(0x14)
+{
+  // Every enabling operation that reached a bundler was read as exactly one
+  // device's, and admitted; no operation of the account was refused.
+  const sent = relayed.filter(
+    ({ method }) => method === "eth_sendUserOperation"
+  )
+  const enabling = sent.filter(
+    ({ nonce }) => decodeKernelNonce(BigInt(nonce)).validationMode === 0x0c
+  )
+  if (enabling.length < 3)
+    fail(`only ${enabling.length} enabling operations went through the relay.`)
+  if (!relayed.every(({ accepted }) => accepted))
+    fail("the relay refused one of the account's own operations.")
+  const known = [phone, tablet, laptop].map(({ permission }) =>
+    permission.id.toLowerCase()
+  )
+  if (
+    !enabling.every(
+      (operation) =>
+        operation.enabling !== null &&
+        known.includes(operation.enabling.permissionId.toLowerCase())
+    )
+  )
+    fail("an enabling operation wasn't read as one of the devices'.")
+  // None of them carried an account change: nothing a sponsor takes.
+  if (relayed.some(({ sponsorable }) => sponsorable))
+    fail("the sponsorship policy took an operation with no Slice intent.")
+
+  // What the root really approved, and Kernel would run, but no relay
+  // carries: mode 0x0c is one device permission, on that device's own key.
+  const refusedByRelay = async (
+    target: Target,
+    name: string,
+    payload: { installNonce: bigint; packages: Device["packages"] }
+  ) => {
+    const { bundler, deviceAccount } = await watch.on(target, {
+      approval: watch.approval
+    })
+    const prepared = await bundler.prepareUserOperation({
+      calls: [{ data: "0x", to: recipient, value: 0n }]
+    })
+    const own = parseSliceWalletDeviceEnablingUserOperation({
+      nonce: prepared.nonce,
+      signature: await deviceAccount.signUserOperation(prepared)
+    })
+    if (own === null) fail("the watch's own enabling operation isn't one.")
+    const approvalOfMore = await assertionOf(
+      rootKey,
+      hashTypedData(
+        buildKernelInstallTypedData({
+          account,
+          nonce: payload.installNonce,
+          packages: payload.packages
+        })
+      )
+    )
+    const before = relayed.length
+    const rejection = await bundler
+      .sendUserOperation({
+        ...prepared,
+        signature: encodeKernelEnableSignature({
+          enableSignature: approvalOfMore,
+          installNonce: payload.installNonce,
+          packages: payload.packages,
+          userOperationSignature: own?.userOperationSignature ?? "0x"
+        })
+      })
+      .then(
+        () => null,
+        (error: Error) => error
+      )
+    const [seen] = relayed.slice(before)
+    if (
+      rejection === null ||
+      !`${rejection}`.includes("Not an accepted Slice operation") ||
+      seen === undefined ||
+      seen.accepted ||
+      seen.enabling !== null
+    )
+      fail(`the relay carried ${name} on chain ${target.chainId}: ${rejection}`)
+    if ((await watch.stateOn(target)).installed)
+      fail(`${name} installed the watch on chain ${target.chainId}.`)
+  }
+  const second = await addDevice(0x15)
+  for (const target of chains) {
+    await refusedByRelay(target, "two device permissions under one approval", {
+      installNonce: watch.installNonce,
+      packages: [...watch.packages, ...second.packages]
+    })
+    await refusedByRelay(target, "an approval on the app grants' key", {
+      // The next nonce of key 0, where the root approves app grants.
+      installNonce: await target.client.readContract({
+        abi: kernelAccountAbi,
+        address: account,
+        args: [0n],
+        functionName: "nonce"
+      }),
+      packages: watch.packages
+    })
+  }
+  if ((await second.stateOn(deployedChain)).installed)
+    fail("a second device was installed beside the watch.")
+
+  // An account change in the enabling operation itself: the watch moves the
+  // app grants' install nonce on, as an account that ends its open grants.
+  const accountChange = (sequence: bigint) => [
+    {
+      data: encodeFunctionData({
+        abi: kernelValidationManagementAbi,
+        args: [0n, sequence],
+        functionName: "setNonce"
+      }),
+      to: account,
+      value: 0n
+    }
+  ]
+  const judged = async (target: Target, sequence: bigint) => {
+    const before = relayed.length
+    const { mode } = await send(target, watch, accountChange(sequence))
+    const seen = relayed
+      .slice(before)
+      .find(({ method }) => method === "eth_sendUserOperation")
+    if (seen === undefined) fail("the relay saw no operation.")
+    return { mode, sponsorable: seen?.sponsorable === true }
+  }
+  for (const target of chains) {
+    await expectAction(target, watch, "enable")
+    const first = await judged(target, 1n)
+    if (first.mode !== 0x0c || !first.sponsorable)
+      fail(
+        `the watch's enabling operation with an account change on chain ${target.chainId} ran in mode ${first.mode}, sponsorable: ${first.sponsorable}.`
+      )
+    // The same change from the installed watch: a permission's nonce alone
+    // tells no relay that its policy is SudoPolicy.
+    const later = await judged(target, 2n)
+    if (later.mode !== 0x00 || later.sponsorable)
+      fail(
+        `the watch's plain account change on chain ${target.chainId} ran in mode ${later.mode}, sponsorable: ${later.sponsorable}.`
+      )
+  }
+  console.log(
+    "✓ Slice's relay admitted every enabling operation that ran and refused, before the bundler, two device permissions under one approval and an approval on the app grants' key; the sponsorship policy took an enabling operation carrying an account change, and not the same change from the installed device"
+  )
+}
+
 console.log(
   JSON.stringify(
     {
       account,
       chains: chains.map(({ chainId }) => chainId),
-      devices: [phone, tablet, laptop].map(({ permission }) => permission.id)
+      devices: [phone, tablet, laptop, watch].map(
+        ({ permission }) => permission.id
+      ),
+      relayed: relayed.length
     },
     null,
     2

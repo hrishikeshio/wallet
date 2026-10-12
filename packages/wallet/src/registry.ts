@@ -13,7 +13,8 @@ import type {
   SliceWalletCredentialListAuthorization,
   SliceWalletCredentialListChallenge,
   SliceWalletRegistryChallenge,
-  SliceWalletRegistryCredential
+  SliceWalletRegistryCredential,
+  SliceWalletRegistryOwnCredential
 } from "./types/registry"
 
 const base64UrlToBytes = (value: string) => {
@@ -206,7 +207,12 @@ export const createSliceWalletRegistryClient = ({
       challenge: Hex
       credentialId: string
     }) =>
-      readJson<readonly SliceWalletRegistryCredential[]>(
+      // The passkey asserted itself: its rows come with its device
+      // approvals and its removal. Beside the accounts it holds on
+      // `chainId`, the answer has each account it is an approved device of
+      // and not removed from, whatever that chain holds: it installs itself
+      // there with its first operation.
+      readJson<readonly SliceWalletRegistryOwnCredential[]>(
         fetchImpl(url("/v1/registry/credential-accounts"), {
           body: JSON.stringify({
             assertionResponse,

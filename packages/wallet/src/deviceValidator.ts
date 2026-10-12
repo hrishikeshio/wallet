@@ -1,22 +1,14 @@
-import {
-  concat,
-  type Hex,
-  hexToBytes,
-  isAddressEqual,
-  keccak256,
-  slice,
-  stringToHex
-} from "viem"
+import { type Hex, hexToBytes, isAddressEqual } from "viem"
 import { getCode, multicall, readContract } from "viem/actions"
 import { getAction } from "viem/utils"
+import { toSliceWalletWebAuthnSigner } from "./permissionSigners"
 import {
-  encodeSliceWalletWebAuthnSignerData,
-  toSliceWalletWebAuthnSigner
-} from "./permissionSigners"
+  getSliceWalletDevicePermissionData,
+  getSliceWalletDevicePermissionId
+} from "./protocol/devicePermission"
 import {
   getSliceWalletChainPolicy,
   type SliceKernelPermission,
-  type SliceKernelPermissionData,
   sliceWalletKernelAddresses
 } from "./protocol/index"
 import {
@@ -41,19 +33,6 @@ const assertCredentialIdHash = (credentialIdHash: Hex) => {
   }
 }
 
-export const getSliceWalletDevicePermissionId = (
-  credentialIdHash: Hex
-): Hex => {
-  assertCredentialIdHash(credentialIdHash)
-  return slice(
-    keccak256(
-      concat([stringToHex("slice-wallet-device-v1"), credentialIdHash])
-    ),
-    0,
-    4
-  )
-}
-
 export const toSliceWalletDeviceSigner = ({
   account,
   credential
@@ -65,25 +44,6 @@ export const toSliceWalletDeviceSigner = ({
     publicKey: credential.publicKey
   })
 }
-
-/**
- * A device passkey's permission as an account installs it: SudoPolicy, and
- * WebAuthnSigner keeping the passkey's key, under the id its credential
- * fixes. The modules are at the same addresses on every chain, so the same
- * packages install it everywhere.
- */
-export const getSliceWalletDevicePermissionData = (
-  credential: SliceWalletDeviceCredential
-): SliceKernelPermissionData => ({
-  id: getSliceWalletDevicePermissionId(credential.credentialIdHash),
-  policies: [
-    { address: sliceWalletKernelAddresses.sudoPolicy, data: "0x", kind: "sudo" }
-  ],
-  signer: {
-    address: sliceWalletKernelAddresses.webAuthnSigner,
-    data: encodeSliceWalletWebAuthnSignerData(credential)
-  }
-})
 
 export const createSliceWalletDeviceValidator = async ({
   chainId,

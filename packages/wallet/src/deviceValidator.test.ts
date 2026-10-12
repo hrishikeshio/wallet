@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { decodeAbiParameters } from "viem"
 import { toAccount } from "viem/accounts"
-import {
-  getSliceWalletDevicePermissionId,
-  toSliceWalletDeviceSigner
-} from "./deviceValidator"
+import { toSliceWalletDeviceSigner } from "./deviceValidator"
+import { getSliceWalletDevicePermissionId } from "./protocol/devicePermission"
 import { sliceWalletKernelAddresses } from "./protocol/index"
 
 const credential = {

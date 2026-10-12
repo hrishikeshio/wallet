@@ -17,20 +17,18 @@ import {
   createSliceWalletDeviceKernelAccount,
   SliceWalletDeviceUnavailableError
 } from "./deviceAccount"
-import {
-  buildSliceWalletDeviceApprovalTypedData,
-  getSliceWalletDeviceInstallNonceKey
-} from "./deviceApproval"
-import {
-  getSliceWalletDevicePermissionData,
-  toSliceWalletDeviceSigner
-} from "./deviceValidator"
+import { buildSliceWalletDeviceApprovalTypedData } from "./deviceApproval"
+import { toSliceWalletDeviceSigner } from "./deviceValidator"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "./p256"
 import { verifySliceWalletRootAssertion } from "./protocol/authorization"
 import { sliceWalletKernelAddresses } from "./protocol/constants"
+import {
+  getSliceWalletDeviceInstallNonceKey,
+  getSliceWalletDevicePermissionData
+} from "./protocol/devicePermission"
 import {
   decodeKernelNonce,
   getKernelPermissionInstalls,

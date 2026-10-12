@@ -12,12 +12,12 @@ import {
 } from "viem"
 import { entryPoint09Abi } from "viem/account-abstraction"
 import { base } from "viem/chains"
-import { getSliceWalletDevicePermissionId } from "../deviceValidator"
 import { encodeKernelCalls } from "../kernel/execution"
 import {
   sliceWalletCurrentDeploymentProfileId,
   sliceWalletKernelAddresses
 } from "../protocol/constants"
+import { getSliceWalletDevicePermissionId } from "../protocol/devicePermission"
 import {
   getKernelPermissionValidationId,
   splitKernelNonce

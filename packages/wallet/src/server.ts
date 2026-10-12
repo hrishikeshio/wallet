@@ -9,10 +9,7 @@ export {
   parseSliceWalletDeviceApproval,
   verifySliceWalletDeviceApproval
 } from "./deviceApproval"
-export {
-  getSliceWalletDevicePermissionId,
-  isSliceWalletDevicePermissionIdAvailable
-} from "./deviceValidator"
+export { isSliceWalletDevicePermissionIdAvailable } from "./deviceValidator"
 export { encodeKernelCalls } from "./kernel/execution"
 export {
   encodeSliceWalletSyntheticWebAuthnSignature,
@@ -20,6 +17,7 @@ export {
   signSliceWalletP256
 } from "./p256"
 export { createSliceWalletPermissionAccount } from "./permissionAccount"
+export { getSliceWalletDevicePermissionId } from "./protocol/devicePermission"
 export { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
 export * from "./protocol/server"
 export { createSliceWalletAccountBundler } from "./provider/accountBundler"

@@ -1,5 +1,6 @@
 import {
   concat,
+  decodeAbiParameters,
   encodeAbiParameters,
   encodeFunctionData,
   type Hex,
@@ -67,15 +68,31 @@ export const encodeKernelEnableSignature = ({
   packages: readonly SliceKernelInstall[]
   userOperationSignature: Hex
 }) =>
-  encodeAbiParameters(
-    [
-      { name: "nonce", type: "uint256" },
-      kernelInstallAbiParameter,
-      { name: "enableSignature", type: "bytes" },
-      { name: "userOpSignature", type: "bytes" }
-    ],
-    [installNonce, packages, enableSignature, userOperationSignature]
-  )
+  encodeAbiParameters(kernelEnableSignatureAbiParameters, [
+    installNonce,
+    packages,
+    enableSignature,
+    userOperationSignature
+  ])
+
+const kernelEnableSignatureAbiParameters = [
+  { name: "nonce", type: "uint256" },
+  kernelInstallAbiParameter,
+  { name: "enableSignature", type: "bytes" },
+  { name: "userOpSignature", type: "bytes" }
+] as const
+
+/**
+ * An enabling operation's signature, taken apart: what
+ * `encodeKernelEnableSignature` put together. Throws on anything that isn't
+ * that encoding; whether it is the canonical one is the caller's to check,
+ * by encoding the answer again.
+ */
+export const decodeKernelEnableSignature = (signature: Hex) => {
+  const [installNonce, packages, enableSignature, userOperationSignature] =
+    decodeAbiParameters(kernelEnableSignatureAbiParameters, signature)
+  return { enableSignature, installNonce, packages, userOperationSignature }
+}
 
 export const encodeKernelInstallPackagesCall = (
   packages: readonly SliceKernelInstall[]

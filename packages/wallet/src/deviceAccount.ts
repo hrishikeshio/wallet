@@ -1,12 +1,12 @@
 import { type Address, type Hex, isAddressEqual } from "viem"
 import {
-  getSliceWalletDeviceInstallNonceKey,
   readSliceWalletDeviceState,
   resolveSliceWalletDeviceAction
 } from "./deviceApproval"
 import { createSliceWalletDeviceValidator } from "./deviceValidator"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import { createKernelV4Account } from "./kernel/account"
+import { getSliceWalletDeviceInstallNonceKey } from "./protocol/devicePermission"
 import {
   decodeKernelNonce,
   encodeKernelEnableSignature,

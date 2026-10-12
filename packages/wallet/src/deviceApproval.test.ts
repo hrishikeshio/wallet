@@ -10,7 +10,6 @@ import {
 import {
   buildSliceWalletDeviceApprovalBurnCalls,
   buildSliceWalletDeviceApprovalTypedData,
-  getSliceWalletDeviceInstallNonceKey,
   isSliceWalletDeviceApprovalSpentRejection,
   parseSliceWalletDeviceApproval,
   readSliceWalletDeviceState,
@@ -19,15 +18,16 @@ import {
   verifySliceWalletDeviceApproval
 } from "./deviceApproval"
 import {
-  getSliceWalletDevicePermissionData,
-  getSliceWalletDevicePermissionId
-} from "./deviceValidator"
-import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "./p256"
 import { sliceWalletChainManifests } from "./protocol/chains"
 import { sliceWalletKernelAddresses } from "./protocol/constants"
+import {
+  getSliceWalletDeviceInstallNonceKey,
+  getSliceWalletDevicePermissionData,
+  getSliceWalletDevicePermissionId
+} from "./protocol/devicePermission"
 import {
   buildKernelInstallTypedData,
   encodeKernelEnableSignature,

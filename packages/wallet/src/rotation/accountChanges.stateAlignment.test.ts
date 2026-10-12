@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { getSliceWalletDevicePermissionId } from "../deviceValidator"
+import { getSliceWalletDevicePermissionId } from "../protocol/devicePermission"
 import type { SliceWalletRotationEntry } from "../types/rotation"
 import {
   resolveSliceWalletAccountChangeReference,

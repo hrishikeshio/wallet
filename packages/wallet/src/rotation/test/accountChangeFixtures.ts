@@ -1,7 +1,9 @@
 import { type Address, type Hex, pad, toHex } from "viem"
-import { getSliceWalletDevicePermissionId } from "../../deviceValidator"
-import { encodeSliceWalletWebAuthnSignerData } from "../../permissionSigners"
 import { sliceWalletKernelAddresses } from "../../protocol/constants"
+import {
+  encodeSliceWalletWebAuthnSignerData,
+  getSliceWalletDevicePermissionId
+} from "../../protocol/devicePermission"
 import {
   encodeKernelInstallPackagesCall,
   encodeKernelPermissionUninstallCalls,

@@ -1,7 +1,7 @@
 import { type Address, bytesToBigInt, hexToBytes, isAddressEqual } from "viem"
 import { getChainId, getCode, multicall } from "viem/actions"
 import { getAction } from "viem/utils"
-import { getSliceWalletDevicePermissionId } from "./deviceValidator"
+import { getSliceWalletDevicePermissionId } from "./protocol/devicePermission"
 import {
   getSliceWalletChainPolicy,
   predictSliceWalletKernelAccountAddress

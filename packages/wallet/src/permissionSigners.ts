@@ -10,6 +10,7 @@ import {
   toHex
 } from "viem"
 import { toAccount } from "viem/accounts"
+import { encodeSliceWalletWebAuthnSignerData } from "./protocol/devicePermission"
 import {
   type SliceKernelModularSigner,
   sliceKernelWeightedP256SignerAddress,
@@ -110,30 +111,3 @@ export const toSliceWalletWebAuthnSigner = ({
   data: encodeSliceWalletWebAuthnSignerData({ credentialIdHash, publicKey }),
   stubSignature: sliceWalletWebAuthnDummySignature
 })
-
-export const encodeSliceWalletWebAuthnSignerData = ({
-  credentialIdHash,
-  publicKey
-}: {
-  credentialIdHash: Hex
-  publicKey: Hex
-}) => {
-  const { x, y } = getP256Coordinates(publicKey)
-  if (hexToBytes(credentialIdHash).length !== 32) {
-    throw new Error("WebAuthn credential id hash must be 32 bytes.")
-  }
-  return encodeAbiParameters(
-    [
-      {
-        components: [
-          { name: "pubKeyX", type: "uint256" },
-          { name: "pubKeyY", type: "uint256" }
-        ],
-        name: "WebAuthnSignerData",
-        type: "tuple"
-      },
-      { name: "authenticatorIdHash", type: "bytes32" }
-    ],
-    [{ pubKeyX: x, pubKeyY: y }, credentialIdHash]
-  )
-}

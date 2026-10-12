@@ -22,16 +22,18 @@ import {
   http
 } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
-import { getSliceWalletDevicePermissionId } from "../src/deviceValidator"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "../src/p256"
-import { encodeSliceWalletWebAuthnSignerData } from "../src/permissionSigners"
 import {
   sliceWalletCurrentDeploymentProfileId,
   sliceWalletKernelAddresses
 } from "../src/protocol/constants"
+import {
+  encodeSliceWalletWebAuthnSignerData,
+  getSliceWalletDevicePermissionId
+} from "../src/protocol/devicePermission"
 import {
   encodeKernelInstallPackagesCall,
   encodeKernelPermissionSignature,

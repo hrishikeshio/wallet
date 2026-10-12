@@ -19,12 +19,12 @@ import {
   slice,
   toHex
 } from "viem"
-import { getSliceWalletDevicePermissionId } from "../deviceValidator"
 import { decodeKernelCalls } from "../kernel/execution"
 import {
   sliceWalletKernelAddresses,
   sliceWalletSimulationMulticall
 } from "../protocol/constants"
+import { getSliceWalletDevicePermissionId } from "../protocol/devicePermission"
 import {
   decodeKernelNonce,
   getKernelPermissionValidationId,
