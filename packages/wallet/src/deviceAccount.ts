@@ -1,19 +1,34 @@
-import { type Address, type Hex, isAddressEqual } from "viem"
+import {
+  type Address,
+  concat,
+  type Hex,
+  isAddressEqual,
+  numberToHex,
+  type SignableMessage,
+  type TypedDataDefinition
+} from "viem"
 import {
   readSliceWalletDeviceState,
   resolveSliceWalletDeviceAction
 } from "./deviceApproval"
+import { buildSliceWalletDeviceSignInProof } from "./deviceSignInProof"
 import { createSliceWalletDeviceValidator } from "./deviceValidator"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import { createKernelV4Account } from "./kernel/account"
+import {
+  signKernelPermissionMessage,
+  signKernelPermissionTypedData
+} from "./kernel/signatures"
 import { getSliceWalletDeviceInstallNonceKey } from "./protocol/devicePermission"
 import {
   decodeKernelNonce,
   encodeKernelEnableSignature,
   encodeKernelPermissionSignature,
+  getKernelFactoryArgs,
   getKernelPermissionInstalls,
   isKernelEnableValidationMode,
   kernelValidationMode,
+  kernelValidationType,
   predictKernelAddress,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
@@ -89,6 +104,20 @@ export class SliceWalletDeviceUnavailableError extends Error {
  * operation again with this account: its new state read answers with a
  * plain operation if the device was installed, or rejects if the approval
  * was burned. The device signs again; the approval is not asked for twice.
+ *
+ * A message or typed data (`sign`, `signMessage`, `signTypedData`) starts
+ * from the same one state read:
+ *
+ * - Where the account holds the device, the device's own signature.
+ * - Where it does not, and `approval` is usable there, that signature in a
+ *   sign-in proof (`buildSliceWalletDeviceSignInProof`), which sends
+ *   nothing: with the account's creation, through Slice's bootstrap factory,
+ *   when `rootCredential`, `accountIndex` and `initConfig` create this
+ *   account and the chain has that factory; else to the account itself,
+ *   where it has code. Where neither can be built it throws.
+ * - Otherwise it rejects with `SliceWalletDeviceUnavailableError`.
+ *
+ * In every case it throws before the passkey is asked.
  */
 export const createSliceWalletDeviceKernelAccount = async ({
   account,
@@ -135,20 +164,21 @@ export const createSliceWalletDeviceKernelAccount = async ({
     })
   })
 
+  // Whether what was given creates this account: only then can this passkey
+  // deploy it, or name its creation in a sign-in proof.
+  const createsAccount = isAddressEqual(
+    predictKernelAddress({
+      factory: deployment.factory,
+      implementation: deployment.implementation,
+      nonce: accountIndex,
+      packages: deviceAccount.initialPackages
+    }),
+    account
+  )
+
   const getFactoryArgs: typeof deviceAccount.getFactoryArgs = async () => {
     const factoryArgs = await deviceAccount.getFactoryArgs()
-    if (
-      factoryArgs.factory !== undefined &&
-      !isAddressEqual(
-        predictKernelAddress({
-          factory: deployment.factory,
-          implementation: deployment.implementation,
-          nonce: accountIndex,
-          packages: deviceAccount.initialPackages
-        }),
-        account
-      )
-    ) {
+    if (factoryArgs.factory !== undefined && !createsAccount) {
       throw new Error(
         "The root, index and initial packages given do not create this account, so this passkey cannot deploy it."
       )
@@ -156,9 +186,8 @@ export const createSliceWalletDeviceKernelAccount = async ({
     return factoryArgs
   }
 
-  const getNonce: typeof deviceAccount.getNonce = async (nonceParameters) => {
-    if (nonceParameters?.key !== undefined && nonceParameters.key !== 0n)
-      return deviceAccount.getNonce(nonceParameters)
+  /** One state read, and what the device can do from it; throws if nothing. */
+  const readAction = async () => {
     const state = await readSliceWalletDeviceState({
       account,
       approvalIndex: approval?.index ?? 0,
@@ -178,10 +207,88 @@ export const createSliceWalletDeviceKernelAccount = async ({
         reason: action.reason
       })
     }
+    return { action, state }
+  }
+
+  const getNonce: typeof deviceAccount.getNonce = async (nonceParameters) => {
+    if (nonceParameters?.key !== undefined && nonceParameters.key !== 0n)
+      return deviceAccount.getNonce(nonceParameters)
+    const { action, state } = await readAction()
     return action.mode === "enable"
       ? state.entryPointNonce.enabling
       : state.entryPointNonce.plain
   }
+
+  /**
+   * The device's signature for the account, from one state read: its own
+   * where the account holds it, and inside a sign-in proof where its approval
+   * would install it. The layout is settled before the passkey is asked.
+   */
+  const signFromState = async (signOwn: () => Promise<Hex>) => {
+    const { action, state } = await readAction()
+    if (action.mode === "plain") return signOwn()
+    const throughBootstrapFactory =
+      createsAccount && deployment.erc6492BootstrapFactory !== undefined
+    if (!throughBootstrapFactory && !state.deployed) {
+      throw new Error(
+        createsAccount
+          ? `No Slice bootstrap factory is provisioned on chain ${chainId}, so this passkey cannot sign for an account that has no code there.`
+          : "The root, index and initial packages given do not create this account, so this passkey cannot sign for it where it has no code."
+      )
+    }
+    const prove = (signature: Hex) =>
+      buildSliceWalletDeviceSignInProof({
+        account,
+        approval: action.approval,
+        chainId,
+        ...(throughBootstrapFactory
+          ? {
+              creation: {
+                account,
+                ...getKernelFactoryArgs({
+                  factory: deployment.factory,
+                  nonce: accountIndex,
+                  packages: deviceAccount.initialPackages
+                })
+              }
+            }
+          : {}),
+        credential: parameters.credential,
+        factoryVersion: deployment.profile.id,
+        signature
+      })
+    // Built once around an empty signature of the device's permission: what
+    // the proof would refuse of the approval or the creation, it refuses now.
+    prove(
+      concat([
+        numberToHex(kernelValidationType.permission, { size: 1 }),
+        permission.id
+      ])
+    )
+    return prove(await signOwn())
+  }
+  const sign = ({ hash }: { hash: Hex }) =>
+    signFromState(() =>
+      signKernelPermissionMessage({
+        account,
+        chainId,
+        message: { raw: hash },
+        permission
+      })
+    )
+  const signMessage = ({ message }: { message: SignableMessage }) =>
+    signFromState(() =>
+      signKernelPermissionMessage({ account, chainId, message, permission })
+    )
+  const signTypedData: typeof deviceAccount.signTypedData = (typedData) =>
+    signFromState(() =>
+      signKernelPermissionTypedData({
+        account,
+        chainId,
+        permission,
+        source: typedData as TypedDataDefinition
+      })
+    )
 
   /**
    * How the operation's nonce asks for its signature: the permission's own,
@@ -248,6 +355,9 @@ export const createSliceWalletDeviceKernelAccount = async ({
     getFactoryArgs,
     getNonce,
     getStubSignature,
+    sign,
+    signMessage,
+    signTypedData,
     signUserOperation
   }
 }

@@ -3,7 +3,8 @@ pragma solidity ^0.8.30;
 
 import {LibString} from "solady/utils/LibString.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
-import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
+import {LibZip} from "solady/utils/LibZip.sol";
+import {Erc6492BootstrapFactory, KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
@@ -92,6 +93,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
     SudoPolicy private sudoPolicy;
     WebAuthnSigner private webAuthnSigner;
     DelegationVerifier private verifier;
+    Erc6492BootstrapFactory private helper;
     KernelInstall[] private packages;
     address private account;
     address private fresh;
@@ -103,6 +105,8 @@ contract DeviceSignInProofTest is KernelV4Harness {
         sudoPolicy = new SudoPolicy();
         webAuthnSigner = new WebAuthnSigner();
         verifier = new DelegationVerifier();
+        helper = new Erc6492BootstrapFactory();
+        assertEq(helper.KERNEL_FACTORY(), address(kernelFactory));
         bytes memory multicall = ViemVerificationBytecode.MULTICALL3;
         address deployed;
         assembly ("memory-safe") {
@@ -329,6 +333,73 @@ contract DeviceSignInProofTest is KernelV4Harness {
         assertFalse(_verifierTakes(account, DEVICE_ID, DEVICE_KEY, other, MULTICALL3, preparation));
     }
 
+    // ==================== Through Slice's helper ====================
+
+    /// @dev The same proofs with the preparation compressed through `Erc6492BootstrapFactory`
+    ///      (`deployAndCall`: create the account where it has no code, then hand it the
+    ///      approval), in every state both verifiers were asked about above. The helper adds no
+    ///      power: what it calls, any caller could.
+    function testBothVerifiersAcceptThroughTheHelperInEveryState() public {
+        // No code.
+        Approval memory approval = _approve(fresh, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
+        bytes memory preparation = _compressed(INDEX, approval);
+        assertTrue(_viemTakes(fresh, _proof(fresh, DEVICE_ID, DEVICE_KEY, approval, address(helper), preparation)));
+        assertTrue(_verifierTakes(fresh, DEVICE_ID, DEVICE_KEY, approval, address(helper), preparation));
+        assertEq(fresh.code.length, 0);
+
+        // Code, device not installed: the creation changes nothing, the approval is handed in.
+        Approval memory standing = _approve(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
+        bytes memory standingPreparation = _compressed(0, standing);
+        bytes memory proof = _proof(account, DEVICE_ID, DEVICE_KEY, standing, address(helper), standingPreparation);
+        assertTrue(_viemTakes(account, proof));
+        assertTrue(_verifierTakes(account, DEVICE_ID, DEVICE_KEY, standing, address(helper), standingPreparation));
+        assertFalse(_installed(account, DEVICE_ID));
+
+        // Another passkey's assertion in the same proof.
+        assertFalse(
+            _viemTakes(
+                account, _proof(account, DEVICE_ID, OTHER_DEVICE_KEY, standing, address(helper), standingPreparation)
+            )
+        );
+
+        // Device installed, approval spent: the preparation would revert, and is not run.
+        vm.prank(stranger);
+        _kernel(account).installModule(true, standing.nonce, standing.installs, standing.signature);
+        (bool again,) = address(helper).call(standingPreparation);
+        assertFalse(again);
+        assertTrue(_viemTakes(account, proof));
+        assertTrue(_verifierTakes(account, DEVICE_ID, DEVICE_KEY, standing, address(helper), standingPreparation));
+    }
+
+    /// @dev Through the helper too, an approval of another root, a burned one, and a removed
+    ///      device's are refused.
+    function testBothVerifiersRefuseThroughTheHelperWhatTheyRefuseWithout() public {
+        Approval memory forged = _approve(account, NEW_ROOT_KEY, DEVICE_ID, DEVICE_KEY);
+        bytes memory forgedPreparation = _compressed(0, forged);
+        assertFalse(
+            _viemTakes(account, _proof(account, DEVICE_ID, DEVICE_KEY, forged, address(helper), forgedPreparation))
+        );
+        assertFalse(_verifierTakes(account, DEVICE_ID, DEVICE_KEY, forged, address(helper), forgedPreparation));
+
+        Approval memory approval = _approve(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
+        bytes memory preparation = _compressed(0, approval);
+        vm.prank(account);
+        _kernel(account).setNonce(_approvalKey(DEVICE_ID), 1);
+        assertFalse(_viemTakes(account, _proof(account, DEVICE_ID, DEVICE_KEY, approval, address(helper), preparation)));
+        assertFalse(_verifierTakes(account, DEVICE_ID, DEVICE_KEY, approval, address(helper), preparation));
+    }
+
+    /// @dev The helper's call is a stranger's call: the account takes the approval from it, as
+    ///      from anyone, and nothing else. A call only the account may make reverts through it.
+    function testTheHelperCarriesNoAuthority() public {
+        bytes memory burn = abi.encodeCall(IKernelV4SignIn.setNonce, (_approvalKey(DEVICE_ID), 1));
+        (bool ran,) = address(helper).call(abi.encodeCall(helper.deployAndCall, (packages, 0, burn)));
+        assertFalse(ran);
+        assertEq(_kernel(account).nonce(_approvalKey(DEVICE_ID)), uint256(_approvalKey(DEVICE_ID)) << 64);
+        // The creation it names decides the account it calls: it cannot be pointed elsewhere.
+        assertEq(helper.deployAndCall(packages, 0, ""), account);
+    }
+
     /// @dev The proof's size here, with the harness's short assertions: the wallet SDK's real
     ///      ones are measured in its own tests.
     function testSizeOfTheProof() public {
@@ -339,8 +410,85 @@ contract DeviceSignInProofTest is KernelV4Harness {
             _proof(account, DEVICE_ID, DEVICE_KEY, approval, account, _handIn(approval)).length
         );
         emit log_named_uint(
+            "proof, through the helper (compressed creation and approval)",
+            _proof(fresh, DEVICE_ID, DEVICE_KEY, approval, address(helper), _compressed(INDEX, approval)).length
+        );
+        emit log_named_uint(
             "proof, no code (Multicall3: deploy and approval)",
             _proof(fresh, DEVICE_ID, DEVICE_KEY, approval, MULTICALL3, _prepare(fresh, INDEX, approval)).length
+        );
+    }
+
+    // ==================== The wallet SDK's encoding ====================
+
+    /// @dev What `@slicekit/wallet` builds as one device's sign-in proof
+    ///      (`buildSliceWalletDeviceSignInProof`), in both its layouts, as the helpers below
+    ///      build what the verifiers take in this suite: the same literals are asserted in the
+    ///      SDK's `deviceSignInProof.test.ts`. The account is the one KernelFactory creates at
+    ///      index 0 from a root passkey with key coordinates 3 and 4. The device (permission id
+    ///      0xf2fd7058, key coordinates 1 and 2) and both assertions are placeholders; the modules
+    ///      and the helper are at the addresses Slice's manifest pins.
+    function testTheWalletSdksSignInProofEncodingIsTheOneTheVerifiersTake() public view {
+        address owner = 0x2e2f84d6c2993c514a4C7fEb3232C4A432057939;
+        bytes4 id = 0xf2fd7058;
+        KernelInstall[] memory creation = new KernelInstall[](1);
+        creation[0] = _rootInstall(
+            0xBe35d48B4656e2B708BfaA81A9fd39FEe9652e03,
+            abi.encode(
+                uint256(3), uint256(4), bytes32(0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+            )
+        );
+        // The SDK derives the account's address as KernelFactory does.
+        assertEq(_accountAddress(creation, 0), owner);
+
+        Approval memory approval;
+        approval.nonce = uint256(_approvalKey(id)) << 64;
+        approval.installs = new KernelInstall[](2);
+        approval.installs[0] = _policyInstall(id, 0xb58fB922198a436c0C8f1119129B477FC4Bddb1D, "");
+        approval.installs[1] = _signerInstall(
+            id,
+            0x7829d99a4aB98f61d2170f69d386A1f452141fc1,
+            abi.encode(
+                uint256(1), uint256(2), bytes32(0x1111111111111111111111111111111111111111111111111111111111111111)
+            )
+        );
+        approval.signature = _placeholderAssertion(0xaa, "approval", 5, 6);
+        bytes memory signature =
+            abi.encodePacked(bytes1(0x02), id, _permissionSignature(1, _placeholderAssertion(0xbb, "grant", 7, 8)));
+
+        // Through the helper: the creation and the hand-in, compressed.
+        bytes memory throughHelper =
+            _wrap(0x2A0937A0b159B78E0c28944d98a96685882E9c40, _compressedFor(creation, 0, approval), signature);
+        assertEq(throughHelper.length, 1280);
+        assertEq(keccak256(throughHelper), 0x9896f4c761ada06bffc1695b8db72ee866e1c7c87f87cf69fcf5e44a91842fee);
+
+        // To the account itself: the hand-in alone.
+        bytes memory toTheAccount = _wrap(owner, _handIn(approval), signature);
+        assertEq(toTheAccount.length, 2176);
+        assertEq(keccak256(toTheAccount), 0xd3d2e29bf6040fb354e58966975c2d449f1456c3568bd09bbb87bc6ffe65a21c);
+    }
+
+    /// @dev Bytes in the WebAuthn modules' assertion encoding, signed by no one.
+    function _placeholderAssertion(bytes1 fill, string memory challenge, uint256 r, uint256 s)
+        private
+        pure
+        returns (bytes memory)
+    {
+        bytes memory authenticatorData = new bytes(37);
+        for (uint256 i = 0; i < authenticatorData.length; i++) {
+            authenticatorData[i] = fill;
+        }
+        return abi.encode(
+            authenticatorData,
+            string.concat(
+                '{"type":"webauthn.get","challenge":"',
+                challenge,
+                '","origin":"https://id.slice.so","crossOrigin":false}'
+            ),
+            uint256(1),
+            r,
+            s,
+            false
         );
     }
 
@@ -398,6 +546,20 @@ contract DeviceSignInProofTest is KernelV4Harness {
         returns (bytes memory)
     {
         return _wrap(target, preparation, _deviceSignature(owner, id, key));
+    }
+
+    /// @dev The helper's preparation, compressed as the wallet SDK compresses it (Solady's
+    ///      `LibZip.cdCompress`): the account's creation and the approval's hand-in.
+    function _compressed(uint256 index, Approval memory approval) private view returns (bytes memory) {
+        return _compressedFor(packages, index, approval);
+    }
+
+    function _compressedFor(KernelInstall[] memory creation, uint256 index, Approval memory approval)
+        private
+        view
+        returns (bytes memory)
+    {
+        return LibZip.cdCompress(abi.encodeCall(helper.deployAndCall, (creation, index, _handIn(approval))));
     }
 
     // ==================== The verifiers ====================

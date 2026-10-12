@@ -1,5 +1,6 @@
 export * from "./accountIndex"
 export * from "./accountPrediction"
+export * from "./accountSignature"
 export * from "./appLogo"
 export * from "./calls"
 export * from "./chains"

@@ -30,12 +30,16 @@
  *    one. On chain A it happens before the laptop does anything: its first
  *    operation is a plain one.
  * 0. Before any of it: the phone, holding only its approval, signs a grant
- *    as a sign-in does. Its ERC-1271 signature rides in an ERC-6492 wrapper
- *    whose preparation hands the account the approval (after creating the
- *    account, where it has no code). viem's `verifyHash`, which the Slice
- *    API calls, accepts it on both chains with nothing sent; it keeps
- *    accepting once the phone is installed, and refuses the tablet's where
- *    its approval was burned.
+ *    as a sign-in does, with its own account's `signTypedData`. Its ERC-1271
+ *    signature rides in an ERC-6492 wrapper whose preparation hands the
+ *    account the approval. On chain A that goes through Slice's bootstrap
+ *    factory, compressed, after the account's creation; on chain B, whose
+ *    manifest names no bootstrap factory, to the account itself, which has
+ *    code there. viem's `verifyHash`, which the Slice API calls, accepts
+ *    both with nothing sent, and a verifier reads the phone's passkey from
+ *    the bytes alone (`parseSliceWalletAccountSignature`). The proofs keep
+ *    verifying once the phone is installed; the tablet's is refused where
+ *    its approval was burned, and its account signs none there.
  * 4. A watch, and what Slice's relays make of all of the above. Every
  *    operation of this script reaches its bundler through the relay's own
  *    handler (`handleSliceBundlerRequest`) under the admission the Slice
@@ -56,15 +60,14 @@ import {
   createPublicClient,
   createWalletClient,
   custom,
+  decodeFunctionData,
   defineChain,
   encodeFunctionData,
   type Hex,
   hashTypedData,
   http,
   isAddressEqual,
-  multicall3Abi,
   parseEventLogs,
-  serializeErc6492Signature,
   zeroAddress
 } from "viem"
 import {
@@ -89,6 +92,7 @@ import {
   serializeSliceWalletDeviceApproval,
   verifySliceWalletDeviceApproval
 } from "../src/deviceApproval"
+import { buildSliceWalletDeviceSignInProof } from "../src/deviceSignInProof"
 import { toSliceWalletDeviceSigner } from "../src/deviceValidator"
 import { handleSliceBundlerRequest } from "../src/execution/utils/sliceBundler"
 import { getSliceWalletExecutionSafetyEnvelope } from "../src/executionSafety"
@@ -98,6 +102,10 @@ import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "../src/p256"
+import {
+  encodeSliceWalletDeviceSignInProof,
+  parseSliceWalletAccountSignature
+} from "../src/protocol/accountSignature"
 import {
   getSliceWalletDeviceInstallNonceKey,
   getSliceWalletDevicePermissionData
@@ -124,10 +132,12 @@ import {
   getKernelPermissionNonceKey,
   kernelAccountAbi,
   kernelFactoryAbi,
-  kernelInstallAbiParameter,
-  kernelValidationManagementAbi
+  kernelInstallByApprovalAbi,
+  kernelValidationManagementAbi,
+  resolveSliceWalletDeployment
 } from "../src/protocol/kernel"
 import { createSliceWalletRegisteredKernelAccount } from "../src/rootValidator"
+import { getSliceWalletAccountCreation } from "../src/rotation/creation"
 import type { SliceWalletDeviceApproval } from "../src/types/device"
 
 // Anvil's first account funds the account and creates it on chain B; its
@@ -139,25 +149,8 @@ const stranger = privateKeyToAccount(
   "0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a"
 )
 const recipient = "0x0000000000000000000000000000000000008128" as const
-const multicall3Address = "0xcA11bde05977b3631167028862bE2a173976CA11" as const
 const idOrigin = "http://localhost"
 const depositValue = 50_000_000_000_000_000n
-
-/** Kernel v4's install by a root's approval, which checks no caller. */
-const installByApprovalAbi = [
-  {
-    inputs: [
-      { name: "replayable", type: "bool" },
-      { name: "nonce", type: "uint256" },
-      kernelInstallAbiParameter,
-      { name: "signature", type: "bytes" }
-    ],
-    name: "installModule",
-    outputs: [],
-    stateMutability: "payable",
-    type: "function"
-  }
-] as const
 
 const fail = (message: string): never => {
   throw new Error(`Device approval e2e: ${message}`)
@@ -523,101 +516,176 @@ const grantOn = (target: Target) =>
     }
   }) as const
 
+/** How the account is created: what a proof through the helper repeats. */
+const creation = getSliceWalletAccountCreation({
+  account,
+  chainId: undeployedChain.chainId,
+  credential: rootCredential,
+  index: 0n,
+  initConfig
+})
+const [creationPackages, creationIndex] = decodeFunctionData({
+  abi: kernelFactoryAbi,
+  data: creation.factoryData
+}).args
+
+type SignIn = { hash: Hex; proof: Hex }
+
 /**
- * A device's signature of a grant for a chain that does not hold the device:
- * its own ERC-1271 signature (Kernel's `TypedDataSign`, as an installed
- * device signs today) inside an ERC-6492 wrapper whose preparation hands the
- * account the root's approval of it. Where the account has no code the
- * preparation is Multicall3's `aggregate3` of KernelFactory's `deploy` and
- * that hand-in; where it has code, the hand-in alone, to the account. A
- * verifier runs the preparation in simulation: nothing is sent.
+ * A device's signature of a grant, as its own account gives it. Where the
+ * chain does not hold the device it is a sign-in proof: the device's
+ * ERC-1271 signature (Kernel's `TypedDataSign`, as an installed device
+ * signs) inside an ERC-6492 wrapper whose preparation hands the account the
+ * root's approval of it. A verifier runs the preparation in simulation:
+ * nothing is sent.
  */
-const signInProof = async (
+const signIn = async (target: Target, device: Device): Promise<SignIn> => {
+  const grant = grantOn(target)
+  const { deviceAccount } = await device.on(target, {
+    approval: device.approval
+  })
+  return {
+    hash: hashTypedData(grant),
+    proof: await deviceAccount.signTypedData(grant)
+  }
+}
+
+/**
+ * A sign-in proof from the builder, in the layout asked for: around the
+ * device's own signature of the chain's grant, or around `signedBy`'s under
+ * the device's permission id.
+ */
+const proofOn = async (
   target: Target,
   device: Device,
-  layout: "account" | "multicall"
-) => {
+  layout: "account" | "helper",
+  signedBy: Pick<Device, "signer"> = device
+): Promise<SignIn> => {
   const grant = grantOn(target)
-  const signature = await signKernelPermissionTypedData({
-    account,
-    chainId: target.chainId,
-    permission: { ...device.permission, signer: device.signer },
-    source: grant as never
-  })
-  const handIn = encodeFunctionData({
-    abi: installByApprovalAbi,
-    args: [
-      true,
-      device.installNonce,
-      [...device.packages],
-      device.approval.signature
-    ],
-    functionName: "installModule"
-  })
-  const proof =
-    layout === "account"
-      ? serializeErc6492Signature({ address: account, data: handIn, signature })
-      : serializeErc6492Signature({
-          address: multicall3Address,
-          data: encodeFunctionData({
-            abi: multicall3Abi,
-            args: [
-              [
-                {
-                  // The account may exist already: then this changes nothing.
-                  allowFailure: true,
-                  callData: encodeFunctionData({
-                    abi: kernelFactoryAbi,
-                    args: [
-                      rootAccounts[0]?.initialPackages ?? fail("no creation."),
-                      0n
-                    ],
-                    functionName: "deploy"
-                  }),
-                  target: sliceWalletKernelAddresses.factory
-                },
-                { allowFailure: false, callData: handIn, target: account }
-              ]
-            ],
-            functionName: "aggregate3"
-          }),
-          signature
-        })
-  return { hash: hashTypedData(grant), proof }
+  return {
+    hash: hashTypedData(grant),
+    proof: buildSliceWalletDeviceSignInProof({
+      account,
+      approval: device.approval,
+      chainId: target.chainId,
+      ...(layout === "helper" ? { creation } : {}),
+      credential: device.credential,
+      signature: await signKernelPermissionTypedData({
+        account,
+        chainId: target.chainId,
+        permission: { ...device.permission, signer: signedBy.signer },
+        source: grant as never
+      })
+    })
+  }
 }
+
 /** What a verifier answers: viem's `verifyHash`, as the Slice API calls it. */
-const verifies = (
-  target: Target,
-  { hash, proof }: Awaited<ReturnType<typeof signInProof>>
-) => target.client.verifyHash({ address: account, hash, signature: proof })
+const verifies = (target: Target, { hash, proof }: SignIn) =>
+  target.client.verifyHash({ address: account, hash, signature: proof })
+
+/**
+ * The layout of a sign-in proof, as a verifier reads it from the bytes
+ * alone, once they name the device's passkey and its approval.
+ */
+const layoutOf = ({ proof }: SignIn, device: Device) => {
+  const read = parseSliceWalletAccountSignature({ account, signature: proof })
+  if (
+    read?.kind !== "device" ||
+    read.proof === null ||
+    read.permissionId !== device.permission.id ||
+    read.proof.credential.publicKey !==
+      device.credential.publicKey.toLowerCase() ||
+    read.proof.credential.credentialIdHash !==
+      device.credential.credentialIdHash ||
+    read.proof.approvalSignature !== device.approval.signature ||
+    read.proof.installNonce !== device.installNonce
+  )
+    return fail("a sign-in proof doesn't read as its device's.")
+  return read.proof.layout
+}
 
 // 0. A phone that holds only its approval signs in, with no transaction.
 const phone = await addDevice(0x11)
+// The seed deploys the bootstrap factory at its pinned address on every
+// chain it seeds. Local development's manifest names it; chain 10's doesn't,
+// so the SDK neither names it in a proof nor builds one through it there.
+const helper = sliceWalletKernelAddresses.erc6492BootstrapFactory
+for (const { chainId, client } of chains) {
+  const code = await client.getCode({ address: helper })
+  if (code === undefined || code === "0x")
+    fail(`the bootstrap factory has no code on chain ${chainId}.`)
+}
+if (
+  resolveSliceWalletDeployment({ chainId: undeployedChain.chainId })
+    .erc6492BootstrapFactory !== helper ||
+  resolveSliceWalletDeployment({ chainId: deployedChain.chainId })
+    .erc6492BootstrapFactory !== undefined
+)
+  fail("the manifests don't name the bootstrap factory as this run expects.")
 const phoneProofs = {
-  deployed: await signInProof(deployedChain, phone, "account"),
-  deployedThroughMulticall: await signInProof(
-    deployedChain,
-    phone,
-    "multicall"
-  ),
-  undeployed: await signInProof(undeployedChain, phone, "multicall")
+  // Chain B, where the account has code: the account takes the approval.
+  deployed: await signIn(deployedChain, phone),
+  // The same layout from the builder.
+  deployedBuilt: await proofOn(deployedChain, phone, "account"),
+  // The helper's layout for chain B, which only the encoder writes there.
+  deployedThroughHelper: {
+    hash: hashTypedData(grantOn(deployedChain)),
+    proof: encodeSliceWalletDeviceSignInProof({
+      account,
+      approvalIndex: phone.approval.index,
+      approvalSignature: phone.approval.signature,
+      creation: { index: creationIndex, packages: creationPackages },
+      credential: phone.credential,
+      signature: await signKernelPermissionTypedData({
+        account,
+        chainId: deployedChain.chainId,
+        permission: { ...phone.permission, signer: phone.signer },
+        source: grantOn(deployedChain) as never
+      })
+    })
+  },
+  // Chain A, where it has none: through the helper, after its creation.
+  undeployed: await signIn(undeployedChain, phone)
 }
 {
-  for (const [name, target, proof] of [
-    ["no code", undeployedChain, phoneProofs.undeployed],
-    ["code, to the account", deployedChain, phoneProofs.deployed],
+  for (const [name, target, proof, layout] of [
     [
-      "code, through Multicall3",
+      "no code, the account's own",
+      undeployedChain,
+      phoneProofs.undeployed,
+      "helper"
+    ],
+    ["code, the account's own", deployedChain, phoneProofs.deployed, "account"],
+    [
+      "code, the builder's",
       deployedChain,
-      phoneProofs.deployedThroughMulticall
+      phoneProofs.deployedBuilt,
+      "account"
+    ],
+    [
+      "code, the encoder's through the helper",
+      deployedChain,
+      phoneProofs.deployedThroughHelper,
+      "helper"
     ]
   ] as const) {
+    if (layoutOf(proof, phone) !== layout)
+      fail(`a device's sign-in proof isn't in the ${layout} layout (${name}).`)
     if (!(await verifies(target, proof)))
       fail(`a device's sign-in proof doesn't verify (${name}).`)
     console.log(
-      `  sign-in proof (${name}): ${(proof.proof.length - 2) / 2} bytes`
+      `  sign-in proof (${name}, ${layout} layout): ${(proof.proof.length - 2) / 2} bytes`
     )
   }
+  // The builder itself refuses the helper's layout on chain B: its manifest
+  // names no bootstrap factory, whatever the chain holds.
+  const refused = await proofOn(deployedChain, phone, "helper").then(
+    () => null,
+    (error: Error) => error.message
+  )
+  if (refused === null || !refused.includes("No Slice bootstrap factory"))
+    fail(`the builder went through the helper on chain B: ${refused}`)
   // Nothing was sent: the account has no code on chain A and holds no phone
   // on chain B.
   const code = await undeployedChain.client.getCode({ address: account })
@@ -625,15 +693,15 @@ const phoneProofs = {
     fail("verifying a sign-in proof deployed the account.")
   if ((await phone.stateOn(deployedChain)).installed)
     fail("verifying a sign-in proof installed the device.")
-  // Another passkey's signature inside the phone's proof proves nothing.
+  // Another passkey's signature inside the phone's proof proves nothing,
+  // in either layout.
   const other = await addDevice(0x1f)
-  const forged = await signInProof(
-    deployedChain,
-    { ...phone, signer: other.signer },
-    "account"
-  )
-  if (await verifies(deployedChain, forged))
-    fail("another passkey signed in through the phone's approval.")
+  for (const [target, layout] of [
+    [deployedChain, "account"],
+    [undeployedChain, "helper"]
+  ] as const)
+    if (await verifies(target, await proofOn(target, phone, layout, other)))
+      fail("another passkey signed in through the phone's approval.")
   // A proof for one chain's grant is no proof of another's.
   if (
     await verifies(deployedChain, {
@@ -643,7 +711,7 @@ const phoneProofs = {
   )
     fail("a sign-in proof verified for another grant.")
   console.log(
-    "✓ a device that holds only its approval signed a grant that viem's verifyHash accepts where the account has no code and where it stands without the device; nothing was sent to either chain"
+    "✓ a device that holds only its approval signed a grant with its own account, which viem's verifyHash accepts where the account has no code (through the bootstrap factory) and where it stands without the device (to the account itself); nothing was sent to either chain"
   )
 }
 
@@ -701,10 +769,24 @@ const phoneProofs = {
   for (const [target, proof] of [
     [undeployedChain, phoneProofs.undeployed],
     [deployedChain, phoneProofs.deployed],
-    [deployedChain, phoneProofs.deployedThroughMulticall]
+    [deployedChain, phoneProofs.deployedBuilt],
+    [deployedChain, phoneProofs.deployedThroughHelper]
   ] as const)
     if (!(await verifies(target, proof)))
       fail("a sign-in proof stopped verifying once its device was installed.")
+  // And the phone now signs for the account as any installed device: its
+  // own signature, in no wrapper.
+  for (const target of chains) {
+    const installed = await signIn(target, phone)
+    const read = parseSliceWalletAccountSignature({
+      account,
+      signature: installed.proof
+    })
+    if (read?.kind !== "device" || read.proof !== null)
+      fail("an installed device still signed with a sign-in proof.")
+    if (!(await verifies(target, installed)))
+      fail("an installed device's own signature doesn't verify.")
+  }
   console.log(
     "✓ one approval installed a device on a chain where the account stood and on one its first operation deployed it; its next operations were plain, and the grants it signed before still verify"
   )
@@ -815,21 +897,37 @@ const tablet = await addDevice(0x12)
 
   // The burn is chain B's alone: chain A never saw it.
   await expectAction(undeployedChain, tablet, "enable")
-  // Its sign-in proof fails where its approval was burned, and only there.
+  // Its account signs no grant where its approval was burned, and a proof
+  // built from that approval all the same fails there, and only there.
+  const refusedToSign = await signIn(deployedChain, tablet).then(
+    () => null,
+    (error: unknown) => error
+  )
+  if (
+    !(refusedToSign instanceof SliceWalletDeviceUnavailableError) ||
+    refusedToSign.reason !== "approval_spent"
+  )
+    fail(
+      `the tablet's account signed in with a burned approval: ${refusedToSign}`
+    )
   if (
     await verifies(
       deployedChain,
-      await signInProof(deployedChain, tablet, "account")
+      await proofOn(deployedChain, tablet, "account")
     )
   )
     fail("a burned approval still signed in on chain B.")
-  if (
-    !(await verifies(
-      undeployedChain,
-      await signInProof(undeployedChain, tablet, "multicall")
-    ))
-  )
-    fail("the tablet's approval no longer signs in on chain A.")
+  // Chain A now has the account's code and not the tablet: its account still
+  // goes through the helper, and the account itself would take the approval.
+  const elsewhere = await signIn(undeployedChain, tablet)
+  if (layoutOf(elsewhere, tablet) !== "helper")
+    fail("the tablet's sign-in proof on chain A isn't through the helper.")
+  for (const proof of [
+    elsewhere,
+    await proofOn(undeployedChain, tablet, "account")
+  ])
+    if (!(await verifies(undeployedChain, proof)))
+      fail("the tablet's approval no longer signs in on chain A.")
   console.log(
     "✓ an approval burned on one chain can't be used there, to act or to sign in: its account refuses before signing and Kernel refuses its operation; the other chain is untouched"
   )
@@ -841,7 +939,7 @@ const laptop = await addDevice(0x13)
   const handIn = async (target: Target) => {
     await target.client.waitForTransactionReceipt({
       hash: await target.walletOf(stranger).writeContract({
-        abi: installByApprovalAbi,
+        abi: kernelInstallByApprovalAbi,
         address: account,
         args: [
           true,

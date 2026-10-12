@@ -47,6 +47,45 @@ export const kernelFactoryAbi = [
   }
 ] as const
 
+/**
+ * Slice's Erc6492BootstrapFactory: an account's creation through
+ * KernelFactory, then one call to the account. It is called with its
+ * calldata compressed, in an ERC-6492 signature's preparation.
+ */
+export const kernelErc6492BootstrapFactoryAbi = [
+  {
+    inputs: [
+      kernelInstallAbiParameter,
+      { name: "nonce", type: "uint256" },
+      { name: "data", type: "bytes" }
+    ],
+    name: "deployAndCall",
+    outputs: [{ name: "account", type: "address" }],
+    stateMutability: "nonpayable",
+    type: "function"
+  }
+] as const
+
+/**
+ * Kernel v4's install by the root's approval (c960b42): `signature` is the
+ * root's over `InstallPackages(nonce, packages)`, under a domain without the
+ * chain id when `replayable`. It checks no caller.
+ */
+export const kernelInstallByApprovalAbi = [
+  {
+    inputs: [
+      { name: "replayable", type: "bool" },
+      { name: "nonce", type: "uint256" },
+      kernelInstallAbiParameter,
+      { name: "signature", type: "bytes" }
+    ],
+    name: "installModule",
+    outputs: [],
+    stateMutability: "payable",
+    type: "function"
+  }
+] as const
+
 /** Upstream Kernel's Staker (c960b42), which Slice deploys with its own owner. */
 export const kernelStakerAbi = [
   {

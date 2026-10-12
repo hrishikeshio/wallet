@@ -22,6 +22,7 @@ export * from "./ceremony/sessionUnlock"
 export * from "./credential"
 export * from "./deviceAccount"
 export * from "./deviceApproval"
+export * from "./deviceSignInProof"
 export * from "./deviceValidator"
 export * from "./executionSafety"
 export {

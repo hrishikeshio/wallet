@@ -1,22 +1,44 @@
 import {
   bytesToBigInt,
   concat,
+  decodeAbiParameters,
   encodeAbiParameters,
   type Hex,
   hexToBytes,
+  isAddressEqual,
   isHex,
   keccak256,
+  numberToHex,
   size,
   slice,
   stringToHex
 } from "viem"
 import { sliceWalletKernelAddresses } from "./constants"
+import { getKernelPermissionInstalls } from "./kernel/permission"
 import type { SliceWalletRegisteredRootCredential } from "./types/account"
-import type { SliceKernelPermissionData } from "./types/kernel"
+import type {
+  SliceKernelInstall,
+  SliceKernelPermissionData
+} from "./types/kernel"
 
 /** The first byte of a device approval's install-nonce key. */
 const deviceInstallNonceKeyKind = 0x01n
 const maximumApprovalIndex = 0xffff_ffff
+/** A passkey's assertion is a few hundred bytes; nothing near this is one. */
+const maximumApprovalSignatureSize = 4_096
+
+/** WebAuthnSigner's install data, after the permission id. */
+const webAuthnSignerDataAbiParameters = [
+  {
+    components: [
+      { name: "pubKeyX", type: "uint256" },
+      { name: "pubKeyY", type: "uint256" }
+    ],
+    name: "WebAuthnSignerData",
+    type: "tuple"
+  },
+  { name: "authenticatorIdHash", type: "bytes32" }
+] as const
 
 const assertCredentialIdHash = (credentialIdHash: Hex) => {
   if (hexToBytes(credentialIdHash).length !== 32) {
@@ -64,26 +86,13 @@ export const encodeSliceWalletWebAuthnSignerData = ({
   if (hexToBytes(credentialIdHash).length !== 32) {
     throw new Error("WebAuthn credential id hash must be 32 bytes.")
   }
-  return encodeAbiParameters(
-    [
-      {
-        components: [
-          { name: "pubKeyX", type: "uint256" },
-          { name: "pubKeyY", type: "uint256" }
-        ],
-        name: "WebAuthnSignerData",
-        type: "tuple"
-      },
-      { name: "authenticatorIdHash", type: "bytes32" }
-    ],
-    [
-      {
-        pubKeyX: bytesToBigInt(bytes.slice(1, 33)),
-        pubKeyY: bytesToBigInt(bytes.slice(33, 65))
-      },
-      credentialIdHash
-    ]
-  )
+  return encodeAbiParameters(webAuthnSignerDataAbiParameters, [
+    {
+      pubKeyX: bytesToBigInt(bytes.slice(1, 33)),
+      pubKeyY: bytesToBigInt(bytes.slice(33, 65))
+    },
+    credentialIdHash
+  ])
 }
 
 /**
@@ -104,6 +113,58 @@ export const getSliceWalletDevicePermissionData = (
     data: encodeSliceWalletWebAuthnSignerData(credential)
   }
 })
+
+const isSameInstall = (
+  given: SliceKernelInstall,
+  expected: SliceKernelInstall
+) =>
+  given.moduleType === expected.moduleType &&
+  isAddressEqual(given.module, expected.module) &&
+  given.moduleData.toLowerCase() === expected.moduleData.toLowerCase() &&
+  given.internalData.toLowerCase() === expected.internalData.toLowerCase()
+
+/**
+ * The passkey a package list installs as a device, with its permission id,
+ * or null unless the list is exactly one device permission as
+ * `getSliceWalletDevicePermissionData` builds it: SudoPolicy, then
+ * WebAuthnSigner keeping the passkey's key, under the id the passkey's
+ * credential fixes, and nothing else.
+ */
+const readDevicePermissionPackages = (
+  packages: readonly SliceKernelInstall[]
+) => {
+  const [policy, signer, ...others] = packages
+  if (policy === undefined || signer === undefined || others.length > 0)
+    return null
+  try {
+    const [{ pubKeyX, pubKeyY }, credentialIdHash] = decodeAbiParameters(
+      webAuthnSignerDataAbiParameters,
+      slice(signer.moduleData, 32)
+    )
+    const credential: SliceWalletRegisteredRootCredential = {
+      credentialIdHash,
+      publicKey: concat([
+        "0x04",
+        numberToHex(pubKeyX, { size: 32 }),
+        numberToHex(pubKeyY, { size: 32 })
+      ])
+    }
+    const permission = getSliceWalletDevicePermissionData(credential)
+    const [expectedPolicy, expectedSigner] =
+      getKernelPermissionInstalls(permission)
+    if (
+      expectedPolicy === undefined ||
+      expectedSigner === undefined ||
+      !isSameInstall(policy, expectedPolicy) ||
+      !isSameInstall(signer, expectedSigner)
+    )
+      return null
+    return { credential, permissionId: permission.id }
+  } catch {
+    // Data that is not a WebAuthnSigner's installs no device.
+    return null
+  }
+}
 
 /**
  * The install-nonce key a device passkey's approval is signed on. Kernel's
@@ -163,4 +224,37 @@ export const getSliceWalletDeviceInstallNonceApprovalIndex = ({
   } catch {
     return null
   }
+}
+
+/**
+ * The device a root's approval installs, read from the approval as an
+ * operation or a signature carries it: the packages, the install nonce it is
+ * signed at and the root's signature. Null unless the packages are exactly
+ * one device permission as `getSliceWalletDevicePermissionData` builds it
+ * (SudoPolicy, then WebAuthnSigner keeping the passkey's key, under the id
+ * the passkey's credential fixes), the nonce is the first of one of that
+ * permission's own approval keys, so it can spend no other approval of the
+ * account, and the signature has the size of a passkey's assertion.
+ *
+ * The answer names the passkey. Whether the account's root signed the
+ * approval is Kernel's to check.
+ */
+export const readSliceWalletDeviceApprovalInstall = ({
+  installNonce,
+  packages,
+  signature
+}: {
+  installNonce: bigint
+  packages: readonly SliceKernelInstall[]
+  signature: Hex
+}) => {
+  if (size(signature) === 0 || size(signature) > maximumApprovalSignatureSize)
+    return null
+  const device = readDevicePermissionPackages(packages)
+  if (device === null) return null
+  const approvalIndex = getSliceWalletDeviceInstallNonceApprovalIndex({
+    installNonce,
+    permissionId: device.permissionId
+  })
+  return approvalIndex === null ? null : { ...device, approvalIndex }
 }

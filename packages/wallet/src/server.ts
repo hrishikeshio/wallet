@@ -17,9 +17,14 @@ export {
   signSliceWalletP256
 } from "./p256"
 export { createSliceWalletPermissionAccount } from "./permissionAccount"
+export { parseSliceWalletAccountSignature } from "./protocol/accountSignature"
 export { getSliceWalletDevicePermissionId } from "./protocol/devicePermission"
 export { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
 export * from "./protocol/server"
+export type {
+  SliceWalletAccountSignature,
+  SliceWalletDeviceSignInProof
+} from "./protocol/types/device"
 export { createSliceWalletAccountBundler } from "./provider/accountBundler"
 export { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 export { isSliceWalletRecoveryAuthorityActive } from "./recoveryAuthority"

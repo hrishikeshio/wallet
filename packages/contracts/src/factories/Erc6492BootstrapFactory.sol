@@ -10,13 +10,40 @@ struct KernelInstall {
     bytes internalData;
 }
 
-/// @notice Expands compressed Kernel v4 factory calldata for ERC-6492 verification.
-/// @dev This factory is stateless and verification-only. ERC-4337 deployment
-/// goes through Slice's staked Staker; verification calls KernelFactory
-/// directly, which needs no stake or approval on the verifying chain and
-/// derives the same account.
+interface IKernelFactoryDeploy {
+    function deploy(KernelInstall[] calldata packages, uint256 nonce) external payable returns (address account);
+}
+
+/// @notice Expands a compressed ERC-6492 preparation for a Kernel v4 account:
+/// its creation, or its creation followed by one call to it.
+/// @dev Stateless and verification-only: no storage, no owner, nothing to
+/// upgrade. It does nothing a caller could not do with plain calls, and its
+/// own calls carry no authority: no account gives this address any power.
+/// ERC-4337 deployment goes through Slice's staked Staker; verification calls
+/// KernelFactory directly, which needs no stake or approval on the verifying
+/// chain and derives the same account.
 contract Erc6492BootstrapFactory {
     address public constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
+
+    /// @notice Creates the account where it has no code, then makes one call to it.
+    /// @dev For a preparation that must do more than deploy: a device passkey's
+    /// signature validates only once the account was handed the root's approval
+    /// of it (Kernel's `installModule` with a signature, which checks no
+    /// caller). KernelFactory answers an existing account's address and changes
+    /// nothing. A failed call reverts with the account's own error, so a
+    /// verifier's simulation fails as the plain calls would.
+    function deployAndCall(KernelInstall[] calldata packages, uint256 nonce, bytes calldata data)
+        external
+        returns (address account)
+    {
+        account = IKernelFactoryDeploy(KERNEL_FACTORY).deploy(packages, nonce);
+        (bool success, bytes memory result) = account.call(data);
+        if (!success) {
+            assembly ("memory-safe") {
+                revert(add(result, 0x20), mload(result))
+            }
+        }
+    }
 
     /// @notice Mirrors and forwards the canonical Kernel v4 deployment call.
     /// @dev Unnamed arguments preserve KernelFactory's selector without decoding

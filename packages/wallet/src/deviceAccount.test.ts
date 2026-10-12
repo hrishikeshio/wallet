@@ -1,10 +1,15 @@
 import { describe, expect, test } from "bun:test"
 import {
   type Address,
+  type Chain,
   decodeAbiParameters,
   decodeFunctionData,
   type Hex,
+  hashMessage,
   hashTypedData,
+  parseErc6492Signature,
+  slice,
+  toPrefixedMessage,
   zeroAddress
 } from "viem"
 import {
@@ -18,11 +23,13 @@ import {
   SliceWalletDeviceUnavailableError
 } from "./deviceAccount"
 import { buildSliceWalletDeviceApprovalTypedData } from "./deviceApproval"
+import { buildSliceWalletDeviceSignInProof } from "./deviceSignInProof"
 import { toSliceWalletDeviceSigner } from "./deviceValidator"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "./p256"
+import { parseSliceWalletAccountSignature } from "./protocol/accountSignature"
 import { verifySliceWalletRootAssertion } from "./protocol/authorization"
 import { sliceWalletKernelAddresses } from "./protocol/constants"
 import {
@@ -31,6 +38,8 @@ import {
 } from "./protocol/devicePermission"
 import {
   decodeKernelNonce,
+  getKernelDomain,
+  getKernelFactoryArgs,
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
   kernelFactoryAbi,
@@ -42,17 +51,22 @@ import { getSliceWalletRegisteredKernelAccountAddress } from "./rootValidator"
 import { createDeviceChain, type DeviceChainState } from "./test/deviceChain"
 import type { SliceWalletDeviceApproval } from "./types/device"
 
-/** Local development's chain, where the manifest names a Slice Staker. */
-const chain = {
+/**
+ * Local development's chain, where the manifest names a Slice Staker and the
+ * bootstrap factory.
+ */
+const localChain = {
   ...anvil,
   contracts: { multicall3: base.contracts.multicall3 }
 } as const
+const chain = localChain
 const chainId = chain.id
 const idOrigin = "https://id.slice.so"
 const recipient = "0x0000000000000000000000000000000000008128" as const
 
 /** A root and a device passkey, the root's approval and the account. */
-const createFixture = async () => {
+const createFixture = async (chain: Chain = localChain) => {
+  const chainId = chain.id
   const rootKey = await generateSliceWalletP256KeyPair()
   const deviceKey = await generateSliceWalletP256KeyPair()
   const rootCredential = {
@@ -116,7 +130,10 @@ const createFixture = async () => {
   })
   const create = async (
     state: DeviceChainState,
-    given: { approval?: SliceWalletDeviceApproval } = { approval }
+    given: {
+      accountIndex?: bigint
+      approval?: SliceWalletDeviceApproval
+    } = { approval }
   ) => {
     const deviceChain = createDeviceChain({ account, chain, state })
     const deviceAccount = await createSliceWalletDeviceKernelAccount({
@@ -483,5 +500,322 @@ describe("a device passkey's account", () => {
         signer: withApproval.permission?.signer as never
       })
     ).rejects.toThrow("client is on another chain")
+  })
+})
+
+/** A sign-in grant's typed data: what the account signs with ERC-1271. */
+const grant = {
+  domain: {
+    chainId: 1,
+    name: "ERC-8128 Delegation",
+    verifyingContract: recipient,
+    version: "1"
+  },
+  message: {
+    audienceScopes: [{ audience: "https://app.example", scopes: ["base"] }],
+    delegate: "urn:ietf:params:oauth:jwk-thumbprint:sha-256:device",
+    id: `0x${"11".repeat(32)}`,
+    issuer: "eip155:1:0x2222222222222222222222222222222222222222"
+  },
+  primaryType: "Delegation",
+  types: {
+    AudienceScope: [
+      { name: "audience", type: "string" },
+      { name: "scopes", type: "string[]" }
+    ],
+    Delegation: [
+      { name: "issuer", type: "string" },
+      { name: "delegate", type: "string" },
+      { name: "audienceScopes", type: "AudienceScope[]" },
+      { name: "id", type: "bytes32" }
+    ]
+  }
+} as const
+
+describe("a device passkey's signature for the account", () => {
+  type Fixture = Awaited<ReturnType<typeof createFixture>>
+  type DeviceAccount = Awaited<ReturnType<Fixture["create"]>>["deviceAccount"]
+
+  /** The three ways an account is asked to sign, each for its own content. */
+  const signers = [
+    (deviceAccount: DeviceAccount) => deviceAccount.signTypedData(grant),
+    (deviceAccount: DeviceAccount) =>
+      deviceAccount.signMessage({ message: "Sign in to Slice" }),
+    (deviceAccount: DeviceAccount) =>
+      deviceAccount.sign({ hash: `0x${"42".repeat(32)}` })
+  ]
+
+  /**
+   * The passkey's assertion inside a permission's signature
+   * (`0x02 ‖ id ‖ abi.encode(bytes[]) ‖ ERC-7739 trailer, for typed data`),
+   * checked against the device's key over the hash it was asked to sign.
+   */
+  const expectDeviceSigned = (
+    fixture: Fixture,
+    signature: Hex,
+    challenge: Hex | undefined
+  ) => {
+    expect(slice(signature, 0, 5)).toBe(`0x02${fixture.permission.id.slice(2)}`)
+    const [[policySignature, assertion]] = decodeAbiParameters(
+      [{ type: "bytes[]" }],
+      slice(signature, 5)
+    )
+    expect(policySignature).toBe("0x")
+    expect(
+      verifySliceWalletRootAssertion({
+        authorizationSignature: assertion as Hex,
+        challenge: challenge as Hex,
+        idOrigin,
+        rootCredential: fixture.credential
+      })
+    ).toBe(true)
+  }
+
+  test("is its own where the account holds it, from one request", async () => {
+    const fixture = await createFixture()
+    const { chain: deviceChain, deviceAccount } = await fixture.create({
+      deployed: true,
+      permission: { publicKey: fixture.credential.publicKey },
+      root: fixture.rootCredential.publicKey
+    })
+    for (const [index, sign] of signers.entries()) {
+      deviceChain.requests.length = 0
+      const signature = await sign(deviceAccount)
+      expect(deviceChain.requests).toEqual(["eth_call"])
+      expect(
+        parseSliceWalletAccountSignature({
+          account: fixture.account,
+          signature
+        })
+      ).toEqual({
+        kind: "device",
+        permissionId: fixture.permission.id,
+        proof: null,
+        signature
+      })
+      expectDeviceSigned(fixture, signature, fixture.signed[index])
+    }
+    expect(fixture.signed).toHaveLength(3)
+    // A message is signed as Kernel nests it: `PersonalSign` of its
+    // prefixed form, under the account's own domain.
+    const personalSign = (prefixed: Hex) =>
+      hashTypedData({
+        domain: getKernelDomain({ account: fixture.account, chainId }),
+        message: { prefixed },
+        primaryType: "PersonalSign",
+        types: { PersonalSign: [{ name: "prefixed", type: "bytes" }] }
+      })
+    expect(fixture.signed[1]).toBe(
+      personalSign(toPrefixedMessage("Sign in to Slice"))
+    )
+    expect(fixture.signed[2]).toBe(
+      personalSign(toPrefixedMessage({ raw: `0x${"42".repeat(32)}` }))
+    )
+    expect(fixture.signed[1]).not.toBe(hashMessage("Sign in to Slice"))
+  })
+
+  test("is a sign-in proof through the bootstrap factory where its approval would install it", async () => {
+    const fixture = await createFixture()
+    const installed = (
+      await fixture.create({
+        deployed: true,
+        permission: { publicKey: fixture.credential.publicKey },
+        root: fixture.rootCredential.publicKey
+      })
+    ).deviceAccount
+    for (const deployed of [true, false]) {
+      const { chain: deviceChain, deviceAccount } = await fixture.create({
+        deployed,
+        root: fixture.rootCredential.publicKey
+      })
+      const creation = {
+        account: fixture.account,
+        ...getKernelFactoryArgs({
+          factory: resolveSliceWalletDeployment({ chainId }).factory,
+          nonce: 0n,
+          packages: deviceAccount.initialPackages
+        })
+      }
+      for (const sign of signers) {
+        deviceChain.requests.length = 0
+        fixture.signed.length = 0
+        const proof = await sign(deviceAccount)
+        // One state read, one passkey prompt, nothing sent.
+        expect(deviceChain.requests).toEqual(["eth_call"])
+        expect(fixture.signed).toHaveLength(1)
+        const read = parseSliceWalletAccountSignature({
+          account: fixture.account,
+          signature: proof
+        })
+        if (read?.kind !== "device" || read.proof === null)
+          throw new Error("Not a sign-in proof.")
+        expect(read.permissionId).toBe(fixture.permission.id)
+        expect(read.proof).toEqual({
+          approvalIndex: 0,
+          approvalSignature: fixture.approval.signature,
+          creation: {
+            index: 0n,
+            packages: deviceAccount.initialPackages as never
+          },
+          credential: fixture.credential,
+          installNonce: fixture.installNonceKey << 64n,
+          layout: "helper"
+        })
+        expect(parseErc6492Signature(proof).address).toBe(
+          sliceWalletKernelAddresses.erc6492BootstrapFactory
+        )
+        // It wraps the device's own signature, of the hash it signs once
+        // installed.
+        expectDeviceSigned(fixture, read.signature, fixture.signed[0])
+        expect(proof).toBe(
+          buildSliceWalletDeviceSignInProof({
+            account: fixture.account,
+            approval: fixture.approval,
+            chainId,
+            creation,
+            credential: fixture.credential,
+            signature: read.signature
+          })
+        )
+        await sign(installed)
+        expect(fixture.signed[1]).toBe(fixture.signed[0] as Hex)
+      }
+    }
+  })
+
+  test("goes to the account itself where it has code and the creation or the bootstrap factory is missing", async () => {
+    // Local development, with an index that does not create the account;
+    // Base, whose manifest names no bootstrap factory.
+    const cases = [
+      { fixture: await createFixture(), given: { accountIndex: 1n } },
+      { fixture: await createFixture(base), given: {} }
+    ]
+    for (const { fixture, given } of cases) {
+      const { chain: deviceChain, deviceAccount } = await fixture.create(
+        { deployed: true, root: fixture.rootCredential.publicKey },
+        { approval: fixture.approval, ...given }
+      )
+      for (const sign of signers) {
+        deviceChain.requests.length = 0
+        fixture.signed.length = 0
+        const proof = await sign(deviceAccount)
+        expect(deviceChain.requests).toEqual(["eth_call"])
+        const read = parseSliceWalletAccountSignature({
+          account: fixture.account,
+          signature: proof
+        })
+        if (read?.kind !== "device" || read.proof === null)
+          throw new Error("Not a sign-in proof.")
+        expect(read.proof).toEqual({
+          approvalIndex: 0,
+          approvalSignature: fixture.approval.signature,
+          credential: fixture.credential,
+          installNonce: fixture.installNonceKey << 64n,
+          layout: "account"
+        })
+        expect(parseErc6492Signature(proof).address).toBe(fixture.account)
+        expectDeviceSigned(fixture, read.signature, fixture.signed[0])
+      }
+    }
+  })
+
+  test("throws before the passkey is asked where no proof can be built", async () => {
+    const local = await createFixture()
+    const onBase = await createFixture(base)
+    const root = local.rootCredential.publicKey
+    const expectThrown = async (
+      deviceAccount: DeviceAccount,
+      message: string
+    ) => {
+      for (const sign of signers)
+        await expect(sign(deviceAccount)).rejects.toThrow(message)
+    }
+    // No code, and what was given does not create the account.
+    await expectThrown(
+      (
+        await local.create(
+          { deployed: false, root },
+          { accountIndex: 1n, approval: local.approval }
+        )
+      ).deviceAccount,
+      "do not create this account"
+    )
+    // No code, on a chain without the bootstrap factory.
+    await expectThrown(
+      (
+        await onBase.create({
+          deployed: false,
+          root: onBase.rootCredential.publicKey
+        })
+      ).deviceAccount,
+      "No Slice bootstrap factory is provisioned on chain 8453"
+    )
+    // An approval whose signature is no passkey assertion.
+    await expectThrown(
+      (
+        await local.create(
+          { deployed: true, root },
+          { approval: { ...local.approval, signature: "0x1234" } }
+        )
+      ).deviceAccount,
+      "not a passkey assertion"
+    )
+    expect(local.signed).toEqual([])
+    expect(onBase.signed).toEqual([])
+  })
+
+  test("rejects before the passkey is asked where the device cannot act", async () => {
+    const fixture = await createFixture()
+    const expectUnavailable = async (
+      state: DeviceChainState,
+      reason: SliceWalletDeviceUnavailableError["reason"],
+      given?: { approval?: SliceWalletDeviceApproval }
+    ) => {
+      const { deviceAccount } = await fixture.create(state, given)
+      for (const sign of signers) {
+        const error = await sign(deviceAccount).then(
+          () => null,
+          (caught: Error) => caught
+        )
+        expect(error).toBeInstanceOf(SliceWalletDeviceUnavailableError)
+        expect(error).toMatchObject({
+          account: fixture.account,
+          chainId,
+          code: "device_unavailable",
+          permissionId: fixture.permission.id,
+          reason
+        })
+      }
+    }
+    const root = fixture.rootCredential.publicKey
+    await expectUnavailable({ deployed: true, root }, "no_approval", {})
+    await expectUnavailable({ deployed: false, root }, "no_approval", {})
+    await expectUnavailable(
+      {
+        deployed: true,
+        installSequences: new Map([[fixture.installNonceKey, 1n]]),
+        root
+      },
+      "approval_spent"
+    )
+    await expectUnavailable(
+      { deployed: true, root: `0x04${"07".repeat(64)}` },
+      "approval_of_another_root"
+    )
+    // No code: the approval must be the creation root's.
+    await expectUnavailable(
+      { deployed: false, root },
+      "approval_of_another_root",
+      {
+        approval: {
+          ...fixture.approval,
+          root: {
+            credentialIdHash: `0x${"bb".repeat(32)}`,
+            publicKey: `0x04${"07".repeat(64)}`
+          }
+        }
+      }
+    )
+    expect(fixture.signed).toEqual([])
   })
 })

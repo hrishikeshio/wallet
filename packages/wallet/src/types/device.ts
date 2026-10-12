@@ -5,6 +5,8 @@ import type {
   SliceWalletRegisteredRootCredential
 } from "../protocol/index"
 import type { SliceWalletPublicClient } from "./account"
+import type { SliceWalletAccountCreation } from "./rotation"
+
 export type SliceWalletDeviceCredential = {
   credentialIdHash: Hex
   publicKey: Hex
@@ -114,7 +116,8 @@ export type CreateSliceWalletDeviceKernelAccountParameters =
     /**
      * The main passkey's approval of this device, when it has one. Where the
      * account does not hold the device yet, its first operation installs it
-     * with this.
+     * with this, and what it signs for the account before that carries it
+     * as a sign-in proof.
      */
     approval?: SliceWalletDeviceApproval
     /**
@@ -129,6 +132,22 @@ export type CreateSliceWalletDeviceKernelAccountParameters =
      */
     rootCredential: SliceWalletRegisteredRootCredential
   }
+
+export type BuildSliceWalletDeviceSignInProofParameters = {
+  account: Address
+  /** The root's approval of the device, unused on this chain. */
+  approval: SliceWalletDeviceApproval
+  chainId: number
+  /**
+   * How the account is created. With it, the proof holds whether or not the
+   * account has code; without it, only where it has code.
+   */
+  creation?: SliceWalletAccountCreation
+  credential: SliceWalletDeviceCredential
+  factoryVersion?: string
+  /** The device's own ERC-1271 signature for the account, in no wrapper. */
+  signature: Hex
+}
 
 export type CreateSliceWalletDeviceSignerParameters = {
   account: LocalAccount

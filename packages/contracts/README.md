@@ -20,7 +20,10 @@ This project builds seven Slice-owned contracts:
 - `WeightedP256Signer`: fixed-role 2-of-2 checkout authority combining an
   origin-bound P-256 session key with Slice's ECDSA policy co-signer.
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
-  deployment calldata during counterfactual signature verification.
+  deployment calldata during counterfactual signature verification, alone or
+  followed by one call to the account (`deployAndCall`: a device passkey's
+  sign-in hands the account its approval that way). Stateless, and its calls
+  carry no authority.
 - `DenySignaturePolicy`: passes every user operation and refuses every
   ERC-1271 signature, with no state and no configuration. See
   [App grants sign no messages](#app-grants-sign-no-messages).

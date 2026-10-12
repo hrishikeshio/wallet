@@ -1,18 +1,5 @@
-import {
-  concat,
-  decodeAbiParameters,
-  type Hex,
-  hexToBigInt,
-  isAddressEqual,
-  isHex,
-  numberToHex,
-  size,
-  slice
-} from "viem"
-import {
-  getSliceWalletDeviceInstallNonceApprovalIndex,
-  getSliceWalletDevicePermissionData
-} from "../../devicePermission"
+import { type Hex, hexToBigInt, isHex } from "viem"
+import { readSliceWalletDeviceApprovalInstall } from "../../devicePermission"
 import { kernelValidationMode } from "../../kernel/constants"
 import {
   decodeKernelNonce,
@@ -22,24 +9,10 @@ import {
 } from "../../kernel/nonce"
 import {
   decodeKernelEnableSignature,
-  encodeKernelEnableSignature,
-  getKernelPermissionInstalls
+  encodeKernelEnableSignature
 } from "../../kernel/permission"
 import type { SliceWalletDeviceEnablingOperation } from "../../types/device"
-import type { SliceKernelInstall } from "../../types/kernel"
 import type { SliceUserOperation } from "../../types/userOperation"
-
-/** A passkey's assertion is a few hundred bytes; nothing near this is one. */
-const maximumApprovalSignatureSize = 4_096
-
-const isSameInstall = (
-  given: SliceKernelInstall,
-  expected: SliceKernelInstall
-) =>
-  given.moduleType === expected.moduleType &&
-  isAddressEqual(given.module, expected.module) &&
-  given.moduleData.toLowerCase() === expected.moduleData.toLowerCase() &&
-  given.internalData.toLowerCase() === expected.internalData.toLowerCase()
 
 const readNonce = (nonce: Hex | bigint) => {
   if (typeof nonce === "bigint") return nonce
@@ -123,58 +96,23 @@ export const parseSliceWalletDeviceEnablingUserOperation = ({
     const envelope = decodeKernelEnableSignature(signature)
     if (
       encodeKernelEnableSignature(envelope).toLowerCase() !==
-        signature.toLowerCase() ||
-      size(envelope.enableSignature) === 0 ||
-      size(envelope.enableSignature) > maximumApprovalSignatureSize
+      signature.toLowerCase()
     )
       return null
-    const [policy, signer, ...others] = envelope.packages
-    if (policy === undefined || signer === undefined || others.length > 0)
-      return null
-    // WebAuthnSigner's data, after the permission id: the key, then the
-    // credential's hash.
-    const [{ pubKeyX, pubKeyY }, credentialIdHash] = decodeAbiParameters(
-      [
-        {
-          components: [
-            { name: "pubKeyX", type: "uint256" },
-            { name: "pubKeyY", type: "uint256" }
-          ],
-          name: "WebAuthnSignerData",
-          type: "tuple"
-        },
-        { name: "authenticatorIdHash", type: "bytes32" }
-      ],
-      slice(signer.moduleData, 32)
-    )
-    const credential = {
-      credentialIdHash,
-      publicKey: concat([
-        "0x04",
-        numberToHex(pubKeyX, { size: 32 }),
-        numberToHex(pubKeyY, { size: 32 })
-      ])
-    }
-    const permission = getSliceWalletDevicePermissionData(credential)
-    const [expectedPolicy, expectedSigner] =
-      getKernelPermissionInstalls(permission)
-    if (
-      permission.id.toLowerCase() !== permissionId.toLowerCase() ||
-      expectedPolicy === undefined ||
-      expectedSigner === undefined ||
-      !isSameInstall(policy, expectedPolicy) ||
-      !isSameInstall(signer, expectedSigner)
-    )
-      return null
-    const approvalIndex = getSliceWalletDeviceInstallNonceApprovalIndex({
+    const device = readSliceWalletDeviceApprovalInstall({
       installNonce: envelope.installNonce,
-      permissionId
+      packages: envelope.packages,
+      signature: envelope.enableSignature
     })
-    if (approvalIndex === null) return null
+    if (
+      device === null ||
+      device.permissionId.toLowerCase() !== permissionId.toLowerCase()
+    )
+      return null
     return {
-      approvalIndex,
+      approvalIndex: device.approvalIndex,
       approvalSignature: envelope.enableSignature,
-      credential,
+      credential: device.credential,
       installNonce: envelope.installNonce,
       permissionId,
       userOperationSignature: envelope.userOperationSignature

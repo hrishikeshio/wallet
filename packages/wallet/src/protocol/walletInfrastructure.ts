@@ -37,6 +37,7 @@ const walletContractFunctionSignatures = [
   "createProposal(bytes32,bytes,uint256)",
   "currentEpoch(bytes32,address)",
   "deploy((uint256,address,bytes,bytes)[],uint256)",
+  "deployAndCall((uint256,address,bytes,bytes)[],uint256,bytes)",
   "deployECDSA(address,(uint256,address,bytes,bytes)[],uint256)",
   "deployWithFactory(address,bytes)",
   "eip712Domain()",
