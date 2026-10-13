@@ -107,9 +107,10 @@ intent.
 
 The package always reaches Slice's hosted services: Slice ID
 (`https://id.slice.so`) for ceremonies, the signer frame and the credential
-registry, and the Slice API (`https://api.slice.so`) for checkout and
-store-management execution and slicer validation. Nothing configures that: no
-option, parameter or environment variable points the package at another
+registry; the ID registry (`https://id-registry.slice.so`) for Slice's public
+wallet bundler/paymaster transports; and the Slice API (`https://api.slice.so`)
+for checkout, store-management execution and slicer validation. Nothing
+configures that: no option, parameter or environment variable points the package at another
 deployment. Applications still choose their own RPC, bundler and paymaster
 transports.
 
@@ -613,7 +614,7 @@ account's stored rows and one read of a chain.
   on every chain; a transaction is sent with at most 1,500,000 gas for a
   deployment, 900,000 for an installation and 2,000,000 for any.
 
-The Slice API hosts the relayer that uses this, behind a flag that is on
+The Slice ID registry hosts the relayer that uses this, behind a flag that is on
 only in local development. No production chain is admitted for it.
 
 ## Chain-backed tests
