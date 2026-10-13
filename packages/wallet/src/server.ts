@@ -65,7 +65,47 @@ export type {
 export { createSliceWalletAccountBundler } from "./provider/accountBundler"
 export { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 export { isSliceWalletRecoveryAuthorityActive } from "./recoveryAuthority"
+export {
+  buildSliceWalletRecoveryStop,
+  getSliceWalletRecoveryStopNonceKey,
+  parseSliceWalletRecoveryStop,
+  resolveSliceWalletRecoveryStopAction,
+  verifySliceWalletRecoveryStop
+} from "./recoveryStop"
 export * from "./registry"
+export {
+  getSliceWalletRelayFees,
+  getSliceWalletRelayReplacementFees,
+  isSliceWalletRelayCostWithinCeiling,
+  isSliceWalletRelayFeeWithinCaps
+} from "./relay/fees"
+export { sliceWalletRelayLimits } from "./relay/limits"
+export {
+  getSliceWalletRelayStoredOperation,
+  getSliceWalletRelayStoredStops,
+  isSliceWalletRelayChangeNonce,
+  isSliceWalletRelayStopNonce,
+  parseSliceWalletRelayOperation,
+  readSliceWalletRelayOperation,
+  readSliceWalletRelayStopOperation,
+  readSliceWalletRelayTargetOperation
+} from "./relay/operation"
+export { parseSliceWalletRelayPasskey } from "./relay/passkey"
+export {
+  getSliceWalletRelayCreation,
+  getSliceWalletRelayOperationFor,
+  getSliceWalletRelayScope,
+  listSliceWalletRelaySteps,
+  planSliceWalletRelay
+} from "./relay/plan"
+export {
+  showsSliceWalletRelayEffect,
+  simulateSliceWalletRelay
+} from "./relay/simulation"
+export {
+  buildSliceWalletRelayTransactions,
+  getSliceWalletRelayGasLimit
+} from "./relay/transactions"
 export * from "./rootValidator"
 export {
   assertSliceWalletReplayableUserOperation,
@@ -113,9 +153,30 @@ export type {
   SliceWalletCheckoutCoSignerClient
 } from "./types/permission"
 export type {
+  SliceWalletRecoveryStop,
+  SliceWalletRecoveryStopAction,
+  SliceWalletRecoveryStopRequest
+} from "./types/recoveryStop"
+export type {
   SliceWalletCredentialRowClassification,
   SliceWalletRegistryCredential
 } from "./types/registry"
+export type {
+  SliceWalletRelayChainRefusal,
+  SliceWalletRelayCreation,
+  SliceWalletRelayOperation,
+  SliceWalletRelayOperationCandidate,
+  SliceWalletRelayOperationKind,
+  SliceWalletRelayOperationRefusal,
+  SliceWalletRelayOperationRequest,
+  SliceWalletRelayOperationSource,
+  SliceWalletRelayPasskey,
+  SliceWalletRelayPasskeyRefusal,
+  SliceWalletRelayPlan,
+  SliceWalletRelaySimulation,
+  SliceWalletRelayStep,
+  SliceWalletRelayTransaction
+} from "./types/relay"
 export type {
   SliceWalletAccountChangeScope,
   SliceWalletAccountState

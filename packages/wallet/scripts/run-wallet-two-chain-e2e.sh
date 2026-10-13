@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The wallet end to end on two Anvil chains seeded with Slice's Kernel v4
 # contracts, each with its own Alto bundler: one account at the same address
-# on both, an app grant's UserOperation on each, and device passkeys that
-# install themselves on each from one approval of the main passkey.
+# on both, an app grant's UserOperation on each, device passkeys that install
+# themselves on each from one approval of the main passkey, and the Slice
+# relayer's transactions for an account that holds no ETH on either.
 #
 # Two chains with different ids, because the account's address must not depend
 # on the chain and a chain without Slice's Staker behaves differently from one
@@ -46,8 +47,10 @@ start_bundler bundler_url_a bundler-a "${rpc_url_a}"
 start_bundler bundler_url_b bundler-b "${rpc_url_b}"
 
 cd "${sdk_wallet_dir}"
-# Each script creates an account of its own on the same two chains.
-for script in two-chain-e2e.ts device-approval-two-chain-e2e.ts; do
+# Each script creates an account of its own on the same two chains. The
+# relay's script sends its own transactions: it reads the two RPC URLs alone.
+for script in two-chain-e2e.ts device-approval-two-chain-e2e.ts \
+  relay-two-chain-e2e.ts; do
   if ! run_step bun --conditions=development "scripts/${script}" \
     "${rpc_url_a}" "${rpc_url_b}" "${bundler_url_a}" "${bundler_url_b}"; then
     echo "Two-chain wallet test failed (${script}). Bundler logs:" >&2

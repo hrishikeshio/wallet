@@ -49,6 +49,7 @@ export {
   encodeSliceWalletRecoveryFinishes
 } from "./recoveryFinishBundle"
 export * from "./recoveryRequest"
+export * from "./recoveryStop"
 export {
   formatSliceWalletCredentialListAuthorization,
   formatSliceWalletExistingCredentialAuthorization,

@@ -681,16 +681,59 @@ const readProofAssertion = ({
 }
 
 /**
+ * Whether a signed operation's signature holds its signer's passkey
+ * assertion, made at Slice ID's origin, over the operation's hash: Kernel's
+ * chain-agnostic hash for a replayable operation, EntryPoint's for
+ * `chainId` otherwise, under the validation the operation's nonce names
+ * (the root's, the signer's own device permission's, or that device's
+ * enabling operation), on any nonce key of it. No chain is read.
+ *
+ * It answers false for anything else. It says nothing of what the
+ * operation does: that is its reader's to check, before this.
+ */
+export const verifySliceWalletSignedOperation = ({
+  idOrigin,
+  operation
+}: {
+  idOrigin: string
+  /** The signer and its operation, in the shape of a target's proof. */
+  operation: SliceWalletAccountTargetProof
+}) => {
+  try {
+    const assertion = readProofAssertion(operation)
+    if (assertion === null) return false
+    const { chainId, signer, userOperation } = operation
+    return verifySliceWalletRootAssertion({
+      authorizationSignature: assertion,
+      challenge:
+        chainId === null
+          ? getKernelChainAgnosticUserOperationHash({
+              entryPointAddress: kernelEntryPoint.address,
+              userOperation: { ...userOperation, signature: "0x" }
+            })
+          : getUserOperationHash({
+              chainId,
+              entryPointAddress: kernelEntryPoint.address,
+              entryPointVersion: "0.9",
+              userOperation
+            }),
+      idOrigin,
+      rootCredential: signer
+    })
+  } catch {
+    // A signature that isn't one is nobody's.
+    return false
+  }
+}
+
+/**
  * Whether `proof` shows its signer signed `target`, with no chain read:
  *
  * 1. the proof's operation is the target's account's;
  * 2. its calldata is the account's batch ending with the two markers of
  *    this target's version and hash (`readSliceWalletAccountTargetMarkers`);
- * 3. its signature holds the signer's passkey assertion, made at Slice ID's
- *    origin, over the operation's hash: Kernel's chain-agnostic hash for a
- *    replayable operation, EntryPoint's for `chainId` otherwise, under the
- *    validation the operation's nonce names (the root's, the signer's own
- *    device permission's, or that device's enabling operation).
+ * 3. its signature is its signer's over that operation
+ *    (`verifySliceWalletSignedOperation`).
  *
  * It answers false for anything else, a malformed target or proof included.
  * It says nothing of any chain: whether the signer is a passkey of the
@@ -712,7 +755,7 @@ export const verifySliceWalletAccountTargetProof = ({
     const checked = parseSliceWalletAccountTargetProof(
       serializeSliceWalletAccountTargetProof(proof)
     )
-    const { chainId, signer, userOperation } = checked
+    const { userOperation } = checked
     if (!isAddressEqual(userOperation.sender, canonical.account)) return false
     const markers = readSliceWalletAccountTargetMarkers({
       account: canonical.account,
@@ -725,27 +768,9 @@ export const verifySliceWalletAccountTargetProof = ({
         getSliceWalletAccountTargetKey(hashSliceWalletAccountTarget(canonical))
     )
       return false
-    const assertion = readProofAssertion(checked)
-    if (assertion === null) return false
-    return verifySliceWalletRootAssertion({
-      authorizationSignature: assertion,
-      challenge:
-        chainId === null
-          ? getKernelChainAgnosticUserOperationHash({
-              entryPointAddress: kernelEntryPoint.address,
-              userOperation: { ...userOperation, signature: "0x" }
-            })
-          : getUserOperationHash({
-              chainId,
-              entryPointAddress: kernelEntryPoint.address,
-              entryPointVersion: "0.9",
-              userOperation
-            }),
-      idOrigin,
-      rootCredential: signer
-    })
+    return verifySliceWalletSignedOperation({ idOrigin, operation: checked })
   } catch {
-    // A target, an operation or a signature that isn't one proves nothing.
+    // A target or an operation that isn't one proves nothing.
     return false
   }
 }

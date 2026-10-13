@@ -64,6 +64,40 @@ type AccountCreation = {
 }
 
 /**
+ * The call that hands an account its root's approval of one device passkey:
+ * Kernel's `installModule` with a signature, checked without a chain id, at
+ * the first nonce of the approval's own install-nonce key. Kernel takes it
+ * from any caller: a device's sign-in proof carries it as its preparation,
+ * and a relayer sends it to the account as a transaction of its own.
+ */
+export const encodeSliceWalletDeviceApprovalHandIn = ({
+  approvalIndex,
+  approvalSignature,
+  credential
+}: {
+  approvalIndex: number
+  /** The root's signature of the device's approval. */
+  approvalSignature: Hex
+  /** The device passkey. */
+  credential: SliceWalletRegisteredRootCredential
+}): Hex => {
+  const permission = getSliceWalletDevicePermissionData(credential)
+  return encodeFunctionData({
+    abi: kernelInstallByApprovalAbi,
+    args: [
+      true,
+      getSliceWalletDeviceInstallNonceKey({
+        approvalIndex,
+        permissionId: permission.id
+      }) << 64n,
+      getKernelPermissionInstalls(permission),
+      approvalSignature
+    ],
+    functionName: "installModule"
+  })
+}
+
+/**
  * A device passkey's sign-in proof: `signature`, the device's own ERC-1271
  * signature for the account, inside an ERC-6492 wrapper whose preparation
  * hands the account the root's approval of the device (Kernel's
@@ -96,19 +130,10 @@ export const encodeSliceWalletDeviceSignInProof = ({
   /** The device's own signature for the account, out of any wrapper. */
   signature: Hex
 }): Hex => {
-  const permission = getSliceWalletDevicePermissionData(credential)
-  const handIn = encodeFunctionData({
-    abi: kernelInstallByApprovalAbi,
-    args: [
-      true,
-      getSliceWalletDeviceInstallNonceKey({
-        approvalIndex,
-        permissionId: permission.id
-      }) << 64n,
-      getKernelPermissionInstalls(permission),
-      approvalSignature
-    ],
-    functionName: "installModule"
+  const handIn = encodeSliceWalletDeviceApprovalHandIn({
+    approvalIndex,
+    approvalSignature,
+    credential
   })
   const [target, preparation] =
     creation === undefined
