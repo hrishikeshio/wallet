@@ -3,8 +3,12 @@ import type { SliceWalletAccountTargetSigner } from "../protocol/index"
 import type { SliceWalletReplayableUserOperation } from "./rotation"
 
 /**
- * A recovery request, as a stop names it: its recovery permission and the
- * request's own nonce key under it, 1 to 65,535.
+ * A recovery request a stop ends: its recovery permission and the request's
+ * own nonce key under it, 1 to 65,535. It is the one form of a stopped
+ * request everywhere: a stop names it, an entry's call data is read as it
+ * (`getSliceWalletRecoveryStopRequests`), and bringing a chain to the
+ * account's target takes the requests to burn as it. No JSON carries one:
+ * the requests an entry stops are read from its call data.
  */
 export type SliceWalletRecoveryStopRequest = {
   permissionId: Hex
@@ -28,6 +32,32 @@ export type SliceWalletRecoveryStop = {
   signer: SliceWalletAccountTargetSigner
   userOperation: SliceWalletReplayableUserOperation
 }
+
+/**
+ * The evidence of a fee-paying stop: one signed operation of a stop made
+ * as an account change, in Kernel's replayable mode on its signer's own
+ * change key (nonce key 0), whose calls are only the account's own proposal
+ * cancels and recovery-request burns, with at least one request's key
+ * burned twice. Its bytes run only on the chains it was signed for, at that
+ * nonce: it is kept as proof that a passkey of the account ended those
+ * requests, and is never sent again.
+ */
+export type SliceWalletRecoveryStopEvidence = {
+  /** The requests it ends: each recovery request's key it burns twice. */
+  requests: readonly SliceWalletRecoveryStopRequest[]
+  signer: SliceWalletAccountTargetSigner
+  userOperation: SliceWalletReplayableUserOperation
+}
+
+/**
+ * One entry of an account's stored stops, kept beside its target: exactly
+ * one of two forms, told apart by the nonce key it runs on.
+ * - `stop`: a one-prompt stop, which anyone can send on any chain;
+ * - `evidence`: the evidence of a fee-paying stop.
+ */
+export type SliceWalletRecoveryStopEntry =
+  | ({ form: "evidence" } & SliceWalletRecoveryStopEvidence)
+  | ({ form: "stop" } & SliceWalletRecoveryStop)
 
 /**
  * What a stop comes to on one chain, read from that chain:

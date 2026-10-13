@@ -102,16 +102,6 @@ export type SliceWalletAccountTargetCreation = {
 }
 
 /**
- * A recovery request a stop ended: the request's own nonce key (1 to
- * 65,535) under its recovery permission. A stop is no part of the target;
- * the caller verifies each stop it holds and names the requests it burns.
- */
-export type SliceWalletAccountTargetStop = {
-  permissionId: `0x${string}`
-  requestKey: number
-}
-
-/**
  * Where a chain's root stands against a target's, for the passkey about to
  * act there (`getSliceWalletAccountTargetRootStanding`): `same`, `set` (the
  * target's own root sets it), `left` (the creation's root, left to the

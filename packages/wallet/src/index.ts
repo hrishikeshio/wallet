@@ -50,6 +50,7 @@ export {
 } from "./recoveryFinishBundle"
 export * from "./recoveryRequest"
 export * from "./recoveryStop"
+export * from "./recoveryStopLimits"
 export {
   formatSliceWalletCredentialListAuthorization,
   formatSliceWalletExistingCredentialAuthorization,

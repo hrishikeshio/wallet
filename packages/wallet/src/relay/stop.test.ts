@@ -16,6 +16,11 @@ import {
   buildRecoveryCancelCall,
   buildRecoveryRequestBurnCalls
 } from "../recovery"
+import {
+  parseSliceWalletRecoveryStopEntry,
+  serializeSliceWalletRecoveryStopEntry,
+  verifySliceWalletRecoveryStopEntry
+} from "../recoveryStop"
 import type { SliceWalletRecoveryStop } from "../types/recoveryStop"
 import type {
   SliceWalletRelayChainRefusal,
@@ -63,6 +68,7 @@ import {
   requestKeyOf,
   requestOf,
   rowOf,
+  signOperation,
   signStop,
   spare,
   stopEntryOf,
@@ -413,6 +419,37 @@ describe("the account's stored stops", () => {
         entries: [stopEntryOf(rootStop)],
         idOrigin: "https://id.example.com"
       })
+    ).toEqual([])
+  })
+
+  test("never hold the evidence of a fee-paying stop, however validly signed", async () => {
+    // One operation of a stop made as an account change: the same two
+    // burns on the signer's change key, with a fee. It is an entry of the
+    // account's list, and its bytes run only where they were signed for.
+    const evidence = serializeSliceWalletRecoveryStopEntry({
+      signer: rootStop.signer,
+      userOperation: await signOperation({
+        by: main,
+        calls: buildRecoveryRequestBurnCalls(request),
+        fields: { maxFeePerGas: 1_000_000_000n }
+      })
+    })
+    expect(parseSliceWalletRecoveryStopEntry(evidence).form).toBe("evidence")
+    expect(
+      verifySliceWalletRecoveryStopEntry({
+        entry: parseSliceWalletRecoveryStopEntry(evidence),
+        idOrigin
+      })
+    ).toBe(true)
+    expect(
+      getSliceWalletRelayStoredStops({
+        account,
+        entries: [evidence, stopEntryOf(deviceStop), evidence],
+        idOrigin
+      })
+    ).toEqual([deviceStop])
+    expect(
+      getSliceWalletRelayStoredStops({ account, entries: [evidence], idOrigin })
     ).toEqual([])
   })
 

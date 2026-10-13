@@ -1,3 +1,5 @@
+import { sliceWalletRecoveryStopLimits } from "../recoveryStopLimits"
+
 /**
  * Every bound of the Slice relayer's own transactions. A relay request, an
  * operation it carries and each transaction sent for it stay within these,
@@ -56,5 +58,5 @@ export const sliceWalletRelayLimits = {
     verificationGasLimit: 800_000n
   },
   /** The stored stops one chain's plan considers: an account keeps as many. */
-  storedStops: 8
+  storedStops: sliceWalletRecoveryStopLimits.entries
 } as const

@@ -389,7 +389,7 @@ describe("reading a chain's markers", () => {
   })
 
   test("covers what the target touches, within one request's views", async () => {
-    const stops = [1, 2, 3, 4, 5, 6, 7, 8].map((requestKey) => ({
+    const stops = [1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n].map((requestKey) => ({
       permissionId: nextRecovery.permissionId,
       requestKey
     }))
@@ -406,10 +406,7 @@ describe("reading a chain's markers", () => {
       proposals: stops.map(({ permissionId, requestKey }) => ({
         callData: "0x1234" as Hex,
         nonce:
-          (getSliceWalletRecoveryNonceKey({
-            permissionId,
-            requestKey: BigInt(requestKey)
-          }) <<
+          (getSliceWalletRecoveryNonceKey({ permissionId, requestKey }) <<
             64n) |
           1n,
         permissionId
@@ -552,10 +549,10 @@ describe("bringing a chain to the target", () => {
   })
 
   test("ends a stopped request: its proposal's cancel where one is pending, and its key's two burns", async () => {
-    const request = (requestKey: number) => {
+    const request = (requestKey: bigint) => {
       const key = getSliceWalletRecoveryNonceKey({
         permissionId: firstRecovery.permissionId,
-        requestKey: BigInt(requestKey)
+        requestKey
       })
       return {
         key,
@@ -567,7 +564,7 @@ describe("bringing a chain to the target", () => {
         stop: { permissionId: firstRecovery.permissionId, requestKey }
       }
     }
-    const [pending, unseen, ended] = [request(1), request(2), request(3)]
+    const [pending, unseen, ended] = [request(1n), request(2n), request(3n)]
     const chain = chainWith()
     chain.model.mutate(({ nonces, setProposal }) => {
       // The first request's proposal ran here; the third's key is burned.

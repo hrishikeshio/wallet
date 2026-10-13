@@ -51,7 +51,8 @@ import type {
 import { getSliceWalletRecoveryNonceKey } from "../../recovery"
 import {
   buildSliceWalletRecoveryStop,
-  getSliceWalletRecoveryStopNonceKey
+  getSliceWalletRecoveryStopNonceKey,
+  serializeSliceWalletRecoveryStopEntry
 } from "../../recoveryStop"
 import { getSliceWalletAccountCreation } from "../../rotation/creation"
 import {
@@ -395,17 +396,9 @@ export const stopOperation = (
 ): SliceWalletRelayOperationRequest => ({ chainIds, signer, userOperation })
 
 /** A stop as it is stored beside the account's target: plain JSON. */
-export const stopEntryOf = ({
-  signer,
-  userOperation
-}: Pick<SliceWalletRecoveryStop, "signer" | "userOperation">) => {
-  const wire = serializeSliceWalletAccountTargetProof({
-    chainId: null,
-    signer,
-    userOperation
-  })
-  return { signer: wire.signer, userOperation: wire.userOperation }
-}
+export const stopEntryOf = (
+  stop: Pick<SliceWalletRecoveryStop, "signer" | "userOperation">
+) => serializeSliceWalletRecoveryStopEntry(stop)
 
 /** The account's row: `target`, proven by `operation`. */
 export const storedRow = (

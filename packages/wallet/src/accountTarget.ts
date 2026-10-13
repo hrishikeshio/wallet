@@ -60,10 +60,10 @@ import type {
   SliceWalletAccountTargetCreation,
   SliceWalletAccountTargetMarkers,
   SliceWalletAccountTargetPasskey,
-  SliceWalletAccountTargetRootStanding,
-  SliceWalletAccountTargetStop
+  SliceWalletAccountTargetRootStanding
 } from "./types/accountTarget"
 import type { SliceWalletDeviceApproval } from "./types/device"
+import type { SliceWalletRecoveryStopRequest } from "./types/recoveryStop"
 import type {
   SliceWalletAccountChangeScope,
   SliceWalletAccountState
@@ -138,7 +138,7 @@ export const getSliceWalletAccountTargetScope = ({
   passkeys?: readonly SliceWalletAccountTargetPasskey[]
   proposals?: SliceWalletAccountChangeScope["proposals"]
   recoveryMethods?: readonly SliceWalletAccountTargetRecovery[]
-  stops?: readonly SliceWalletAccountTargetStop[]
+  stops?: readonly SliceWalletRecoveryStopRequest[]
   target: SliceWalletAccountTarget
   targetHashes?: readonly Hex[]
 }): SliceWalletAccountChangeScope => {
@@ -196,12 +196,7 @@ export const getSliceWalletAccountTargetScope = ({
           permissionId: devicePermissionIdOf(credential)
         })
       ),
-      ...stops.map(({ permissionId, requestKey }) =>
-        getSliceWalletRecoveryNonceKey({
-          permissionId,
-          requestKey: BigInt(requestKey)
-        })
-      ),
+      ...stops.map(getSliceWalletRecoveryNonceKey),
       ...proposals.map(({ nonce }) => splitKernelNonce(nonce).key)
     ]),
     permissionIds: sorted([...devices, ...recoveries]),
@@ -599,7 +594,7 @@ const stepsOf = ({
   factoryVersion: string | undefined
   recoveryMethods: readonly SliceWalletAccountTargetRecovery[]
   state: SliceWalletAccountState
-  stops: readonly SliceWalletAccountTargetStop[]
+  stops: readonly SliceWalletRecoveryStopRequest[]
   target: SliceWalletAccountTarget
 }) => {
   const steps = buildSliceWalletDeviceRemovalSteps({
@@ -610,8 +605,8 @@ const stepsOf = ({
   const add = (step: readonly SliceWalletAccountTargetCall[]) => {
     if (step.length > 0) steps.push(step)
   }
-  for (const { permissionId, requestKey } of stops) {
-    const request = { permissionId, requestKey: BigInt(requestKey) }
+  for (const request of stops) {
+    const { permissionId } = request
     const key = getSliceWalletRecoveryNonceKey(request)
     const sequence =
       state.nonces.get(key) ?? uncovered("a stopped request's key")
@@ -1043,8 +1038,11 @@ export const buildSliceWalletAccountTargetCalls = ({
   own?: readonly SliceWalletAccountTargetCall[]
   recoveryMethods?: readonly SliceWalletAccountTargetRecovery[]
   state: SliceWalletAccountState
-  /** Requests ended by stops the caller verified. */
-  stops?: readonly SliceWalletAccountTargetStop[]
+  /**
+   * Requests ended by stops the caller verified: what each entry of the
+   * account's stored stops ends (`getSliceWalletRecoveryStopRequests`).
+   */
+  stops?: readonly SliceWalletRecoveryStopRequest[]
   target: SliceWalletAccountTarget
 }): SliceWalletAccountTargetCalls => {
   const target = parseSliceWalletAccountTarget(given)

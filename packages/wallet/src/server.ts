@@ -68,10 +68,18 @@ export { isSliceWalletRecoveryAuthorityActive } from "./recoveryAuthority"
 export {
   buildSliceWalletRecoveryStop,
   getSliceWalletRecoveryStopNonceKey,
+  getSliceWalletRecoveryStopRequests,
+  hashSliceWalletRecoveryStopEntry,
   parseSliceWalletRecoveryStop,
+  parseSliceWalletRecoveryStopEntry,
+  parseSliceWalletRecoveryStopEvidence,
   resolveSliceWalletRecoveryStopAction,
-  verifySliceWalletRecoveryStop
+  serializeSliceWalletRecoveryStopEntry,
+  verifySliceWalletRecoveryStop,
+  verifySliceWalletRecoveryStopEntry,
+  verifySliceWalletRecoveryStopEvidence
 } from "./recoveryStop"
+export { sliceWalletRecoveryStopLimits } from "./recoveryStopLimits"
 export * from "./registry"
 export {
   getSliceWalletRelayFees,
@@ -144,8 +152,7 @@ export type {
   SliceWalletAccountTargetCreation,
   SliceWalletAccountTargetMarkers,
   SliceWalletAccountTargetPasskey,
-  SliceWalletAccountTargetRootStanding,
-  SliceWalletAccountTargetStop
+  SliceWalletAccountTargetRootStanding
 } from "./types/accountTarget"
 export type { SliceWalletDeviceApproval } from "./types/device"
 export type {
@@ -155,6 +162,8 @@ export type {
 export type {
   SliceWalletRecoveryStop,
   SliceWalletRecoveryStopAction,
+  SliceWalletRecoveryStopEntry,
+  SliceWalletRecoveryStopEvidence,
   SliceWalletRecoveryStopRequest
 } from "./types/recoveryStop"
 export type {
