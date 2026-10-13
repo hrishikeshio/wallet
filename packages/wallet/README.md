@@ -81,8 +81,9 @@ npm install @slicekit/wallet
   rotation operations.
 - `@slicekit/wallet/server`: server-safe account reconstruction, wallet
   credential classification, registry proof, device, root, and recovery
-  helpers plus the protocol server surface. It is not an application request
-  verifier.
+  helpers plus the protocol server surface, and what verifies an account's
+  target and its stored stops with no chain read and plans a relay of them.
+  It is not an application request verifier.
 - `@slicekit/wallet/ceremony-routes`: the canonical embedded-dialog and
   broker-required ceremony route sets.
 - `@slicekit/wallet/service-origins`: `getSliceServiceOrigin`, the origins of
@@ -330,9 +331,7 @@ The payer, the recovery key itself or a key the host keeps in the page for a wal
 
 Recovery operations charge the account nothing, so an EOA payer sends `handleOps` directly and pays transaction fees on each chain. Ordinary bundlers cannot collect an operation fee from these operations. Recovery does not replay history or equalize nonce counters.
 
-Any of the account's passkeys can stop a request during its waiting period. A stop burns the request's key twice on every chain (`buildRecoveryRequestBurnCalls`, EntryPoint's `incrementNonce`) and cancels its proposal where one is pending. A chain the proposal never reached stands at sequence 0 and ends at 2; one it reached stands at 1 and ends at 3. Past 1 everywhere, neither signed operation can validate on any chain again. The proposal's nonce names the key, so a listing of pending proposals is all a stop needs to know which keys to burn. Stopping one request leaves any other the guardians signed untouched; replacing the guardians installs another permission, and voids every signature made for the one before. Different guardian sets on different chains are an authority mismatch, which recovery reports chain by chain: resolving one requires an owner or guardians currently authorized on that chain, or a previously signed change that still validates there.
-
-An owner's own account changes (`syncSliceWalletAccountChanges`) reach a lagging chain from kept signed operations: a replay simulation reports each operation and skips what EntryPoint refuses, and a chain the kept operations don't bring to the reference is `pending`, never `diverged`.
+Any of the account's passkeys can stop a request during its waiting period. A stop burns the request's key twice (`buildRecoveryRequestBurnCalls`, EntryPoint's `incrementNonce`) and may cancel its proposal where one is pending. A chain the proposal never reached stands at sequence 0 and ends at 2; one it reached stands at 1 and ends at 3. Past 1, neither signed operation can validate on that chain again, whatever TimelockPolicy still records. The proposal's nonce names the key, so a listing of pending proposals is all a stop needs to know which keys to burn. Stopping one request leaves any other the guardians signed untouched; replacing the guardians installs another permission, and voids every signature made for the one before. [Stopped recovery requests](#stopped-recovery-requests) describes the two forms a signed stop takes. Different guardian sets on different chains are an authority mismatch, which recovery reports chain by chain: resolving one requires a passkey or guardians currently authorized on that chain.
 
 Slice ID's `/recover` page and the self-hosted recovery application
 (`apps/recovery`) run this same runtime. The application is downloaded as a
@@ -344,6 +343,279 @@ read what is typed into it, or for when that page is unavailable. Production
 releases that change the root ceremony, signer frame, co-signer, or recovery
 application require independent two-person approval.
 
+## Passkeys and account changes
+
+An account has one main passkey (Kernel's root validator), any number of
+additional passkeys (device passkeys: a Kernel permission of `WebAuthnSigner`
+under `SudoPolicy`, with full authority) and a recovery method or none.
+Every chain holds its own copy of those settings, and chains need not share a
+history or stand at the same nonces. What the settings should be is one
+signed row for the account, its target, and each chain is brought to it from
+that chain's own state, by an operation built for that state. A chain is read
+with one bounded request and no log query.
+
+### Device approvals
+
+A device passkey is added with one signature of the main passkey and no
+transaction.
+
+- **The approval.** `buildSliceWalletDeviceApprovalTypedData`
+  (`{ account, credential, approvalIndex? }`) is what the main passkey signs:
+  Kernel's `InstallPackages` of the device's permission, under the account's
+  domain with the chain id left out, on an install-nonce key of the device's
+  own (`getSliceWalletDeviceInstallNonceKey`: `0x01`, the permission id,
+  fifteen zero bytes, the approval index). App grants are approved on key 0,
+  so neither touches the other. A `SliceWalletDeviceApproval` is
+  `{ index, root, signature }`, plain JSON
+  (`serializeSliceWalletDeviceApproval`, `parseSliceWalletDeviceApproval`),
+  and `verifySliceWalletDeviceApproval` checks one with no chain read.
+- **Where it counts.** On every chain whose root signed it. Where the account
+  has no code that is the passkey the account was created with. After a
+  chain's main passkey changes, the approvals the earlier one signed install
+  nothing there, so a passkey may hold one approval for each main passkey
+  that signed one, and a client picks the one the chain's root signed.
+- **The device installs itself.** `createSliceWalletDeviceKernelAccount`
+  reads the chain once before each operation (`readSliceWalletDeviceState`,
+  one Multicall3 request) and `resolveSliceWalletDeviceAction` decides:
+  - installed: a plain operation;
+  - not installed, with an unused approval the chain's root signed: an
+    enabling operation (nonce mode `0x0c`), Kernel's enable envelope around
+    the device's own signature, with the account's deployment through
+    Slice's Staker where it has no code. It is bound to its chain, and a
+    paymaster can pay for it;
+  - otherwise `SliceWalletDeviceUnavailableError`, before anything is
+    signed: `no_approval`, `approval_spent` or `approval_of_another_root`.
+- **Used once on each chain.** Only use spends an approval. Anyone who holds
+  one can hand it to the account (`encodeSliceWalletDeviceApprovalHandIn`),
+  after which the device sends plain operations. The account's own
+  `setNonce` on the approval's key ends it unused
+  (`encodeSliceWalletDeviceApprovalBurnCall`); nothing ends it where the
+  account has no code. A passkey that is removed and added again takes the
+  next approval index. Kernel's install-nonce floor (`setValidNonceFrom`) is
+  never raised: it would end every unused approval of the account at once.
+- **Signing in from an approval.** A device a chain does not hold yet signs
+  for the account with no transaction: its own ERC-1271 signature inside an
+  ERC-6492 wrapper whose preparation hands the account the approval
+  (`buildSliceWalletDeviceSignInProof`; the device account's `sign`,
+  `signMessage` and `signTypedData` build it where it is needed). A verifier
+  runs the preparation in simulation, and the same bytes keep verifying once
+  the device is installed. `parseSliceWalletAccountSignature` tells a
+  verifier which passkey a signature names, from its bytes alone, so a
+  service can refuse a removed passkey before it checks anything on a chain.
+- **Relays.** `parseSliceWalletDeviceEnablingUserOperation`
+  (`@slicekit/wallet/execution`) reads a device's enabling operation from
+  the operation alone and answers null for anything wider.
+
+### The account's target
+
+A `SliceWalletAccountTarget` says where the account's settings should stand
+on every chain:
+
+| Field | Meaning |
+| --- | --- |
+| `account` | The account |
+| `version` | Grows by exactly 1 with each target |
+| `root` | The main passkey, `{ credentialIdHash, publicKey }` |
+| `recovery` | The recovery method, `{ permissionId, recoveryGuardians }`, or null |
+| `removed` | Device passkeys removed, `{ credentialIdHash, approvalIndex, version }` each, at most 16 |
+
+It lists no active device (a device installs itself from its approval), no
+app grant, no stopped recovery request and nothing that differs by chain.
+`parseSliceWalletAccountTarget` returns its canonical form and refuses any
+other key; `hashSliceWalletAccountTarget` is its one hash.
+
+**It costs no prompt.** A change already is an operation a passkey signs.
+The target is bound into that operation by the last two calls of its batch,
+both the account's own `setNonce` on install-nonce keys reserved for them
+(`buildSliceWalletAccountTargetMarkerCalls`): the version key
+(`sliceWalletAccountTargetVersionKey`) set to the version, and the target's
+own key (`getSliceWalletAccountTargetKey(hash)`) set to 1. The passkey's
+signature of the operation is then its signature of that version and hash. A
+`SliceWalletAccountTargetProof` is one such signed operation with who signed
+it, `{ signer, chainId, userOperation }`.
+
+**What a verifier checks, with no chain read.** A registry does this before
+it stores a row, and every client before it acts on one
+(`verifySliceWalletAccountTargetProof`, `{ target, proof, idOrigin }`):
+
+1. the operation's sender is the target's account;
+2. its call data is the account's batch, and its last two calls are the
+   markers of this version and this hash, with no other call setting a
+   version or a target key;
+3. the signer's passkey assertion, made at `idOrigin`, covers the
+   operation's hash (Kernel's chain-agnostic hash when `chainId` is null,
+   EntryPoint's otherwise) under the validation its nonce names: the root's,
+   a device permission's, or a device's enabling operation.
+
+That proves the signer signed this target. It says nothing of whether the
+signer has any say on a chain, which is read from the chain.
+
+**What a client reads.** One request for each chain:
+`getSliceWalletAccountTargetScope`
+(`{ target, passkeys?, recoveryMethods?, proposals?, stops?, targetHashes? }`)
+is what `readSliceWalletAccountState` must cover, and
+`readSliceWalletDeviceState` takes `accountTarget: { hash }` for a device's
+own read. Nothing lists a Kernel account's permissions, so a recovery method
+the caller does not name goes unseen.
+
+**What a client checks.** `resolveSliceWalletAccountTargetAction`
+(`{ row, state, acting, creationRoot, idOrigin, … }`) says whether the
+passkey about to act applies a row to a chain. All of these must hold:
+
+1. the row's proof verifies;
+2. the chain's install-nonce floor is 0 and its version marker is not above
+   the row's, nor at it with another target;
+3. the row's signer has authority on that chain now: it is the chain's root,
+   a device the chain holds, or a device with an unused approval the chain's
+   root signed (`getSliceWalletAccountTargetAuthority`);
+4. the acting passkey has authority there, by the same reading;
+5. only the target's own root sets a chain's root
+   (`getSliceWalletAccountTargetRootStanding`). Where the chain's root is
+   the one the account was created with, any other passkey applies the rest
+   and leaves the root. Where it is neither the target's nor the creation's,
+   nobody but the target's root applies anything.
+
+It answers `{ apply: true, marked }`, or why not: `proof_invalid`,
+`floor_raised`, `not_above_version` (with `inLine`),
+`signer_without_authority`, `acting_without_authority` or `root_replaced`.
+Authority is read from the chain being changed, so a row never carries a
+passkey's wishes to a chain where that passkey has no power.
+
+**The markers never say a chain is in line.** They bind the signature to the
+target, and the version marker keeps an older row out. Anyone can send a
+chain another chain's batch, which marks it without its own steps.
+`holdsSliceWalletAccountTarget` (`{ state, target, … }`) is the one answer,
+from the chain's state: its root is the target's, no removed passkey is
+still held or holds an unused approval, and it holds the target's recovery
+method and no other one named.
+
+**What a client builds.** `buildSliceWalletAccountTargetCalls`
+(`{ chainId, state, target, acting?, own?, stops?, creation?, recoveryMethods?, factoryVersion?, limit? }`)
+builds the calls that take a chain from its state to the target, in this
+order and only where the chain differs:
+
+| Step | Calls |
+| --- | --- |
+| Each removed passkey the chain holds as a device, unless the chain used a later approval of it | Its permission's uninstall |
+| Each removed passkey whose approval is unused there | `setNonce` on that approval's key |
+| Each request of `stops` not ended there | A cancel where its proposal is pending, and EntryPoint's `incrementNonce` of its key twice |
+| The root differs and `acting` is the target's root | The root validator's uninstall and install |
+| The chain holds the target's root as a device | That permission's uninstall |
+| The recovery method differs | Each other named method's uninstall, then the install |
+| The chain is below the target's version | The two markers, last |
+
+It answers `{ calls, markers, operations, final, marked, rootLeft }`. The
+caller's own calls (`own`) go between the steps and the markers, so a passkey
+that reaches a chain to do something else brings it to the target in that
+same operation: one signature, a device's enabling operation included. When
+everything fits one batch, `operations` is that batch and `final` is true.
+When it does not, `operations` holds the steps alone as plain batches and
+`final` is false: send them, read the chain again and build again, so the
+markers are only ever sent from a read that shows the steps applied.
+`marked` says the chain already carries the markers and no batch ends with
+them; `rootLeft` that the root was left for the target's own root.
+`buildSliceWalletDeviceRemovalSteps` builds a removal alone, with no target.
+
+**What a client writes.** The next target is the stored one with the change
+applied and its version plus 1 (`selectSliceWalletAccountTargetRemoved`
+keeps `removed` bounded: an entry leaves once no chain's state still needs
+it; `getSliceWalletAccountTargetSettings` reads what an account's first
+target starts from). Each chain's calls are built from its state and signed,
+`buildSliceWalletAccountTargetProof` takes the proof from one signed
+operation, and the row, `{ target, proof }` as
+`serializeSliceWalletAccountTarget` and
+`serializeSliceWalletAccountTargetProof` write them, is stored before
+anything is sent. The package stores nothing itself: Slice ID keeps the row
+in its ID registry, which takes a version only as the stored one plus 1.
+
+The relays' call policy (`@slicekit/wallet/execution`) admits the account's
+own `setNonce` on four kinds of key and no other: key 0 in an operation
+bound to its chain, the version key, a target's key at exactly 1 and a
+device approval's key at exactly 1.
+
+### Stopped recovery requests
+
+A stop is no part of the target. An account's signed stops are kept beside
+it as a bounded list (`sliceWalletRecoveryStopLimits`: 8 entries, 4,096
+bytes of call data and 2,048 of signature each). An entry is
+`{ signer, userOperation }`, signed once for every chain, and exactly one of
+two forms, told apart by the nonce key it runs on
+(`parseSliceWalletRecoveryStopEntry`):
+
+| | One-prompt stop | Evidence of a fee-paying stop |
+| --- | --- | --- |
+| Calls | The two burns of one request's key and nothing else | The account's own proposal cancels and request burns, at least one key burned twice |
+| Nonce | The signer's replayable key under the request's own nonce key (`getSliceWalletRecoveryStopNonceKey`) | The signer's change key, nonce key 0 |
+| Fee | None, with the relayer's gas | Whatever the stop was signed with |
+| Where its bytes run | On every chain that has the account and holds its signer, whatever the chain ran before. Anyone can send it | Only where it was signed for. It is never sent again |
+| Built and read by | `buildSliceWalletRecoveryStop`, `parseSliceWalletRecoveryStop`, `verifySliceWalletRecoveryStop` | `parseSliceWalletRecoveryStopEvidence`, `verifySliceWalletRecoveryStopEvidence` |
+
+- The stop's key is used by nothing else of the account: every account
+  change runs on nonce key 0, a device's enabling operation in another
+  mode, a recovery request under the recovery permission's id. So one
+  signed stop is at the same nonce on every chain.
+- `verifySliceWalletRecoveryStopEntry` verifies either form with no chain
+  read, and `getSliceWalletRecoveryStopRequests` reads the requests an entry
+  ends from its call data alone: each request's key the batch burns at
+  least twice. Those are what `buildSliceWalletAccountTargetCalls` and
+  `getSliceWalletAccountTargetScope` take as `stops`.
+- An entry is applied on its signature alone, with no rule of authority: all
+  it does is end one guardian-signed request, which any passkey of the
+  account may do.
+- `hashSliceWalletRecoveryStopEntry` names an entry: the operation's
+  chain-agnostic hash with its signer's credential. Two main passkeys of one
+  account sign the same operation of a stop, and each one's entry is its own.
+- `resolveSliceWalletRecoveryStopAction` says what a one-prompt stop comes
+  to on one chain: `send`, `install_then_send`, `ended`, `spent`,
+  `earlier_stop_missing`, `signer_without_authority` or `no_code`.
+- A request's key at 2 or more means the request is over only for a request
+  that starts at its key's first sequence, which every request of the
+  recovery runtime does. Guardians can sign another request on the same key
+  from where it stands, and that one takes another stop.
+
+### Relaying for an account
+
+`@slicekit/wallet/server` can work out, with no passkey and no session, what
+a funded account that holds none of an account's keys may send for it, and
+builds those transactions (`src/relay/`). Nothing in it sends. It takes the
+account's stored rows and one read of a chain.
+
+- **Three transactions and no other**: the account's deployment through
+  KernelFactory where it has no code, the hand-in of an approval the main
+  passkey signed, and EntryPoint's `handleOps` of one zero-fee operation a
+  passkey of the account signed once for every chain.
+- **What is admitted** (`parseSliceWalletRelayOperation`,
+  `parseSliceWalletRelayPasskey`): an operation that is replayable, the
+  account's own, with no fee, deployment or paymaster, within the gas caps,
+  whose signer the account's rows hold and did not remove, and of one of two
+  kinds: another proof of the account's stored target, or a one-prompt stop.
+  Never a recovery request's own proposal or execution, and never a change
+  without the target's markers.
+- **The plan for a chain** (`getSliceWalletRelayScope`,
+  `planSliceWalletRelay`): `current`, the steps to send (`deploy`,
+  `install`, `operation`, in that order), or why nothing is sent there.
+  Whether a chain is in line is read from its state, never from its markers.
+  A target operation is sent only where its calls are what that chain's
+  state needs for its signer, in one operation, leaving the chain with the
+  target's main passkey. An account is never deployed alone under a main
+  passkey it moved on from, and nothing is deployed for a stop. On a chain a
+  request names alone, the first stored one-prompt stop with something to do
+  there is sent, before the stored proof; the evidence of a fee-paying stop
+  is never sent.
+- **The simulation** (`simulateSliceWalletRelay`): one `eth_simulateV1`, and
+  a plan passes only when every call succeeds and the state read after them
+  shows each step's effect (`showsSliceWalletRelayEffect`). A call that
+  succeeds proves nothing by itself: `handleOps` succeeds when an operation
+  validates and its calls revert.
+- **Bounds** (`sliceWalletRelayLimits`): 8 chains, 4 passkeys and 4
+  operations a request; a zero-fee operation is signed with 800,000
+  verification gas, 1,000,000 call gas and no pre-verification gas, the same
+  on every chain; a transaction is sent with at most 1,500,000 gas for a
+  deployment, 900,000 for an installation and 2,000,000 for any.
+
+The Slice API hosts the relayer that uses this, behind a flag that is on
+only in local development. No production chain is admitted for it.
+
 ## Chain-backed tests
 
 Three suites run the wallet against real contracts on local chains. They are
@@ -351,14 +623,14 @@ part of the default `bun run test`, and each has its own script:
 
 | Script | Starts | Covers |
 | --- | --- | --- |
-| `test:e2e:account-changes` | Two Anvil chains, ids 10 and 8453 | A device aligning an account from current chain state and stored signed changes, and recovery by a key, by two wallets given the account's address, and of guardians set up again on one chain under their next generation |
-| `test:e2e:two-chain` (monorepo only) | Two Anvil chains, ids 31337 and 10, and an Alto bundler for each | One account at the same address on both chains, its deployment through Slice's Staker, and an app grant's UserOperation |
+| `test:e2e:account-changes` | Two Anvil chains, ids 10 and 8453 | Recovery by a key, by two wallets given the account's address, and of guardians set up again on one chain under their next generation, with a request stopped on both chains |
+| `test:e2e:two-chain` (monorepo only) | Two Anvil chains, ids 31337 and 10, and an Alto bundler for each | One account at the same address on both chains, its deployment through Slice's Staker, and an app grant's UserOperation; device passkeys that install themselves on each chain from one approval and bring it to the account's target; and the relay's transactions, a one-prompt stop among them, for an account that holds no ETH on either |
 | `test:fork` (monorepo only) | One Anvil fork of Base and an Alto bundler | The Kernel passkey suite against Base's state |
 
 Two chains are needed because the subject is what happens across chains: one
 signature that more than one chain accepts, an account missing on one chain
-and deployed on the other, and one chain catching up with another. A single
-chain shows none of these. The chain ids differ, so a signature bound to one
+and deployed on the other, and a chain behind the account's target brought to
+it from its own state. A single chain shows none of these. The chain ids differ, so a signature bound to one
 chain would not pass on the other.
 
 Every run seeds its chains with Slice's Kernel v4 contracts
