@@ -58,7 +58,9 @@ import {
  */
 const viewAbi = parseAbi([
   "function getNonce(address sender, uint192 key) view returns (uint256)",
+  "function nonce(uint192 key) view returns (uint256)",
   "function root() view returns (bytes21)",
+  "function validNonceFrom() view returns (uint64)",
   "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
   "function webAuthnValidatorStorage(address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
   "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
@@ -141,6 +143,9 @@ const createAccountModel = (account: Address) => {
   let root: Hex | null = null
   let rootKey: Key | null = null
   let nonces = new Map<bigint, bigint>()
+  /** Kernel's install nonces, by key, and the floor under all of them. */
+  let installNonces = new Map<bigint, bigint>()
+  let installFloor = 0n
   let validations = new Map<string, Validation>()
   let deviceKeys = new Map<string, Key>()
   let weighted = new Map<
@@ -163,6 +168,8 @@ const createAccountModel = (account: Address) => {
     deployed,
     deviceKeys: new Map(deviceKeys),
     guardians: new Map(guardians),
+    installFloor,
+    installNonces: new Map(installNonces),
     nonces: new Map(nonces),
     proposals: new Map(
       [...proposals].map(([key, value]) => [key, { ...value }])
@@ -185,6 +192,8 @@ const createAccountModel = (account: Address) => {
     deployed = saved.deployed
     deviceKeys = saved.deviceKeys
     guardians = saved.guardians
+    installFloor = saved.installFloor
+    installNonces = saved.installNonces
     nonces = saved.nonces
     proposals = saved.proposals
     root = saved.root
@@ -326,6 +335,14 @@ const createAccountModel = (account: Address) => {
         if (decoded.functionName === "installModule") install(decoded.args[0])
         if (decoded.functionName === "uninstallModule")
           uninstall(...decoded.args)
+        if (decoded.functionName === "setNonce") {
+          // Kernel moves a key forward only, past the floor.
+          const [key, sequence] = decoded.args
+          const stands = installNonces.get(key) ?? 0n
+          if (sequence <= (stands > installFloor ? stands : installFloor))
+            revert("InvalidNonce")
+          installNonces.set(key, sequence)
+        }
         continue
       }
       if (
@@ -458,6 +475,24 @@ const createAccountModel = (account: Address) => {
           result: (key << 64n) | (nonces.get(key) ?? 0n)
         })
       }
+      case "nonce": {
+        if (!deployed) return "0x"
+        const [key] = decoded.args
+        const stands = installNonces.get(key) ?? 0n
+        return encodeFunctionResult({
+          abi: viewAbi,
+          functionName: "nonce",
+          result: (key << 64n) | (stands > installFloor ? stands : installFloor)
+        })
+      }
+      case "validNonceFrom":
+        return deployed
+          ? encodeFunctionResult({
+              abi: viewAbi,
+              functionName: "validNonceFrom",
+              result: installFloor
+            })
+          : "0x"
       case "root":
         return deployed ? pad(root ?? "0x", { dir: "right", size: 32 }) : "0x"
       case "validationInfo": {
@@ -606,7 +641,10 @@ const createAccountModel = (account: Address) => {
     /** A state the model doesn't reach by itself, for a test. */
     mutate: (
       change: (state: {
+        installNonces: Map<bigint, bigint>
         nonces: Map<bigint, bigint>
+        /** Kernel's `setValidNonceFrom`, which Slice never sends. */
+        setInstallFloor: (floor: bigint) => void
         /** The timelock's record of a proposal: null for none. */
         setProposal: (
           proposal: { callData: Hex; nonce: bigint; permissionId: Hex },
@@ -616,7 +654,11 @@ const createAccountModel = (account: Address) => {
       }) => void
     ) =>
       change({
+        installNonces,
         nonces,
+        setInstallFloor: (floor) => {
+          installFloor = floor
+        },
         setProposal: ({ callData, nonce, permissionId }, record) => {
           const key = proposalKey(account, callData, nonce, id32(permissionId))
           if (record === null) proposals.delete(key)

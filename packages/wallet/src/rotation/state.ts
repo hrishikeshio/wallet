@@ -64,7 +64,9 @@ import {
  */
 const stateAbi = parseAbi([
   "function getNonce(address sender, uint192 key) view returns (uint256)",
+  "function nonce(uint192 key) view returns (uint256)",
   "function root() view returns (bytes21)",
+  "function validNonceFrom() view returns (uint64)",
   "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
   "function webAuthnValidatorStorage(address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
   "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
@@ -361,6 +363,8 @@ type StateRead = {
   /** What the answer is: where it goes in the state. */
   kind:
     | { type: "nonce"; key: bigint }
+    | { type: "installNonce"; key: bigint }
+    | { type: "installNonceFloor" }
     | { type: "root" }
     | { type: "rootValidation" }
     | { type: "rootKey" }
@@ -370,7 +374,7 @@ type StateRead = {
     | { type: "timelockEpoch"; permissionId: Hex }
     | { type: "signerEpoch" }
     | { type: "module"; permissionId: Hex }
-    | { type: "proposal"; nonce: bigint; permissionId: Hex }
+    | { type: "proposal"; callData: Hex; nonce: bigint; permissionId: Hex }
   target: Address
 }
 
@@ -396,6 +400,7 @@ const planStateRead = (
     new Set(permissionIds.map((permissionId) => permissionId.toLowerCase()))
   const recovery = ids(scope.recoveryPermissionIds)
   const device = ids(scope.devicePermissionIds)
+  const installNonceKeys = scope.installNonceKeys ?? []
   return [
     read(account, { type: "root" }, { abi: stateAbi, functionName: "root" }),
     read(
@@ -502,7 +507,7 @@ const planStateRead = (
     ...scope.proposals.map(({ callData, nonce, permissionId }) =>
       read(
         timelockPolicy,
-        { nonce, permissionId, type: "proposal" },
+        { callData, nonce, permissionId, type: "proposal" },
         {
           abi: stateAbi,
           args: [
@@ -519,7 +524,24 @@ const planStateRead = (
           functionName: "proposals"
         }
       )
-    )
+    ),
+    // Kernel's install nonces, last: a scope without them reads as before.
+    ...(installNonceKeys.length === 0
+      ? []
+      : [
+          read(
+            account,
+            { type: "installNonceFloor" },
+            { abi: stateAbi, functionName: "validNonceFrom" }
+          ),
+          ...installNonceKeys.map((key) =>
+            read(
+              account,
+              { key, type: "installNonce" },
+              { abi: stateAbi, args: [key], functionName: "nonce" }
+            )
+          )
+        ])
   ]
 }
 
@@ -594,6 +616,10 @@ export const encodeSliceWalletAccountStateRead = ({
       const deployed =
         rootAnswer?.success === true && size(rootAnswer.returnData) > 0
       const nonces = new Map<bigint, bigint>()
+      const installNonces = new Map<bigint, bigint>()
+      let installNonceFloor: bigint | null = null
+      const pendingProposals: SliceWalletAccountState["pendingProposals"][number][] =
+        []
       const permissions = new Map<
         string,
         {
@@ -657,6 +683,28 @@ export const encodeSliceWalletAccountStateRead = ({
                 return fail("EntryPoint answered another key's nonce.")
               nonces.set(kind.key, sequence)
               // Compared on their own, never through the digest.
+              continue
+            }
+            case "installNonceFloor":
+              // An account without code holds no floor and no install nonce.
+              installNonceFloor = deployed
+                ? decodeFunctionResult({
+                    abi: stateAbi,
+                    data,
+                    functionName: "validNonceFrom"
+                  })
+                : 0n
+              continue
+            case "installNonce": {
+              if (!deployed) {
+                installNonces.set(kind.key, 0n)
+                continue
+              }
+              const { key, sequence } = splitKernelNonce(hexToBigInt(data))
+              if (size(data) !== 32 || key !== kind.key)
+                return fail("The account answered another key's nonce.")
+              // Markers and approvals are read on their own, as nonces are.
+              installNonces.set(kind.key, sequence)
               continue
             }
             case "root":
@@ -777,6 +825,17 @@ export const encodeSliceWalletAccountStateRead = ({
                 data,
                 functionName: "proposals"
               })
+              // TimelockPolicy cancels a pending proposal for the account
+              // while its configuration stands, whatever Kernel holds.
+              if (
+                status === timelockProposalPending &&
+                timelock(kind.permissionId).installed === true
+              )
+                pendingProposals.push({
+                  callData: kind.callData,
+                  nonce: kind.nonce,
+                  permissionId: kind.permissionId
+                })
               if (
                 permissions.get(kind.permissionId.toLowerCase())?.installed ===
                 false
@@ -835,7 +894,10 @@ export const encodeSliceWalletAccountStateRead = ({
         chainId,
         deployed,
         digest: keccak256(encodeAbiParameters([{ type: "bytes[]" }], [parts])),
+        installNonceFloor,
+        installNonces,
         nonces,
+        pendingProposals,
         permissions,
         root
       }

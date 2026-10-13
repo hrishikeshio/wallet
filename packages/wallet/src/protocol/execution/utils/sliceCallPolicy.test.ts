@@ -16,14 +16,28 @@ import {
   encodeFunctionData,
   erc20Abi,
   type Hex,
-  zeroAddress
+  parseAbi,
+  zeroAddress,
+  zeroHash
 } from "viem"
+import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { base } from "viem/chains"
+import {
+  buildSliceWalletAccountTargetMarkerCalls,
+  getSliceWalletAccountTargetKey,
+  sliceWalletAccountTargetVersionKey
+} from "../../accountTargetMarkers"
 import { sliceWalletKernelAddresses } from "../../constants"
 import {
+  encodeSliceWalletDeviceApprovalBurnCall,
+  getSliceWalletDeviceInstallNonceKey
+} from "../../devicePermission"
+import {
+  kernelAccountAbi,
   kernelValidationManagementAbi,
   kernelWebAuthnValidatorLifecycleAbi
 } from "../../kernel/abi"
+import { getKernelPermissionNonceKey } from "../../kernel/nonce"
 import {
   encodeKernelInstallPackagesCall,
   encodeKernelPermissionUninstallCalls,
@@ -42,7 +56,8 @@ import type {
 import {
   classifySliceSmartAccountCall,
   classifySliceSmartAccountCallsBatch,
-  isAcceptedSliceCallsOutcome
+  isAcceptedSliceCallsOutcome,
+  isAcceptedSliceRotationCall
 } from "./sliceCallPolicy"
 import { sliceKernelTimelockPolicyAddress } from "./sliceKernelAddresses"
 import { kernelTimelockPolicyCancelAbi } from "./slicePaymasterAbis"
@@ -480,6 +495,190 @@ describe("classifySliceSmartAccountCall", () => {
       expect(classify({ data, root: true, target: sender })).toBe("account")
       expect(classify({ data, target: sender })).toBe("unknown")
     }
+  })
+
+  const setNonce = (key: bigint, sequence: bigint) =>
+    encodeFunctionData({
+      abi: kernelValidationManagementAbi,
+      args: [key, sequence],
+      functionName: "setNonce"
+    })
+  const targetHash = `0x${"7e".repeat(32)}` as const
+  const targetKey = getSliceWalletAccountTargetKey(targetHash)
+  const approvalKey = getSliceWalletDeviceInstallNonceKey({
+    approvalIndex: 2,
+    permissionId: "0xf2fd7058"
+  })
+
+  it("admits the account target's two markers and a device approval's burn, as the SDK builds them", () => {
+    for (const call of [
+      ...buildSliceWalletAccountTargetMarkerCalls({
+        account: sender,
+        targetHash,
+        version: 7
+      }),
+      encodeSliceWalletDeviceApprovalBurnCall({
+        account: sender,
+        approvalIndex: 2,
+        permissionId: "0xf2fd7058"
+      })
+    ]) {
+      expect(classify({ data: call.data, root: true, target: sender })).toBe(
+        "account"
+      )
+      // Only as the account's own administration, on itself, without value.
+      expect(classify({ data: call.data, target: sender })).toBe("unknown")
+      expect(
+        classify({ data: call.data, root: true, target: otherAccount })
+      ).toBe("unknown")
+      expect(
+        classify({ data: call.data, root: true, target: sender, value: 1n })
+      ).toBe("unknown")
+    }
+  })
+
+  it("admits setNonce on exactly four kinds of key, each at the sequences it has a use for", () => {
+    const accepted = (key: bigint, sequence: bigint) =>
+      classify({ data: setNonce(key, sequence), root: true, target: sender })
+    // Key 0, app grants: any sequence above 0.
+    expect(accepted(0n, 1n)).toBe("account")
+    expect(accepted(0n, 900n)).toBe("account")
+    expect(accepted(0n, 0n)).toBe("unknown")
+    // The target's version: any sequence above 0, so a chain skips ahead.
+    expect(accepted(sliceWalletAccountTargetVersionKey, 1n)).toBe("account")
+    expect(accepted(sliceWalletAccountTargetVersionKey, 2n ** 64n - 1n)).toBe(
+      "account"
+    )
+    expect(accepted(sliceWalletAccountTargetVersionKey, 0n)).toBe("unknown")
+    // A target's own key: exactly 1.
+    expect(accepted(targetKey, 1n)).toBe("account")
+    for (const sequence of [0n, 2n, 2n ** 64n - 1n])
+      expect(accepted(targetKey, sequence)).toBe("unknown")
+    // A device approval's key: exactly 1, which ends what was signed at 0.
+    expect(accepted(approvalKey, 1n)).toBe("account")
+    for (const sequence of [0n, 2n, 3n])
+      expect(accepted(approvalKey, sequence)).toBe("unknown")
+    // No other key, at any sequence.
+    for (const key of [
+      1n,
+      0xffffn,
+      // A version key with anything after its first byte.
+      sliceWalletAccountTargetVersionKey | 1n,
+      // A device approval's key outside its one layout.
+      approvalKey | (1n << 32n),
+      approvalKey | (1n << 151n),
+      // Any other first byte.
+      4n << 184n,
+      0x40n << 184n,
+      0xffn << 184n,
+      2n ** 192n - 1n
+    ])
+      for (const sequence of [1n, 2n])
+        expect(accepted(key, sequence)).toBe("unknown")
+  })
+
+  it("refuses a call to the account itself that is none of the functions a branch names", () => {
+    const version = buildSliceWalletAccountTargetMarkerCalls({
+      account: sender,
+      targetHash,
+      version: 7
+    })[0].data
+    for (const data of [
+      // Kernel's nonce floor, which would end every unused approval at once.
+      encodeFunctionData({
+        abi: parseAbi(["function setValidNonceFrom(uint64 nonce)"]),
+        args: [1n]
+      }),
+      // The account's own `execute`, empty or wrapping a call each policy
+      // admits when it stands alone.
+      encodeFunctionData({
+        abi: kernelAccountAbi,
+        args: [zeroHash, "0x"],
+        functionName: "execute"
+      }),
+      encodeFunctionData({
+        abi: kernelAccountAbi,
+        args: [zeroHash, concat([sender, zeroHash, version])],
+        functionName: "execute"
+      }),
+      // A single module's install, a root change and a selector grant.
+      encodeFunctionData({
+        abi: kernelAccountAbi,
+        args: [6n, sliceWalletKernelAddresses.webAuthnSigner, "0x"],
+        functionName: "installModule"
+      }),
+      encodeFunctionData({
+        abi: parseAbi(["function setRoot(bytes21 root)"]),
+        args: [`0x01${"00".repeat(20)}`]
+      }),
+      encodeFunctionData({
+        abi: parseAbi([
+          "function grantAccess(bytes21 validationId, bytes data)"
+        ]),
+        args: [`0x02${"00".repeat(20)}`, "0x"]
+      }),
+      // No function at all.
+      "0x" as Hex,
+      "0x12345678" as Hex
+    ]) {
+      expect(
+        isAcceptedSliceRotationCall(
+          { data, target: sender, value: 0n },
+          { chainId: base.id, sender }
+        )
+      ).toBe(false)
+      expect(classify({ data, root: true, target: sender })).toBe("unknown")
+    }
+    // The same policies take the marker when it is the call itself.
+    expect(
+      isAcceptedSliceRotationCall(
+        { data: version, target: sender, value: 0n },
+        { chainId: base.id, sender }
+      )
+    ).toBe(true)
+    expect(classify({ data: version, root: true, target: sender })).toBe(
+      "account"
+    )
+  })
+
+  it("admits the burn of a recovery request's key at the EntryPoint, and of no other key", () => {
+    const burn = (key: bigint) =>
+      encodeFunctionData({
+        abi: entryPoint09Abi,
+        args: [key],
+        functionName: "incrementNonce"
+      })
+    const requestKey = getKernelPermissionNonceKey({
+      customKey: 7n,
+      permissionId: "0x12345678",
+      replayable: true
+    })
+    const data = burn(requestKey)
+    expect(classify({ data, root: true, target: entryPoint09Address })).toBe(
+      "account"
+    )
+    expect(classify({ data, target: entryPoint09Address })).toBe("unknown")
+    expect(classify({ data, root: true, target: sender })).toBe("unknown")
+    expect(
+      classify({ data, root: true, target: entryPoint09Address, value: 1n })
+    ).toBe("unknown")
+    for (const key of [
+      // The keys operations and changes run on are never burned.
+      0n,
+      getKernelPermissionNonceKey({ permissionId: "0x12345678" }),
+      getKernelPermissionNonceKey({
+        permissionId: "0x12345678",
+        replayable: true
+      }),
+      getKernelPermissionNonceKey({
+        customKey: 7n,
+        permissionId: "0x12345678"
+      }),
+      requestKey | (1n << 16n)
+    ])
+      expect(
+        classify({ data: burn(key), root: true, target: entryPoint09Address })
+      ).toBe("unknown")
   })
 
   it("binds recovery cancellation to the timelock and sender account", () => {

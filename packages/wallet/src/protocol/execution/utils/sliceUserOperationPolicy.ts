@@ -21,7 +21,6 @@ import {
   entryPoint06Address,
   entryPoint07Address,
   entryPoint08Address,
-  entryPoint09Abi,
   entryPoint09Address
 } from "viem/account-abstraction"
 import { sliceWalletChainManifests } from "../../chains"
@@ -243,7 +242,7 @@ export const sliceUserOperationPolicyDescription = [
   "The UserOperation callData must decode as a supported smart-account execution envelope.",
   "Deployment UserOperations must deploy through the chain's Slice Staker, which forwards canonical Slice account deployment data to the pinned KernelUUPS factory.",
   "Every account call must be an accepted Slice protocol action, any FundsModule or indexed slicer action, a generated Slice hook, or an ERC20 approve whose spender is the chain's ProductsModule, FundsModule, or configured paymaster.",
-  "Root-validated (passkey) UserOperations from a verified Slice Kernel sender may additionally install or remove allowlisted Kernel v4 permission modules, checkpoint the install nonce, rotate its WebAuthn root, and cancel its own recovery timelock proposal.",
+  "Root-validated (passkey) UserOperations from a verified Slice Kernel sender may additionally install or remove allowlisted Kernel v4 permission modules, checkpoint the install nonce, end a device passkey's approval, write the account target's markers, rotate its WebAuthn root, cancel its own recovery timelock proposal, and burn a recovery request's nonce key.",
   "EIP-7702 authorizations must be chain-scoped to the request and use a configured trusted delegate contract.",
   "Batches are capped at 10 account calls, and at least one call must target a Slice protocol contract, indexed slicer contract, generated Slice hook, or accepted account administration, so approval-only batches are not accepted."
 ].join(" ")
@@ -903,33 +902,6 @@ const hasPaymaster = (userOperation: SliceUserOperation) =>
   ].some((value) => value !== undefined && value !== null && value !== "0x")
 
 /**
- * The account burning the next sequence of a recovery request's own key
- * (`EntryPoint.incrementNonce`, which only moves the caller's own nonces),
- * so a stopped recovery's signed operations die on every chain. No other
- * key: an account change never burns the keys changes run on.
- */
-const isAcceptedSliceRotationNonceBurnCall = (call: {
-  data: Hex
-  target: Address
-  value: bigint
-}) => {
-  if (call.value !== 0n || !isAddressEqual(call.target, entryPoint09Address))
-    return false
-  try {
-    const decoded = decodeFunctionData({
-      abi: entryPoint09Abi,
-      data: call.data
-    })
-    return (
-      decoded.functionName === "incrementNonce" &&
-      getKernelRecoveryRequestSequence(decoded.args[0] << 64n) !== null
-    )
-  } catch {
-    return false
-  }
-}
-
-/**
  * Root/device changes and fixed guardian recovery calls, with no logging
  * contract. A change runs on the root's replayable key or a permission's
  * (nonce key 0). A recovery request runs on a key of its own and is two
@@ -975,13 +947,11 @@ export const isAcceptedSliceRotationUserOperation = ({
   }
   return (
     calls.length <= maxAcceptedSliceCallsPerBatch &&
-    calls.every(
-      (call) =>
-        isAcceptedSliceRotationNonceBurnCall(call) ||
-        isAcceptedSliceRotationCall(call, {
-          chainId: parsedChainId,
-          sender: userOperation.sender
-        })
+    calls.every((call) =>
+      isAcceptedSliceRotationCall(call, {
+        chainId: parsedChainId,
+        sender: userOperation.sender
+      })
     )
   )
 }

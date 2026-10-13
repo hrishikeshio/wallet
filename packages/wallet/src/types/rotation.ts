@@ -159,6 +159,13 @@ export type SliceWalletAccountChangeScope = {
   devicePermissionIds: readonly Hex[]
   /** Each recovery permission's guardians, as its install names them. */
   guardians: readonly { guardian: Address; permissionId: Hex }[]
+  /**
+   * Kernel install-nonce keys whose next sequence is read, with Kernel's
+   * floor under them: the account target's markers and device passkeys'
+   * approval keys. Absent or empty, neither is read. They never enter the
+   * digest.
+   */
+  installNonceKeys?: readonly bigint[]
   /** EntryPoint keys whose next sequence is read. */
   keys: readonly bigint[]
   /** Permissions read, by id: a device passkey's or a recovery's. */
@@ -189,8 +196,28 @@ export type SliceWalletAccountState = {
    * longer holds, nonces and epochs. None of them orders intent.
    */
   digest: Hex
+  /**
+   * Kernel's floor under every install-nonce key (`validNonceFrom`): 0
+   * unless something raised it, and where the account has no code. Null
+   * when the scope names no install-nonce key.
+   */
+  installNonceFloor: bigint | null
+  /**
+   * Kernel's next sequence for every install-nonce key of the scope, the
+   * floor included (`nonce(key)`): 0 where the account has no code.
+   */
+  installNonces: ReadonlyMap<bigint, bigint>
   /** EntryPoint's next sequence for every key of the scope. */
   nonces: ReadonlyMap<bigint, bigint>
+  /**
+   * The scope's recovery proposals the account can cancel here: pending,
+   * under a timelock that is still installed.
+   */
+  pendingProposals: readonly {
+    callData: Hex
+    nonce: bigint
+    permissionId: Hex
+  }[]
   /** Each permission of the scope, by lowercase id. */
   permissions: ReadonlyMap<
     string,

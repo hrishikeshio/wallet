@@ -1,8 +1,10 @@
 import {
+  type Address,
   bytesToBigInt,
   concat,
   decodeAbiParameters,
   encodeAbiParameters,
+  encodeFunctionData,
   type Hex,
   hexToBytes,
   isAddressEqual,
@@ -14,6 +16,7 @@ import {
   stringToHex
 } from "viem"
 import { sliceWalletKernelAddresses } from "./constants"
+import { kernelValidationManagementAbi } from "./kernel/abi"
 import { getKernelPermissionInstalls } from "./kernel/permission"
 import type { SliceWalletRegisteredRootCredential } from "./types/account"
 import type {
@@ -198,6 +201,34 @@ export const getSliceWalletDeviceInstallNonceKey = ({
     BigInt(approvalIndex)
   )
 }
+
+/**
+ * The account's call that ends every approval signed on one of a device
+ * passkey's install-nonce keys: `setNonce` moving the key to sequence 1,
+ * past the approvals' own nonce (its sequence 0). Kernel refuses it where
+ * the key already stands at 1 or more (an approval was used or burned
+ * there), so it is sent only where the key is unused.
+ */
+export const encodeSliceWalletDeviceApprovalBurnCall = ({
+  account,
+  approvalIndex = 0,
+  permissionId
+}: {
+  account: Address
+  approvalIndex?: number
+  permissionId: Hex
+}): { data: Hex; to: Address; value: bigint } => ({
+  data: encodeFunctionData({
+    abi: kernelValidationManagementAbi,
+    args: [
+      getSliceWalletDeviceInstallNonceKey({ approvalIndex, permissionId }),
+      1n
+    ],
+    functionName: "setNonce"
+  }),
+  to: account,
+  value: 0n
+})
 
 /**
  * The approval index of a device's install nonce, or null for a nonce that

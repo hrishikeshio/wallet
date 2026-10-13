@@ -29,12 +29,17 @@ import {
   slice,
   zeroAddress
 } from "viem"
+import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
+import { readSliceWalletInstallNonceKey } from "../../accountTargetMarkers"
 import { sliceWalletKernelAddresses } from "../../constants"
 import {
   kernelValidationManagementAbi,
   kernelWebAuthnValidatorLifecycleAbi
 } from "../../kernel/abi"
-import { decodeKernelNonce } from "../../kernel/nonce"
+import {
+  decodeKernelNonce,
+  parseKernelReplayablePermissionNonce
+} from "../../kernel/nonce"
 import { kernelPermissionExecuteSelector } from "../../kernel/permission"
 import { createRecoveryCallPolicy } from "../../recovery"
 import type {
@@ -209,6 +214,69 @@ const isAcceptedKernelInstall = (install: {
   )
 }
 
+/**
+ * The Kernel install-nonce keys the account may set with its own
+ * `setNonce`, and to which sequence. Each kind of key is told by its first
+ * byte (`readSliceWalletInstallNonceKey`):
+ *
+ * - key 0, which app grants are approved on: any sequence above 0, and only
+ *   where `grants` (an operation bound to its chain: ending open grants);
+ * - the account target's version key: any sequence above 0. A chain that
+ *   missed targets takes the latest in one step;
+ * - a target's own key: exactly 1, the one value that says the chain holds
+ *   that target;
+ * - a device passkey's approval key: exactly 1. An approval is signed at its
+ *   key's sequence 0, so 1 ends every approval on that key, and nothing
+ *   higher has a use.
+ *
+ * No other key. Kernel's floor (`setValidNonceFrom`) is another function,
+ * and is never admitted: it would end every unused approval at once.
+ */
+const isAcceptedInstallNonceSetting = ({
+  grants,
+  key,
+  sequence
+}: {
+  grants: boolean
+  key: bigint
+  sequence: bigint
+}) => {
+  switch (readSliceWalletInstallNonceKey(key)?.kind) {
+    case "grants":
+      return grants && sequence > 0n
+    case "targetVersion":
+      return sequence > 0n
+    case "target":
+    case "deviceApproval":
+      return sequence === 1n
+    default:
+      return false
+  }
+}
+
+/**
+ * The account burning the next sequence of a recovery request's own key
+ * (`EntryPoint.incrementNonce`, which only moves the caller's own nonces),
+ * so a stopped recovery's signed operations die. A request's key is a
+ * permission's replayable key under a nonce key of its own, never 0: the
+ * keys account changes run on are never burned.
+ */
+const isAcceptedRecoveryRequestBurnCall = (call: SliceSmartAccountCall) => {
+  if (call.value !== 0n || !isAddressEqual(call.target, entryPoint09Address))
+    return false
+  try {
+    const decoded = decodeFunctionData({
+      abi: entryPoint09Abi,
+      data: call.data
+    })
+    if (decoded.functionName !== "incrementNonce") return false
+    const request = parseKernelReplayablePermissionNonce(decoded.args[0] << 64n)
+    return request !== null && request.customKey !== 0n
+  } catch {
+    return false
+  }
+}
+
 /** Root-authorized recovery administration on the account itself. */
 const isAcceptedAccountValidationManagementCall = ({
   call,
@@ -229,12 +297,14 @@ const isAcceptedAccountValidationManagementCall = ({
       return false
     }
     if (decoded.functionName === "setNonce") {
-      const [nonceKey, sequence] = decoded.args
-      return nonceKey === 0n && sequence > 0n
+      const [key, sequence] = decoded.args
+      return isAcceptedInstallNonceSetting({ grants: true, key, sequence })
     }
     if (decoded.functionName === "uninstallModule") {
       return isAcceptedKernelModule(decoded.args[0], decoded.args[1])
     }
+    // Every function admitted is named: anything else is refused here.
+    if (decoded.functionName !== "installModule") return false
     const [packages] = decoded.args
     return (
       packages.length >= 2 &&
@@ -351,6 +421,14 @@ const isAcceptedRotationPermissionCall = ({
         )
       )
     }
+    if (decoded.functionName === "setNonce") {
+      // The target's markers and a removed device's approval. Key 0 stays
+      // with operations bound to their chain.
+      const [key, sequence] = decoded.args
+      return isAcceptedInstallNonceSetting({ grants: false, key, sequence })
+    }
+    // Every function admitted is named: anything else is refused here,
+    // whatever the ABI above comes to hold.
     if (decoded.functionName !== "installModule") return false
     const [packages] = decoded.args
     const signer = packages.at(-1)
@@ -439,8 +517,9 @@ export const isAcceptedSliceRecoveryProposalCall = (
 /**
  * Whether a call may run in Kernel's replayable mode, signed once for every
  * chain: rotating the WebAuthn root, installing or removing a recovery or
- * device permission, or cancelling the account's own recovery proposal.
- * Every other call stays chain-bound.
+ * device permission, cancelling the account's own recovery proposal,
+ * burning a recovery request's key, ending a device's approval, or writing
+ * the account target's two markers. Every other call stays chain-bound.
  */
 export const isAcceptedSliceRotationCall = (
   call: SliceSmartAccountCall,
@@ -448,6 +527,7 @@ export const isAcceptedSliceRotationCall = (
 ) =>
   isAcceptedWebAuthnRootLifecycleCall({ call }) ||
   isAcceptedRecoveryTimelockCancelCall({ call, sender }) ||
+  isAcceptedRecoveryRequestBurnCall(call) ||
   isAcceptedRotationPermissionCall({ call, chainId, sender })
 
 /**
@@ -472,7 +552,8 @@ export const classifySliceSmartAccountCall = (
     allowAccountAdministration &&
     (isAcceptedAccountValidationManagementCall({ call, sender }) ||
       isAcceptedWebAuthnRootLifecycleCall({ call }) ||
-      isAcceptedRecoveryTimelockCancelCall({ call, sender }))
+      isAcceptedRecoveryTimelockCancelCall({ call, sender }) ||
+      isAcceptedRecoveryRequestBurnCall(call))
   ) {
     return "account"
   }

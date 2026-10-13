@@ -53,6 +53,18 @@
  *    enabling operation with an account change in it, on both chains, and
  *    the same change from the installed watch not: an installed
  *    permission's nonce tells nothing of its policy.
+ * 5. The account's target. A scooter that holds only its approval removes
+ *    two passkeys, the laptop (installed on both chains) and a spare (never
+ *    used), and writes the account's first target. On each chain its first
+ *    operation installs it and carries the change, built from that chain's
+ *    own state: the laptop's uninstall, the burn of the spare's approval key
+ *    and the target's two markers. The relay admits it and the sponsorship
+ *    policy takes it. The operation the scooter signed on chain B is the
+ *    target's proof: it verifies with no chain read, and is what lets the
+ *    scooter apply the target on chain A. Each chain's markers are read back
+ *    with the device's state read and with the account's. A change at the
+ *    version a chain already holds is then included there and changes
+ *    nothing: Kernel reverts its whole batch.
  */
 
 import {
@@ -78,6 +90,13 @@ import {
   type UserOperation
 } from "viem/account-abstraction"
 import { privateKeyToAccount, toAccount } from "viem/accounts"
+import {
+  buildSliceWalletAccountTargetCalls,
+  getSliceWalletAccountTargetAuthority,
+  getSliceWalletAccountTargetMarkers,
+  getSliceWalletAccountTargetScope,
+  resolveSliceWalletAccountTargetAction
+} from "../src/accountTarget"
 import {
   createSliceWalletDeviceKernelAccount,
   SliceWalletDeviceUnavailableError
@@ -107,6 +126,19 @@ import {
   parseSliceWalletAccountSignature
 } from "../src/protocol/accountSignature"
 import {
+  buildSliceWalletAccountTargetProof,
+  hashSliceWalletAccountTarget,
+  parseSliceWalletAccountTarget,
+  parseSliceWalletAccountTargetProof,
+  serializeSliceWalletAccountTargetProof,
+  verifySliceWalletAccountTargetProof
+} from "../src/protocol/accountTarget"
+import {
+  buildSliceWalletAccountTargetMarkerCalls,
+  getSliceWalletAccountTargetKey,
+  readSliceWalletAccountTargetMarkers
+} from "../src/protocol/accountTargetMarkers"
+import {
   getSliceWalletDeviceInstallNonceKey,
   getSliceWalletDevicePermissionData
 } from "../src/protocol/devicePermission"
@@ -127,6 +159,7 @@ import {
   buildKernelInstallTypedData,
   decodeKernelNonce,
   encodeKernelEnableSignature,
+  encodeKernelInstallPackagesCall,
   encodeKernelPermissionSignature,
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
@@ -138,6 +171,7 @@ import {
 } from "../src/protocol/kernel"
 import { createSliceWalletRegisteredKernelAccount } from "../src/rootValidator"
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
+import { readSliceWalletAccountState } from "../src/rotation/state"
 import type { SliceWalletDeviceApproval } from "../src/types/device"
 
 // Anvil's first account funds the account and creates it on chain B; its
@@ -298,10 +332,14 @@ const rootCredential = {
   credentialIdHash: `0x${"a5".repeat(32)}`,
   publicKey: rootKey.publicKeyHex
 } as const
-const { initConfig } = await buildRecoveryPermissionInitConfig({
-  chainId: deployedChain.chainId,
-  recoveryGuardians: createSliceWalletRecoveryKeyGuardians(broadcaster.address)
-})
+const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
+  broadcaster.address
+)
+const { initConfig, permissionId: recoveryPermissionId } =
+  await buildRecoveryPermissionInitConfig({
+    chainId: deployedChain.chainId,
+    recoveryGuardians
+  })
 // The root's own account, only to derive the address and the creation: the
 // main passkey signs approvals here and no operation.
 const rootAccounts = await Promise.all(
@@ -1147,12 +1185,318 @@ const watch = await addDevice(0x14)
   )
 }
 
+// 5. The account's target: a change names it, and each chain records it.
+const scooter = await addDevice(0x16)
+{
+  // Approved, and never used: its approval is unused on both chains.
+  const spare = await addDevice(0x17)
+  const recovery = { permissionId: recoveryPermissionId, recoveryGuardians }
+  // The account's first target: its root and recovery as they stand, and
+  // two passkeys removed.
+  const target = parseSliceWalletAccountTarget({
+    account,
+    recovery,
+    removed: [laptop, spare].map(({ credential }) => ({
+      approvalIndex: 0,
+      credentialIdHash: credential.credentialIdHash,
+      version: 1
+    })),
+    root: rootCredential,
+    stopped: [],
+    version: 1
+  })
+  const targetHash = hashSliceWalletAccountTarget(target)
+  const acting = {
+    approvals: [scooter.approval],
+    credential: scooter.credential
+  }
+  /** The one read of a chain a passkey makes before it applies the target. */
+  const stateOn = ({ chainId, client }: Target) =>
+    readSliceWalletAccountState({
+      account,
+      chainId,
+      client,
+      scope: getSliceWalletAccountTargetScope({
+        passkeys: [acting],
+        recoveryMethods: [recovery],
+        target
+      })
+    })
+  /** A chain's markers, by the device's state read and by the account's. */
+  const markersOn = async (chain: Target) => {
+    const byDevice = (
+      await readSliceWalletDeviceState({
+        account,
+        accountTarget: { hash: targetHash },
+        client: chain.client,
+        credential: scooter.credential
+      })
+    ).accountTarget
+    const byAccount = getSliceWalletAccountTargetMarkers({
+      state: await stateOn(chain),
+      targetHash
+    })
+    if (
+      byDevice === undefined ||
+      byDevice.floor !== byAccount.floor ||
+      byDevice.holdsTarget !== byAccount.holdsTarget ||
+      byDevice.version !== byAccount.version
+    )
+      fail(`the two reads of chain ${chain.chainId}'s markers differ.`)
+    return byAccount
+  }
+  const expectMarkers = async (chain: Target, version: bigint) => {
+    const markers = await markersOn(chain)
+    if (
+      markers.floor !== 0n ||
+      markers.version !== version ||
+      markers.holdsTarget !== (version === 1n)
+    )
+      fail(
+        `chain ${chain.chainId} holds version ${markers.version} (this target: ${markers.holdsTarget}), not ${version}.`
+      )
+  }
+  const setNonceKeyOf = (call: { data?: Hex }) => {
+    try {
+      const decoded = decodeFunctionData({
+        abi: kernelValidationManagementAbi,
+        data: call.data ?? "0x"
+      })
+      return decoded.functionName === "setNonce" ? decoded.args[0] : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * The scooter's first operation on a chain: it installs the scooter and
+   * brings the chain to the target, with the calls the SDK builds from the
+   * chain's own state. Answers the operation as signed.
+   */
+  const bring = async (chain: Target) => {
+    await expectMarkers(chain, 0n)
+    const state = await stateOn(chain)
+    if (
+      getSliceWalletAccountTargetAuthority({
+        account,
+        approvals: acting.approvals,
+        creationRoot: rootCredential,
+        credential: scooter.credential,
+        idOrigin,
+        state
+      }) !== "approved"
+    )
+      fail(`the scooter's approval gives it no say on chain ${chain.chainId}.`)
+    const built = buildSliceWalletAccountTargetCalls({
+      chainId: chain.chainId,
+      recoveryMethods: [recovery],
+      state,
+      target
+    })
+    const [calls, ...more] = built.operations
+    // The laptop's two uninstalls, the spare's burn, the two markers.
+    if (
+      calls === undefined ||
+      more.length > 0 ||
+      calls.length !== 5 ||
+      built.calls.length !== 3 ||
+      setNonceKeyOf(calls[2] ?? {}) !== spare.installNonce >> 64n
+    )
+      fail(`chain ${chain.chainId}'s change isn't the one its state calls for.`)
+    const { bundler, deviceAccount } = await scooter.on(chain, {
+      approval: scooter.approval
+    })
+    const prepared = await bundler.prepareUserOperation({ calls: [...calls] })
+    const signed = {
+      ...prepared,
+      signature: await deviceAccount.signUserOperation(prepared)
+    }
+    const before = relayed.length
+    const receipt = await bundler.waitForUserOperationReceipt({
+      hash: await bundler.sendUserOperation(signed)
+    })
+    if (!receipt.success || modeOf(receipt) !== 0x0c)
+      fail(`the scooter's change didn't run on chain ${chain.chainId}.`)
+    const seen = relayed
+      .slice(before)
+      .find(({ method }) => method === "eth_sendUserOperation")
+    if (seen === undefined || !seen.accepted || !seen.sponsorable)
+      fail(
+        `the relay or the sponsorship policy refused a change with the target's markers and an approval's burn on chain ${chain.chainId}.`
+      )
+
+    await expectMarkers(chain, 1n)
+    const burned = await spare.stateOn(chain)
+    if (
+      !(await scooter.stateOn(chain)).installed ||
+      (await laptop.stateOn(chain)).installed ||
+      burned.installNonce !== spare.installNonce + 1n
+    )
+      fail(`chain ${chain.chainId} isn't in the target's settings.`)
+    await expectAction(chain, spare, "approval_spent")
+    // The proof, as the registry and a browser keep it: read back from JSON.
+    const proof = parseSliceWalletAccountTargetProof(
+      JSON.parse(
+        JSON.stringify(
+          serializeSliceWalletAccountTargetProof(
+            buildSliceWalletAccountTargetProof({
+              chainId: chain.chainId,
+              signer: { ...scooter.credential, kind: "device" },
+              userOperation: signed
+            })
+          )
+        )
+      )
+    )
+    const named = readSliceWalletAccountTargetMarkers({
+      account,
+      callData: proof.userOperation.callData
+    })
+    if (
+      named?.version !== 1 ||
+      named.targetKey !== getSliceWalletAccountTargetKey(targetHash)
+    )
+      fail("the change's calldata doesn't name the target.")
+    if (!verifySliceWalletAccountTargetProof({ idOrigin, proof, target }))
+      fail(
+        `the operation Kernel ran on chain ${chain.chainId} doesn't prove the target.`
+      )
+    // It proves this target alone, and for the passkey that signed it.
+    if (
+      verifySliceWalletAccountTargetProof({
+        idOrigin,
+        proof,
+        target: { ...target, removed: [] }
+      }) ||
+      verifySliceWalletAccountTargetProof({
+        idOrigin,
+        proof: {
+          ...proof,
+          signer: { ...proof.signer, publicKey: spare.credential.publicKey }
+        },
+        target
+      })
+    )
+      fail("the proof serves another target or another passkey.")
+    return proof
+  }
+
+  // Chain B first: nothing names the target yet, the scooter writes it.
+  const proof = await bring(deployedChain)
+  // Chain A: the row decides. Its signer, the scooter, has a say there by
+  // its approval, which chain A's root signed and nobody used.
+  const row = { proof, target }
+  const decide = async (chain: Target) =>
+    resolveSliceWalletAccountTargetAction({
+      acting,
+      creationRoot: rootCredential,
+      idOrigin,
+      row,
+      signerApprovals: [scooter.approval],
+      state: await stateOn(chain)
+    })
+  const first = await decide(undeployedChain)
+  if (!first.apply)
+    fail(`the scooter doesn't apply the target on chain A: ${first.reason}.`)
+  // Without its approval, the signer would have no say there.
+  const unapproved = resolveSliceWalletAccountTargetAction({
+    acting,
+    creationRoot: rootCredential,
+    idOrigin,
+    row,
+    state: await stateOn(undeployedChain)
+  })
+  if (unapproved.apply || unapproved.reason !== "signer_without_authority")
+    fail("a target applied on a chain where its signer has no say.")
+  await bring(undeployedChain)
+
+  // Both chains hold the target: the rule and the builder leave them alone.
+  for (const chain of chains) {
+    const decision = await decide(chain)
+    if (
+      decision.apply ||
+      decision.reason !== "not_above_version" ||
+      !decision.inLine
+    )
+      fail(`chain ${chain.chainId} isn't read as in line with the target.`)
+    const state = await stateOn(chain)
+    let refused = false
+    try {
+      buildSliceWalletAccountTargetCalls({
+        chainId: chain.chainId,
+        state,
+        target
+      })
+    } catch {
+      refused = true
+    }
+    if (!refused) fail("calls were built for a chain that isn't behind.")
+  }
+
+  // A change at the version the chain already holds: another target under
+  // the same version, with a device's install beside its markers.
+  const newcomer = await addDevice(0x18)
+  const change = (version: number) => [
+    {
+      data: encodeKernelInstallPackagesCall(newcomer.packages),
+      to: account,
+      value: 0n
+    },
+    ...buildSliceWalletAccountTargetMarkerCalls({
+      account,
+      targetHash: hashSliceWalletAccountTarget({
+        ...target,
+        removed: [],
+        version
+      }),
+      version
+    })
+  ]
+  for (const chain of chains) {
+    const { bundler } = await scooter.on(chain, {
+      approval: scooter.approval
+    })
+    // Its gas, from the same change one version later, which would run: a
+    // bundler estimates no operation whose calls revert.
+    const gas = await bundler.prepareUserOperation({ calls: change(2) })
+    const receipt = await bundler.waitForUserOperationReceipt({
+      hash: await bundler.sendUserOperation({
+        callGasLimit: gas.callGasLimit,
+        calls: change(1),
+        preVerificationGas: gas.preVerificationGas,
+        verificationGasLimit: gas.verificationGasLimit
+      })
+    })
+    // Included and charged, its nonce spent, and nothing it called ran.
+    if (receipt.success)
+      fail(`a change at chain ${chain.chainId}'s own version ran.`)
+    if ((await newcomer.stateOn(chain)).installed)
+      fail(`a stale change installed a device on chain ${chain.chainId}.`)
+    await expectMarkers(chain, 1n)
+    const other = (
+      await readSliceWalletDeviceState({
+        account,
+        accountTarget: {
+          hash: hashSliceWalletAccountTarget({ ...target, removed: [] })
+        },
+        client: chain.client,
+        credential: scooter.credential
+      })
+    ).accountTarget
+    if (other?.holdsTarget !== false || other.version !== 1n)
+      fail(`chain ${chain.chainId} took a second target at version 1.`)
+  }
+  console.log(
+    "✓ a device's first operation on each chain carried a change built from that chain's state (a removed device's uninstall, an unused approval's burn, the target's two markers): the relay admitted it and the sponsorship policy took it; the signed operation proved the target with no chain read and let the device apply it on the second chain; both reads of each chain's markers agree; a change at the version a chain holds was included and changed nothing"
+  )
+}
+
 console.log(
   JSON.stringify(
     {
       account,
       chains: chains.map(({ chainId }) => chainId),
-      devices: [phone, tablet, laptop, watch].map(
+      devices: [phone, tablet, laptop, watch, scooter].map(
         ({ permission }) => permission.id
       ),
       relayed: relayed.length

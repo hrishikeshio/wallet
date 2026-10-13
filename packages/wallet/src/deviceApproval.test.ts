@@ -21,6 +21,10 @@ import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "./p256"
+import {
+  getSliceWalletAccountTargetKey,
+  sliceWalletAccountTargetVersionKey
+} from "./protocol/accountTargetMarkers"
 import { sliceWalletChainManifests } from "./protocol/chains"
 import { sliceWalletKernelAddresses } from "./protocol/constants"
 import {
@@ -493,6 +497,100 @@ describe("a device passkey's state on a chain", () => {
       installNonce: (secondKey << 64n) | 3n,
       installNonceFloor: 3n
     })
+  })
+
+  test("reads the account's target in the same request, when asked", async () => {
+    const targetHash = `0x${"7e".repeat(32)}` as const
+    const chain = createDeviceChain({
+      account,
+      state: {
+        deployed: true,
+        installSequences: new Map([
+          [sliceWalletAccountTargetVersionKey, 4n],
+          [getSliceWalletAccountTargetKey(targetHash), 1n]
+        ]),
+        root: root.publicKey
+      }
+    })
+    const read = (hash: Hex | null) =>
+      readSliceWalletDeviceState({
+        account,
+        accountTarget: { hash },
+        client: chain.client,
+        credential
+      })
+    // The version the chain holds, and whether it holds exactly this target.
+    expect((await read(targetHash)).accountTarget).toEqual({
+      floor: 0n,
+      holdsTarget: true,
+      version: 4n
+    })
+    expect((await read(`0x${"7f".repeat(32)}`)).accountTarget).toEqual({
+      floor: 0n,
+      holdsTarget: false,
+      version: 4n
+    })
+    expect((await read(null)).accountTarget).toEqual({
+      floor: 0n,
+      holdsTarget: null,
+      version: 4n
+    })
+    // One request each, and the device's own state beside it as before.
+    expect(chain.requests).toEqual(["eth_call", "eth_call", "eth_call"])
+    const { accountTarget: _target, ...device } = await read(targetHash)
+    expect(device).toEqual(
+      await readSliceWalletDeviceState({
+        account,
+        client: chain.client,
+        credential
+      })
+    )
+    // A raised floor answers for every key below it: the version read is
+    // then the floor's, and the caller is told.
+    chain.state = { ...chain.state, floor: 6n }
+    expect((await read(targetHash)).accountTarget).toEqual({
+      floor: 6n,
+      holdsTarget: false,
+      version: 6n
+    })
+  })
+
+  test("reads no target where the account has no code, or was not asked", async () => {
+    const chain = createDeviceChain({
+      account,
+      state: { deployed: false, root: root.publicKey }
+    })
+    expect(
+      (
+        await readSliceWalletDeviceState({
+          account,
+          accountTarget: { hash: `0x${"7e".repeat(32)}` },
+          client: chain.client,
+          credential
+        })
+      ).accountTarget
+    ).toEqual({ floor: 0n, holdsTarget: false, version: 0n })
+    expect(
+      "accountTarget" in
+        (await readSliceWalletDeviceState({
+          account,
+          client: chain.client,
+          credential
+        }))
+    ).toBe(false)
+    // An account that answers only some views is never taken in part.
+    const partial = createDeviceChain({
+      account,
+      state: { deployed: true, partial: true, root: root.publicKey }
+    })
+    await expect(
+      readSliceWalletDeviceState({
+        account,
+        accountTarget: { hash: null },
+        client: partial.client,
+        credential
+      })
+    ).rejects.toThrow("only some of its views")
   })
 
   test("names no root passkey where the root is another validation", async () => {

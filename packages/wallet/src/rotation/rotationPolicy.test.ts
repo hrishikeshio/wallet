@@ -1,7 +1,16 @@
 import { describe, expect, test } from "bun:test"
 import { type Address, encodeFunctionData, type Hex, numberToHex } from "viem"
 import { encodeKernelCalls } from "../kernel/execution"
+import {
+  buildSliceWalletAccountTargetMarkerCalls,
+  getSliceWalletAccountTargetKey,
+  sliceWalletAccountTargetVersionKey
+} from "../protocol/accountTargetMarkers"
 import { sliceWalletKernelAddresses } from "../protocol/constants"
+import {
+  encodeSliceWalletDeviceApprovalBurnCall,
+  getSliceWalletDeviceInstallNonceKey
+} from "../protocol/devicePermission"
 import { sliceKernelTimelockPolicyAddress } from "../protocol/execution/utils/sliceKernelAddresses"
 import { kernelTimelockPolicyCancelAbi } from "../protocol/execution/utils/slicePaymasterAbis"
 import {
@@ -20,7 +29,10 @@ import {
   getKernelReplayableRootNonceKey,
   getKernelRootNonceKey
 } from "../protocol/kernel"
-import { kernelWebAuthnValidatorLifecycleAbi } from "../protocol/kernel/abi"
+import {
+  kernelValidationManagementAbi,
+  kernelWebAuthnValidatorLifecycleAbi
+} from "../protocol/kernel/abi"
 import {
   createRecoveryPermission,
   createSliceWalletRecoveryKeyGuardians
@@ -219,6 +231,65 @@ describe("replayable rotation admission", () => {
       )
     ).toBe(true)
     expect(accepts([cancel], replayableDevice)).toBe(true)
+  })
+
+  test("accepts a change that carries the account target's markers and ends a device's approval", () => {
+    const targetHash = `0x${"7e".repeat(32)}` as const
+    const markers = buildSliceWalletAccountTargetMarkerCalls({
+      account: sender,
+      targetHash,
+      version: 3
+    })
+    const burn = encodeSliceWalletDeviceApprovalBurnCall({
+      account: sender,
+      permissionId: device.id
+    })
+    const change = [
+      ...encodeKernelPermissionUninstallCalls(sender, device),
+      burn,
+      ...markers
+    ]
+    for (const nonce of [replayableRoot, replayableDevice])
+      expect(accepts(change, nonce)).toBe(true)
+    expect(accepts([...markers])).toBe(true)
+    expect(accepts([burn])).toBe(true)
+
+    const setNonce = (key: bigint, sequence: bigint, to = sender) => ({
+      data: encodeFunctionData({
+        abi: kernelValidationManagementAbi,
+        args: [key, sequence],
+        functionName: "setNonce"
+      }),
+      to,
+      value: 0n
+    })
+    const targetKey = getSliceWalletAccountTargetKey(targetHash)
+    const approvalKey = getSliceWalletDeviceInstallNonceKey({
+      permissionId: device.id
+    })
+    expect(accepts([setNonce(sliceWalletAccountTargetVersionKey, 900n)])).toBe(
+      true
+    )
+    for (const refused of [
+      // Key 0, where app grants are approved, stays chain-bound.
+      setNonce(0n, 1n),
+      // Each key at a sequence it has no use for.
+      setNonce(sliceWalletAccountTargetVersionKey, 0n),
+      setNonce(targetKey, 2n),
+      setNonce(approvalKey, 2n),
+      setNonce(approvalKey, 0n),
+      // Any other key.
+      setNonce(1n, 1n),
+      setNonce(sliceWalletAccountTargetVersionKey | 1n, 1n),
+      setNonce(approvalKey | (1n << 32n), 1n),
+      setNonce(4n << 184n, 1n),
+      // Another account's key, or with value.
+      setNonce(targetKey, 1n, sliceWalletKernelAddresses.timelockPolicy),
+      { ...setNonce(targetKey, 1n), value: 1n }
+    ]) {
+      expect(accepts([refused])).toBe(false)
+      expect(accepts([...change, refused])).toBe(false)
+    }
   })
 
   test("a recovery's execution is the root's rotation alone, at sequence 1 of its request's key", () => {

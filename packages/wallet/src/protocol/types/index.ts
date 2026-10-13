@@ -1,4 +1,5 @@
 export type * from "./account"
+export type * from "./accountTarget"
 export type * from "./appPermission"
 export type * from "./bundler"
 export type * from "./chains"

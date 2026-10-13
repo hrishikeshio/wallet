@@ -262,6 +262,107 @@ contract AccountTargetMarkerTest is KernelV4Harness {
         (key, sequence) = abi.decode(data[4:], (uint192, uint64));
     }
 
+    // ==================== The wallet SDK's encoding ====================
+
+    /// @dev A stopped recovery request, as a target lists it.
+    struct Stopped {
+        bytes4 permissionId;
+        uint16 requestKey;
+    }
+
+    /// @dev A removed device passkey, as a target lists it.
+    struct Removed {
+        bytes32 credentialIdHash;
+        uint32 approvalIndex;
+        uint64 version;
+    }
+
+    /// @dev What `@slicekit/wallet` hashes and builds for a target, as these tests write it: the
+    ///      same literals are asserted in the SDK's `accountTargetEncoding.test.ts`. The
+    ///      account, the passkeys and the guardians are placeholders; the recovery's permission
+    ///      id is the one the SDK derives for those guardians' first setup.
+    function testTheWalletSdksTargetHashAndMarkersAreTheOnesAChainRecords() public pure {
+        address owner = 0x2222222222222222222222222222222222222222;
+        bytes32 rootId = 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;
+        bytes memory rootKey = abi.encodePacked(bytes1(0x04), uint256(3), uint256(4));
+        assertEq(VERSION_KEY, 0x020000000000000000000000000000000000000000000000);
+
+        // A target that names its root and nothing else, at version 1.
+        bytes32 bare = _targetHash(owner, 1, rootId, rootKey, bytes32(0), new Stopped[](0), new Removed[](0));
+        assertEq(bare, 0xefd6056ea91891ac5bb410a1786b36242829920681912d6e8ec0dfcb4c14cd93);
+        assertEq(_targetKey(bare), 0x03efd6056ea91891ac5bb410a1786b36242829920681912d);
+        assertEq(
+            abi.encodeCall(IKernelV4Target.setNonce, (VERSION_KEY, 1)),
+            hex"7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
+        );
+        assertEq(
+            abi.encodeCall(IKernelV4Target.setNonce, (_targetKey(bare), 1)),
+            hex"7adc576e000000000000000003efd6056ea91891ac5bb410a1786b36242829920681912d0000000000000000000000000000000000000000000000000000000000000001"
+        );
+
+        // Version 7: a recovery of two guardians, two stopped requests and three removals, each
+        // list in its canonical order.
+        bytes4 recoveryId = 0x68392e7e;
+        address[] memory guardians = new address[](2);
+        (guardians[0], guardians[1]) =
+        (0x4444444444444444444444444444444444444444, 0x5555555555555555555555555555555555555555);
+        uint24[] memory weights = new uint24[](2);
+        (weights[0], weights[1]) = (2, 1);
+        Stopped[] memory stopped = new Stopped[](2);
+        stopped[0] = Stopped(recoveryId, 2);
+        stopped[1] = Stopped(recoveryId, 7);
+        Removed[] memory removed = new Removed[](3);
+        removed[0] = Removed(0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 2, 5);
+        removed[1] = Removed(0x1111111111111111111111111111111111111111111111111111111111111111, 0, 3);
+        removed[2] = Removed(0x1111111111111111111111111111111111111111111111111111111111111111, 1, 6);
+        bytes32 full = _targetHash(
+            owner,
+            7,
+            rootId,
+            rootKey,
+            keccak256(abi.encode(recoveryId, guardians, weights, uint24(2))),
+            stopped,
+            removed
+        );
+        assertEq(full, 0xa379a94a73553bea660a6907fe500a54f209ef9e08e2650395cef24c58b97e8a);
+        assertEq(_targetKey(full), 0x03a379a94a73553bea660a6907fe500a54f209ef9e08e265);
+        assertEq(
+            abi.encodeCall(IKernelV4Target.setNonce, (VERSION_KEY, 7)),
+            hex"7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007"
+        );
+        assertEq(
+            abi.encodeCall(IKernelV4Target.setNonce, (_targetKey(full), 1)),
+            hex"7adc576e000000000000000003a379a94a73553bea660a6907fe500a54f209ef9e08e2650000000000000000000000000000000000000000000000000000000000000001"
+        );
+    }
+
+    /// @dev A target's hash, as the wallet SDK computes it (`hashSliceWalletAccountTarget`): the
+    ///      account, the version, the root passkey, and a hash of the recovery method and of
+    ///      each list, under the encoding's name.
+    function _targetHash(
+        address owner,
+        uint64 version,
+        bytes32 rootId,
+        bytes memory rootKey,
+        bytes32 recoveryHash,
+        Stopped[] memory stopped,
+        Removed[] memory removed
+    ) private pure returns (bytes32) {
+        string memory tag = "slice-id-account-target-v1";
+        return keccak256(
+            abi.encode(
+                tag,
+                owner,
+                version,
+                rootId,
+                rootKey,
+                recoveryHash,
+                keccak256(abi.encode(stopped)),
+                keccak256(abi.encode(removed))
+            )
+        );
+    }
+
     // ==================== Bringing a chain to the target ====================
 
     /// @dev A chain several targets behind, reached by a device it does not hold yet. The device's

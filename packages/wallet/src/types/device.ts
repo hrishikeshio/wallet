@@ -5,6 +5,7 @@ import type {
   SliceWalletRegisteredRootCredential
 } from "../protocol/index"
 import type { SliceWalletPublicClient } from "./account"
+import type { SliceWalletAccountTargetMarkers } from "./accountTarget"
 import type { SliceWalletAccountCreation } from "./rotation"
 
 export type SliceWalletDeviceCredential = {
@@ -52,6 +53,11 @@ export type SliceWalletDeviceApproval = {
 
 /** A device passkey on one chain, from a single read at one block. */
 export type SliceWalletDeviceState = {
+  /**
+   * The account's target as the chain records it, when the read asked for
+   * it (`accountTarget`). Its `floor` is `installNonceFloor`.
+   */
+  accountTarget?: SliceWalletAccountTargetMarkers
   /** The approval whose install-nonce key was read. */
   approvalIndex: number
   /** Whether the account has code. */

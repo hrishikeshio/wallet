@@ -1,7 +1,6 @@
 import {
   type Address,
   concat,
-  encodeFunctionData,
   type Hex,
   hashTypedData,
   hexToBytes,
@@ -14,9 +13,14 @@ import {
 } from "viem"
 import { multicall } from "viem/actions"
 import { getAction } from "viem/utils"
+import {
+  getSliceWalletAccountTargetKey,
+  sliceWalletAccountTargetVersionKey
+} from "./protocol/accountTargetMarkers"
 import { verifySliceWalletRootAssertion } from "./protocol/authorization"
 import {
   assertSliceWalletDeviceApprovalIndex,
+  encodeSliceWalletDeviceApprovalBurnCall,
   getSliceWalletDeviceInstallNonceKey,
   getSliceWalletDevicePermissionData
 } from "./protocol/devicePermission"
@@ -29,7 +33,6 @@ import {
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
   getKernelPermissionValidationId,
-  kernelAccountAbi,
   kernelEntryPoint,
   kernelValidationType
 } from "./protocol/kernel"
@@ -232,17 +235,28 @@ const toPublicKey = ([x, y]: readonly [bigint, bigint]) =>
  * the chain's root passkey, and EntryPoint's next nonce for the device's
  * plain and enabling operations.
  *
+ * With `accountTarget`, the same request also reads the account's target as
+ * the chain records it (`SliceWalletDeviceState.accountTarget`): one more
+ * view for the version it holds, and another, when a target's `hash` is
+ * given, for whether it holds exactly that target.
+ *
  * It throws when EntryPoint doesn't answer, or when the account answers only
  * some of its own views: a state is never taken in part.
  */
 export const readSliceWalletDeviceState = async ({
   account,
+  accountTarget,
   approvalIndex = 0,
   blockNumber,
   client,
   credential
 }: {
   account: Address
+  /**
+   * Also read the target's markers: the version alone with `hash` null, and
+   * whether the chain holds the target with that hash otherwise.
+   */
+  accountTarget?: { hash: Hex | null }
   approvalIndex?: number
   blockNumber?: bigint
   client: SliceWalletPublicClient
@@ -268,16 +282,19 @@ export const readSliceWalletDeviceState = async ({
       ],
       functionName: "getNonce"
     }) as const
-  const [
-    root,
-    validation,
-    installNonce,
-    installNonceFloor,
-    rootKey,
-    deviceKey,
-    plainNonce,
-    enablingNonce
-  ] = await getAction(
+  const installNonceOf = (key: bigint) =>
+    ({ abi, address: account, args: [key], functionName: "nonce" }) as const
+  // The target's markers, after the eight views every read makes.
+  const markerKeys =
+    accountTarget === undefined
+      ? []
+      : [
+          sliceWalletAccountTargetVersionKey,
+          ...(accountTarget.hash === null
+            ? []
+            : [getSliceWalletAccountTargetKey(accountTarget.hash)])
+        ]
+  const results = await getAction(
     client,
     multicall,
     "multicall"
@@ -292,12 +309,7 @@ export const readSliceWalletDeviceState = async ({
         args: [getKernelPermissionValidationId(permission.id)],
         functionName: "validationInfo"
       },
-      {
-        abi,
-        address: account,
-        args: [installNonceKey],
-        functionName: "nonce"
-      },
+      installNonceOf(installNonceKey),
       { abi, address: account, functionName: "validNonceFrom" },
       {
         abi,
@@ -312,24 +324,59 @@ export const readSliceWalletDeviceState = async ({
         functionName: "webAuthnSignerStorage"
       },
       entryPointNonce(false),
-      entryPointNonce(true)
+      entryPointNonce(true),
+      // Typed as the eight views alone: the markers are read back below.
+      ...(markerKeys.map(installNonceOf) as [])
     ]
   })
+  const [
+    root,
+    validation,
+    installNonce,
+    installNonceFloor,
+    rootKey,
+    deviceKey,
+    plainNonce,
+    enablingNonce
+  ] = results
+  const markers = (results as readonly unknown[]).slice(8) as readonly (
+    | { result: bigint; status: "success" }
+    | { status: "failure" }
+  )[]
   if (plainNonce.status !== "success" || enablingNonce.status !== "success")
     throw new Error("EntryPoint did not answer the device's nonces.")
   // An account without code answers nothing, to every view.
   const deployed = root.status === "success"
   if (
-    [validation, installNonce, installNonceFloor].some(
+    [validation, installNonce, installNonceFloor, ...markers].some(
       ({ status }) => (status === "success") !== deployed
     )
   )
     throw new Error("The account answered only some of its views.")
+  // A key's sequence, Kernel's floor included: 0 where there is no code.
+  const sequenceOf = (marker: (typeof markers)[number] | undefined) =>
+    marker?.status === "success" ? marker.result & 0xffff_ffff_ffff_ffffn : 0n
+  const [versionMarker, targetMarker] = markers
   const installedKey =
     deviceKey.status === "success" ? toPublicKey(deviceKey.result) : null
   const [policy, ...otherPolicies] =
     validation.status === "success" ? validation.result.policies : []
   return {
+    ...(accountTarget === undefined
+      ? {}
+      : {
+          accountTarget: {
+            floor:
+              installNonceFloor.status === "success"
+                ? installNonceFloor.result
+                : 0n,
+            holdsTarget:
+              accountTarget.hash === null
+                ? null
+                : sequenceOf(targetMarker) === 1n,
+            version: sequenceOf(versionMarker)
+          }
+        }),
     approvalIndex,
     deployed,
     entryPointNonce: {
@@ -422,21 +469,18 @@ export const buildSliceWalletDeviceApprovalBurnCalls = ({
   account: Address
   state: SliceWalletDeviceState
 }): readonly SliceWalletDeviceCall[] => {
+  const { approvalIndex, permissionId } = state
   const installNonceKey = getSliceWalletDeviceInstallNonceKey({
-    approvalIndex: state.approvalIndex,
-    permissionId: state.permissionId
+    approvalIndex,
+    permissionId
   })
   if (state.installNonce !== installNonceKey << 64n) return []
   return [
-    {
-      data: encodeFunctionData({
-        abi: kernelAccountAbi,
-        args: [installNonceKey, 1n],
-        functionName: "setNonce"
-      }),
-      to: account,
-      value: 0n
-    }
+    encodeSliceWalletDeviceApprovalBurnCall({
+      account,
+      approvalIndex,
+      permissionId
+    })
   ]
 }
 

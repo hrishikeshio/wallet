@@ -11,6 +11,11 @@ import { entryPoint09Address } from "viem/account-abstraction"
 import { anvil, base } from "viem/chains"
 import { encodeKernelCalls } from "./kernel/execution"
 import {
+  buildSliceWalletAccountTargetMarkerCalls,
+  sliceWalletAccountTargetVersionKey
+} from "./protocol/accountTargetMarkers"
+import {
+  encodeSliceWalletDeviceApprovalBurnCall,
   getSliceWalletDeviceInstallNonceKey,
   getSliceWalletDevicePermissionData,
   getSliceWalletDevicePermissionId
@@ -509,6 +514,71 @@ describe("the sponsorship policy", () => {
               )
             ]
           })
+        })
+      )
+    ).toBe(false)
+  })
+
+  test("takes a change that carries the target's markers and ends a device's approval, from the root or an enabling device", async () => {
+    const change = [
+      { data: installGrant, to: sender },
+      encodeSliceWalletDeviceApprovalBurnCall({
+        account: sender,
+        permissionId: getSliceWalletDevicePermissionId(other.credentialIdHash)
+      }),
+      ...buildSliceWalletAccountTargetMarkerCalls({
+        account: sender,
+        targetHash: `0x${"7e".repeat(32)}`,
+        version: 4
+      })
+    ]
+    const setNonce = (key: bigint, sequence = 1n) => ({
+      data: encodeFunctionData({
+        abi: kernelValidationManagementAbi,
+        args: [key, sequence],
+        functionName: "setNonce"
+      }),
+      to: sender
+    })
+    for (const signed of [
+      // The device's first operation, and the root's own.
+      {},
+      { nonce: numberToHex(0n), signature: "0x1234" as Hex }
+    ]) {
+      expect(
+        await sponsors(
+          operation({ ...signed, callData: encodeKernelCalls(change) })
+        )
+      ).toBe(true)
+      // The same change with one more key of the account's set: any key
+      // that is none of the four kinds, or a sequence one has no use for.
+      for (const refused of [
+        setNonce(1n),
+        setNonce(4n << 184n),
+        setNonce(sliceWalletAccountTargetVersionKey | 1n),
+        setNonce(
+          getSliceWalletDeviceInstallNonceKey({ permissionId: permission.id }),
+          2n
+        )
+      ])
+        expect(
+          await sponsors(
+            operation({
+              ...signed,
+              callData: encodeKernelCalls([...change, refused])
+            })
+          )
+        ).toBe(false)
+    }
+    // An installed device's own nonce still administers nothing here.
+    expect(
+      await sponsors(
+        operation({
+          callData: encodeKernelCalls(change),
+          nonce: numberToHex(
+            getKernelPermissionNonceKey({ permissionId: permission.id }) << 64n
+          ),
+          signature: deviceSignature
         })
       )
     ).toBe(false)
