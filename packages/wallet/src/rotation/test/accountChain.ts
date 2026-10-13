@@ -735,9 +735,8 @@ const createAccountModel = (account: Address) => {
 
 /**
  * An in-memory chain holding one account, served as a node serves it: a
- * state read (`eth_call` of Multicall3's `aggregate3`) and a replay
- * simulation (`eth_simulateV1`), with every request counted. Any log query
- * is refused: an account change scans none.
+ * state read (`eth_call` of Multicall3's `aggregate3`), with every request
+ * counted. Any log query is refused: an account change scans none.
  */
 export const createAccountChain = ({
   account,
@@ -760,9 +759,7 @@ export const createAccountChain = ({
     /** Slice's modules have no code here. */
     noModules: false,
     /** Every request fails. */
-    offline: false,
-    /** The error a simulation is refused with. */
-    simulation: null as string | null
+    offline: false
   }
   const include = (operation: SliceWalletReplayableUserOperation) => {
     const success = model.run(operation)
@@ -801,76 +798,6 @@ export const createAccountChain = ({
           if (!isAddressEqual(to, sliceWalletSimulationMulticall))
             throw new Error(`Unexpected call to ${to}.`)
           return model.read(data, !faults.noModules)
-        }
-        if (method === "eth_simulateV1") {
-          if (faults.simulation !== null) throw new Error(faults.simulation)
-          const [{ blockStateCalls }] = params as [
-            {
-              blockStateCalls: [
-                { calls: readonly { data: Hex; to: Address }[] }
-              ]
-            }
-          ]
-          const saved = model.snapshot()
-          try {
-            return [
-              {
-                calls: blockStateCalls[0].calls.map(({ data, to }) => {
-                  try {
-                    if (isAddressEqual(to, sliceWalletSimulationMulticall))
-                      return { returnData: model.read(data), status: "0x1" }
-                    if (isAddressEqual(to, creation.factory)) {
-                      if (
-                        data.toLowerCase() !==
-                        creation.factoryData.toLowerCase()
-                      )
-                        throw new Error("Another account's deployment.")
-                      model.deploy(creation)
-                      return { returnData: "0x", status: "0x1" }
-                    }
-                    const { args } = decodeFunctionData({
-                      abi: entryPoint09Abi,
-                      data
-                    })
-                    const [[packed]] = args as unknown as [
-                      [
-                        {
-                          accountGasLimits: Hex
-                          callData: Hex
-                          gasFees: Hex
-                          nonce: bigint
-                          preVerificationGas: bigint
-                          sender: Address
-                          signature: Hex
-                        }
-                      ]
-                    ]
-                    model.run({
-                      callData: packed.callData,
-                      callGasLimit: BigInt(slice(packed.accountGasLimits, 16)),
-                      maxFeePerGas: BigInt(slice(packed.gasFees, 16)),
-                      maxPriorityFeePerGas: BigInt(
-                        slice(packed.gasFees, 0, 16)
-                      ),
-                      nonce: packed.nonce,
-                      preVerificationGas: packed.preVerificationGas,
-                      sender: packed.sender,
-                      signature: packed.signature,
-                      verificationGasLimit: BigInt(
-                        slice(packed.accountGasLimits, 0, 16)
-                      )
-                    })
-                    return { returnData: "0x", status: "0x1" }
-                  } catch {
-                    return { returnData: "0x", status: "0x0" }
-                  }
-                })
-              }
-            ]
-          } finally {
-            // A simulation changes nothing.
-            model.restore(saved)
-          }
         }
         if (method === "eth_getLogs")
           throw new Error("An account change scans no log.")

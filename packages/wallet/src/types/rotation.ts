@@ -1,5 +1,4 @@
 import type { Address, Hex } from "viem"
-import type { SliceWalletPublicClient } from "./account"
 
 /** The validation that signs a replayable change: the root, or a permission. */
 export type SliceWalletRotationAuthority =
@@ -93,16 +92,8 @@ export type SliceWalletRotationPayer = {
   ) => Promise<SliceWalletRotationInclusion>
 }
 
-/** A chain on which signed operations are applied. */
-export type SliceWalletRotationTarget = {
-  chainId: number
-  client: SliceWalletPublicClient
-  /** Null when nothing can pay on this chain right now. */
-  payer: SliceWalletRotationPayer | null
-}
-
 /**
- * What a sync left on a chain:
+ * What sending signed operations left on a chain:
  * - `synced`: the requested configuration and pending operations verified.
  * - `undeployed`: the account has no code and the payer can't deploy it.
  * - `unpaid`: no payer for this chain.
@@ -110,17 +101,10 @@ export type SliceWalletRotationTarget = {
  * - `unfunded`: the payer can't cover the next entry's prefund there;
  *   `shortfall` is what it still needs, in wei.
  * - `blocked`: the next entry charges no fee (a recovery operation) and the
- *   payer can't send it; every later entry waits behind it there. For an
- *   account change, also: the chain needs an operation only a recovery's
- *   guardians can authorize.
+ *   payer can't send it; every later entry waits behind it there.
  * - `failed`: sending the next entry failed (see `error`).
- * - `pending`: the entries the chain misses can't be sent now: the store
- *   that keeps them couldn't be read, what it holds doesn't bring the chain
- *   to an up-to-date chain's state (whether or not it runs there), they
- *   couldn't be checked, or they are more than one sync replays. With
- *   `unchecked`, a later sync may still find or check them: the store or a
- *   simulation was out of reach, or the checks one sync makes ran out.
- *   Without it, nothing kept brings the chain there.
+ * - `pending`: the entries the chain misses can't be sent now. With
+ *   `unchecked`, a later attempt may still send them.
  * - `diverged`: what the chain shows after sending isn't what the entries
  *   leave: another operation took a nonce, or it ended in another state.
  * `applied` counts the entries applied there, in order; `reverted` lists
@@ -235,38 +219,3 @@ export type SliceWalletAccountState = {
     validationId: Hex | null
   }
 }
-
-/** A signed operation as the ID registry keeps and answers it. */
-export type SliceWalletStoredAccountChange = {
-  group: string
-  /** The order the registry recorded it in, across the account's keys. */
-  ordinal: number
-  userOperation: SliceWalletReplayableUserOperation
-}
-
-/**
- * A change a chain may have missed: one nonce and one callData, with every
- * operation kept for it (a group's, or a group's again at other fees). Each
- * operation's `ordinal` orders it against the account's others (the
- * registry's recording order); null for one this device hasn't stored yet.
- */
-export type SliceWalletAccountChangeCandidate = {
-  callData: Hex
-  nonce: bigint
-  operations: readonly {
-    group: string
-    ordinal: number | null
-    userOperation: SliceWalletReplayableUserOperation
-  }[]
-}
-
-/** A chain an account's changes are applied on, with its state as read. */
-export type SliceWalletAccountChangeTarget = SliceWalletRotationTarget & {
-  state: SliceWalletAccountState
-}
-
-/** What a sync left on a chain, and the state it was last read in. */
-export type SliceWalletAccountChangeOutcome =
-  SliceWalletRotationChainOutcome & {
-    state: SliceWalletAccountState
-  }

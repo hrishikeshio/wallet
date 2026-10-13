@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Live-state account alignment and recovery on two Anvil chains seeded with
-# Slice's Kernel v4 contracts: bounded signed-candidate replay, deployment
-# where an account is missing, and recovery by a key and by two wallets.
+# Recovery on two Anvil chains seeded with Slice's Kernel v4 contracts: by a
+# key, by two wallets, and of guardians set up again on one chain.
 #
 # Two chains with different ids, because the subject is one signature that
-# more than one chain accepts and one chain catching up with another. The run
-# starts both on ports the system assigns, keeps everything it writes in its
-# own temporary directory and stops both when it ends (lib/local-chain-run.sh).
+# more than one chain accepts. The run starts both on ports the system
+# assigns, keeps everything it writes in its own temporary directory and
+# stops both when it ends (lib/local-chain-run.sh).
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,7 +25,5 @@ seed_chain "${rpc_url_a}"
 seed_chain "${rpc_url_b}"
 
 cd "${sdk_wallet_dir}"
-run_step bun --conditions=development scripts/rotation-two-chain-e2e.ts \
-  "${rpc_url_a}" "${rpc_url_b}"
 run_step bun --conditions=development scripts/recovery-two-chain-e2e.ts \
   "${rpc_url_a}" "${rpc_url_b}"

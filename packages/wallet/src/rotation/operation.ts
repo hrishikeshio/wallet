@@ -115,18 +115,6 @@ export const getSliceWalletRotationEntryBurns = (
 }
 
 /**
- * The names an operation's group goes by: Ethereum's, every rollup's, local
- * development's, and `all` for an operation that charges the account nothing
- * (a recovery's), which fits every chain.
- */
-export const sliceWalletRotationGroups = [
-  "l1",
-  "rollup",
-  "development",
-  "all"
-] as const
-
-/**
  * The group a chain's operation is shared with. Gas fields are part of the
  * signed hash, so chains share an operation only where one set of fees and
  * limits suits them all: Ethereum apart, every rollup together. Local

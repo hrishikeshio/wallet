@@ -115,10 +115,7 @@ export {
   getSliceWalletRelayGasLimit
 } from "./relay/transactions"
 export * from "./rootValidator"
-export {
-  assertSliceWalletReplayableUserOperation,
-  sliceWalletRotationGroups
-} from "./rotation/operation"
+export { assertSliceWalletReplayableUserOperation } from "./rotation/operation"
 export {
   parseSliceWalletReplayableUserOperation,
   serializeSliceWalletReplayableUserOperation

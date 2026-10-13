@@ -13,17 +13,11 @@ import { buildRecoveryPermissionInitConfig } from "../../protocol/recovery"
 import type { SliceKernelPermissionData } from "../../protocol/types/kernel"
 import { parseSliceWalletUncompressedPublicKey } from "../../rootValidator"
 import type {
-  SliceWalletAccountChangeCandidate,
   SliceWalletAccountCreation,
   SliceWalletRotationAuthority,
   SliceWalletRotationEntry,
   SliceWalletRotationGas
 } from "../../types/rotation"
-import {
-  admitSliceWalletAccountChangeCandidates,
-  groupSliceWalletStoredAccountChanges,
-  parseSliceWalletStoredAccountChanges
-} from "../candidates"
 import { prepareSliceWalletAccountChange } from "../change"
 import { getSliceWalletAccountCreation } from "../creation"
 import {
@@ -31,7 +25,6 @@ import {
   getSliceWalletRotationNonceKey,
   getSliceWalletRotationOperation
 } from "../operation"
-import { serializeSliceWalletReplayableUserOperation } from "../serialization"
 import {
   createAccountChain,
   signAccountChange,
@@ -153,48 +146,6 @@ export const signChange = async ({
     )
   })
 }
-
-/** The ID registry's store: what it answers, as JSON, in recording order. */
-export const createStore = () => {
-  const items: {
-    group: string
-    ordinal: number
-    userOperation: Record<string, string>
-  }[] = []
-  return {
-    items,
-    /** What Slice ID takes from an answer: whatever it admits. */
-    read: (): SliceWalletAccountChangeCandidate[] =>
-      admitSliceWalletAccountChangeCandidates({
-        account,
-        candidates: groupSliceWalletStoredAccountChanges(
-          parseSliceWalletStoredAccountChanges(
-            JSON.parse(JSON.stringify(items))
-          )
-        ),
-        chainIds: everyChain
-      }),
-    write: (entry: SliceWalletRotationEntry) => {
-      for (const { group, userOperation } of entry.operations)
-        items.push({
-          group,
-          ordinal: items.length,
-          userOperation:
-            serializeSliceWalletReplayableUserOperation(userOperation)
-        })
-    }
-  }
-}
-
-/** A device's own entries as candidates: not stored yet. */
-export const own = (
-  entries: readonly SliceWalletRotationEntry[]
-): SliceWalletAccountChangeCandidate[] =>
-  entries.map(({ callData, nonce, operations }) => ({
-    callData,
-    nonce,
-    operations: operations.map((operation) => ({ ...operation, ordinal: null }))
-  }))
 
 export const createChains = (deployed: readonly number[] = everyChain) =>
   everyChain.map((chainId) => {

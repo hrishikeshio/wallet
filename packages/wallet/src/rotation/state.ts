@@ -24,7 +24,6 @@ import {
   sliceWalletKernelAddresses,
   sliceWalletSimulationMulticall
 } from "../protocol/constants"
-import { getSliceWalletDevicePermissionId } from "../protocol/devicePermission"
 import {
   decodeKernelNonce,
   getKernelPermissionValidationId,
@@ -37,8 +36,6 @@ import {
   splitKernelNonce
 } from "../protocol/kernel"
 import { decodeSliceWalletRecoveryGuardians } from "../protocol/recovery"
-import { parseSliceWalletUncompressedPublicKey } from "../rootValidator"
-import { sliceWalletAccountStateReadLimit } from "../rpc/accountChangeRpc"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
   SliceWalletAccountChangeScope,
@@ -89,6 +86,12 @@ const timelockProposalAbi = parseAbi([
 ])
 
 /**
+ * The most views one state read makes. The call and its answer must fit one
+ * request, alone and as the last call of a simulation.
+ */
+const sliceWalletAccountStateReadLimit = 192
+
+/**
  * Raised for a scope one state read can't cover
  * (`sliceWalletAccountStateReadLimit`): it is refused, never read in part.
  */
@@ -126,9 +129,8 @@ type InstallPackage = {
 
 /**
  * What one read of the account's state must cover, from what is known of
- * it: its creation, the changes kept for it (this device's and the
- * registry's, already admitted) and any permission named besides (the
- * acting passkey's own).
+ * it: its creation, the signed changes known for it and any permission
+ * named besides (the acting passkey's own).
  *
  * - Keys: the root's, every key the creation or a change installs (read
  *   strictly: `getSliceWalletChangeInstallKeys` throws for a change it can't
@@ -942,24 +944,6 @@ export const readSliceWalletAccountState = async ({
 }
 
 /**
- * Whether a key is a recovery permission's: one its guardians' operations
- * move (a proposal, its execution), and an owner's change only by burning
- * it. The owner's own changes run on every other key.
- */
-export const isSliceWalletRecoveryNonceKey = (
-  scope: Pick<SliceWalletAccountChangeScope, "recoveryPermissionIds">,
-  key: bigint
-) => {
-  const { permissionId } = decodeKernelNonce(key << 64n)
-  return (
-    permissionId !== undefined &&
-    scope.recoveryPermissionIds.some(
-      (recovery) => recovery.toLowerCase() === permissionId.toLowerCase()
-    )
-  )
-}
-
-/**
  * Where a state's sequences stand against a reference's, key by key:
  * `equal`; `behind` when none is past it; `ahead` when none is short of it;
  * `forked` when some are past and some short. With `covers`, over the keys
@@ -1000,42 +984,3 @@ export const isSameSliceWalletAccountState = (
 ) =>
   left.digest === right.digest &&
   compareSliceWalletAccountNonces(left, right) === "equal"
-
-/**
- * How a passkey holds the account in a state: as Kernel's root (the WebAuthn
- * root validator, keeping its key), as a device (its permission installed
- * with the sudo policy and WebAuthnSigner, keeping its key), or not at all.
- * The device's permission must be in the scope the state was read through.
- */
-export const getSliceWalletAccountStateAuthority = ({
-  credential,
-  state
-}: {
-  credential: { credentialIdHash: Hex; publicKey: Hex }
-  state: SliceWalletAccountState
-}): "device" | "root" | null => {
-  if (!state.deployed) return null
-  const key = parseSliceWalletUncompressedPublicKey(credential.publicKey)
-  const holds = (held: SliceWalletAccountStateKey | null) =>
-    held !== null && held.x === key.x && held.y === key.y
-  if (
-    state.root.validationId?.toLowerCase() === rootValidatorValidationId &&
-    holds(state.root.publicKey)
-  )
-    return "root"
-  const permission = state.permissions.get(
-    getSliceWalletDevicePermissionId(credential.credentialIdHash).toLowerCase()
-  )
-  const [policy] = permission?.policies ?? []
-  return permission?.installed === true &&
-    isAddressEqual(
-      permission.signer,
-      sliceWalletKernelAddresses.webAuthnSigner
-    ) &&
-    permission.policies.length === 1 &&
-    policy !== undefined &&
-    isAddressEqual(policy, sliceWalletKernelAddresses.sudoPolicy) &&
-    holds(permission.publicKey)
-    ? "device"
-    : null
-}
