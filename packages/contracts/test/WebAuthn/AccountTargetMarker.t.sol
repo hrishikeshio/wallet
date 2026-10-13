@@ -36,9 +36,9 @@ interface IEntryPointNonces {
 }
 
 /// @dev The account's target, as a chain records it. A change to the account's settings (its main
-///      passkey, its recovery, a removed device, a stopped recovery) names the target it leads
-///      to, and the same batch writes two markers with Kernel's own `setNonce`, on install-nonce
-///      keys reserved for it:
+///      passkey, its recovery, a removed device) names the target it leads to, and the same
+///      batch writes two markers with Kernel's own `setNonce`, on install-nonce keys reserved
+///      for it:
 ///
 ///      - the version marker, `[1B 0x02][23B zero]`: its sequence is the target's version. Kernel
 ///        refuses to lower a key or leave it where it stands, so a batch that carries an older
@@ -68,8 +68,6 @@ contract AccountTargetMarkerTest is KernelV4Harness {
         keccak256("EIP712Domain(string name,string version,address verifyingContract)");
     /// @dev The version marker's key: kind 0x02, nothing else.
     uint192 private constant VERSION_KEY = uint192(2) << 184;
-    /// @dev A stopped recovery request's EntryPoint key, as any 192 bits.
-    uint192 private constant REQUEST_KEY = uint192(0x40) << 184 | 0xbeef;
 
     struct Approval {
         uint256 nonce;
@@ -264,12 +262,6 @@ contract AccountTargetMarkerTest is KernelV4Harness {
 
     // ==================== The wallet SDK's encoding ====================
 
-    /// @dev A stopped recovery request, as a target lists it.
-    struct Stopped {
-        bytes4 permissionId;
-        uint16 requestKey;
-    }
-
     /// @dev A removed device passkey, as a target lists it.
     struct Removed {
         bytes32 credentialIdHash;
@@ -288,79 +280,58 @@ contract AccountTargetMarkerTest is KernelV4Harness {
         assertEq(VERSION_KEY, 0x020000000000000000000000000000000000000000000000);
 
         // A target that names its root and nothing else, at version 1.
-        bytes32 bare = _targetHash(owner, 1, rootId, rootKey, bytes32(0), new Stopped[](0), new Removed[](0));
-        assertEq(bare, 0xefd6056ea91891ac5bb410a1786b36242829920681912d6e8ec0dfcb4c14cd93);
-        assertEq(_targetKey(bare), 0x03efd6056ea91891ac5bb410a1786b36242829920681912d);
+        bytes32 bare = _targetHash(owner, 1, rootId, rootKey, bytes32(0), new Removed[](0));
+        assertEq(bare, 0x5019bbdf6acf7ffc755415eda470494db3011e8fd19b9a6fc1b6a3b4629206e9);
+        assertEq(_targetKey(bare), 0x035019bbdf6acf7ffc755415eda470494db3011e8fd19b9a);
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (VERSION_KEY, 1)),
             hex"7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
         );
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (_targetKey(bare), 1)),
-            hex"7adc576e000000000000000003efd6056ea91891ac5bb410a1786b36242829920681912d0000000000000000000000000000000000000000000000000000000000000001"
+            hex"7adc576e0000000000000000035019bbdf6acf7ffc755415eda470494db3011e8fd19b9a0000000000000000000000000000000000000000000000000000000000000001"
         );
 
-        // Version 7: a recovery of two guardians, two stopped requests and three removals, each
-        // list in its canonical order.
+        // Version 7: a recovery of two guardians and three removals, each list in its canonical
+        // order.
         bytes4 recoveryId = 0x68392e7e;
         address[] memory guardians = new address[](2);
         (guardians[0], guardians[1]) =
         (0x4444444444444444444444444444444444444444, 0x5555555555555555555555555555555555555555);
         uint24[] memory weights = new uint24[](2);
         (weights[0], weights[1]) = (2, 1);
-        Stopped[] memory stopped = new Stopped[](2);
-        stopped[0] = Stopped(recoveryId, 2);
-        stopped[1] = Stopped(recoveryId, 7);
         Removed[] memory removed = new Removed[](3);
         removed[0] = Removed(0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 2, 5);
         removed[1] = Removed(0x1111111111111111111111111111111111111111111111111111111111111111, 0, 3);
         removed[2] = Removed(0x1111111111111111111111111111111111111111111111111111111111111111, 1, 6);
         bytes32 full = _targetHash(
-            owner,
-            7,
-            rootId,
-            rootKey,
-            keccak256(abi.encode(recoveryId, guardians, weights, uint24(2))),
-            stopped,
-            removed
+            owner, 7, rootId, rootKey, keccak256(abi.encode(recoveryId, guardians, weights, uint24(2))), removed
         );
-        assertEq(full, 0xa379a94a73553bea660a6907fe500a54f209ef9e08e2650395cef24c58b97e8a);
-        assertEq(_targetKey(full), 0x03a379a94a73553bea660a6907fe500a54f209ef9e08e265);
+        assertEq(full, 0x7286e1a7fbedba4d9156cded7fb88e8f8c2bba6352770dfbe36048b9d1ca9507);
+        assertEq(_targetKey(full), 0x037286e1a7fbedba4d9156cded7fb88e8f8c2bba6352770d);
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (VERSION_KEY, 7)),
             hex"7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007"
         );
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (_targetKey(full), 1)),
-            hex"7adc576e000000000000000003a379a94a73553bea660a6907fe500a54f209ef9e08e2650000000000000000000000000000000000000000000000000000000000000001"
+            hex"7adc576e0000000000000000037286e1a7fbedba4d9156cded7fb88e8f8c2bba6352770d0000000000000000000000000000000000000000000000000000000000000001"
         );
     }
 
     /// @dev A target's hash, as the wallet SDK computes it (`hashSliceWalletAccountTarget`): the
     ///      account, the version, the root passkey, and a hash of the recovery method and of
-    ///      each list, under the encoding's name.
+    ///      the removed passkeys, under the encoding's name.
     function _targetHash(
         address owner,
         uint64 version,
         bytes32 rootId,
         bytes memory rootKey,
         bytes32 recoveryHash,
-        Stopped[] memory stopped,
         Removed[] memory removed
     ) private pure returns (bytes32) {
         string memory tag = "slice-id-account-target-v1";
-        return keccak256(
-            abi.encode(
-                tag,
-                owner,
-                version,
-                rootId,
-                rootKey,
-                recoveryHash,
-                keccak256(abi.encode(stopped)),
-                keccak256(abi.encode(removed))
-            )
-        );
+        return keccak256(abi.encode(tag, owner, version, rootId, rootKey, recoveryHash, keccak256(abi.encode(removed))));
     }
 
     // ==================== Bringing a chain to the target ====================
@@ -370,15 +341,18 @@ contract AccountTargetMarkerTest is KernelV4Harness {
     ///      target from the chain's own state: it uninstalls a removed device the chain still
     ///      holds, burns the approval key of a removed device that never installed itself here,
     ///      sets the recovery method (a permission of its own stands in for it: the real one is
-    ///      installed by the same call), burns a stopped recovery request's key at EntryPoint
-    ///      (both of its operations) and writes the markers. Eight calls, under the ten a batch
-    ///      may hold.
+    ///      installed by the same call) and writes the markers. The same batch burns a recovery
+    ///      request's key at EntryPoint (both of its operations): the target lists no stopped
+    ///      request, the caller holds the stop beside it. Eight calls, under the ten a batch may
+    ///      hold.
     function testADeviceInstallsItselfAndBringsTheChainToTheTargetInOneOperation() public {
         // The chain as it was left: at target 2, still holding the device removed since.
         _submit(_rootCall(_change(2, keccak256("target 2"), _install(REMOVED_ID, REMOVED_KEY))));
         Approval memory neverInstalled = _approve(ROOT_KEY, NEVER_INSTALLED_ID, NEVER_INSTALLED_KEY);
         Approval memory approval = _approve(ROOT_KEY, DEVICE_ID, DEVICE_KEY);
         bytes32 target = keccak256("target 6");
+        // A stop the caller holds beside the target: the request's EntryPoint key, as any 192 bits.
+        uint192 requestKey = uint192(0x40) << 184 | 0xbeef;
 
         KernelInstall[] memory removed = _device(REMOVED_ID, REMOVED_KEY);
         address[] memory targets = new address[](6);
@@ -391,9 +365,9 @@ contract AccountTargetMarkerTest is KernelV4Harness {
         data[2] = abi.encodeCall(IKernelV4Target.setNonce, (_approvalKey(NEVER_INSTALLED_ID), 1));
         data[3] = _install(RECOVERY_ID, RECOVERY_KEY);
         targets[4] = address(ENTRY_POINT);
-        data[4] = abi.encodeCall(IEntryPointNonces.incrementNonce, (REQUEST_KEY));
+        data[4] = abi.encodeCall(IEntryPointNonces.incrementNonce, (requestKey));
         targets[5] = address(ENTRY_POINT);
-        data[5] = abi.encodeCall(IEntryPointNonces.incrementNonce, (REQUEST_KEY));
+        data[5] = abi.encodeCall(IEntryPointNonces.incrementNonce, (requestKey));
         bytes memory catchUp = _withMarkers(6, target, targets, data, 6);
 
         _submit(_selfInstall(approval, DEVICE_ID, DEVICE_KEY, catchUp));
@@ -401,7 +375,7 @@ contract AccountTargetMarkerTest is KernelV4Harness {
         assertTrue(_installed(DEVICE_ID));
         assertFalse(_installed(REMOVED_ID));
         assertTrue(_installed(RECOVERY_ID));
-        assertEq(ENTRY_POINT.getNonce(account, REQUEST_KEY), uint256(REQUEST_KEY) << 64 | 2);
+        assertEq(ENTRY_POINT.getNonce(account, requestKey), uint256(requestKey) << 64 | 2);
         assertEq(_version(), 6);
         assertTrue(_holds(target));
         // The burned approval installs nothing here any more.

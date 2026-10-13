@@ -2,13 +2,10 @@ import {
   type Address,
   concat,
   domainSeparator,
-  type Hex,
   hashStruct,
   hashTypedData,
   numberToHex,
   type SignableMessage,
-  size,
-  stringToHex,
   type TypedDataDefinition,
   toPrefixedMessage,
   zeroHash
@@ -25,6 +22,10 @@ import {
   kernelValidationType,
   kernelVersion
 } from "../protocol/kernel"
+import {
+  encodeKernelTypedDataSignTail,
+  getKernelTypedDataSignHash
+} from "../protocol/kernel/typedDataSign"
 
 /**
  * Kernel's ERC-1271 parser reads the validation type from the first byte:
@@ -154,53 +155,54 @@ const collectContentsTypes = (
 }
 
 /**
- * The ERC-7739 `contentsDescription` of `source`. Kernel rebuilds the signed
+ * `source` as Kernel's ERC-7739 `TypedDataSign`: the hash the key signs, the
+ * tail that follows its signature (`signature ‖ APP_DOMAIN_SEPARATOR ‖
+ * contents ‖ contentsDescription ‖ uint16(contentsDescription.length)`), and
+ * the same as typed data, for a ceremony to show. Kernel rebuilds the signed
  * type as `TypedDataSign(Name contents,…,bytes32 salt)` followed by
- * `contentsType`, while the signed hash is the EIP-712 hash of
- * `TypedDataSign`, whose type lists the contents' struct types sorted by name.
- * When a referenced type sorts before the contents' own (`AudienceScope`
- * before `Delegation`), that list no longer starts with the contents' name,
- * so the name follows it (explicit mode).
+ * `contentsType`, while the typed data's own type lists the contents' struct
+ * types sorted by name, so `contentsType` lists them sorted. When a
+ * referenced type sorts before the contents' own (`AudienceScope` before
+ * `Delegation`), that list no longer starts with the contents' name, so the
+ * tail names it (explicit mode).
  */
-const getKernelContentsDescription = (source: TypedDataDefinition) => {
-  const types = source.types as KernelContentsTypes
-  const contentsType = [
-    ...collectContentsTypes(types, source.primaryType, new Set())
-  ]
-    .sort()
-    .map((name) => {
-      const fields = (types[name] ?? []).map(
-        (field) => `${field.type} ${field.name}`
-      )
-      return `${name}(${fields.join(",")})`
-    })
-    .join("")
-  return contentsType.startsWith(`${source.primaryType}(`)
-    ? contentsType
-    : `${contentsType}${source.primaryType}`
-}
-
-/**
- * `signature ‖ APP_DOMAIN_SEPARATOR ‖ contents ‖ contentsDescription ‖
- * uint16(contentsDescription.length)`, the ERC-7739 `TypedDataSign`
- * signature Kernel's ERC-1271 verifies.
- */
-const wrapKernelTypedDataSignature = (
+const toKernelTypedDataSign = (
   source: TypedDataDefinition,
-  signature: Hex
+  account: Address,
+  chainId: number
 ) => {
-  const description = stringToHex(getKernelContentsDescription(source))
-  return concat([
-    signature,
-    domainSeparator({ domain: source.domain ?? {} }),
-    hashStruct({
+  const wrapped = toWrappedTypedData(source, account, chainId) as Parameters<
+    typeof hashTypedData
+  >[0]
+  const wrappedHash = hashTypedData(wrapped)
+  const types = source.types as KernelContentsTypes
+  const contents = {
+    appDomainSeparator: domainSeparator({ domain: source.domain ?? {} }),
+    contents: hashStruct({
       data: source.message,
       primaryType: source.primaryType,
       types: source.types
     } as Parameters<typeof hashStruct>[0]),
-    description,
-    numberToHex(size(description), { size: 2 })
-  ])
+    contentsName: source.primaryType,
+    contentsType: [
+      ...collectContentsTypes(types, source.primaryType, new Set())
+    ]
+      .sort()
+      .map((name) => {
+        const fields = (types[name] ?? []).map(
+          (field) => `${field.type} ${field.name}`
+        )
+        return `${name}(${fields.join(",")})`
+      })
+      .join("")
+  }
+  const hash = getKernelTypedDataSignHash({ account, chainId, ...contents })
+  // The key signs what Kernel rebuilds from the tail: only typed data whose
+  // shown form hashes to it is signed.
+  if (wrappedHash !== hash) {
+    throw new Error("Kernel cannot check a signature of this typed data.")
+  }
+  return { hash, tail: encodeKernelTypedDataSignTail(contents), wrapped }
 }
 
 export const signKernelTypedData = async ({
@@ -214,21 +216,17 @@ export const signKernelTypedData = async ({
   source: TypedDataDefinition
   validator: SliceKernelValidator
 }) => {
-  const wrapped = toWrappedTypedData(source, account, chainId)
-  const signature = await validator.signHash(
-    hashTypedData(wrapped as Parameters<typeof hashTypedData>[0]),
-    {
-      purpose: "typed_data",
-      source,
-      typedData: toKernelProtocolTypedData(
-        wrapped as Parameters<typeof hashTypedData>[0]
-      )
-    }
+  const { hash, tail, wrapped } = toKernelTypedDataSign(
+    source,
+    account,
+    chainId
   )
-  return concat([
-    kernelRootSignaturePrefix,
-    wrapKernelTypedDataSignature(source, signature)
-  ])
+  const signature = await validator.signHash(hash, {
+    purpose: "typed_data",
+    source,
+    typedData: toKernelProtocolTypedData(wrapped)
+  })
+  return concat([kernelRootSignaturePrefix, signature, tail])
 }
 
 export const signKernelPermissionTypedData = async ({
@@ -242,18 +240,17 @@ export const signKernelPermissionTypedData = async ({
   permission: SliceKernelPermission
   source: TypedDataDefinition
 }) => {
-  const wrapped = toWrappedTypedData(source, account, chainId)
+  const { hash, tail } = toKernelTypedDataSign(source, account, chainId)
   const signature = encodeKernelPermissionSignature({
     policySignatures: permission.policies.map(() => "0x"),
     signerSignature: await permission.signer.account.signMessage({
-      message: {
-        raw: hashTypedData(wrapped as Parameters<typeof hashTypedData>[0])
-      }
+      message: { raw: hash }
     })
   })
   return concat([
     kernelPermissionSignaturePrefix,
     permission.id,
-    wrapKernelTypedDataSignature(source, signature)
+    signature,
+    tail
   ])
 }

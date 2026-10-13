@@ -54,7 +54,6 @@ const target = parseSliceWalletAccountTarget({
     { approvalIndex: 0, credentialIdHash: tablet.credentialIdHash, version: 1 }
   ],
   root: main,
-  stopped: [],
   version: 1
 })
 const scope = getSliceWalletAccountTargetScope({
@@ -243,7 +242,7 @@ describe("bringing a chain to the target from the server entry", () => {
         row,
         state: signedFor
       })
-    ).toEqual({ apply: true })
+    ).toEqual({ apply: true, marked: false })
   })
 
   test("tells the chains the row's one signed operation serves from those it does not", () => {
@@ -269,21 +268,42 @@ describe("bringing a chain to the target from the server entry", () => {
     )
   })
 
-  test("keeps the removed list bounded from the versions the chains hold", () => {
+  test("keeps the removed list bounded from what the chains' states still hold", () => {
+    // A chain that took the removal: the tablet is gone and its approval
+    // is spent, whatever version the chain is marked with.
+    const applied = {
+      ...stateOf(),
+      installNonces: new Map(
+        [...stateOf().installNonces].map(([key, sequence]) => [
+          key,
+          key === sliceWalletAccountTargetVersionKey ? sequence : 1n
+        ])
+      )
+    }
     expect(
       selectSliceWalletAccountTargetRemoved({
         chains: [
-          { chainId: 1, deployed: true, version: 1n },
-          { chainId, deployed: true, version: 0n }
+          { chainId: 1, state: applied },
+          { chainId, state: signedFor }
         ],
         removed: target.removed
       })
     ).toEqual({ removed: target.removed })
     expect(
       selectSliceWalletAccountTargetRemoved({
-        chains: [{ chainId, deployed: true, version: 1n }],
+        chains: [{ chainId, state: applied }],
         removed: target.removed
       })
     ).toEqual({ removed: [] })
+    // A version marker says nothing: marked, the chain still holds the
+    // tablet, and the entry stays.
+    expect(
+      selectSliceWalletAccountTargetRemoved({
+        chains: [
+          { chainId, state: stateOf({ devices: [tablet], version: 9n }) }
+        ],
+        removed: target.removed
+      })
+    ).toEqual({ removed: target.removed })
   })
 })

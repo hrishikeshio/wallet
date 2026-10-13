@@ -20,7 +20,6 @@ import {
   serializeSliceWalletAccountTarget,
   serializeSliceWalletAccountTargetProof,
   sliceWalletAccountTargetRemovedLimit,
-  sliceWalletAccountTargetStoppedLimit,
   verifySliceWalletAccountTargetProof
 } from "./protocol/accountTarget"
 import {
@@ -75,7 +74,6 @@ const bare: SliceWalletAccountTarget = {
   recovery: null,
   removed: [],
   root,
-  stopped: [],
   version: 1
 }
 /** As a writer may list it: no list in its canonical order. */
@@ -88,16 +86,12 @@ const full: SliceWalletAccountTarget = {
     { approvalIndex: 2, credentialIdHash: `0x${"0f".repeat(32)}`, version: 5 }
   ],
   root,
-  stopped: [
-    { permissionId: recovery.permissionId, requestKey: 7 },
-    { permissionId: recovery.permissionId, requestKey: 2 }
-  ],
   version: 7
 }
 const bareHash =
-  "0xefd6056ea91891ac5bb410a1786b36242829920681912d6e8ec0dfcb4c14cd93"
+  "0x5019bbdf6acf7ffc755415eda470494db3011e8fd19b9a6fc1b6a3b4629206e9"
 const fullHash =
-  "0xa379a94a73553bea660a6907fe500a54f209ef9e08e2650395cef24c58b97e8a"
+  "0x7286e1a7fbedba4d9156cded7fb88e8f8c2bba6352770dfbe36048b9d1ca9507"
 
 describe("an account's target", () => {
   test("hashes as the contract tests hash it", () => {
@@ -144,10 +138,6 @@ describe("an account's target", () => {
         }
       ],
       root,
-      stopped: [
-        { permissionId: "0x68392e7e", requestKey: 2 },
-        { permissionId: "0x68392e7e", requestKey: 7 }
-      ],
       version: 7
     })
     // Plain JSON, and the same target after a round trip or in upper case.
@@ -181,8 +171,7 @@ describe("an account's target", () => {
       { ...full, account: "0x3333333333333333333333333333333333333333" },
       { ...full, root: { ...root, publicKey: other } },
       { ...full, root: { ...root, credentialIdHash: `0x${"ab".repeat(32)}` } },
-      { ...full, recovery: null, stopped: [] },
-      { ...full, stopped: full.stopped.slice(1) },
+      { ...full, recovery: null },
       { ...full, removed: full.removed.slice(1) },
       {
         ...full,
@@ -233,40 +222,16 @@ describe("an account's target", () => {
       },
       "between 1 and 16 guardians"
     )
-    // Stopped requests: of the target's recovery alone, at most eight, once.
+    // A stop is no part of the target: a list of stopped requests is
+    // another key, refused like any other.
+    refuses({ ...full, stopped: [] }, "is not an object of")
     refuses(
-      { ...bare, stopped: [{ permissionId: "0x68392e7e", requestKey: 1 }] },
-      "not of the target's recovery method"
-    )
-    refuses(
-      { ...full, stopped: [{ permissionId: "0x00000001", requestKey: 1 }] },
-      "not of the target's recovery method"
-    )
-    for (const requestKey of [0, 65_536, 1.5, "1"])
-      refuses(
-        {
-          ...full,
-          stopped: [{ permissionId: recovery.permissionId, requestKey }]
-        },
-        "1 to 65,535"
-      )
-    refuses(
-      { ...full, stopped: [full.stopped[0], full.stopped[0]] },
-      "same request twice"
-    )
-    const requests = (count: number) =>
-      Array.from({ length: count }, (_, index) => ({
-        permissionId: recovery.permissionId,
-        requestKey: index + 1
-      }))
-    expect(
-      parseSliceWalletAccountTarget({
+      {
         ...full,
-        stopped: requests(sliceWalletAccountTargetStoppedLimit)
-      }).stopped
-    ).toHaveLength(8)
-    refuses({ ...full, stopped: requests(9) }, "at most 8")
-    refuses({ ...full, stopped: {} }, "at most 8")
+        stopped: [{ permissionId: recovery.permissionId, requestKey: 1 }]
+      },
+      "is not an object of"
+    )
     // Removed passkeys: at most sixteen, an approval once, never from later.
     const removals = (count: number) =>
       Array.from({ length: count }, (_, index) => ({
@@ -318,10 +283,10 @@ describe("a target's markers", () => {
       "0x020000000000000000000000000000000000000000000000"
     )
     expect(toHex(getSliceWalletAccountTargetKey(bareHash), { size: 24 })).toBe(
-      "0x03efd6056ea91891ac5bb410a1786b36242829920681912d"
+      "0x035019bbdf6acf7ffc755415eda470494db3011e8fd19b9a"
     )
     expect(toHex(getSliceWalletAccountTargetKey(fullHash), { size: 24 })).toBe(
-      "0x03a379a94a73553bea660a6907fe500a54f209ef9e08e265"
+      "0x037286e1a7fbedba4d9156cded7fb88e8f8c2bba6352770d"
     )
     expect(
       buildSliceWalletAccountTargetMarkerCalls({
@@ -336,7 +301,7 @@ describe("a target's markers", () => {
         value: 0n
       },
       {
-        data: "0x7adc576e000000000000000003efd6056ea91891ac5bb410a1786b36242829920681912d0000000000000000000000000000000000000000000000000000000000000001",
+        data: "0x7adc576e0000000000000000035019bbdf6acf7ffc755415eda470494db3011e8fd19b9a0000000000000000000000000000000000000000000000000000000000000001",
         to: account,
         value: 0n
       }
@@ -349,7 +314,7 @@ describe("a target's markers", () => {
       }).map(({ data }) => data)
     ).toEqual([
       "0x7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
-      "0x7adc576e000000000000000003a379a94a73553bea660a6907fe500a54f209ef9e08e2650000000000000000000000000000000000000000000000000000000000000001"
+      "0x7adc576e0000000000000000037286e1a7fbedba4d9156cded7fb88e8f8c2bba6352770d0000000000000000000000000000000000000000000000000000000000000001"
     ])
     expect(() => getSliceWalletAccountTargetKey("0x1234")).toThrow("32 bytes")
     expect(() =>
@@ -748,9 +713,7 @@ describe("a target's proof", async () => {
     expect(
       verifies(rootReplayable, { ...target, removed: target.removed.slice(1) })
     ).toBe(false)
-    expect(
-      verifies(rootReplayable, { ...target, recovery: null, stopped: [] })
-    ).toBe(false)
+    expect(verifies(rootReplayable, { ...target, recovery: null })).toBe(false)
     expect(
       verifies(rootReplayable, {
         ...target,

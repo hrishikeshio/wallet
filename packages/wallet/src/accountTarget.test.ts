@@ -6,14 +6,21 @@ import {
   hashTypedData,
   isAddressEqual,
   pad,
-  toHex
+  toHex,
+  zeroAddress,
+  zeroHash
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import {
   buildSliceWalletAccountTargetCalls,
+  buildSliceWalletDeviceRemovalSteps,
+  canSliceWalletAccountTargetRootBeSet,
   getSliceWalletAccountTargetAuthority,
   getSliceWalletAccountTargetMarkers,
+  getSliceWalletAccountTargetRootStanding,
   getSliceWalletAccountTargetScope,
+  getSliceWalletAccountTargetSettings,
+  holdsSliceWalletAccountTarget,
   resolveSliceWalletAccountTargetAction,
   selectSliceWalletAccountTargetRemoved
 } from "./accountTarget"
@@ -77,7 +84,10 @@ import { readSliceWalletAccountState } from "./rotation/state"
 import { createAccountChain } from "./rotation/test/accountChain"
 import type { SliceWalletAccountTargetPasskey } from "./types/accountTarget"
 import type { SliceWalletDeviceApproval } from "./types/device"
-import type { SliceWalletAccountChangeScope } from "./types/rotation"
+import type {
+  SliceWalletAccountChangeScope,
+  SliceWalletAccountState
+} from "./types/rotation"
 
 const idOrigin = "https://id.slice.so"
 const chainId = 8453
@@ -196,7 +206,6 @@ const target = (
   recovery: firstRecovery,
   removed: [],
   root: credentialOf(main),
-  stopped: [],
   version: 1,
   ...overrides
 })
@@ -261,23 +270,34 @@ const stateFor = async (
   return { scope, state: await read(chain, scope) }
 }
 
-/** Brings `chain` to `of`, as a passkey with a say there would. */
+/**
+ * Brings `chain` to `of`, as a passkey with a say there would: what one
+ * batch cannot hold goes first as plain operations, and the batch with the
+ * markers is built from the read that follows them. Answers the first
+ * build.
+ */
 const apply = async (
   chain: Chain,
   of: SliceWalletAccountTarget,
-  given: Partial<Parameters<typeof getSliceWalletAccountTargetScope>[0]> = {}
+  given: Partial<Parameters<typeof getSliceWalletAccountTargetScope>[0]> = {},
+  /** The passkey that acts: the target's own root unless another is named. */
+  acting: SliceWalletRegisteredRootCredential = of.root
 ) => {
-  const { state } = await stateFor(chain, of, given)
-  const built = buildSliceWalletAccountTargetCalls({
-    chainId,
-    creation: created,
-    recoveryMethods: [firstRecovery, nextRecovery],
-    state,
-    target: of
-  })
-  for (const operation of built.operations)
-    if (!chain.execute(operation)) throw new Error("A batch reverted.")
-  return built
+  const build = async () =>
+    buildSliceWalletAccountTargetCalls({
+      acting,
+      chainId,
+      creation: created,
+      recoveryMethods: [firstRecovery, nextRecovery],
+      state: (await stateFor(chain, of, given)).state,
+      target: of
+    })
+  const first = await build()
+  for (let built = first; ; built = await build()) {
+    for (const operation of built.operations)
+      if (!chain.execute(operation)) throw new Error("A batch reverted.")
+    if (built.final) return first
+  }
 }
 
 describe("reading a chain's markers", () => {
@@ -369,7 +389,7 @@ describe("reading a chain's markers", () => {
   })
 
   test("covers what the target touches, within one request's views", async () => {
-    const stopped = [1, 2, 3, 4, 5, 6, 7, 8].map((requestKey) => ({
+    const stops = [1, 2, 3, 4, 5, 6, 7, 8].map((requestKey) => ({
       permissionId: nextRecovery.permissionId,
       requestKey
     }))
@@ -383,7 +403,7 @@ describe("reading a chain's markers", () => {
         { credential: credentialOf(phone) },
         { approvals: [], credential: credentialOf(tablet) }
       ],
-      proposals: stopped.map(({ permissionId, requestKey }) => ({
+      proposals: stops.map(({ permissionId, requestKey }) => ({
         callData: "0x1234" as Hex,
         nonce:
           (getSliceWalletRecoveryNonceKey({
@@ -397,21 +417,23 @@ describe("reading a chain's markers", () => {
       recoveryMethods: [1, 2, 3, 4, 5, 6, 7].map((index) =>
         methodOf(toHex(index, { size: 20 }))
       ),
-      target: target({ recovery: nextRecovery, removed, stopped, version: 2 })
+      stops,
+      target: target({ recovery: nextRecovery, removed, version: 2 })
     })
     // 16 removed, the root's own and two passkeys' device permissions; the
     // target's and seven other recovery methods.
     expect(scope.devicePermissionIds).toHaveLength(19)
     expect(scope.recoveryPermissionIds).toHaveLength(8)
-    // The version, the target's key and each removed approval's key.
-    expect(scope.installNonceKeys).toHaveLength(18)
+    // The version, the target's key, and for each removed passkey the key
+    // of the approval it was removed with and of the next one.
+    expect(scope.installNonceKeys).toHaveLength(34)
     // The root's key, two passkeys' and eight requests'.
     expect(scope.keys).toHaveLength(11)
     // The widest target is still one request Slice's RPC relay takes.
     const chain = chainWith([phone])
     const state = await read(chain, scope)
     expect(chain.methods()).toEqual(["eth_call"])
-    expect(state.installNonces.size).toBe(18)
+    expect(state.installNonces.size).toBe(34)
     expect(state.permissions.size).toBe(27)
     expect(() =>
       getSliceWalletAccountTargetScope({
@@ -542,7 +564,7 @@ describe("bringing a chain to the target", () => {
           nonce: (key << 64n) | 1n,
           permissionId: firstRecovery.permissionId
         },
-        stopped: { permissionId: firstRecovery.permissionId, requestKey }
+        stop: { permissionId: firstRecovery.permissionId, requestKey }
       }
     }
     const [pending, unseen, ended] = [request(1), request(2), request(3)]
@@ -553,18 +575,24 @@ describe("bringing a chain to the target", () => {
       setProposal(pending.proposal, { epoch: 1n, status: 1 })
       nonces.set(ended.key, 2n)
     })
-    const stopping = target({
-      stopped: [pending.stopped, unseen.stopped, ended.stopped],
-      version: 2
-    })
+    // A stop is no part of the target: the caller verified the stops it
+    // holds and names the requests they end.
+    const stopping = target({ version: 2 })
+    const stops = [pending.stop, unseen.stop, ended.stop]
     const proposals = [pending.proposal, unseen.proposal, ended.proposal]
-    const { state } = await stateFor(chain, stopping, { proposals })
+    const { state } = await stateFor(chain, stopping, { proposals, stops })
     expect(state.pendingProposals).toEqual([pending.proposal])
     const built = buildSliceWalletAccountTargetCalls({
       chainId,
       state,
+      stops,
       target: stopping
     })
+    // Without them, the target alone ends no request.
+    expect(
+      buildSliceWalletAccountTargetCalls({ chainId, state, target: stopping })
+        .calls
+    ).toEqual([])
     expect(built.operations[0]?.map(nameOf)).toEqual([
       "cancelProposal",
       "incrementNonce",
@@ -578,7 +606,10 @@ describe("bringing a chain to the target", () => {
     )
     expect(chain.execute(built.operations[0] ?? [])).toBe(true)
     const after = (
-      await stateFor(chain, target({ ...stopping, version: 3 }), { proposals })
+      await stateFor(chain, target({ ...stopping, version: 3 }), {
+        proposals,
+        stops
+      })
     ).state
     expect(after.pendingProposals).toEqual([])
     expect(after.nonces.get(pending.key)).toBe(3n)
@@ -589,37 +620,186 @@ describe("bringing a chain to the target", () => {
       buildSliceWalletAccountTargetCalls({
         chainId,
         state: after,
+        stops,
         target: target({ ...stopping, version: 3 })
       }).calls
     ).toEqual([])
   })
 
-  test("takes a removal only on a chain below the version that made it", async () => {
+  const tabletRemoved = {
+    approvalIndex: 0,
+    credentialIdHash: tablet.credentialIdHash,
+    version: 2
+  }
+  /** Whether the chain is in line with `of`, as its state says. */
+  const inLine = async (chain: Chain, of: SliceWalletAccountTarget) =>
+    holdsSliceWalletAccountTarget({
+      creation: created,
+      recoveryMethods: [firstRecovery, nextRecovery],
+      state: (await stateFor(chain, of)).state,
+      target: of
+    })
+  const markersOf = (of: SliceWalletAccountTarget) =>
+    buildSliceWalletAccountTargetMarkerCalls({
+      account,
+      targetHash: hashSliceWalletAccountTarget(of),
+      version: of.version
+    })
+  /** The tablet's approval as a chain that installed it through it keeps it. */
+  const spend = (chain: Chain, device: Passkey, approvalIndex = 0) =>
+    chain.model.mutate(({ installNonces }) => {
+      installNonces.set(deviceKeyOf(device, approvalIndex), 1n)
+    })
+
+  test("gives a chain marked with the target by another chain's batch its missing steps, with no markers, and reads it in line after", async () => {
+    const second = target({ removed: [tabletRemoved], version: 2 })
+    // The tablet is installed here, through its approval. Somebody sends
+    // this chain a batch built for a chain that never held the tablet: the
+    // two markers alone. It runs, and removes nothing.
     const chain = chainWith([phone, tablet])
-    const removal = {
-      approvalIndex: 0,
-      credentialIdHash: tablet.credentialIdHash,
-      version: 2
-    }
-    await apply(chain, target({ removed: [removal], version: 2 }))
-    // The tablet is added again, under its next approval, and installed.
-    expect(chain.execute([installOf(tablet)])).toBe(true)
-    const later = target({ removed: [removal], version: 3 })
-    const built = await apply(chain, later)
-    expect(built.calls).toEqual([])
-    const { state } = await stateFor(chain, target({ ...later, version: 4 }))
+    spend(chain, tablet)
+    expect(chain.execute([...markersOf(second)])).toBe(true)
+    const { state } = await stateFor(chain, second)
     expect(
-      state.permissions.get(
+      getSliceWalletAccountTargetMarkers({
+        state,
+        targetHash: hashSliceWalletAccountTarget(second)
+      })
+    ).toEqual({ floor: 0n, holdsTarget: true, version: 2n })
+    // The markers say nothing: the chain still holds the tablet.
+    expect(await inLine(chain, second)).toBe(false)
+    // An entry applies wherever the chain holds what it removes, at or
+    // above the version that made it too.
+    const built = buildSliceWalletAccountTargetCalls({
+      chainId,
+      creation: created,
+      state,
+      target: second
+    })
+    expect(built.marked).toBe(true)
+    // Set again, the markers would revert the batch: the steps go without.
+    expect(built.operations.map((operation) => operation.map(nameOf))).toEqual([
+      deviceUninstall
+    ])
+    expect(chain.execute(built.operations[0] ?? [])).toBe(true)
+    expect(await inLine(chain, second)).toBe(true)
+    // In line: nothing is left to send.
+    expect(
+      buildSliceWalletAccountTargetCalls({
+        chainId,
+        creation: created,
+        state: (await stateFor(chain, second)).state,
+        target: second
+      })
+    ).toMatchObject({ calls: [], final: true, marked: true, operations: [] })
+  })
+
+  test("copes with a marker that appears between the read and the send: the batch reverts, and the next read sends the steps alone", async () => {
+    const second = target({ removed: [tabletRemoved], version: 2 })
+    const chain = chainWith([phone, tablet])
+    const read = async () =>
+      buildSliceWalletAccountTargetCalls({
+        chainId,
+        creation: created,
+        state: (await stateFor(chain, second)).state,
+        target: second
+      })
+    const built = await read()
+    expect(built.operations.map((operation) => operation.map(nameOf))).toEqual([
+      [...deviceUninstall, "setNonce:deviceApproval", ...markerNames]
+    ])
+    // Somebody marks the chain before the batch lands.
+    expect(chain.execute([...markersOf(second)])).toBe(true)
+    // Kernel refuses to set a marker again: the whole batch reverts, and
+    // nothing of it is applied.
+    expect(chain.execute(built.operations[0] ?? [])).toBe(false)
+    expect(await inLine(chain, second)).toBe(false)
+    const again = await read()
+    expect(again.marked).toBe(true)
+    expect(again.operations.map((operation) => operation.map(nameOf))).toEqual([
+      [...deviceUninstall, "setNonce:deviceApproval"]
+    ])
+    expect(chain.execute(again.operations[0] ?? [])).toBe(true)
+    expect(await inLine(chain, second)).toBe(true)
+  })
+
+  test("decides a passkey added again by the approval the chain used", async () => {
+    const later = target({ removed: [tabletRemoved], version: 3 })
+    // The chain took the removal; the tablet was approved again under its
+    // next index and installed through it. The entry leaves it alone.
+    const chain = chainWith([phone, tablet])
+    spend(chain, tablet)
+    await apply(chain, target({ removed: [tabletRemoved], version: 2 }))
+    expect(chain.execute([installOf(tablet)])).toBe(true)
+    spend(chain, tablet, 1)
+    expect((await apply(chain, later)).calls).toEqual([])
+    expect(await inLine(chain, later)).toBe(true)
+    const holdsTablet = async (on: Chain) =>
+      (await stateFor(on, later)).state.permissions.get(
         getSliceWalletDevicePermissionId(tablet.credentialIdHash)
       )?.installed
-    ).toBe(true)
+    expect(await holdsTablet(chain)).toBe(true)
 
-    // A chain that missed both removes the old install and burns the key.
+    // A chain that missed the removal still holds the tablet through the
+    // removed approval. Approved again and not yet installed again, it reads
+    // the same as a removal still to make: the old install is taken off.
     const behind = chainWith([phone, tablet])
-    expect((await apply(behind, later)).calls.map(nameOf)).toEqual([
+    spend(behind, tablet)
+    expect((await apply(behind, later)).calls.map(nameOf)).toEqual(
+      deviceUninstall
+    )
+    expect(await holdsTablet(behind)).toBe(false)
+    // It heals on the tablet's next use: its new approval is unused there,
+    // so its first operation installs it, and the entry then leaves it.
+    const again = await approve(main, tablet, 1)
+    const { state } = await stateFor(behind, target({ ...later, version: 4 }), {
+      passkeys: [{ approvals: [again], credential: credentialOf(tablet) }]
+    })
+    expect(
+      getSliceWalletAccountTargetAuthority({
+        account,
+        approvals: [again],
+        creationRoot: credentialOf(main),
+        credential: credentialOf(tablet),
+        idOrigin,
+        state
+      })
+    ).toBe("approved")
+    expect(behind.execute([installOf(tablet)])).toBe(true)
+    spend(behind, tablet, 1)
+    expect(
+      (await apply(behind, target({ ...later, version: 4 }))).calls
+    ).toEqual([])
+    expect(await holdsTablet(behind)).toBe(true)
+  })
+
+  test("removes a passkey a device installed directly, with no approval, and again until it is approved anew", async () => {
+    // The watch was installed by a device: it used no approval, and its
+    // first one (index 0) is unused.
+    const chain = chainWith([phone, watch])
+    const removal = {
+      approvalIndex: 0,
+      credentialIdHash: watch.credentialIdHash,
+      version: 2
+    }
+    const second = target({ removed: [removal], version: 2 })
+    expect((await apply(chain, second)).calls.map(nameOf)).toEqual([
       ...deviceUninstall,
       "setNonce:deviceApproval"
     ])
+    // A device installs it directly again. Nothing on the chain says it
+    // was approved since, so it still reads as removed: it errs toward
+    // removing, and the chain is behind again.
+    expect(chain.execute([installOf(watch)])).toBe(true)
+    expect(await inLine(chain, second)).toBe(false)
+    const third = target({ removed: [removal], version: 3 })
+    expect((await apply(chain, third)).calls.map(nameOf)).toEqual(
+      deviceUninstall
+    )
+    // Approved anew and installed through that approval, it stays.
+    expect(chain.execute([installOf(watch)])).toBe(true)
+    spend(chain, watch, 1)
+    expect(await inLine(chain, third)).toBe(true)
   })
 
   test("uninstalls a passkey removed twice once, and burns each of its approvals", async () => {
@@ -686,6 +866,7 @@ describe("bringing a chain to the target", () => {
     })
     const { state } = await stateFor(chain, wanted)
     const built = buildSliceWalletAccountTargetCalls({
+      acting: credentialOf(laterMain),
       chainId,
       creation: created,
       state,
@@ -736,7 +917,7 @@ describe("bringing a chain to the target", () => {
     }
   }
 
-  test("splits into several operations what one batch cannot hold, the markers in the last alone", async () => {
+  test("sends what one batch cannot hold as plain operations, and no markers before a read shows them applied", async () => {
     const { devices, removed } = await sixteen()
     const installed = devices.slice(0, 5)
     const chain = chainWith([phone, ...installed])
@@ -754,18 +935,22 @@ describe("bringing a chain to the target", () => {
         value: 0n
       }
     ] as const
-    const { state } = await stateFor(chain, wanted)
-    const built = buildSliceWalletAccountTargetCalls({
-      chainId,
-      own,
-      recoveryMethods: [firstRecovery],
-      state,
-      target: wanted
-    })
+    const build = async () =>
+      buildSliceWalletAccountTargetCalls({
+        acting: credentialOf(laterMain),
+        chainId,
+        creation: created,
+        own,
+        recoveryMethods: [firstRecovery],
+        state: (await stateFor(chain, wanted)).state,
+        target: wanted
+      })
+    const built = await build()
     // 5 uninstalls of 2, 16 burns, the root's 2, the recovery's 3 and 1.
     expect(built.calls).toHaveLength(32)
+    expect(built.final).toBe(false)
     expect(built.operations.map((operation) => operation.length)).toEqual([
-      10, 10, 8, 7
+      10, 10, 8, 4
     ])
     for (const operation of built.operations)
       expect(operation.length).toBeLessThanOrEqual(
@@ -773,7 +958,7 @@ describe("bringing a chain to the target", () => {
       )
     const names = built.operations.map((operation) => operation.map(nameOf))
     // The order holds across operations, and no step is cut in two.
-    expect(names.flat().slice(0, -3)).toEqual(built.calls.map(nameOf))
+    expect(names.flat()).toEqual(built.calls.map(nameOf))
     expect(names[0]).toEqual([...Array(5).fill(deviceUninstall).flat()])
     expect(names[2]?.slice(-4)).toEqual([
       "setNonce:deviceApproval",
@@ -781,17 +966,12 @@ describe("bringing a chain to the target", () => {
       "onUninstall",
       "onInstall"
     ])
-    expect(names[3]).toEqual([
-      ...recoveryUninstall,
-      "installModule",
-      "other",
-      ...markerNames
-    ])
-    // Only the last names the target: every earlier one is a plain change.
-    const marked = built.operations.map((operation) =>
-      operation.map(nameOf).some((name) => markerNames.includes(name))
-    )
-    expect(marked).toEqual([false, false, false, true])
+    expect(names[3]).toEqual([...recoveryUninstall, "installModule"])
+    // None names the target, nor carries the passkey's own call: every one
+    // is a plain change.
+    expect(
+      names.flat().filter((name) => [...markerNames, "other"].includes(name))
+    ).toEqual([])
 
     // Stopped after the first, the chain is behind, never wrong: the next
     // read builds what is left.
@@ -801,15 +981,19 @@ describe("bringing a chain to the target", () => {
       getSliceWalletAccountTargetMarkers({ state: partway, targetHash: null })
         .version
     ).toBe(0n)
-    const rest = buildSliceWalletAccountTargetCalls({
-      chainId,
-      recoveryMethods: [firstRecovery],
-      state: partway,
-      target: wanted
-    })
+    const rest = await build()
     expect(rest.calls).toHaveLength(22)
+    expect(rest.final).toBe(false)
     for (const operation of rest.operations)
       expect(chain.execute(operation)).toBe(true)
+    // The read after them shows the steps applied: only now the markers,
+    // with the passkey's own call.
+    const last = await build()
+    expect(last.final).toBe(true)
+    expect(last.operations.map((operation) => operation.map(nameOf))).toEqual([
+      ["other", ...markerNames]
+    ])
+    expect(chain.execute(last.operations[0] ?? [])).toBe(true)
     const done = (
       await stateFor(chain, target({ ...wanted, version: 3 }), {
         targetHashes: [hashSliceWalletAccountTarget(wanted)]
@@ -850,22 +1034,308 @@ describe("bringing a chain to the target", () => {
       }).operations.map((operation) => operation.length)
     // 5 uninstalls of 2 and 5 burns: 15 calls and the 2 markers.
     expect(sizes(17)).toEqual([17])
-    expect(sizes(16)).toEqual([15, 2])
+    // One call short of one batch: the calls alone, the markers later.
+    expect(sizes(16)).toEqual([15])
     // An uninstall's two calls never straddle two operations.
-    expect(sizes(9)).toEqual([8, 9])
-    expect(sizes(3)).toEqual([2, 2, 2, 2, 3, 3, 3])
-    // The passkey's own calls ride with the markers.
-    expect(sizes(10, 3)).toEqual([10, 10])
-    expect(sizes(10, 8)).toEqual([10, 5, 10])
+    expect(sizes(9)).toEqual([8, 7])
+    expect(sizes(3)).toEqual([2, 2, 2, 2, 3, 3, 1])
+    // The passkey's own calls ride with the markers, in the batch built
+    // from the next read.
+    expect(sizes(10, 3)).toEqual([10, 5])
+    expect(sizes(10, 8)).toEqual([10, 5])
     expect(() => sizes(10, 9)).toThrow("exceed a batch")
     expect(() => sizes(1)).toThrow("exceed a batch")
   })
 
-  test("is refused for a chain that is not behind, a raised floor or a state that does not cover it", async () => {
+  test("writes no marker when a step reverts: a removed passkey that installed itself since the read", async () => {
+    const { devices, removed } = await sixteen()
+    // Six removed passkeys are installed and the watch holds an unused
+    // approval: more than one batch, with the markers.
+    const chain = chainWith([phone, ...devices.slice(0, 6)])
+    const wanted = target({
+      removed: [
+        ...removed.slice(0, 6),
+        {
+          approvalIndex: 0,
+          credentialIdHash: watch.credentialIdHash,
+          version: 2
+        }
+      ],
+      version: 2
+    })
+    const build = async () =>
+      buildSliceWalletAccountTargetCalls({
+        chainId,
+        creation: created,
+        state: (await stateFor(chain, wanted)).state,
+        target: wanted
+      })
+    const built = await build()
+    expect(built.final).toBe(false)
+    expect(built.operations.map((operation) => operation.length)).toEqual([
+      10, 9
+    ])
+    // Between the read and the send the watch uses its approval: it is
+    // installed, and its key stands past the burn.
+    expect(chain.execute([installOf(watch)])).toBe(true)
+    chain.model.mutate(({ installNonces }) => {
+      installNonces.set(deviceKeyOf(watch), 1n)
+    })
+    const [first, second] = built.operations
+    expect(chain.execute(first ?? [])).toBe(true)
+    // The batch with the watch's burn reverts whole.
+    expect(chain.execute(second ?? [])).toBe(false)
+    // Nothing was sent that names the target: the chain reads as behind,
+    // and the next build removes the watch where it now sits.
+    const after = (await stateFor(chain, wanted)).state
+    expect(
+      getSliceWalletAccountTargetMarkers({ state: after, targetHash: null })
+        .version
+    ).toBe(0n)
+    const next = await build()
+    expect(next.calls.map(nameOf).slice(0, 4)).toEqual([
+      ...deviceUninstall,
+      ...deviceUninstall
+    ])
+    for (let again = next; ; again = await build()) {
+      for (const operation of again.operations)
+        expect(chain.execute(operation)).toBe(true)
+      if (again.final) break
+    }
+    const done = (await stateFor(chain, target({ ...wanted, version: 3 })))
+      .state
+    expect(
+      done.permissions.get(
+        getSliceWalletDevicePermissionId(watch.credentialIdHash)
+      )?.installed
+    ).toBe(false)
+  })
+
+  test("lets only the target's root build the root step: a device applies the rest and leaves the root, which that passkey then sets with no markers", async () => {
+    const promoted = target({
+      removed: [
+        {
+          approvalIndex: 0,
+          credentialIdHash: watch.credentialIdHash,
+          version: 2
+        }
+      ],
+      root: credentialOf(phone),
+      version: 2
+    })
+    // The chain missed a change of main passkey: its root is the one the
+    // account was created with.
+    const chain = chainWith([phone, tablet, watch])
+    const build = async (acting?: Passkey, creation = true) =>
+      buildSliceWalletAccountTargetCalls({
+        ...(acting === undefined ? {} : { acting: credentialOf(acting) }),
+        chainId,
+        ...(creation ? { creation: created } : {}),
+        state: (await stateFor(chain, promoted)).state,
+        target: promoted
+      })
+    const standing = async (acting: Passkey) =>
+      getSliceWalletAccountTargetRootStanding({
+        acting: credentialOf(acting),
+        creationRoot: created.root,
+        state: (await stateFor(chain, promoted)).state,
+        targetRoot: promoted.root
+      })
+    expect(await standing(tablet)).toBe("left")
+    expect(await standing(phone)).toBe("set")
+    // Nothing tells the creation's root from any other without it.
+    await expect(build(tablet, false)).rejects.toThrow(
+      "Only the target's main passkey"
+    )
+    // The tablet applies the watch's removal and the markers, and leaves
+    // the root.
+    const byDevice = await build(tablet)
+    expect(byDevice.rootLeft).toBe(true)
+    expect(
+      byDevice.operations.map((operation) => operation.map(nameOf))
+    ).toEqual([[...deviceUninstall, "setNonce:deviceApproval", ...markerNames]])
+    expect(chain.execute(byDevice.operations[0] ?? [])).toBe(true)
+    // Marked with the target, and behind on the main passkey.
+    expect(await inLine(chain, promoted)).toBe(false)
+    expect(
+      canSliceWalletAccountTargetRootBeSet({
+        acting: credentialOf(tablet),
+        creationRoot: created.root,
+        state: (await stateFor(chain, promoted)).state,
+        targetRoot: promoted.root
+      })
+    ).toBe(false)
+    expect(await build(tablet)).toMatchObject({
+      calls: [],
+      marked: true,
+      operations: [],
+      rootLeft: true
+    })
+    // The target's root sets it: the root's replacement and its own device
+    // permission's uninstall, with no markers.
+    const byRoot = await build(phone)
+    expect(byRoot).toMatchObject({ marked: true, rootLeft: false })
+    expect(byRoot.operations.map((operation) => operation.map(nameOf))).toEqual(
+      [["onUninstall", "onInstall", ...deviceUninstall]]
+    )
+    expect(byRoot.calls.slice(0, 2)).toEqual(
+      buildRecoveryRotationCalls(credentialOf(phone), { chainId })
+    )
+    expect(chain.execute(byRoot.operations[0] ?? [])).toBe(true)
+    expect(await inLine(chain, promoted)).toBe(true)
+    expect(await standing(tablet)).toBe("same")
+
+    // The account's guardians recovered it elsewhere: that chain's root is a
+    // passkey the target does not name. Nobody but the target's root
+    // applies anything there.
+    const recovered = chainWith([phone, tablet])
+    expect(
+      recovered.execute(
+        buildRecoveryRotationCalls(credentialOf(laterMain), { chainId })
+      )
+    ).toBe(true)
+    const stale = target({ version: 2 })
+    const state = (await stateFor(recovered, stale)).state
+    expect(
+      getSliceWalletAccountTargetRootStanding({
+        acting: credentialOf(tablet),
+        creationRoot: created.root,
+        state,
+        targetRoot: stale.root
+      })
+    ).toBe("replaced")
+    for (const acting of [credentialOf(tablet), undefined])
+      expect(() =>
+        buildSliceWalletAccountTargetCalls({
+          ...(acting === undefined ? {} : { acting }),
+          chainId,
+          creation: created,
+          state,
+          target: stale
+        })
+      ).toThrow("Only the target's main passkey")
+    expect(
+      buildSliceWalletAccountTargetCalls({
+        acting: credentialOf(phone),
+        chainId,
+        creation: created,
+        state: (await stateFor(recovered, promoted)).state,
+        target: promoted
+      }).calls.map(nameOf)
+    ).toEqual([
+      "setNonce:deviceApproval",
+      "onUninstall",
+      "onInstall",
+      ...deviceUninstall
+    ])
+  })
+
+  test("builds a removal alone, with no target: the uninstall where installed and the burn where unused", async () => {
+    const chain = chainWith([phone, tablet])
+    const removed = [
+      { approvalIndex: 0, credentialIdHash: tablet.credentialIdHash },
+      { approvalIndex: 0, credentialIdHash: watch.credentialIdHash },
+      // Its approval is not known: nothing of it is burned.
+      { credentialIdHash: phone.credentialIdHash }
+    ]
+    const { state } = await stateFor(
+      chain,
+      target({
+        removed: removed.map((entry) => ({
+          approvalIndex: 0,
+          ...entry,
+          version: 1
+        }))
+      })
+    )
+    const steps = buildSliceWalletDeviceRemovalSteps({
+      account,
+      removed,
+      state
+    })
+    expect(steps.map((step) => step.map(nameOf))).toEqual([
+      deviceUninstall,
+      deviceUninstall,
+      ["setNonce:deviceApproval"],
+      ["setNonce:deviceApproval"]
+    ])
+    expect(chain.execute(steps.flat())).toBe(true)
+    // Done there: the same removal builds nothing more.
+    expect(
+      buildSliceWalletDeviceRemovalSteps({
+        account,
+        removed,
+        state: (
+          await stateFor(
+            chain,
+            target({
+              removed: removed.map((entry) => ({
+                approvalIndex: 0,
+                ...entry,
+                version: 1
+              }))
+            })
+          )
+        ).state
+      })
+    ).toEqual([])
+    // Where the account has no code nothing is installed, and a key can
+    // only be burned by the operation that deploys it.
+    const absent = chainWith([], false)
+    expect(
+      buildSliceWalletDeviceRemovalSteps({
+        account,
+        removed: [removed[0] ?? { credentialIdHash: tablet.credentialIdHash }],
+        state: (await stateFor(absent, target())).state
+      }).map((step) => step.map(nameOf))
+    ).toEqual([["setNonce:deviceApproval"]])
+  })
+
+  test("reads the settings a first target starts from: the chain's root and the methods it holds", async () => {
     const chain = chainWith([phone])
-    await apply(chain, target({ version: 4 }))
-    for (const version of [3, 4]) {
-      const stale = target({ version })
+    const { state } = await stateFor(chain, target())
+    expect(
+      getSliceWalletAccountTargetSettings({
+        recoveryMethods: [nextRecovery, firstRecovery],
+        state
+      })
+    ).toEqual({ recovery: [firstRecovery], rootPublicKey: main.publicKey })
+    // Without code, the account stands as it is created.
+    const absent = (await stateFor(chainWith([], false), target())).state
+    expect(
+      getSliceWalletAccountTargetSettings({
+        creation: created,
+        recoveryMethods: [nextRecovery],
+        state: absent
+      })
+    ).toEqual({ recovery: [firstRecovery], rootPublicKey: main.publicKey })
+    expect(
+      getSliceWalletAccountTargetSettings({
+        recoveryMethods: [],
+        state: absent
+      })
+    ).toEqual({ recovery: [], rootPublicKey: null })
+  })
+
+  test("builds nothing for a chain in line, and is refused for a stale row, a raised floor or a state that does not cover it", async () => {
+    const chain = chainWith([phone])
+    const held = target({ version: 4 })
+    await apply(chain, held)
+    // Marked with exactly this target, every field applied: nothing to send.
+    expect(
+      buildSliceWalletAccountTargetCalls({
+        chainId,
+        creation: created,
+        state: (await stateFor(chain, held)).state,
+        target: held
+      })
+    ).toMatchObject({ calls: [], final: true, marked: true, operations: [] })
+    // A row below the chain's version marker is stale, and so is another
+    // target at the version the chain is marked with.
+    for (const stale of [
+      target({ version: 3 }),
+      target({ recovery: nextRecovery, version: 4 })
+    ]) {
       const { state } = await stateFor(chain, stale)
       expect(() =>
         buildSliceWalletAccountTargetCalls({ chainId, state, target: stale })
@@ -998,12 +1468,18 @@ describe("whether a passkey applies a target to a chain", async () => {
 
   test("applies a target its signer and the acting passkey both have a say over", async () => {
     const chain = chainWith([phone, tablet])
-    expect(await decide(chain, byMain, asPhone)).toEqual({ apply: true })
-    expect(await decide(chain, byTablet, asPhone)).toEqual({ apply: true })
+    expect(await decide(chain, byMain, asPhone)).toEqual({
+      apply: true,
+      marked: false
+    })
+    expect(await decide(chain, byTablet, asPhone)).toEqual({
+      apply: true,
+      marked: false
+    })
     // The main passkey itself, acting.
     expect(
       await decide(chain, byTablet, { credential: credentialOf(main) })
-    ).toEqual({ apply: true })
+    ).toEqual({ apply: true, marked: false })
     // The proof read back from storage decides the same.
     const stored = JSON.parse(
       JSON.stringify({
@@ -1020,7 +1496,7 @@ describe("whether a passkey applies a target to a chain", async () => {
         },
         asPhone
       )
-    ).toEqual({ apply: true })
+    ).toEqual({ apply: true, marked: false })
   })
 
   test("refuses a row whose proof is not its target's", async () => {
@@ -1070,6 +1546,35 @@ describe("whether a passkey applies a target to a chain", async () => {
     })
   })
 
+  test("applies a row to a chain marked with it whose settings are not applied, with no markers, and never a row below the chain's marker", async () => {
+    const markersOf = (of: SliceWalletAccountTarget) =>
+      buildSliceWalletAccountTargetMarkerCalls({
+        account,
+        targetHash: hashSliceWalletAccountTarget(of),
+        version: of.version
+      })
+    // Somebody marked the chain with the row's target; nothing of it is
+    // applied (the recovery method is still the earlier one).
+    const chain = chainWith([phone, tablet])
+    expect(chain.execute([...markersOf(second)])).toBe(true)
+    expect(await decide(chain, byMain, asPhone)).toEqual({
+      apply: true,
+      marked: true
+    })
+    // The chain is marked above the row: the row is stale there.
+    const ahead = chainWith([phone, tablet])
+    expect(
+      ahead.execute([
+        ...markersOf(target({ recovery: nextRecovery, version: 5 }))
+      ])
+    ).toBe(true)
+    expect(await decide(ahead, byMain, asPhone)).toEqual({
+      apply: false,
+      inLine: false,
+      reason: "not_above_version"
+    })
+  })
+
   test("refuses where Kernel's floor is raised", async () => {
     const chain = chainWith([phone])
     chain.model.mutate(({ setInstallFloor }) => setInstallFloor(1n))
@@ -1099,12 +1604,78 @@ describe("whether a passkey applies a target to a chain", async () => {
       apply: false,
       reason: "signer_without_authority"
     })
-    // It applies its own target where it is the root.
-    const byLater = await rowOf(second, laterMain)
-    expect(await decide(rotated, byLater, asPhone)).toEqual({ apply: true })
+    // Its own target, naming it the root, applies where it is the root.
+    const byLater = await rowOf(
+      target({ ...second, root: credentialOf(laterMain) }),
+      laterMain
+    )
+    expect(await decide(rotated, byLater, asPhone)).toEqual({
+      apply: true,
+      marked: false
+    })
     expect(await decide(chain, byLater, asPhone)).toEqual({
       apply: false,
       reason: "signer_without_authority"
+    })
+  })
+
+  test("never lets a device put back a root the account's guardians replaced", async () => {
+    // The chain holds version 1, with the phone and the tablet installed.
+    // The row is version 2, signed by the tablet, and names the main
+    // passkey as the root.
+    const recovered = chainWith([phone, tablet])
+    await apply(recovered, target())
+    // The guardians recover the account here: a new root, no marker, and
+    // every device still installed.
+    expect(
+      recovered.execute(
+        buildRecoveryRotationCalls(credentialOf(laterMain), { chainId })
+      )
+    ).toBe(true)
+    // The version, the signer and the acting passkey all pass: the root
+    // alone holds the row back, for the phone and for the signer itself.
+    expect(await decide(recovered, byTablet, asPhone)).toEqual({
+      apply: false,
+      reason: "root_replaced"
+    })
+    expect(
+      await decide(recovered, byTablet, { credential: credentialOf(tablet) })
+    ).toEqual({ apply: false, reason: "root_replaced" })
+    // The recovered passkey itself is not the target's root either: it
+    // signs the next target, naming itself.
+    expect(
+      await decide(recovered, byTablet, {
+        credential: credentialOf(laterMain)
+      })
+    ).toEqual({ apply: false, reason: "root_replaced" })
+
+    // A change of main passkey this chain missed is another matter: its
+    // root is still the one the account was created with.
+    const promoted = await rowOf(
+      target({ root: credentialOf(tablet), version: 2 }),
+      tablet,
+      "device"
+    )
+    const behind = chainWith([phone, tablet])
+    expect(await decide(behind, promoted, asPhone)).toEqual({
+      apply: true,
+      marked: false
+    })
+    // Two changes of main passkey behind, only the target's root applies:
+    // the chain's root is neither the creation's nor the target's.
+    const twice = await rowOf(
+      target({ root: credentialOf(phone), version: 3 }),
+      phone,
+      "device"
+    )
+    const older = chainWith([phone, tablet, watch])
+    await apply(older, promoted.target)
+    expect(
+      await decide(older, twice, { credential: credentialOf(watch) })
+    ).toEqual({ apply: false, reason: "root_replaced" })
+    expect(await decide(older, twice, asPhone)).toEqual({
+      apply: true,
+      marked: false
     })
   })
 
@@ -1121,7 +1692,8 @@ describe("whether a passkey applies a target to a chain", async () => {
     const approval = await approve(main, tablet)
     // The signer holds only its approval: its next operation installs it.
     expect(await decide(chain, byTablet, asPhone, [approval])).toEqual({
-      apply: true
+      apply: true,
+      marked: false
     })
     // And so does the acting passkey.
     expect(
@@ -1129,7 +1701,7 @@ describe("whether a passkey applies a target to a chain", async () => {
         approvals: [await approve(main, phone)],
         credential: credentialOf(phone)
       })
-    ).toEqual({ apply: true })
+    ).toEqual({ apply: true, marked: false })
     // Burned there, another root's, another device's, or forged: no say.
     chain.model.mutate(({ installNonces }) => {
       installNonces.set(deviceKeyOf(tablet), 1n)
@@ -1155,24 +1727,28 @@ describe("whether a passkey applies a target to a chain", async () => {
         await approve(laterMain, tablet),
         approval
       ])
-    ).toEqual({ apply: true })
+    ).toEqual({ apply: true, marked: false })
     // A later approval of the same passkey, under its next index.
     const again = await approve(main, tablet, 1)
     expect(await decide(chain, byTablet, asPhone, [again])).toEqual({
-      apply: true
+      apply: true,
+      marked: false
     })
   })
 
   test("where the account has no code, only the creation's root and what it approved count", async () => {
     const chain = chainWith([], false)
     const asMain = { credential: credentialOf(main) }
-    expect(await decide(chain, byMain, asMain)).toEqual({ apply: true })
+    expect(await decide(chain, byMain, asMain)).toEqual({
+      apply: true,
+      marked: false
+    })
     expect(
       await decide(chain, byMain, {
         approvals: [await approve(main, phone)],
         credential: credentialOf(phone)
       })
-    ).toEqual({ apply: true })
+    ).toEqual({ apply: true, marked: false })
     // A later main passkey's target, and a device only it approved.
     const byLater = await rowOf(second, laterMain)
     expect(await decide(chain, byLater, asMain)).toEqual({
@@ -1192,7 +1768,7 @@ describe("whether a passkey applies a target to a chain", async () => {
     // A later main passkey the creation's root approved as a device does.
     expect(
       await decide(chain, byLater, asMain, [await approve(main, laterMain)])
-    ).toEqual({ apply: true })
+    ).toEqual({ apply: true, marked: false })
   })
 
   test("reads a signed change's markers back from the proof it keeps", () => {
@@ -1225,52 +1801,132 @@ describe("whether a passkey applies a target to a chain", async () => {
 })
 
 describe("the removed passkeys the next target lists", () => {
-  const entry = (marker: number, version: number) => ({
+  type Entry = { approvalIndex: number; credentialIdHash: Hex; version: number }
+  const entry = (marker: number, version: number): Entry => ({
     approvalIndex: 0,
     credentialIdHash: toHex(marker, { size: 32 }),
     version
   })
-  const chain = (id: number, version: bigint | null, deployed = true) => ({
-    chainId: id,
+  const keyOf = ({ credentialIdHash }: Entry, approvalIndex: number) =>
+    getSliceWalletDeviceInstallNonceKey({
+      approvalIndex,
+      permissionId: getSliceWalletDevicePermissionId(credentialIdHash)
+    })
+  /**
+   * A chain's state for these entries, written out by hand: `spent` are the
+   * ones whose approval is spent there, `held` the ones it still holds as a
+   * device. Without the account, nothing is held or spent.
+   */
+  const stateOf = (
+    entries: readonly Entry[],
+    {
+      deployed = true,
+      held = [],
+      spent = entries
+    }: {
+      deployed?: boolean
+      held?: readonly Entry[]
+      spent?: readonly Entry[]
+    } = {}
+  ): SliceWalletAccountState => ({
+    chainId,
     deployed,
-    version
+    digest: zeroHash,
+    installNonceFloor: 0n,
+    installNonces: new Map(
+      entries.flatMap((item) => [
+        [keyOf(item, 0), deployed && spent.includes(item) ? 1n : 0n],
+        [keyOf(item, 1), 0n]
+      ])
+    ),
+    nonces: new Map(),
+    pendingProposals: [],
+    permissions: new Map(
+      entries.map((item) => [
+        getSliceWalletDevicePermissionId(item.credentialIdHash).toLowerCase(),
+        deployed && held.includes(item)
+          ? {
+              installed: true,
+              policies: [sliceWalletKernelAddresses.sudoPolicy],
+              publicKey: { x: 1n, y: 2n },
+              signer: sliceWalletKernelAddresses.webAuthnSigner
+            }
+          : {
+              installed: false,
+              policies: [],
+              publicKey: null,
+              signer: zeroAddress
+            }
+      ])
+    ),
+    root: { publicKey: null, validationId: null }
   })
 
-  test("drop an entry once every home chain is at or above its version", () => {
+  test("drop an entry once no chain's state still needs it", () => {
+    const removed = [entry(1, 2), entry(2, 3), entry(3, 4), entry(4, 6)]
+    const [first, second, third, fourth] = removed
+    if (
+      first === undefined ||
+      second === undefined ||
+      third === undefined ||
+      fourth === undefined
+    )
+      throw new Error("No entries.")
     expect(
       selectSliceWalletAccountTargetRemoved({
-        chains: [chain(1, 5n), chain(10, 3n), chain(8453, 4n)],
-        removed: [entry(1, 2), entry(2, 3), entry(3, 4), entry(4, 6)]
+        chains: [
+          { chainId: 1, state: stateOf(removed) },
+          { chainId: 10, state: stateOf(removed, { spent: [first, second] }) },
+          // Its approval is spent, and the chain still holds the passkey.
+          {
+            chainId: 8453,
+            state: stateOf(removed, { held: [fourth], spent: removed })
+          }
+        ],
+        removed
       })
-    ).toEqual({ removed: [entry(3, 4), entry(4, 6)] })
+    ).toEqual({ removed: [third, fourth] })
     // A chain that could not be read may still need every entry.
     expect(
       selectSliceWalletAccountTargetRemoved({
-        chains: [chain(1, 9n), chain(10, null)],
-        removed: [entry(1, 2)]
+        chains: [
+          { chainId: 1, state: stateOf(removed) },
+          { chainId: 10, state: null }
+        ],
+        removed: [first]
       })
-    ).toEqual({ removed: [entry(1, 2)] })
-    // A chain without the account holds no version: the entry waits for it.
+    ).toEqual({ removed: [first] })
+    // A chain without the account has every approval unused: it waits.
     expect(
       selectSliceWalletAccountTargetRemoved({
-        chains: [chain(1, 9n), chain(10, 0n, false)],
-        removed: [entry(1, 2)]
+        chains: [
+          { chainId: 1, state: stateOf(removed) },
+          { chainId: 10, state: stateOf(removed, { deployed: false }) }
+        ],
+        removed: [first]
       })
-    ).toEqual({ removed: [entry(1, 2)] })
+    ).toEqual({ removed: [first] })
   })
 
   const many = (count: number, from = 1) =>
     Array.from({ length: count }, (_, index) => entry(from + index, index + 1))
 
   test("drop, when full, the oldest entries only chains without the account wait for", () => {
-    const chains = [chain(1, 30n), chain(10, 0n, false)]
-    const result = selectSliceWalletAccountTargetRemoved({
-      chains,
-      removed: many(18)
-    })
-    expect(result).toEqual({ removed: many(18).slice(2) })
+    const chainsFor = (removed: readonly Entry[]) => [
+      { chainId: 1, state: stateOf(removed) },
+      { chainId: 10, state: stateOf(removed, { deployed: false }) }
+    ]
     expect(
-      selectSliceWalletAccountTargetRemoved({ chains, removed: many(16) })
+      selectSliceWalletAccountTargetRemoved({
+        chains: chainsFor(many(18)),
+        removed: many(18)
+      })
+    ).toEqual({ removed: many(18).slice(2) })
+    expect(
+      selectSliceWalletAccountTargetRemoved({
+        chains: chainsFor(many(16)),
+        removed: many(16)
+      })
     ).toEqual({ removed: many(16) })
   })
 
@@ -1278,14 +1934,25 @@ describe("the removed passkeys the next target lists", () => {
     const removed = many(17)
     expect(
       selectSliceWalletAccountTargetRemoved({
-        chains: [chain(1, 30n), chain(10, 0n), chain(8453, null, false)],
+        chains: [
+          { chainId: 1, state: stateOf(removed) },
+          { chainId: 10, state: stateOf(removed, { spent: [] }) },
+          { chainId: 8453, state: null }
+        ],
         removed
       })
     ).toEqual({ heldBy: [10, 8453] })
     // Entries a chain with the account needs are never the ones dropped.
     expect(
       selectSliceWalletAccountTargetRemoved({
-        chains: [chain(1, 30n), chain(10, 16n), chain(8453, 0n, false)],
+        chains: [
+          { chainId: 1, state: stateOf(removed) },
+          {
+            chainId: 10,
+            state: stateOf(removed, { spent: removed.slice(0, 16) })
+          },
+          { chainId: 8453, state: stateOf(removed, { deployed: false }) }
+        ],
         removed
       })
     ).toEqual({ removed: removed.slice(1) })

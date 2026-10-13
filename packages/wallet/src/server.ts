@@ -1,10 +1,16 @@
 export * from "./account"
 export {
   buildSliceWalletAccountTargetCalls,
+  buildSliceWalletDeviceRemovalSteps,
+  canSliceWalletAccountTargetRootBeSet,
   getSliceWalletAccountTargetAuthority,
   getSliceWalletAccountTargetMarkers,
+  getSliceWalletAccountTargetRootStanding,
   getSliceWalletAccountTargetScope,
+  getSliceWalletAccountTargetSettings,
+  holdsSliceWalletAccountTarget,
   resolveSliceWalletAccountTargetAction,
+  resolveSliceWalletAccountTargetOnChain,
   selectSliceWalletAccountTargetRemoved
 } from "./accountTarget"
 export { createSliceWalletCheckoutSigner } from "./checkoutSigning"
@@ -82,7 +88,10 @@ export {
   parseSliceWalletTransferAmount,
   reconcileSliceWalletTransferReceipt
 } from "./transfer"
-export { decodeSliceWalletTransferCall } from "./transferCall"
+export {
+  decodeSliceWalletTransferCall,
+  getSliceWalletSendTransferCall
+} from "./transferCall"
 export type {
   CreateSliceWalletKernelAccountParameters,
   SliceWalletPublicClient
@@ -94,7 +103,9 @@ export type {
   SliceWalletAccountTargetChain,
   SliceWalletAccountTargetCreation,
   SliceWalletAccountTargetMarkers,
-  SliceWalletAccountTargetPasskey
+  SliceWalletAccountTargetPasskey,
+  SliceWalletAccountTargetRootStanding,
+  SliceWalletAccountTargetStop
 } from "./types/accountTarget"
 export type { SliceWalletDeviceApproval } from "./types/device"
 export type {

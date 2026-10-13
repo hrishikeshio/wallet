@@ -21,12 +21,11 @@ import {
   getSliceWalletUserOperationDeclaredGasCeiling
 } from "./executionSafety"
 import {
-  getSliceSmartAccountCalls,
   getSliceWalletChainPolicy,
   sliceWalletEntryPoint
 } from "./protocol/index"
 import { toSliceWalletUnsignedUserOperation } from "./rootValidator"
-import { decodeSliceWalletTransferCall } from "./transferCall"
+import { getSliceWalletSendTransferCall } from "./transferCall"
 import type {
   SliceWalletPreparedTransferIdentity,
   SliceWalletTransferAsset,
@@ -111,12 +110,15 @@ export const createSliceWalletTransferIdentity = ({
       "Transfer deployment does not match the reviewed account state."
     )
   }
-  const calls = getSliceSmartAccountCalls(unsigned.callData)
-  const call = calls?.[0]
+  // The transfer alone, or with what brings the chain to the account's
+  // target folded in: nothing else is a send.
   const intent =
-    call === undefined ? null : decodeSliceWalletTransferCall({ call, chainId })
+    getSliceWalletSendTransferCall({
+      callData: unsigned.callData,
+      chainId,
+      sender: normalizedAccount
+    })?.intent ?? null
   if (
-    calls?.length !== 1 ||
     intent === null ||
     !isAddressEqual(intent.recipient, normalizedRecipient) ||
     intent.amountRaw !== amountRaw ||

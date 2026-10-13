@@ -70,6 +70,9 @@ export * from "./rotation/serialization"
 export * from "./rotation/state"
 export * from "./simulation"
 export * from "./transfer"
-export { decodeSliceWalletTransferCall } from "./transferCall"
+export {
+  decodeSliceWalletTransferCall,
+  getSliceWalletSendTransferCall
+} from "./transferCall"
 export type * from "./types"
 export * from "./userRejectedRequest"

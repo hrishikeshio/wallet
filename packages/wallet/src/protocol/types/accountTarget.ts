@@ -14,15 +14,6 @@ export type SliceWalletAccountTargetRecovery = {
 }
 
 /**
- * A recovery request the target ends: the request's own nonce key (1 to
- * 65,535) under the target's recovery permission.
- */
-export type SliceWalletAccountTargetStopped = {
-  permissionId: Hex
-  requestKey: number
-}
-
-/**
  * A device passkey the target removes: its credential, the approval it held
  * then (`approvalIndex`, 0 for a passkey that had none) and the version of
  * the target that removed it. A chain at or above that version already took
@@ -40,8 +31,8 @@ export type SliceWalletAccountTargetRemoved = {
  * no active device and no app grant.
  *
  * Plain JSON in its canonical form (`parseSliceWalletAccountTarget`): hex in
- * lowercase, addresses checksummed, `stopped` in ascending `requestKey` and
- * `removed` in ascending `credentialIdHash`, then `approvalIndex`.
+ * lowercase, addresses checksummed, `removed` in ascending
+ * `credentialIdHash`, then `approvalIndex`.
  */
 export type SliceWalletAccountTarget = {
   account: Address
@@ -50,7 +41,6 @@ export type SliceWalletAccountTarget = {
   removed: readonly SliceWalletAccountTargetRemoved[]
   /** The main passkey. */
   root: SliceWalletRegisteredRootCredential
-  stopped: readonly SliceWalletAccountTargetStopped[]
   version: number
 }
 

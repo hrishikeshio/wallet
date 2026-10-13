@@ -39,7 +39,10 @@
  *    both with nothing sent, and a verifier reads the phone's passkey from
  *    the bytes alone (`parseSliceWalletAccountSignature`). The proofs keep
  *    verifying once the phone is installed; the tablet's is refused where
- *    its approval was burned, and its account signs none there.
+ *    its approval was burned, and its account signs none there. The main
+ *    passkey signs the same grant as the account's root: each chain accepts
+ *    it, and `verifySliceWalletRootSignature` tells with no chain read that
+ *    the root's key signed it and no other.
  * 4. A watch, and what Slice's relays make of all of the above. Every
  *    operation of this script reaches its bundler through the relay's own
  *    handler (`handleSliceBundlerRequest`) under the admission the Slice
@@ -65,6 +68,30 @@
  *    with the device's state read and with the account's. A change at the
  *    version a chain already holds is then included there and changes
  *    nothing: Kernel reverts its whole batch.
+ * 6. Changes signed in Kernel's replayable mode, through the target, sent
+ *    by an account that holds none of the account's keys (`handleOps`).
+ *    - The main passkey removes a passkey one chain holds and the other
+ *      never took: each chain's calls come from its own state, so they are
+ *      two operations and two signatures. Either one is the row's proof.
+ *    - A device both chains hold removes another they both hold: the calls
+ *      are the same, and one signature serves both chains.
+ *    - A removed passkey, still held by a chain its removal missed, signs a
+ *      target of its own there. The rule applies it to no chain where that
+ *      passkey has no say.
+ *    - A chain two targets behind is brought to the latest one by the next
+ *      passkey that acts there: the calls ride in its own operation.
+ *    - An older target under a new signature is included and changes
+ *      nothing.
+ *    - A replayable operation is every chain's: a stranger sends the batch
+ *      built for a chain that needed the markers alone to a chain that
+ *      needed more. That chain is marked and reads as not in line; the
+ *      builder gives what is missing with no markers, and one more
+ *      signature brings it in line.
+ *    - A device makes itself the main passkey. On the chain it reaches its
+ *      own operation replaces the root. On the other a device applies the
+ *      rest with the markers and leaves the root, a removal the chain's
+ *      state calls for among it though its markers stand at the entry's
+ *      version; the new main passkey then sets the root with no markers.
  */
 
 import {
@@ -79,6 +106,7 @@ import {
   hashTypedData,
   http,
   isAddressEqual,
+  parseAbi,
   parseEventLogs,
   zeroAddress
 } from "viem"
@@ -95,7 +123,9 @@ import {
   getSliceWalletAccountTargetAuthority,
   getSliceWalletAccountTargetMarkers,
   getSliceWalletAccountTargetScope,
-  resolveSliceWalletAccountTargetAction
+  holdsSliceWalletAccountTarget,
+  resolveSliceWalletAccountTargetAction,
+  selectSliceWalletAccountTargetRemoved
 } from "../src/accountTarget"
 import {
   createSliceWalletDeviceKernelAccount,
@@ -138,6 +168,7 @@ import {
   getSliceWalletAccountTargetKey,
   readSliceWalletAccountTargetMarkers
 } from "../src/protocol/accountTargetMarkers"
+import { verifySliceWalletRootSignature } from "../src/protocol/authorization"
 import {
   getSliceWalletDeviceInstallNonceKey,
   getSliceWalletDevicePermissionData
@@ -169,10 +200,24 @@ import {
   kernelValidationManagementAbi,
   resolveSliceWalletDeployment
 } from "../src/protocol/kernel"
+import type {
+  SliceWalletAccountTarget,
+  SliceWalletAccountTargetCall,
+  SliceWalletAccountTargetRow
+} from "../src/protocol/types/accountTarget"
 import { createSliceWalletRegisteredKernelAccount } from "../src/rootValidator"
+import { prepareSliceWalletAccountChange } from "../src/rotation/change"
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
+import {
+  adaptSliceWalletReplayableSignature,
+  encodeSliceWalletChangeCallData,
+  getSliceWalletReplayableOperationHash,
+  getSliceWalletRotationNonceKey
+} from "../src/rotation/operation"
+import { createSliceWalletEoaRotationPayer } from "../src/rotation/payers"
 import { readSliceWalletAccountState } from "../src/rotation/state"
 import type { SliceWalletDeviceApproval } from "../src/types/device"
+import type { SliceWalletReplayableUserOperation } from "../src/types/rotation"
 
 // Anvil's first account funds the account and creates it on chain B; its
 // fifth is the stranger. Neither holds any of the account's keys.
@@ -661,6 +706,98 @@ if (
     .erc6492BootstrapFactory !== undefined
 )
   fail("the manifests don't name the bootstrap factory as this run expects.")
+// The main passkey signs a grant as the account's root, and a verifier with
+// no chain tells whose signature it is from the key alone.
+{
+  const erc1271 = parseAbi([
+    "function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)"
+  ])
+  for (const target of chains) {
+    const grant = grantOn(target)
+    const hash = hashTypedData(grant)
+    const rootAccount = await createSliceWalletRegisteredKernelAccount({
+      chainId: target.chainId,
+      client: target.client,
+      credential: rootCredential,
+      initConfig,
+      rootSigner: (signed) => assertionOf(rootKey, signed)
+    })
+    const signature = await rootAccount.signTypedData(grant)
+    // The chain's word, as the Slice API asks it: through the ERC-6492
+    // wrapper where the account has no code, and of Kernel itself where it
+    // has.
+    if (
+      !(await target.client.verifyHash({ address: account, hash, signature }))
+    )
+      fail(`chain ${target.chainId} refuses the root's signature of a grant.`)
+    const read = parseSliceWalletAccountSignature({ account, signature })
+    // Out of its wrapper, as the account itself is asked.
+    const inner =
+      read?.kind === "root"
+        ? read.signature
+        : fail("the root's signature doesn't read as the root's.")
+    const deployed = target.chainId === deployedChain.chainId
+    if ((inner === signature.toLowerCase()) !== deployed)
+      fail(
+        `the root's signature on chain ${target.chainId} is ${deployed ? "wrapped" : "bare"}.`
+      )
+    if (
+      deployed &&
+      (await target.client.readContract({
+        abi: erc1271,
+        address: account,
+        args: [hash, inner],
+        functionName: "isValidSignature"
+      })) !== "0x1626ba7e"
+    )
+      fail("Kernel refuses the root's signature out of its wrapper.")
+    // With no chain: the root's key signed it, and no other key did.
+    const offline = (
+      given: Partial<Parameters<typeof verifySliceWalletRootSignature>[0]>
+    ) =>
+      verifySliceWalletRootSignature({
+        account,
+        chainId: target.chainId,
+        hash,
+        idOrigin,
+        publicKey: rootCredential.publicKey,
+        signature: inner,
+        ...given
+      })
+    if (!offline({}))
+      fail(`the root's signature on chain ${target.chainId} fails offline.`)
+    for (const [name, given] of [
+      [
+        "another passkey of the account",
+        { publicKey: phone.credential.publicKey }
+      ],
+      ["another chain", { chainId: target.chainId + 1 }],
+      [
+        "another grant",
+        {
+          hash: hashTypedData(
+            grantOn(
+              undeployedChain === target ? deployedChain : undeployedChain
+            )
+          )
+        }
+      ],
+      ["another account", { account: recipient }],
+      ["another origin", { idOrigin: "http://elsewhere.localhost" }]
+    ] as const)
+      if (offline(given))
+        fail(`the root's signature verifies offline for ${name}.`)
+    // A wrapper is the caller's to open.
+    if (!deployed && offline({ signature }))
+      fail("a signature still in its ERC-6492 wrapper verified offline.")
+  }
+  const code = await undeployedChain.client.getCode({ address: account })
+  if (code !== undefined && code !== "0x")
+    fail("verifying the root's signature deployed the account.")
+  console.log(
+    "✓ the main passkey's signature of a grant, which each chain accepts (Kernel itself where the account has code, through the ERC-6492 wrapper where it has none), verifies with no chain read for the root's key alone: not for another passkey of the account, another chain, grant, account or origin"
+  )
+}
 const phoneProofs = {
   // Chain B, where the account has code: the account takes the approval.
   deployed: await signIn(deployedChain, phone),
@@ -1187,6 +1324,8 @@ const watch = await addDevice(0x14)
 
 // 5. The account's target: a change names it, and each chain records it.
 const scooter = await addDevice(0x16)
+/** The account's row, as the registry keeps it: its latest target and proof. */
+let stored: SliceWalletAccountTargetRow | undefined
 {
   // Approved, and never used: its approval is unused on both chains.
   const spare = await addDevice(0x17)
@@ -1202,7 +1341,6 @@ const scooter = await addDevice(0x16)
       version: 1
     })),
     root: rootCredential,
-    stopped: [],
     version: 1
   })
   const targetHash = hashSliceWalletAccountTarget(target)
@@ -1386,6 +1524,7 @@ const scooter = await addDevice(0x16)
   // Chain A: the row decides. Its signer, the scooter, has a say there by
   // its approval, which chain A's root signed and nobody used.
   const row = { proof, target }
+  stored = row
   const decide = async (chain: Target) =>
     resolveSliceWalletAccountTargetAction({
       acting,
@@ -1419,18 +1558,14 @@ const scooter = await addDevice(0x16)
       !decision.inLine
     )
       fail(`chain ${chain.chainId} isn't read as in line with the target.`)
-    const state = await stateOn(chain)
-    let refused = false
-    try {
-      buildSliceWalletAccountTargetCalls({
-        chainId: chain.chainId,
-        state,
-        target
-      })
-    } catch {
-      refused = true
-    }
-    if (!refused) fail("calls were built for a chain that isn't behind.")
+    const built = buildSliceWalletAccountTargetCalls({
+      chainId: chain.chainId,
+      recoveryMethods: [recovery],
+      state: await stateOn(chain),
+      target
+    })
+    if (!built.marked || built.operations.length !== 0)
+      fail("calls were built for a chain that is in line.")
   }
 
   // A change at the version the chain already holds: another target under
@@ -1488,6 +1623,856 @@ const scooter = await addDevice(0x16)
   }
   console.log(
     "✓ a device's first operation on each chain carried a change built from that chain's state (a removed device's uninstall, an unused approval's burn, the target's two markers): the relay admitted it and the sponsorship policy took it; the signed operation proved the target with no chain read and let the device apply it on the second chain; both reads of each chain's markers agree; a change at the version a chain holds was included and changed nothing"
+  )
+}
+
+// 6. Replayable changes through the target.
+{
+  const recovery = { permissionId: recoveryPermissionId, recoveryGuardians }
+  /** What the account is created with: how a reader knows its first root. */
+  const created = { recovery, root: rootCredential }
+  // One set of gas fields for every replayable operation here, within both
+  // chains' envelopes: whoever sends it pays the chain, not a bundler.
+  const gas = {
+    callGasLimit: 1_500_000n,
+    maxFeePerGas: 2_000_000_000n,
+    maxPriorityFeePerGas: 1_000_000_000n,
+    preVerificationGas: 300_000n,
+    verificationGasLimit: 2_000_000n
+  }
+  type Signer = {
+    approvals: SliceWalletDeviceApproval[]
+    credential: { credentialIdHash: Hex; publicKey: Hex }
+    key: Passkey
+    kind: "device" | "root"
+  }
+  const main: Signer = {
+    approvals: [],
+    credential: rootCredential,
+    key: rootKey,
+    kind: "root"
+  }
+  const signerOf = (device: Device): Signer => ({
+    approvals: [device.approval],
+    credential: device.credential,
+    key: device.key,
+    kind: "device"
+  })
+  /** The EntryPoint key a passkey signs its replayable changes on. */
+  const keyOf = (signer: Signer) =>
+    getSliceWalletRotationNonceKey(
+      signer.kind === "root"
+        ? { kind: "root" }
+        : {
+            kind: "permission",
+            permissionId: getSliceWalletDevicePermissionData(signer.credential)
+              .id
+          }
+    )
+
+  /** One read of a chain: what the target touches and what `passkeys` hold. */
+  const stateOn = (
+    chain: Target,
+    target: SliceWalletAccountTarget,
+    passkeys: Pick<Signer, "approvals" | "credential">[] = []
+  ) =>
+    readSliceWalletAccountState({
+      account,
+      chainId: chain.chainId,
+      client: chain.client,
+      scope: getSliceWalletAccountTargetScope({
+        passkeys: passkeys.map(({ approvals, credential }) => ({
+          approvals,
+          credential
+        })),
+        recoveryMethods: [recovery],
+        target
+      })
+    })
+  /**
+   * Where a chain stands against a target: what its markers say, and
+   * whether its state shows every field applied. Only the state says the
+   * chain is in line.
+   */
+  const standingOn = async (
+    chain: Target,
+    target: SliceWalletAccountTarget
+  ) => {
+    const state = await stateOn(chain, target)
+    const markers = getSliceWalletAccountTargetMarkers({
+      state,
+      targetHash: hashSliceWalletAccountTarget(target)
+    })
+    if (markers.floor !== 0n)
+      fail(`chain ${chain.chainId}'s install-nonce floor was raised.`)
+    return {
+      inLine: holdsSliceWalletAccountTarget({
+        creation: created,
+        recoveryMethods: [recovery],
+        state,
+        target
+      }),
+      marked: markers.holdsTarget === true,
+      version: Number(markers.version)
+    }
+  }
+  const expectStanding = async (
+    chain: Target,
+    target: SliceWalletAccountTarget,
+    expected: Awaited<ReturnType<typeof standingOn>>
+  ) => {
+    const got = await standingOn(chain, target)
+    if (
+      got.inLine !== expected.inLine ||
+      got.marked !== expected.marked ||
+      got.version !== expected.version
+    )
+      fail(
+        `chain ${chain.chainId} stands at ${JSON.stringify(got)} against version ${target.version}, not ${JSON.stringify(expected)}.`
+      )
+  }
+  /** Marked with the target, and every field of it applied. */
+  const expectHolds = (chain: Target, target: SliceWalletAccountTarget) =>
+    expectStanding(chain, target, {
+      inLine: true,
+      marked: true,
+      version: target.version
+    })
+
+  /**
+   * The next target: the row's with `change`, and the removed passkeys the
+   * home chains still need, which each chain's state says.
+   */
+  const nextTarget = async (
+    row: SliceWalletAccountTargetRow,
+    change: {
+      recovery?: null
+      removed?: Device[]
+      root?: Signer["credential"]
+    }
+  ) => {
+    const version = row.target.version + 1
+    const listed = parseSliceWalletAccountTarget({
+      ...row.target,
+      removed: [
+        ...row.target.removed,
+        ...(change.removed ?? []).map(({ credential }) => ({
+          approvalIndex: 0,
+          credentialIdHash: credential.credentialIdHash,
+          version
+        }))
+      ],
+      version
+    })
+    const kept = selectSliceWalletAccountTargetRemoved({
+      chains: await Promise.all(
+        chains.map(async (chain) => ({
+          chainId: chain.chainId,
+          state: await stateOn(chain, listed)
+        }))
+      ),
+      removed: listed.removed
+    })
+    if ("heldBy" in kept) return fail("the removed list is full.")
+    return parseSliceWalletAccountTarget({
+      ...listed,
+      ...(change.recovery === null ? { recovery: null } : {}),
+      ...(change.root === undefined ? {} : { root: change.root }),
+      removed: kept.removed
+    })
+  }
+
+  /**
+   * One chain's part of a change `signer` sends: what that chain's own
+   * state calls for, as the builder answers it, and the signer's next nonce
+   * there on its replayable key.
+   */
+  const planOn = async (
+    chain: Target,
+    target: SliceWalletAccountTarget,
+    signer: Signer,
+    own: SliceWalletAccountTargetCall[] = []
+  ) => {
+    const state = await stateOn(chain, target, [signer])
+    const built = buildSliceWalletAccountTargetCalls({
+      acting: signer.credential,
+      chainId: chain.chainId,
+      creation: created,
+      own,
+      recoveryMethods: [recovery],
+      state,
+      target
+    })
+    const [calls = [], ...more] = built.operations
+    if (more.length > 0 || !built.final)
+      return fail(`chain ${chain.chainId}'s change takes more than a batch.`)
+    const key = keyOf(signer)
+    const sequence = state.nonces.get(key)
+    if (sequence === undefined) return fail("a signer's key wasn't read.")
+    const nonce = (key << 64n) | sequence
+    return {
+      built,
+      // Empty where the chain needs nothing sent.
+      callData:
+        calls.length === 0
+          ? null
+          : encodeSliceWalletChangeCallData({ calls, nonce }),
+      calls,
+      chain,
+      nonce,
+      // Without the passkey's own calls and the two markers.
+      steps: built.calls.length
+    }
+  }
+  type Plan = Awaited<ReturnType<typeof planOn>>
+  /** Whether a batch ends with the target's two markers. */
+  const endsWithMarkers = ({ built, calls }: Plan) =>
+    calls.length >= 2 &&
+    calls.at(-2)?.data === built.markers[0].data &&
+    calls.at(-1)?.data === built.markers[1].data
+
+  let prompts = 0
+  /** A passkey's one signature of an operation's hash, as Kernel reads it. */
+  const signatureOf = async (signer: Signer, hash: Hex) => {
+    prompts += 1
+    const assertion = await assertionOf(signer.key, hash)
+    return signer.kind === "root"
+      ? assertion
+      : encodeKernelPermissionSignature({
+          policySignatures: ["0x"],
+          signerSignature: assertion
+        })
+  }
+  /**
+   * A chain's operation as the app prepares and signs one: the SDK's
+   * preparer, for that chain's gas group.
+   */
+  const signFor = async (
+    signer: Signer,
+    plan: Pick<Plan, "calls" | "chain" | "nonce">
+  ): Promise<SliceWalletReplayableUserOperation> => {
+    const [group, ...others] = await prepareSliceWalletAccountChange({
+      account,
+      calls: plan.calls,
+      chainIds: [plan.chain.chainId],
+      estimateGas: async () => gas,
+      nonce: plan.nonce
+    })
+    if (group === undefined || others.length > 0)
+      return fail("one chain is one gas group.")
+    return {
+      ...group.userOperation,
+      signature: await signatureOf(signer, group.hash)
+    }
+  }
+  /**
+   * Sends a signed replayable operation on a chain as anyone may: `handleOps`
+   * from an account that holds none of the account's keys. Whether the
+   * P-256 precompile checks the passkey is the chain's, outside the hash.
+   */
+  const sendOn = (
+    chain: Target,
+    userOperation: SliceWalletReplayableUserOperation,
+    payer = broadcaster
+  ) =>
+    createSliceWalletEoaRotationPayer({
+      account,
+      chainId: chain.chainId,
+      client: chain.client,
+      walletClient: chain.walletOf(payer)
+    }).submit({
+      ...userOperation,
+      signature: adaptSliceWalletReplayableSignature({
+        chainId: chain.chainId,
+        signature: userOperation.signature
+      })
+    })
+  const ranOn = async (
+    chain: Target,
+    userOperation: SliceWalletReplayableUserOperation
+  ) => {
+    if (!(await sendOn(chain, userOperation)).success)
+      fail(`a change's calls reverted on chain ${chain.chainId}.`)
+  }
+
+  /** The row a change writes: its target, and one signed operation of it. */
+  const rowOf = (
+    signer: Signer,
+    target: SliceWalletAccountTarget,
+    userOperation: Parameters<
+      typeof buildSliceWalletAccountTargetProof
+    >[0]["userOperation"],
+    chainId: number | null = null
+  ): SliceWalletAccountTargetRow => {
+    // As the registry and a browser keep it: read back from JSON.
+    const proof = parseSliceWalletAccountTargetProof(
+      JSON.parse(
+        JSON.stringify(
+          serializeSliceWalletAccountTargetProof(
+            buildSliceWalletAccountTargetProof({
+              chainId,
+              signer: { ...signer.credential, kind: signer.kind },
+              userOperation
+            })
+          )
+        )
+      )
+    )
+    if (!verifySliceWalletAccountTargetProof({ idOrigin, proof, target }))
+      fail(`version ${target.version}'s operation doesn't prove its target.`)
+    return { proof, target }
+  }
+  /** What the rule answers a passkey about to act on a chain. */
+  const decide = async (
+    chain: Target,
+    row: SliceWalletAccountTargetRow,
+    acting: Signer,
+    signerApprovals: SliceWalletDeviceApproval[] = []
+  ) => {
+    const action = resolveSliceWalletAccountTargetAction({
+      acting,
+      creation: created,
+      creationRoot: rootCredential,
+      idOrigin,
+      recoveryMethods: [recovery],
+      row,
+      signerApprovals,
+      state: await stateOn(chain, row.target, [
+        acting,
+        { approvals: signerApprovals, credential: row.proof.signer }
+      ])
+    })
+    if (action.apply) return action.marked ? "apply, marked" : "apply"
+    return action.reason === "not_above_version"
+      ? action.inLine
+        ? "in line"
+        : "stale"
+      : action.reason
+  }
+  const expectDecision = async (
+    expected: string,
+    ...asked: Parameters<typeof decide>
+  ) => {
+    const got = await decide(...asked)
+    if (got !== expected)
+      fail(
+        `the rule says "${got}" on chain ${asked[0].chainId} for version ${asked[1].target.version}, not "${expected}".`
+      )
+  }
+  const installed = async (chain: Target, device: Device) =>
+    (await device.stateOn(chain)).installed
+  const asPhone = signerOf(phone)
+
+  const first = stored ?? fail("the account has no first target.")
+
+  // 6.1 The main passkey removes the tablet. Chain A holds it since its
+  // first operation there; on chain B its approval was burned unused.
+  await expectAction(undeployedChain, tablet, "enable")
+  if ((await send(undeployedChain, tablet)).mode !== 0x0c)
+    fail("the tablet's first operation on chain A wasn't an enabling one.")
+  const second = await nextTarget(first, { removed: [tablet] })
+  // Neither chain holds anything of the first target's two removals: they
+  // are listed no longer.
+  if (second.removed.length !== 1) fail("the removed list kept an old entry.")
+  const [onA, onB] = [
+    await planOn(undeployedChain, second, main),
+    await planOn(deployedChain, second, main)
+  ]
+  // Chain A: the tablet's uninstall and the markers. Chain B: the markers.
+  if (onA.steps !== 2 || onB.steps !== 0 || onA.nonce !== onB.nonce)
+    fail("the two chains' parts of the removal aren't what their states say.")
+  if (onA.callData === onB.callData)
+    fail("two chains in different states were given the same calls.")
+  const signedSecond = {
+    a: await signFor(main, onA),
+    b: await signFor(main, onB)
+  }
+  // Their calls differ, so their hashes do: one signature can't serve both.
+  if (
+    prompts !== 2 ||
+    getSliceWalletReplayableOperationHash(signedSecond.a) ===
+      getSliceWalletReplayableOperationHash(signedSecond.b)
+  )
+    fail("one signature covered two chains' different calls.")
+  // The row is written before anything is sent. Either operation proves the
+  // target, and neither proves the one before it.
+  const secondRow = rowOf(main, second, signedSecond.a)
+  rowOf(main, second, signedSecond.b)
+  if (
+    verifySliceWalletAccountTargetProof({
+      idOrigin,
+      proof: secondRow.proof,
+      target: first.target
+    })
+  )
+    fail("a change's operation proves the target before it.")
+  for (const chain of chains)
+    await expectDecision("apply", chain, secondRow, asPhone)
+  await ranOn(undeployedChain, signedSecond.a)
+  await ranOn(deployedChain, signedSecond.b)
+  for (const chain of chains) {
+    await expectHolds(chain, second)
+    await expectDecision("in line", chain, secondRow, asPhone)
+    if (await installed(chain, tablet))
+      fail(`chain ${chain.chainId} still holds the tablet.`)
+  }
+  console.log(
+    "✓ the main passkey's replayable change set a target on two chains in different states: each chain's calls came from its own state, so it took two operations and two signatures, sent by an account with none of the account's keys; each chain's markers and state read back in line, and either signed operation proves the target with no chain read"
+  )
+
+  // 6.2 The scooter, a device both chains hold, removes the watch, which
+  // both hold too: the same calls at the same nonce, one cohort.
+  const third = await nextTarget(secondRow, { removed: [watch] })
+  const scooterSigner = signerOf(scooter)
+  const [cohort, other] = [
+    await planOn(undeployedChain, third, scooterSigner),
+    await planOn(deployedChain, third, scooterSigner)
+  ]
+  if (
+    cohort.callData === null ||
+    cohort.steps !== 2 ||
+    cohort.callData !== other.callData ||
+    cohort.nonce !== other.nonce
+  )
+    fail("two chains in the same state weren't given the same calls.")
+  // The SDK's preparer signs nothing for a development chain and a
+  // production one together, and this run's chains are one of each.
+  const together = await prepareSliceWalletAccountChange({
+    account,
+    calls: cohort.calls,
+    chainIds: chains.map(({ chainId }) => chainId),
+    estimateGas: async () => gas,
+    nonce: cohort.nonce
+  }).then(
+    () => null,
+    (error: Error) => error.message
+  )
+  if (together === null || !together.includes("development and production"))
+    fail(`the preparer grouped a development chain with chain 10: ${together}`)
+  // So the operation is put together here: Kernel's hash names no chain.
+  const unsigned = {
+    ...gas,
+    callData: cohort.callData ?? "0x",
+    nonce: cohort.nonce,
+    sender: account,
+    signature: "0x"
+  } satisfies SliceWalletReplayableUserOperation
+  const before = prompts
+  const signedThird = {
+    ...unsigned,
+    signature: await signatureOf(
+      scooterSigner,
+      getSliceWalletReplayableOperationHash(unsigned)
+    )
+  }
+  const thirdRow = rowOf(scooterSigner, third, signedThird)
+  for (const chain of chains) {
+    await expectDecision("apply", chain, thirdRow, asPhone, [scooter.approval])
+    await ranOn(chain, signedThird)
+    await expectHolds(chain, third)
+    if (await installed(chain, watch))
+      fail(`chain ${chain.chainId} still holds the watch.`)
+  }
+  if (prompts !== before + 1) fail("the device signed more than once.")
+  console.log(
+    "✓ a device's replayable change set the next target on both chains with one signature: their states called for the same calls at the same nonce, and the signed operation proves the target as a device's"
+  )
+
+  // 6.3 A removed passkey on a chain its removal missed. The main passkey
+  // removes the drone, which both chains hold, and only chain A is reached.
+  const drone = await addDevice(0x1a)
+  for (const chain of chains) await send(chain, drone)
+  const fourth = await nextTarget(thirdRow, { removed: [drone] })
+  const signedFourth = await signFor(
+    main,
+    await planOn(undeployedChain, fourth, main)
+  )
+  const fourthRow = rowOf(main, fourth, signedFourth)
+  await ranOn(undeployedChain, signedFourth)
+  await expectHolds(undeployedChain, fourth)
+  await expectStanding(deployedChain, fourth, {
+    inLine: false,
+    marked: false,
+    version: 3
+  })
+  if (
+    (await installed(undeployedChain, drone)) ||
+    !(await installed(deployedChain, drone))
+  )
+    fail("the drone isn't removed on chain A alone.")
+  // The next honest use of chain B would bring it to the fourth target.
+  await expectDecision("apply", deployedChain, fourthRow, asPhone)
+  // Chain B still answers to the drone, which signs a target of its own
+  // there: the fourth without its removal. The registry refuses a removed
+  // signer; this is the row one that colluded with it would serve.
+  const fifth = parseSliceWalletAccountTarget({
+    ...fourth,
+    removed: fourth.removed.filter(
+      ({ credentialIdHash }) =>
+        credentialIdHash !== drone.credential.credentialIdHash
+    ),
+    version: 5
+  })
+  const droneSigner = signerOf(drone)
+  const fifthRow = await (async () => {
+    const own = await planOn(deployedChain, fifth, droneSigner)
+    if (own.calls.length !== 2 || !endsWithMarkers(own))
+      return fail("the drone's target takes more than its markers.")
+    const { bundler, deviceAccount } = await drone.on(deployedChain, {})
+    const prepared = await bundler.prepareUserOperation({
+      calls: [...own.calls]
+    })
+    const signed = {
+      ...prepared,
+      signature: await deviceAccount.signUserOperation(prepared)
+    }
+    const receipt = await bundler.waitForUserOperationReceipt({
+      hash: await bundler.sendUserOperation(signed)
+    })
+    if (!receipt.success) fail("the drone's own target didn't run on chain B.")
+    return rowOf(droneSigner, fifth, signed, deployedChain.chainId)
+  })()
+  await expectHolds(deployedChain, fifth)
+  // An honest device takes the row to no chain where its signer has no say:
+  // chain A no longer holds the drone, and its approval is spent there.
+  for (const device of [phone, scooter])
+    await expectDecision(
+      "signer_without_authority",
+      undeployedChain,
+      fifthRow,
+      signerOf(device),
+      [drone.approval]
+    )
+  await expectDecision("in line", deployedChain, fifthRow, asPhone, [
+    drone.approval
+  ])
+  await expectHolds(undeployedChain, fourth)
+  console.log(
+    "✓ a removed passkey a chain still held signed a target of its own there, and the rule gave it to no device on the chain that had removed it: its signer has no say there"
+  )
+
+  // 6.4 A chain two targets behind. The main passkey removes the drone
+  // again, a passkey nobody used, and the account's recovery, and again only
+  // one chain is reached: chain B, which the drone's target left at 5.
+  const unused = await addDevice(0x1b)
+  const sixth = await nextTarget(fifthRow, {
+    recovery: null,
+    removed: [drone, unused]
+  })
+  // Chain B still holds the drone, and both chains the unused approval.
+  if (sixth.removed.length !== 2 || sixth.recovery !== null)
+    fail("the sixth target isn't the change the main passkey made.")
+  const sixthOnB = await planOn(deployedChain, sixth, main)
+  // The drone's uninstall, the unused approval's burn, recovery's uninstall.
+  if (sixthOnB.steps !== 6) fail("chain B's part isn't what its state says.")
+  const signedSixth = await signFor(main, sixthOnB)
+  const sixthRow = rowOf(main, sixth, signedSixth)
+  await ranOn(deployedChain, signedSixth)
+  await expectHolds(deployedChain, sixth)
+  const holdsRecovery = async (chain: Target) =>
+    (await stateOn(chain, sixth)).permissions.get(
+      recoveryPermissionId.toLowerCase()
+    )?.installed
+  if (
+    (await installed(deployedChain, drone)) ||
+    (await holdsRecovery(deployedChain))
+  )
+    fail("chain B isn't in the sixth target's settings.")
+  await expectAction(deployedChain, unused, "approval_spent")
+  // Chain A never took the fifth and has not seen the sixth.
+  await expectStanding(undeployedChain, sixth, {
+    inLine: false,
+    marked: false,
+    version: 4
+  })
+  if ((await standingOn(undeployedChain, fifth)).marked)
+    fail("chain A is marked with a target it never took.")
+  // The phone acts there for a reason of its own: it adds a passkey. The
+  // rule says apply, and what chain A lacks rides in that one operation.
+  await expectDecision("apply", undeployedChain, sixthRow, asPhone)
+  const guest = await addDevice(0x1c)
+  const folded = await planOn(undeployedChain, sixth, asPhone, [
+    {
+      data: encodeKernelInstallPackagesCall(guest.packages),
+      to: account,
+      value: 0n
+    }
+  ])
+  // The unused approval's burn, recovery's uninstall, the phone's own call
+  // and the markers. Chain A removed the drone already.
+  if (
+    folded.steps !== 4 ||
+    folded.calls.length !== 7 ||
+    !endsWithMarkers(folded)
+  )
+    fail("chain A's part isn't the difference between it and the target.")
+  const sent = relayed.length
+  if ((await send(undeployedChain, phone, folded.calls)).mode !== 0x00)
+    fail("the phone's operation on chain A wasn't a plain one.")
+  if (
+    relayed
+      .slice(sent)
+      .filter(({ method }) => method === "eth_sendUserOperation").length !== 1
+  )
+    fail("bringing chain A to the target took more than one operation.")
+  await expectHolds(undeployedChain, sixth)
+  // The target it skipped left no mark of its own there.
+  if ((await standingOn(undeployedChain, fifth)).marked)
+    fail("chain A is marked with a target it never took.")
+  if (
+    !(await installed(undeployedChain, guest)) ||
+    (await holdsRecovery(undeployedChain))
+  )
+    fail("chain A isn't in the sixth target's settings.")
+  await expectAction(undeployedChain, unused, "approval_spent")
+  console.log(
+    "✓ a chain two targets behind was brought to the latest by the next device that acted there: the rule said apply, and the calls rode in the device's own operation, one signature; the target it had skipped left no mark"
+  )
+
+  // 6.5 An older target under a new signature. Both chains hold the sixth:
+  // the rule and the builder leave them alone, and an operation that names
+  // the third all the same is included and changes nothing.
+  const late = await addDevice(0x1d)
+  for (const chain of chains) {
+    await expectDecision("in line", chain, sixthRow, asPhone)
+    await expectDecision("stale", chain, thirdRow, asPhone, [scooter.approval])
+    const nothing = await planOn(chain, sixth, main)
+    if (nothing.calls.length !== 0 || !nothing.built.marked)
+      fail("calls were built for a chain that is in line.")
+    const stale = await signFor(main, {
+      calls: [
+        {
+          data: encodeKernelInstallPackagesCall(late.packages),
+          to: account,
+          value: 0n
+        },
+        ...buildSliceWalletAccountTargetMarkerCalls({
+          account,
+          targetHash: hashSliceWalletAccountTarget(third),
+          version: third.version
+        })
+      ],
+      chain,
+      nonce: nothing.nonce
+    })
+    // Included and charged, its nonce spent, and nothing it called ran.
+    if ((await sendOn(chain, stale)).success)
+      fail(`an older target's change ran on chain ${chain.chainId}.`)
+    if (await installed(chain, late))
+      fail(`a stale change installed a passkey on chain ${chain.chainId}.`)
+    await expectHolds(chain, sixth)
+  }
+  console.log(
+    "✓ a replayable change that named an older target was included on each chain and changed nothing: Kernel reverted its batch at the version marker"
+  )
+
+  // 6.6 A replayable operation is every chain's, and a chain's markers say
+  // only that some batch naming the target ran there. The main passkey
+  // removes the kite, which chain A holds; on chain B its approval was
+  // burned unused, so chain B's part is the markers alone.
+  const kite = await addDevice(0x1e)
+  await send(undeployedChain, kite)
+  await send(
+    deployedChain,
+    phone,
+    buildSliceWalletDeviceApprovalBurnCalls({
+      account,
+      state: await kite.stateOn(deployedChain)
+    })
+  )
+  const seventh = await nextTarget(sixthRow, { removed: [kite] })
+  const [kiteOnA, kiteOnB] = [
+    await planOn(undeployedChain, seventh, main),
+    await planOn(deployedChain, seventh, main)
+  ]
+  if (
+    kiteOnA.steps !== 2 ||
+    kiteOnB.steps !== 0 ||
+    kiteOnA.nonce !== kiteOnB.nonce
+  )
+    fail("the kite's removal isn't two operations at one nonce.")
+  const signedSeventh = {
+    a: await signFor(main, kiteOnA),
+    b: await signFor(main, kiteOnB)
+  }
+  const seventhRow = rowOf(main, seventh, signedSeventh.b)
+  await ranOn(deployedChain, signedSeventh.b)
+  await expectHolds(deployedChain, seventh)
+  // Chain B's operation is public now. A stranger sends it to chain A
+  // before chain A's own: the signature is good there, at the same nonce.
+  if (!(await sendOn(undeployedChain, signedSeventh.b, stranger)).success)
+    fail("chain B's operation didn't run on chain A.")
+  // Chain A is marked with the target and still holds the kite: the read
+  // says it is not in line, whatever its markers say.
+  await expectStanding(undeployedChain, seventh, {
+    inLine: false,
+    marked: true,
+    version: 7
+  })
+  if (!(await installed(undeployedChain, kite)))
+    fail("chain A no longer holds the kite.")
+  // Its own operation, signed at the nonce the other one spent, never runs.
+  const dead = await sendOn(undeployedChain, signedSeventh.a).then(
+    () => null,
+    (error: Error) => error.message
+  )
+  if (dead === null) fail("chain A's own operation ran after all.")
+  // The rule still says apply, and the builder gives what is missing with
+  // no markers: set again, they would revert the batch.
+  await expectDecision("apply, marked", undeployedChain, seventhRow, asPhone)
+  await expectDecision("apply, marked", undeployedChain, seventhRow, main)
+  const repair = await planOn(undeployedChain, seventh, main)
+  if (
+    !repair.built.marked ||
+    repair.calls.length !== 2 ||
+    repair.steps !== 2 ||
+    endsWithMarkers(repair) ||
+    repair.calls.some(({ data }) =>
+      repair.built.markers.some((marker) => marker.data === data)
+    )
+  )
+    fail("the repair isn't the kite's uninstall alone, with no markers.")
+  // One more signature, for chain A alone.
+  const beforeRepair = prompts
+  await ranOn(undeployedChain, await signFor(main, repair))
+  if (prompts !== beforeRepair + 1) fail("the repair took more than a prompt.")
+  for (const chain of chains) {
+    await expectHolds(chain, seventh)
+    await expectDecision("in line", chain, seventhRow, asPhone)
+    if (await installed(chain, kite))
+      fail(`chain ${chain.chainId} still holds the kite.`)
+    if ((await planOn(chain, seventh, main)).calls.length !== 0)
+      fail(`chain ${chain.chainId} is in line and was given calls.`)
+  }
+  console.log(
+    "✓ a stranger sent the batch built for a chain that needed the target's markers alone to a chain that still held the removed passkey: that chain was marked with the target and read as not in line, its own operation at that nonce was dead, the rule said apply and the builder gave the uninstall with no markers; one more signature removed the passkey, and the chain then read in line and was given nothing more"
+  )
+
+  // 6.7 A device makes itself the main passkey, and a removal a chain's
+  // markers say it took. The scooter removes the gull as the main passkey
+  // removed the kite, and the same stranger marks chain A with that target:
+  // chain A stands at version 8, the entry's own, and still holds the gull.
+  const gull = await addDevice(0x20)
+  await send(undeployedChain, gull)
+  await send(
+    deployedChain,
+    phone,
+    buildSliceWalletDeviceApprovalBurnCalls({
+      account,
+      state: await gull.stateOn(deployedChain)
+    })
+  )
+  const eighth = await nextTarget(seventhRow, { removed: [gull] })
+  const [gullOnA, gullOnB] = [
+    await planOn(undeployedChain, eighth, scooterSigner),
+    await planOn(deployedChain, eighth, scooterSigner)
+  ]
+  if (
+    gullOnA.steps !== 2 ||
+    gullOnB.steps !== 0 ||
+    gullOnA.nonce !== gullOnB.nonce
+  )
+    fail("the gull's removal isn't two operations at one nonce.")
+  const signedEighth = await signFor(scooterSigner, gullOnB)
+  const eighthRow = rowOf(scooterSigner, eighth, signedEighth)
+  await ranOn(deployedChain, signedEighth)
+  await expectHolds(deployedChain, eighth)
+  if (!(await sendOn(undeployedChain, signedEighth, stranger)).success)
+    fail("chain B's operation didn't run on chain A.")
+  await expectStanding(undeployedChain, eighth, {
+    inLine: false,
+    marked: true,
+    version: 8
+  })
+  // The scooter names itself the main passkey. The gull stays listed: chain
+  // A's state still holds it, whatever version chain A is marked with.
+  const ninth = await nextTarget(eighthRow, { root: scooter.credential })
+  if (
+    ninth.removed.length !== 1 ||
+    ninth.removed[0]?.version !== 8 ||
+    ninth.root.publicKey !== scooter.credential.publicKey.toLowerCase()
+  )
+    fail("the ninth target isn't the scooter's promotion with the gull.")
+  // Chain B, from the scooter itself: the root's replacement, its own
+  // device permission's uninstall, the markers.
+  const promotion = await planOn(deployedChain, ninth, scooterSigner)
+  if (
+    promotion.steps !== 4 ||
+    promotion.built.rootLeft ||
+    !endsWithMarkers(promotion)
+  )
+    fail("the scooter's promotion on chain B isn't what its state says.")
+  const signedNinth = await signFor(scooterSigner, promotion)
+  const ninthRow = rowOf(scooterSigner, ninth, signedNinth)
+  await ranOn(deployedChain, signedNinth)
+  await expectHolds(deployedChain, ninth)
+  // Chain A, from the phone: a device there, while the chain's root is the
+  // one the account was created with. It applies the gull's removal, which
+  // the state calls for on a chain marked at the entry's version, with the
+  // markers, and leaves the root to the scooter.
+  await expectDecision("apply", undeployedChain, ninthRow, asPhone, [
+    scooter.approval
+  ])
+  const others = await planOn(undeployedChain, ninth, asPhone)
+  if (
+    !others.built.rootLeft ||
+    others.built.marked ||
+    others.steps !== 2 ||
+    !endsWithMarkers(others)
+  )
+    fail("the phone's part on chain A isn't the gull's uninstall and markers.")
+  if ((await send(undeployedChain, phone, others.calls)).mode !== 0x00)
+    fail("the phone's operation on chain A wasn't a plain one.")
+  if (await installed(undeployedChain, gull))
+    fail("chain A still holds the gull.")
+  // Marked with the ninth target and behind on its root alone: a device
+  // has nothing more to send there.
+  await expectStanding(undeployedChain, ninth, {
+    inLine: false,
+    marked: true,
+    version: 9
+  })
+  await expectDecision("apply, marked", undeployedChain, ninthRow, asPhone, [
+    scooter.approval
+  ])
+  const nothingLeft = await planOn(undeployedChain, ninth, asPhone)
+  if (nothingLeft.calls.length !== 0 || !nothingLeft.built.rootLeft)
+    fail("a device was given calls for a chain behind on its root alone.")
+  // The scooter, the target's root, sets the root there with no markers.
+  await expectDecision(
+    "apply, marked",
+    undeployedChain,
+    ninthRow,
+    scooterSigner,
+    [scooter.approval]
+  )
+  const rootStep = await planOn(undeployedChain, ninth, scooterSigner)
+  if (
+    !rootStep.built.marked ||
+    rootStep.built.rootLeft ||
+    rootStep.steps !== 4 ||
+    rootStep.calls.length !== 4 ||
+    endsWithMarkers(rootStep)
+  )
+    fail("the scooter's part on chain A isn't the root step alone.")
+  if ((await send(undeployedChain, scooter, rootStep.calls)).mode !== 0x00)
+    fail("the scooter's operation on chain A wasn't a plain one.")
+  for (const chain of chains) {
+    await expectHolds(chain, ninth)
+    await expectDecision("in line", chain, ninthRow, asPhone)
+    const { root } = await stateOn(chain, ninth)
+    if (
+      root.publicKey === null ||
+      `0x04${root.publicKey.x.toString(16).padStart(64, "0")}${root.publicKey.y.toString(16).padStart(64, "0")}` !==
+        scooter.credential.publicKey.toLowerCase()
+    )
+      fail(`chain ${chain.chainId}'s root is not the scooter's passkey.`)
+    // The scooter is the root now, and a device no longer.
+    if (await installed(chain, scooter))
+      fail(`chain ${chain.chainId} still holds the scooter as a device.`)
+  }
+  console.log(
+    "✓ a device made itself the main passkey: on the chain it reached itself its one operation replaced the root; on the other a device applied the rest with the markers and left the root (a removal the chain's state called for though its markers stood at the entry's version), was then given nothing more, and the new main passkey set the root there with no markers; both chains read in line"
   )
 }
 

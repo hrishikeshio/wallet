@@ -7,6 +7,12 @@ import {
   maxUint256,
   zeroAddress
 } from "viem"
+import { readSliceWalletAccountTargetMarkers } from "./protocol/accountTargetMarkers"
+import {
+  classifySliceSmartAccountCall,
+  getSliceSmartAccountCalls
+} from "./protocol/execution"
+import { maxAcceptedSliceCallsPerBatch } from "./protocol/execution/utils/sliceUserOperationLimits"
 import type { SliceSmartAccountCall } from "./protocol/types"
 import type { SliceWalletTransferIntent } from "./types/transfer"
 
@@ -49,4 +55,58 @@ export const decodeSliceWalletTransferCall = ({
   } catch {
     return null
   }
+}
+
+/**
+ * The one transfer a send's batch makes, or null for any other batch. A
+ * send's batch is one of two shapes:
+ *
+ * - the transfer alone;
+ * - the transfer with what brings the chain to the account's target folded
+ *   in: calls of account administration that move no value, then the
+ *   transfer, then the target's two markers
+ *   (`readSliceWalletAccountTargetMarkers`), within one batch
+ *   (`maxAcceptedSliceCallsPerBatch`).
+ *
+ * Anything else is refused: no transfer, two of them, a call of any other
+ * kind, administration after the transfer, or administration without the
+ * markers that name what it leads to. A reviewed send and the relay that
+ * forwards it read the batch here, so both take the same two shapes.
+ */
+export const getSliceWalletSendTransferCall = ({
+  callData,
+  chainId,
+  sender
+}: {
+  callData: `0x${string}`
+  chainId: number
+  sender: `0x${string}`
+}): {
+  call: SliceSmartAccountCall
+  intent: SliceWalletTransferIntent
+} | null => {
+  const calls = getSliceSmartAccountCalls(callData)
+  if (calls === null || calls.length > maxAcceptedSliceCallsPerBatch)
+    return null
+  const folded = calls.length > 1
+  // The transfer is the batch, or the call before the two markers.
+  const call = folded ? calls.at(-3) : calls[0]
+  if (call === undefined) return null
+  if (
+    folded &&
+    (readSliceWalletAccountTargetMarkers({ account: sender, callData }) ===
+      null ||
+      !calls.slice(0, -3).every(
+        (administration) =>
+          administration.value === 0n &&
+          classifySliceSmartAccountCall(administration, {
+            allowAccountAdministration: true,
+            chainId,
+            sender
+          }) === "account"
+      ))
+  )
+    return null
+  const intent = decodeSliceWalletTransferCall({ call, chainId })
+  return intent === null ? null : { call, intent }
 }

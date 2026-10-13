@@ -49,12 +49,9 @@ import type {
   SliceWalletAccountTargetRecovery,
   SliceWalletAccountTargetRemoved,
   SliceWalletAccountTargetSigner,
-  SliceWalletAccountTargetStopped,
   SliceWalletAccountTargetUserOperation
 } from "./types/accountTarget"
 
-/** The most recovery requests a target ends. */
-export const sliceWalletAccountTargetStoppedLimit = 8
 /** The most removed device passkeys a target lists. */
 export const sliceWalletAccountTargetRemovedLimit = 16
 
@@ -71,7 +68,6 @@ const maximumSignatureSize = 8_192
 const maximumFactoryDataSize = 8_192
 const maximumPaymasterDataSize = 2_048
 
-const maximumRequestKey = 0xffff
 const uint128 = (1n << 128n) - 1n
 const uint256 = (1n << 256n) - 1n
 
@@ -180,11 +176,8 @@ const readList = (value: unknown, limit: number, name: string) => {
  * A target read from JSON, in its canonical form, with every bound checked.
  * It throws on anything else: another key anywhere, a version that is not
  * an integer from 1, a root that is not a passkey, a recovery whose id is
- * no setup of its guardians, more than 8 stopped requests or 16 removed
- * passkeys, a stopped request of another permission than the target's
- * recovery (so none without a recovery), a request key outside 1 to 65,535,
- * a removal dated after the target, or the same request or the same
- * passkey's approval listed twice.
+ * no setup of its guardians, more than 16 removed passkeys, a removal dated
+ * after the target, or the same passkey's approval listed twice.
  *
  * It says the target is well formed, not that anyone signed it:
  * `verifySliceWalletAccountTargetProof` does.
@@ -194,7 +187,7 @@ export const parseSliceWalletAccountTarget = (
 ): SliceWalletAccountTarget => {
   const record = readRecord(
     value,
-    ["account", "recovery", "removed", "root", "stopped", "version"],
+    ["account", "recovery", "removed", "root", "version"],
     "A target"
   )
   const { version } = record
@@ -208,45 +201,6 @@ export const parseSliceWalletAccountTarget = (
   )
   const recovery =
     record.recovery === null ? null : readRecovery(record.recovery)
-
-  const stopped = readList(
-    record.stopped,
-    sliceWalletAccountTargetStoppedLimit,
-    "A target's stopped requests"
-  )
-    .map((entry): SliceWalletAccountTargetStopped => {
-      const request = readRecord(
-        entry,
-        ["permissionId", "requestKey"],
-        "A stopped request"
-      )
-      const permissionId = readHex(
-        request.permissionId,
-        4,
-        "A stopped request's permission id"
-      )
-      const { requestKey } = request
-      if (
-        typeof requestKey !== "number" ||
-        !Number.isInteger(requestKey) ||
-        requestKey < 1 ||
-        requestKey > maximumRequestKey
-      )
-        throw new Error("A stopped request's key is 1 to 65,535.")
-      // A request dies with its permission: only the current one's count.
-      if (permissionId !== recovery?.permissionId)
-        throw new Error(
-          "A stopped request is not of the target's recovery method."
-        )
-      return { permissionId, requestKey }
-    })
-    .sort((left, right) => compare(left.requestKey, right.requestKey))
-  if (
-    stopped.some(
-      ({ requestKey }, index) => stopped[index - 1]?.requestKey === requestKey
-    )
-  )
-    throw new Error("A target stops the same request twice.")
 
   const removed = readList(
     record.removed,
@@ -303,7 +257,6 @@ export const parseSliceWalletAccountTarget = (
       rootRecord.publicKey,
       "A target's root"
     ),
-    stopped,
     version
   }
 }
@@ -332,15 +285,12 @@ const hashOf = (
  *     bytes32 root.credentialIdHash,
  *     bytes   root.publicKey,
  *     bytes32 recoveryHash,
- *     bytes32 stoppedHash,
  *     bytes32 removedHash))
  *
  * - `recoveryHash`: 32 zero bytes for no recovery, else
  *   `keccak256(abi.encode(bytes4 permissionId, address[] guardians,
  *   uint24[] weights, uint24 threshold))`, the guardians in ascending
  *   address order.
- * - `stoppedHash`: `keccak256(abi.encode((bytes4 permissionId, uint16
- *   requestKey)[]))`, in ascending `requestKey`.
  * - `removedHash`: `keccak256(abi.encode((bytes32 credentialIdHash, uint32
  *   approvalIndex, uint64 version)[]))`, in ascending `credentialIdHash`,
  *   then `approvalIndex`.
@@ -348,7 +298,7 @@ const hashOf = (
 export const hashSliceWalletAccountTarget = (
   target: SliceWalletAccountTarget
 ) => {
-  const { account, recovery, removed, root, stopped, version } =
+  const { account, recovery, removed, root, version } =
     parseSliceWalletAccountTarget(target)
   const recoveryHash =
     recovery === null
@@ -367,18 +317,6 @@ export const hashSliceWalletAccountTarget = (
             recovery.recoveryGuardians.threshold
           ]
         )
-  const stoppedHash = hashOf(
-    [
-      {
-        components: [
-          { name: "permissionId", type: "bytes4" },
-          { name: "requestKey", type: "uint16" }
-        ],
-        type: "tuple[]"
-      }
-    ],
-    [stopped]
-  )
   const removedHash = hashOf(
     [
       {
@@ -400,7 +338,6 @@ export const hashSliceWalletAccountTarget = (
       { type: "bytes32" },
       { type: "bytes" },
       { type: "bytes32" },
-      { type: "bytes32" },
       { type: "bytes32" }
     ],
     [
@@ -410,7 +347,6 @@ export const hashSliceWalletAccountTarget = (
       root.credentialIdHash,
       root.publicKey,
       recoveryHash,
-      stoppedHash,
       removedHash
     ]
   )

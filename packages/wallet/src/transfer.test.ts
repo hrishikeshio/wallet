@@ -16,10 +16,17 @@ import {
 } from "viem/account-abstraction"
 import { encodeKernelCalls } from "./kernel/execution"
 import { sliceWalletEntryPoint } from "./protocol"
+import { buildSliceWalletAccountTargetMarkerCalls } from "./protocol/accountTargetMarkers"
+import {
+  encodeSliceWalletDeviceApprovalBurnCall,
+  getSliceWalletDevicePermissionData
+} from "./protocol/devicePermission"
+import { encodeKernelPermissionUninstallCalls } from "./protocol/kernel"
 import {
   createSliceWalletTransferIdentity,
   reconcileSliceWalletTransferReceipt
 } from "./transfer"
+import { getSliceWalletSendTransferCall } from "./transferCall"
 
 const account = getAddress("0x1000000000000000000000000000000000000001")
 const recipient = getAddress("0x2000000000000000000000000000000000000002")
@@ -309,5 +316,133 @@ describe("transfer receipt", () => {
     })
     expect(relabelled.reviewHash).not.toBe(tokenIdentity.reviewHash)
     expect(relabelled.userOperationHash).toBe(tokenIdentity.userOperationHash)
+  })
+})
+
+describe("a send's batch", () => {
+  const chainId = 31337
+  const transfer = { data: "0x", to: recipient, value: 25n } as const
+  const tokenTransfer = {
+    data: encodeFunctionData({
+      abi: erc20Abi,
+      args: [recipient, 7n],
+      functionName: "transfer"
+    }),
+    to: getAddress("0x4000000000000000000000000000000000000004"),
+    value: 0n
+  }
+  const markers = buildSliceWalletAccountTargetMarkerCalls({
+    account,
+    targetHash: `0x${"5a".repeat(32)}`,
+    version: 3
+  })
+  const removed = {
+    credentialIdHash: `0x${"d2".repeat(32)}`,
+    publicKey: `0x04${"11".repeat(64)}`
+  } as const
+  // What brings a chain to the account's target: a removed passkey's
+  // uninstall and its approval's burn.
+  const administration = [
+    ...encodeKernelPermissionUninstallCalls(
+      account,
+      getSliceWalletDevicePermissionData(removed)
+    ),
+    encodeSliceWalletDeviceApprovalBurnCall({
+      account,
+      permissionId: getSliceWalletDevicePermissionData(removed).id
+    })
+  ]
+  const read = (calls: Parameters<typeof encodeKernelCalls>[0]) =>
+    getSliceWalletSendTransferCall({
+      callData: encodeKernelCalls(calls),
+      chainId,
+      sender: account
+    })
+
+  it("is the transfer alone, or the transfer between the target's calls and its markers", () => {
+    expect(read([transfer])?.intent).toEqual({
+      amountRaw: "25",
+      asset: { chainId, type: "native" },
+      recipient
+    })
+    expect(read([...administration, transfer, ...markers])?.intent).toEqual({
+      amountRaw: "25",
+      asset: { chainId, type: "native" },
+      recipient
+    })
+    // The chain already stands in the target's settings: the markers alone.
+    expect(read([tokenTransfer, ...markers])?.intent).toMatchObject({
+      amountRaw: "7",
+      asset: { type: "erc20" }
+    })
+  })
+
+  it("is refused in any other shape", () => {
+    expect(
+      getSliceWalletSendTransferCall({
+        callData: "0x",
+        chainId,
+        sender: account
+      })
+    ).toBeNull()
+    for (const calls of [
+      // Two transfers, with or without the markers.
+      [transfer, transfer],
+      [transfer, transfer, ...markers],
+      // Administration that names no target, or comes after the transfer.
+      [...administration, transfer],
+      [transfer, ...administration, ...markers],
+      // The markers, and nothing to send.
+      [...markers],
+      [...administration, ...markers],
+      // A call that is neither administration nor the transfer.
+      [{ data: "0x1234", to: recipient, value: 0n }, transfer, ...markers],
+      // Administration that moves value.
+      [{ ...(administration[0] ?? transfer), value: 1n }, transfer, ...markers],
+      // Another account's markers.
+      [
+        transfer,
+        ...buildSliceWalletAccountTargetMarkerCalls({
+          account: recipient,
+          targetHash: `0x${"5a".repeat(32)}`,
+          version: 3
+        })
+      ],
+      // More than one batch holds.
+      [...Array(8).fill(administration[2]), transfer, ...markers]
+    ])
+      expect(read(calls)).toBeNull()
+  })
+
+  it("is what a reviewed send binds: the folded batch reviews as the same transfer", () => {
+    const folded = operation({
+      callData: encodeKernelCalls([...administration, transfer, ...markers])
+    })
+    const identity = createSliceWalletTransferIdentity({
+      account,
+      amountRaw: "25",
+      chainId,
+      deploysAccount: false,
+      expiresAt: 301_000,
+      preparedAt: 1_000,
+      recipient,
+      userOperation: folded
+    })
+    expect(identity.review).toMatchObject({ amountRaw: "25", recipient })
+    // The review still refuses a batch that sends something else as well.
+    expect(() =>
+      createSliceWalletTransferIdentity({
+        account,
+        amountRaw: "25",
+        chainId,
+        deploysAccount: false,
+        expiresAt: 301_000,
+        preparedAt: 1_000,
+        recipient,
+        userOperation: operation({
+          callData: encodeKernelCalls([transfer, transfer, ...markers])
+        })
+      })
+    ).toThrow("Prepared operation does not match the transfer review.")
   })
 })
