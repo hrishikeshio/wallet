@@ -79,7 +79,7 @@ describe("Slice checkout execution client", () => {
     const url = new URL(requestUrl)
     expect(url.origin).toBe("https://api.slice.so")
     expect(url.pathname).toBe(
-      "/v1/wallet-delegations/execution/p256/configuration"
+      "/v1/wallet-permissions/execution/p256/configuration"
     )
     expect(url.searchParams.get("chainId")).toBe("31337")
   })
@@ -112,7 +112,7 @@ describe("Slice checkout execution client", () => {
     const client = createSliceWalletCheckoutExecutionClient({
       fetch: async (input, init) => {
         expect(new URL(input.toString()).pathname).toBe(
-          "/v1/wallet-delegations/nonce"
+          "/v1/wallet-permissions/nonce"
         )
         body = String(init?.body)
         return Response.json({

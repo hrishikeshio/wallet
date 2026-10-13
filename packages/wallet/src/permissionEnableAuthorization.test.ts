@@ -415,8 +415,8 @@ type GrantBody = {
 }
 
 /**
- * The verification half of POST /v1/wallet-delegations/execution/p256/grant
- * (apps/api/src/routes/v1/wallet-delegations/executionP256.ts), including its
+ * The verification half of POST /v1/wallet-permissions/execution/p256/grant
+ * (apps/api/src/routes/v1/wallet-permissions/executionP256.ts), including its
  * zod address normalization.
  */
 const verifyLikeApi = async ({

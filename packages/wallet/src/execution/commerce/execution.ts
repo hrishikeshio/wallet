@@ -202,7 +202,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
       const body = await readJson<CoSignChallengeWire>(
         await fetchImpl(
           endpoint(
-            `/wallet-delegations/execution/p256/${encodeURIComponent(delegationId)}/co-sign/challenge`
+            `/wallet-permissions/execution/p256/${encodeURIComponent(delegationId)}/co-sign/challenge`
           ),
           { method: "POST" }
         )
@@ -220,7 +220,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
     }>(
       await fetchImpl(
         endpoint(
-          `/wallet-delegations/execution/p256/${encodeURIComponent(input.delegationId)}/co-sign`
+          `/wallet-permissions/execution/p256/${encodeURIComponent(input.delegationId)}/co-sign`
         ),
         {
           body: stringifyUserOperation({
@@ -266,7 +266,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
         await readJson<{ challenge: string; expiresAt: number }>(
           await fetchImpl(
             endpoint(
-              `/wallet-delegations/execution/p256/${encodeURIComponent(delegationId)}/session/challenge`
+              `/wallet-permissions/execution/p256/${encodeURIComponent(delegationId)}/session/challenge`
             ),
             { method: "POST" }
           )
@@ -276,7 +276,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
       readJson<SliceWalletCheckoutExecutionDelegationState>(
         await fetchImpl(
           endpoint(
-            `/wallet-delegations/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
+            `/wallet-permissions/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
           ),
           {
             body: JSON.stringify({
@@ -296,7 +296,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
       }>(
         await fetchImpl(
           endpoint(
-            `/wallet-delegations/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
+            `/wallet-permissions/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
           ),
           {
             body: JSON.stringify({
@@ -316,7 +316,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
       readJson<{ finalized: true }>(
         await fetchImpl(
           endpoint(
-            `/wallet-delegations/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
+            `/wallet-permissions/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
           ),
           {
             body: JSON.stringify({
@@ -339,7 +339,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
         )
       ),
     getConfiguration: async (chainId) => {
-      const url = endpoint("/wallet-delegations/execution/p256/configuration")
+      const url = endpoint("/wallet-permissions/execution/p256/configuration")
       url.searchParams.set("chainId", String(chainId))
       const configuration = await readJson<{ coSignerAddress: Address }>(
         await fetchImpl(url)
@@ -351,7 +351,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
     },
     createGrantChallenge: async (appOrigin) => {
       const body = await readJson<{ nonce: string; expiresAt: string }>(
-        await fetchImpl(endpoint("/wallet-delegations/nonce"), {
+        await fetchImpl(endpoint("/wallet-permissions/nonce"), {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ appOrigin })
@@ -380,7 +380,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
       const response =
         await readJson<SliceWalletCheckoutExecutionGrantRegistration>(
           await fetchImpl(
-            endpoint("/wallet-delegations/execution/p256/grant"),
+            endpoint("/wallet-permissions/execution/p256/grant"),
             {
               body: stringifyUserOperation({
                 accountAddress: session.account,
@@ -449,7 +449,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
       readJson<{ revoked: true }>(
         await fetchImpl(
           endpoint(
-            `/wallet-delegations/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
+            `/wallet-permissions/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
           ),
           {
             body: JSON.stringify({
@@ -476,7 +476,7 @@ export const createSliceWalletManagementExecutionClient = ({
       await readJson<{ challenge: string; expiresAt: number }>(
         await fetchImpl(
           sliceApiV1Endpoint(
-            `/wallet-delegations/execution/p256/${encodeURIComponent(delegationId)}/session/challenge`
+            `/wallet-permissions/execution/p256/${encodeURIComponent(delegationId)}/session/challenge`
           ),
           { method: "POST" }
         )
@@ -488,7 +488,7 @@ export const createSliceWalletManagementExecutionClient = ({
     }>(
       await fetchImpl(
         sliceApiV1Endpoint(
-          `/wallet-delegations/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
+          `/wallet-permissions/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
         ),
         {
           body: JSON.stringify({
@@ -508,7 +508,7 @@ export const createSliceWalletManagementExecutionClient = ({
     readJson<{ finalized: true }>(
       await fetchImpl(
         sliceApiV1Endpoint(
-          `/wallet-delegations/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
+          `/wallet-permissions/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
         ),
         {
           body: JSON.stringify({
@@ -534,7 +534,7 @@ export const createSliceWalletManagementExecutionClient = ({
     const registration =
       await readJson<SliceWalletManagementExecutionGrantRegistration>(
         await fetchImpl(
-          sliceApiV1Endpoint("/wallet-delegations/execution/p256/grant"),
+          sliceApiV1Endpoint("/wallet-permissions/execution/p256/grant"),
           {
             body: JSON.stringify({
               accountAddress: session.account,
@@ -590,7 +590,7 @@ export const createSliceWalletManagementExecutionClient = ({
     readJson<{ revoked: true }>(
       await fetchImpl(
         sliceApiV1Endpoint(
-          `/wallet-delegations/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
+          `/wallet-permissions/execution/p256/${encodeURIComponent(proof.delegationId)}/session`
         ),
         {
           body: JSON.stringify({
