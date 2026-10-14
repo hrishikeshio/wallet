@@ -558,11 +558,26 @@ two forms, told apart by the nonce key it runs on
 - `verifySliceWalletRecoveryStopEntry` verifies either form with no chain
   read, and `getSliceWalletRecoveryStopRequests` reads the requests an entry
   ends from its call data alone: each request's key the batch burns at
-  least twice. Those are what `buildSliceWalletAccountTargetCalls` and
-  `getSliceWalletAccountTargetScope` take as `stops`.
-- An entry is applied on its signature alone, with no rule of authority: all
-  it does is end one guardian-signed request, which any passkey of the
-  account may do.
+  least twice. Those are what `getSliceWalletAccountTargetScope` takes as
+  `stops`, and what `buildSliceWalletAccountTargetCalls` takes once the
+  chain has said yes to the entry's signer.
+- An entry's signature is no authority. It shows that the key written in the
+  entry signed it, and anyone can make a key and sign a stop of any request
+  for an account, the service that stores the entries included. Two readers
+  act on an entry, and neither on its signature alone:
+  - whoever sends a one-prompt stop's own bytes leaves it to the chain,
+    which validates the signature against the passkeys it holds;
+  - a passkey that takes an entry's burns into an operation of its own
+    signs them itself, so it takes them only where the chain it is about to
+    act on answers to the entry's signer: the chain's root, a device the
+    chain holds with that key, or a device holding an approval that root
+    signed, unused there (`getSliceWalletAccountTargetAuthority`, the
+    reading a target's signer gets; where the account has no code, the
+    creation's root and the devices it approved). An entry whose signer has
+    no say on a chain adds nothing there.
+- So a stop whose signer was since removed from a chain, or signed by a main
+  passkey that chain no longer answers to, is not carried to that chain by
+  another passkey's operation: it takes a new stop there.
 - `hashSliceWalletRecoveryStopEntry` names an entry: the operation's
   chain-agnostic hash with its signer's credential. Two main passkeys of one
   account sign the same operation of a stop, and each one's entry is its own.

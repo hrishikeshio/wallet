@@ -119,9 +119,10 @@ const sorted = <Value extends bigint | string>(values: Iterable<Value>) =>
  * - The target's recovery method and every other one of `recoveryMethods`
  *   (the account's creation's, an index's live ones): nothing lists a
  *   Kernel account's permissions, so a method not named here goes unseen.
- * - The EntryPoint key of each request of `stops` (requests ended by stops
- *   the caller verified), and whether each of `proposals` (the pending ones
- *   an index knows) can still be cancelled.
+ * - The EntryPoint key of each request of `stops` (requests ended by stored
+ *   stops the caller verified; whether a chain takes one is asked of that
+ *   chain, see `buildSliceWalletAccountTargetCalls`), and whether each of
+ *   `proposals` (the pending ones an index knows) can still be cancelled.
  *
  * At most 8 recovery methods and 8 proposals, and 16 removed passkeys by
  * the target's own bound, so the read stays within one request whatever
@@ -969,8 +970,9 @@ export const getSliceWalletAccountTargetSettings = ({
  *    installed again through a later approval): its permission's uninstall;
  * 2. each removed passkey's approval still unused there: its burn;
  * 3. each request of `stops` not ended there (requests ended by stops the
- *    caller verified): the cancel of its proposal where one is pending, and
- *    the two burns of its key while it stands below 2;
+ *    caller verified, each signed by a passkey this chain answers to): the
+ *    cancel of its proposal where one is pending, and the two burns of its
+ *    key while it stands below 2;
  * 4. the root where it differs, for the target's own root alone (`acting`):
  *    the root validator's `onUninstall` and `onInstall`; and the root's own
  *    device permission where the chain holds one: its uninstall;
@@ -1039,8 +1041,14 @@ export const buildSliceWalletAccountTargetCalls = ({
   recoveryMethods?: readonly SliceWalletAccountTargetRecovery[]
   state: SliceWalletAccountState
   /**
-   * Requests ended by stops the caller verified: what each entry of the
-   * account's stored stops ends (`getSliceWalletRecoveryStopRequests`).
+   * Requests to end on this chain, from the account's stored stops
+   * (`getSliceWalletRecoveryStopRequests`). The caller names only those of
+   * an entry it verified whose signer has a say on this chain, read from
+   * this chain (`getSliceWalletAccountTargetAuthority`). An entry's
+   * signature shows that the key written in it signed it, not whose key
+   * that is, and the passkey that sends these calls signs them itself: a
+   * request named on an entry's signature alone lets whoever stores the
+   * entries have that passkey end a recovery.
    */
   stops?: readonly SliceWalletRecoveryStopRequest[]
   target: SliceWalletAccountTarget
