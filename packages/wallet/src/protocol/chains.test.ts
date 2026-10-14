@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import {
   createPublicClient,
   custom,
@@ -23,6 +24,18 @@ import {
 } from "./execution/utils/sliceKernelAddresses"
 
 describe("Slice Wallet chain manifest", () => {
+  test("default public wallet transports use the production registry origin", () => {
+    for (const manifest of Object.values(sliceWalletChainManifests)) {
+      if (sliceWalletDevelopmentChainIds.includes(manifest.chain.id)) continue
+      for (const url of [
+        manifest.defaultTransports.bundlerUrl,
+        manifest.defaultTransports.paymasterUrl
+      ]) {
+        expect(new URL(url).origin).toBe(getSliceServiceOrigin("registry"))
+      }
+    }
+  })
+
   test("executes batched reads through Multicall3 without Runtime initialization", async () => {
     for (const chainId of [31337, 1, 10, 8453, 42161]) {
       let requests = 0

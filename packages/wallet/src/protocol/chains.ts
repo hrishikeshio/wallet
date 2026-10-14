@@ -165,8 +165,8 @@ const deployments = [
       }
     },
     defaultTransports: {
-      bundlerUrl: "https://registry.slice.so/v1/wallet-rpc/1/bundler",
-      paymasterUrl: "https://registry.slice.so/v1/wallet-rpc/1/paymaster",
+      bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/1/bundler",
+      paymasterUrl: "https://id-registry.slice.so/v1/wallet-rpc/1/paymaster",
       rpcUrl: "https://eth.merkle.io"
     },
     executionSafety: {
@@ -245,8 +245,8 @@ const deployments = [
       }
     },
     defaultTransports: {
-      bundlerUrl: "https://registry.slice.so/v1/wallet-rpc/10/bundler",
-      paymasterUrl: "https://registry.slice.so/v1/wallet-rpc/10/paymaster",
+      bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/10/bundler",
+      paymasterUrl: "https://id-registry.slice.so/v1/wallet-rpc/10/paymaster",
       rpcUrl: "https://mainnet.optimism.io"
     },
     executionSafety: {
@@ -325,8 +325,8 @@ const deployments = [
       }
     },
     defaultTransports: {
-      bundlerUrl: "https://registry.slice.so/v1/wallet-rpc/8453/bundler",
-      paymasterUrl: "https://registry.slice.so/v1/wallet-rpc/8453/paymaster",
+      bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
+      paymasterUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster",
       rpcUrl: "https://mainnet.base.org"
     },
     executionSafety: {
@@ -410,8 +410,9 @@ const deployments = [
       }
     },
     defaultTransports: {
-      bundlerUrl: "https://registry.slice.so/v1/wallet-rpc/42161/bundler",
-      paymasterUrl: "https://registry.slice.so/v1/wallet-rpc/42161/paymaster",
+      bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/42161/bundler",
+      paymasterUrl:
+        "https://id-registry.slice.so/v1/wallet-rpc/42161/paymaster",
       rpcUrl: "https://arb1.arbitrum.io/rpc"
     },
     executionSafety: {
