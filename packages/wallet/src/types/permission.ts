@@ -54,7 +54,7 @@ export type SliceWalletCheckoutCoSignerClient = {
     challenge: Hex
     challengeExpiresAt: number
     challengeIssuedAt: number
-    delegationId: string
+    walletPermissionId: string
     proofSignature: Hex
     userOperation: SliceWalletUnsignedUserOperation
     validUntil: number
@@ -63,7 +63,7 @@ export type SliceWalletCheckoutCoSignerClient = {
     windowStart: number
   }) => Promise<SliceWalletCheckoutCoSignResult>
   createChallenge: (
-    delegationId: string
+    walletPermissionId: string
   ) => Promise<SliceWalletCheckoutCoSignChallenge>
 }
 
@@ -103,14 +103,14 @@ export type CreateSliceWalletPermissionAccountParameters =
     (
       | {
           checkoutCoSigner: SliceWalletCheckoutCoSignerClient
-          delegationId: string
+          walletPermissionId: string
           frameClient: SliceWalletSignerFrameClient
           checkoutSigner?: never
           mode: "checkout"
         }
       | {
           checkoutCoSigner: SliceWalletCheckoutCoSignerClient
-          delegationId: string
+          walletPermissionId: string
           frameClient?: never
           checkoutSigner: SliceWalletCheckoutSigner
           mode: "checkout"

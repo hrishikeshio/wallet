@@ -299,7 +299,7 @@ describe("Kernel v4 permission lifecycle", () => {
         },
         client,
         credential,
-        delegationId: "delegation-1",
+        walletPermissionId: "permission-1",
         frameClient,
         mode: "checkout",
         session: checkoutSession
@@ -339,10 +339,10 @@ describe("Kernel v4 permission lifecycle", () => {
         "signCheckoutProposal",
         "signCoSignRequest"
       ])
-      expect(createChallenge).toHaveBeenCalledWith("delegation-1")
+      expect(createChallenge).toHaveBeenCalledWith("permission-1")
       expect(coSign).toHaveBeenCalledWith(
         expect.objectContaining({
-          delegationId: "delegation-1",
+          walletPermissionId: "permission-1",
           proofSignature: `0x${"88".repeat(64)}`,
           userOperation: {
             callData: operation.callData,
@@ -389,7 +389,7 @@ describe("Kernel v4 permission lifecycle", () => {
       },
       client,
       credential,
-      delegationId: "delegation-1",
+      walletPermissionId: "permission-1",
       frameClient,
       mode: "checkout",
       onExecutionKeyRemoved,
@@ -453,7 +453,7 @@ describe("Kernel v4 permission lifecycle", () => {
       },
       client,
       credential,
-      delegationId: "delegation-1",
+      walletPermissionId: "permission-1",
       frameClient,
       mode: "checkout",
       session: checkoutSession

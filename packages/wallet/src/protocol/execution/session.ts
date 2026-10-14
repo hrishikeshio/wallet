@@ -14,7 +14,7 @@ export const serializeSliceWalletExecutionSessionDescriptor = (
   enableNonce: string
 ): SliceWalletExecutionSessionDescriptor => {
   if (session.grantKind === "generic") {
-    throw new Error("Generic sessions are not execution delegations.")
+    throw new Error("Generic sessions are not execution permissions.")
   }
   return {
     account: session.account,

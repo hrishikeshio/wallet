@@ -33,7 +33,7 @@ describe("getSliceWalletPermissionUnavailableReason", () => {
       ).toBe("revoked")
     expect(
       getSliceWalletPermissionUnavailableReason(
-        "Checkout co-sign failed (404): delegation_not_found"
+        "Checkout co-sign failed (404): wallet_permission_not_found"
       )
     ).toBe("revoked")
   })

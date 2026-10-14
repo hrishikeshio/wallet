@@ -136,7 +136,7 @@ describe("signer-frame protocol parser", () => {
       params: {
         action: "status",
         challenge: `0x${"44".repeat(32)}`,
-        delegationId: "delegation-1",
+        walletPermissionId: "permission-1",
         expiresAt: 220,
         session: { account, chainId: 8453, grantKind: "checkout" }
       },
@@ -145,7 +145,7 @@ describe("signer-frame protocol parser", () => {
 
     expect(parseSliceWalletFrameRequest(sessionRequest)).toMatchObject({
       method: "signSessionRequest",
-      params: { action: "status", delegationId: "delegation-1" }
+      params: { action: "status", walletPermissionId: "permission-1" }
     })
     expect(() =>
       parseSliceWalletFrameRequest({

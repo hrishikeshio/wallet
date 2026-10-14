@@ -15,12 +15,12 @@ export type SliceWalletOwnerListRequest = {
 
 export type SliceWalletOwnerGetRequest = {
   action: "get_permission"
-  delegationId: string
+  walletPermissionId: string
 }
 
 export type SliceWalletOwnerSpendingUsageRequest = {
   action: "get_spending_usage"
-  delegationId: string
+  walletPermissionId: string
 }
 
 /**
@@ -29,7 +29,7 @@ export type SliceWalletOwnerSpendingUsageRequest = {
  */
 export type SliceWalletOwnerFinalizeP256RevocationsRequest = {
   action: "finalize_p256_revocations"
-  delegationIds: readonly string[]
+  walletPermissionIds: readonly string[]
   expectedDisableCallHash: Hex
   userOperationHash: Hex
 }
@@ -37,7 +37,7 @@ export type SliceWalletOwnerFinalizeP256RevocationsRequest = {
 /** Activates a pending permission once its root-signed install is final. */
 export type SliceWalletOwnerFinalizeP256InstallRequest = {
   action: "finalize_p256_install"
-  delegationId: string
+  walletPermissionId: string
   userOperationHash: Hex
 }
 
@@ -83,7 +83,7 @@ export type SliceWalletOwnerSpendingUsageWindow = {
 type SliceWalletOwnerSpendingUsageBinding = {
   chainId: number
   checkedAt: string
-  delegationId: string
+  walletPermissionId: string
 }
 
 export type SliceWalletOwnerSpendingUsage =

@@ -387,7 +387,7 @@ export const parseSliceWalletFrameRequest = (
       "challenge",
       "challengeExpiresAt",
       "challengeIssuedAt",
-      "delegationId",
+      "walletPermissionId",
       "session",
       "validUntil",
       "windowEndExclusive",
@@ -408,7 +408,10 @@ export const parseSliceWalletFrameRequest = (
           params.challengeIssuedAt,
           "Co-sign challenge issuance"
         ),
-        delegationId: stringValue(params.delegationId, "Delegation id"),
+        walletPermissionId: stringValue(
+          params.walletPermissionId,
+          "Wallet permission id"
+        ),
         session: parseSessionKey(params.session),
         userOperation: parseSliceWalletUnsignedUserOperation(
           params.userOperation
@@ -427,7 +430,7 @@ export const parseSliceWalletFrameRequest = (
   if (method === "signSessionRequest") {
     assertKeys(
       params,
-      ["action", "challenge", "delegationId", "expiresAt", "session"],
+      ["action", "challenge", "walletPermissionId", "expiresAt", "session"],
       ["pending"]
     )
     if (
@@ -450,7 +453,10 @@ export const parseSliceWalletFrameRequest = (
         action: params.action,
         ...(params.pending === true ? { pending: true as const } : {}),
         challenge: hexValue(params.challenge, "Session request challenge"),
-        delegationId: stringValue(params.delegationId, "Delegation id"),
+        walletPermissionId: stringValue(
+          params.walletPermissionId,
+          "Wallet permission id"
+        ),
         expiresAt: integerValue(params.expiresAt, "Session request expiration"),
         session: parseSessionKey(params.session)
       },

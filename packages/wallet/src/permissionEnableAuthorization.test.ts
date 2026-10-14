@@ -521,7 +521,7 @@ const registerThroughApi = async ({
       return Response.json({
         allowanceUsdMicros: body.allowanceUsdMicros,
         coSignerAddress: body.coSignerAddress,
-        delegationId: "delegation-1",
+        walletPermissionId: "permission-1",
         expiresAt: body.expiresAt,
         permissionId: outcome.prepared.session.permissionId,
         previousSessions: [],

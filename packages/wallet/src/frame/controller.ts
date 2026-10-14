@@ -560,7 +560,7 @@ export const attachSliceWalletSignerFrame = ({
             action: request.params.action,
             appOrigin: parentOrigin,
             challenge: request.params.challenge,
-            delegationId: request.params.delegationId,
+            walletPermissionId: request.params.walletPermissionId,
             expiresAt: request.params.expiresAt,
             session: stored.session
           })

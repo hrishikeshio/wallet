@@ -32,7 +32,7 @@ export class SliceWalletExecutionKeyRemovedError extends Error {
 
 // Kernel v4 InvalidVid(bytes21), with or without its validation id.
 const permissionRevokedRejection =
-  /delegation_not_found|invalid_delegation|execution_key_removed|AA23 reverted:?\s+0x3ac16123(?:[0-9a-f]{64})?\b/i
+  /wallet_permission_not_found|invalid_wallet_permission|execution_key_removed|AA23 reverted:?\s+0x3ac16123(?:[0-9a-f]{64})?\b/i
 
 const permissionExpiredRejection = /AA22 expired or not due/i
 const permissionInstallRejection = /AA23 reverted:?\s+0x23a6725b\b/i // Kernel v4 ModuleInstallFailed().

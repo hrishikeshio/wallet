@@ -1025,7 +1025,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       },
       client: publicClient,
       credential: rootCredential,
-      delegationId: "kernel-v4-weighted-p256",
+      walletPermissionId: "kernel-v4-weighted-p256",
       enableNonce: enableTypedData.message.nonce,
       enableSignature,
       frameClient,
@@ -2551,7 +2551,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
       },
       client: publicClient,
       credential: rootCredential,
-      delegationId: "kernel-v4-removed-checkout",
+      walletPermissionId: "kernel-v4-removed-checkout",
       frameClient: {
         destroy: () => {},
         request: async (request) => {

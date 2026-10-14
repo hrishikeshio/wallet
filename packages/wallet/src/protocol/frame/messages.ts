@@ -259,7 +259,7 @@ export const hashSliceWalletSessionRequest = ({
   action,
   appOrigin,
   challenge,
-  delegationId,
+  walletPermissionId,
   expiresAt,
   session
 }: {
@@ -270,7 +270,7 @@ export const hashSliceWalletSessionRequest = ({
     | "status"
   appOrigin: string
   challenge: Hex
-  delegationId: string
+  walletPermissionId: string
   expiresAt: number
   session: SliceWalletFrameSession
 }) =>
@@ -282,7 +282,7 @@ export const hashSliceWalletSessionRequest = ({
         { name: "origin", type: "string" },
         { name: "account", type: "address" },
         { name: "chainId", type: "uint256" },
-        { name: "delegationId", type: "string" },
+        { name: "walletPermissionId", type: "string" },
         { name: "signerId", type: "address" },
         { name: "permissionId", type: "bytes4" },
         { name: "challenge", type: "bytes32" },
@@ -294,7 +294,7 @@ export const hashSliceWalletSessionRequest = ({
         new URL(appOrigin).origin,
         session.account,
         BigInt(session.chainId),
-        delegationId,
+        walletPermissionId,
         session.signerId,
         session.permissionId,
         challenge,
@@ -309,7 +309,7 @@ export const hashSliceWalletCoSignRequest = ({
   challenge,
   challengeExpiresAt,
   challengeIssuedAt,
-  delegationId,
+  walletPermissionId,
   proposalHash,
   session,
   userOperationHash,
@@ -323,7 +323,7 @@ export const hashSliceWalletCoSignRequest = ({
   challenge: Hex
   challengeExpiresAt: number
   challengeIssuedAt: number
-  delegationId: string
+  walletPermissionId: string
   proposalHash: Hex
   session: SliceWalletFrameSession
   userOperationHash: Hex
@@ -339,7 +339,7 @@ export const hashSliceWalletCoSignRequest = ({
         { name: "origin", type: "string" },
         { name: "account", type: "address" },
         { name: "chainId", type: "uint256" },
-        { name: "delegationId", type: "string" },
+        { name: "walletPermissionId", type: "string" },
         { name: "signerId", type: "address" },
         { name: "permissionId", type: "bytes4" },
         { name: "userOperationHash", type: "bytes32" },
@@ -358,7 +358,7 @@ export const hashSliceWalletCoSignRequest = ({
         new URL(appOrigin).origin,
         session.account,
         BigInt(session.chainId),
-        delegationId,
+        walletPermissionId,
         session.signerId,
         session.permissionId,
         userOperationHash,

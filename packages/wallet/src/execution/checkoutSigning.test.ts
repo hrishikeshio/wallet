@@ -129,7 +129,7 @@ describe("shared browser and hosted checkout signer", () => {
         challenge: `0x${"22".repeat(32)}`,
         challengeExpiresAt: validAfter + 60,
         challengeIssuedAt: validAfter,
-        delegationId: "delegation",
+        walletPermissionId: "permission",
         session: params.session,
         userOperation: {
           callData: params.callData,

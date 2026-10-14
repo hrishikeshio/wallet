@@ -183,7 +183,7 @@ export const getSliceWalletExecutionCoSignProofHashes = ({
   challenge,
   challengeExpiresAt,
   challengeIssuedAt,
-  delegationId,
+  walletPermissionId,
   session,
   validUntil,
   windowEndExclusive,
@@ -197,7 +197,7 @@ export const getSliceWalletExecutionCoSignProofHashes = ({
   challenge: Hex
   challengeExpiresAt: number
   challengeIssuedAt: number
-  delegationId: string
+  walletPermissionId: string
   session: SliceWalletFrameSession
   validUntil: number
   windowEndExclusive: number
@@ -220,7 +220,7 @@ export const getSliceWalletExecutionCoSignProofHashes = ({
       challenge,
       challengeExpiresAt,
       challengeIssuedAt,
-      delegationId,
+      walletPermissionId,
       proposalHash,
       session,
       validUntil,
@@ -237,7 +237,7 @@ export const getSliceWalletExecutionSessionProofHash = ({
   action,
   appOrigin,
   challenge,
-  delegationId,
+  walletPermissionId,
   expiresAt,
   session
 }: {
@@ -248,7 +248,7 @@ export const getSliceWalletExecutionSessionProofHash = ({
     | "status"
   appOrigin: string
   challenge: Hex
-  delegationId: string
+  walletPermissionId: string
   expiresAt: number
   session: SliceWalletFrameSession
 }) =>
@@ -256,7 +256,7 @@ export const getSliceWalletExecutionSessionProofHash = ({
     action,
     appOrigin,
     challenge,
-    delegationId,
+    walletPermissionId,
     expiresAt,
     session
   })

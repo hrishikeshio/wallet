@@ -924,7 +924,7 @@ describe("isolated signer-frame controller", () => {
       params: {
         action: "status",
         challenge: nonce,
-        delegationId: "delegation-1",
+        walletPermissionId: "wallet-permission-1",
         expiresAt: 200,
         session: { account, chainId: 8453, grantKind: "checkout" }
       },
@@ -1078,7 +1078,7 @@ describe("isolated signer-frame controller", () => {
       params: {
         action: "status",
         challenge: nonce,
-        delegationId: "delegation-1",
+        walletPermissionId: "delegation-1",
         expiresAt: 200,
         session: { account, chainId: 8453, grantKind: "checkout" }
       },
@@ -1186,7 +1186,7 @@ describe("isolated signer-frame controller", () => {
           action,
           ...(action === "revoke" ? { pending: true } : {}),
           challenge: nonce,
-          delegationId: "new-delegation",
+          walletPermissionId: "new-delegation",
           expiresAt: 200,
           session: { account, chainId: 8453, grantKind: "checkout" }
         },
@@ -1206,7 +1206,7 @@ describe("isolated signer-frame controller", () => {
           action,
           appOrigin: "https://app.example",
           challenge: nonce,
-          delegationId: "new-delegation",
+          walletPermissionId: "new-delegation",
           expiresAt: 200,
           session: pendingSession
         })
@@ -1234,7 +1234,7 @@ describe("isolated signer-frame controller", () => {
           params: {
             action,
             challenge: nonce,
-            delegationId: "old-delegation",
+            walletPermissionId: "old-delegation",
             expiresAt: 200,
             session: { account, chainId: 8453, grantKind: "checkout" }
           },
@@ -1254,7 +1254,7 @@ describe("isolated signer-frame controller", () => {
                 action,
                 appOrigin: "https://app.example",
                 challenge: nonce,
-                delegationId: "old-delegation",
+                walletPermissionId: "old-delegation",
                 expiresAt: 200,
                 session: committedSession
               })
@@ -1276,7 +1276,7 @@ describe("isolated signer-frame controller", () => {
             action,
             pending: true,
             challenge: nonce,
-            delegationId: "new-delegation",
+            walletPermissionId: "new-delegation",
             expiresAt: 200,
             session: { account, chainId: 8453, grantKind: "checkout" }
           },
@@ -1334,7 +1334,7 @@ describe("isolated signer-frame controller", () => {
       params: {
         action: "finalize_replacement",
         challenge: nonce,
-        delegationId: "management-delegation",
+        walletPermissionId: "management-delegation",
         expiresAt: 200,
         session: {
           account,
@@ -1370,7 +1370,7 @@ describe("isolated signer-frame controller", () => {
       params: {
         action: "revoke",
         challenge: nonce,
-        delegationId: "management-delegation",
+        walletPermissionId: "management-delegation",
         expiresAt: 200,
         session: {
           account,
@@ -1447,7 +1447,7 @@ describe("isolated signer-frame controller", () => {
         challenge: nonce,
         challengeExpiresAt: 200,
         challengeIssuedAt: 100,
-        delegationId: "delegation-1",
+        walletPermissionId: "wallet-permission-1",
         session: { account, chainId: 8453, grantKind: "checkout" },
         userOperation: {
           callData: "0x",

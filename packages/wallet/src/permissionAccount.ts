@@ -301,13 +301,13 @@ export const createSliceWalletPermissionAccount = async (
     }
 
     const challenge = await parameters.checkoutCoSigner.createChallenge(
-      parameters.delegationId
+      parameters.walletPermissionId
     )
     const result =
       parameters.checkoutSigner !== undefined
         ? await parameters.checkoutSigner.signCoSignRequest({
             ...challenge,
-            delegationId: parameters.delegationId,
+            walletPermissionId: parameters.walletPermissionId,
             session: frameSessionKey,
             userOperation: unsigned
           })
@@ -316,7 +316,7 @@ export const createSliceWalletPermissionAccount = async (
               method: "signCoSignRequest",
               params: {
                 ...challenge,
-                delegationId: parameters.delegationId,
+                walletPermissionId: parameters.walletPermissionId,
                 session: frameSessionKey,
                 userOperation: unsigned
               }
@@ -334,7 +334,7 @@ export const createSliceWalletPermissionAccount = async (
     }
     const coSigned = await parameters.checkoutCoSigner.coSign({
       ...challenge,
-      delegationId: parameters.delegationId,
+      walletPermissionId: parameters.walletPermissionId,
       proofSignature: result.proofSignature,
       userOperation: unsigned
     })

@@ -8,7 +8,7 @@ describe("wallet owner spending usage contracts", () => {
   it("keeps exact raw totals and window identity in the available shape", () => {
     const request = {
       action: "get_spending_usage",
-      delegationId: "delegation-1"
+      walletPermissionId: "permission-1"
     } as const satisfies SliceWalletOwnerRequest
     const usage = {
       allowanceUsdMicros: "10000000",
@@ -16,7 +16,7 @@ describe("wallet owner spending usage contracts", () => {
       chainId: 8453,
       checkedAt: "2027-01-15T08:00:00.000Z",
       confirmedUsdMicros: "2500000",
-      delegationId: request.delegationId,
+      walletPermissionId: request.walletPermissionId,
       expiresAt: "2030-01-01T00:00:00.000Z",
       pendingUsdMicros: "1500000",
       period: {
@@ -28,7 +28,7 @@ describe("wallet owner spending usage contracts", () => {
       policyHash:
         "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       remainingUsdMicros: "6000000",
-      windowId: "delegation-1:utc-day:20833:10000000:1893456000"
+      windowId: "permission-1:utc-day:20833:10000000:1893456000"
     } as const satisfies SliceWalletOwnerSpendingUsage
 
     expect(request.action).toBe("get_spending_usage")
@@ -45,7 +45,7 @@ describe("wallet owner spending usage contracts", () => {
       availability: "unavailable",
       chainId: 8453,
       checkedAt: "2027-01-15T08:00:00.000Z",
-      delegationId: "delegation-1",
+      walletPermissionId: "permission-1",
       reason: "accounting_unavailable"
     } as const satisfies SliceWalletOwnerSpendingUsage
 

@@ -15,18 +15,18 @@ export type SliceWalletCheckoutExecutionGrantRegistration = {
   allowanceUsdMicros: string
   limits?: SliceWalletCheckoutLimits
   coSignerAddress: Address
-  delegationId: string
+  walletPermissionId: string
   expiresAt: string
   permissionId: Hex
   previousSessions: readonly SliceWalletExecutionSessionDescriptor[]
   requiresFinalization: boolean
   signerAddress: Address
 }
-export type SliceWalletCheckoutExecutionDelegationSnapshot = {
+export type SliceWalletCheckoutExecutionPermissionSnapshot = {
   allowanceUsdMicros: string
   limits?: SliceWalletCheckoutLimits
   coSignerAddress: Address
-  delegationId: string
+  walletPermissionId: string
   expiresAt: string
   remainingUsdMicros: string
   signerAddress: Address
@@ -34,13 +34,13 @@ export type SliceWalletCheckoutExecutionDelegationSnapshot = {
   permissionId: Hex
   walletPolicy: SerializedWalletPolicyDescriptor
 }
-export type SliceWalletCheckoutExecutionDelegationState = {
+export type SliceWalletCheckoutExecutionPermissionState = {
   coSignerAddress: Address
-  delegation: SliceWalletCheckoutExecutionDelegationSnapshot | null
+  walletPermission: SliceWalletCheckoutExecutionPermissionSnapshot | null
 }
 export type SliceWalletExecutionSessionProof = {
   challenge: Hex
-  delegationId: string
+  walletPermissionId: string
   expiresAt: number
   proofSignature: Hex
 }
@@ -56,11 +56,11 @@ export type SliceWalletCheckoutExecutionClient =
   SliceWalletCheckoutCoSignerClient & {
     createGrantChallenge: (appOrigin: string) => Promise<{ nonce: Hex }>
     createSessionChallenge: (
-      delegationId: string
+      walletPermissionId: string
     ) => Promise<{ challenge: Hex; expiresAt: number }>
-    fetchDelegation: (
+    fetchWalletPermission: (
       proof: SliceWalletExecutionSessionProof
-    ) => Promise<SliceWalletCheckoutExecutionDelegationState>
+    ) => Promise<SliceWalletCheckoutExecutionPermissionState>
     fetchPredecessorDescriptors: (
       proof: SliceWalletExecutionSessionProof
     ) => Promise<{
@@ -75,12 +75,12 @@ export type SliceWalletCheckoutExecutionClient =
         | SliceWalletPermissionAuthorization
         | SliceWalletCheckoutPaymentAuthorization
     ) => Promise<SliceWalletCheckoutExecutionGrantRegistration>
-    revokeDelegation: (
+    revokeWalletPermission: (
       proof: SliceWalletReplacementFinalization
     ) => Promise<{ revoked: true }>
   }
 export type SliceWalletManagementExecutionGrantRegistration = {
-  delegationId: string
+  walletPermissionId: string
   expiresAt: string
   permissionId: Hex
   previousSessions: readonly SliceWalletExecutionSessionDescriptor[]
@@ -89,7 +89,7 @@ export type SliceWalletManagementExecutionGrantRegistration = {
 }
 export type SliceWalletManagementExecutionClient = {
   createSessionChallenge: (
-    delegationId: string
+    walletPermissionId: string
   ) => Promise<{ challenge: Hex; expiresAt: number }>
   finalizeReplacement: (
     proof: SliceWalletReplacementFinalization
@@ -102,7 +102,7 @@ export type SliceWalletManagementExecutionClient = {
   registerAuthorization: (
     authorization: SliceWalletPermissionAuthorization
   ) => Promise<SliceWalletManagementExecutionGrantRegistration>
-  revokeDelegation: (
+  revokeWalletPermission: (
     proof: SliceWalletReplacementFinalization
   ) => Promise<{ revoked: true }>
 }

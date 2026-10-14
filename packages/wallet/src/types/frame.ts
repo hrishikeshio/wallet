@@ -203,7 +203,7 @@ export type SliceWalletFrameRequest =
         challenge: Hex
         challengeExpiresAt: number
         challengeIssuedAt: number
-        delegationId: string
+        walletPermissionId: string
         session: SliceWalletFrameSessionKey
         userOperation: SliceWalletUnsignedUserOperation
         validUntil: number
@@ -234,7 +234,7 @@ export type SliceWalletFrameRequest =
           | "revoke"
           | "status"
         challenge: Hex
-        delegationId: string
+        walletPermissionId: string
         expiresAt: number
         /** Retires an uncommitted permission without selecting an existing active key. */
         pending?: true

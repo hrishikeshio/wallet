@@ -154,7 +154,7 @@ describe("Slice checkout execution client", () => {
           allowanceUsdMicros: "100000000",
           coSignerAddress: coSigner,
           limits,
-          delegationId: "pending-install",
+          walletPermissionId: "pending-install",
           expiresAt: new Date(policy.validUntil * 1_000).toISOString(),
           permissionId,
           previousSessions: [],
@@ -187,7 +187,7 @@ describe("Slice checkout execution client", () => {
         JSON.stringify({
           allowanceUsdMicros: "100000000",
           coSignerAddress: coSigner,
-          delegationId: "delegation-1",
+          walletPermissionId: "permission-1",
           expiresAt: new Date(policy.validUntil * 1_000).toISOString(),
           permissionId,
           previousSessions: [],
@@ -255,10 +255,10 @@ describe("Slice checkout execution client", () => {
     const client = createSliceWalletCheckoutExecutionClient({
       fetch: fetchImpl
     })
-    const challenge = await client.createChallenge("delegation-1")
+    const challenge = await client.createChallenge("permission-1")
     await client.coSign({
       ...challenge,
-      delegationId: "delegation-1",
+      walletPermissionId: "permission-1",
       proofSignature: `0x${"99".repeat(64)}`,
       userOperation: {
         callData: "0x1234",
@@ -290,7 +290,7 @@ describe("Slice checkout execution client", () => {
     await expect(
       client.finalizeReplacement({
         challenge: `0x${"55".repeat(32)}`,
-        delegationId: "delegation-1",
+        walletPermissionId: "permission-1",
         expectedDisableCallHash: `0x${"66".repeat(32)}`,
         expiresAt: now + 120,
         proofSignature: `0x${"77".repeat(64)}`,
@@ -340,7 +340,7 @@ describe("Slice management execution client", () => {
       fetch: async (_input, init) => {
         requestBody = String(init?.body ?? "")
         return Response.json({
-          delegationId: "management-1",
+          walletPermissionId: "management-1",
           expiresAt: new Date(
             managementPolicy.validUntil * 1_000
           ).toISOString(),

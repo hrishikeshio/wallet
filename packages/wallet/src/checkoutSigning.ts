@@ -135,7 +135,7 @@ export const createSliceWalletCheckoutSigner = ({
       challenge: params.challenge,
       challengeExpiresAt: params.challengeExpiresAt,
       challengeIssuedAt: params.challengeIssuedAt,
-      delegationId: params.delegationId,
+      walletPermissionId: params.walletPermissionId,
       proposalHash,
       session: session,
       userOperationHash,
