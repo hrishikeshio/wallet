@@ -282,13 +282,11 @@ export const isSliceWalletDefiniteBundlerRejection = (error: Error) => {
 
 export const getSliceWalletGenericGrantInstallationAction = ({
   currentNonce,
-  finalizedBlockNumber,
   installed,
   receipt,
   rotation
 }: {
   currentNonce: bigint | null
-  finalizedBlockNumber: bigint | null
   installed: boolean
   receipt: { blockNumber: bigint; success: boolean } | null
   rotation: StoredGenericGrantRotation
@@ -308,10 +306,7 @@ export const getSliceWalletGenericGrantInstallationAction = ({
     }
     return currentNonce > recordedNonce ? "retry" : "wait"
   }
-  return finalizedBlockNumber !== null &&
-    receipt.blockNumber <= finalizedBlockNumber
-    ? "retry"
-    : "wait"
+  return "retry"
 }
 
 export const broadcastSliceWalletGenericGrantInstallation = async ({
@@ -1604,14 +1599,7 @@ const createSliceWalletChainRuntime = (
             "Wallet permission installation receipt identity is invalid."
           )
         }
-        try {
-          const finalized = await publicClient.getBlock({
-            blockTag: "finalized"
-          })
-          terminal = receipt.receipt.blockNumber <= finalized.number
-        } catch {
-          // A receipt is not terminal until its block is finalized.
-        }
+        terminal = true
       } else {
         try {
           const wallet = await requireActiveWallet()
@@ -1691,7 +1679,6 @@ const createSliceWalletChainRuntime = (
     const installation = await getPermissionInstallCalls(session)
     let receipt: { blockNumber: bigint; success: boolean } | null = null
     let currentNonce: bigint | null = null
-    let finalizedBlockNumber: bigint | null = null
     if (rotation.installation !== undefined) {
       const wallet = await requireActiveWallet()
       if (
@@ -1755,19 +1742,9 @@ const createSliceWalletChainRuntime = (
           // safely replayed or replaced.
         }
       }
-      if (receipt !== null) {
-        try {
-          finalizedBlockNumber = (
-            await publicClient.getBlock({ blockTag: "finalized" })
-          ).number
-        } catch {
-          // An unavailable finalized head keeps the submitted operation pending.
-        }
-      }
     }
     const action = getSliceWalletGenericGrantInstallationAction({
       currentNonce,
-      finalizedBlockNumber,
       installed: installation.calls.length === 0,
       receipt,
       rotation

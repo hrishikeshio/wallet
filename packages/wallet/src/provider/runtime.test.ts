@@ -799,7 +799,6 @@ describe("generic grant replacement ordering", () => {
     expect(
       getSliceWalletGenericGrantInstallationAction({
         currentNonce: null,
-        finalizedBlockNumber: null,
         installed: false,
         receipt: null,
         rotation: journal
@@ -821,7 +820,6 @@ describe("generic grant replacement ordering", () => {
         expect(
           getSliceWalletGenericGrantInstallationAction({
             currentNonce: null,
-            finalizedBlockNumber: null,
             installed: true,
             receipt: null,
             rotation
@@ -872,7 +870,6 @@ describe("generic grant replacement ordering", () => {
     expect(
       getSliceWalletGenericGrantInstallationAction({
         currentNonce: 1n,
-        finalizedBlockNumber: null,
         installed: false,
         receipt: null,
         rotation: reloaded
@@ -940,7 +937,6 @@ describe("generic grant replacement ordering", () => {
     expect(
       getSliceWalletGenericGrantInstallationAction({
         currentNonce: 1n,
-        finalizedBlockNumber: null,
         installed: false,
         receipt: null,
         rotation: dropped
@@ -1070,7 +1066,6 @@ describe("generic grant replacement ordering", () => {
       expect(
         getSliceWalletGenericGrantInstallationAction({
           currentNonce: 1n,
-          finalizedBlockNumber: null,
           installed: false,
           receipt: null,
           rotation: journal
@@ -1220,7 +1215,6 @@ describe("generic grant replacement ordering", () => {
     expect(
       getSliceWalletGenericGrantInstallationAction({
         currentNonce: 0n,
-        finalizedBlockNumber: null,
         installed: false,
         receipt: null,
         rotation: pending
@@ -1229,7 +1223,6 @@ describe("generic grant replacement ordering", () => {
     expect(
       getSliceWalletGenericGrantInstallationAction({
         currentNonce: 2n,
-        finalizedBlockNumber: null,
         installed: false,
         receipt: null,
         rotation: pending
@@ -1254,16 +1247,6 @@ describe("generic grant replacement ordering", () => {
     expect(
       getSliceWalletGenericGrantInstallationAction({
         currentNonce: null,
-        finalizedBlockNumber: 9n,
-        installed: false,
-        receipt: { blockNumber: 10n, success: false },
-        rotation: submitted
-      })
-    ).toBe("wait")
-    expect(
-      getSliceWalletGenericGrantInstallationAction({
-        currentNonce: null,
-        finalizedBlockNumber: 10n,
         installed: false,
         receipt: { blockNumber: 10n, success: false },
         rotation: submitted
@@ -1318,21 +1301,11 @@ describe("generic grant replacement ordering", () => {
     ])
   })
 
-  test("retries a finalized successful installation that is no longer enabled", () => {
+  test("retries a mined successful installation that is no longer enabled", () => {
     const submitted = createSubmittedRotation()
     expect(
       getSliceWalletGenericGrantInstallationAction({
         currentNonce: null,
-        finalizedBlockNumber: 9n,
-        installed: false,
-        receipt: { blockNumber: 10n, success: true },
-        rotation: submitted
-      })
-    ).toBe("wait")
-    expect(
-      getSliceWalletGenericGrantInstallationAction({
-        currentNonce: null,
-        finalizedBlockNumber: 10n,
         installed: false,
         receipt: { blockNumber: 10n, success: true },
         rotation: submitted
