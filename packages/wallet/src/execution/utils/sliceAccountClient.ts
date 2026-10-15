@@ -17,6 +17,11 @@ export class SliceAccountClientExecutionError extends Error {
   readonly account?: Address
   readonly userOperationHash?: Hex
   readonly receipt?: SliceAccountClientExecutionReceipt
+  /**
+   * The unconfirmed payment can be replaced: a passkey payment signed at its
+   * nonce means only one of the two can land.
+   */
+  readonly replaceable?: true
 
   constructor(
     message: string,
@@ -26,7 +31,8 @@ export class SliceAccountClientExecutionError extends Error {
       wasBroadcast,
       account,
       userOperationHash,
-      receipt
+      receipt,
+      replaceable
     }: {
       cause?: Error
       fallbackReason?: "bundler-rejected" | "outside-policy"
@@ -34,6 +40,7 @@ export class SliceAccountClientExecutionError extends Error {
       account?: Address
       userOperationHash?: Hex
       receipt?: SliceAccountClientExecutionReceipt
+      replaceable?: true
     }
   ) {
     super(message, cause ? { cause } : undefined)
@@ -43,6 +50,7 @@ export class SliceAccountClientExecutionError extends Error {
     this.account = account
     this.userOperationHash = userOperationHash
     this.receipt = receipt
+    this.replaceable = replaceable
   }
 }
 

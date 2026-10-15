@@ -163,3 +163,53 @@ test("binds the selected faster checkout session and both limits to the exact pa
     })
   ).toThrow()
 })
+
+test("binds a replacement to the replaced payment's nonce and outbids its fees", () => {
+  const { request, userOperation } = checkoutCeremonyFixture()
+  const replaces = {
+    maxFeePerGas: userOperation.maxFeePerGas,
+    maxPriorityFeePerGas: userOperation.maxPriorityFeePerGas,
+    nonce: userOperation.nonce
+  }
+  const replacing = parseSliceWalletCheckoutRequest({ ...request, replaces })
+  expect(replacing.replaces).toEqual(replaces)
+  const outbid = {
+    ...userOperation,
+    maxFeePerGas: (userOperation.maxFeePerGas * 11n + 9n) / 10n,
+    maxPriorityFeePerGas: (userOperation.maxPriorityFeePerGas * 11n + 9n) / 10n
+  }
+  expect(assertSliceWalletPreparedCheckout(replacing, outbid)).toMatch(
+    /^0x[0-9a-f]{64}$/
+  )
+  // Its own fees don't outbid it, and another nonce doesn't replace it.
+  expect(() =>
+    assertSliceWalletPreparedCheckout(replacing, userOperation)
+  ).toThrow("does not replace")
+  expect(() =>
+    assertSliceWalletPreparedCheckout(replacing, {
+      ...outbid,
+      nonce: outbid.nonce + 1n
+    })
+  ).toThrow("does not replace")
+})
+
+test("rejects a malformed replacement", () => {
+  const { request, userOperation } = checkoutCeremonyFixture()
+  const replaces = {
+    maxFeePerGas: userOperation.maxFeePerGas,
+    maxPriorityFeePerGas: userOperation.maxPriorityFeePerGas,
+    nonce: userOperation.nonce
+  }
+  expect(() =>
+    parseSliceWalletCheckoutRequest({
+      ...request,
+      replaces: { ...replaces, nonce: "0x0" }
+    })
+  ).toThrow("Replaced payment is invalid.")
+  expect(() =>
+    parseSliceWalletCheckoutRequest({
+      ...request,
+      replaces: { ...replaces, extra: 1n }
+    })
+  ).toThrow()
+})

@@ -15,7 +15,19 @@ import {
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
+import type { SliceWalletCheckoutReplacement } from "./types/checkoutCeremony"
 import type { SliceWalletUnsignedUserOperation } from "./types/frame"
+
+/** The least fees a replacement takes: 10% over the replaced operation's, rounded up, as bundlers require. */
+export const getSliceWalletCheckoutReplacementFees = (
+  replaced: Pick<
+    SliceWalletCheckoutReplacement,
+    "maxFeePerGas" | "maxPriorityFeePerGas"
+  >
+) => ({
+  maxFeePerGas: (replaced.maxFeePerGas * 11n + 9n) / 10n,
+  maxPriorityFeePerGas: (replaced.maxPriorityFeePerGas * 11n + 9n) / 10n
+})
 
 /**
  * Root-account construction's deployment: the chain's Slice Staker forwarding
@@ -51,6 +63,7 @@ export const assertSliceWalletPreparedCheckout = (
     calls: readonly WalletCall[]
     expiresAt: number
     fasterCheckout?: { session: SliceWalletFrameSession; enabled?: true }
+    replaces?: SliceWalletCheckoutReplacement
   },
   userOperation: SliceWalletUnsignedUserOperation,
   checkoutSession?: SliceWalletFrameSession
@@ -67,6 +80,17 @@ export const assertSliceWalletPreparedCheckout = (
     throw new SliceWalletOperationValidationError(
       "Checkout requires a root-validation nonce."
     )
+  if (request.replaces !== undefined) {
+    const least = getSliceWalletCheckoutReplacementFees(request.replaces)
+    if (
+      userOperation.nonce !== request.replaces.nonce ||
+      userOperation.maxFeePerGas < least.maxFeePerGas ||
+      userOperation.maxPriorityFeePerGas < least.maxPriorityFeePerGas
+    )
+      throw new SliceWalletOperationValidationError(
+        "Prepared checkout does not replace the pending payment."
+      )
+  }
   if (
     userOperation.paymaster !== undefined ||
     userOperation.paymasterData !== undefined ||

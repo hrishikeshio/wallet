@@ -33,6 +33,7 @@ export const signSliceWalletCheckout = async ({
   expiresAt,
   fasterCheckout,
   inlineMount,
+  replaces,
   timeoutMs = 5 * 60_000,
   window
 }: CreateSliceWalletCheckoutSignerParameters): Promise<SliceWalletSignedCheckout> => {
@@ -54,6 +55,7 @@ export const signSliceWalletCheckout = async ({
       expiresAt,
       ...(fasterCheckout === undefined ? {} : { fasterCheckout }),
       nonce,
+      ...(replaces === undefined ? {} : { replaces }),
       ...(checkoutFrame ? { surface: "checkout_frame" } : {}),
       type: "slice-wallet:checkout-request",
       version: 1

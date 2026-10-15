@@ -1,11 +1,15 @@
 import { parseSliceWalletFrameSession } from "./protocol"
 
-export { assertSliceWalletPreparedCheckout } from "../checkoutValidation"
+export {
+  assertSliceWalletPreparedCheckout,
+  getSliceWalletCheckoutReplacementFees
+} from "../checkoutValidation"
 
 import {
   assertSliceCheckoutPolicyDescriptor,
   getSliceCheckoutSpendIntent,
   getSliceWalletChainManifest,
+  isKernelRootValidationNonce,
   type SliceWalletProtocolValue
 } from "../protocol/index"
 import type {
@@ -28,7 +32,7 @@ export const parseSliceWalletCheckoutRequest = (
   assertKeys(
     input,
     ["account", "calls", "chainId", "expiresAt", "nonce", "type", "version"],
-    ["surface", "fasterCheckout"]
+    ["surface", "fasterCheckout", "replaces"]
   )
   if (input.type !== "slice-wallet:checkout-request" || input.version !== 1)
     throw new Error("Checkout request is invalid.")
@@ -94,6 +98,37 @@ export const parseSliceWalletCheckoutRequest = (
             ...(offer.enabled === true ? { enabled: true as const } : {})
           }
         })()
+  const replaces =
+    input.replaces === undefined
+      ? undefined
+      : (() => {
+          const replaced = record(input.replaces, "Replaced payment")
+          assertKeys(replaced, [
+            "maxFeePerGas",
+            "maxPriorityFeePerGas",
+            "nonce"
+          ])
+          const { maxFeePerGas, maxPriorityFeePerGas, nonce } = replaced
+          if (
+            typeof nonce !== "bigint" ||
+            nonce < 0n ||
+            nonce >= 1n << 256n ||
+            !isKernelRootValidationNonce(nonce) ||
+            typeof maxFeePerGas !== "bigint" ||
+            typeof maxPriorityFeePerGas !== "bigint" ||
+            maxFeePerGas <= 0n ||
+            maxPriorityFeePerGas < 0n ||
+            maxPriorityFeePerGas > maxFeePerGas ||
+            maxFeePerGas >= 1n << 128n
+          )
+            throw new Error("Replaced payment is invalid.")
+          // Replacing a payment never installs Faster checkout alongside it.
+          if (fasterCheckout !== undefined)
+            throw new Error(
+              "A replacement payment can't offer Faster checkout."
+            )
+          return { maxFeePerGas, maxPriorityFeePerGas, nonce }
+        })()
   return {
     account,
     calls,
@@ -101,6 +136,7 @@ export const parseSliceWalletCheckoutRequest = (
     chainId,
     expiresAt,
     nonce: hexValue(input.nonce, "Checkout nonce", 32),
+    ...(replaces === undefined ? {} : { replaces }),
     ...(input.surface === undefined ? {} : { surface: input.surface }),
     type: input.type,
     version: 1
