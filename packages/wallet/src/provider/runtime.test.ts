@@ -17,6 +17,7 @@ import {
   getUserOperationHash
 } from "viem/account-abstraction"
 import { base, optimism } from "viem/chains"
+import { readSliceWalletDeviceState } from "../deviceApproval"
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,
@@ -31,7 +32,7 @@ import {
   kernelAccountAbi,
   kernelEntryPointNonceAbi
 } from "../protocol/kernel"
-import { parseSliceWalletUncompressedPublicKey } from "../rootValidator"
+import { createDeviceChain } from "../test/deviceChain"
 import type {
   SliceWalletCeremonyBroker,
   SliceWalletGenericPermission,
@@ -46,15 +47,17 @@ import type {
   StoredGenericGrantRotation
 } from "../types/providerInternal"
 import {
+  assertSliceWalletDeployedCredentialIdentity,
+  assertSliceWalletRegistryAccountIdentity,
+  deriveSliceWalletRegistryAccountAddress
+} from "./accountIdentity"
+import {
   parseSliceWalletGrantPermissions,
   toSliceWalletGenericPermissions
 } from "./protocol"
 import {
-  assertSliceWalletDeployedRootIdentity,
-  assertSliceWalletRegistryAccountIdentity,
   broadcastSliceWalletGenericGrantInstallation,
   createSliceWalletProviderRuntime,
-  deriveSliceWalletRegistryAccountAddress,
   executeSliceWalletGenericGrantReplacement,
   getSliceWalletGenericGrantInstallationAction,
   getSliceWalletPendingGrantPermissions,
@@ -1411,14 +1414,17 @@ describe("registry-outage account identity", () => {
       })
     ).resolves.toMatchObject({ address: credential.accountAddress })
 
-    const coordinates = parseSliceWalletUncompressedPublicKey(
-      credential.publicKey
-    )
+    const held = createDeviceChain({
+      account: credential.accountAddress,
+      state: { deployed: true, root: credential.publicKey }
+    })
+    const state = await readSliceWalletDeviceState({
+      account: credential.accountAddress,
+      client: held.client,
+      credential
+    })
     expect(() =>
-      assertSliceWalletDeployedRootIdentity({
-        credential,
-        currentRoot: coordinates
-      })
+      assertSliceWalletDeployedCredentialIdentity({ credential, state })
     ).not.toThrow()
   })
 
@@ -1472,68 +1478,175 @@ describe("registry-outage account identity", () => {
     ).rejects.toThrow("recovery metadata is inconsistent")
   })
 
-  test("rejects a deployed account whose root coordinates were changed", async () => {
+  test("rejects a deployed account whose passkey is neither its root nor a held device", async () => {
     const credential = await createCredential()
-    const tamperedCoordinates = parseSliceWalletUncompressedPublicKey(
-      alternateRootPublicKey
-    )
+    const held = createDeviceChain({
+      account: credential.accountAddress,
+      state: { deployed: true, root: alternateRootPublicKey }
+    })
+    const state = await readSliceWalletDeviceState({
+      account: credential.accountAddress,
+      client: held.client,
+      credential
+    })
     expect(() =>
-      assertSliceWalletDeployedRootIdentity({
-        credential,
-        currentRoot: tamperedCoordinates
-      })
+      assertSliceWalletDeployedCredentialIdentity({ credential, state })
     ).toThrow("does not match local metadata")
   })
 
-  test("accepts a recovered root at its original deployed address and fails closed on missing evidence", async () => {
-    const original = await createCredential()
-    const credential = {
-      ...original,
-      publicKey: alternateRootPublicKey,
-      registrationKind: "existing_account" as const
-    }
-    let code: Hex = "0x6000"
-    let publicKey = alternateRootPublicKey
-    let unavailable = false
-    const calls: string[] = []
-    const client = createPublicClient({
-      chain: base,
-      transport: custom(
-        {
-          async request({ method }) {
-            calls.push(method)
-            if (unavailable) throw new Error("RPC unavailable")
-            if (method === "eth_getCode") return code
-            if (method === "eth_call") {
-              const { x, y } = parseSliceWalletUncompressedPublicKey(publicKey)
-              return encodeAbiParameters(
-                [{ type: "uint256" }, { type: "uint256" }],
-                [x, y]
-              )
+  test.each(["device", "existing_account"] as const)(
+    "accepts a %s passkey only while the chain holds its exact root or device key",
+    async (registrationKind) => {
+      const original = await createCredential()
+      const credential = {
+        ...original,
+        publicKey: alternateRootPublicKey,
+        registrationKind
+      }
+      const held = createDeviceChain({
+        account: original.accountAddress,
+        state: { deployed: true, root: alternateRootPublicKey }
+      })
+      await expect(
+        assertSliceWalletRegistryAccountIdentity({
+          client: held.client,
+          credential
+        })
+      ).resolves.toMatchObject({ address: original.accountAddress })
+      expect(held.requests).toEqual(["eth_call"])
+      held.state = {
+        deployed: true,
+        root: rootPublicKey,
+        permission: { publicKey: alternateRootPublicKey }
+      }
+      await expect(
+        assertSliceWalletRegistryAccountIdentity({
+          client: held.client,
+          credential
+        })
+      ).resolves.toMatchObject({ address: original.accountAddress })
+      for (const permission of [
+        null,
+        { publicKey: rootPublicKey },
+        { publicKey: alternateRootPublicKey, policies: [] },
+        { publicKey: alternateRootPublicKey, signer: secondAccount }
+      ]) {
+        held.state = { deployed: true, root: rootPublicKey, permission }
+        await expect(
+          assertSliceWalletRegistryAccountIdentity({
+            client: held.client,
+            credential
+          })
+        ).rejects.toThrow("does not match local metadata")
+      }
+      held.state = { deployed: false, root: rootPublicKey }
+      await expect(
+        assertSliceWalletRegistryAccountIdentity({
+          client: held.client,
+          credential
+        })
+      ).rejects.toThrow("must be deployed")
+      expect(credential.registrationKind).toBe(registrationKind)
+      const unavailable = createPublicClient({
+        chain: base,
+        transport: custom(
+          {
+            request: async () => {
+              throw new Error("RPC unavailable")
             }
-            throw new Error(`Unexpected identity RPC: ${method}`)
+          },
+          { retryCount: 0 }
+        )
+      })
+      await expect(
+        assertSliceWalletRegistryAccountIdentity({
+          client: unavailable,
+          credential
+        })
+      ).rejects.toThrow("EntryPoint did not answer")
+    }
+  )
+
+  test.each(["initial", "existing_account", "device", "sub_account"] as const)(
+    "hydrates a former %s main passkey as a chain-held device during a registry outage",
+    async (registrationKind) => {
+      const original = await createCredential()
+      const credential =
+        registrationKind === "initial" || registrationKind === "sub_account"
+          ? { ...original, registrationKind }
+          : { ...original, publicKey: alternateRootPublicKey, registrationKind }
+      const held = createDeviceChain({
+        account: original.accountAddress,
+        state: {
+          deployed: true,
+          root:
+            registrationKind === "initial" || registrationKind === "sub_account"
+              ? alternateRootPublicKey
+              : rootPublicKey,
+          permission: { publicKey: credential.publicKey }
+        }
+      })
+      const rpcUrl = config.chains[0].rpcUrl
+      const fetch: typeof globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = new Request(input, init)
+          if (request.url !== rpcUrl)
+            return Response.json(
+              { error: "Registry unavailable" },
+              { status: 503 }
+            )
+          const rpc = (await request.json()) as {
+            id: number
+            method: "eth_call" | "eth_getCode"
+            params: [{ data: Hex; to: Address }, string] | [Address, string]
           }
+          return Response.json({
+            id: rpc.id,
+            jsonrpc: "2.0",
+            result: await held.client.request({
+              method: rpc.method,
+              params: rpc.params
+            } as never)
+          })
         },
-        { retryCount: 0 }
+        { preconnect: () => {} }
       )
-    })
-    await expect(
-      assertSliceWalletRegistryAccountIdentity({ client, credential })
-    ).resolves.toMatchObject({ address: original.accountAddress })
-    expect(calls).toEqual(["eth_getCode", "eth_call"])
-    publicKey = rootPublicKey
-    await expect(
-      assertSliceWalletRegistryAccountIdentity({ client, credential })
-    ).rejects.toThrow("does not match local metadata")
-    code = "0x"
-    await expect(
-      assertSliceWalletRegistryAccountIdentity({ client, credential })
-    ).rejects.toThrow("must be deployed")
-    unavailable = true
-    await expect(
-      assertSliceWalletRegistryAccountIdentity({ client, credential })
-    ).rejects.toThrow("RPC unavailable")
-  })
+      const runtime = () =>
+        createSliceWalletProviderRuntime(
+          { ...config, fetch },
+          {
+            acquireFrame: async () => ({
+              destroy: () => {},
+              request: async () => "unlocked"
+            }),
+            createRootSurface: () => ({
+              destroy: () => {},
+              take: async () => undefined,
+              warm: () => {}
+            })
+          }
+        )
+      writeStoredSliceWalletAccount(storage, { ...credential, name: null })
+      const active = runtime()
+      try {
+        expect(await active.getAccounts()).toEqual([original.accountAddress])
+        expect(readStoredSliceWalletAccount(storage)).toMatchObject({
+          registrationKind,
+          publicKey: credential.publicKey,
+          accountAddress: original.accountAddress
+        })
+      } finally {
+        active.destroy()
+      }
+      held.state.permission = null
+      const inactive = runtime()
+      try {
+        expect(await inactive.getAccounts()).toEqual([])
+      } finally {
+        inactive.destroy()
+      }
+    }
+  )
 })
 
 const createRuntimeFixture = (

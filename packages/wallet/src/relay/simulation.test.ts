@@ -11,7 +11,8 @@ import { sliceWalletSimulationMulticall } from "../protocol/constants"
 import {
   encodeSliceWalletDeviceApprovalBurnCall,
   getSliceWalletDevicePermissionData,
-  getSliceWalletDevicePermissionId
+  getSliceWalletDevicePermissionId,
+  sliceWalletDeviceApprovalLimit
 } from "../protocol/devicePermission"
 import {
   encodeKernelPermissionUninstallCalls,
@@ -335,7 +336,6 @@ describe("simulating a chain's plan", () => {
     const removal = targetOf({
       removed: [
         {
-          approvalIndex: 0,
           credentialIdHash: spare.credentialIdHash,
           version: 1
         }
@@ -356,10 +356,17 @@ describe("simulating a chain's plan", () => {
       account,
       getSliceWalletDevicePermissionData(credentialOf(spare))
     )
-    const burn = encodeSliceWalletDeviceApprovalBurnCall({
-      account,
-      permissionId: getSliceWalletDevicePermissionId(spare.credentialIdHash)
-    })
+    const burns = Array.from(
+      { length: sliceWalletDeviceApprovalLimit },
+      (_, approvalIndex) =>
+        encodeSliceWalletDeviceApprovalBurnCall({
+          account,
+          approvalIndex,
+          permissionId: getSliceWalletDevicePermissionId(spare.credentialIdHash)
+        })
+    )
+    const burn = burns[0]
+    if (burn === undefined) throw new Error("No burn")
     const simulated = (calls: Parameters<Chain["execute"]>[0]) =>
       simulate(
         nodeOf(chainWith([spare]), {
@@ -384,7 +391,7 @@ describe("simulating a chain's plan", () => {
     // Every step and no marker: nothing shows the operation's batch ran.
     expect(await simulated([...uninstall, burn])).toEqual(missing)
     expect(
-      await simulated([...uninstall, burn, ...markersOf(removal)])
+      await simulated([...uninstall, ...burns, ...markersOf(removal)])
     ).toMatchObject({ ok: true })
   })
 

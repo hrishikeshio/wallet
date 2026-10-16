@@ -13,7 +13,6 @@ import {
 } from "../protocol/accountTarget"
 import {
   getSliceWalletDeviceInstallNonceKey,
-  getSliceWalletDevicePermissionData,
   getSliceWalletDevicePermissionId
 } from "../protocol/devicePermission"
 import type {
@@ -23,7 +22,6 @@ import type {
   SliceWalletRegisteredRootCredential
 } from "../protocol/index"
 import {
-  encodeKernelPermissionUninstallCalls,
   getKernelReplayableRootNonceKey,
   splitKernelNonce
 } from "../protocol/kernel"
@@ -329,10 +327,11 @@ const refused = (reason: SliceWalletRelayChainRefusal): Refused => ({
  *   passkey's operation would leave the chain behind, and is not sent);
  *   the chain does not carry the target's markers yet (set again they
  *   revert the batch: a chain marked and not in line takes its missing
- *   steps with no markers, in a passkey's next operation there); and a
- *   signer that is installed first and is the target's main passkey also
- *   uninstalls its own device permission. An operation signed for chains
- *   in one state is never used to mark a chain in another.
+ *   steps with no markers, in a passkey's next operation there). The
+ *   target's root has no device permission after the operation, including
+ *   when installed for that operation. An operation signed for chains in
+ *   one state is never used to mark a chain
+ *   in another.
  *   **A stop** (`resolveSliceWalletRecoveryStopAction`): never where the
  *   account has no code, and no deployment is made for it (`no_code`, the
  *   whole chain's answer when the request names the stop for it). A chain
@@ -556,6 +555,7 @@ export const planSliceWalletRelay = ({
       throw new Error("The chain was read without the operation's key.")
     if (stands !== sequence) return refused("nonce_mismatch")
 
+    const first = hold === "root" || hold === "device" ? null : hold
     let calls: ReturnType<typeof decodeKernelCalls>
     let needed: ReturnType<typeof buildSliceWalletAccountTargetCalls>
     try {
@@ -569,6 +569,7 @@ export const planSliceWalletRelay = ({
         },
         chainId,
         ...targetReadingOf(creation),
+        installsActing: first !== null,
         state,
         target
       })
@@ -580,7 +581,6 @@ export const planSliceWalletRelay = ({
     }
     const carries = (call: SliceWalletAccountTargetCall) =>
       calls.some((candidate) => sameCall(call, candidate))
-    const first = hold === "root" || hold === "device" ? null : hold
     if (
       // The operation ends with the target's markers. A chain that carries
       // them and is not in line (anyone can send it another chain's batch)
@@ -593,15 +593,7 @@ export const planSliceWalletRelay = ({
       // The chain's root differs and is not this signer's to set: the
       // operation would mark a chain it leaves behind on the main passkey.
       needed.rootLeft ||
-      !needed.calls.every(carries) ||
-      // Installed for this operation, the target's main passkey would stay
-      // a device beside being the root.
-      (first !== null &&
-        sameHex(signer.credentialIdHash, target.root.credentialIdHash) &&
-        !encodeKernelPermissionUninstallCalls(
-          account,
-          getSliceWalletDevicePermissionData(first.credential)
-        ).every((call) => carries({ ...call, value: call.value ?? 0n })))
+      !needed.calls.every(carries)
     )
       return refused("not_this_chains_change")
     return {

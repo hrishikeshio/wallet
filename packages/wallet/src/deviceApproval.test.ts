@@ -104,12 +104,12 @@ describe("a device passkey's install-nonce key", () => {
     expect(
       toHex(
         getSliceWalletDeviceInstallNonceKey({
-          approvalIndex: 0xffff_ffff,
+          approvalIndex: 3,
           permissionId: "0xffffffff"
         }),
         { size: 24 }
       )
-    ).toBe("0x01ffffffff000000000000000000000000000000ffffffff")
+    ).toBe("0x01ffffffff00000000000000000000000000000000000003")
   })
 
   test("is never key 0, which app grants are approved on", () => {
@@ -119,10 +119,10 @@ describe("a device passkey's install-nonce key", () => {
   })
 
   test("refuses an index or a permission id that is not one", () => {
-    for (const approvalIndex of [-1, 1.5, 0x1_0000_0000, Number.NaN])
+    for (const approvalIndex of [-1, 1.5, 4, 0x1_0000_0000, Number.NaN])
       expect(() =>
         getSliceWalletDeviceInstallNonceKey({ approvalIndex, permissionId })
-      ).toThrow("unsigned 32-bit")
+      ).toThrow("integer from 0 to 3")
     for (const id of ["0x1234", "0x1234567890", "0xzzzzzzzz"] as Hex[])
       expect(() =>
         getSliceWalletDeviceInstallNonceKey({ permissionId: id })
@@ -267,8 +267,8 @@ describe("a stored device approval", () => {
       [[valid], "not an object"],
       [{ ...valid, root: "0x" }, "not an object"],
       [{ ...valid, index: "0" }, "not a number"],
-      [{ ...valid, index: -1 }, "unsigned 32-bit"],
-      [{ ...valid, index: 0.5 }, "unsigned 32-bit"],
+      [{ ...valid, index: -1 }, "integer from 0 to 3"],
+      [{ ...valid, index: 0.5 }, "integer from 0 to 3"],
       [
         { ...valid, root: { ...valid.root, credentialIdHash: "0x1234" } },
         "32 bytes"

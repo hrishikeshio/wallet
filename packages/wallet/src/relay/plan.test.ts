@@ -3,7 +3,8 @@ import type { Hex } from "viem"
 import {
   encodeSliceWalletDeviceApprovalBurnCall,
   getSliceWalletDevicePermissionData,
-  getSliceWalletDevicePermissionId
+  getSliceWalletDevicePermissionId,
+  sliceWalletDeviceApprovalLimit
 } from "../protocol/devicePermission"
 import {
   encodeKernelPermissionUninstallCalls,
@@ -70,10 +71,13 @@ const uninstallOf = (device: Passkey): SliceWalletAccountTargetCall[] =>
     getSliceWalletDevicePermissionData(credentialOf(device))
   ).map((call) => ({ ...call, value: 0n }))
 const burnOf = (device: Passkey) =>
-  encodeSliceWalletDeviceApprovalBurnCall({
-    account,
-    permissionId: getSliceWalletDevicePermissionId(device.credentialIdHash)
-  })
+  Array.from({ length: sliceWalletDeviceApprovalLimit }, (_, approvalIndex) =>
+    encodeSliceWalletDeviceApprovalBurnCall({
+      account,
+      approvalIndex,
+      permissionId: getSliceWalletDevicePermissionId(device.credentialIdHash)
+    })
+  )
 
 /** The relayer's plan for a chain, from the one read it makes of it. */
 const planOn = async (
@@ -136,13 +140,11 @@ const refusedWith = (
  * main passkey, once for every chain: its approval's burn and the markers.
  */
 const removal = targetOf({
-  removed: [
-    { approvalIndex: 0, credentialIdHash: spare.credentialIdHash, version: 1 }
-  ]
+  removed: [{ credentialIdHash: spare.credentialIdHash, version: 1 }]
 })
 const removalByMain = await targetOperation({
   by: main,
-  calls: [burnOf(spare)],
+  calls: burnOf(spare),
   target: removal
 })
 const removalRow = storedRow(removal, removalByMain)
@@ -266,7 +268,7 @@ describe("a chain where the account was never deployed", () => {
   test("takes an operation of a device the creation's root approved, installed first", async () => {
     const byPhone = await targetOperation({
       by: phone,
-      calls: [burnOf(spare)],
+      calls: burnOf(spare),
       kind: "device",
       target: removal
     })
@@ -289,7 +291,7 @@ describe("a chain where the account was never deployed", () => {
     // Signed at the root's second change: no chain without code is there.
     const later = await targetOperation({
       by: main,
-      calls: [burnOf(spare)],
+      calls: burnOf(spare),
       sequence: 1n,
       target: removal
     })
@@ -334,7 +336,7 @@ describe("a chain that has the account, behind the target", () => {
 
   test("is current once it holds exactly the target, whatever the signer's nonce", async () => {
     const chain = chainWith([phone])
-    bring(chain, removal, [burnOf(spare)])
+    bring(chain, removal, burnOf(spare))
     for (const source of [0, "stored"] as const)
       expect(
         await planOn(chain, {
@@ -382,7 +384,7 @@ describe("a chain that has the account, behind the target", () => {
     // markers, in a passkey's own operation there.
     const second = await targetOperation({
       by: main,
-      calls: [burnOf(spare)],
+      calls: burnOf(spare),
       sequence: 1n,
       target: removal
     })
@@ -394,7 +396,7 @@ describe("a chain that has the account, behind the target", () => {
       refusedWith("not_this_chains_change")
     )
     // Once that burn ran, the state is in line and the chain is current.
-    if (!chain.execute([burnOf(spare)])) throw new Error("The burn reverted.")
+    if (!chain.execute(burnOf(spare))) throw new Error("The burn reverted.")
     expect(await planOn(chain, again)).toEqual({ status: "current" })
     expect(await planOn(chain, given)).toEqual({ status: "current" })
   })
@@ -403,9 +405,10 @@ describe("a chain that has the account, behind the target", () => {
     // The spare's approval was burned by a plain change: nothing is left
     // to do there that the relayer could do without an operation.
     const burned = chainWith()
-    burned.model.mutate(({ installNonces }) =>
-      installNonces.set(deviceKeyOf(spare), 1n)
-    )
+    burned.model.mutate(({ installNonces }) => {
+      for (let index = 0; index < sliceWalletDeviceApprovalLimit; index++)
+        installNonces.set(deviceKeyOf(spare, index), 1n)
+    })
     expect(
       await planOn(burned, { passkeys: removalPasskeys, row: removalRow })
     ).toEqual({ status: "current" })
@@ -424,7 +427,7 @@ describe("a chain that has the account, behind the target", () => {
     expect(await planOn(ahead, given)).toEqual(refusedWith("nonce_mismatch"))
     const second = await targetOperation({
       by: main,
-      calls: [burnOf(spare)],
+      calls: burnOf(spare),
       sequence: 1n,
       target: removal
     })
@@ -461,7 +464,7 @@ describe("a chain that has the account, behind the target", () => {
     bring(same, targetOf(), [])
     expect(await planOn(same, given)).toEqual(refusedWith("not_above_version"))
     const above = chainWith()
-    bring(above, { ...removal, version: 2 }, [burnOf(spare)])
+    bring(above, { ...removal, version: 2 }, burnOf(spare))
     expect(await planOn(above, given)).toEqual(refusedWith("not_above_version"))
     // The stored proof's refusal is the chain's when nothing else is to do.
     expect(
@@ -484,7 +487,7 @@ describe("a chain that has the account, behind the target", () => {
     ).toEqual(refusedWith("not_this_chains_change"))
     const whole = await targetOperation({
       by: main,
-      calls: [...uninstallOf(spare), burnOf(spare)],
+      calls: [...uninstallOf(spare), ...burnOf(spare)],
       target: removal
     })
     expect(
@@ -505,9 +508,10 @@ describe("a chain that has the account, behind the target", () => {
     ).toEqual(refusedWith("not_this_chains_change"))
     // And taken where the approval was already burned: nothing is missing.
     const burned = chainWith()
-    burned.model.mutate(({ installNonces }) =>
-      installNonces.set(deviceKeyOf(spare), 1n)
-    )
+    burned.model.mutate(({ installNonces }) => {
+      for (let index = 0; index < sliceWalletDeviceApprovalLimit; index++)
+        installNonces.set(deviceKeyOf(spare, index), 1n)
+    })
     expect(
       kinds(
         await planOn(burned, {
@@ -519,20 +523,19 @@ describe("a chain that has the account, behind the target", () => {
   })
 
   test("refuses a change the chain needs more than one operation for", async () => {
-    // Three devices to uninstall and three approvals to burn are nine
-    // calls, and the markers make eleven: past one batch, the chain takes
+    // Three uninstalls and twelve approval burns are eighteen calls,
+    // and the markers make twenty: past one batch, the chain takes
     // plain changes first and the markers only from a later read.
     const devices = [phone, tablet, spare]
     const clearing = targetOf({
       removed: devices.map(({ credentialIdHash }) => ({
-        approvalIndex: 0,
         credentialIdHash,
         version: 1
       }))
     })
     const operation = await targetOperation({
       by: main,
-      calls: [...devices.flatMap(uninstallOf), ...devices.map(burnOf)],
+      calls: [...devices.flatMap(uninstallOf), ...devices.flatMap(burnOf)],
       target: clearing
     })
     const row = storedRow(clearing, operation)
@@ -540,7 +543,7 @@ describe("a chain that has the account, behind the target", () => {
       rowOf(main),
       ...devices.map((device) => rowOf(device, { removed: true }))
     ]
-    // No relay admits eleven calls, so the plan is asked directly: it
+    // No relay admits twenty calls, so the plan is asked directly: it
     // holds on its own, whatever the admission's cap.
     expect(
       parseSliceWalletRelayOperation({
@@ -558,13 +561,13 @@ describe("a chain that has the account, behind the target", () => {
         row
       })
     ).toEqual(refusedWith("not_this_chains_change"))
-    // Two of them fit one batch with the markers, and are sent.
-    const two = targetOf({ removed: clearing.removed.slice(0, 2) })
+    // One of them fits one batch with the markers, and are sent.
+    const two = targetOf({ removed: clearing.removed.slice(0, 1) })
     const fitting = await targetOperation({
       by: main,
       calls: [
-        ...devices.slice(0, 2).flatMap(uninstallOf),
-        ...devices.slice(0, 2).map(burnOf)
+        ...devices.slice(0, 1).flatMap(uninstallOf),
+        ...devices.slice(0, 1).flatMap(burnOf)
       ],
       target: two
     })
@@ -583,7 +586,7 @@ describe("a chain that has the account, behind the target", () => {
   test("refuses a signer with no say there, and a signature made as another validation", async () => {
     const byPhone = await targetOperation({
       by: phone,
-      calls: [burnOf(spare)],
+      calls: burnOf(spare),
       kind: "device",
       target: removal
     })
@@ -603,7 +606,7 @@ describe("a chain that has the account, behind the target", () => {
     // The phone signs as the root: the chain's root is the main passkey.
     const asRoot = await targetOperation({
       by: phone,
-      calls: [burnOf(spare)],
+      calls: burnOf(spare),
       target: removal
     })
     expect(
@@ -616,7 +619,7 @@ describe("a chain that has the account, behind the target", () => {
     // The root signs as a device it is not installed as.
     const asDevice = await targetOperation({
       by: main,
-      calls: [burnOf(spare)],
+      calls: burnOf(spare),
       kind: "device",
       target: removal
     })
@@ -632,7 +635,7 @@ describe("a chain that has the account, behind the target", () => {
   test("installs a signer that is only approved first, once", async () => {
     const byPhone = await targetOperation({
       by: phone,
-      calls: [burnOf(spare)],
+      calls: burnOf(spare),
       kind: "device",
       target: removal
     })
@@ -836,23 +839,27 @@ describe("a chain after the main passkey changed", () => {
     ).toEqual(refusedWith("signer_without_authority"))
   })
 
-  test("refuses a signer installed for the operation that would stay a device beside being the root", async () => {
+  test("refuses a promotion that leaves its newly installed signer a device beside the root", async () => {
     const partial = await promote(whole.slice(0, 2))
     const row = storedRow(promotion, partial)
-    expect(
-      await planOn(chainWith(), {
-        operation: candidate(partial, row, passkeys),
-        passkeys,
-        row
-      })
-    ).toEqual(refusedWith("not_this_chains_change"))
-    expect(
-      await planOn(chainWith([], false), {
-        operation: candidate(partial, row, passkeys),
-        passkeys,
-        row
-      })
-    ).toEqual(refusedWith("creation_root_replaced"))
+    for (const chain of [
+      chainWith(),
+      chainWith([], false),
+      chainWith([laterMain])
+    ])
+      expect(
+        await planOn(chain, {
+          operation: candidate(partial, row, passkeys),
+          passkeys,
+          row
+        })
+      ).toEqual(
+        refusedWith(
+          chain.model.deployed
+            ? "not_this_chains_change"
+            : "creation_root_replaced"
+        )
+      )
   })
 
   test("leaves the root to the target's main passkey: no other passkey's operation is sent where the root differs", async () => {
@@ -950,7 +957,7 @@ describe("the steps a request could come to on a chain", () => {
   test("are its deployment, each approval of each passkey it names and its operation", async () => {
     const byPhone = await targetOperation({
       by: phone,
-      calls: [burnOf(spare)],
+      calls: burnOf(spare),
       kind: "device",
       target: removal
     })

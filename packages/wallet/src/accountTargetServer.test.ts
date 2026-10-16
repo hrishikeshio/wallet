@@ -50,9 +50,7 @@ const tablet = {
 const target = parseSliceWalletAccountTarget({
   account,
   recovery: null,
-  removed: [
-    { approvalIndex: 0, credentialIdHash: tablet.credentialIdHash, version: 1 }
-  ],
+  removed: [{ credentialIdHash: tablet.credentialIdHash, version: 1 }],
   root: main,
   version: 1
 })
@@ -219,9 +217,9 @@ describe("bringing a chain to the target from the server entry", () => {
         targetHash: hashSliceWalletAccountTarget(target)
       })
     ).toEqual({ floor: 0n, holdsTarget: false, version: 0n })
-    // The device's uninstall, its approval's burn and the two markers.
+    // The device's two uninstall calls, four approval burns and two markers.
     expect(built.operations).toHaveLength(1)
-    expect(calls).toHaveLength(5)
+    expect(calls).toHaveLength(8)
     expect(calls.slice(-2)).toEqual([...built.markers])
     expect(
       readSliceWalletAccountTargetMarkers({

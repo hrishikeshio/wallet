@@ -81,9 +81,9 @@ const full: SliceWalletAccountTarget = {
   account,
   recovery,
   removed: [
-    { approvalIndex: 1, credentialIdHash: `0x${"11".repeat(32)}`, version: 6 },
-    { approvalIndex: 0, credentialIdHash: `0x${"11".repeat(32)}`, version: 3 },
-    { approvalIndex: 2, credentialIdHash: `0x${"0f".repeat(32)}`, version: 5 }
+    { credentialIdHash: `0x${"12".repeat(32)}`, version: 6 },
+    { credentialIdHash: `0x${"11".repeat(32)}`, version: 3 },
+    { credentialIdHash: `0x${"0f".repeat(32)}`, version: 5 }
   ],
   root,
   version: 7
@@ -91,13 +91,28 @@ const full: SliceWalletAccountTarget = {
 const bareHash =
   "0x5019bbdf6acf7ffc755415eda470494db3011e8fd19b9a6fc1b6a3b4629206e9"
 const fullHash =
-  "0x7286e1a7fbedba4d9156cded7fb88e8f8c2bba6352770dfbe36048b9d1ca9507"
+  "0x063ddb5547e4eb71583e0df1bff08b0070e326795ef544a1e9d4f4e1f82521d0"
 
 describe("an account's target", () => {
   test("hashes as the contract tests hash it", () => {
     expect(recovery.permissionId).toBe("0x68392e7e")
     expect(hashSliceWalletAccountTarget(bare)).toBe(bareHash)
     expect(hashSliceWalletAccountTarget(full)).toBe(fullHash)
+  })
+
+  test("refuses a nullable approval index", () => {
+    expect(() =>
+      parseSliceWalletAccountTarget({
+        ...bare,
+        removed: [
+          {
+            approvalIndex: null,
+            credentialIdHash: `0x${"11".repeat(32)}`,
+            version: 1
+          }
+        ]
+      })
+    ).toThrow("is not an object of")
   })
 
   test("has one canonical form, whatever order and case it is given in", () => {
@@ -122,18 +137,15 @@ describe("an account's target", () => {
       },
       removed: [
         {
-          approvalIndex: 2,
           credentialIdHash: `0x${"0f".repeat(32)}`,
           version: 5
         },
         {
-          approvalIndex: 0,
           credentialIdHash: `0x${"11".repeat(32)}`,
           version: 3
         },
         {
-          approvalIndex: 1,
-          credentialIdHash: `0x${"11".repeat(32)}`,
+          credentialIdHash: `0x${"12".repeat(32)}`,
           version: 6
         }
       ],
@@ -235,7 +247,6 @@ describe("an account's target", () => {
     // Removed passkeys: at most sixteen, an approval once, never from later.
     const removals = (count: number) =>
       Array.from({ length: count }, (_, index) => ({
-        approvalIndex: 0,
         credentialIdHash: toHex(index + 1, { size: 32 }),
         version: 1
       }))
@@ -254,26 +265,27 @@ describe("an account's target", () => {
       { ...bare, removed: [{ ...removals(1)[0], version: 0 }] },
       "version"
     )
-    for (const approvalIndex of [-1, 0x1_0000_0000, 0.5])
+    for (const approvalIndex of [null, 0, 3, 4])
       refuses(
         { ...bare, removed: [{ ...removals(1)[0], approvalIndex }] },
-        "approval index"
+        "is not an object of"
       )
     refuses(
       { ...bare, removed: [removals(1)[0], removals(1)[0]] },
-      "same passkey's approval twice"
+      "same passkey twice"
     )
     refuses(
       { ...bare, removed: [{ ...removals(1)[0], publicKey: root.publicKey }] },
       "not an object of"
     )
-    // The same passkey removed twice, under two approvals, is two entries.
-    expect(
-      parseSliceWalletAccountTarget({
-        ...bare,
-        removed: [removals(1)[0], { ...removals(1)[0], approvalIndex: 1 }]
-      }).removed
-    ).toHaveLength(2)
+    // A duplicate credential is refused even with another removal version.
+    refuses(
+      {
+        ...full,
+        removed: [full.removed[0], { ...full.removed[0], version: 1 }]
+      },
+      "same passkey twice"
+    )
   })
 })
 
@@ -286,7 +298,7 @@ describe("a target's markers", () => {
       "0x035019bbdf6acf7ffc755415eda470494db3011e8fd19b9a"
     )
     expect(toHex(getSliceWalletAccountTargetKey(fullHash), { size: 24 })).toBe(
-      "0x037286e1a7fbedba4d9156cded7fb88e8f8c2bba6352770d"
+      "0x03063ddb5547e4eb71583e0df1bff08b0070e326795ef544"
     )
     expect(
       buildSliceWalletAccountTargetMarkerCalls({
@@ -314,7 +326,7 @@ describe("a target's markers", () => {
       }).map(({ data }) => data)
     ).toEqual([
       "0x7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
-      "0x7adc576e0000000000000000037286e1a7fbedba4d9156cded7fb88e8f8c2bba6352770d0000000000000000000000000000000000000000000000000000000000000001"
+      "0x7adc576e000000000000000003063ddb5547e4eb71583e0df1bff08b0070e326795ef5440000000000000000000000000000000000000000000000000000000000000001"
     ])
     expect(() => getSliceWalletAccountTargetKey("0x1234")).toThrow("32 bytes")
     expect(() =>

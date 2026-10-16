@@ -6,7 +6,10 @@ import type {
 } from "../protocol/index"
 import type { SliceWalletPublicClient } from "./account"
 import type { SliceWalletAccountTargetMarkers } from "./accountTarget"
-import type { SliceWalletAccountCreation } from "./rotation"
+import type {
+  SliceWalletAccountCreation,
+  SliceWalletAccountState
+} from "./rotation"
 
 export type SliceWalletDeviceCredential = {
   credentialIdHash: Hex
@@ -24,6 +27,8 @@ export type CreateSliceWalletDeviceValidatorParameters = {
 export type BuildSliceWalletDeviceCallsParameters =
   CreateSliceWalletDeviceValidatorParameters & {
     account: Address
+    /** Reuse a state read covering this device permission. */
+    state?: SliceWalletAccountState
   }
 
 /**
@@ -36,9 +41,9 @@ export type BuildSliceWalletDeviceCallsParameters =
  */
 export type SliceWalletDeviceApproval = {
   /**
-   * Which of the passkey's approvals this is: 0 for its first, the next one
-   * each time the passkey is added again after a removal. It selects the
-   * install-nonce key (`getSliceWalletDeviceInstallNonceKey`).
+   * The approval's install-key index, from 0 to 3. Approvals kept for one
+   * passkey share an index; removal burns every unused key and is final.
+   * It selects the install-nonce key (`getSliceWalletDeviceInstallNonceKey`).
    */
   index: number
   /**

@@ -19,7 +19,6 @@ import {
   type SmartAccount,
   type UserOperation
 } from "viem/account-abstraction"
-import { getCode } from "viem/actions"
 import { createSliceWalletRegistryClient } from "../browserRegistry"
 import {
   connectSliceWalletAccount,
@@ -32,6 +31,7 @@ import { authorizeSliceWalletSessions } from "../ceremony/client"
 import { parseSliceWalletFrameSession } from "../ceremony/protocol"
 import { createSliceWalletCeremonyKernelAccount } from "../ceremony/rootAccountClient"
 import { createRootSurfaceCache } from "../ceremony/rootSurface"
+import { readSliceWalletDeviceState } from "../deviceApproval"
 import { isSliceWalletExecutionKeyRemovedError } from "../execution/utils/slicePermissionErrors"
 import { acquireSignerFrame } from "../frame/client"
 import { createSliceWalletPermissionAccount } from "../permissionAccount"
@@ -42,7 +42,6 @@ import {
   getSliceWalletChainManifest,
   getSliceWalletP256SignerId,
   isSameSliceWalletRecoveryGuardians,
-  predictSliceWalletKernelAccountAddressFromInitConfig,
   type SliceWalletFrameSession,
   type SliceWalletPermissionAuthorization,
   type WalletCall,
@@ -59,12 +58,7 @@ import {
   getWalletPolicyHash,
   serializeWalletPolicyDescriptor
 } from "../protocol/policy"
-import { getSliceWalletRegistryRecoveryInitConfig } from "../recovery"
 import { SliceWalletRegistryRequestError } from "../registry"
-import {
-  getSliceWalletRootValidatorPublicKey,
-  parseSliceWalletUncompressedPublicKey
-} from "../rootValidator"
 import type {
   SliceWalletCeremonyBroker,
   SliceWalletCeremonyExtensionInput,
@@ -73,7 +67,6 @@ import type {
   SliceWalletPendingCeremony,
   SliceWalletPermissionGrant,
   SliceWalletProviderValue,
-  SliceWalletPublicClient,
   SliceWalletRegistryCredential,
   SliceWalletRootSurfaceCache,
   SliceWalletSignerFrameClient
@@ -87,6 +80,10 @@ import type {
   StoredGenericGrantRotation
 } from "../types/providerInternal"
 import { createSliceWalletAccountBundler } from "./accountBundler"
+import {
+  assertSliceWalletDeployedCredentialIdentity,
+  assertSliceWalletRegistryAccountIdentity
+} from "./accountIdentity"
 import { createSliceWalletCallTracker } from "./callTracker"
 import {
   invalidProviderRequest,
@@ -119,82 +116,6 @@ type RootAccount = Awaited<
 type ActiveWallet = {
   credential: SliceWalletRegistryCredential
   rootAccount: RootAccount
-}
-
-export const deriveSliceWalletRegistryAccountAddress = async ({
-  chainId,
-  client,
-  credential
-}: Parameters<typeof getSliceWalletRegistryRecoveryInitConfig>[0]) => {
-  const effectiveChainId = chainId ?? client.chain?.id ?? 8453
-  const initConfig = await getSliceWalletRegistryRecoveryInitConfig({
-    chainId: effectiveChainId,
-    client,
-    credential
-  })
-  return {
-    address: predictSliceWalletKernelAccountAddressFromInitConfig({
-      chainId: effectiveChainId,
-      credential: {
-        credentialIdHash: credential.credentialIdHash,
-        publicKey: credential.publicKey
-      },
-      factoryVersion: credential.factoryVersion,
-      index: BigInt(credential.accountIndex),
-      ...(initConfig === undefined ? {} : { initConfig })
-    }),
-    initConfig
-  }
-}
-
-export const assertSliceWalletRegistryAccountIdentity = async (
-  parameters: Parameters<typeof deriveSliceWalletRegistryAccountAddress>[0] & {
-    client: SliceWalletPublicClient
-  }
-) => {
-  const derived = await deriveSliceWalletRegistryAccountAddress(parameters)
-  if (parameters.credential.registrationKind === "existing_account") {
-    // A recovered root controls the original deployed address; its new key
-    // cannot reproduce that address's counterfactual deployment inputs.
-    const { client, credential } = parameters
-    const code = await getCode(client, { address: credential.accountAddress })
-    if (code === undefined || code === "0x") {
-      throw new Error("A recovered Slice Wallet account must be deployed.")
-    }
-    assertSliceWalletDeployedRootIdentity({
-      credential,
-      currentRoot: await getSliceWalletRootValidatorPublicKey({
-        account: credential.accountAddress,
-        chainId: parameters.chainId ?? client.chain?.id ?? 8453,
-        client,
-        factoryVersion: credential.factoryVersion
-      })
-    })
-    return { ...derived, address: credential.accountAddress }
-  }
-  if (!isAddressEqual(derived.address, parameters.credential.accountAddress)) {
-    throw new Error("Slice Wallet registry account does not match its root.")
-  }
-  return derived
-}
-
-export const assertSliceWalletDeployedRootIdentity = ({
-  credential,
-  currentRoot
-}: {
-  credential: Pick<SliceWalletRegistryCredential, "publicKey">
-  currentRoot: Awaited<ReturnType<typeof getSliceWalletRootValidatorPublicKey>>
-}) => {
-  const expectedRoot = parseSliceWalletUncompressedPublicKey(
-    credential.publicKey
-  )
-  if (
-    currentRoot === null ||
-    currentRoot.x !== expectedRoot.x ||
-    currentRoot.y !== expectedRoot.y
-  ) {
-    throw new Error("Deployed Slice Wallet root does not match local metadata.")
-  }
 }
 
 export const executeSliceWalletGenericGrantReplacement = async <
@@ -817,23 +738,20 @@ const createSliceWalletChainRuntime = (
           return null
         }
         if (code !== undefined && code !== "0x") {
-          let currentRoot: Awaited<
-            ReturnType<typeof getSliceWalletRootValidatorPublicKey>
-          >
+          let state: Awaited<ReturnType<typeof readSliceWalletDeviceState>>
           try {
-            currentRoot = await getSliceWalletRootValidatorPublicKey({
+            state = await readSliceWalletDeviceState({
               account: metadata.accountAddress,
-              chainId: config.chain.id,
               client: publicClient,
-              factoryVersion: metadata.factoryVersion
+              credential: metadata
             })
           } catch {
             return null
           }
           try {
-            assertSliceWalletDeployedRootIdentity({
+            assertSliceWalletDeployedCredentialIdentity({
               credential: metadata,
-              currentRoot
+              state
             })
           } catch {
             clearInvalidSnapshot()

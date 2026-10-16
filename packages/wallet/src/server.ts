@@ -30,6 +30,7 @@ export {
   generateSliceWalletP256KeyPair,
   signSliceWalletP256
 } from "./p256"
+export { getSliceWalletPasskeyCode } from "./passkeyCode"
 export { createSliceWalletPermissionAccount } from "./permissionAccount"
 export { parseSliceWalletAccountSignature } from "./protocol/accountSignature"
 export {

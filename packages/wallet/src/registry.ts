@@ -1,5 +1,13 @@
 import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
-import { type Hex, hexToBytes, isHex, keccak256, stringToHex } from "viem"
+import {
+  concat,
+  type Hex,
+  hexToBytes,
+  isHex,
+  keccak256,
+  sha256,
+  stringToHex
+} from "viem"
 import {
   assertSliceWalletAccountIndex,
   encodeSliceWalletRecoveryGuardians,
@@ -247,6 +255,10 @@ export const createSliceWalletRegistryClient = ({
   }
 }
 
+/** A registry nonce authorizes discovery alone, never an account signature. */
+export const getSliceWalletRegistryDiscoveryChallenge = (challenge: Hex) =>
+  sha256(concat([stringToHex("Slice ID discovery v1"), challenge]))
+
 export const getSliceWalletRegistryProofChallenge = ({
   challenge,
   chainId,
@@ -268,19 +280,24 @@ export const getSliceWalletRegistryProofChallenge = ({
   // assertions do not attest that an authenticator assigned an id to a key;
   // immutable first-registration remains protected by the trusted ceremony
   // registering the high-entropy id before disclosing it.
-  keccak256(
-    stringToHex(
-      [
-        "Slice Wallet Credential Registration v1",
-        registrationKind,
-        String(chainId),
-        challenge,
-        credentialIdHash,
-        String(assertSliceWalletAccountIndex(accountIndex)),
-        keccak256(publicKey),
-        recoveryGuardians === undefined
-          ? "none"
-          : keccak256(encodeSliceWalletRecoveryGuardians(recoveryGuardians))
-      ].join("\n")
-    )
+  sha256(
+    concat([
+      stringToHex("Slice ID credential registration v1"),
+      keccak256(
+        stringToHex(
+          [
+            "Slice Wallet Credential Registration v1",
+            registrationKind,
+            String(chainId),
+            challenge,
+            credentialIdHash,
+            String(assertSliceWalletAccountIndex(accountIndex)),
+            keccak256(publicKey),
+            recoveryGuardians === undefined
+              ? "none"
+              : keccak256(encodeSliceWalletRecoveryGuardians(recoveryGuardians))
+          ].join("\n")
+        )
+      )
+    ])
   )

@@ -47,6 +47,8 @@ export const sliceWalletRelayLimits = {
   passkeys: 4,
   /** The gas the state read that ends a simulation takes at most. */
   readGas: 10_000_000n,
+  /** Bytes of the JSON body accepted by both relay entrypoints. */
+  requestBodyBytes: 98_304,
   /**
    * What a zero-fee operation is signed with: the same limits on every
    * chain, so it needs no estimate and no chain to be reachable when it is

@@ -374,6 +374,15 @@ transaction.
   `{ index, root, signature }`, plain JSON
   (`serializeSliceWalletDeviceApproval`, `parseSliceWalletDeviceApproval`),
   and `verifySliceWalletDeviceApproval` checks one with no chain read.
+  A passkey has four approval keys, indexes 0 to 3
+  (`sliceWalletDeviceApprovalLimit`); any other index is refused.
+- **Comparing a key.** `getSliceWalletPasskeyCode(publicKey)` is exported
+  from the root and `/server`. It validates an uncompressed P-256 key and
+  writes the first 80 bits of its SHA-256 digest in Crockford base32, as
+  `XXXX-XXXX-XXXX-XXXX`. A client confirming an uninstalled passkey can
+  compare this with the code the other device computes from its own saved
+  credential.
+  A chain-held key should instead be checked against that chain's state.
 - **Where it counts.** On every chain whose root signed it. Where the account
   has no code that is the passkey the account was created with. After a
   chain's main passkey changes, the approvals the earlier one signed install
@@ -395,9 +404,16 @@ transaction.
   after which the device sends plain operations. The account's own
   `setNonce` on the approval's key ends it unused
   (`encodeSliceWalletDeviceApprovalBurnCall`); nothing ends it where the
-  account has no code. A passkey that is removed and added again takes the
-  next approval index. Kernel's install-nonce floor (`setValidNonceFrom`) is
-  never raised: it would end every unused approval of the account at once.
+  account has no code. A removal spends all four approval keys, so that
+  passkey cannot be approved again. Kernel's install-nonce floor
+  (`setValidNonceFrom`) is never raised: it would end every unused approval
+  of the account at once.
+- **Another device installs it.** Slice ID's explicit add by a device with
+  full chain authority consumes the chain-selected unused install key in
+  the same operation as the direct install. Chains already holding the
+  device consume nothing, and the current main passkey is
+  never installed as a device. This operation creates no main-passkey
+  approval for first use on another chain.
 - **Signing in from an approval.** A device a chain does not hold yet signs
   for the account with no transaction: its own ERC-1271 signature inside an
   ERC-6492 wrapper whose preparation hands the account the approval
@@ -422,12 +438,28 @@ on every chain:
 | `version` | Grows by exactly 1 with each target |
 | `root` | The main passkey, `{ credentialIdHash, publicKey }` |
 | `recovery` | The recovery method, `{ permissionId, recoveryGuardians }`, or null |
-| `removed` | Device passkeys removed, `{ credentialIdHash, approvalIndex, version }` each, at most 16 |
+| `removed` | Device passkeys removed, `{ credentialIdHash, version }` each, at most 16; the same passkey is never listed twice |
 
 It lists no active device (a device installs itself from its approval), no
 app grant, no stopped recovery request and nothing that differs by chain.
 `parseSliceWalletAccountTarget` returns its canonical form and refuses any
-other key; `hashSliceWalletAccountTarget` is its one hash.
+other key; `hashSliceWalletAccountTarget` is its one hash. A removal depends
+on no approval list: each chain's state decides whether to uninstall the
+passkey and which of its four approval keys remain unused and must be burned.
+A removed passkey cannot be approved again. A chain with the account's code
+shows a removal only when it holds the passkey neither as its root nor as a
+device and all four install keys are spent. A former main passkey can become
+a device again only with the current main passkey's approval at its lowest
+install index unused on every reached home chain. There are four indexes:
+a passkey first installed as a device can return at most three more times;
+one that started as the main passkey can return four times. Then a new
+passkey is needed. An entry stays in the target
+until every home chain holds no such device and has spent all four keys,
+except that overflow drops the oldest entries held back only by chains
+without the account, retaining the current write's entries.
+Where the account has no code, nothing can be burned; approvals signed by
+the creation's main passkey stay usable until the operation that sets the
+account up applies the target.
 
 **It costs no prompt.** A change already is an operation a passkey signs.
 The target is bound into that operation by the last two calls of its batch,
@@ -495,22 +527,31 @@ still held or holds an unused approval, and it holds the target's recovery
 method and no other one named.
 
 **What a client builds.** `buildSliceWalletAccountTargetCalls`
-(`{ chainId, state, target, acting?, own?, stops?, creation?, recoveryMethods?, factoryVersion?, limit? }`)
+(`{ chainId, state, target, acting?, installsActing?, own?, stops?, creation?, recoveryMethods?, factoryVersion?, limit? }`)
 builds the calls that take a chain from its state to the target, in this
 order and only where the chain differs:
 
 | Step | Calls |
 | --- | --- |
-| Each removed passkey the chain holds as a device, unless the chain used a later approval of it | Its permission's uninstall |
-| Each removed passkey whose approval is unused there | `setNonce` on that approval's key |
+| Each removed passkey the chain holds as a device | Its permission's uninstall |
+| Each unused approval key 0 to 3 of a removed passkey | `setNonce` on that approval's key |
 | Each request of `stops` not ended there | A cancel where its proposal is pending, and EntryPoint's `incrementNonce` of its key twice |
-| The root differs and `acting` is the target's root | The root validator's uninstall and install |
-| The chain holds the target's root as a device | That permission's uninstall |
+| The root differs and `acting` is the target's root | The root validator's uninstall and install, then its own device permission's uninstall |
+| The root is already the target's and has a device permission | Its device permission's uninstall |
 | The recovery method differs | Each other named method's uninstall, then the install |
 | The chain is below the target's version | The two markers, last |
 
 It answers `{ calls, markers, operations, final, marked, rootLeft }`. The
-caller's own calls (`own`) go between the steps and the markers, so a passkey
+main passkey holds no device permission: promotion uninstalls its own after
+changing the root, in the same operation. Guardian recovery changes only the
+root, so the main passkey it replaces holds nothing afterwards, including
+when it was a device before promotion. Where validation first installs the
+acting passkey (an enabling operation or an approval hand-in), callers set
+`installsActing: true`: the root's step then includes that expected device
+permission's uninstall, including on a chain without code. Root change and
+uninstall stay together even across partial batches. This option describes
+how the operation is sent and confers no authority. The caller's own calls
+(`own`) go between the steps and the markers, so a passkey
 that reaches a chain to do something else brings it to the target in that
 same operation: one signature, a device's enabling operation included. When
 everything fits one batch, `operations` is that batch and `final` is true.
@@ -524,7 +565,10 @@ them; `rootLeft` that the root was left for the target's own root.
 **What a client writes.** The next target is the stored one with the change
 applied and its version plus 1 (`selectSliceWalletAccountTargetRemoved`
 keeps `removed` bounded: an entry leaves once no chain's state still needs
-it; `getSliceWalletAccountTargetSettings` reads what an account's first
+it, while `retainingVersion` keeps the current change's requested entries;
+past sixteen, entries only chains without the account hold back leave
+oldest first, except those of `retainingVersion`;
+`getSliceWalletAccountTargetSettings` reads what an account's first
 target starts from). Each chain's calls are built from its state and signed,
 `buildSliceWalletAccountTargetProof` takes the proof from one signed
 operation, and the row, `{ target, proof }` as
@@ -607,10 +651,13 @@ account's stored rows and one read of a chain.
 - **What is admitted** (`parseSliceWalletRelayOperation`,
   `parseSliceWalletRelayPasskey`): an operation that is replayable, the
   account's own, with no fee, deployment or paymaster, within the gas caps,
-  whose signer the account's rows hold and did not remove, and of one of two
+  whose named signer the account's rows hold and did not remove, and of one of two
   kinds: another proof of the account's stored target, or a one-prompt stop.
   Never a recovery request's own proposal or execution, and never a change
   without the target's markers.
+  A chain-only request may also send a stored one-prompt stop whose signer
+  was removed from the registry: the chain still has to accept those exact
+  signed bytes. This exception admits no new operation from a removed signer.
 - **The plan for a chain** (`getSliceWalletRelayScope`,
   `planSliceWalletRelay`): `current`, the steps to send (`deploy`,
   `install`, `operation`, in that order), or why nothing is sent there.
@@ -627,14 +674,11 @@ account's stored rows and one read of a chain.
   shows each step's effect (`showsSliceWalletRelayEffect`). A call that
   succeeds proves nothing by itself: `handleOps` succeeds when an operation
   validates and its calls revert.
-- **Bounds** (`sliceWalletRelayLimits`): 8 chains, 4 passkeys and 4
-  operations a request; a zero-fee operation is signed with 800,000
-  verification gas, 1,000,000 call gas and no pre-verification gas, the same
-  on every chain; a transaction is sent with at most 1,500,000 gas for a
-  deployment, 900,000 for an installation and 2,000,000 for any.
-
-The Slice ID registry hosts the relayer that uses this, behind a flag that is on
-only in local development. No production chain is admitted for it.
+- **Bounds** (`sliceWalletRelayLimits`): a 98,304-byte request body, 8
+  chains, 4 passkeys and 4 operations a request; a zero-fee operation is signed
+  with 800,000 verification gas, 1,000,000 call gas and no pre-verification
+  gas, the same on every chain; a transaction is sent with at most 1,500,000
+  gas for a deployment, 900,000 for an installation and 2,000,000 for any.
 
 ## Chain-backed tests
 

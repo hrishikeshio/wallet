@@ -20,10 +20,7 @@ import {
   readSliceWalletAccountTargetMarkers
 } from "./accountTargetMarkers"
 import { verifySliceWalletRootAssertion } from "./authorization"
-import {
-  assertSliceWalletDeviceApprovalIndex,
-  getSliceWalletDevicePermissionId
-} from "./devicePermission"
+import { getSliceWalletDevicePermissionId } from "./devicePermission"
 import { parseSliceWalletDeviceEnablingUserOperation } from "./execution/utils/sliceDeviceEnablingOperation"
 import {
   kernelEntryPoint,
@@ -177,7 +174,7 @@ const readList = (value: unknown, limit: number, name: string) => {
  * It throws on anything else: another key anywhere, a version that is not
  * an integer from 1, a root that is not a passkey, a recovery whose id is
  * no setup of its guardians, more than 16 removed passkeys, a removal dated
- * after the target, or the same passkey's approval listed twice.
+ * after the target, or the same passkey listed twice.
  *
  * It says the target is well formed, not that anyone signed it:
  * `verifySliceWalletAccountTargetProof` does.
@@ -210,18 +207,16 @@ export const parseSliceWalletAccountTarget = (
     .map((entry): SliceWalletAccountTargetRemoved => {
       const removal = readRecord(
         entry,
-        ["approvalIndex", "credentialIdHash", "version"],
+        ["credentialIdHash", "version"],
         "A removed passkey"
       )
-      const { approvalIndex, version: removedAt } = removal
-      if (typeof approvalIndex !== "number" || typeof removedAt !== "number")
-        throw new Error("A removed passkey's index or version is no number.")
-      assertSliceWalletDeviceApprovalIndex(approvalIndex)
+      const { version: removedAt } = removal
+      if (typeof removedAt !== "number")
+        throw new Error("A removed passkey's version is no number.")
       assertSliceWalletAccountTargetVersion(removedAt)
       if (removedAt > version)
         throw new Error("A passkey is removed by a later target.")
       return {
-        approvalIndex,
         credentialIdHash: readHex(
           removal.credentialIdHash,
           32,
@@ -230,23 +225,19 @@ export const parseSliceWalletAccountTarget = (
         version: removedAt
       }
     })
-    .sort(
-      (left, right) =>
-        compare(
-          hexToBigInt(left.credentialIdHash),
-          hexToBigInt(right.credentialIdHash)
-        ) || compare(left.approvalIndex, right.approvalIndex)
+    .sort((left, right) =>
+      compare(
+        hexToBigInt(left.credentialIdHash),
+        hexToBigInt(right.credentialIdHash)
+      )
     )
   if (
-    removed.some(({ approvalIndex, credentialIdHash }, index) => {
+    removed.some(({ credentialIdHash }, index) => {
       const previous = removed[index - 1]
-      return (
-        previous?.credentialIdHash === credentialIdHash &&
-        previous.approvalIndex === approvalIndex
-      )
+      return previous?.credentialIdHash === credentialIdHash
     })
   )
-    throw new Error("A target removes the same passkey's approval twice.")
+    throw new Error("A target removes the same passkey twice.")
 
   return {
     account: readAddress(record.account, "A target's account"),
@@ -291,9 +282,8 @@ const hashOf = (
  *   `keccak256(abi.encode(bytes4 permissionId, address[] guardians,
  *   uint24[] weights, uint24 threshold))`, the guardians in ascending
  *   address order.
- * - `removedHash`: `keccak256(abi.encode((bytes32 credentialIdHash, uint32
- *   approvalIndex, uint64 version)[]))`, in ascending `credentialIdHash`,
- *   then `approvalIndex`.
+ * - `removedHash`: `keccak256(abi.encode((bytes32 credentialIdHash, uint64
+ *   version)[]))`, in ascending `credentialIdHash`.
  */
 export const hashSliceWalletAccountTarget = (
   target: SliceWalletAccountTarget
@@ -322,7 +312,6 @@ export const hashSliceWalletAccountTarget = (
       {
         components: [
           { name: "credentialIdHash", type: "bytes32" },
-          { name: "approvalIndex", type: "uint32" },
           { name: "version", type: "uint64" }
         ],
         type: "tuple[]"

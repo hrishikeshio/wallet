@@ -49,6 +49,7 @@ import {
   type EIP1193Provider,
   encodeFunctionData,
   type Hex,
+  hashTypedData,
   http,
   numberToHex,
   type Transport,
@@ -60,11 +61,22 @@ import {
   toPackedUserOperation
 } from "viem/account-abstraction"
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts"
+import {
+  buildSliceWalletAccountTargetCalls,
+  getSliceWalletAccountTargetScope
+} from "../src/accountTarget"
+import {
+  buildSliceWalletDeviceApprovalTypedData,
+  readSliceWalletDeviceState,
+  resolveSliceWalletDeviceAction
+} from "../src/deviceApproval"
 import { encodeKernelCalls } from "../src/kernel/execution"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair
 } from "../src/p256"
+import { encodeSliceWalletDeviceApprovalHandIn } from "../src/protocol/accountSignature"
+import { getSliceWalletDevicePermissionId } from "../src/protocol/devicePermission"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission,
@@ -136,6 +148,7 @@ import {
   isSameSliceWalletAccountState,
   readSliceWalletAccountState
 } from "../src/rotation/state"
+import type { SliceWalletDeviceApproval } from "../src/types/device"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
   SliceWalletPendingRecovery,
@@ -1103,6 +1116,92 @@ let keyRecovery: {
   )
     fail("a removed recovery permission could be installed again.")
 
+  // The main passkey to be lost started as a device, installed through
+  // approval key 0 on both chains, before becoming the main passkey.
+  const lost = await generateSliceWalletP256KeyPair()
+  const lostCredential = credentialOf(lost, 13)
+  const approval: SliceWalletDeviceApproval = {
+    index: 0,
+    root: credentialOf(root, 12),
+    signature: await encodeSliceWalletSyntheticWebAuthnSignature({
+      chainId: 10,
+      challenge: hashTypedData(
+        buildSliceWalletDeviceApprovalTypedData({
+          account,
+          credential: lostCredential
+        })
+      ),
+      key: root.privateKey,
+      origin: "http://localhost",
+      rpId: "localhost"
+    })
+  }
+  await changeRoot({
+    account,
+    calls: [
+      {
+        data: encodeSliceWalletDeviceApprovalHandIn({
+          approvalIndex: 0,
+          approvalSignature: approval.signature,
+          credential: lostCredential
+        }),
+        to: account,
+        value: 0n
+      }
+    ],
+    creation,
+    signer: root
+  })
+  for (const { chainId, client } of chains) {
+    const target = {
+      account,
+      recovery: {
+        permissionId: chainId === 10 ? again.id : first.id,
+        recoveryGuardians: guardians
+      },
+      removed: [],
+      root: lostCredential,
+      version: 1
+    }
+    const state = await readSliceWalletAccountState({
+      account,
+      chainId,
+      client,
+      scope: getSliceWalletAccountTargetScope({ target })
+    })
+    if (
+      !state.permissions.get(
+        getSliceWalletDevicePermissionId(lostCredential.credentialIdHash)
+      )?.installed
+    )
+      fail(`the lost passkey was never a device on ${chainId}.`)
+    await changeRoot({
+      account,
+      calls: buildSliceWalletAccountTargetCalls({
+        acting: lostCredential,
+        chainId,
+        state,
+        target
+      }).operations.flat(),
+      creation,
+      onlyChainIds: [chainId],
+      signer: root
+    })
+    const device = await readSliceWalletDeviceState({
+      account,
+      client,
+      credential: lostCredential
+    })
+    if (
+      device.installed ||
+      splitKernelNonce(device.installNonce).sequence !== 1n
+    )
+      fail(
+        `the promoted main passkey retained a device permission or did not spend key 0 on ${chainId}.`
+      )
+  }
+  await expectRootEverywhere(account, lost.publicKeyHex)
+
   const replacements: Passkey[] = []
   const storage = createStorage()
   const runtime = await createSliceWalletRecoveryRuntime({
@@ -1245,6 +1344,70 @@ let keyRecovery: {
   await expectRootEverywhere(account, (recovered as Passkey).publicKeyHex)
   if ((await requestStates(runtime)) !== "executed,executed")
     fail(`after the link's finish: ${await requestStates(runtime)}.`)
+  for (const { chainId, client } of chains) {
+    const device = await readSliceWalletDeviceState({
+      account,
+      client,
+      credential: lostCredential
+    })
+    if (
+      device.installed ||
+      resolveSliceWalletDeviceAction({
+        approval,
+        creationRoot: credentialOf(root, 12),
+        state: device
+      }).mode !== "unavailable"
+    )
+      fail(
+        `guardian recovery left the lost main passkey device authority on ${chainId}.`
+      )
+    const nonce = await getKernelEntryPointNonce({
+      account,
+      client,
+      key: getKernelReplayableRootNonceKey()
+    })
+    const [group] = prepareSliceWalletReplayableOperationGroups({
+      account,
+      callData: encodeSliceWalletChangeCallData({
+        calls: [{ data: "0x", to: zeroAddress, value: 0n }],
+        nonce
+      }),
+      nonce,
+      groupOf: () => "all",
+      chainGas: [
+        {
+          chainId,
+          gas: {
+            callGasLimit: 1_000_000n,
+            preVerificationGas: 300_000n,
+            verificationGasLimit: 2_000_000n,
+            maxFeePerGas: 0n,
+            maxPriorityFeePerGas: 0n
+          }
+        }
+      ]
+    })
+    if (group === undefined) fail("no lost-root operation was built.")
+    await expectRefused(
+      chainId,
+      {
+        ...group.userOperation,
+        signature: await encodeSliceWalletSyntheticWebAuthnSignature({
+          chainId: 10,
+          challenge: group.hash,
+          key: lost.privateKey,
+          origin: "http://localhost",
+          rpId: "localhost"
+        })
+      },
+      "AA24",
+      "the lost main passkey's root signature after guardian recovery"
+    )
+  }
+  console.log(
+    "✓ a device promoted on both chains has no device permission; guardian recovery replaces it and its former main passkey can neither act as a device nor validate a root signature on either chain"
+  )
+
   // The browser that started it has nothing left to send: it only verifies.
   await runtime.execute()
   const status = await runtime.getStatus()

@@ -57,17 +57,13 @@
  *    the same change from the installed watch not: an installed
  *    permission's nonce tells nothing of its policy.
  * 5. The account's target. A scooter that holds only its approval removes
- *    two passkeys, the laptop (installed on both chains) and a spare (never
- *    used), and writes the account's first target. On each chain its first
- *    operation installs it and carries the change, built from that chain's
- *    own state: the laptop's uninstall, the burn of the spare's approval key
- *    and the target's two markers. The relay admits it and the sponsorship
- *    policy takes it. The operation the scooter signed on chain B is the
- *    target's proof: it verifies with no chain read, and is what lets the
- *    scooter apply the target on chain A. Each chain's markers are read back
- *    with the device's state read and with the account's. A change at the
- *    version a chain already holds is then included there and changes
- *    nothing: Kernel reverts its whole batch.
+ *    the laptop (installed on both chains) and a spare (never used). Its
+ *    first operation installs itself, uninstalls the laptop and burns all
+ *    seven unused approval keys. A later read permits the markers alone.
+ *    The enabling operation is sponsorable; the installed scooter's final
+ *    operation is admitted without sponsorship and proves the target.
+ *    Both chains' markers and state are read back. An operation at a version
+ *    a chain already holds is then included and changes nothing.
  * 6. Changes signed in Kernel's replayable mode, through the target, sent
  *    by an account that holds none of the account's keys (`handleOps`).
  *    - The main passkey removes a passkey one chain holds and the other
@@ -1336,7 +1332,6 @@ let stored: SliceWalletAccountTargetRow | undefined
     account,
     recovery,
     removed: [laptop, spare].map(({ credential }) => ({
-      approvalIndex: 0,
       credentialIdHash: credential.credentialIdHash,
       version: 1
     })),
@@ -1425,22 +1420,54 @@ let stored: SliceWalletAccountTargetRow | undefined
       }) !== "approved"
     )
       fail(`the scooter's approval gives it no say on chain ${chain.chainId}.`)
-    const built = buildSliceWalletAccountTargetCalls({
+    const pending = buildSliceWalletAccountTargetCalls({
       chainId: chain.chainId,
       recoveryMethods: [recovery],
       state,
       target
     })
-    const [calls, ...more] = built.operations
-    // The laptop's two uninstalls, the spare's burn, the two markers.
+    // Two uninstalls and seven unused approval keys need a plain operation
+    // first; the markers follow only after the next read shows them applied.
+    const [plain, ...more] = pending.operations
     if (
-      calls === undefined ||
+      pending.final ||
+      plain === undefined ||
       more.length > 0 ||
-      calls.length !== 5 ||
-      built.calls.length !== 3 ||
-      setNonceKeyOf(calls[2] ?? {}) !== spare.installNonce >> 64n
+      plain.length !== 9 ||
+      pending.calls.length !== 9 ||
+      setNonceKeyOf(plain[5] ?? {}) !== spare.installNonce >> 64n
     )
-      fail(`chain ${chain.chainId}'s change isn't the one its state calls for.`)
+      fail(
+        `chain ${chain.chainId}'s plain removal isn't what its state calls for.`
+      )
+    const plainBefore = relayed.length
+    if ((await send(chain, scooter, plain)).mode !== 0x0c)
+      fail("the first plain removal did not install its acting passkey.")
+    const plainSeen = relayed
+      .slice(plainBefore)
+      .find(({ method }) => method === "eth_sendUserOperation")
+    if (
+      plainSeen === undefined ||
+      !plainSeen.accepted ||
+      !plainSeen.sponsorable
+    )
+      fail("the enabling removal was not admitted and sponsorable.")
+    await expectMarkers(chain, 0n)
+    const built = buildSliceWalletAccountTargetCalls({
+      chainId: chain.chainId,
+      recoveryMethods: [recovery],
+      state: await stateOn(chain),
+      target
+    })
+    const [calls, ...later] = built.operations
+    if (
+      !built.final ||
+      calls === undefined ||
+      later.length > 0 ||
+      calls.length !== 2 ||
+      built.calls.length !== 0
+    )
+      fail("a later read did not leave the markers alone.")
     const { bundler, deviceAccount } = await scooter.on(chain, {
       approval: scooter.approval
     })
@@ -1453,12 +1480,12 @@ let stored: SliceWalletAccountTargetRow | undefined
     const receipt = await bundler.waitForUserOperationReceipt({
       hash: await bundler.sendUserOperation(signed)
     })
-    if (!receipt.success || modeOf(receipt) !== 0x0c)
+    if (!receipt.success || modeOf(receipt) !== 0x00)
       fail(`the scooter's change didn't run on chain ${chain.chainId}.`)
     const seen = relayed
       .slice(before)
       .find(({ method }) => method === "eth_sendUserOperation")
-    if (seen === undefined || !seen.accepted || !seen.sponsorable)
+    if (seen === undefined || !seen.accepted || seen.sponsorable)
       fail(
         `the relay or the sponsorship policy refused a change with the target's markers and an approval's burn on chain ${chain.chainId}.`
       )
@@ -1622,7 +1649,7 @@ let stored: SliceWalletAccountTargetRow | undefined
       fail(`chain ${chain.chainId} took a second target at version 1.`)
   }
   console.log(
-    "✓ a device's first operation on each chain carried a change built from that chain's state (a removed device's uninstall, an unused approval's burn, the target's two markers): the relay admitted it and the sponsorship policy took it; the signed operation proved the target with no chain read and let the device apply it on the second chain; both reads of each chain's markers agree; a change at the version a chain holds was included and changed nothing"
+    "✓ each chain removed the installed device and burned all seven unused approval keys in a plain enabling operation, then a later read permitted the target's markers; both operations were admitted, only the enabling one was sponsorable, and the final operation proved the target; both marker reads agree and a change at the held version changed nothing"
   )
 }
 
@@ -1757,7 +1784,6 @@ let stored: SliceWalletAccountTargetRow | undefined
       removed: [
         ...row.target.removed,
         ...(change.removed ?? []).map(({ credential }) => ({
-          approvalIndex: 0,
           credentialIdHash: credential.credentialIdHash,
           version
         }))
@@ -1895,6 +1921,53 @@ let stored: SliceWalletAccountTargetRow | undefined
       fail(`a change's calls reverted on chain ${chain.chainId}.`)
   }
 
+  /** Send oversized changes as plain batches before preparing their markers. */
+  const applyPlainSteps = async (
+    chain: Target,
+    target: SliceWalletAccountTarget,
+    signer: Signer
+  ) => {
+    const state = await stateOn(chain, target, [signer])
+    const built = buildSliceWalletAccountTargetCalls({
+      acting: signer.credential,
+      chainId: chain.chainId,
+      creation: created,
+      recoveryMethods: [recovery],
+      state,
+      target
+    })
+    if (
+      built.final ||
+      built.calls.length !== 12 ||
+      built.operations.length !== 2 ||
+      built.operations[0]?.length !== 9 ||
+      built.operations[1]?.length !== 3
+    )
+      fail("the oversized removal was not split into plain batches.")
+    for (const calls of built.operations) {
+      if (
+        calls.some((call) =>
+          built.markers.some((marker) => marker.data === call.data)
+        )
+      )
+        fail("a plain removal batch contained a target marker.")
+      const sequence = (await stateOn(chain, target, [signer])).nonces.get(
+        keyOf(signer)
+      )
+      if (sequence === undefined) return fail("a signer's key wasn't read.")
+      await ranOn(
+        chain,
+        await signFor(signer, {
+          calls,
+          chain,
+          nonce: (keyOf(signer) << 64n) | sequence
+        })
+      )
+    }
+    if ((await standingOn(chain, target)).marked)
+      fail("plain removal steps wrote the target's markers.")
+  }
+
   /** The row a change writes: its target, and one signed operation of it. */
   const rowOf = (
     signer: Signer,
@@ -1978,8 +2051,8 @@ let stored: SliceWalletAccountTargetRow | undefined
     await planOn(undeployedChain, second, main),
     await planOn(deployedChain, second, main)
   ]
-  // Chain A: the tablet's uninstall and the markers. Chain B: the markers.
-  if (onA.steps !== 2 || onB.steps !== 0 || onA.nonce !== onB.nonce)
+  // Both chains burn the three still-unused keys; chain A also uninstalls it.
+  if (onA.steps !== 5 || onB.steps !== 3 || onA.nonce !== onB.nonce)
     fail("the two chains' parts of the removal aren't what their states say.")
   if (onA.callData === onB.callData)
     fail("two chains in different states were given the same calls.")
@@ -2021,7 +2094,7 @@ let stored: SliceWalletAccountTargetRow | undefined
   )
 
   // 6.2 The scooter, a device both chains hold, removes the watch, which
-  // both hold too: the same calls at the same nonce, one cohort.
+  // both hold too: an uninstall and three burns at the same nonce, one cohort.
   const third = await nextTarget(secondRow, { removed: [watch] })
   const scooterSigner = signerOf(scooter)
   const [cohort, other] = [
@@ -2030,7 +2103,7 @@ let stored: SliceWalletAccountTargetRow | undefined
   ]
   if (
     cohort.callData === null ||
-    cohort.steps !== 2 ||
+    cohort.steps !== 5 ||
     cohort.callData !== other.callData ||
     cohort.nonce !== other.nonce
   )
@@ -2162,9 +2235,11 @@ let stored: SliceWalletAccountTargetRow | undefined
   // Chain B still holds the drone, and both chains the unused approval.
   if (sixth.removed.length !== 2 || sixth.recovery !== null)
     fail("the sixth target isn't the change the main passkey made.")
+  await applyPlainSteps(deployedChain, sixth, main)
   const sixthOnB = await planOn(deployedChain, sixth, main)
-  // The drone's uninstall, the unused approval's burn, recovery's uninstall.
-  if (sixthOnB.steps !== 6) fail("chain B's part isn't what its state says.")
+  // The plain batches applied every change; the next read permits the markers.
+  if (sixthOnB.steps !== 0 || sixthOnB.calls.length !== 2)
+    fail("chain B's final part is not the markers alone.")
   const signedSixth = await signFor(main, sixthOnB)
   const sixthRow = rowOf(main, sixth, signedSixth)
   await ranOn(deployedChain, signedSixth)
@@ -2198,11 +2273,11 @@ let stored: SliceWalletAccountTargetRow | undefined
       value: 0n
     }
   ])
-  // The unused approval's burn, recovery's uninstall, the phone's own call
-  // and the markers. Chain A removed the drone already.
+  // Four unused keys, recovery's three uninstall calls, the phone's own
+  // call and the markers: exactly ten calls. Chain A removed the drone already.
   if (
-    folded.steps !== 4 ||
-    folded.calls.length !== 7 ||
+    folded.steps !== 7 ||
+    folded.calls.length !== 10 ||
     !endsWithMarkers(folded)
   )
     fail("chain A's part isn't the difference between it and the target.")
@@ -2266,10 +2341,32 @@ let stored: SliceWalletAccountTargetRow | undefined
     "✓ a replayable change that named an older target was included on each chain and changed nothing: Kernel reverted its batch at the version marker"
   )
 
+  // The sixth change took two extra plain batches on chain B. Advance
+  // chain A's replay key with two no-op operations so this next case can
+  // deliberately replay the same signed nonce across different chain states.
+  const [alignOnA, alignOnB] = [
+    await planOn(undeployedChain, sixth, main),
+    await planOn(deployedChain, sixth, main)
+  ]
+  if (alignOnB.nonce - alignOnA.nonce !== 2n)
+    fail(
+      `the split change should leave two extra root operations on chain B, got ${alignOnB.nonce - alignOnA.nonce}.`
+    )
+  for (let step = 0; step < 2; step++)
+    await ranOn(
+      undeployedChain,
+      await signFor(main, {
+        calls: [{ data: "0x", to: recipient, value: 0n }],
+        chain: undeployedChain,
+        nonce: alignOnA.nonce + BigInt(step)
+      })
+    )
+  for (const chain of chains) await expectHolds(chain, sixth)
+
   // 6.6 A replayable operation is every chain's, and a chain's markers say
   // only that some batch naming the target ran there. The main passkey
   // removes the kite, which chain A holds; on chain B its approval was
-  // burned unused, so chain B's part is the markers alone.
+  // burned unused, so chain B needs three burns and the markers.
   const kite = await addDevice(0x1e)
   await send(undeployedChain, kite)
   await send(
@@ -2286,11 +2383,13 @@ let stored: SliceWalletAccountTargetRow | undefined
     await planOn(deployedChain, seventh, main)
   ]
   if (
-    kiteOnA.steps !== 2 ||
-    kiteOnB.steps !== 0 ||
+    kiteOnA.steps !== 5 ||
+    kiteOnB.steps !== 3 ||
     kiteOnA.nonce !== kiteOnB.nonce
   )
-    fail("the kite's removal isn't two operations at one nonce.")
+    fail(
+      `the kite's removal needs five/three steps at one nonce; got ${kiteOnA.steps}/${kiteOnB.steps} steps, nonces ${kiteOnA.nonce}/${kiteOnB.nonce}.`
+    )
   const signedSeventh = {
     a: await signFor(main, kiteOnA),
     b: await signFor(main, kiteOnB)
@@ -2345,7 +2444,7 @@ let stored: SliceWalletAccountTargetRow | undefined
       fail(`chain ${chain.chainId} is in line and was given calls.`)
   }
   console.log(
-    "✓ a stranger sent the batch built for a chain that needed the target's markers alone to a chain that still held the removed passkey: that chain was marked with the target and read as not in line, its own operation at that nonce was dead, the rule said apply and the builder gave the uninstall with no markers; one more signature removed the passkey, and the chain then read in line and was given nothing more"
+    "✓ a stranger sent the batch built for a chain that needed three approval burns and the target's markers to a chain that still held the removed passkey: that chain was marked with the target and read as not in line, its own operation at that nonce was dead, the rule said apply and the builder gave the uninstall with no markers; one more signature removed the passkey, and the chain then read in line and was given nothing more"
   )
 
   // 6.7 A device makes itself the main passkey, and a removal a chain's
@@ -2368,11 +2467,13 @@ let stored: SliceWalletAccountTargetRow | undefined
     await planOn(deployedChain, eighth, scooterSigner)
   ]
   if (
-    gullOnA.steps !== 2 ||
-    gullOnB.steps !== 0 ||
+    gullOnA.steps !== 5 ||
+    gullOnB.steps !== 3 ||
     gullOnA.nonce !== gullOnB.nonce
   )
-    fail("the gull's removal isn't two operations at one nonce.")
+    fail(
+      `the gull's removal needs five/three steps at one nonce; got ${gullOnA.steps}/${gullOnB.steps} steps, nonces ${gullOnA.nonce}/${gullOnB.nonce}.`
+    )
   const signedEighth = await signFor(scooterSigner, gullOnB)
   const eighthRow = rowOf(scooterSigner, eighth, signedEighth)
   await ranOn(deployedChain, signedEighth)
@@ -2393,8 +2494,8 @@ let stored: SliceWalletAccountTargetRow | undefined
     ninth.root.publicKey !== scooter.credential.publicKey.toLowerCase()
   )
     fail("the ninth target isn't the scooter's promotion with the gull.")
-  // Chain B, from the scooter itself: the root's replacement, its own
-  // device permission's uninstall, the markers.
+  // Chain B, from the scooter itself: the root's replacement, its device
+  // permission's uninstall and the markers, all in one operation.
   const promotion = await planOn(deployedChain, ninth, scooterSigner)
   if (
     promotion.steps !== 4 ||
@@ -2467,12 +2568,15 @@ let stored: SliceWalletAccountTargetRow | undefined
         scooter.credential.publicKey.toLowerCase()
     )
       fail(`chain ${chain.chainId}'s root is not the scooter's passkey.`)
-    // The scooter is the root now, and a device no longer.
+    // A later guardian recovery must leave the replaced main passkey
+    // with no device authority to fall back to.
     if (await installed(chain, scooter))
-      fail(`chain ${chain.chainId} still holds the scooter as a device.`)
+      fail(
+        `chain ${chain.chainId} retained the main passkey's device permission.`
+      )
   }
   console.log(
-    "✓ a device made itself the main passkey: on the chain it reached itself its one operation replaced the root; on the other a device applied the rest with the markers and left the root (a removal the chain's state called for though its markers stood at the entry's version), was then given nothing more, and the new main passkey set the root there with no markers; both chains read in line"
+    "✓ a device made itself the main passkey: on the chain it reached itself its one operation replaced the root and uninstalled its device permission; on the other a device applied the rest with the markers and left the root (a removal the chain's state called for though its markers stood at the entry's version), was then given nothing more, and the new main passkey set the root and uninstalled its device permission there with no markers; both chains read in line and hold no device permission for their main passkey"
   )
 }
 

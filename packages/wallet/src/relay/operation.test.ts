@@ -56,9 +56,7 @@ import {
 
 /** The stored target: its first, removing the spare passkey. */
 const target = targetOf({
-  removed: [
-    { approvalIndex: 0, credentialIdHash: spare.credentialIdHash, version: 1 }
-  ]
+  removed: [{ credentialIdHash: spare.credentialIdHash, version: 1 }]
 })
 const burn = encodeSliceWalletDeviceApprovalBurnCall({
   account,

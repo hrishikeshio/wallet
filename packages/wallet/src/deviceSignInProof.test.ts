@@ -252,7 +252,9 @@ describe("a device passkey's sign-in proof", () => {
         ...given,
         approval: approval as never
       })
-    expect(build({ ...signInApproval, index: -1 })).toThrow("unsigned 32-bit")
+    expect(build({ ...signInApproval, index: -1 })).toThrow(
+      "integer from 0 to 3"
+    )
     expect(build({ ...signInApproval, signature: "0x1234" })).toThrow(
       "not a passkey assertion"
     )

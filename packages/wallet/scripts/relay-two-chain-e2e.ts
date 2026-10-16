@@ -25,7 +25,7 @@
  *    relay again finds the chain current and sends nothing.
  * 3. A spare passkey, approved and never used. The main passkey removes it:
  *    the account's first target, each chain's calls built from its state
- *    (the burn of the spare's approval key and the two markers), signed
+ *    (all four burns of the spare's approval keys and the two markers), signed
  *    once with no fee and the relay's gas. Relayed on both chains, both
  *    are in line with the target, which their state says and never their
  *    markers, and the spare's key stands at 1. On chain B as it stood
@@ -113,7 +113,8 @@ import {
 } from "../src/protocol/constants"
 import {
   getSliceWalletDeviceInstallNonceKey,
-  getSliceWalletDevicePermissionId
+  getSliceWalletDevicePermissionId,
+  sliceWalletDeviceApprovalLimit
 } from "../src/protocol/devicePermission"
 import {
   buildRecoveryPermissionInitConfig,
@@ -730,6 +731,32 @@ const approvalKeyOn = async (chain: Chain, device: Passkey) =>
   }) <<
     64n)
 
+/** Every key is burned, including approvals no registry row supplied. */
+const expectRemovalKeysSpent = async (
+  chain: Chain,
+  device: Passkey,
+  target: SliceWalletAccountTarget
+) => {
+  const state = await stateFor(chain, target)
+  const permissionId = getSliceWalletDevicePermissionId(
+    device.credential.credentialIdHash
+  )
+  for (
+    let approvalIndex = 0;
+    approvalIndex < sliceWalletDeviceApprovalLimit;
+    approvalIndex++
+  ) {
+    const key = getSliceWalletDeviceInstallNonceKey({
+      approvalIndex,
+      permissionId
+    })
+    if (state.installNonces.get(key) !== 1n)
+      fail(
+        `removed passkey approval key ${approvalIndex} is not spent on chain ${chain.chainId}.`
+      )
+  }
+}
+
 // 3. The main passkey removes a spare: the account's first target.
 const spare = await addDevice(0x12)
 const first = parseSliceWalletAccountTarget({
@@ -737,7 +764,6 @@ const first = parseSliceWalletAccountTarget({
   recovery: recoveryMethod,
   removed: [
     {
-      approvalIndex: 0,
       credentialIdHash: spare.credential.credentialIdHash,
       version: 1
     }
@@ -771,9 +797,7 @@ for (const chain of chains)
     `the removal on chain ${chain.chainId}`
   )
 await expectTarget(first)
-for (const chain of chains)
-  if ((await approvalKeyOn(chain, spare)) !== 1n)
-    fail(`the spare's approval is not burned on chain ${chain.chainId}.`)
+for (const chain of chains) await expectRemovalKeysSpent(chain, spare, first)
 await expectUnfunded("the first target")
 
 // Chain B as it stood before: the stored proof alone, no operation named.
@@ -844,8 +868,7 @@ expectSettled(
   "the stored proof on chain B"
 )
 await expectTarget(first)
-if ((await approvalKeyOn(chainB, spare)) !== 1n)
-  fail("the stored proof did not burn the spare's approval on chain B.")
+await expectRemovalKeysSpent(chainB, spare, first)
 await expectUnfunded("the stored proof")
 for (const chain of chains) {
   const settled = await expectNothingSent(() => relay("current", chain))
@@ -861,7 +884,6 @@ const second = await addDevice(0x13)
 const listed = [
   ...first.removed,
   {
-    approvalIndex: 0,
     credentialIdHash: second.credential.credentialIdHash,
     version: 2
   }
@@ -907,8 +929,7 @@ await expectTarget(next)
 for (const chain of chains) {
   if (!(await deviceOn(chain, phone)).installed)
     fail(`chain ${chain.chainId} doesn't hold the phone.`)
-  if ((await approvalKeyOn(chain, second)) !== 1n)
-    fail(`the second approval is not burned on chain ${chain.chainId}.`)
+  await expectRemovalKeysSpent(chain, second, next)
 }
 await expectUnfunded("the second target")
 console.log(

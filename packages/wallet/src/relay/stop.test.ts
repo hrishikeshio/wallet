@@ -3,7 +3,8 @@ import { type Hex, toHex } from "viem"
 import { encodeKernelCalls } from "../kernel/execution"
 import {
   encodeSliceWalletDeviceApprovalBurnCall,
-  getSliceWalletDevicePermissionId
+  getSliceWalletDevicePermissionId,
+  sliceWalletDeviceApprovalLimit
 } from "../protocol/devicePermission"
 import {
   getKernelPermissionNonceKey,
@@ -786,19 +787,23 @@ describe("the relayer's plan with stored stops", () => {
     const removal = targetOf({
       removed: [
         {
-          approvalIndex: 0,
           credentialIdHash: spare.credentialIdHash,
           version: 1
         }
       ]
     })
-    const burn = encodeSliceWalletDeviceApprovalBurnCall({
-      account,
-      permissionId: getSliceWalletDevicePermissionId(spare.credentialIdHash)
-    })
+    const burns = Array.from(
+      { length: sliceWalletDeviceApprovalLimit },
+      (_, approvalIndex) =>
+        encodeSliceWalletDeviceApprovalBurnCall({
+          account,
+          approvalIndex,
+          permissionId: getSliceWalletDevicePermissionId(spare.credentialIdHash)
+        })
+    )
     const signed = await targetOperation({
       by: main,
-      calls: [burn],
+      calls: burns,
       target: removal
     })
     const row = storedRow(removal, signed)

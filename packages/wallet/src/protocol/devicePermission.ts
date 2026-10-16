@@ -26,7 +26,10 @@ import type {
 
 /** The first byte of a device approval's install-nonce key. */
 const deviceInstallNonceKeyKind = 0x01n
-const maximumApprovalIndex = 0xffff_ffff
+/** The approval keys available to one device passkey. Removal ends them all. */
+export const sliceWalletDeviceApprovalLimit = 4
+export const sliceWalletDeviceApprovalMaximumIndex =
+  sliceWalletDeviceApprovalLimit - 1
 /** A passkey's assertion is a few hundred bytes; nothing near this is one. */
 const maximumApprovalSignatureSize = 4_096
 
@@ -54,9 +57,9 @@ export const assertSliceWalletDeviceApprovalIndex = (approvalIndex: number) => {
   if (
     !Number.isInteger(approvalIndex) ||
     approvalIndex < 0 ||
-    approvalIndex > maximumApprovalIndex
+    approvalIndex > sliceWalletDeviceApprovalMaximumIndex
   ) {
-    throw new Error("A device approval index is an unsigned 32-bit integer.")
+    throw new Error("A device approval index is an integer from 0 to 3.")
   }
 }
 
@@ -178,11 +181,11 @@ const readDevicePermissionPackages = (
  *
  * The first byte keeps it apart from key 0 and from any key used for another
  * purpose, whatever the permission id. The id is fixed by the passkey's
- * credential, so the approval index tells one passkey's approvals apart: 0
- * for its first, the next one each time it is added again after a removal
- * (which spends or burns the key before it). An approval is signed at its
- * key's sequence 0, where the key stands on every chain until it is used or
- * burned there, so the approval's nonce is this key shifted left by 64 bits.
+ * credential. Indexes 0 through 3 bound its possible approval keys; the
+ * registry keeps approvals at one index, starting at 0. Removal spends or
+ * burns every unused key and is final. An approval is signed at its key's
+ * sequence 0, where the key stands on every chain until it is used or burned
+ * there, so the approval's nonce is this key shifted left by 64 bits.
  */
 export const getSliceWalletDeviceInstallNonceKey = ({
   approvalIndex = 0,

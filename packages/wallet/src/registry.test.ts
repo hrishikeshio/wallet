@@ -5,6 +5,7 @@ import {
   createSliceWalletRegistryClient,
   formatSliceWalletCredentialListAuthorization,
   formatSliceWalletExistingCredentialAuthorization,
+  getSliceWalletRegistryDiscoveryChallenge,
   getSliceWalletRegistryProofChallenge,
   SliceWalletRegistryRequestError
 } from "./registry"
@@ -22,9 +23,21 @@ const base = {
 }
 
 describe("registry proof challenge commitment", () => {
+  test("binds a discovery nonce to its own fixed SHA-256 purpose", () => {
+    expect(getSliceWalletRegistryDiscoveryChallenge(base.challenge)).toBe(
+      "0xcf20b6fd1898da3c88252a09b17c259527d929bdd460494d2361c1bcc941d03d"
+    )
+    expect(getSliceWalletRegistryDiscoveryChallenge(base.challenge)).not.toBe(
+      base.challenge
+    )
+    expect(getSliceWalletRegistryDiscoveryChallenge(base.challenge)).not.toBe(
+      getSliceWalletRegistryProofChallenge(base)
+    )
+  })
+
   test("is deterministic for identical inputs", () => {
     expect(getSliceWalletRegistryProofChallenge(base)).toBe(
-      "0x4b766f06f7cc9ebfe8fc2b14ea95882659aaab0ed8702e612863659bf4359ad9"
+      "0xbecd5c0d80d1eff11dbf15163d1fbe3a8327ed00afb0001d352a9450f5c4fa4d"
     )
   })
 

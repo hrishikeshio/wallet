@@ -23,7 +23,8 @@ import {
   encodeSliceWalletDeviceApprovalBurnCall,
   getSliceWalletDeviceInstallNonceKey,
   getSliceWalletDevicePermissionData,
-  getSliceWalletDevicePermissionId
+  getSliceWalletDevicePermissionId,
+  sliceWalletDeviceApprovalLimit
 } from "./protocol/devicePermission"
 import { maxAcceptedSliceCallsPerBatch } from "./protocol/execution/utils/sliceUserOperationLimits"
 import {
@@ -112,10 +113,8 @@ const sorted = <Value extends bigint | string>(values: Iterable<Value>) =>
  * - Each of `passkeys` (the acting one, the row's signer): its device
  *   permission, the key of each approval it holds and its own EntryPoint key
  *   for a change signed once for every chain.
- * - Each removed passkey's device permission, the key of the approval it
- *   was removed with and the key of the next one (whether the chain used a
- *   later approval of it since), and the target root's own device
- *   permission.
+ * - Each removed passkey's device permission and every approval key,
+ *   indexes zero through three, and the target root's device permission.
  * - The target's recovery method and every other one of `recoveryMethods`
  *   (the account's creation's, an index's live ones): nothing lists a
  *   Kernel account's permissions, so a method not named here goes unseen.
@@ -171,9 +170,9 @@ export const getSliceWalletAccountTargetScope = ({
       sliceWalletAccountTargetVersionKey,
       getSliceWalletAccountTargetKey(hashSliceWalletAccountTarget(target)),
       ...targetHashes.map(getSliceWalletAccountTargetKey),
-      // The approval a passkey was removed with, and the one after it.
-      ...removed.flatMap(({ approvalIndex, credentialIdHash }) =>
-        [approvalIndex, approvalIndex + 1].map((index) =>
+      // Every approval key is ended, even when a registry hid its signature.
+      ...removed.flatMap(({ credentialIdHash }) =>
+        Array.from({ length: sliceWalletDeviceApprovalLimit }, (_, index) =>
           getSliceWalletDeviceInstallNonceKey({
             approvalIndex: index,
             permissionId: devicePermissionIdOf({ credentialIdHash })
@@ -239,6 +238,32 @@ export const getSliceWalletAccountTargetMarkers = ({
     holdsTarget: held === null ? null : held === 1n,
     version
   }
+}
+
+/**
+ * Whether a chain shows the stored target (`target`, null where none is
+ * stored) behind the one the account holds there: the chain holds a later
+ * version, or the same version with another target. Only an operation the
+ * account signed raises a chain's version, so a stored target short of it
+ * was rolled back or withheld, and a change built on it would drop what the
+ * later one holds, such as a removal the chains it missed still need. A
+ * chain without the account shows nothing. The state covers the target's
+ * markers (`getSliceWalletAccountTargetScope`).
+ */
+export const isSliceWalletAccountTargetBehindChain = ({
+  state,
+  target
+}: {
+  state: SliceWalletAccountState
+  target: SliceWalletAccountTarget | null
+}) => {
+  if (!state.deployed) return false
+  const { holdsTarget, version } = getSliceWalletAccountTargetMarkers({
+    state,
+    targetHash: target === null ? null : hashSliceWalletAccountTarget(target)
+  })
+  const stored = BigInt(target?.version ?? 0)
+  return version > stored || (version === stored && holdsTarget === false)
 }
 
 /** The passkey the chain's root validator keeps, as an uncompressed key. */
@@ -423,62 +448,34 @@ export const canSliceWalletAccountTargetRootBeSet = (
   return standing === "same" || standing === "set"
 }
 
-/**
- * What a removed passkey's entry still has to do on a chain, from the
- * chain's state alone:
- *
- * - the uninstall, where the chain holds the passkey as a device and used
- *   no later approval of it. A passkey installed through the approval it
- *   was removed with, through an earlier one or with none (a device
- *   installed it directly) reads the same, and is uninstalled; one
- *   installed again through its next approval is left;
- * - the burn, where the approval it was removed with is still unused.
- *
- * State cannot tell a passkey removed, approved again and never installed
- * again from one whose removal the chain missed: it is uninstalled, and
- * installs itself with its new approval on its next use. Without an
- * approval index (nothing tells which the passkey holds) the passkey is
- * uninstalled wherever it is held and nothing is burned.
- */
+/** A removed passkey is uninstalled wherever held; every unused key is burned. */
 const removalOf = (
   state: SliceWalletAccountState,
-  {
-    approvalIndex,
-    credentialIdHash
-  }: { approvalIndex?: number; credentialIdHash: Hex }
+  { credentialIdHash }: { credentialIdHash: Hex }
 ) => {
   const permissionId = devicePermissionIdOf({ credentialIdHash })
-  const sequenceOf = (index: number) =>
-    state.deployed
-      ? installSequenceOf(
-          state,
-          getSliceWalletDeviceInstallNonceKey({
-            approvalIndex: index,
-            permissionId
-          })
-        )
-      : 0n
-  const held = heldDeviceOf(state, credentialIdHash)
+  const unused = Array.from(
+    { length: sliceWalletDeviceApprovalLimit },
+    (_, approvalIndex) => approvalIndex
+  ).filter(
+    (approvalIndex) =>
+      !state.deployed ||
+      installSequenceOf(
+        state,
+        getSliceWalletDeviceInstallNonceKey({ approvalIndex, permissionId })
+      ) === 0n
+  )
   return {
-    burn: approvalIndex !== undefined && sequenceOf(approvalIndex) === 0n,
     permissionId,
-    uninstall:
-      held !== null &&
-      (approvalIndex === undefined || sequenceOf(approvalIndex + 1) === 0n)
-        ? held.permission
-        : null
+    uninstall: heldDeviceOf(state, credentialIdHash)?.permission ?? null,
+    unused
   }
 }
 
 /**
- * The calls that end removed passkeys on one chain and nothing else, built
- * from that chain's own state: each one the chain holds as a device (and
- * has not installed again through a later approval) is uninstalled, and
- * each one's approval still unused there is burned (`approvalIndex`; left
- * out, no key is burned). Calls that must run together come as one step.
- * No target is named and no marker written: this is a removal sent as a
- * plain change, and the first steps of a target's. The state must cover
- * each passkey's device permission, its approval's key and the next one's.
+ * Ends a passkey independently of registry evidence: uninstall it wherever
+ * held and burn every unused approval key, indexes zero through three.
+ * Each uninstall remains one step; the state must cover all four keys.
  */
 export const buildSliceWalletDeviceRemovalSteps = ({
   account,
@@ -486,36 +483,29 @@ export const buildSliceWalletDeviceRemovalSteps = ({
   state
 }: {
   account: Address
-  removed: readonly {
-    approvalIndex?: number
-    credentialIdHash: Hex
-  }[]
+  removed: readonly { credentialIdHash: Hex }[]
   state: SliceWalletAccountState
 }): (readonly SliceWalletAccountTargetCall[])[] => {
-  const pending = removed.map((entry) => ({
-    entry,
-    todo: removalOf(state, entry)
-  }))
+  const pending = new Map(
+    removed.map((entry) => {
+      const removal = removalOf(state, entry)
+      return [removal.permissionId, removal]
+    })
+  )
   const steps: (readonly SliceWalletAccountTargetCall[])[] = []
-  const uninstalled = new Set<string>()
-  for (const { todo } of pending) {
-    if (todo.uninstall === null || uninstalled.has(todo.permissionId)) continue
-    uninstalled.add(todo.permissionId)
-    steps.push(encodeKernelPermissionUninstallCalls(account, todo.uninstall))
+  for (const { uninstall } of pending.values()) {
+    if (uninstall !== null)
+      steps.push(encodeKernelPermissionUninstallCalls(account, uninstall))
   }
-  const burned = new Set<string>()
-  for (const { entry, todo } of pending) {
-    const id = `${todo.permissionId}:${entry.approvalIndex}`
-    if (!todo.burn || entry.approvalIndex === undefined || burned.has(id))
-      continue
-    burned.add(id)
-    steps.push([
-      encodeSliceWalletDeviceApprovalBurnCall({
-        account,
-        approvalIndex: entry.approvalIndex,
-        permissionId: todo.permissionId
-      })
-    ])
+  for (const { permissionId, unused } of pending.values()) {
+    for (const approvalIndex of unused)
+      steps.push([
+        encodeSliceWalletDeviceApprovalBurnCall({
+          account,
+          approvalIndex,
+          permissionId
+        })
+      ])
   }
   return steps
 }
@@ -583,6 +573,7 @@ const stepsOf = ({
   chainId,
   creation,
   factoryVersion,
+  installsActing = false,
   recoveryMethods,
   state,
   stops,
@@ -593,6 +584,7 @@ const stepsOf = ({
   chainId: number
   creation: SliceWalletAccountTargetCreation | undefined
   factoryVersion: string | undefined
+  installsActing?: boolean
   recoveryMethods: readonly SliceWalletAccountTargetRecovery[]
   state: SliceWalletAccountState
   stops: readonly SliceWalletRecoveryStopRequest[]
@@ -644,9 +636,22 @@ const stepsOf = ({
         devicePermissionIdOf({ credentialIdHash }) ===
         devicePermissionIdOf(target.root)
     )
-    return held === null || removedToo
+    const installedForOperation =
+      installsActing &&
+      acting !== undefined &&
+      sameHex(acting.credentialIdHash, target.root.credentialIdHash) &&
+      sameHex(acting.publicKey, target.root.publicKey)
+    const permission =
+      held === null
+        ? installedForOperation
+          ? getSliceWalletDevicePermissionData(target.root)
+          : null
+        : removedToo
+          ? null
+          : held.permission
+    return permission === null
       ? []
-      : encodeKernelPermissionUninstallCalls(account, held.permission)
+      : encodeKernelPermissionUninstallCalls(account, permission)
   }
   if (standing === "set")
     add([
@@ -966,9 +971,8 @@ export const getSliceWalletAccountTargetSettings = ({
  * state and nothing else, and how to send them. Only what differs is
  * called, in this order:
  *
- * 1. each removed passkey the chain still holds as a device (and has not
- *    installed again through a later approval): its permission's uninstall;
- * 2. each removed passkey's approval still unused there: its burn;
+ * 1. each removed passkey the chain still holds as a device: its uninstall;
+ * 2. each removed passkey's approval keys still unused there: their burns;
  * 3. each request of `stops` not ended there (requests ended by stops the
  *    caller verified, each signed by a passkey this chain answers to): the
  *    cancel of its proposal where one is pending, and the two burns of its
@@ -1018,6 +1022,7 @@ export const buildSliceWalletAccountTargetCalls = ({
   chainId,
   creation,
   factoryVersion,
+  installsActing = false,
   limit = maxAcceptedSliceCallsPerBatch,
   own = [],
   recoveryMethods = [],
@@ -1034,6 +1039,13 @@ export const buildSliceWalletAccountTargetCalls = ({
    */
   creation?: SliceWalletAccountTargetCreation
   factoryVersion?: string
+  /**
+   * The operation's validation installs `acting` as a device before these
+   * calls run (an enabling operation or an approval handed in first).
+   * When it becomes the root, its uninstall stays in the root's same step.
+   * This describes the send; it grants no authority to apply the target.
+   */
+  installsActing?: boolean
   /** The most calls one operation holds. */
   limit?: number
   /** What the passkey was doing: its calls ride in the last operation. */
@@ -1080,6 +1092,7 @@ export const buildSliceWalletAccountTargetCalls = ({
     chainId,
     creation,
     factoryVersion,
+    installsActing,
     recoveryMethods,
     state,
     stops,
@@ -1117,60 +1130,57 @@ export const buildSliceWalletAccountTargetCalls = ({
 }
 
 /**
- * The removed passkeys the next target lists, from the current target's and
- * the ones the change adds (`removed`) and every home chain as just read
- * (`chains`). A list that only grew would not be bounded for the account's
- * life:
+ * Keeps a removed passkey until every home chain holds no device permission
+ * for it and has spent all four approval keys. Missing reads and chains
+ * without the account keep the entry. Past sixteen entries, drop the oldest
+ * entries that only chains without the account hold back. The current write
+ * keeps its own removals, even when all their work was completed before it.
  *
- * - an entry is dropped once no chain can still need it: on every home
- *   chain the passkey is no longer held (or was installed again through a
- *   later approval) and the approval it was removed with is spent. The
- *   chain's state says so, never its version. A chain without the account
- *   has every approval unused, and one that could not be read (null) counts
- *   as needing it;
- * - when more than 16 remain, entries that only chains without the account
- *   hold back are dropped, oldest first: nothing can be burned there
- *   anyway;
- * - when the list is still too long, the removal is refused: `heldBy` names
- *   the chains to bring to the target first.
- *
- * Each state must cover every entry (`getSliceWalletAccountTargetScope`).
+ * Every state covers every entry (`getSliceWalletAccountTargetScope`). If
+ * more than sixteen still remain, `heldBy` names the chains still needing
+ * them that have the account or could not be read.
  */
 export const selectSliceWalletAccountTargetRemoved = ({
   chains,
-  removed
+  removed,
+  retainingVersion
 }: {
   chains: readonly SliceWalletAccountTargetChain[]
   removed: readonly SliceWalletAccountTargetRemoved[]
+  /** The change being written keeps its removals even before any chain has work. */
+  retainingVersion?: number
 }):
   | { removed: readonly SliceWalletAccountTargetRemoved[] }
   | { heldBy: readonly number[] } => {
   const entries = removed
-    .map((entry) => {
-      const needing = chains.filter(({ state }) => {
-        if (state === null) return true
-        const { burn, uninstall } = removalOf(state, entry)
-        return burn || uninstall !== null
+    .map((entry) => ({
+      entry,
+      needing: chains.filter(({ state }) => {
+        if (state === null || !state.deployed) return true
+        const { uninstall, unused } = removalOf(state, entry)
+        return uninstall !== null || unused.length > 0
       })
-      return {
-        entry,
-        // Chains that have the account, or could not be read.
-        heldBy: needing
-          .filter(({ state }) => state === null || state.deployed)
-          .map(({ chainId }) => chainId),
-        needed: needing.length > 0
-      }
-    })
-    .filter(({ needed }) => needed)
+    }))
+    .filter(
+      ({ entry, needing }) =>
+        needing.length > 0 || entry.version === retainingVersion
+    )
+  const heldBy = (needing: readonly SliceWalletAccountTargetChain[]) =>
+    needing
+      .filter(({ state }) => state === null || state.deployed)
+      .map(({ chainId }) => chainId)
   const droppable = entries
-    .filter(({ heldBy }) => heldBy.length === 0)
+    .filter(
+      ({ entry, needing }) =>
+        entry.version !== retainingVersion && heldBy(needing).length === 0
+    )
     .sort((left, right) => left.entry.version - right.entry.version)
   const excess = entries.length - sliceWalletAccountTargetRemovedLimit
   if (excess > droppable.length)
     return {
-      heldBy: [...new Set(entries.flatMap(({ heldBy }) => heldBy))].sort(
-        (left, right) => left - right
-      )
+      heldBy: [
+        ...new Set(entries.flatMap(({ needing }) => heldBy(needing)))
+      ].sort((left, right) => left - right)
     }
   const dropped = new Set(droppable.slice(0, Math.max(0, excess)))
   return {

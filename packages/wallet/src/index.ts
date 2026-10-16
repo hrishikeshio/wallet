@@ -35,6 +35,7 @@ export * from "./frame/controller"
 export * from "./frame/protocol"
 export * from "./frame/sessionStore"
 export * from "./p256"
+export * from "./passkeyCode"
 export * from "./permissionAccount"
 export * from "./permissionSigners"
 export * from "./protocol/accountTarget"
@@ -55,6 +56,7 @@ export {
   formatSliceWalletCredentialListAuthorization,
   formatSliceWalletExistingCredentialAuthorization,
   getSliceWalletCredentialIdHash,
+  getSliceWalletRegistryDiscoveryChallenge,
   getSliceWalletRegistryProofChallenge,
   SliceWalletRegistryRequestError
 } from "./registry"

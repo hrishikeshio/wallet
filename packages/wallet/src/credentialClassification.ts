@@ -138,8 +138,7 @@ export const classifySliceWalletCredentialRows = async ({
   const statuses: Array<"active" | "inactive" | "unavailable"> = rows.map(
     () => "unavailable"
   )
-  const deployedRootIndexes: number[] = []
-  const deployedDeviceIndexes: number[] = []
+  const deployedIndexes: number[] = []
 
   await Promise.all(
     rows.map(async (credential, index) => {
@@ -169,15 +168,11 @@ export const classifySliceWalletCredentialRows = async ({
         }
         return
       }
-      if (credential.registrationKind === "device") {
-        deployedDeviceIndexes.push(index)
-      } else {
-        deployedRootIndexes.push(index)
-      }
+      deployedIndexes.push(index)
     })
   )
 
-  if (deployedRootIndexes.length > 0) {
+  if (deployedIndexes.length > 0) {
     try {
       const results = await getAction(
         client,
@@ -185,51 +180,45 @@ export const classifySliceWalletCredentialRows = async ({
         "multicall"
       )({
         allowFailure: true,
-        contracts: deployedRootIndexes.map((index) => ({
-          abi: rootValidatorStorageAbi,
-          address: deployments[index]?.rootValidator,
-          args: [rows[index]?.accountAddress],
-          functionName: "webAuthnValidatorStorage"
-        }))
-      })
-      results.forEach((result, resultIndex) => {
-        const rowIndex = deployedRootIndexes[resultIndex]
-        if (rowIndex === undefined || result.status === "failure") return
-        const expected = publicKeyCoordinates(rows[rowIndex]?.publicKey)
-        statuses[rowIndex] =
-          expected !== null &&
-          result.result[0] === expected.x &&
-          result.result[1] === expected.y
-            ? "active"
-            : "inactive"
-      })
-    } catch {
-      // The prefilled unavailable status is intentionally preserved.
-    }
-  }
-
-  if (deployedDeviceIndexes.length > 0) {
-    try {
-      const results = await getAction(
-        client,
-        multicall,
-        "multicall"
-      )({
-        allowFailure: true,
-        contracts: deployedDeviceIndexes.map((index) => {
+        contracts: deployedIndexes.flatMap((index) => {
           const row = rows[index]
           if (row === undefined) throw new Error("Credential row is missing.")
-          return getDevicePermissionSignerRead({
-            account: row.accountAddress,
-            chainId,
-            credentialIdHash: row.credentialIdHash
-          })
+          // Registration records creation history, not the passkey's role
+          // now: a former root may be a device, and a device may be root.
+          return [
+            {
+              abi: rootValidatorStorageAbi,
+              address: deployments[index]?.rootValidator,
+              args: [row.accountAddress],
+              functionName: "webAuthnValidatorStorage"
+            },
+            getDevicePermissionSignerRead({
+              account: row.accountAddress,
+              chainId,
+              credentialIdHash: row.credentialIdHash
+            })
+          ] as const
         })
       })
-      results.forEach((result, resultIndex) => {
-        const rowIndex = deployedDeviceIndexes[resultIndex]
-        if (rowIndex === undefined || result.status === "failure") return
-        statuses[rowIndex] = result.result === true ? "active" : "inactive"
+      deployedIndexes.forEach((rowIndex, index) => {
+        const credential = rows[rowIndex]
+        const root = results[index * 2]
+        const device = results[index * 2 + 1]
+        if (credential === undefined) return
+        const expected = publicKeyCoordinates(credential.publicKey)
+        const rootMatches =
+          root?.status === "success" &&
+          Array.isArray(root.result) &&
+          expected !== null &&
+          root.result[0] === expected.x &&
+          root.result[1] === expected.y
+        if (
+          rootMatches ||
+          (device?.status === "success" && device.result === true)
+        )
+          statuses[rowIndex] = "active"
+        else if (root?.status === "success" && device?.status === "success")
+          statuses[rowIndex] = "inactive"
       })
     } catch {
       // The prefilled unavailable status is intentionally preserved.

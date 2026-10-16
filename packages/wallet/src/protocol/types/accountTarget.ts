@@ -14,13 +14,10 @@ export type SliceWalletAccountTargetRecovery = {
 }
 
 /**
- * A device passkey the target removes: its credential, the approval it held
- * then (`approvalIndex`, 0 for a passkey that had none) and the version of
- * the target that removed it. A chain at or above that version already took
- * the removal: a device it holds since was added again.
+ * A removed device passkey and the target version that recorded its removal.
+ * Each chain uninstalls it and burns all four approval keys from its own state.
  */
 export type SliceWalletAccountTargetRemoved = {
-  approvalIndex: number
   credentialIdHash: Hex
   version: number
 }
@@ -32,7 +29,7 @@ export type SliceWalletAccountTargetRemoved = {
  *
  * Plain JSON in its canonical form (`parseSliceWalletAccountTarget`): hex in
  * lowercase, addresses checksummed, `removed` in ascending
- * `credentialIdHash`, then `approvalIndex`.
+ * `credentialIdHash`.
  */
 export type SliceWalletAccountTarget = {
   account: Address

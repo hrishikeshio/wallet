@@ -1,4 +1,4 @@
-import { type Hex, hexToBytes, isAddressEqual } from "viem"
+import { concat, type Hex, hexToBytes, isAddressEqual, numberToHex } from "viem"
 import { getCode, multicall, readContract } from "viem/actions"
 import { getAction } from "viem/utils"
 import { toSliceWalletWebAuthnSigner } from "./permissionSigners"
@@ -68,6 +68,37 @@ const getDeviceInstallation = async (
   parameters: BuildSliceWalletDeviceCallsParameters
 ) => {
   const permission = await createSliceWalletDeviceValidator(parameters)
+  if (parameters.state !== undefined) {
+    const { state } = parameters
+    const held = state.permissions.get(permission.id.toLowerCase())
+    if (state.chainId !== parameters.chainId || held === undefined)
+      throw new Error(
+        "The account state does not cover this device permission."
+      )
+    if (
+      held.installed &&
+      (held.publicKey === null ||
+        concat([
+          "0x04",
+          numberToHex(held.publicKey.x, { size: 32 }),
+          numberToHex(held.publicKey.y, { size: 32 })
+        ]).toLowerCase() !== parameters.credential.publicKey.toLowerCase() ||
+        !isAddressEqual(held.signer, permission.signer.address) ||
+        held.policies.length !== permission.policies.length ||
+        held.policies.some(
+          (policy, index) =>
+            !isAddressEqual(
+              policy,
+              permission.policies[index]?.address ??
+                "0x0000000000000000000000000000000000000000"
+            )
+        ))
+    )
+      throw new Error(
+        "The held device permission does not match the credential."
+      )
+    return { installed: state.deployed && held.installed, permission }
+  }
   const code = await getAction(
     parameters.client,
     getCode,
@@ -171,8 +202,8 @@ export const buildDevicePromotionCalls = async ({
 }: BuildSliceWalletDeviceCallsParameters & {
   newRootCredential: SliceWalletDeviceCredential
 }) => {
-  const uninstall = await buildDeviceUninstallCalls(parameters)
-  if (uninstall.calls.length === 0) {
+  const { installed, permission } = await getDeviceInstallation(parameters)
+  if (!installed) {
     throw new Error("The promoted device permission is not installed.")
   }
   return {
@@ -181,8 +212,8 @@ export const buildDevicePromotionCalls = async ({
         chainId: parameters.chainId,
         factoryVersion: parameters.factoryVersion
       }),
-      ...uninstall.calls
+      ...encodeKernelPermissionUninstallCalls(parameters.account, permission)
     ],
-    permissionId: uninstall.permissionId
+    permissionId: permission.id
   }
 }
