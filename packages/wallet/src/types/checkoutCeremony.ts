@@ -2,18 +2,8 @@ import type { Hex } from "viem"
 import type { WalletCall } from "../protocol/index"
 import type { SliceWalletFrameSession } from "../protocol/types/frame"
 import type { CreateSliceWalletCeremonyRootSignerParameters } from "./ceremony"
+import type { SliceWalletCheckoutReplacement } from "./checkoutPayment"
 import type { SliceWalletUnsignedUserOperation } from "./frame"
-
-/**
- * A root payment that never confirmed, which this one replaces: signed at its
- * EntryPoint nonce, so only one of the two can land, and with fees at least
- * 10% over its own, so the bundler takes it in its place.
- */
-export type SliceWalletCheckoutReplacement = {
-  maxFeePerGas: bigint
-  maxPriorityFeePerGas: bigint
-  nonce: bigint
-}
 
 export type SliceWalletCheckoutRequest = {
   account: `0x${string}`

@@ -15,7 +15,7 @@ import {
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
-import type { SliceWalletCheckoutReplacement } from "./types/checkoutCeremony"
+import type { SliceWalletCheckoutReplacement } from "./types/checkoutPayment"
 import type { SliceWalletUnsignedUserOperation } from "./types/frame"
 
 /** The least fees a replacement takes: 10% over the replaced operation's, rounded up, as bundlers require. */
