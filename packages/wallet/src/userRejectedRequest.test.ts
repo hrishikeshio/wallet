@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  isSignOutRequestedError,
   isUserRejectedRequestError,
   isWalletSelectionRequestedError,
   SliceWalletUserRejectedRequestError,
@@ -26,6 +27,30 @@ describe("isUserRejectedRequestError", () => {
     const cyclic = new Error("Other failure")
     cyclic.cause = cyclic
     expect(isWalletSelectionRequestedError(cyclic)).toBe(false)
+  })
+  test("tells a sign-out the person chose from a dismissal or a wallet selection", () => {
+    const signOut = toSliceWalletCeremonyError({
+      code: "sign_out_requested",
+      message: "Anything the sheet said"
+    })
+    expect(isSignOutRequestedError(signOut)).toBe(true)
+    expect(
+      isSignOutRequestedError(new Error("Wrapper", { cause: signOut }))
+    ).toBe(true)
+    // Any other caller reads it as a rejection.
+    expect(isUserRejectedRequestError(signOut)).toBe(true)
+    expect(isWalletSelectionRequestedError(signOut)).toBe(false)
+    expect(
+      isSignOutRequestedError(
+        toSliceWalletCeremonyError({
+          code: "wallet_selection_requested",
+          message: "Connect another wallet"
+        })
+      )
+    ).toBe(false)
+    expect(
+      isSignOutRequestedError(new SliceWalletUserRejectedRequestError())
+    ).toBe(false)
   })
   test("recognizes wallet rejection codes, messages, and nested causes", () => {
     const codedError = Object.assign(new Error("Provider request failed"), {

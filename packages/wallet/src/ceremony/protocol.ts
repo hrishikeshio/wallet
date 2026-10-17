@@ -454,6 +454,7 @@ export const parseSliceWalletCeremonyResponse = (
     (input.code !== "authorization_failed" &&
       input.code !== "bridge_unavailable" &&
       input.code !== "invalid_request" &&
+      input.code !== "sign_out_requested" &&
       input.code !== "user_rejected" &&
       input.code !== "wallet_selection_requested")
   ) {

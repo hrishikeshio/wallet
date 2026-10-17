@@ -290,6 +290,22 @@ describe("wallet ceremony protocol parser", () => {
     })
   })
 
+  it("accepts a sign-out the person chose instead of signing in, and no unknown code", () => {
+    const error = (code: string) => ({
+      code,
+      message: "User asked to sign out.",
+      nonce,
+      type: "slice-wallet:ceremony-error",
+      version: 1
+    })
+    expect(
+      parseSliceWalletCeremonyAccountResponse(error("sign_out_requested"))
+    ).toMatchObject({ code: "sign_out_requested" })
+    expect(() =>
+      parseSliceWalletCeremonyAccountResponse(error("signed_out"))
+    ).toThrow()
+  })
+
   it("preserves opaque extension values at the popup boundary", () => {
     expect(
       parseSliceWalletCeremonyAccountResponse(extensionMessage())

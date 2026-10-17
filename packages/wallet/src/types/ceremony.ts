@@ -212,6 +212,7 @@ export type SliceWalletCeremonyErrorMessage = {
     | "authorization_failed"
     | "bridge_unavailable"
     | "invalid_request"
+    | "sign_out_requested"
     | "user_rejected"
     | "wallet_selection_requested"
   message: string

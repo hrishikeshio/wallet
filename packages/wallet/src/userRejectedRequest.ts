@@ -11,10 +11,10 @@ const userRejectedRequestPattern =
   /(?:user (?:rejected|denied)(?: the)? (?:request|transaction(?: signature)?)|(?:request|transaction(?: signature)?) (?:rejected|denied) by user)/i
 
 const walletSelectionMessage = "User requested wallet selection."
+const signOutMessage = "User asked to sign out."
 
-export const isWalletSelectionRequestedError = <Value>(
-  error: Value
-): boolean => {
+/** Whether `error`, or an error it wraps, is the rejection saying `message`. */
+const isRejectionSaying = <Value>(error: Value, message: string): boolean => {
   const seen = new Set<Error>()
   let current: Error | null = error instanceof Error ? error : null
   while (current && !seen.has(current)) {
@@ -22,13 +22,24 @@ export const isWalletSelectionRequestedError = <Value>(
     if (
       hasErrorCode(current) &&
       current.code === 4001 &&
-      current.message === walletSelectionMessage
+      current.message === message
     )
       return true
     current = hasErrorCause(current) ? current.cause : null
   }
   return false
 }
+
+export const isWalletSelectionRequestedError = <Value>(error: Value) =>
+  isRejectionSaying(error, walletSelectionMessage)
+
+/**
+ * Whether the person chose to sign out of the app instead of signing in:
+ * Slice ID's sheet for an app the wallet is already connected to offers it.
+ * Any other caller reads it as a rejection.
+ */
+export const isSignOutRequestedError = <Value>(error: Value) =>
+  isRejectionSaying(error, signOutMessage)
 
 type ErrorWithCode = Error & { code: number }
 type ErrorWithCause = Error & { cause: Error }
@@ -76,6 +87,8 @@ export const toSliceWalletCeremonyError = ({
 }) =>
   code === "wallet_selection_requested"
     ? new SliceWalletUserRejectedRequestError(walletSelectionMessage)
-    : code === "user_rejected"
-      ? new SliceWalletUserRejectedRequestError(message)
-      : new Error(message)
+    : code === "sign_out_requested"
+      ? new SliceWalletUserRejectedRequestError(signOutMessage)
+      : code === "user_rejected"
+        ? new SliceWalletUserRejectedRequestError(message)
+        : new Error(message)
