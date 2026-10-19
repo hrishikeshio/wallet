@@ -20,6 +20,7 @@ await buildPackage({
     "./src/recovery.ts",
     "./src/recoveryRuntime/index.ts",
     "./src/server.ts",
+    "./src/testing.ts",
     "./src/serviceOrigins/production.ts"
   ],
   // Every module reaches Slice's services through the one published

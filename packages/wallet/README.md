@@ -88,6 +88,10 @@ npm install @slicekit/wallet
   broker-required ceremony route sets.
 - `@slicekit/wallet/service-origins`: `getSliceServiceOrigin`, the origins of
   the Slice services the package reaches.
+- `@slicekit/wallet/testing`: `createAccountChain`, an in-memory account-chain
+  simulator, and `checkoutCeremonyFixture`, a checkout request and matching
+  user operation. These fixtures are intended for tests, use simulated
+  signatures and chain state, and are not exported from the package root.
 
 Server and infrastructure consumers should import only the explicit
 `/protocol`, `/kernel`, `/policy`, `/execution`, or `/server` entry point they

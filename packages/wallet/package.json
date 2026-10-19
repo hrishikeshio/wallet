@@ -148,6 +148,16 @@
       "import": "./dist/esm/server.js",
       "default": "./dist/esm/server.js"
     },
+    "./testing": {
+      "development": {
+        "types": "./src/testing.ts",
+        "import": "./src/testing.ts",
+        "default": "./src/testing.ts"
+      },
+      "types": "./dist/esm/testing.d.ts",
+      "import": "./dist/esm/testing.js",
+      "default": "./dist/esm/testing.js"
+    },
     "./service-origins": {
       "development": {
         "types": "./src/serviceOrigins/environment.ts",
