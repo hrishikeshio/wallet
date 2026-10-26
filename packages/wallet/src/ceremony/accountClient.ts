@@ -33,9 +33,11 @@ const accountCeremonyPath = (
   chainId: number,
   logo?: string,
   allowWalletSelection = false,
-  requestedAccount?: `0x${string}`
+  requestedAccount?: `0x${string}`,
+  externalOnly = false,
+  externalAccount?: `0x${string}`
 ) =>
-  `/ceremony/connect?chainId=${chainId}${requestedAccount === undefined ? "" : `&account=${requestedAccount}&consentOnly=1`}${logo === undefined ? "" : `&appLogo=${encodeURIComponent(logo)}`}${allowWalletSelection && requestedAccount === undefined ? "&allowWalletSelection=1" : ""}`
+  `/ceremony/connect?chainId=${chainId}${requestedAccount === undefined ? "" : `&account=${requestedAccount}&consentOnly=1`}${logo === undefined ? "" : `&appLogo=${encodeURIComponent(logo)}`}${(allowWalletSelection || externalAccount !== undefined) && requestedAccount === undefined ? "&allowWalletSelection=1" : ""}${externalOnly && requestedAccount === undefined ? "&externalOnly=1" : ""}${externalAccount !== undefined && requestedAccount === undefined ? `&externalAccount=${externalAccount}` : ""}`
 
 const runSliceWalletAccountCeremony = async ({
   surfaceCache,
@@ -54,7 +56,8 @@ const runSliceWalletAccountCeremony = async ({
   timeoutMs,
   window,
   requestedAccount,
-  signerReady
+  signerReady,
+  externalOnly = false
 }: ConnectSliceWalletAccountParameters & {
   requestedAccount?: `0x${string}`
 }): Promise<SliceWalletConnectedAccount> => {
@@ -103,7 +106,9 @@ const runSliceWalletAccountCeremony = async ({
         chainId,
         logo,
         allowWalletSelection,
-        requestedAccount
+        requestedAccount,
+        externalOnly,
+        extension?.externalAccount
       ),
       popupName: "slice-wallet-connect",
       window,
@@ -311,7 +316,8 @@ export const prewarmSliceWalletAccount = (
     window,
     chainId,
     extension,
-    allowWalletSelection
+    allowWalletSelection,
+    externalOnly
   } = parameters
   const logo =
     resolveSliceWalletAppLogo(
@@ -329,7 +335,14 @@ export const prewarmSliceWalletAccount = (
       extensionRoute: parameters.extensionRoute,
       mode: parameters.ceremonyMode,
       nonce: createSliceWalletCeremonyNonce(window),
-      path: accountCeremonyPath(chainId, logo, allowWalletSelection),
+      path: accountCeremonyPath(
+        chainId,
+        logo,
+        allowWalletSelection,
+        undefined,
+        externalOnly,
+        extension?.externalAccount
+      ),
       popupName: "slice-wallet-connect",
       window
     },

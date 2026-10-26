@@ -1,5 +1,6 @@
 export { createSliceWalletAccountBundler } from "./accountBundler"
 export * from "./canonicalProvider"
+export { createSliceWalletConsentProvider } from "./consentProvider"
 export { createSliceWalletProviderForEnvironment } from "./environment"
 export * from "./errors"
 export * from "./protocol"

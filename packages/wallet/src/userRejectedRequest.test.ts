@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  isConnectedWalletRequestedError,
   isSignOutRequestedError,
   isUserRejectedRequestError,
   isWalletSelectionRequestedError,
@@ -27,6 +28,32 @@ describe("isUserRejectedRequestError", () => {
     const cyclic = new Error("Other failure")
     cyclic.cause = cyclic
     expect(isWalletSelectionRequestedError(cyclic)).toBe(false)
+  })
+  test("tells continuing with the connected wallet from picking another or dismissing", () => {
+    const connected = toSliceWalletCeremonyError({
+      code: "connected_wallet_requested",
+      message: "Anything the sheet said"
+    })
+    expect(isConnectedWalletRequestedError(connected)).toBe(true)
+    expect(
+      isConnectedWalletRequestedError(
+        new Error("Wrapper", { cause: connected })
+      )
+    ).toBe(true)
+    // Any other caller reads it as a rejection.
+    expect(isUserRejectedRequestError(connected)).toBe(true)
+    expect(isWalletSelectionRequestedError(connected)).toBe(false)
+    expect(
+      isConnectedWalletRequestedError(
+        toSliceWalletCeremonyError({
+          code: "wallet_selection_requested",
+          message: "Connect another wallet"
+        })
+      )
+    ).toBe(false)
+    expect(
+      isConnectedWalletRequestedError(new SliceWalletUserRejectedRequestError())
+    ).toBe(false)
   })
   test("tells a sign-out the person chose from a dismissal or a wallet selection", () => {
     const signOut = toSliceWalletCeremonyError({

@@ -11,6 +11,7 @@ const userRejectedRequestPattern =
   /(?:user (?:rejected|denied)(?: the)? (?:request|transaction(?: signature)?)|(?:request|transaction(?: signature)?) (?:rejected|denied) by user)/i
 
 const walletSelectionMessage = "User requested wallet selection."
+const connectedWalletMessage = "User chose the connected wallet."
 const signOutMessage = "User asked to sign out."
 
 /** Whether `error`, or an error it wraps, is the rejection saying `message`. */
@@ -32,6 +33,14 @@ const isRejectionSaying = <Value>(error: Value, message: string): boolean => {
 
 export const isWalletSelectionRequestedError = <Value>(error: Value) =>
   isRejectionSaying(error, walletSelectionMessage)
+
+/**
+ * Whether the person continued with the external wallet already connected
+ * to the app: Slice ID's sheet for that wallet's sign-in offers it, after
+ * showing the access. Any other caller reads it as a rejection.
+ */
+export const isConnectedWalletRequestedError = <Value>(error: Value) =>
+  isRejectionSaying(error, connectedWalletMessage)
 
 /**
  * Whether the person chose to sign out of the app instead of signing in:
@@ -87,8 +96,10 @@ export const toSliceWalletCeremonyError = ({
 }) =>
   code === "wallet_selection_requested"
     ? new SliceWalletUserRejectedRequestError(walletSelectionMessage)
-    : code === "sign_out_requested"
-      ? new SliceWalletUserRejectedRequestError(signOutMessage)
-      : code === "user_rejected"
-        ? new SliceWalletUserRejectedRequestError(message)
-        : new Error(message)
+    : code === "connected_wallet_requested"
+      ? new SliceWalletUserRejectedRequestError(connectedWalletMessage)
+      : code === "sign_out_requested"
+        ? new SliceWalletUserRejectedRequestError(signOutMessage)
+        : code === "user_rejected"
+          ? new SliceWalletUserRejectedRequestError(message)
+          : new Error(message)

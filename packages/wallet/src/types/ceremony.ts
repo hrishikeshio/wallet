@@ -211,6 +211,7 @@ export type SliceWalletCeremonyErrorMessage = {
   code:
     | "authorization_failed"
     | "bridge_unavailable"
+    | "connected_wallet_requested"
     | "invalid_request"
     | "sign_out_requested"
     | "user_rejected"
@@ -335,6 +336,12 @@ export type ConnectSliceWalletAccountParameters = {
   /** Load the signer alongside the visible ceremony, before enabling approval. */
   signerReady?: Promise<void>
   allowWalletSelection?: boolean
+  /**
+   * The app offers external wallets only: Slice ID shows the access and
+   * Continue with wallet, never its own accounts. Slice ID may narrow a
+   * ceremony this way itself; the app can never widen it.
+   */
+  externalOnly?: boolean
   appLogo?: string
   ceremonyBroker?: SliceWalletCeremonyBroker
   ceremonyMode?: SliceWalletCeremonyMode
