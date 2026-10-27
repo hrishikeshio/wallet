@@ -380,6 +380,8 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     // pinned verifier at the precompile address before any passkey operation so
     // the fork has the same P-256 capability that the live chain advertises.
     await installP256PrecompileFallback()
+    // Timelock assertions must not expire while a slower machine signs.
+    await createForkTestClient().setBlockTimestampInterval({ interval: 1 })
   })
 
   it("seeds the exact v4 release and EntryPoint v0.9 artifacts", async () => {
@@ -670,11 +672,6 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     "cancels and executes root rotation through the recovery timelock (recovery at creation: %s)",
     async (recoveryAtCreation) => {
       const publicClient = createForkPublicClient()
-      const testClient = createTestClient({
-        chain: forkChain,
-        mode: "anvil",
-        transport: http(rpcUrl)
-      })
       const rootKey = await generateSliceWalletP256KeyPair()
       const recoverySigner = privateKeyToAccount(generatePrivateKey())
       const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
@@ -848,8 +845,11 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           })
         )
       ).toBe(true)
-      await testClient.increaseTime({ seconds: recoveryTimelock.delaySec + 1 })
-      await testClient.mine({ blocks: 1 })
+      await mineAt(
+        Number((await publicClient.getBlock()).timestamp) +
+          recoveryTimelock.delaySec +
+          1
+      )
       expect(
         await submitUserOperation(
           await buildRecoveryUserOperation({
@@ -1411,6 +1411,47 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const walletClient = createForkWalletClient()
     const sliceCore = getSliceCoreAddress(forkChain.id)
     const productsModule = getProductsModuleAddress(forkChain.id)
+    // Base may be paused when this isolated fork starts. Slicer creation is
+    // fixture setup; activate it locally so the test reaches role enforcement.
+    if (
+      await publicClient.readContract({
+        abi: sliceCoreAbi,
+        address: sliceCore,
+        functionName: "paused"
+      })
+    ) {
+      const owner = await publicClient.readContract({
+        abi: sliceCoreAbi,
+        address: sliceCore,
+        functionName: "owner"
+      })
+      const testClient = createForkTestClient()
+      await testClient.impersonateAccount({ address: owner })
+      try {
+        await testClient.setBalance({ address: owner, value: parseEther("1") })
+        const hash = await createWalletClient({
+          account: owner,
+          chain: forkChain,
+          transport: http(rpcUrl)
+        }).writeContract({
+          abi: sliceCoreAbi,
+          address: sliceCore,
+          functionName: "_togglePause"
+        })
+        expect(
+          (await publicClient.waitForTransactionReceipt({ hash })).status
+        ).toBe("success")
+      } finally {
+        await testClient.stopImpersonatingAccount({ address: owner })
+      }
+    }
+    expect(
+      await publicClient.readContract({
+        abi: sliceCoreAbi,
+        address: sliceCore,
+        functionName: "paused"
+      })
+    ).toBe(false)
     const createSlicerHash = await walletClient.writeContract({
       abi: sliceCoreAbi,
       address: sliceCore,
