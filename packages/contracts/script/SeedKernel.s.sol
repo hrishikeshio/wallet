@@ -14,6 +14,8 @@ import {CallPolicy} from "../src/kernel-7579-plugins-v3/policies/call-policy/src
 import {RateLimitPolicy} from "../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
 import {TimestampPolicy} from "../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {DenySignaturePolicy} from "../src/policies/DenySignaturePolicy.sol";
+import {AuthorizationRevocationRegistry} from "../src/registries/AuthorizationRevocationRegistry.sol";
+import {DelegationVerifier} from "../src/verification/DelegationVerifier.sol";
 import {Staker} from "../src/Staker.sol";
 import {SliceStakerDeployment} from "./DeploySliceStaker.s.sol";
 
@@ -32,11 +34,13 @@ abstract contract SeedHelpers is Script {
 /// @notice Reproduces the Kernel v4 release Slice pins on local Anvil chains.
 /// Core initcode is read from the release manifest that
 /// packages/contracts/scripts/build-kernel-release.sh builds from ZeroDev's
-/// commit c960b42d2ed4adb0d5328f6e762962debdf8e57a. Every module Slice builds,
-/// its own and the vendored ZeroDev ones, is deployed from this project's
-/// source under the salts the deployment script uses. Infrastructure Slice
-/// does not build (EntryPoint, its SenderCreator, Multicall3, the CREATE2
-/// deployer and the P-256 verifiers) is copied from Base.
+/// commit c960b42d2ed4adb0d5328f6e762962debdf8e57a. Every contract Slice builds
+/// for wallets (its modules, the vendored ZeroDev ones, the authorization
+/// revocation registry and the delegation verifier) is deployed from this
+/// project's source under the salts its deployment scripts use, so local
+/// chains need no other wallet seed. Infrastructure Slice does not build
+/// (EntryPoint, its SenderCreator, Multicall3, the CREATE2 deployer and the
+/// P-256 verifiers) is copied from Base.
 /// Slice's Staker (the vendored src/Staker.sol) is deployed with Anvil's first
 /// account as its owner, which approves KernelFactory and stakes, as on a
 /// public chain.
@@ -62,15 +66,15 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         require(success && expected.code.length != 0, "Kernel v4 CREATE2 deployment failed");
     }
 
-    /// @dev Deploys `initCode` under `keccak256(saltLabel)`, as DeploySliceWalletContracts does.
-    function _deployLocalContract(string memory saltLabel, bytes memory initCode) private {
+    /// @dev Deploys `initCode` under `keccak256(saltLabel)`, as the deployment scripts do.
+    function _deployLocalContract(string memory saltLabel, bytes memory initCode) private returns (address expected) {
         bytes32 salt = keccak256(bytes(saltLabel));
-        address expected = vm.computeCreate2Address(salt, keccak256(initCode));
-        if (expected.code.length != 0) return;
+        expected = vm.computeCreate2Address(salt, keccak256(initCode));
+        if (expected.code.length != 0) return expected;
         vm.startBroadcast();
         (bool success,) = CREATE2_FACTORY.call(bytes.concat(salt, initCode));
         vm.stopBroadcast();
-        require(success && expected.code.length != 0, "Slice module CREATE2 deployment failed");
+        require(success && expected.code.length != 0, "Slice CREATE2 deployment failed");
     }
 
     function run() external {
@@ -113,6 +117,12 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         _deployLocalContract("slice.kernel.timestamp-policy.v1", type(TimestampPolicy).creationCode);
         _deployLocalContract("slice.kernel.rate-limit-policy.v1", type(RateLimitPolicy).creationCode);
         _deployLocalContract("slice.kernel.deny-signature-policy.v1", type(DenySignaturePolicy).creationCode);
+        _deployLocalContract(
+            "slice.kernel.authorization-revocation-registry.v1", type(AuthorizationRevocationRegistry).creationCode
+        );
+        // As DeployDelegationVerifier does, refuse a verifier at its pinned address that isn't this build
+        address verifier = _deployLocalContract("erc8395.delegation-verifier", type(DelegationVerifier).creationCode);
+        require(verifier.codehash == keccak256(type(DelegationVerifier).runtimeCode), "Unexpected verifier code");
 
         string memory manifest = vm.envString("KERNEL_V4_RELEASE_MANIFEST_JSON");
         _deployReleaseContract(manifest, ".contracts[0].init_code", KERNEL_IMPLEMENTATION);
