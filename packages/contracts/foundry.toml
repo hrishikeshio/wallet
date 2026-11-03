@@ -42,6 +42,8 @@ forge-std = "1.9.7"
 solady = "0.1.26"
 
 [lint]
+# Run `forge lint` on purpose: most of what it reports here are reviewed false positives
+lint_on_build = false
 ignore = ["dependencies/**/*.sol", "test/**/*.sol"]
 exclude_lints = [
   "block-timestamp",
