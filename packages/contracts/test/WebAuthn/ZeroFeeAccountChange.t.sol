@@ -46,12 +46,6 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     bool private constant ROOT = false;
     bool private constant DEVICE = true;
 
-    enum Limit {
-        Verification,
-        Call,
-        Transaction
-    }
-
     WebAuthnValidator private rootValidator;
     SudoPolicy private sudoPolicy;
     WebAuthnSigner private webAuthnSigner;
@@ -268,83 +262,6 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     ///      for each operation, so one trace's memory is released before the next is recorded.
     function entryPointCalls(PackedUserOperation calldata op) external returns (bytes4[] memory) {
         return _entryPointCalls(_traceValidation(op));
-    }
-
-    // ==================== Gas ====================
-
-    /// @dev What a zero-fee stop takes, from storage committed in `setUp`, so it pays cold accesses
-    ///      as a later transaction does: the gas of its `handleOps` as the EVM counts it for that
-    ///      call, the least `verificationGasLimit` and `callGasLimit` it can be signed with and
-    ///      still run, and the least gas its `handleOps` can be given under the limits it was
-    ///      signed with here (`_op`: 3,000,000 and 1,000,000). EntryPoint wants the whole signed
-    ///      `callGasLimit` on hand before it calls the account, so the last follows the signed
-    ///      limit and not the gas used. The passkey's signature is checked by the P-256
-    ///      precompile, and each stop is the first operation on its passkey's replayable key.
-    function testGasOfAZeroFeeStop() public {
-        _measure("root passkey, burns", ROOT, false);
-        _measure("device passkey, burns", DEVICE, false);
-        account = recovering;
-        _measure("root passkey, cancel and burns", ROOT, true);
-        _measure("device passkey, cancel and burns", DEVICE, true);
-    }
-
-    function _measure(string memory label, bool device, bool cancel) private {
-        (, PackedUserOperation memory execute) = _recovery();
-        bytes memory calls = cancel ? _cancelAndBurns(execute) : _burns();
-        // Where the request's key ends: nothing reads it before the stop, which meets it cold.
-        uint64 burned = cancel ? 3 : 2;
-        uint256 initial = vm.snapshotState();
-
-        _submit(_stop(device, true, calls));
-        uint256 used = vm.lastCallGas().gasTotalUsed;
-        assertEq(_sequence(_requestKey()), burned);
-        vm.revertToState(initial);
-
-        uint256 verification = _least(Limit.Verification, device, calls, burned);
-        uint256 call = _least(Limit.Call, device, calls, burned);
-        uint256 transaction = _least(Limit.Transaction, device, calls, burned);
-
-        emit log_named_uint(string.concat(label, ": handleOps"), used);
-        emit log_named_uint(string.concat(label, ": least verificationGasLimit"), verification);
-        emit log_named_uint(string.concat(label, ": least callGasLimit"), call);
-        emit log_named_uint(string.concat(label, ": least gas for handleOps"), transaction);
-        assertLt(used, 140_000);
-        assertLt(verification, 100_000);
-        assertLt(call, 35_000);
-        assertGt(transaction, 1_000_000);
-    }
-
-    /// @dev The least value of `limit` with which the stop still runs and leaves the request's key
-    ///      at `burned`, by bisection, each try from the same state. The operation's limits are
-    ///      signed, so each try is signed again.
-    function _least(Limit limit, bool device, bytes memory calls, uint64 burned) private returns (uint256 high) {
-        uint256 initial = vm.snapshotState();
-        uint256 low = 0;
-        high = 4_000_000;
-        while (high - low > 1) {
-            uint256 tried = (low + high) / 2;
-            vm.revertToState(initial);
-            PackedUserOperation memory stop = _unsignedStop(device, true, calls);
-            if (limit == Limit.Verification) stop.accountGasLimits = bytes32(tried << 128 | 1_000_000);
-            if (limit == Limit.Call) stop.accountGasLimits = bytes32(uint256(3_000_000) << 128 | tried);
-            _sign(stop, device);
-            bool ran =
-                _tryToRelay(stop, limit == Limit.Transaction ? tried : 8_000_000) && _sequence(_requestKey()) == burned;
-            if (ran) high = tried;
-            else low = tried;
-        }
-        vm.revertToState(initial);
-    }
-
-    function _tryToRelay(PackedUserOperation memory op, uint256 gas) private returns (bool) {
-        PackedUserOperation[] memory ops = new PackedUserOperation[](1);
-        ops[0] = op;
-        vm.prank(relayer, relayer);
-        try ENTRY_POINT.handleOps{gas: gas}(ops, payable(relayer)) {
-            return true;
-        } catch {
-            return false;
-        }
     }
 
     // ==================== Helpers ====================

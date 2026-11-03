@@ -111,12 +111,14 @@ contract TimelockPolicyTest is Test {
     function testCreationCommitsThenTheAccountsCallCreatesTheProposal() public {
         PackedUserOperation memory creation = _creation(POLICY_ID, PROPOSED_CALL_DATA, PROPOSED_NONCE);
 
+        // Validation alone creates nothing, and its commitment ends with its transaction.
         assertEq(_validate(creation), 0);
         (TimelockPolicy.ProposalStatus status,,) = _proposal(PROPOSED_CALL_DATA, PROPOSED_NONCE);
         assertEq(uint256(status), uint256(TimelockPolicy.ProposalStatus.None));
 
         bytes32 proposalHash = policy.computeUserOpKey(ACCOUNT, PROPOSED_CALL_DATA, PROPOSED_NONCE);
-        entryPoint.setCurrentUserOpHash(policy.getEntryPointUserOpHash(POLICY_ID, ACCOUNT, creation));
+        bytes[] memory callDatas = _one(PROPOSED_CALL_DATA);
+        uint256[] memory nonces = _one(PROPOSED_NONCE);
         vm.expectEmit(true, true, true, true, address(policy));
         emit ProposalCreated(
             ACCOUNT,
@@ -128,8 +130,10 @@ contract TimelockPolicyTest is Test {
             block.timestamp + DELAY,
             block.timestamp + DELAY + EXPIRATION
         );
-        vm.prank(ACCOUNT);
-        policy.createProposal(POLICY_ID, PROPOSED_CALL_DATA, PROPOSED_NONCE);
+        (uint256 validationData, bytes[] memory reverts) =
+            this.validateThenCreate(creation, POLICY_ID, callDatas, nonces);
+        assertEq(validationData, 0);
+        assertEq(reverts[0], "");
 
         uint256 validAfter;
         uint256 validUntil;
@@ -208,21 +212,25 @@ contract TimelockPolicyTest is Test {
         vm.prank(ACCOUNT);
         policy.createProposal(POLICY_ID, PROPOSED_CALL_DATA, PROPOSED_NONCE);
 
-        // Validated, but the account proposes something else.
-        _validate(creation);
-        vm.expectRevert(TimelockPolicy.MissingProposalCommitment.selector);
-        vm.prank(ACCOUNT);
-        policy.createProposal(POLICY_ID, hex"e9ae5c53ffffffff", PROPOSED_NONCE);
+        // Validated in the same transaction, but the account proposes something else.
+        (, bytes[] memory reverts) =
+            this.validateThenCreate(creation, POLICY_ID, _one(hex"e9ae5c53ffffffff"), _one(PROPOSED_NONCE));
+        assertEq(reverts[0], abi.encodeWithSelector(TimelockPolicy.MissingProposalCommitment.selector));
     }
 
     function testACommitmentCreatesOneProposalOnly() public {
         PackedUserOperation memory creation = _creation(POLICY_ID, PROPOSED_CALL_DATA, PROPOSED_NONCE);
-        _validate(creation);
-        _create(creation, POLICY_ID, PROPOSED_CALL_DATA, PROPOSED_NONCE);
+        bytes[] memory callDatas = new bytes[](2);
+        callDatas[0] = PROPOSED_CALL_DATA;
+        callDatas[1] = PROPOSED_CALL_DATA;
+        uint256[] memory nonces = new uint256[](2);
+        nonces[0] = PROPOSED_NONCE;
+        nonces[1] = PROPOSED_NONCE;
 
-        vm.expectRevert(TimelockPolicy.MissingProposalCommitment.selector);
-        vm.prank(ACCOUNT);
-        policy.createProposal(POLICY_ID, PROPOSED_CALL_DATA, PROPOSED_NONCE);
+        // Both calls in the validated transaction: the first consumes the commitment.
+        (, bytes[] memory reverts) = this.validateThenCreate(creation, POLICY_ID, callDatas, nonces);
+        assertEq(reverts[0], "");
+        assertEq(reverts[1], abi.encodeWithSelector(TimelockPolicy.MissingProposalCommitment.selector));
     }
 
     function testSameEpochDuplicateProposalIsRejectedForEveryStatus() public {
@@ -348,16 +356,44 @@ contract TimelockPolicyTest is Test {
         return policy.checkUserOpPolicy(POLICY_ID, userOp);
     }
 
-    function _create(PackedUserOperation memory creation, bytes32 id, bytes memory callData, uint256 nonce) internal {
+    /// @dev One `handleOps` transaction: `creation`'s validation, then the account's `createProposal` calls in order.
+    ///      The commitment validation records is transient, and isolated tests run each of their calls as its own
+    ///      transaction, so both phases go through one call to this. Returns the validation data and each call's
+    ///      revert data, empty when it passed.
+    function validateThenCreate(
+        PackedUserOperation calldata creation,
+        bytes32 id,
+        bytes[] calldata callDatas,
+        uint256[] calldata nonces
+    ) external returns (uint256 validationData, bytes[] memory reverts) {
+        validationData = _validate(creation);
         entryPoint.setCurrentUserOpHash(policy.getEntryPointUserOpHash(id, ACCOUNT, creation));
-        vm.prank(ACCOUNT);
-        policy.createProposal(id, callData, nonce);
+        reverts = new bytes[](callDatas.length);
+        for (uint256 i; i < callDatas.length; i++) {
+            vm.prank(ACCOUNT);
+            try policy.createProposal(id, callDatas[i], nonces[i]) {}
+            catch (bytes memory reason) {
+                reverts[i] = reason;
+            }
+        }
     }
 
     function _propose(bytes memory callData, uint256 nonce) internal {
         PackedUserOperation memory creation = _creation(POLICY_ID, callData, nonce);
-        assertEq(_validate(creation), 0);
-        _create(creation, POLICY_ID, callData, nonce);
+        (uint256 validationData, bytes[] memory reverts) =
+            this.validateThenCreate(creation, POLICY_ID, _one(callData), _one(nonce));
+        assertEq(validationData, 0);
+        assertEq(reverts[0], "");
+    }
+
+    function _one(bytes memory callData) internal pure returns (bytes[] memory callDatas) {
+        callDatas = new bytes[](1);
+        callDatas[0] = callData;
+    }
+
+    function _one(uint256 nonce) internal pure returns (uint256[] memory nonces) {
+        nonces = new uint256[](1);
+        nonces[0] = nonce;
     }
 
     function _proposal(bytes memory callData, uint256 nonce)

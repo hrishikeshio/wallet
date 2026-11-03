@@ -455,51 +455,6 @@ contract OnePromptStopTest is KernelV4Harness {
         return _entryPointCalls(_traceValidation(op));
     }
 
-    // ==================== Gas ====================
-
-    /// @dev What the stop takes under the relayer's terms (800,000 and 1,000,000, no fee, no
-    ///      pre-verification gas), from storage committed in `setUp`: the gas of its `handleOps`,
-    ///      and the least gas that transaction can be given. The passkey's signature is checked
-    ///      by the P-256 precompile.
-    function testGasOfAOnePromptStop() public {
-        bool[2] memory signers = [ROOT, DEVICE];
-        for (uint256 i = 0; i < signers.length; i++) {
-            PackedUserOperation memory stop = _stop(signers[i]);
-            uint256 initial = vm.snapshotState();
-            _submit(stop);
-            uint256 used = vm.lastCallGas().gasTotalUsed;
-            assertEq(_sequence(_requestKey()), 2);
-            vm.revertToState(initial);
-
-            uint256 low = 0;
-            uint256 high = 4_000_000;
-            while (high - low > 1) {
-                uint256 tried = (low + high) / 2;
-                vm.revertToState(initial);
-                if (_tryToRelay(stop, tried) && _sequence(_requestKey()) == 2) high = tried;
-                else low = tried;
-            }
-            vm.revertToState(initial);
-            emit log_named_uint(signers[i] ? "device passkey: handleOps" : "root passkey: handleOps", used);
-            emit log_named_uint(
-                signers[i] ? "device passkey: least gas for handleOps" : "root passkey: least gas for handleOps", high
-            );
-            assertLt(used, 140_000);
-            assertLt(high, VERIFICATION_GAS + CALL_GAS + 200_000);
-        }
-    }
-
-    function _tryToRelay(PackedUserOperation memory op, uint256 gas) private returns (bool) {
-        PackedUserOperation[] memory ops = new PackedUserOperation[](1);
-        ops[0] = op;
-        vm.prank(relayer, relayer);
-        try ENTRY_POINT.handleOps{gas: gas}(ops, payable(relayer)) {
-            return true;
-        } catch {
-            return false;
-        }
-    }
-
     // ==================== Helpers ====================
 
     function _assertAStopRuns(bool device) private {

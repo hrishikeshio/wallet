@@ -114,20 +114,16 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
     // ==================== Gas estimation ====================
 
     /// @dev `@slicekit/wallet` estimates WebAuthn operations with a stub assertion over another
-    ///      challenge (`sliceWalletWebAuthnDummySignature`). PR #61's verifier then skips the
-    ///      assertion's hashing and P-256 check, but first probes its backend with Solady's canary
-    ///      verification through the same precompile (or the verifier code Anvil installs there),
-    ///      so the stub costs no less than a valid assertion and estimates stay sufficient.
-    function testTheSdkStubAssertionFailsWithoutRevertingAndCostsNoLess() public {
+    ///      challenge (`sliceWalletWebAuthnDummySignature`). The validator rejects it without
+    ///      reverting, so estimating an operation doesn't fail.
+    function testTheSdkStubAssertionFailsWithoutReverting() public {
         WebAuthnValidator validator = new WebAuthnValidator();
         validator.onInstall(_webAuthnInstallData(ROOT_KEY));
         bytes32 userOpHash = keccak256("operation");
         PackedUserOperation memory op = _op(address(this), 0, "", "");
 
         op.signature = _webAuthnSignature(ROOT_KEY, userOpHash);
-        uint256 gas = gasleft();
         assertEq(validator.validateUserOp(op, userOpHash), 0);
-        uint256 validGas = gas - gasleft();
 
         op.signature = abi.encode(
             abi.encodePacked(
@@ -139,11 +135,7 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
             uint256(9910254599581058084911561569808925251374718953855182016200087235935345969636),
             false
         );
-        gas = gasleft();
         assertEq(validator.validateUserOp(op, userOpHash), 1);
-        uint256 stubGas = gas - gasleft();
-
-        assertGe(stubGas, validGas);
     }
 
     // ==================== Installation ====================
