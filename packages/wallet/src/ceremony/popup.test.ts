@@ -895,4 +895,111 @@ describe("resolveSliceWalletCeremonyMode", () => {
       ).toBe("iframe")
     }
   )
+
+  describe("the external wallet sheet", () => {
+    const path = "/ceremony/connect?chainId=8453&externalOnly=1"
+    const iPhone =
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+    const firefox =
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 14.5; rv:140.0) Gecko/20100101 Firefox/140.0"
+    const chrome = "Mozilla/5.0 Chrome/140.0 Safari/537.36"
+    class VisibleEntry {}
+    Object.defineProperty(VisibleEntry.prototype, "isVisible", {
+      value: false
+    })
+    const browser = ({
+      announces = false,
+      ethereum = false,
+      userAgent,
+      visibilityProof = false
+    }: {
+      announces?: boolean
+      ethereum?: boolean
+      userAgent: string
+      visibilityProof?: boolean
+    }) => {
+      const window = Object.assign(new EventTarget() as Window, {
+        isSecureContext: true,
+        location: { hostname: "dashboard.slice.so", protocol: "https:" },
+        navigator: { userAgent },
+        ...(ethereum ? { ethereum: {} } : {}),
+        ...(visibilityProof ? { IntersectionObserverEntry: VisibleEntry } : {})
+      })
+      // An EIP-6963 wallet answers the request as it is dispatched.
+      if (announces)
+        window.addEventListener("eip6963:requestProvider", () =>
+          window.dispatchEvent(new Event("eip6963:announceProvider"))
+        )
+      return window
+    }
+    const resolve = (
+      window: Window,
+      mode: "auto" | "iframe" | "popup" = "auto"
+    ) =>
+      resolveSliceWalletCeremonyMode({
+        brokerAvailable: true,
+        document: Object.create(null) as Document,
+        mode,
+        path,
+        window
+      })
+
+    it("shows in the frame inside a wallet's own browser, which opens no second window", () => {
+      const wallet = browser({ ethereum: true, userAgent: iPhone })
+      expect(resolve(wallet)).toBe("iframe")
+      expect(resolve(wallet, "iframe")).toBe("iframe")
+      expect(resolve(browser({ announces: true, userAgent: iPhone }))).toBe(
+        "iframe"
+      )
+      // A browser that can prove the frame visible keeps the frame, gated.
+      expect(
+        resolve(
+          browser({ ethereum: true, userAgent: iPhone, visibilityProof: true })
+        )
+      ).toBe("iframe")
+      // The app's own choice of a window, and a page without a document, win.
+      expect(resolve(wallet, "popup")).toBe("popup")
+      expect(
+        resolveSliceWalletCeremonyMode({ mode: "auto", path, window: wallet })
+      ).toBe("popup")
+    })
+
+    it("opens its own window without a wallet where the frame can't be proven visible", () => {
+      expect(resolve(browser({ userAgent: iPhone }))).toBe("popup")
+      expect(resolve(browser({ userAgent: iPhone }), "iframe")).toBe("popup")
+      expect(resolve(browser({ userAgent: firefox }))).toBe("popup")
+      // A desktop browser with a wallet extension has a wallet on the page.
+      expect(resolve(browser({ ethereum: true, userAgent: firefox }))).toBe(
+        "iframe"
+      )
+    })
+
+    it("follows the usual rules where the frame can be proven visible", () => {
+      expect(
+        resolve(browser({ userAgent: chrome, visibilityProof: true }))
+      ).toBe("iframe")
+      expect(
+        resolve(browser({ userAgent: iPhone, visibilityProof: true }))
+      ).toBe("popup")
+    })
+
+    it("leaves Slice ID's own sign-in to the usual rules", () => {
+      expect(
+        resolveSliceWalletCeremonyMode({
+          document: Object.create(null) as Document,
+          mode: "auto",
+          path: "/ceremony/connect?chainId=8453",
+          window: browser({ ethereum: true, userAgent: firefox })
+        })
+      ).toBe("iframe")
+      expect(
+        resolveSliceWalletCeremonyMode({
+          document: Object.create(null) as Document,
+          mode: "auto",
+          path: "/ceremony/connect?chainId=8453",
+          window: browser({ ethereum: true, userAgent: iPhone })
+        })
+      ).toBe("popup")
+    })
+  })
 })

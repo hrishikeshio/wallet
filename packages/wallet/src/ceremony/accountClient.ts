@@ -75,11 +75,19 @@ const runSliceWalletAccountCeremony = async ({
     (extensionRoute === undefined && (document ?? window.document)
       ? discoverSliceWalletAppLogo(document ?? window.document)
       : undefined)
+  const path = accountCeremonyPath(
+    chainId,
+    logo,
+    allowWalletSelection,
+    requestedAccount,
+    externalOnly,
+    extension?.externalAccount
+  )
   const resolvedMode = resolveSliceWalletCeremonyMode({
     brokerAvailable: ceremonyBroker !== undefined,
     document,
     mode: ceremonyMode,
-    path: "/ceremony/connect",
+    path,
     window
   })
   const run = async (
@@ -102,14 +110,7 @@ const runSliceWalletAccountCeremony = async ({
       ...(extensionRoute === undefined ? {} : { extensionRoute }),
       mode,
       nonce,
-      path: accountCeremonyPath(
-        chainId,
-        logo,
-        allowWalletSelection,
-        requestedAccount,
-        externalOnly,
-        extension?.externalAccount
-      ),
+      path,
       popupName: "slice-wallet-connect",
       window,
       signal: ceremonySignal,

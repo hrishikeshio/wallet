@@ -80,6 +80,44 @@ const getCeremonyRoute = (path: string) => {
   return match?.[1]
 }
 
+/**
+ * The sheet Slice ID shows before an external wallet signs in. It holds no
+ * passkey and approves nothing: the wallet shows and signs the request.
+ */
+const isExternalWalletSheet = (path: string) =>
+  getCeremonyRoute(path) === "connect" &&
+  new URL(path, "https://slice.invalid").searchParams.get("externalOnly") ===
+    "1"
+
+/**
+ * Whether the browser can prove a frame visible (IntersectionObserver v2),
+ * which Slice ID's frame needs before a guarded control acts.
+ */
+const supportsVisibilityTracking = (window: Window) => {
+  const entry = Reflect.get(window, "IntersectionObserverEntry")
+  return typeof entry === "function" && "isVisible" in entry.prototype
+}
+
+/**
+ * A wallet on the page, as a wallet's own browser injects one before the page
+ * loads: `window.ethereum`, or an EIP-6963 announcement, which wallets make
+ * synchronously when asked.
+ */
+const hasInjectedWallet = (window: Window) => {
+  if (Reflect.get(window, "ethereum") != null) return true
+  let announced = false
+  const onAnnounce = () => {
+    announced = true
+  }
+  window.addEventListener("eip6963:announceProvider", onAnnounce)
+  try {
+    window.dispatchEvent(new Event("eip6963:requestProvider"))
+  } finally {
+    window.removeEventListener("eip6963:announceProvider", onAnnounce)
+  }
+  return announced
+}
+
 export const resolveSliceWalletCeremonyMode = ({
   brokerAvailable = false,
   document,
@@ -100,6 +138,14 @@ export const resolveSliceWalletCeremonyMode = ({
   }
   if (mode === "popup") return mode
   if (!isIframeCapableOrigin(window.location)) return "popup"
+  // A wallet's own browser opens no second window: there the external wallet
+  // sheet shows in Slice ID's frame, which lets that sheet act without proof
+  // of visibility where the browser can't give it. Elsewhere, without that
+  // proof, the sheet opens in its own window.
+  if (path !== undefined && isExternalWalletSheet(path)) {
+    if (document !== undefined && hasInjectedWallet(window)) return "iframe"
+    if (!supportsVisibilityTracking(window)) return "popup"
+  }
   if (
     route !== undefined &&
     brokerRequiredDialogRoutes.has(route) &&
