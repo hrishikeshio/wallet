@@ -14,6 +14,7 @@ import type {
   SliceWalletCeremonySurface
 } from "../types"
 import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
+import { hasInjectedWallet } from "../walletBrowser"
 import { SliceWalletUserGestureRequiredError } from "./broker"
 import { parseSliceWalletCeremonyReadyMessage } from "./protocol"
 
@@ -96,26 +97,6 @@ const isExternalWalletSheet = (path: string) =>
 const supportsVisibilityTracking = (window: Window) => {
   const entry = Reflect.get(window, "IntersectionObserverEntry")
   return typeof entry === "function" && "isVisible" in entry.prototype
-}
-
-/**
- * A wallet on the page, as a wallet's own browser injects one before the page
- * loads: `window.ethereum`, or an EIP-6963 announcement, which wallets make
- * synchronously when asked.
- */
-const hasInjectedWallet = (window: Window) => {
-  if (Reflect.get(window, "ethereum") != null) return true
-  let announced = false
-  const onAnnounce = () => {
-    announced = true
-  }
-  window.addEventListener("eip6963:announceProvider", onAnnounce)
-  try {
-    window.dispatchEvent(new Event("eip6963:requestProvider"))
-  } finally {
-    window.removeEventListener("eip6963:announceProvider", onAnnounce)
-  }
-  return announced
 }
 
 export const resolveSliceWalletCeremonyMode = ({
