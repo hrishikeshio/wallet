@@ -105,10 +105,11 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         }
         if (revocationRegistryCode.length != 0) _setCode(AUTHORIZATION_REVOCATION_REGISTRY, revocationRegistryCode);
         // The script reads a copy of the local chain taken before that code was set: mine it into a block and read the
-        // chain again, so every later check and broadcast sees it.
+        // chain again, so every later check and broadcast sees it. SEED_KERNEL_LOCAL_RPC is that chain, the script's
+        // --rpc-url: no default, since another chain's copy would answer every later check.
         if (!seedFromActiveFork) {
             vm.rpc("evm_mine", "[]");
-            vm.createSelectFork(vm.envOr("SEED_KERNEL_LOCAL_RPC", string("http://localhost:8545")));
+            vm.createSelectFork(vm.envString("SEED_KERNEL_LOCAL_RPC"));
         }
 
         _deployLocalContract("slice.kernel.weighted-p256-signer.v1", type(WeightedP256Signer).creationCode);

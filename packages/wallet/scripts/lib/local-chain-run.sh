@@ -299,6 +299,7 @@ seed_chain() {
       export "${assignment}"
     done
     export KERNEL_V4_RELEASE_MANIFEST_JSON="${kernel_release_manifest_json}"
+    export SEED_KERNEL_LOCAL_RPC="${rpc_url}"
     exec forge script \
       ./script/SeedKernel.s.sol:SeedKernelScript \
       --rpc-url "${rpc_url}" --broadcast --unlocked \
