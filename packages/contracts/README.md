@@ -114,6 +114,18 @@ Checked against GitHub on 2026-10-11:
   that address holds code, but its source is not public: no public ZeroDev
   repository has it, and it is unverified on Sourcify, Etherscan and Basescan.
   A contract without source can be neither vendored nor built here.
+
+  Checked on 2026-10-21: ZeroDev's CallPolicy v0.0.4 deployment
+  (`0x9a52283276A0ec8740DF50bF01B28A80D880eaf2`) is verified (an exact match
+  on Etherscan, and on Sourcify on Ethereum and Base), and the vendored
+  CallPolicy and the eight Kernel v3 files it imports match its verified
+  sources line for line, apart from the provenance headers. ZeroDev's
+  RateLimitPolicy deployment (`0xf63d4139B25c836334edD76641356c6b74C86873`) is
+  verified on Sourcify and identical to the vendored copy; its TimestampPolicy
+  deployment (`0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F`) is not verified.
+  v0.0.5 was still unverified then. Slice keeps v0.0.4, built from the
+  vendored source under Slice's salt: v0.0.5 adds only `SLICE_EQUAL`, which no
+  Slice policy needs. Revisit if v0.0.5's source is published.
 - **RateLimitPolicy.** PR #61 has two successors, and both read
   `block.timestamp` while they validate an operation: `ThrottlePolicy` (the
   same spaced, finite budget, anchored to the clock) and a new
