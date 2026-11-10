@@ -23,6 +23,7 @@ import {
   sliceWalletSimulationValidatorCode
 } from "../protocol/server"
 import {
+  getSliceWalletSimulationBlockGasLimit,
   getSliceWalletSimulationValidatorAddresses,
   isSliceWalletSimulationSignature
 } from "../simulationExecution"
@@ -46,7 +47,9 @@ const isJsonRpcRecord = (
 ): value is JsonRpcRecord =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-const isCanonicalQuantity = (value: JsonRpcValue | undefined): boolean =>
+const isCanonicalQuantity = (
+  value: JsonRpcValue | undefined
+): value is string =>
   typeof value === "string" && /^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(value)
 
 const isBoundedTransaction = (
@@ -410,29 +413,49 @@ export const getWalletSimulationLayout = (
   ) {
     return null
   }
+  const account = getSimulationLayoutAccount(block.calls)
+  if (account === null) return null
   if ("blockOverrides" in block) {
     const blockOverrides = block.blockOverrides
     if (!isJsonRpcRecord(blockOverrides)) return null
     if (
-      !hasExactKeys(blockOverrides, "baseFeePerGas") ||
+      !(
+        hasExactKeys(blockOverrides, "baseFeePerGas") ||
+        hasExactKeys(blockOverrides, "baseFeePerGas,gasLimit")
+      ) ||
       !isCanonicalQuantity(blockOverrides.baseFeePerGas)
     ) {
       return null
     }
-  }
-  if (block.calls.length === 1) {
-    return getExecTransactionAccount(block.calls[0])
-  }
-  if (block.calls.length === 3) {
-    const account = getExecTransactionAccount(block.calls[1])
-    if (account === null) return null
+    // A gas limit is exactly the room the block's calls ask for.
+    const gasLimit = blockOverrides.gasLimit
     if (
-      !isSnapshotMulticallTransaction(block.calls[0], account) ||
-      !isSnapshotMulticallTransaction(block.calls[2], account)
+      gasLimit !== undefined &&
+      (!isCanonicalQuantity(gasLimit) ||
+        BigInt(gasLimit) !==
+          getSliceWalletSimulationBlockGasLimit(
+            block.calls as readonly BoundedTransaction[]
+          ))
     ) {
       return null
     }
-    return account
   }
-  return null
+  return account
+}
+
+/** The account a block's calls simulate, once each call is the expected one. */
+const getSimulationLayoutAccount = (
+  calls: readonly JsonRpcValue[]
+): Address | null => {
+  if (calls.length === 1) return getExecTransactionAccount(calls[0])
+  if (calls.length !== 3) return null
+  const account = getExecTransactionAccount(calls[1])
+  if (
+    account === null ||
+    !isSnapshotMulticallTransaction(calls[0], account) ||
+    !isSnapshotMulticallTransaction(calls[2], account)
+  ) {
+    return null
+  }
+  return account
 }

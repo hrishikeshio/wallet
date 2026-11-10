@@ -51,6 +51,15 @@ type SimulatedLog = {
 const maximumSimulationTransactionGas = 50_000_000n
 const maximumInstalledPermissionPolicies = 4
 
+/**
+ * A simulated block's gas limit: the gas its calls ask for together, so a
+ * chain whose blocks hold less than the execution call's 50M, as a local
+ * fork's 40M, still runs it.
+ */
+export const getSliceWalletSimulationBlockGasLimit = (
+  calls: readonly { readonly gas: string }[]
+) => calls.reduce((total, { gas }) => total + BigInt(gas), 0n)
+
 export const getSliceWalletSimulationValidatorAddresses = (nonce: bigint) => {
   if (isKernelRootValidationNonce(nonce)) {
     return [sliceWalletKernelAddresses.webAuthnRootValidator] as const

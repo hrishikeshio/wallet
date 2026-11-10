@@ -14,6 +14,7 @@ import type { SliceWalletProtocolValue } from "./protocol/index"
 import { isSliceWalletUserOperationSponsored } from "./protocol/sponsorship"
 import { collectSliceWalletSimulationAssetChanges } from "./simulationAssets"
 import {
+  getSliceWalletSimulationBlockGasLimit,
   getSliceWalletSimulationPlan,
   getSliceWalletUserOperationSimulationResult
 } from "./simulationExecution"
@@ -281,10 +282,12 @@ const runSimulation = async ({
   // same block number, timestamp, and base fee, and later calls observe
   // earlier calls' state changes. Splitting them across blockStateCalls
   // entries would advance the chain between reads and execution.
-  const expectedCalls =
-    calls.length +
-    (baseline === undefined ? 0 : 1) +
-    (snapshot === undefined ? 0 : 1)
+  const blockCalls = [
+    ...(baseline === undefined ? [] : [baseline.call]),
+    ...calls,
+    ...(snapshot === undefined ? [] : [snapshot.call])
+  ]
+  const expectedCalls = blockCalls.length
   const response = rpcEnvelope(
     await postRpc({
       body: {
@@ -295,15 +298,16 @@ const runSimulation = async ({
           {
             blockStateCalls: [
               {
-                calls: [
-                  ...(baseline === undefined ? [] : [baseline.call]),
-                  ...calls,
-                  ...(snapshot === undefined ? [] : [snapshot.call])
-                ],
-                // Keeps the EntryPoint's gas charge realistic under
-                // validation:false, which otherwise prices at zero.
+                calls: blockCalls,
                 blockOverrides: {
-                  baseFeePerGas: toHex(baseFeePerGas)
+                  // Keeps the EntryPoint's gas charge realistic under
+                  // validation:false, which otherwise prices at zero.
+                  baseFeePerGas: toHex(baseFeePerGas),
+                  // Room for every call's gas, whatever the chain's blocks
+                  // hold: a local fork's 40M refuses the 50M execution call.
+                  gasLimit: toHex(
+                    getSliceWalletSimulationBlockGasLimit(blockCalls)
+                  )
                 },
                 ...("stateOverrides" in plan
                   ? { stateOverrides: plan.stateOverrides }

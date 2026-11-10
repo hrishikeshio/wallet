@@ -634,7 +634,11 @@ describe("exact wallet call simulation", () => {
     if (discoveryRequest === undefined) throw new Error("Missing discovery.")
     expect(discoveryRequest.params[0].blockStateCalls).toHaveLength(1)
     expect(discoveryRequest.params[0].blockStateCalls[0]).toMatchObject({
-      blockOverrides: { baseFeePerGas: toHex(7n) },
+      // The execution call's 50M fits whatever the chain's blocks hold.
+      blockOverrides: {
+        baseFeePerGas: toHex(7n),
+        gasLimit: toHex(50_000_000n)
+      },
       calls: [expect.objectContaining({ to: sliceWalletEntryPoint.address })]
     })
     expect(discoveryRequest.params[1]).toBe(toHex(256n))
@@ -655,7 +659,11 @@ describe("exact wallet call simulation", () => {
     // Both injected overrides must be present with their exact code: the
     // worker whitelist rejects anything else.
     expect(replayBlock).toEqual({
-      blockOverrides: { baseFeePerGas: toHex(7n) },
+      // Two 10M snapshots around the 50M execution call.
+      blockOverrides: {
+        baseFeePerGas: toHex(7n),
+        gasLimit: toHex(70_000_000n)
+      },
       calls: replayCalls,
       stateOverrides: {
         [sliceWalletKernelAddresses.webAuthnRootValidator]: {
