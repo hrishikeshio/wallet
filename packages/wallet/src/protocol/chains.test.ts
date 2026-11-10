@@ -110,13 +110,11 @@ describe("Slice Wallet chain manifest", () => {
     expect(base.contracts.kernelFactory.initCodeHash).not.toBeNull()
     expect(base.contracts.kernelFactory.runtimeCodeHash).toBeNull()
     expect(base.contracts.kernelImplementation.runtimeCodeHash).toBeNull()
-    // No Slice Staker until Slice's multisig, its owner, exists.
-    expect(base.contracts.sliceStaker).toEqual({
-      address: null,
-      initCodeHash: null,
-      owner: null,
-      runtimeCodeHash: null
-    })
+    // The Slice Staker's owner fixes its address; it has no runtime until
+    // Slice deploys it.
+    expect(base.contracts.sliceStaker.owner).not.toBeNull()
+    expect(base.contracts.sliceStaker.address).not.toBeNull()
+    expect(base.contracts.sliceStaker.runtimeCodeHash).toBeNull()
     expect(base.contracts.weightedP256Signer.address).toBe(
       sliceKernelWeightedP256SignerAddress
     )

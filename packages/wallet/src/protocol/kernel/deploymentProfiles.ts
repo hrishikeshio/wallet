@@ -71,6 +71,7 @@ export const resolveSliceWalletDeployment = ({
   const erc6492BootstrapFactory =
     manifest.contracts[profile.contractKeys.erc6492BootstrapFactory]
   const implementation = manifest.contracts[profile.contractKeys.implementation]
+  const staker = manifest.contracts[profile.contractKeys.staker]
   if (
     entryPoint.version !== profile.entryPointVersion ||
     implementation.version !== profile.kernelVersion
@@ -79,19 +80,22 @@ export const resolveSliceWalletDeployment = ({
       `Slice Wallet deployment profile ${profile.id} is not provisioned on chain ${chainId}.`
     )
   }
+  // A recorded address is not a deployment: outside development chains, a
+  // contract counts only once the chain's runtime code was observed.
+  const deployed = (contract: { runtimeCodeHash: string | null }) =>
+    contract.runtimeCodeHash !== null ||
+    sliceWalletDevelopmentChainIds.includes(
+      chainId as (typeof sliceWalletDevelopmentChainIds)[number]
+    )
   return {
     entryPoint: {
       abi: entryPoint09Abi,
       address: entryPoint.address,
       version: entryPoint.version
     },
-    erc6492BootstrapFactory:
-      erc6492BootstrapFactory.runtimeCodeHash !== null ||
-      sliceWalletDevelopmentChainIds.includes(
-        chainId as (typeof sliceWalletDevelopmentChainIds)[number]
-      )
-        ? erc6492BootstrapFactory.address
-        : undefined,
+    erc6492BootstrapFactory: deployed(erc6492BootstrapFactory)
+      ? erc6492BootstrapFactory.address
+      : undefined,
     factory: manifest.contracts[profile.contractKeys.factory].address,
     implementation: implementation.address,
     manifest,
@@ -100,8 +104,8 @@ export const resolveSliceWalletDeployment = ({
       manifest.contracts[profile.contractKeys.rootValidator].address,
     /**
      * Slice's Staker, the factory deployment UserOperations name; null where
-     * none is provisioned, and accounts there cannot deploy through bundlers.
+     * none is deployed, and accounts there cannot deploy through bundlers.
      */
-    staker: manifest.contracts[profile.contractKeys.staker].address
+    staker: deployed(staker) ? staker.address : null
   } as const
 }

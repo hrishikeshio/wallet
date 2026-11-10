@@ -189,7 +189,7 @@ describe("Slice Wallet counterfactual factory validation", () => {
         staker
       })
     ).toBeNull()
-    // Base has no Slice Staker until Slice's multisig owns one.
+    // Base has no Slice Staker until Slice deploys it there.
     expect(
       getSliceWalletUserOperationFactoryArgs({
         chainId: 8453,

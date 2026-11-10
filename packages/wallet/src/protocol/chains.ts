@@ -65,9 +65,10 @@ const canonicalContracts = {
     version: "0.9"
   },
   sliceStaker: {
-    owner: null,
-    address: null,
-    initCodeHash: null
+    owner: "0x49c037287Ee60231Ca049651c147c9eC5BAEc47F",
+    address: "0x6A050D4D492735F8CDec62fdB118FDbeA59daAff",
+    initCodeHash:
+      "0x485ffaea1dcc864f553d3f562d3ce82fa19c39399595cb0d80ec749bccdc02a9"
   },
   kernelImplementation: {
     address: "0x6250926dd0309d9DeAaEb4a2c413dA5F3C4de37a",

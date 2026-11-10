@@ -214,7 +214,8 @@ if (stakerFacts.owner === null) {
     salt: stakerFacts.salt as Hex
   })
   assert(
-    stakerFacts.address !== null && isAddressEqual(stakerFacts.address, staker),
+    stakerFacts.address !== null &&
+      isAddressEqual(getAddress(stakerFacts.address), staker),
     `The Slice Staker facts do not derive ${staker} from its init-code hash and salt.`
   )
   if (observedRuntimeCodeHashes.sliceStaker !== null) {

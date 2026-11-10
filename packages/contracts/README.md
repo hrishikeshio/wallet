@@ -215,9 +215,11 @@ every owner. `test/SliceStaker/SliceStaker.t.sol` checks that this init code
 creates exactly the compiled runtime, and that the recorded init-code hashes
 and runtime hashes in `addresses.json` are this build's.
 
-- **Owner.** Slice's multisig, at the same address on every chain. It does not
-  exist yet, so `contracts.sliceStaker` in `addresses.json` records no owner,
-  address or init-code hash, and no chain can be admitted until it does.
+- **Owner.** Slice's Safe, `0x49c037287Ee60231Ca049651c147c9eC5BAEc47F`, at
+  the same address on every chain. `contracts.sliceStaker` in `addresses.json`
+  records it with the Staker's address,
+  `0x6A050D4D492735F8CDec62fdB118FDbeA59daAff`, and init-code hash. A chain is
+  admitted only once the Staker is deployed, approved and staked there.
 - **Local Anvil.** `SeedKernel.s.sol` deploys the Staker with Anvil's first
   account (`0xf39F…2266`) as its owner, at
   `0x9D5Bf6104639B9B7Ea2a36e244b64C2C2b92a929` (`development.sliceStaker`),

@@ -105,8 +105,8 @@ contract SliceStakerTest is Test {
             keccak256(initCode.forOwner(LOCAL_OWNER))
         );
 
-        // Slice's multisig, the production owner, does not exist yet; once it is
-        // recorded, its Staker's facts derive from the same init code.
+        // Once the production owner (Slice's Safe) is recorded, its Staker's
+        // facts derive from the same init code.
         if (_isNull(deployments, ".contracts.sliceStaker.owner")) {
             assertTrue(_isNull(deployments, ".contracts.sliceStaker.address"));
             assertTrue(_isNull(deployments, ".contracts.sliceStaker.initCodeHash"));
