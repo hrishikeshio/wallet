@@ -1,6 +1,12 @@
 import { describe, expect, it, mock, spyOn } from "bun:test"
 import type { Hex } from "viem"
 import type { SliceWalletProtocolValue } from "../protocol/index"
+import type {
+  SliceWalletAccountSurfaceCache,
+  SliceWalletCeremonyExtensionInput,
+  SliceWalletCeremonySurface
+} from "../types"
+import { isWalletSelectionRequestedError } from "../userRejectedRequest"
 import { connectSliceWalletAccount } from "./accountClient"
 
 const account = "0x1111111111111111111111111111111111111111" as const
@@ -338,11 +344,11 @@ describe("Slice wallet account ceremony-extension coordination", () => {
           window
         })
       ).rejects.toMatchObject({ code: 4001 })
-      expect(
-        new URL(popup.location.href).searchParams.get("allowWalletSelection")
-      ).toBe(
-        options.allowWalletSelection && !options.requestedAccount ? "1" : null
-      )
+      // A sheet that offers another wallet may hand over to the host's list.
+      for (const parameter of ["allowWalletSelection", "walletList"])
+        expect(new URL(popup.location.href).searchParams.get(parameter)).toBe(
+          options.allowWalletSelection && !options.requestedAccount ? "1" : null
+        )
       expect(popup.close).toHaveBeenCalledTimes(1)
     }
   })
@@ -440,5 +446,212 @@ describe("Slice wallet account ceremony-extension coordination", () => {
     })
 
     expect(connected.extension).toEqual({ status: "timed_out" })
+  })
+})
+
+/**
+ * Slice ID's frame as the host's surface cache hands it over, already
+ * prepared: `frame` is the document's end of the channel.
+ */
+const createFrame = () => {
+  const channel = new MessageChannel()
+  channel.port1.start()
+  channel.port2.start()
+  const received: SliceWalletProtocolValue[] = []
+  channel.port2.addEventListener("message", (event) =>
+    received.push(event.data)
+  )
+  let closed = false
+  const surface = {
+    close: mock(() => {
+      closed = true
+    }),
+    get closed() {
+      return closed
+    },
+    conceal: mock(() => {}),
+    postMessage: () => {},
+    reveal: mock(() => {}),
+    source: Object.create(null) as WindowProxy
+  } satisfies SliceWalletCeremonySurface
+  const nonce = `0x${"77".repeat(32)}` as const
+  const surfaceCache = {
+    claim: async () => ({
+      nonce,
+      port: channel.port1,
+      prepared: true,
+      ready: true,
+      surface
+    }),
+    destroy: () => {},
+    take: () => undefined,
+    warm: async () => {}
+  } satisfies SliceWalletAccountSurfaceCache
+  const window = Object.assign(Object.create(null) as Window, {
+    addEventListener: () => {},
+    crypto: globalThis.crypto,
+    location: {
+      hostname: "app.example",
+      origin: "https://app.example",
+      protocol: "https:"
+    },
+    matchMedia: () => ({ matches: false }),
+    navigator: { userActivation: { isActive: true } },
+    removeEventListener: () => {}
+  })
+  const send = (message: Record<string, SliceWalletProtocolValue>) =>
+    channel.port2.postMessage({ ...message, nonce, version: 1 })
+  return {
+    connect: (extension: SliceWalletCeremonyExtensionInput) =>
+      connectSliceWalletAccount({
+        allowWalletSelection: true,
+        ceremonyMode: "iframe",
+        chainId: 8453,
+        document: {
+          querySelector: () => null,
+          querySelectorAll: () => []
+        } as unknown as Document,
+        extension,
+        fetch: registryFetch,
+        surfaceCache,
+        window
+      }),
+    received,
+    reply: () =>
+      send({
+        account,
+        accountIndex: 0,
+        credentialIdHash,
+        extension: { status: "granted" },
+        name: "Personal",
+        type: "slice-wallet:ceremony-account"
+      }),
+    send,
+    surface
+  }
+}
+
+describe("Slice wallet account ceremony wallet list in place", () => {
+  const sheet = { height: 868, width: 600 }
+  const list = { height: 306, width: 600 }
+
+  it("shows the app's wallet list where the sheet was, and the sheet again on its Back", async () => {
+    const frame = createFrame()
+    const shown: Parameters<
+      NonNullable<SliceWalletCeremonyExtensionInput["walletList"]>
+    >[0][] = []
+    let returned = false
+    const connected = frame.connect({
+      prepared: {},
+      walletList: async (input) => {
+        shown.push(input)
+        await input.back(list)
+        returned = true
+      }
+    })
+    frame.send({ bounds: sheet, type: "slice-wallet:ceremony-wallet-list" })
+    await settle(() => shown.length === 1)
+    // The sheet hides as it is, and the list opens from its size.
+    expect(frame.surface.conceal).toHaveBeenCalledTimes(1)
+    expect(frame.surface.close).not.toHaveBeenCalled()
+    expect(shown[0]?.bounds).toEqual(sheet)
+    // Back: the sheet moves from the list's size, then says it may show.
+    await settle(() => frame.received.length === 1)
+    expect(frame.received[0]).toEqual({
+      bounds: list,
+      nonce: `0x${"77".repeat(32)}`,
+      type: "slice-wallet:ceremony-wallet-list-back",
+      version: 1
+    })
+    expect(returned).toBe(false)
+    const revealed = frame.surface.reveal.mock.calls.length
+    frame.send({ type: "slice-wallet:ceremony-reveal" })
+    await settle(() => returned)
+    expect(frame.surface.reveal).toHaveBeenCalledTimes(revealed + 1)
+    // The same request goes on, and signs in from the sheet.
+    frame.reply()
+    expect((await connected).accountAddress).toBe(account)
+  })
+
+  it("ends the request as another wallet's when the list ends it", async () => {
+    const frame = createFrame()
+    const connected = frame.connect({
+      prepared: {},
+      walletList: async () => {}
+    })
+    frame.send({ bounds: sheet, type: "slice-wallet:ceremony-wallet-list" })
+    const error = await connected.then(
+      () => null,
+      (reason: unknown) => reason
+    )
+    expect(isWalletSelectionRequestedError(error)).toBe(true)
+    // The hidden sheet closes with no answer of its own.
+    expect(frame.surface.close).toHaveBeenCalled()
+    expect(frame.received).toEqual([])
+  })
+
+  it("closes the list when the request ends otherwise", async () => {
+    const frame = createFrame()
+    const app = new AbortController()
+    let listSignal: AbortSignal | undefined
+    const listClosed = Promise.withResolvers<void>()
+    const connected = frame.connect({
+      prepared: {},
+      signal: app.signal,
+      walletList: async ({ signal }) => {
+        listSignal = signal
+        await new Promise((resolve) =>
+          signal.addEventListener("abort", resolve, { once: true })
+        )
+        listClosed.resolve()
+      }
+    })
+    frame.send({ bounds: sheet, type: "slice-wallet:ceremony-wallet-list" })
+    await settle(() => listSignal !== undefined)
+    app.abort()
+    await expect(connected).rejects.toMatchObject({ code: 4001 })
+    await listClosed.promise
+    expect(listSignal?.aborted).toBe(true)
+  })
+
+  it("ends at once where no list stands in for the sheet", async () => {
+    // A window can't hide behind the list.
+    const walletList = mock(async () => {})
+    const { window, popup } = createWindow(
+      () => {},
+      (_reply, post) =>
+        post({
+          bounds: sheet,
+          type: "slice-wallet:ceremony-wallet-list",
+          version: 1
+        })
+    )
+    const error = await connectSliceWalletAccount({
+      allowWalletSelection: true,
+      chainId: 8453,
+      extension: { prepared: {}, walletList },
+      fetch: registryFetch,
+      window
+    }).then(
+      () => null,
+      (reason: unknown) => reason
+    )
+    expect(isWalletSelectionRequestedError(error)).toBe(true)
+    expect(walletList).not.toHaveBeenCalled()
+    expect(popup.close).toHaveBeenCalled()
+
+    // Nor does a host without one.
+    const frame = createFrame()
+    const connected = frame.connect({ prepared: {} })
+    frame.send({ bounds: sheet, type: "slice-wallet:ceremony-wallet-list" })
+    expect(
+      isWalletSelectionRequestedError(
+        await connected.then(
+          () => null,
+          (reason: unknown) => reason
+        )
+      )
+    ).toBe(true)
+    expect(frame.surface.conceal).not.toHaveBeenCalled()
   })
 })

@@ -9,7 +9,9 @@ import type {
   RequestSliceWalletCeremonyExtensionParameters,
   SliceWalletCeremonyAccountMessage,
   SliceWalletCeremonyExtensionRequestMessage,
-  SliceWalletConnectedAccount
+  SliceWalletCeremonyWalletListBackMessage,
+  SliceWalletConnectedAccount,
+  SliceWalletSheetBounds
 } from "../types"
 import { toSliceWalletCeremonyError } from "../userRejectedRequest"
 import {
@@ -26,9 +28,19 @@ import {
 import {
   parseSliceWalletCeremonyAccountResponse,
   parseSliceWalletCeremonyLeaveWarningMessage,
-  parseSliceWalletCeremonyRevealMessage
+  parseSliceWalletCeremonyRevealMessage,
+  parseSliceWalletCeremonyWalletListMessage
 } from "./protocol"
 
+/**
+ * How long the wallet list's Back waits for the sheet to answer that it may
+ * show (it starts its frame's resize first): it then shows regardless.
+ */
+const walletListBackTimeoutMs = 500
+
+// A sheet that offers another wallet may hand over to the host's wallet list
+// (`walletList=1`): every host reads the message, and one without a list in
+// place ends the request as the sheet's own choice would have.
 const accountCeremonyPath = (
   chainId: number,
   logo?: string,
@@ -37,7 +49,7 @@ const accountCeremonyPath = (
   externalOnly = false,
   externalAccount?: `0x${string}`
 ) =>
-  `/ceremony/connect?chainId=${chainId}${requestedAccount === undefined ? "" : `&account=${requestedAccount}&consentOnly=1`}${logo === undefined ? "" : `&appLogo=${encodeURIComponent(logo)}`}${(allowWalletSelection || externalAccount !== undefined) && requestedAccount === undefined ? "&allowWalletSelection=1" : ""}${externalOnly && requestedAccount === undefined ? "&externalOnly=1" : ""}${externalAccount !== undefined && requestedAccount === undefined ? `&externalAccount=${externalAccount}` : ""}`
+  `/ceremony/connect?chainId=${chainId}${requestedAccount === undefined ? "" : `&account=${requestedAccount}&consentOnly=1`}${logo === undefined ? "" : `&appLogo=${encodeURIComponent(logo)}`}${(allowWalletSelection || externalAccount !== undefined) && requestedAccount === undefined ? "&allowWalletSelection=1&walletList=1" : ""}${externalOnly && requestedAccount === undefined ? "&externalOnly=1" : ""}${externalAccount !== undefined && requestedAccount === undefined ? `&externalAccount=${externalAccount}` : ""}`
 
 const runSliceWalletAccountCeremony = async ({
   surfaceCache,
@@ -141,12 +153,89 @@ const runSliceWalletAccountCeremony = async ({
       leaveWarning = (event) => event.preventDefault()
       window.addEventListener("beforeunload", leaveWarning)
     }
+    // The request ended from the host's wallet list, shown in the sheet's
+    // place: the sheet, hidden behind it, closes with no answer of its own.
+    const listEnded = Promise.withResolvers<never>()
+    const endFromWalletList = (error: Error) => {
+      port.close()
+      surface.close()
+      listEnded.reject(error)
+    }
+    // A Back waiting for the sheet to answer that it may show.
+    let listReturned: (() => void) | undefined
+    const showWalletList = (bounds: SliceWalletSheetBounds) => {
+      const walletList = extension?.walletList
+      if (walletList === undefined || surface.conceal === undefined) {
+        endFromWalletList(
+          toSliceWalletCeremonyError({
+            code: "wallet_selection_requested",
+            message: ""
+          })
+        )
+        return
+      }
+      surface.conceal()
+      // The request can still end otherwise (the app cancels it): the list
+      // then closes with it.
+      const ended = new AbortController()
+      void resultPromise.then(
+        () => ended.abort(),
+        () => ended.abort()
+      )
+      let returned = false
+      const back = (from: SliceWalletSheetBounds) =>
+        new Promise<void>((resolve) => {
+          returned = true
+          const shown = () => {
+            clearTimeout(fallback)
+            listReturned = undefined
+            resolve()
+          }
+          // Never a sheet left hidden: without its answer, it shows anyway.
+          const fallback = setTimeout(() => {
+            surface.reveal()
+            shown()
+          }, walletListBackTimeoutMs)
+          listReturned = shown
+          port.postMessage({
+            bounds: from,
+            nonce,
+            type: "slice-wallet:ceremony-wallet-list-back",
+            version: 1
+          } satisfies SliceWalletCeremonyWalletListBackMessage)
+        })
+      void walletList({ back, bounds, signal: ended.signal }).then(
+        () => {
+          if (!returned)
+            endFromWalletList(
+              toSliceWalletCeremonyError({
+                code: "wallet_selection_requested",
+                message: ""
+              })
+            )
+        },
+        (error: unknown) =>
+          endFromWalletList(
+            error instanceof Error
+              ? error
+              : new Error("The wallet list failed.")
+          )
+      )
+    }
     const handleMessage = (value: SliceWalletProtocolValue) => {
       try {
         if (parseSliceWalletCeremonyRevealMessage(value).nonce !== nonce)
           return false
         surface.reveal()
-        onReady?.()
+        // The sheet shows again after the wallet list's Back.
+        if (listReturned === undefined) onReady?.()
+        else listReturned()
+        return true
+      } catch {}
+      try {
+        const listed = parseSliceWalletCeremonyWalletListMessage(value)
+        if (listed.nonce !== nonce) return false
+        showWalletList(listed.bounds)
         return true
       } catch {}
       try {
@@ -158,7 +247,7 @@ const runSliceWalletAccountCeremony = async ({
         return false
       }
     }
-    const resultPromise = waitForSliceWalletCeremonyMessage({
+    const answered = waitForSliceWalletCeremonyMessage({
       handleIntermediateMessage: handleMessage,
       parse: (value: SliceWalletProtocolValue) => {
         const message = parseSliceWalletCeremonyAccountResponse(value)
@@ -181,6 +270,7 @@ const runSliceWalletAccountCeremony = async ({
       surface,
       timeoutMs
     })
+    const resultPromise = Promise.race([answered, listEnded.promise])
     void resultPromise.then(
       () => warnOnLeave(false),
       () => warnOnLeave(false)

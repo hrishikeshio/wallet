@@ -18,6 +18,8 @@ import {
   parseSliceWalletCeremonyResponse,
   parseSliceWalletCeremonyRevealMessage,
   parseSliceWalletCeremonyRootSignRequest,
+  parseSliceWalletCeremonyWalletListBackMessage,
+  parseSliceWalletCeremonyWalletListMessage,
   parseSliceWalletPermissionAuthorization
 } from "./protocol"
 
@@ -202,6 +204,61 @@ describe("wallet ceremony protocol parser", () => {
         version: 1
       })
     ).toThrow("unknown field")
+  })
+
+  it("strictly parses the hand-over to the host's wallet list and its Back", () => {
+    const bounds = { height: 868.5, width: 600 }
+    for (const [parse, type] of [
+      [
+        parseSliceWalletCeremonyWalletListMessage,
+        "slice-wallet:ceremony-wallet-list"
+      ],
+      [
+        parseSliceWalletCeremonyWalletListBackMessage,
+        "slice-wallet:ceremony-wallet-list-back"
+      ]
+    ] as const) {
+      expect(parse({ bounds, nonce, type, version: 1 })).toEqual({
+        bounds,
+        nonce,
+        type,
+        version: 1
+      })
+      for (const invalid of [
+        { height: 0, width: 600 },
+        { height: -1, width: 600 },
+        { height: 868, width: Number.POSITIVE_INFINITY },
+        { height: "868", width: 600 },
+        { height: 100_001, width: 600 }
+      ])
+        expect(() =>
+          parse({ bounds: invalid, nonce, type, version: 1 })
+        ).toThrow("bounds is invalid")
+      expect(() =>
+        parse({ bounds: { ...bounds, top: 0 }, nonce, type, version: 1 })
+      ).toThrow("unknown field")
+      expect(() =>
+        parse({
+          bounds,
+          nonce,
+          origin: "https://app.example",
+          type,
+          version: 1
+        })
+      ).toThrow("unknown field")
+      expect(() => parse({ bounds, nonce, type, version: 2 })).toThrow(
+        "is invalid"
+      )
+    }
+    // Neither reads as the other.
+    expect(() =>
+      parseSliceWalletCeremonyWalletListBackMessage({
+        bounds,
+        nonce,
+        type: "slice-wallet:ceremony-wallet-list",
+        version: 1
+      })
+    ).toThrow("is invalid")
   })
 
   const extensionMessage = () =>

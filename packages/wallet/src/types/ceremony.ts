@@ -30,6 +30,12 @@ export type SliceWalletCeremonySurface = {
     transfer: Transferable[]
   ) => void
   reveal: () => void
+  /**
+   * Hides a frame's sheet at once, its document and request kept, while the
+   * host shows a sheet of its own in its place; `reveal` shows it again.
+   * Windows have none.
+   */
+  conceal?: () => void
   source: WindowProxy
   /**
    * Aborts when the document announces readiness again after its handshake:
@@ -162,6 +168,36 @@ export type SliceWalletCeremonyConnectMessage = {
 export type SliceWalletCeremonyRevealMessage = {
   nonce: Hex
   type: "slice-wallet:ceremony-reveal"
+  version: 1
+}
+
+/** A sheet's size, which Slice ID's sheet and the host's hand each other. */
+export type SliceWalletSheetBounds = {
+  height: number
+  width: number
+}
+
+/**
+ * The person chose another wallet in a sheet whose request lets the host
+ * show its wallet list in the sheet's place (`walletList=1`): the host hides
+ * the sheet, its request kept, and shows the list from the sheet's `bounds`.
+ */
+export type SliceWalletCeremonyWalletListMessage = {
+  bounds: SliceWalletSheetBounds
+  nonce: Hex
+  type: "slice-wallet:ceremony-wallet-list"
+  version: 1
+}
+
+/**
+ * The host's wallet list went back to the sheet: it shows again as the
+ * person left it, its frame moving from the list's `bounds`, and answers
+ * with `slice-wallet:ceremony-reveal` once it may show.
+ */
+export type SliceWalletCeremonyWalletListBackMessage = {
+  bounds: SliceWalletSheetBounds
+  nonce: Hex
+  type: "slice-wallet:ceremony-wallet-list-back"
   version: 1
 }
 

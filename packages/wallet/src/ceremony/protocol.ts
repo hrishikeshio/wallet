@@ -29,7 +29,10 @@ import type {
   SliceWalletCeremonyRevealMessage,
   SliceWalletCeremonyRootResponse,
   SliceWalletCeremonyRootSignRequest,
-  SliceWalletRootSignatureRequest
+  SliceWalletCeremonyWalletListBackMessage,
+  SliceWalletCeremonyWalletListMessage,
+  SliceWalletRootSignatureRequest,
+  SliceWalletSheetBounds
 } from "../types"
 import {
   accountNameValue,
@@ -368,6 +371,66 @@ export const parseSliceWalletCeremonyLeaveWarningMessage = (
     version: 1
   }
 }
+
+/** A sheet's size: two positive, finite lengths in CSS pixels. */
+const sheetBoundsValue = (
+  value: SliceWalletProtocolValue,
+  label: string
+): SliceWalletSheetBounds => {
+  const input = record(value, label)
+  assertKeys(input, ["height", "width"])
+  const length = (side: SliceWalletProtocolValue) => {
+    if (
+      typeof side !== "number" ||
+      !Number.isFinite(side) ||
+      side <= 0 ||
+      side > 100_000
+    )
+      throw new Error(`${label} is invalid.`)
+    return side
+  }
+  return { height: length(input.height), width: length(input.width) }
+}
+
+/** A wallet list message's or its Back's fields, under `type`. */
+const parseWalletListMessage = <
+  Type extends
+    | SliceWalletCeremonyWalletListBackMessage["type"]
+    | SliceWalletCeremonyWalletListMessage["type"]
+>(
+  value: SliceWalletProtocolValue,
+  type: Type,
+  label: string
+) => {
+  const input = record(value, label)
+  assertKeys(input, ["bounds", "nonce", "type", "version"])
+  if (input.type !== type || input.version !== 1)
+    throw new Error(`${label} is invalid.`)
+  return {
+    bounds: sheetBoundsValue(input.bounds, `${label} bounds`),
+    nonce: hexValue(input.nonce, "Ceremony nonce", 32),
+    type,
+    version: 1 as const
+  }
+}
+
+export const parseSliceWalletCeremonyWalletListMessage = (
+  value: SliceWalletProtocolValue
+): SliceWalletCeremonyWalletListMessage =>
+  parseWalletListMessage(
+    value,
+    "slice-wallet:ceremony-wallet-list",
+    "Ceremony wallet list message"
+  )
+
+export const parseSliceWalletCeremonyWalletListBackMessage = (
+  value: SliceWalletProtocolValue
+): SliceWalletCeremonyWalletListBackMessage =>
+  parseWalletListMessage(
+    value,
+    "slice-wallet:ceremony-wallet-list-back",
+    "Ceremony wallet list Back"
+  )
 
 export const parseSliceWalletCeremonyActivateMessage = (
   value: SliceWalletProtocolValue

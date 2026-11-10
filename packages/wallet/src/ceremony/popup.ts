@@ -419,6 +419,14 @@ const createIframeSurface = ({
       backdrop.style.backdropFilter = "blur(4px)"
       motion("open")
     },
+    // No motion either way: the host's sheet takes this one's place in the
+    // same frame, over the same backdrop, and gives it back the same way.
+    conceal: () => {
+      if (closed) return
+      root.style.pointerEvents = "none"
+      root.style.visibility = "hidden"
+      iframe.style.visibility = "hidden"
+    },
     source,
     unbound
   }

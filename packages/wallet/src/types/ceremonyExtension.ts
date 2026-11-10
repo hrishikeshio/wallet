@@ -1,5 +1,6 @@
 import type { Address } from "viem"
 import type { SliceWalletProtocolValue } from "../protocol/index"
+import type { SliceWalletSheetBounds } from "./ceremony"
 
 export type SliceWalletCeremonyExtensionInput = {
   allowWalletSelection?: boolean
@@ -17,6 +18,21 @@ export type SliceWalletCeremonyExtensionInput = {
   prepare?: () => Promise<SliceWalletProtocolValue>
   prepared?: SliceWalletProtocolValue
   signal?: AbortSignal
+  /**
+   * The app's wallet list, shown in place of Slice ID's sheet when the person
+   * chooses another wallet there: it opens from the sheet's `bounds` while
+   * the sheet waits hidden with its request. `back` (the list's own `bounds`)
+   * shows the sheet again, resizing from the list, and resolves once it
+   * shows. Resolves when the list is done: unless it went `back`, the request
+   * then ends as the person chose another wallet. `signal` aborts when the
+   * request ends otherwise, and the list closes. Without it, or where the
+   * sheet is a window, choosing another wallet ends the request at once.
+   */
+  walletList?: (sheet: {
+    back: (bounds: SliceWalletSheetBounds) => Promise<void>
+    bounds: SliceWalletSheetBounds
+    signal: AbortSignal
+  }) => Promise<void>
 }
 
 export type SliceWalletCeremonyExtensionRequestMessage =
