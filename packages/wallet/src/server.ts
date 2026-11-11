@@ -127,6 +127,7 @@ export { signSliceWalletScopedUserOperation } from "./scopedSigning"
 export {
   getSliceWalletSimulationOperationGas,
   getSliceWalletSimulationSignature,
+  getSliceWalletSimulationSnapshotGas,
   getSliceWalletSimulationValidatorAddresses,
   isSliceWalletSimulationSignature
 } from "./simulationExecution"

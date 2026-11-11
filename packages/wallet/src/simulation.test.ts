@@ -36,7 +36,10 @@ import {
   isSliceWalletSimulationSignature,
   simulateSliceWalletRootUserOperation
 } from "./simulation"
-import { getSliceWalletSimulationOperationGas } from "./simulationExecution"
+import {
+  getSliceWalletSimulationOperationGas,
+  getSliceWalletSimulationSnapshotGas
+} from "./simulationExecution"
 
 const account = "0x1000000000000000000000000000000000000001"
 const recipient = "0x2000000000000000000000000000000000000002"
@@ -659,21 +662,32 @@ describe("exact wallet call simulation", () => {
     const replayBlock = replayRequest.params[0].blockStateCalls[0]
     const replayCalls = replayBlock?.calls ?? []
     expect(replayCalls).toHaveLength(3)
-    // Baseline and after-reads are identical bounded Multicall3 snapshots
-    // flanking the execution call inside the same simulated block.
-    for (const index of [0, 2]) {
+    // Baseline and after-reads are bounded Multicall3 snapshots flanking
+    // the execution call inside the same simulated block, each with the gas
+    // its reads are given.
+    const snapshotGas = [0, 2].map((index) => {
+      const data = replayCalls[index]?.data ?? "0x"
+      const decoded = decodeFunctionData({ abi: multicall3Abi, data })
+      if (decoded.functionName !== "aggregate3")
+        throw new Error("Expected a snapshot.")
+      const gas = getSliceWalletSimulationSnapshotGas(
+        data,
+        decoded.args[0].length
+      )
       expect(replayCalls[index]).toMatchObject({
         from: sliceWalletSimulationCaller,
+        gas: toHex(gas),
         to: sliceWalletSimulationMulticall
       })
-    }
+      return gas
+    }) as [bigint, bigint]
     // Both injected overrides must be present with their exact code: the
     // worker whitelist rejects anything else.
     expect(replayBlock).toEqual({
-      // Two 10M snapshots around the operation's own gas.
+      // Both snapshots' gas around the operation's own.
       blockOverrides: {
         baseFeePerGas: toHex(7n),
-        gasLimit: toHex(20_000_000n + operationGas)
+        gasLimit: toHex(snapshotGas[0] + operationGas + snapshotGas[1])
       },
       calls: replayCalls,
       stateOverrides: {

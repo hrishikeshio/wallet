@@ -16,6 +16,7 @@ import {
   sliceWalletSimulationStaticCallProxy
 } from "./protocol/constants"
 import type { SliceWalletProtocolValue } from "./protocol/index"
+import { getSliceWalletSimulationSnapshotGas } from "./simulationExecution"
 import { parseSliceWalletTokenSymbol } from "./tokenMetadata"
 import type { SliceWalletSimulationAsset } from "./types"
 
@@ -140,15 +141,16 @@ export const getSliceWalletSimulationSnapshotPlan = ({
       })
     )
   })
+  const data = encodeFunctionData({
+    abi: multicall3Abi,
+    args: [calls],
+    functionName: "aggregate3"
+  })
   return {
     call: {
-      data: encodeFunctionData({
-        abi: multicall3Abi,
-        args: [calls],
-        functionName: "aggregate3"
-      }),
+      data,
       from: sliceWalletSimulationCaller,
-      gas: toHex(10_000_000n),
+      gas: toHex(getSliceWalletSimulationSnapshotGas(data, calls.length)),
       to: sliceWalletSimulationMulticall
     } satisfies ProtocolRecord,
     parse: (data: Hex): SliceWalletSnapshotValues => {

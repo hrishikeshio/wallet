@@ -28,6 +28,7 @@ import {
 import {
   getSliceWalletSimulationBlockGasLimit,
   getSliceWalletSimulationOperationGas,
+  getSliceWalletSimulationSnapshotGas,
   getSliceWalletSimulationValidatorAddresses,
   isSliceWalletSimulationOperationGasSupported,
   isSliceWalletSimulationSignature
@@ -303,8 +304,7 @@ const isSnapshotMulticallTransaction = (
   if (
     !isBoundedTransaction(transaction) ||
     !isAddressEqual(transaction.from, sliceWalletSimulationCaller) ||
-    !isAddressEqual(transaction.to, sliceWalletSimulationMulticall) ||
-    BigInt(transaction.gas) > 10_000_000n
+    !isAddressEqual(transaction.to, sliceWalletSimulationMulticall)
   ) {
     return false
   }
@@ -316,7 +316,13 @@ const isSnapshotMulticallTransaction = (
     if (
       decoded.functionName !== "aggregate3" ||
       decoded.args[0].length < 2 ||
-      decoded.args[0].length > maximumSnapshotSubCalls
+      decoded.args[0].length > maximumSnapshotSubCalls ||
+      // Exactly the gas its reads are given.
+      BigInt(transaction.gas) !==
+        getSliceWalletSimulationSnapshotGas(
+          transaction.data,
+          decoded.args[0].length
+        )
     ) {
       return false
     }

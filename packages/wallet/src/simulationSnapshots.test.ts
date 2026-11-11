@@ -5,13 +5,15 @@ import {
   encodeFunctionResult,
   erc20Abi,
   multicall3Abi,
-  padHex
+  padHex,
+  toHex
 } from "viem"
 import {
   sliceWalletEntryPoint,
   sliceWalletSimulationMulticall,
   sliceWalletSimulationStaticCallProxy
 } from "./protocol/constants"
+import { getSliceWalletSimulationSnapshotGas } from "./simulationExecution"
 import {
   getSliceWalletSimulationErc20Asset,
   getSliceWalletSimulationSnapshotPlan,
@@ -69,6 +71,16 @@ describe("wallet simulation snapshot plan", () => {
     }
     // 2 fixed + 2 tokens × 3 reads + 1 allowance.
     expect(decoded.args[0]).toHaveLength(9)
+    // The gas its 9 reads are given, not a ceiling.
+    expect(plan().call.gas).toBe(
+      toHex(getSliceWalletSimulationSnapshotGas(data, 9))
+    )
+  })
+
+  test("gives each read 50k, Multicall3 100k, and the calldata its cost", () => {
+    expect(getSliceWalletSimulationSnapshotGas("0x", 3)).toBe(
+      21_000n + 100_000n + 3n * 50_000n
+    )
   })
 
   test("routes token reads through the injected static-call forwarder", () => {

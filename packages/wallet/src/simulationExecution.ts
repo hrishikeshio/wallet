@@ -96,6 +96,25 @@ export const getSliceWalletSimulationOperationGas = (
     63n * 63n
   )
 
+/** Multicall3's own work for one snapshot: its loop and the results. */
+const snapshotBaseGas = 100_000n
+
+/**
+ * The gas each snapshot read is given. A token behind a proxy, read cold
+ * through the static-call forwarder, takes a fraction of it; a read that
+ * needs more fails, and what it reads shows as unresolved.
+ */
+const snapshotReadGas = 50_000n
+
+/** The gas a snapshot multicall of `readCount` reads runs with. */
+export const getSliceWalletSimulationSnapshotGas = (
+  data: Hex,
+  readCount: number
+) =>
+  transactionIntrinsicGas(data) +
+  snapshotBaseGas +
+  BigInt(readCount) * snapshotReadGas
+
 /**
  * The largest limit of each phase a Slice wallet signs on any chain it
  * supports (a local chain's envelope included): no simulation needs more.
