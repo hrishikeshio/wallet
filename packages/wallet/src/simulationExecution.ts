@@ -11,7 +11,9 @@ import {
   toHex
 } from "viem"
 import { toPackedUserOperation } from "viem/account-abstraction"
+import { getSliceWalletExecutionSafetyEnvelope } from "./executionSafety"
 import { weightedP256DummySignature } from "./permissionSigners"
+import { sliceWalletChainManifests } from "./protocol/chains"
 import {
   sliceWalletEntryPoint,
   sliceWalletKernelAddresses,
@@ -48,13 +50,101 @@ type SimulatedLog = {
   topics: readonly Hex[]
 }
 
-const maximumSimulationTransactionGas = 50_000_000n
 const maximumInstalledPermissionPolicies = 4
+
+/** The gas limits an operation declares for each phase EntryPoint runs. */
+type SliceWalletSimulationOperationGasLimits = Pick<
+  SliceWalletUnsignedUserOperation,
+  | "callGasLimit"
+  | "paymasterPostOpGasLimit"
+  | "paymasterVerificationGasLimit"
+  | "verificationGasLimit"
+>
+
+/**
+ * EntryPoint's own work around one operation, beyond the phases its limits
+ * cover: the bundle's loop, the deposit, the events and what it keeps back
+ * before calling the account. The relayer allows the same.
+ */
+const entryPointOperationOverheadGas = 200_000n
+
+const ceilDiv = (value: bigint, divisor: bigint) =>
+  (value + divisor - 1n) / divisor
+
+/**
+ * The gas a simulated `handleOps` of one operation runs with: what the
+ * operation's own limits give each phase, and EntryPoint's work and the
+ * calldata around them. A call keeps 63/64 of the gas left; the account's
+ * call and the paymaster's post-op run under two (EntryPoint's call to
+ * itself, then its check before calling the account). Pre-verification gas
+ * pays the bundler and runs nothing.
+ */
+export const getSliceWalletSimulationOperationGas = (
+  limits: SliceWalletSimulationOperationGasLimits,
+  data: Hex
+) =>
+  transactionIntrinsicGas(data) +
+  entryPointOperationOverheadGas +
+  ceilDiv(
+    (limits.verificationGasLimit +
+      (limits.paymasterVerificationGasLimit ?? 0n)) *
+      64n,
+    63n
+  ) +
+  ceilDiv(
+    (limits.callGasLimit + (limits.paymasterPostOpGasLimit ?? 0n)) * 64n * 64n,
+    63n * 63n
+  )
+
+/**
+ * The largest limit of each phase a Slice wallet signs on any chain it
+ * supports (a local chain's envelope included): no simulation needs more.
+ */
+const simulationOperationGasLimits = Object.keys(
+  sliceWalletChainManifests
+).reduce(
+  (largest, chainId) => {
+    const envelope = getSliceWalletExecutionSafetyEnvelope(Number(chainId))
+    const max = (left: bigint, right: bigint) => (left > right ? left : right)
+    return {
+      callGasLimit: max(largest.callGasLimit, envelope.maxCallGasLimit),
+      paymasterPostOpGasLimit: max(
+        largest.paymasterPostOpGasLimit,
+        envelope.maxPaymasterPostOpGasLimit
+      ),
+      paymasterVerificationGasLimit: max(
+        largest.paymasterVerificationGasLimit,
+        envelope.maxPaymasterVerificationGasLimit
+      ),
+      verificationGasLimit: max(
+        largest.verificationGasLimit,
+        envelope.maxVerificationGasLimit
+      )
+    }
+  },
+  {
+    callGasLimit: 0n,
+    paymasterPostOpGasLimit: 0n,
+    paymasterVerificationGasLimit: 0n,
+    verificationGasLimit: 0n
+  }
+)
+
+/** Whether an operation's limits are ones a Slice wallet signs somewhere. */
+export const isSliceWalletSimulationOperationGasSupported = (
+  limits: SliceWalletSimulationOperationGasLimits
+) =>
+  limits.callGasLimit <= simulationOperationGasLimits.callGasLimit &&
+  limits.verificationGasLimit <=
+    simulationOperationGasLimits.verificationGasLimit &&
+  (limits.paymasterVerificationGasLimit ?? 0n) <=
+    simulationOperationGasLimits.paymasterVerificationGasLimit &&
+  (limits.paymasterPostOpGasLimit ?? 0n) <=
+    simulationOperationGasLimits.paymasterPostOpGasLimit
 
 /**
  * A simulated block's gas limit: the gas its calls ask for together, so a
- * chain whose blocks hold less than the execution call's 50M, as a local
- * fork's 40M, still runs it.
+ * chain whose blocks hold less, as a local chain's, still runs them.
  */
 export const getSliceWalletSimulationBlockGasLimit = (
   calls: readonly { readonly gas: string }[]
@@ -318,7 +408,13 @@ export const getSliceWalletSimulationPlan = (
     ],
     functionName: "handleOps"
   })
+  if (!isSliceWalletSimulationOperationGasSupported(userOperation)) {
+    throw new Error(
+      "Wallet simulation does not support this operation's gas limits."
+    )
+  }
   const intrinsicGas = transactionIntrinsicGas(data)
+  const gas = getSliceWalletSimulationOperationGas(userOperation, data)
   return {
     // The validation module selected by the nonce is stubbed only in the
     // simulation input. The prepared operation and its authorization hash are
@@ -339,10 +435,10 @@ export const getSliceWalletSimulationPlan = (
         call: {
           data,
           from: sliceWalletSimulationCaller,
-          gas: toHex(maximumSimulationTransactionGas),
+          gas: toHex(gas),
           to: sliceWalletEntryPoint.address
         } satisfies ProtocolRecord,
-        executionGas: maximumSimulationTransactionGas - intrinsicGas,
+        executionGas: gas - intrinsicGas,
         intrinsicGas,
         label: "wallet operation" as const
       }

@@ -2,10 +2,13 @@ import {
   type Address,
   decodeFunctionData,
   erc20Abi,
+  type Hex,
+  hexToBigInt,
   isAddress,
   isAddressEqual,
   isHex,
   multicall3Abi,
+  size,
   sliceHex
 } from "viem"
 import { sliceWalletChainManifests } from "../protocol/chains"
@@ -24,7 +27,9 @@ import {
 } from "../protocol/server"
 import {
   getSliceWalletSimulationBlockGasLimit,
+  getSliceWalletSimulationOperationGas,
   getSliceWalletSimulationValidatorAddresses,
+  isSliceWalletSimulationOperationGasSupported,
   isSliceWalletSimulationSignature
 } from "../simulationExecution"
 import type { SliceWalletRpcValue as JsonRpcValue } from "../types/rpc"
@@ -68,9 +73,36 @@ const isBoundedTransaction = (
     isAddress(value.to) &&
     typeof gas === "string" &&
     /^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(gas) &&
-    BigInt(gas) > 0n &&
-    BigInt(gas) <= 50_000_000n
+    BigInt(gas) > 0n
   )
+}
+
+/**
+ * The phase limits a packed operation declares: its account's, and with a
+ * paymaster the paymaster's. Null for paymaster data too short to hold them.
+ */
+const getPackedOperationGasLimits = ({
+  accountGasLimits,
+  paymasterAndData
+}: {
+  accountGasLimits: Hex
+  paymasterAndData: Hex
+}) => {
+  if (paymasterAndData !== "0x" && size(paymasterAndData) < 52) return null
+  return {
+    callGasLimit: hexToBigInt(sliceHex(accountGasLimits, 16, 32)),
+    verificationGasLimit: hexToBigInt(sliceHex(accountGasLimits, 0, 16)),
+    ...(paymasterAndData === "0x"
+      ? {}
+      : {
+          paymasterPostOpGasLimit: hexToBigInt(
+            sliceHex(paymasterAndData, 36, 52)
+          ),
+          paymasterVerificationGasLimit: hexToBigInt(
+            sliceHex(paymasterAndData, 20, 36)
+          )
+        })
+  }
 }
 
 // Deployments a simulation may carry: a Slice Staker forwarding to its
@@ -169,6 +201,17 @@ const getExecTransactionAccount = (
         userOperation.nonce,
         userOperation.signature
       )
+    ) {
+      return null
+    }
+    // Exactly the gas the operation's own limits give it, for limits a Slice
+    // wallet signs.
+    const limits = getPackedOperationGasLimits(userOperation)
+    if (
+      limits === null ||
+      !isSliceWalletSimulationOperationGasSupported(limits) ||
+      BigInt(transaction.gas) !==
+        getSliceWalletSimulationOperationGas(limits, transaction.data)
     ) {
       return null
     }

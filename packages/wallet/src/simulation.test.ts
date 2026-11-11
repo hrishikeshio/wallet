@@ -36,6 +36,7 @@ import {
   isSliceWalletSimulationSignature,
   simulateSliceWalletRootUserOperation
 } from "./simulation"
+import { getSliceWalletSimulationOperationGas } from "./simulationExecution"
 
 const account = "0x1000000000000000000000000000000000000001"
 const recipient = "0x2000000000000000000000000000000000000002"
@@ -209,7 +210,7 @@ type SimulationRequest = {
       blockStateCalls: readonly [
         {
           blockOverrides?: object
-          calls: readonly { data?: Hex }[]
+          calls: readonly { data?: Hex; gas?: Hex }[]
           stateOverrides?: object
         }
       ]
@@ -633,13 +634,23 @@ describe("exact wallet call simulation", () => {
     const discoveryRequest = bodies[1]
     if (discoveryRequest === undefined) throw new Error("Missing discovery.")
     expect(discoveryRequest.params[0].blockStateCalls).toHaveLength(1)
+    const operationGas = getSliceWalletSimulationOperationGas(
+      userOperation,
+      discoveryRequest.params[0].blockStateCalls[0].calls[0]?.data ?? "0x"
+    )
     expect(discoveryRequest.params[0].blockStateCalls[0]).toMatchObject({
-      // The execution call's 50M fits whatever the chain's blocks hold.
+      // The block holds what its one call asks for: the operation's own
+      // gas, whatever the chain's blocks hold.
       blockOverrides: {
         baseFeePerGas: toHex(7n),
-        gasLimit: toHex(50_000_000n)
+        gasLimit: toHex(operationGas)
       },
-      calls: [expect.objectContaining({ to: sliceWalletEntryPoint.address })]
+      calls: [
+        expect.objectContaining({
+          gas: toHex(operationGas),
+          to: sliceWalletEntryPoint.address
+        })
+      ]
     })
     expect(discoveryRequest.params[1]).toBe(toHex(256n))
     const replayRequest = bodies[2]
@@ -659,10 +670,10 @@ describe("exact wallet call simulation", () => {
     // Both injected overrides must be present with their exact code: the
     // worker whitelist rejects anything else.
     expect(replayBlock).toEqual({
-      // Two 10M snapshots around the 50M execution call.
+      // Two 10M snapshots around the operation's own gas.
       blockOverrides: {
         baseFeePerGas: toHex(7n),
-        gasLimit: toHex(70_000_000n)
+        gasLimit: toHex(20_000_000n + operationGas)
       },
       calls: replayCalls,
       stateOverrides: {
@@ -775,8 +786,9 @@ describe("exact wallet call simulation", () => {
           throw new Error("Expected a handleOps simulation.")
         }
         expect(calls).toHaveLength(executionIndex === 0 ? 1 : 3)
+        // The gas the deploying operation's own limits give it.
         expect(calls[executionIndex]).toMatchObject({
-          gas: toHex(50_000_000n),
+          gas: toHex(getSliceWalletSimulationOperationGas(userOperation, data)),
           to: sliceWalletEntryPoint.address
         })
         expect(decoded.args[0][0]).toMatchObject({
@@ -1203,6 +1215,8 @@ describe("exact wallet call simulation", () => {
         if (body.method === "eth_getBlockByNumber") {
           return headBlockResponse(9n)
         }
+        // The call spent all the gas it was given.
+        const [execution] = body.params[0].blockStateCalls[0].calls
         return Response.json({
           id: 1,
           jsonrpc: "2.0",
@@ -1211,7 +1225,7 @@ describe("exact wallet call simulation", () => {
               calls: [
                 {
                   error: { code: -3200, message: "execution failed" },
-                  gasUsed: toHex(50_000_000n),
+                  gasUsed: execution?.gas,
                   logs: [],
                   returnData: "0x",
                   status: "0x0"
@@ -1381,5 +1395,55 @@ describe("exact wallet call simulation", () => {
     ).rejects.toThrow(
       "The simulation provider did not report a base fee for the head block."
     )
+  })
+})
+
+describe("the simulated operation's gas", () => {
+  it("is what its own limits give each phase, with EntryPoint's work and the calldata", () => {
+    // 21k for empty calldata, 200k for EntryPoint, verification at 64/63
+    // and the call at (64/63)².
+    expect(
+      getSliceWalletSimulationOperationGas(
+        { callGasLimit: 396_900n, verificationGasLimit: 63_000n },
+        "0x"
+      )
+    ).toBe(21_000n + 200_000n + 64_000n + 409_600n)
+    // A paymaster's verification counts with the account's, its post-op
+    // with the call.
+    expect(
+      getSliceWalletSimulationOperationGas(
+        {
+          callGasLimit: 396_900n,
+          paymasterPostOpGasLimit: 3_969n,
+          paymasterVerificationGasLimit: 63_000n,
+          verificationGasLimit: 63_000n
+        },
+        "0x"
+      )
+    ).toBe(21_000n + 200_000n + 128_000n + 413_696n)
+  })
+
+  it("refuses limits no Slice chain lets an operation sign", async () => {
+    const fetchImpl = Object.assign(
+      mock(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as SimulationRequest
+        if (body.method === "eth_getBlockByNumber") {
+          return headBlockResponse(9n)
+        }
+        throw new Error("The operation was simulated.")
+      }),
+      { preconnect: fetch.preconnect }
+    )
+
+    await expect(
+      simulateSliceWalletRootUserOperation({
+        fetch: fetchImpl,
+        rpcUrl: "https://id.slice.so/v1/rpc/8453",
+        userOperation: { ...userOperation, callGasLimit: 30_000_000n }
+      })
+    ).rejects.toThrow(
+      "Wallet simulation does not support this operation's gas limits."
+    )
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 })
