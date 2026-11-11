@@ -170,6 +170,9 @@ const deployments = [
       paymasterUrl: "https://id-registry.slice.so/v1/wallet-rpc/1/paymaster",
       rpcUrl: "https://eth.merkle.io"
     },
+    deploymentBlocks: {
+      timelockPolicy: null
+    },
     executionSafety: {
       maxCallGasLimit: "3000000",
       maxFeePerGas: "100000000000",
@@ -250,6 +253,9 @@ const deployments = [
       paymasterUrl: "https://id-registry.slice.so/v1/wallet-rpc/10/paymaster",
       rpcUrl: "https://mainnet.optimism.io"
     },
+    deploymentBlocks: {
+      timelockPolicy: null
+    },
     executionSafety: {
       maxCallGasLimit: "3000000",
       maxFeePerGas: "20000000000",
@@ -329,6 +335,9 @@ const deployments = [
       bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
       paymasterUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster",
       rpcUrl: "https://mainnet.base.org"
+    },
+    deploymentBlocks: {
+      timelockPolicy: null
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -416,6 +425,9 @@ const deployments = [
         "https://id-registry.slice.so/v1/wallet-rpc/42161/paymaster",
       rpcUrl: "https://arb1.arbitrum.io/rpc"
     },
+    deploymentBlocks: {
+      timelockPolicy: null
+    },
     executionSafety: {
       maxCallGasLimit: "3000000",
       maxFeePerGas: "20000000000",
@@ -463,7 +475,8 @@ const deployments = [
 const buildContracts = (
   runtimeCodeHashes: Readonly<
     Record<keyof typeof canonicalContracts, Hex | null>
-  >
+  >,
+  deploymentBlocks: { readonly timelockPolicy: number | null }
 ) =>
   ({
     entryPoint: {
@@ -536,7 +549,8 @@ const buildContracts = (
     },
     timelockPolicy: {
       ...canonicalContracts.timelockPolicy,
-      runtimeCodeHash: runtimeCodeHashes.timelockPolicy ?? null
+      runtimeCodeHash: runtimeCodeHashes.timelockPolicy ?? null,
+      deploymentBlock: deploymentBlocks.timelockPolicy
     },
     slicerRegistryPolicy: {
       ...canonicalContracts.slicerRegistryPolicy,
@@ -545,10 +559,10 @@ const buildContracts = (
   }) satisfies SliceWalletContractDeployments
 
 const productionManifests = Object.fromEntries(
-  deployments.map(({ runtimeCodeHashes, ...deployment }) => {
+  deployments.map(({ deploymentBlocks, runtimeCodeHashes, ...deployment }) => {
     const manifest = {
       ...deployment,
-      contracts: buildContracts(runtimeCodeHashes)
+      contracts: buildContracts(runtimeCodeHashes, deploymentBlocks)
     }
     return [manifest.chain.id, freezeManifest(parseBigIntFields(manifest))]
   })
@@ -605,7 +619,9 @@ const developmentManifest = freezeManifest({
           : {
               ...contract,
               runtimeCodeHash:
-                name === "weightedP256Signer" ? null : contract.runtimeCodeHash
+                name === "weightedP256Signer" ? null : contract.runtimeCodeHash,
+              // Anvil's wallet contracts are read from its genesis.
+              ...(name === "timelockPolicy" ? { deploymentBlock: 0 } : {})
             }
       ]
     )

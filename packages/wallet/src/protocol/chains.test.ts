@@ -190,6 +190,22 @@ describe("Slice Wallet chain manifest", () => {
     expect(getSliceWalletChainPolicy(anvil.id)).toBe(local)
   })
 
+  test("records where wallet recovery is indexed from: TimelockPolicy's deployment block", () => {
+    // Not deployed on any production chain yet: nothing to index there.
+    for (const chainId of [1, 10, 8453, 42161]) {
+      const { timelockPolicy } = getSliceWalletChainPolicy(chainId).contracts
+      expect(timelockPolicy.runtimeCodeHash).toBeNull()
+      expect(timelockPolicy.deploymentBlock).toBeNull()
+    }
+    expect(
+      getSliceWalletChainManifest(anvil.id).contracts.timelockPolicy
+    ).toEqual({
+      address: "0xF1294269053831D58c7e6384B8f598Fa35900D4f",
+      deploymentBlock: 0,
+      runtimeCodeHash: null
+    })
+  })
+
   test("rejects chains missing from the generated inputs", () => {
     expect(() => getSliceWalletChainPolicy(137)).toThrow(
       "Slice Wallet chain 137 is unsupported."

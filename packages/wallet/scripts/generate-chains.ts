@@ -67,6 +67,29 @@ const entries = chainIds.map((chainId) => {
   if (deployment === undefined || deployment.chainId !== Number(chainId)) {
     throw new Error(`Missing deployment facts for wallet chain ${chainId}.`)
   }
+  // The indexer reads wallet recovery from TimelockPolicy's deployment block,
+  // recorded with its runtime by deploy-wallet-contracts.sh.
+  const timelockPolicyDeploymentBlock = (
+    deployment.deploymentBlocks as { timelockPolicy: number | null }
+  ).timelockPolicy
+  const timelockPolicyRuntimeCodeHash = (
+    deployment.runtimeCodeHashes as Partial<
+      Record<string, `0x${string}` | null>
+    >
+  ).timelockPolicy
+  if (
+    (timelockPolicyDeploymentBlock === null) !==
+      (timelockPolicyRuntimeCodeHash == null) ||
+    (timelockPolicyDeploymentBlock !== null &&
+      !(
+        Number.isSafeInteger(timelockPolicyDeploymentBlock) &&
+        timelockPolicyDeploymentBlock >= 0
+      ))
+  ) {
+    throw new Error(
+      `Wallet chain ${chainId} must record TimelockPolicy's deployment block exactly when it records its runtime.`
+    )
+  }
 
   if (
     !/^\d+$/.test(policyChain.sliceStaker.minimumStakeWei) ||
@@ -122,6 +145,7 @@ const entries = chainIds.map((chainId) => {
       }
     },
     defaultTransports: policyChain.defaultTransports,
+    deploymentBlocks: { timelockPolicy: timelockPolicyDeploymentBlock },
     executionSafety: policyChain.executionSafety,
     funding: policyChain.funding,
     rip7212Available: deployment.verification.rip7212Available,
@@ -146,7 +170,11 @@ const contractEntries = contractNames
   .map(
     (name) => `  ${name}: {
     ...canonicalContracts.${name},
-    runtimeCodeHash: runtimeCodeHashes.${name} ?? null
+    runtimeCodeHash: runtimeCodeHashes.${name} ?? null${
+      name === "timelockPolicy"
+        ? ",\n    deploymentBlock: deploymentBlocks.timelockPolicy"
+        : ""
+    }
   }`
   )
   .join(",\n")
@@ -204,16 +232,17 @@ const canonicalContracts = ${JSON.stringify(walletContracts, null, 2)} as const
 const deployments = ${JSON.stringify(entries, null, 2)} as const
 
 const buildContracts = (
-  runtimeCodeHashes: Readonly<Record<keyof typeof canonicalContracts, Hex | null>>
+  runtimeCodeHashes: Readonly<Record<keyof typeof canonicalContracts, Hex | null>>,
+  deploymentBlocks: { readonly timelockPolicy: number | null }
 ) => ({
 ${contractEntries}
 }) satisfies SliceWalletContractDeployments
 
 const productionManifests = Object.fromEntries(
-  deployments.map(({ runtimeCodeHashes, ...deployment }) => {
+  deployments.map(({ deploymentBlocks, runtimeCodeHashes, ...deployment }) => {
     const manifest = {
       ...deployment,
-      contracts: buildContracts(runtimeCodeHashes)
+      contracts: buildContracts(runtimeCodeHashes, deploymentBlocks)
     }
     return [manifest.chain.id, freezeManifest(parseBigIntFields(manifest))]
   })
@@ -239,7 +268,9 @@ const developmentManifest = freezeManifest({
           : {
               ...contract,
               runtimeCodeHash:
-                name === "weightedP256Signer" ? null : contract.runtimeCodeHash
+                name === "weightedP256Signer" ? null : contract.runtimeCodeHash,
+              // Anvil's wallet contracts are read from its genesis.
+              ...(name === "timelockPolicy" ? { deploymentBlock: 0 } : {})
             }
       ]
     )

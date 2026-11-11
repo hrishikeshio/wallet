@@ -37,7 +37,13 @@ export type SliceWalletContractDeployments = {
   readonly sliceStaker: SliceWalletStakerDeployment
   readonly soladyP256Verifier: SliceWalletContractDeployment
   readonly sudoPolicy: SliceWalletContractDeployment
-  readonly timelockPolicy: SliceWalletContractDeployment
+  readonly timelockPolicy: SliceWalletContractDeployment & {
+    /**
+     * The block it was deployed at, where wallet recovery is indexed from;
+     * null on a chain where it isn't deployed.
+     */
+    readonly deploymentBlock: number | null
+  }
   readonly timestampPolicy: SliceWalletContractDeployment
   readonly webAuthnRootValidator: SliceWalletContractDeployment
   readonly webAuthnSigner: SliceWalletContractDeployment
