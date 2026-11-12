@@ -38,19 +38,19 @@ contract SpoofingFactory {
 
 contract DelegationVerifierTest is Test {
     DelegationVerifier verifier;
-    address constant PINNED = 0x78471f52e31Dc1d21891D80f257094fF885a3C44;
-    bytes32 constant CREATION_CODE_HASH = 0x38bd9dbdb81d4bfbdb6aa7bf20b8be8af227a5a6aa871e24e36e42ad41a5960b;
-    bytes32 constant RUNTIME_CODE_HASH = 0x3cd2d0d5a2e13d79a91e847e6b17d0ccf23478ae1affd105132c7f3e1905d921;
+    address constant PINNED = 0x1414dC8A04a403aa24794e515d9b5F25ed83b44e;
+    bytes32 constant CREATION_CODE_HASH = 0x3818217dd613e7cf5e06610f235b42d4fb0f3c25620838ca8fbbe6ee2c06c96c;
+    bytes32 constant RUNTIME_CODE_HASH = 0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e;
     // Computed independently by the TypeScript SDK (viem EIP-712) for grant(vm.addr(2)).
-    bytes32 constant STRUCT_HASH_G0 = 0x585eb4ef34d6b8eee793dca2c929ea24f2f339928eedcaedfcc6470fec5cd4b3;
-    bytes32 constant DIGEST_G0 = 0x2eb367345c88e81888af6089940e946533ae6059f1c781369a29b7405b378620;
-    bytes32 constant STRUCT_HASH_EMPTY_ENTRY = 0xd3359780984197f85e7a02463c3260752f3229b6585094c614d24af245a26f35;
+    bytes32 constant STRUCT_HASH_G0 = 0xd60bfb138406e0673d769f70717e5f12f73d5997ec7306c3979096278d671719;
+    bytes32 constant DIGEST_G0 = 0xbfc6a0fa843eaddb4413f6bddf428811e0436fa9bfd7a34d44d85b2407a63768;
+    bytes32 constant STRUCT_HASH_EMPTY_ENTRY = 0xe5fd3c3678ae87995e1df719b5d8b17cdb0f6596704ee314558705be4f57f455;
     // Further g0 mutations from the ERC-8395 test vectors, also pinned by the TypeScript SDK.
-    bytes32 constant STRUCT_HASH_THREE_ENTRIES = 0x1df75982d9d43c812b1e2e614ea11d0844be539771805522df430d0c6380d9a5;
-    bytes32 constant STRUCT_HASH_ROTATED_ENTRIES = 0xf91667aeae12cad3fd871a37cc1d43e5bc50f12823145ab5ac98a2c7209613b1;
-    bytes32 constant STRUCT_HASH_SWAPPED_TOKENS = 0x057b742f524836323601d0b54d82310c6d3f33607d42a5eab89ef58beb66f3eb;
-    bytes32 constant STRUCT_HASH_EMPTY_STRINGS = 0x0252d5f806cb38dc14db94899f2ec32e450a1356cacf1144d390259d14892393;
-    bytes32 constant STRUCT_HASH_NO_COMPONENTS = 0xde1bfc8159210631f47f87418e98132f0206bc8928914c126ac6c6f0b85bc67d;
+    bytes32 constant STRUCT_HASH_THREE_ENTRIES = 0x018de96d287fb69bceb36af5e036cc26f2197c2b0fb08729d1b60ec83decdbfa;
+    bytes32 constant STRUCT_HASH_ROTATED_ENTRIES = 0xd162b8a7771411c2812611962927b6470a4a26af0c74f0e64d76daf79a25e040;
+    bytes32 constant STRUCT_HASH_SWAPPED_TOKENS = 0xc79f17170275bafc31451dc93291afc0af37e4d3d2e61eb7bd35206e2c318c4e;
+    bytes32 constant STRUCT_HASH_EMPTY_STRINGS = 0x29468a4e4bfbf28cf19a524ccf2da4b7d915ab20d591ae346c8cea01d392c53d;
+    bytes32 constant STRUCT_HASH_NO_COMPONENTS = 0x0b25fa16ad2d962b3e5f818ca0363dc37efa40697336c51dfbab7346a2454c37;
     bytes32 constant SUFFIX = 0x6492649264926492649264926492649264926492649264926492649264926492;
 
     function setUp() public {
@@ -75,7 +75,6 @@ contract DelegationVerifierTest is Test {
         g.maxRequestValiditySeconds = 60;
         g.remainingDelegations = 2;
         g.delegateProfile = "erc8128-eoa";
-        g.requireNonReplayable = true;
         g.requiredComponents = new string[](1);
         g.requiredComponents[0] = "@authority";
     }
@@ -156,7 +155,7 @@ contract DelegationVerifierTest is Test {
         assertEq(
             verifier.DELEGATION_TYPEHASH(),
             keccak256(
-                "Delegation(string issuer,string delegate,AudienceScope[] audienceScopes,bytes32 id,uint64 epoch,uint64 validAfter,uint64 validUntil,uint32 maxRequestValiditySeconds,uint32 remainingDelegations,string delegateProfile,bool requireNonReplayable,string[] requiredComponents,bytes32 parentGrantHash)AudienceScope(string audience,string[] scopes)"
+                "Delegation(string issuer,string delegate,AudienceScope[] audienceScopes,bytes32 id,uint64 epoch,uint64 validAfter,uint64 validUntil,uint32 maxRequestValiditySeconds,uint32 remainingDelegations,string delegateProfile,string[] requiredComponents,bytes32 parentGrantHash)AudienceScope(string audience,string[] scopes)"
             )
         );
         assertEq(verifier.AUDIENCE_SCOPE_TYPEHASH(), keccak256("AudienceScope(string audience,string[] scopes)"));
@@ -189,7 +188,7 @@ contract DelegationVerifierTest is Test {
         bytes memory signature = sign(original);
         assertTrue(verifier.verifyEthereumGrant(original, vm.addr(2), signature, false));
         assertTrue(verifier.verifyEthereumGrant(original, vm.addr(2), signature, true));
-        for (uint256 i; i < 17; ++i) {
+        for (uint256 i; i < 16; ++i) {
             DelegationVerifier.Delegation memory g = grant(vm.addr(2));
             if (i == 0) g.issuer = "eip155:10:0x2b5ad5c4795c026514f8317c7a215e218dccd6cf";
             if (i == 1) g.delegate = "different";
@@ -201,16 +200,15 @@ contract DelegationVerifierTest is Test {
             if (i == 7) ++g.maxRequestValiditySeconds;
             if (i == 8) ++g.remainingDelegations;
             if (i == 9) g.delegateProfile = "erc8128";
-            if (i == 10) g.requireNonReplayable = false;
-            if (i == 11) g.requiredComponents[0] = "@method";
-            if (i == 12) g.audienceScopes[1].scopes[0] = "resource:write";
-            if (i == 13) g.parentGrantHash = bytes32(uint256(1));
+            if (i == 10) g.requiredComponents[0] = "@method";
+            if (i == 11) g.audienceScopes[1].scopes[0] = "resource:write";
+            if (i == 12) g.parentGrantHash = bytes32(uint256(1));
             // Each token is bound to its Audience and position, and every entry is signed.
-            if (i == 14) {
+            if (i == 13) {
                 (g.audienceScopes[0], g.audienceScopes[1]) = (g.audienceScopes[1], g.audienceScopes[0]);
             }
-            if (i == 15) g.audienceScopes[1].scopes = new string[](0);
-            if (i == 16) {
+            if (i == 14) g.audienceScopes[1].scopes = new string[](0);
+            if (i == 15) {
                 DelegationVerifier.AudienceScope[] memory first = new DelegationVerifier.AudienceScope[](1);
                 first[0] = g.audienceScopes[0];
                 g.audienceScopes = first;

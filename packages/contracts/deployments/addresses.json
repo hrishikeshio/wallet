@@ -79,7 +79,7 @@
       "address": "0xB2A9330825D6AabBf7Cc7004Bc0916291C3322AD"
     },
     "delegationVerifier": {
-      "address": "0x78471f52e31Dc1d21891D80f257094fF885a3C44"
+      "address": "0x1414dC8A04a403aa24794e515d9b5F25ed83b44e"
     }
   },
   "chains": {
@@ -107,7 +107,7 @@
         "timelockPolicy": "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
         "slicerRegistryPolicy": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
-        "delegationVerifier": "0x3cd2d0d5a2e13d79a91e847e6b17d0ccf23478ae1affd105132c7f3e1905d921"
+        "delegationVerifier": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 26399180
@@ -149,7 +149,7 @@
         "timelockPolicy": "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
         "slicerRegistryPolicy": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
-        "delegationVerifier": "0x3cd2d0d5a2e13d79a91e847e6b17d0ccf23478ae1affd105132c7f3e1905d921"
+        "delegationVerifier": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 159446214
@@ -191,7 +191,7 @@
         "timelockPolicy": "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
         "slicerRegistryPolicy": "0xcb9d0b4a2aa33c0c8dfd6159472b34ab06c6dc34cf1bd666bf2f51406256061e",
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
-        "delegationVerifier": "0x3cd2d0d5a2e13d79a91e847e6b17d0ccf23478ae1affd105132c7f3e1905d921"
+        "delegationVerifier": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 56509728
@@ -233,7 +233,7 @@
         "timelockPolicy": "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
         "slicerRegistryPolicy": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
-        "delegationVerifier": "0x3cd2d0d5a2e13d79a91e847e6b17d0ccf23478ae1affd105132c7f3e1905d921"
+        "delegationVerifier": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 523584792
