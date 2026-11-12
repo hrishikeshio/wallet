@@ -37,7 +37,8 @@ start_run
 wait_for_step "forge build"
 
 # Base's state as Anvil's chain, like the staging fork: seeding deploys the
-# local Slice Staker the development manifest names (Base has none yet).
+# local Slice Staker the development manifest names (Base's own has another
+# owner).
 start_chain fork_url fork \
   --fork-url "${base_rpc_url}" --chain-id 31337 --no-storage-caching
 
