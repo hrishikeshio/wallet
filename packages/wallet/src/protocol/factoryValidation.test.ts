@@ -8,7 +8,6 @@ import {
 } from "viem"
 import { anvil } from "viem/chains"
 import { encodeSliceWalletRootValidatorData } from "./accountPrediction"
-import { getSliceWalletChainPolicy } from "./chains"
 import { sliceWalletKernelAddresses } from "./constants"
 import {
   assertSliceWalletFactoryArgs,
@@ -19,6 +18,7 @@ import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians
 } from "./recovery"
+import { withUndeployedSliceFactories } from "./test/undeployedSliceFactories"
 import type { SliceWalletRegisteredRootCredential } from "./types/account"
 
 const kernelFactoryAbi = [
@@ -168,34 +168,41 @@ describe("Slice Wallet counterfactual factory validation", () => {
 
   test("routes a proof's deployment through the chain's Slice Staker", () => {
     const factoryData = createFactoryData()
-    const operation = getSliceWalletUserOperationFactoryArgs({
-      chainId: anvil.id,
-      factory: sliceWalletKernelAddresses.factory,
-      factoryData
-    })
-    const staker = getSliceWalletChainPolicy(anvil.id).contracts.sliceStaker
-      .address
-    if (operation === null || staker === null)
-      throw new Error("Anvil has a Slice Staker.")
-    expect(operation.factory).toBe(staker)
-    expect(decodeKernelStakerFactoryArgs({ ...operation, staker })).toEqual({
-      factory: sliceWalletKernelAddresses.factory,
-      factoryData
-    })
-    expect(
-      decodeKernelStakerFactoryArgs({
-        factory: sliceWalletKernelAddresses.factory,
-        factoryData,
-        staker
-      })
-    ).toBeNull()
-    // Base has no Slice Staker until Slice deploys it there.
-    expect(
-      getSliceWalletUserOperationFactoryArgs({
-        chainId: 8453,
+    for (const [chainId, staker] of [
+      [anvil.id, "0x9D5Bf6104639B9B7Ea2a36e244b64C2C2b92a929"],
+      // Base's, deployed by Slice on 2026-11-12.
+      [8453, "0x6A050D4D492735F8CDec62fdB118FDbeA59daAff"]
+    ] as const) {
+      const operation = getSliceWalletUserOperationFactoryArgs({
+        chainId,
         factory: sliceWalletKernelAddresses.factory,
         factoryData
       })
-    ).toBeNull()
+      if (operation === null) throw new Error("Expected a Slice Staker.")
+      expect(operation.factory).toBe(staker)
+      expect(decodeKernelStakerFactoryArgs({ ...operation, staker })).toEqual({
+        factory: sliceWalletKernelAddresses.factory,
+        factoryData
+      })
+      expect(
+        decodeKernelStakerFactoryArgs({
+          factory: sliceWalletKernelAddresses.factory,
+          factoryData,
+          staker
+        })
+      ).toBeNull()
+    }
+  })
+
+  test("names no UserOperation deployment where the chain has no Slice Staker", async () => {
+    await withUndeployedSliceFactories(8453, () =>
+      expect(
+        getSliceWalletUserOperationFactoryArgs({
+          chainId: 8453,
+          factory: sliceWalletKernelAddresses.factory,
+          factoryData: createFactoryData()
+        })
+      ).toBeNull()
+    )
   })
 })

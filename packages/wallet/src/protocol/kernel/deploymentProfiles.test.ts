@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { withUndeployedSliceFactories } from "../test/undeployedSliceFactories"
 import {
   resolveSliceWalletDeployment,
   resolveSliceWalletDeploymentProfile,
@@ -63,8 +64,11 @@ describe("Slice Wallet deployment profiles", () => {
     expect(deployment.entryPoint.address).toBe(
       deployment.manifest.contracts.entryPoint.address
     )
-    expect(deployment.erc6492BootstrapFactory).toBeUndefined()
-    expect(deployment.staker).toBeNull()
+    // Slice deployed its Staker and bootstrap factory on Base on 2026-11-12.
+    expect(deployment.erc6492BootstrapFactory).toBe(
+      "0x2A0937A0b159B78E0c28944d98a96685882E9c40"
+    )
+    expect(deployment.staker).toBe("0x6A050D4D492735F8CDec62fdB118FDbeA59daAff")
 
     const developmentDeployment = resolveSliceWalletDeployment({
       chainId: 31337
@@ -76,5 +80,28 @@ describe("Slice Wallet deployment profiles", () => {
       developmentDeployment.manifest.contracts.sliceStaker.address
     )
     expect(developmentDeployment.staker).not.toBeNull()
+  })
+
+  test("counts a recorded address as no deployment until its runtime is recorded", async () => {
+    await withUndeployedSliceFactories(8453, () => {
+      const deployment = resolveSliceWalletDeployment({ chainId: 8453 })
+      expect(deployment.manifest.contracts.sliceStaker.address).toBe(
+        "0x6A050D4D492735F8CDec62fdB118FDbeA59daAff"
+      )
+      expect(
+        deployment.manifest.contracts.erc6492BootstrapFactory.address
+      ).toBe("0x2A0937A0b159B78E0c28944d98a96685882E9c40")
+      expect(deployment.erc6492BootstrapFactory).toBeUndefined()
+      expect(deployment.staker).toBeNull()
+    })
+    // Development chains count their recorded addresses: seeding deploys
+    // them, and Anvil's Staker has no recorded runtime.
+    const development = resolveSliceWalletDeployment({ chainId: 31337 })
+    expect(
+      development.manifest.contracts.sliceStaker.runtimeCodeHash
+    ).toBeNull()
+    expect(development.staker).toBe(
+      "0x9D5Bf6104639B9B7Ea2a36e244b64C2C2b92a929"
+    )
   })
 })

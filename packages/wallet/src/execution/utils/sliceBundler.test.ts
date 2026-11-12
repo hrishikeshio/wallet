@@ -824,7 +824,7 @@ describe("slice bundler", () => {
         userOperation: undeployedOperation
       })
     ).resolves.toBe(true)
-    // Base has no Slice Staker yet, so nothing deploys there.
+    // Base deploys only through its own Slice Staker, not Anvil's.
     await expect(
       isAcceptedSliceWalletSenderUserOperation({
         chainId: base.id,

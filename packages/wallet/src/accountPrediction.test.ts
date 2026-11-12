@@ -8,17 +8,25 @@ import {
   parseErc6492Signature,
   serializeErc6492Signature
 } from "viem"
+import { createKernelV4Account } from "./kernel/account"
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,
-  getSliceWalletChainPolicy,
   predictSliceWalletKernelAccountAddress,
   resolveSliceWalletRecoveryAccount,
   sliceWalletKernelAddresses,
   sliceWalletKernelProxyInitCodeHash
 } from "./protocol/index"
-import { kernelFactoryAbi, kernelStakerAbi } from "./protocol/kernel"
-import { createSliceWalletRegisteredKernelAccount } from "./rootValidator"
+import {
+  kernelFactoryAbi,
+  kernelStakerAbi,
+  resolveSliceWalletDeployment
+} from "./protocol/kernel"
+import { decompressKernelErc6492BootstrapCalldata } from "./protocol/kernel/calldataCompression"
+import {
+  createSliceWalletRegisteredKernelAccount,
+  createSliceWalletRootValidator
+} from "./rootValidator"
 
 const parameters = {
   chainId: 8453,
@@ -186,46 +194,79 @@ describe("KernelUUPS v4 account prediction", () => {
   })
 
   test("deploys through the chain's Slice Staker in UserOperations", async () => {
-    const account = await createSliceWalletRegisteredKernelAccount({
-      chainId: 31337,
-      client: developmentClient,
-      credential: parameters.credential,
-      index: 7n
-    })
-    const deployment = await account.getCounterfactualFactoryArgs()
-    const factoryArgs = await account.getFactoryArgs()
-    const staker = getSliceWalletChainPolicy(31337).contracts.sliceStaker
-    if (
-      deployment.factory === undefined ||
-      deployment.factoryData === undefined ||
-      factoryArgs.factory === undefined ||
-      factoryArgs.factoryData === undefined ||
-      staker.address === null
-    ) {
-      throw new Error("Expected both deployments.")
-    }
-
-    expect(factoryArgs.factory).toBe(staker.address)
-    expect(
-      decodeFunctionData({
-        abi: kernelStakerAbi,
-        data: factoryArgs.factoryData
+    const addresses = new Set<string>()
+    for (const [chainId, chainClient, staker] of [
+      [31337, developmentClient, "0x9D5Bf6104639B9B7Ea2a36e244b64C2C2b92a929"],
+      // Base's, deployed by Slice on 2026-11-12.
+      [parameters.chainId, client, "0x6A050D4D492735F8CDec62fdB118FDbeA59daAff"]
+    ] as const) {
+      const account = await createSliceWalletRegisteredKernelAccount({
+        chainId,
+        client: chainClient,
+        credential: parameters.credential,
+        index: 7n
       })
-    ).toEqual({
-      args: [deployment.factory, deployment.factoryData],
-      functionName: "deployWithFactory"
+      addresses.add(account.address)
+      const deployment = await account.getCounterfactualFactoryArgs()
+      const factoryArgs = await account.getFactoryArgs()
+      if (
+        deployment.factoryData === undefined ||
+        factoryArgs.factoryData === undefined
+      ) {
+        throw new Error("Expected both deployments.")
+      }
+
+      expect(deployment.factory).toBe(sliceWalletKernelAddresses.factory)
+      expect(factoryArgs.factory).toBe(staker)
+      expect(
+        decodeFunctionData({
+          abi: kernelStakerAbi,
+          data: factoryArgs.factoryData
+        })
+      ).toEqual({
+        args: [sliceWalletKernelAddresses.factory, deployment.factoryData],
+        functionName: "deployWithFactory"
+      })
+    }
+    // The same account on both chains.
+    expect(addresses.size).toBe(1)
+  })
+
+  test("signs but cannot deploy through a UserOperation where the chain has no Slice Staker", async () => {
+    const deployment = resolveSliceWalletDeployment({
+      chainId: parameters.chainId
     })
-    // Same account on Base, which has no Slice Staker yet: it can sign, but
-    // no UserOperation can deploy it.
-    const baseAccount = await createSliceWalletRegisteredKernelAccount({
+    const registered = await createSliceWalletRegisteredKernelAccount({
       chainId: parameters.chainId,
       client,
       credential: parameters.credential,
       index: 7n
     })
-    expect(baseAccount.address).toBe(account.address)
-    await expect(baseAccount.getFactoryArgs()).rejects.toThrow(
-      "No Slice Staker is provisioned on chain 8453"
+    const account = await createKernelV4Account({
+      client,
+      entryPoint: deployment.entryPoint,
+      factory: deployment.factory,
+      implementation: deployment.implementation,
+      nonce: 7n,
+      rootValidator: createSliceWalletRootValidator({
+        chainId: parameters.chainId,
+        credential: parameters.credential,
+        rootSigner: async () => `0x${"22".repeat(64)}`
+      }),
+      staker: null
+    })
+
+    expect(account.address).toBe(registered.address)
+    // Its counterfactual deployment, which signatures carry, is unchanged.
+    expect(await account.getCounterfactualFactoryArgs()).toEqual(
+      await registered.getCounterfactualFactoryArgs()
+    )
+    expect(
+      parseErc6492Signature(await account.signMessage({ message: "Kernel v4" }))
+        .address
+    ).toBe(sliceWalletKernelAddresses.factory)
+    await expect(account.getFactoryArgs()).rejects.toThrow(
+      "No Slice Staker is provisioned on chain 8453, so a UserOperation cannot deploy this account."
     )
   })
 
@@ -265,7 +306,7 @@ describe("KernelUUPS v4 account prediction", () => {
     ).rejects.toThrow("Unknown Slice Wallet deployment profile")
   })
 
-  test("wraps an undeployed account's signatures in the KernelFactory call", async () => {
+  test("wraps an undeployed account's signatures in its KernelFactory call, through Base's bootstrap factory", async () => {
     const recovery = await buildRecoveryPermissionInitConfig({
       recoveryGuardians: parameters.recoveryGuardians
     })
@@ -279,12 +320,49 @@ describe("KernelUUPS v4 account prediction", () => {
     const parsed = parseErc6492Signature(
       await account.signMessage({ message: "Kernel v4" })
     )
-    expect(parsed.address?.toLowerCase()).toBe(
-      sliceWalletKernelAddresses.factory.toLowerCase()
-    )
-    if (parsed.data === undefined) {
+    const { factoryData } = await account.getCounterfactualFactoryArgs()
+    if (parsed.data === undefined || factoryData === undefined) {
       throw new Error("Expected an ERC-6492 deployment payload.")
     }
+    // Base's bootstrap factory, deployed by Slice on 2026-11-12.
+    expect(parsed.address).toBe("0x2A0937A0b159B78E0c28944d98a96685882E9c40")
+    const deployment = decompressKernelErc6492BootstrapCalldata(parsed.data)
+    expect(deployment).toBe(factoryData)
+    expect(
+      decodeFunctionData({ abi: kernelFactoryAbi, data: deployment })
+        .functionName
+    ).toBe("deploy")
+  })
+
+  test("carries the KernelFactory call itself where the chain has no bootstrap factory", async () => {
+    const recovery = await buildRecoveryPermissionInitConfig({
+      recoveryGuardians: parameters.recoveryGuardians
+    })
+    const deployment = resolveSliceWalletDeployment({
+      chainId: parameters.chainId
+    })
+    const account = await createKernelV4Account({
+      client,
+      entryPoint: deployment.entryPoint,
+      factory: deployment.factory,
+      implementation: deployment.implementation,
+      initialPackages: recovery.initConfig,
+      rootValidator: createSliceWalletRootValidator({
+        chainId: parameters.chainId,
+        credential: parameters.credential,
+        rootSigner: async () => `0x${"22".repeat(64)}`
+      }),
+      staker: deployment.staker
+    })
+    const parsed = parseErc6492Signature(
+      await account.signMessage({ message: "Kernel v4" })
+    )
+    const { factoryData } = await account.getCounterfactualFactoryArgs()
+    if (parsed.data === undefined || factoryData === undefined) {
+      throw new Error("Expected an ERC-6492 deployment payload.")
+    }
+    expect(parsed.address).toBe(sliceWalletKernelAddresses.factory)
+    expect(parsed.data).toBe(factoryData)
     expect(
       decodeFunctionData({ abi: kernelFactoryAbi, data: parsed.data })
         .functionName

@@ -2,6 +2,7 @@ import { describe, expect, mock, test } from "bun:test"
 import { type Address, numberToHex } from "viem"
 import { base, optimism } from "viem/chains"
 import type { SliceWalletProtocolValue } from "../protocol/index"
+import { withDeAdmittedChain } from "../protocol/test/deAdmittedChain"
 import type {
   SliceWalletCeremonyExtensionInput,
   SliceWalletProviderValue
@@ -521,20 +522,39 @@ describe("Slice Wallet provider dispatch", () => {
     )
   })
 
-  test("withholds generic permissions from de-admitted chains", async () => {
+  test("offers generic permissions on admitted chains and withholds them from de-admitted ones", async () => {
     const { provider } = createProvider()
+    const chains = [numberToHex(base.id), numberToHex(optimism.id)]
+    const capabilities = {
+      atomic: { status: "supported" },
+      paymasterService: { supported: true }
+    }
+    const slicePermissions = {
+      supportedTemplates: [
+        "native-transfer",
+        "erc20-transfer",
+        "erc20-approve",
+        "erc20-transfer-from"
+      ],
+      version: "1"
+    }
 
     expect(
-      await request(provider, "wallet_getCapabilities", [
-        account,
-        [numberToHex(base.id)]
-      ])
+      await request(provider, "wallet_getCapabilities", [account, chains])
     ).toEqual({
-      [numberToHex(base.id)]: {
-        atomic: { status: "supported" },
-        paymasterService: { supported: true }
-      }
+      [numberToHex(base.id)]: { ...capabilities, slicePermissions },
+      [numberToHex(optimism.id)]: { ...capabilities, slicePermissions }
     })
+    // A chain added later has no generic authority until it is admitted.
+    await withDeAdmittedChain(optimism.id, async () => {
+      expect(
+        await request(provider, "wallet_getCapabilities", [account, chains])
+      ).toEqual({
+        [numberToHex(base.id)]: { ...capabilities, slicePermissions },
+        [numberToHex(optimism.id)]: capabilities
+      })
+    })
+    // Ethereum is admitted, but not one of this provider's chains.
     expect(
       await request(provider, "wallet_getCapabilities", [account, ["0x1"]])
     ).toEqual({})

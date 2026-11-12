@@ -33,6 +33,7 @@ import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians
 } from "./protocol/recovery"
+import { withUndeployedSliceFactories } from "./protocol/test/undeployedSliceFactories"
 import {
   getSliceWalletAccountCreation,
   SliceWalletAccountCreationError
@@ -171,23 +172,52 @@ describe("a device passkey's sign-in proof", () => {
     }
   })
 
-  test("refuses the creation where the chain names no bootstrap factory", () => {
-    // Base and Optimism: their manifests name the address and no code hash.
-    for (const chain of [8453, 10]) {
+  test("goes through the bootstrap factory on every production chain", () => {
+    // Slice deployed it on each of them on 2026-11-12; the proof reads no
+    // chain, so it is the same bytes everywhere.
+    const local = buildSliceWalletDeviceSignInProof({
+      ...given,
+      creation: signInCreation
+    })
+    for (const chain of [1, 10, 8453, 42161]) {
       const creation = getSliceWalletAccountCreation({
         chainId: chain,
         credential: signInRoot,
         index: 0n
       })
       expect(creation).toEqual(signInCreation)
+      const proof = buildSliceWalletDeviceSignInProof({
+        ...given,
+        chainId: chain,
+        creation
+      })
+      expect(parseErc6492Signature(proof).address).toBe(
+        "0x2A0937A0b159B78E0c28944d98a96685882E9c40"
+      )
+      expect(proof).toBe(local)
+    }
+  })
+
+  test("refuses the creation where the chain has no bootstrap factory deployed", async () => {
+    // Base's manifest before Slice deployed there, as every chain added later
+    // starts: the address, without its runtime.
+    await withUndeployedSliceFactories(8453, () => {
       expect(() =>
         buildSliceWalletDeviceSignInProof({
           ...given,
-          chainId: chain,
-          creation
+          chainId: 8453,
+          creation: signInCreation
         })
-      ).toThrow(`No Slice bootstrap factory is provisioned on chain ${chain}`)
-    }
+      ).toThrow(
+        "No Slice bootstrap factory is provisioned on chain 8453, so a sign-in proof cannot carry the account's creation there."
+      )
+      // Without the creation, the account itself takes the approval.
+      expect(
+        parseErc6492Signature(
+          buildSliceWalletDeviceSignInProof({ ...given, chainId: 8453 })
+        ).address
+      ).toBe(signInAccount)
+    })
   })
 
   test("refuses a creation that is not the account's", () => {

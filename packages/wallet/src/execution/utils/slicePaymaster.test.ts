@@ -1299,7 +1299,7 @@ describe("slice paymaster", () => {
           factoryData: canonicalKernelFactoryData
         }
       ],
-      // Base has no Slice Staker yet; Anvil's is not Base's.
+      // Anvil's Slice Staker is not Base's.
       [base.id, canonicalStakerFactoryArgs],
       [
         anvil.id,

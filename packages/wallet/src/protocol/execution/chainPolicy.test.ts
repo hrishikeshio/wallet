@@ -21,23 +21,26 @@ const validUserOperation: UserOperation<"0.9"> = {
 
 describe("Slice wallet chain policy", () => {
   test("admits only provisioned wallet chains", () => {
-    expect(isSupportedSliceWalletChainId(1)).toBe(false)
-    expect(isSupportedSliceWalletChainId(10)).toBe(false)
-    expect(isSupportedSliceWalletChainId(8453)).toBe(false)
-    expect(isSupportedSliceWalletChainId(42_161)).toBe(false)
+    // Every production chain was admitted on 2026-11-12.
+    expect(isSupportedSliceWalletChainId(1)).toBe(true)
+    expect(isSupportedSliceWalletChainId(10)).toBe(true)
+    expect(isSupportedSliceWalletChainId(8453)).toBe(true)
+    expect(isSupportedSliceWalletChainId(42_161)).toBe(true)
     expect(isSupportedSliceWalletChainId(31_337)).toBe(true)
     expect(isSupportedSliceWalletChainId(31_338)).toBe(false)
+    expect(isSupportedSliceWalletChainId(137)).toBe(false)
     expect(isSupportedSliceWalletChainId(Number.NaN)).toBe(false)
   })
 
   test("accepts a Base checkout operation within absolute and relative caps", () => {
-    expect(
-      validateSliceWalletExecutionGasPolicy({
-        baseFeePerGas: 1_000_000_000n,
-        chainId: 31_337,
-        userOperation: validUserOperation
-      })
-    ).toBeNull()
+    for (const chainId of [8453, 31_337])
+      expect(
+        validateSliceWalletExecutionGasPolicy({
+          baseFeePerGas: 1_000_000_000n,
+          chainId,
+          userOperation: validUserOperation
+        })
+      ).toBeNull()
   })
 
   test.each([
@@ -110,13 +113,15 @@ describe("Slice wallet chain policy", () => {
   })
 
   test("fails closed for a chain outside the checkout registry", () => {
-    expect(
-      validateSliceWalletExecutionGasPolicy({
-        baseFeePerGas: 1n,
-        chainId: 1,
-        userOperation: validUserOperation
-      })
-    ).toBe("unsupported_checkout_chain")
+    // Admitted wallet chains, but checkout runs on Base only.
+    for (const chainId of [1, 10, 42_161])
+      expect(
+        validateSliceWalletExecutionGasPolicy({
+          baseFeePerGas: 1n,
+          chainId,
+          userOperation: validUserOperation
+        })
+      ).toBe("unsupported_checkout_chain")
   })
 
   test("does not grant the secondary two-chain E2E node a checkout policy", () => {

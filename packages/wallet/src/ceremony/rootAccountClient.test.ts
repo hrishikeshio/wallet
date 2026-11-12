@@ -3,7 +3,6 @@ import {
   concat,
   createPublicClient,
   custom,
-  getAddress,
   type Hex,
   hashMessage,
   hashTypedData,
@@ -18,6 +17,7 @@ import {
   type SliceWalletProtocolValue,
   sliceWalletKernelAddresses
 } from "../protocol/index"
+import { compressKernelErc6492BootstrapCalldata } from "../protocol/kernel/calldataCompression"
 import type { SliceWalletCeremonyRootSignRequest } from "../types"
 import { createSliceWalletCeremonyBroker } from "./broker"
 import { parseSliceWalletCeremonyRootSignRequest } from "./protocol"
@@ -281,14 +281,18 @@ describe("Slice wallet ceremony account", () => {
       message: "Slice Wallet Delegation"
     })
 
-    // The KernelFactory call that deploys the account, then the envelope.
-    const { factoryData } = await account.getCounterfactualFactoryArgs()
+    // The KernelFactory call that deploys the account, compressed through
+    // Base's bootstrap factory (deployed by Slice on 2026-11-12), then the
+    // envelope.
+    const { factory, factoryData } =
+      await account.getCounterfactualFactoryArgs()
     if (factoryData === undefined) {
       throw new Error("Expected the account's deployment.")
     }
+    expect(factory).toBe(sliceWalletKernelAddresses.factory)
     expect(parseErc6492Signature(signature)).toEqual({
-      address: getAddress(sliceWalletKernelAddresses.factory),
-      data: factoryData,
+      address: "0x2A0937A0b159B78E0c28944d98a96685882E9c40",
+      data: compressKernelErc6492BootstrapCalldata(factoryData),
       signature: concat(["0x00", ceremonySignature])
     })
     expect(ceremony.requests).toHaveLength(1)

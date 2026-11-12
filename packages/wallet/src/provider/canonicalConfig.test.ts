@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { withDeAdmittedChain } from "../protocol/test/deAdmittedChain"
 import type { SliceWalletParameters } from "../types"
 import { resolveCanonicalSliceWalletConfig } from "./canonicalConfig"
 
@@ -27,10 +28,39 @@ describe("canonical Slice Wallet config", () => {
     }
   } as const satisfies SliceWalletParameters
 
-  test("rejects the production default while no chain is admitted", () => {
-    expect(() => resolveCanonicalSliceWalletConfig()).toThrow(
-      "Slice Wallet chain 8453 is not provisioned."
-    )
+  test("defaults to Base, then every other admitted production chain", () => {
+    const config = resolveCanonicalSliceWalletConfig()
+
+    expect(
+      config.chains.map(({ bundlerUrl, chain, rpcUrl }) => ({
+        bundlerUrl,
+        chainId: chain.id,
+        rpcUrl
+      }))
+    ).toEqual([
+      {
+        bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
+        chainId: 8453,
+        rpcUrl: "https://mainnet.base.org"
+      },
+      {
+        bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/1/bundler",
+        chainId: 1,
+        rpcUrl: "https://eth.merkle.io"
+      },
+      {
+        bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/10/bundler",
+        chainId: 10,
+        rpcUrl: "https://mainnet.optimism.io"
+      },
+      {
+        bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/42161/bundler",
+        chainId: 42161,
+        rpcUrl: "https://arb1.arbitrum.io/rpc"
+      }
+    ])
+    expect(config.defaultChainId).toBe(8453)
+    expect(config.requireAdmittedChain).toBe(true)
   })
 
   test("rejects unsupported chains and security-metadata overrides", () => {
@@ -50,10 +80,24 @@ describe("canonical Slice Wallet config", () => {
     ).toThrow("unknown field")
   })
 
-  test("rejects configured production chains that are not admitted", () => {
-    expect(() =>
-      resolveCanonicalSliceWalletConfig({ chainIds: [10, 1] })
-    ).toThrow("Slice Wallet chain 10 is not provisioned.")
+  test("rejects configured production chains that are not admitted", async () => {
+    // A chain added later stays out until it is admitted, wherever it is
+    // listed, and the default refuses a Base pending admission.
+    await withDeAdmittedChain(1, () => {
+      expect(() =>
+        resolveCanonicalSliceWalletConfig({ chainIds: [10, 1] })
+      ).toThrow("Slice Wallet chain 1 is not provisioned.")
+    })
+    await withDeAdmittedChain(8453, () => {
+      expect(() => resolveCanonicalSliceWalletConfig()).toThrow(
+        "Slice Wallet chain 8453 is not provisioned."
+      )
+    })
+    expect(
+      resolveCanonicalSliceWalletConfig({ chainIds: [10, 1] }).chains.map(
+        ({ chain }) => chain.id
+      )
+    ).toEqual([10, 1])
   })
 
   test("reports an empty chain policy separately from duplicate chains", () => {

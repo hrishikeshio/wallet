@@ -133,10 +133,10 @@ const canonicalContracts = {
 } as const
 const deployments = [
   {
-    admitted: false,
+    admitted: true,
     authorityAdmission: {
       checkout: false,
-      generic: false,
+      generic: true,
       management: false
     },
     chain: {
@@ -171,7 +171,7 @@ const deployments = [
       rpcUrl: "https://eth.merkle.io"
     },
     deploymentBlocks: {
-      timelockPolicy: null
+      timelockPolicy: 26399180
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -193,7 +193,8 @@ const deployments = [
     runtimeCodeHashes: {
       entryPoint:
         "0x14ee3fe0191de027aecf20ffd7dbd985f5023b898fa429485d2dfe2286b42750",
-      sliceStaker: null,
+      sliceStaker:
+        "0xe21613c42bf614cbd507e6d3b777d260a4ccad5ea457e763dee790797bb1ac43",
       kernelImplementation:
         "0xf44970873402d1ffe6d2ef4875ee46361513ad5c29cc97f5030020c7feb0f974",
       kernelImmutableEcdsa:
@@ -204,14 +205,16 @@ const deployments = [
         "0x3a7ba1a46d0c03a714e2a84dbcadd7265076d03f703aa9a7007b9a31df04ddd5",
       webAuthnSigner:
         "0x8193a72faf611507479c5d0c7cfd8d13ae4cc7c786b759f6c1bc46e31165fa50",
-      erc6492BootstrapFactory: null,
+      erc6492BootstrapFactory:
+        "0xc9c3bce11fa5012a9267ef573765a700c6be3e8e167b62be3e6f83f5b6c14f2f",
       callPolicy:
         "0x99fc4b02bdbb9a5133728a2bfffb458bf8530b1b068d6d4334f69dcb454ace78",
       timestampPolicy:
         "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
       rateLimitPolicy:
         "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
-      denySignaturePolicy: null,
+      denySignaturePolicy:
+        "0x59bd2a7bcf409ca2c375e064f2e25f994db074facfcab0349b697cb50653e9c8",
       sudoPolicy:
         "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
@@ -221,15 +224,16 @@ const deployments = [
       weightedP256Signer: null,
       weightedEcdsaSigner:
         "0xebe6e1d6901bd4fb6bffaed88043a65dba28c55735b798f7b515fc3754a275c7",
-      timelockPolicy: null,
+      timelockPolicy:
+        "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
       slicerRegistryPolicy: null
     }
   },
   {
-    admitted: false,
+    admitted: true,
     authorityAdmission: {
       checkout: false,
-      generic: false,
+      generic: true,
       management: false
     },
     chain: {
@@ -264,7 +268,7 @@ const deployments = [
       rpcUrl: "https://mainnet.optimism.io"
     },
     deploymentBlocks: {
-      timelockPolicy: null
+      timelockPolicy: 159446214
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -286,7 +290,8 @@ const deployments = [
     runtimeCodeHashes: {
       entryPoint:
         "0x8500fa816e3e71f78b1ad6e164b455c900b0b7f835e77916f8c43974a24050c2",
-      sliceStaker: null,
+      sliceStaker:
+        "0xe21613c42bf614cbd507e6d3b777d260a4ccad5ea457e763dee790797bb1ac43",
       kernelImplementation:
         "0xcac2c6dc0daff405c18f5fbc720f8e6074b1b242b6e16f5814454e3246caea38",
       kernelImmutableEcdsa:
@@ -297,14 +302,16 @@ const deployments = [
         "0x3a7ba1a46d0c03a714e2a84dbcadd7265076d03f703aa9a7007b9a31df04ddd5",
       webAuthnSigner:
         "0x8193a72faf611507479c5d0c7cfd8d13ae4cc7c786b759f6c1bc46e31165fa50",
-      erc6492BootstrapFactory: null,
+      erc6492BootstrapFactory:
+        "0xc9c3bce11fa5012a9267ef573765a700c6be3e8e167b62be3e6f83f5b6c14f2f",
       callPolicy:
         "0x99fc4b02bdbb9a5133728a2bfffb458bf8530b1b068d6d4334f69dcb454ace78",
       timestampPolicy:
         "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
       rateLimitPolicy:
         "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
-      denySignaturePolicy: null,
+      denySignaturePolicy:
+        "0x59bd2a7bcf409ca2c375e064f2e25f994db074facfcab0349b697cb50653e9c8",
       sudoPolicy:
         "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
@@ -314,15 +321,16 @@ const deployments = [
       weightedP256Signer: null,
       weightedEcdsaSigner:
         "0xb9286d78ad5228e3eb7bea118a0f2b36c1305ba1d9a7df05d8875438df937ba6",
-      timelockPolicy: null,
+      timelockPolicy:
+        "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
       slicerRegistryPolicy: null
     }
   },
   {
-    admitted: false,
+    admitted: true,
     authorityAdmission: {
-      checkout: false,
-      generic: false,
+      checkout: true,
+      generic: true,
       management: false
     },
     chain: {
@@ -357,7 +365,7 @@ const deployments = [
       rpcUrl: "https://mainnet.base.org"
     },
     deploymentBlocks: {
-      timelockPolicy: null
+      timelockPolicy: 56509728
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -384,7 +392,8 @@ const deployments = [
     runtimeCodeHashes: {
       entryPoint:
         "0x826b7ec542db9f3345234a25c2a6330a61f99483dedb6e6709928cc97e4e4d5d",
-      sliceStaker: null,
+      sliceStaker:
+        "0xe21613c42bf614cbd507e6d3b777d260a4ccad5ea457e763dee790797bb1ac43",
       kernelImplementation:
         "0xf8dd3e6bdb034eb9357a8ed1553de7eec56d0687a925f945cbc18037ee44ca05",
       kernelImmutableEcdsa:
@@ -395,32 +404,37 @@ const deployments = [
         "0x3a7ba1a46d0c03a714e2a84dbcadd7265076d03f703aa9a7007b9a31df04ddd5",
       webAuthnSigner:
         "0x8193a72faf611507479c5d0c7cfd8d13ae4cc7c786b759f6c1bc46e31165fa50",
-      erc6492BootstrapFactory: null,
+      erc6492BootstrapFactory:
+        "0xc9c3bce11fa5012a9267ef573765a700c6be3e8e167b62be3e6f83f5b6c14f2f",
       callPolicy:
         "0x99fc4b02bdbb9a5133728a2bfffb458bf8530b1b068d6d4334f69dcb454ace78",
       timestampPolicy:
         "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
       rateLimitPolicy:
         "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
-      denySignaturePolicy: null,
+      denySignaturePolicy:
+        "0x59bd2a7bcf409ca2c375e064f2e25f994db074facfcab0349b697cb50653e9c8",
       sudoPolicy:
         "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
-      weightedP256Signer: null,
+      weightedP256Signer:
+        "0x75d7cd3e9ee9b3fa10a1b70d5ab2238ee4f3042ca994b6e6b9e69b4f10255c7c",
       weightedEcdsaSigner:
         "0x5ae11b4f14f968675065d543378ca09a9d6e0c263f99d28ce5b51a149b0b08b2",
-      timelockPolicy: null,
-      slicerRegistryPolicy: null
+      timelockPolicy:
+        "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
+      slicerRegistryPolicy:
+        "0xcb9d0b4a2aa33c0c8dfd6159472b34ab06c6dc34cf1bd666bf2f51406256061e"
     }
   },
   {
-    admitted: false,
+    admitted: true,
     authorityAdmission: {
       checkout: false,
-      generic: false,
+      generic: true,
       management: false
     },
     chain: {
@@ -456,7 +470,7 @@ const deployments = [
       rpcUrl: "https://arb1.arbitrum.io/rpc"
     },
     deploymentBlocks: {
-      timelockPolicy: null
+      timelockPolicy: 523584792
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -478,7 +492,8 @@ const deployments = [
     runtimeCodeHashes: {
       entryPoint:
         "0x366bdda453c3f5701b236ddf48347220c1ea6404a7f01861d79a30d25bb6eb74",
-      sliceStaker: null,
+      sliceStaker:
+        "0xe21613c42bf614cbd507e6d3b777d260a4ccad5ea457e763dee790797bb1ac43",
       kernelImplementation:
         "0xb9f12a225a92f41140f8aa7e834215e34d56aa7829c598c047e388bd916e864c",
       kernelImmutableEcdsa:
@@ -489,14 +504,16 @@ const deployments = [
         "0x3a7ba1a46d0c03a714e2a84dbcadd7265076d03f703aa9a7007b9a31df04ddd5",
       webAuthnSigner:
         "0x8193a72faf611507479c5d0c7cfd8d13ae4cc7c786b759f6c1bc46e31165fa50",
-      erc6492BootstrapFactory: null,
+      erc6492BootstrapFactory:
+        "0xc9c3bce11fa5012a9267ef573765a700c6be3e8e167b62be3e6f83f5b6c14f2f",
       callPolicy:
         "0x99fc4b02bdbb9a5133728a2bfffb458bf8530b1b068d6d4334f69dcb454ace78",
       timestampPolicy:
         "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
       rateLimitPolicy:
         "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
-      denySignaturePolicy: null,
+      denySignaturePolicy:
+        "0x59bd2a7bcf409ca2c375e064f2e25f994db074facfcab0349b697cb50653e9c8",
       sudoPolicy:
         "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
@@ -506,7 +523,8 @@ const deployments = [
       weightedP256Signer: null,
       weightedEcdsaSigner:
         "0x1f36d1f8cbc3aff79bceb0b73f2716a785e1928fa61f76d145d626ab5ccc6226",
-      timelockPolicy: null,
+      timelockPolicy:
+        "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
       slicerRegistryPolicy: null
     }
   }
