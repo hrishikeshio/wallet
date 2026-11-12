@@ -6,8 +6,7 @@
 # relayer's transactions for an account that holds no ETH on either.
 #
 # Two chains with different ids, because the account's address must not depend
-# on the chain and a chain without Slice's Staker behaves differently from one
-# with it. The run starts both chains and both bundlers on ports the system
+# on the chain. The run starts both chains and both bundlers on ports the system
 # assigns, keeps everything it writes in its own temporary directory and stops
 # all four when it ends (lib/local-chain-run.sh).
 set -euo pipefail
@@ -16,20 +15,45 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${script_dir}/lib/local-chain-run.sh"
 
 load_env_files
-require_tools anvil bun forge jq
+require_tools anvil bun cast forge jq
 require_bundler
 require_seed_source
 start_run
 
-# Chain A is local development, with Slice's Staker. Chain B stands for a chain
-# whose manifest has no Slice Staker (chain 10, until Slice's multisig owns one):
-# accounts there verify signatures and recover, but no UserOperation deploys
-# them.
+# Chain A is local development, with its local Slice Staker. Chain B is chain
+# 10 as its manifest records it, with the Staker Slice's Safe owns and staked.
 start_chain rpc_url_a chain-a --chain-id 31337
 start_chain rpc_url_b chain-b --chain-id 10
 
 seed_chain "${rpc_url_a}"
 seed_chain "${rpc_url_b}"
+
+# seed_recorded_staker <rpc url> <chain id> deploys and stakes the chain's
+# recorded Slice Staker, acting as its owner, the Safe, which Anvil lets the
+# script impersonate.
+seed_recorded_staker() {
+  local rpc_url="$1" chain_id="$2" deployments owner stake delay
+  deployments="${contracts_wallet_dir}/deployments/addresses.json"
+  owner="$(jq -er '.contracts.sliceStaker.owner' "${deployments}")"
+  stake="$(jq -er --arg chain "${chain_id}" \
+    '.chains[$chain].sliceStaker.stakeWei' "${deployments}")"
+  delay="$(jq -er --arg chain "${chain_id}" \
+    '.chains[$chain].sliceStaker.unstakeDelaySec' "${deployments}")"
+  cast rpc --rpc-url "${rpc_url}" anvil_setBalance "${owner}" \
+    0xde0b6b3a7640000 >/dev/null
+  cast rpc --rpc-url "${rpc_url}" anvil_impersonateAccount "${owner}" >/dev/null
+  (
+    cd "${contracts_wallet_dir}"
+    export SLICE_STAKER_OWNER="${owner}" SLICE_STAKER_STAKE_WEI="${stake}" \
+      SLICE_STAKER_UNSTAKE_DELAY_SEC="${delay}"
+    exec forge script ./script/DeploySliceStaker.s.sol:DeploySliceStakerScript \
+      --rpc-url "${rpc_url}" --broadcast --unlocked --sender "${owner}" \
+      --no-storage-caching --slow -vv
+  ) &
+  wait_for_step "forge script"
+}
+
+seed_recorded_staker "${rpc_url_b}" 10
 
 start_bundler() {
   local url_variable="$1" label="$2" rpc_url="$3"

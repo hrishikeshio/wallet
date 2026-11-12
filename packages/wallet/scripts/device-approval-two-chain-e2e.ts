@@ -32,10 +32,9 @@
  * 0. Before any of it: the phone, holding only its approval, signs a grant
  *    as a sign-in does, with its own account's `signTypedData`. Its ERC-1271
  *    signature rides in an ERC-6492 wrapper whose preparation hands the
- *    account the approval. On chain A that goes through Slice's bootstrap
- *    factory, compressed, after the account's creation; on chain B, whose
- *    manifest names no bootstrap factory, to the account itself, which has
- *    code there. viem's `verifyHash`, which the Slice API calls, accepts
+ *    account the approval. On both chains that goes through Slice's
+ *    bootstrap factory, compressed, after the account's creation; on chain
+ *    B, where the account has code, the account itself takes it too. viem's `verifyHash`, which the Slice API calls, accepts
  *    both with nothing sent, and a verifier reads the phone's passkey from
  *    the bytes alone (`parseSliceWalletAccountSignature`). The proofs keep
  *    verifying once the phone is installed; the tablet's is refused where
@@ -687,8 +686,7 @@ const layoutOf = ({ proof }: SignIn, device: Device) => {
 // 0. A phone that holds only its approval signs in, with no transaction.
 const phone = await addDevice(0x11)
 // The seed deploys the bootstrap factory at its pinned address on every
-// chain it seeds. Local development's manifest names it; chain 10's doesn't,
-// so the SDK neither names it in a proof nor builds one through it there.
+// chain it seeds, and both chains' manifests name it.
 const helper = sliceWalletKernelAddresses.erc6492BootstrapFactory
 for (const { chainId, client } of chains) {
   const code = await client.getCode({ address: helper })
@@ -699,7 +697,7 @@ if (
   resolveSliceWalletDeployment({ chainId: undeployedChain.chainId })
     .erc6492BootstrapFactory !== helper ||
   resolveSliceWalletDeployment({ chainId: deployedChain.chainId })
-    .erc6492BootstrapFactory !== undefined
+    .erc6492BootstrapFactory !== helper
 )
   fail("the manifests don't name the bootstrap factory as this run expects.")
 // The main passkey signs a grant as the account's root, and a verifier with
@@ -795,11 +793,12 @@ if (
   )
 }
 const phoneProofs = {
-  // Chain B, where the account has code: the account takes the approval.
+  // Chain B, where the account has code: still through the helper, as on
+  // every chain whose manifest names it.
   deployed: await signIn(deployedChain, phone),
-  // The same layout from the builder.
+  // The account's own layout from the builder: the account takes it.
   deployedBuilt: await proofOn(deployedChain, phone, "account"),
-  // The helper's layout for chain B, which only the encoder writes there.
+  // The helper's layout for chain B, as the encoder writes it.
   deployedThroughHelper: {
     hash: hashTypedData(grantOn(deployedChain)),
     proof: encodeSliceWalletDeviceSignInProof({
@@ -827,7 +826,7 @@ const phoneProofs = {
       phoneProofs.undeployed,
       "helper"
     ],
-    ["code, the account's own", deployedChain, phoneProofs.deployed, "account"],
+    ["code, the account's own", deployedChain, phoneProofs.deployed, "helper"],
     [
       "code, the builder's",
       deployedChain,
@@ -849,14 +848,14 @@ const phoneProofs = {
       `  sign-in proof (${name}, ${layout} layout): ${(proof.proof.length - 2) / 2} bytes`
     )
   }
-  // The builder itself refuses the helper's layout on chain B: its manifest
-  // names no bootstrap factory, whatever the chain holds.
-  const refused = await proofOn(deployedChain, phone, "helper").then(
-    () => null,
-    (error: Error) => error.message
+  // The builder writes the helper's layout on chain B too, where the
+  // account has code, and the chain takes it.
+  const built = await proofOn(deployedChain, phone, "helper")
+  if (
+    layoutOf(built, phone) !== "helper" ||
+    !(await verifies(deployedChain, built))
   )
-  if (refused === null || !refused.includes("No Slice bootstrap factory"))
-    fail(`the builder went through the helper on chain B: ${refused}`)
+    fail("the builder's proof through the helper doesn't verify on chain B.")
   // Nothing was sent: the account has no code on chain A and holds no phone
   // on chain B.
   const code = await undeployedChain.client.getCode({ address: account })
@@ -882,7 +881,7 @@ const phoneProofs = {
   )
     fail("a sign-in proof verified for another grant.")
   console.log(
-    "✓ a device that holds only its approval signed a grant with its own account, which viem's verifyHash accepts where the account has no code (through the bootstrap factory) and where it stands without the device (to the account itself); nothing was sent to either chain"
+    "✓ a device that holds only its approval signed a grant with its own account, which viem's verifyHash accepts through the bootstrap factory where the account has no code and where it stands without the device, where the account itself takes it too; nothing was sent to either chain"
   )
 }
 
