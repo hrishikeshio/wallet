@@ -13,9 +13,10 @@ contract DeployDelegationVerifierScript is Script {
             require(deployed.codehash == keccak256(type(DelegationVerifier).runtimeCode), "Unexpected verifier code");
             return deployed;
         }
+        // Through the CREATE2 deployer itself: Forge doesn't route a salted `new` through it on every chain.
         vm.broadcast();
-        address created = address(new DelegationVerifier{salt: SALT}());
-        require(created == deployed, "Unexpected verifier address");
+        (bool success,) = CREATE2_FACTORY.call(bytes.concat(SALT, type(DelegationVerifier).creationCode));
+        require(success && deployed.code.length != 0, "DelegationVerifier CREATE2 deployment failed");
     }
 
     function computeAddress() public view returns (address) {

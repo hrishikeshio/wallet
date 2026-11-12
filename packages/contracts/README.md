@@ -389,6 +389,11 @@ In this order, on every supported chain:
    `verify:chains`, to record the observed owner, approval and stake.
 4. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
    missing and records their runtime hashes, and those of ZeroDev's modules.
+   Before sending anything on a chain it checks that the deployer can cover
+   each transaction's gas limit times its maximum fee, and stops otherwise.
+   Once every chain is recorded, it verifies every contract it owns, the
+   Staker included, on each chain's explorer (Etherscan and Sourcify),
+   confirming the ones already verified, and fails while any isn't.
 
 A chain is admitted only with all of it recorded: `chainAdmission.ts` in
 `@slicekit/wallet` requires the Staker's runtime code, its recorded owner,

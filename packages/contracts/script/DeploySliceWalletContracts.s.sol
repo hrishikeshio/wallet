@@ -47,57 +47,48 @@ contract DeploySliceWalletContractsScript is Script {
         if (deploymentMask & DENY_SIGNATURE_POLICY != 0) deployed[6] = _deployDenySignaturePolicy();
     }
 
-    function _deployAuthorizationRegistry() private returns (address deployed) {
-        deployed = vm.computeCreate2Address(
-            AUTHORIZATION_REGISTRY_SALT, keccak256(type(AuthorizationRevocationRegistry).creationCode)
+    function _deployAuthorizationRegistry() private returns (address) {
+        return _deployCreate2(
+            AUTHORIZATION_REGISTRY_SALT,
+            type(AuthorizationRevocationRegistry).creationCode,
+            "AuthorizationRevocationRegistry"
         );
-        if (deployed.code.length > 0) return deployed;
-        vm.broadcast();
-        address created = address(new AuthorizationRevocationRegistry{salt: AUTHORIZATION_REGISTRY_SALT}());
-        require(created == deployed, "AuthorizationRevocationRegistry deployed to unexpected address");
     }
 
-    function _deploySlicerRegistryPolicy() private returns (address deployed) {
-        deployed =
-            vm.computeCreate2Address(SLICER_REGISTRY_POLICY_SALT, keccak256(type(SlicerRegistryPolicy).creationCode));
-        if (deployed.code.length > 0) return deployed;
-        vm.broadcast();
-        address created = address(new SlicerRegistryPolicy{salt: SLICER_REGISTRY_POLICY_SALT}());
-        require(created == deployed, "SlicerRegistryPolicy deployed to unexpected address");
+    function _deploySlicerRegistryPolicy() private returns (address) {
+        return
+            _deployCreate2(SLICER_REGISTRY_POLICY_SALT, type(SlicerRegistryPolicy).creationCode, "SlicerRegistryPolicy");
     }
 
-    function _deployTimelockPolicy() private returns (address deployed) {
-        deployed = vm.computeCreate2Address(TIMELOCK_POLICY_SALT, keccak256(type(TimelockPolicy).creationCode));
-        if (deployed.code.length > 0) return deployed;
-        vm.broadcast();
-        address created = address(new TimelockPolicy{salt: TIMELOCK_POLICY_SALT}());
-        require(created == deployed, "TimelockPolicy deployed to unexpected address");
+    function _deployTimelockPolicy() private returns (address) {
+        return _deployCreate2(TIMELOCK_POLICY_SALT, type(TimelockPolicy).creationCode, "TimelockPolicy");
     }
 
-    function _deployWeightedP256Signer() private returns (address deployed) {
-        deployed = vm.computeCreate2Address(WEIGHTED_P256_SIGNER_SALT, keccak256(type(WeightedP256Signer).creationCode));
-        if (deployed.code.length > 0) return deployed;
-        vm.broadcast();
-        address created = address(new WeightedP256Signer{salt: WEIGHTED_P256_SIGNER_SALT}());
-        require(created == deployed, "WeightedP256Signer deployed to unexpected address");
+    function _deployWeightedP256Signer() private returns (address) {
+        return _deployCreate2(WEIGHTED_P256_SIGNER_SALT, type(WeightedP256Signer).creationCode, "WeightedP256Signer");
     }
 
-    function _deployErc6492BootstrapFactory() private returns (address deployed) {
-        deployed = vm.computeCreate2Address(
-            ERC6492_BOOTSTRAP_FACTORY_SALT, keccak256(type(Erc6492BootstrapFactory).creationCode)
+    function _deployErc6492BootstrapFactory() private returns (address) {
+        return _deployCreate2(
+            ERC6492_BOOTSTRAP_FACTORY_SALT, type(Erc6492BootstrapFactory).creationCode, "Erc6492BootstrapFactory"
         );
-        if (deployed.code.length > 0) return deployed;
-        vm.broadcast();
-        address created = address(new Erc6492BootstrapFactory{salt: ERC6492_BOOTSTRAP_FACTORY_SALT}());
-        require(created == deployed, "Erc6492BootstrapFactory deployed to unexpected address");
     }
 
-    function _deployDenySignaturePolicy() private returns (address deployed) {
-        deployed =
-            vm.computeCreate2Address(DENY_SIGNATURE_POLICY_SALT, keccak256(type(DenySignaturePolicy).creationCode));
+    function _deployDenySignaturePolicy() private returns (address) {
+        return _deployCreate2(DENY_SIGNATURE_POLICY_SALT, type(DenySignaturePolicy).creationCode, "DenySignaturePolicy");
+    }
+
+    /// @dev Sends `salt` and `initCode` to the canonical CREATE2 deployer itself, unless the contract is already
+    ///      there. Forge routes a salted `new` through that deployer on most chains but not on every one: on OP Mainnet
+    ///      Forge 1.9.0 creates from the sender, which lands elsewhere.
+    function _deployCreate2(bytes32 salt, bytes memory initCode, string memory name)
+        private
+        returns (address deployed)
+    {
+        deployed = vm.computeCreate2Address(salt, keccak256(initCode));
         if (deployed.code.length > 0) return deployed;
         vm.broadcast();
-        address created = address(new DenySignaturePolicy{salt: DENY_SIGNATURE_POLICY_SALT}());
-        require(created == deployed, "DenySignaturePolicy deployed to unexpected address");
+        (bool success,) = CREATE2_FACTORY.call(bytes.concat(salt, initCode));
+        require(success && deployed.code.length > 0, string.concat(name, " CREATE2 deployment failed"));
     }
 }
