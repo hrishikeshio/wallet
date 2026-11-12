@@ -324,7 +324,6 @@ describe("a sign-in proof's size", () => {
       maxRequestValiditySeconds: 60,
       parentGrantHash: `0x${"00".repeat(32)}`,
       remainingDelegations: 1,
-      requireNonReplayable: true,
       requiredComponents: ["@authority", "@method", "@path"],
       validAfter: 0n,
       validUntil: 1_900_000_000n
@@ -346,7 +345,6 @@ describe("a sign-in proof's size", () => {
         { name: "maxRequestValiditySeconds", type: "uint32" },
         { name: "remainingDelegations", type: "uint32" },
         { name: "delegateProfile", type: "string" },
-        { name: "requireNonReplayable", type: "bool" },
         { name: "requiredComponents", type: "string[]" },
         { name: "parentGrantHash", type: "bytes32" }
       ]
@@ -457,12 +455,12 @@ describe("a sign-in proof's size", () => {
   // A grant reserves 4,096 bytes for its issuer's signature.
   test("stays under 4,096 bytes with the widest assertions", async () => {
     expect(await measure(typical)).toEqual({
-      throughHelper: 2_240,
-      toTheAccount: 2_688
+      throughHelper: 2_208,
+      toTheAccount: 2_656
     })
     expect(await measure(widest)).toEqual({
-      throughHelper: 3_360,
-      toTheAccount: 3_840
+      throughHelper: 3_328,
+      toTheAccount: 3_808
     })
   })
 })
