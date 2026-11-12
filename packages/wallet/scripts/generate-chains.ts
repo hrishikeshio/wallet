@@ -166,6 +166,17 @@ const contractNames = Object.keys(walletContracts)
 if (contractNames.some((name) => !/^[A-Za-z_$][\w$]*$/.test(name))) {
   throw new Error("Wallet deployment contract names must be identifiers.")
 }
+// A contract whose recorded runtimes differ between chains holds the chain it
+// was created on (an EIP-712 domain), so Base's hash can't describe a local
+// chain's copy: the development manifest records none for it.
+const chainBoundContractNames = contractNames.filter(
+  (name) =>
+    new Set(
+      entries
+        .map(({ runtimeCodeHashes }) => runtimeCodeHashes[name])
+        .filter((hash) => hash !== null)
+    ).size > 1
+)
 const contractEntries = contractNames
   .map(
     (name) => `  ${name}: {
@@ -253,6 +264,10 @@ if (canonicalDevelopmentManifest === undefined) {
   throw new Error("The canonical Base wallet manifest is missing.")
 }
 
+// Their runtimes hold the chain each was created on, so Base's hashes don't
+// describe a local chain's copies.
+const chainBoundContractNames = new Set<string>(${JSON.stringify(chainBoundContractNames)})
+
 const developmentManifest = freezeManifest({
   ...canonicalDevelopmentManifest,
   admitted: true,
@@ -268,7 +283,10 @@ const developmentManifest = freezeManifest({
           : {
               ...contract,
               runtimeCodeHash:
-                name === "weightedP256Signer" ? null : contract.runtimeCodeHash,
+                name === "weightedP256Signer" ||
+                chainBoundContractNames.has(name)
+                  ? null
+                  : contract.runtimeCodeHash,
               // Anvil's wallet contracts are read from its genesis.
               ...(name === "timelockPolicy" ? { deploymentBlock: 0 } : {})
             }

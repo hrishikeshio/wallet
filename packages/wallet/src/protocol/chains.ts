@@ -631,6 +631,15 @@ if (canonicalDevelopmentManifest === undefined) {
   throw new Error("The canonical Base wallet manifest is missing.")
 }
 
+// Their runtimes hold the chain each was created on, so Base's hashes don't
+// describe a local chain's copies.
+const chainBoundContractNames = new Set<string>([
+  "entryPoint",
+  "kernelImplementation",
+  "kernelImmutableEcdsa",
+  "weightedEcdsaSigner"
+])
+
 const developmentManifest = freezeManifest({
   ...canonicalDevelopmentManifest,
   admitted: true,
@@ -677,7 +686,10 @@ const developmentManifest = freezeManifest({
           : {
               ...contract,
               runtimeCodeHash:
-                name === "weightedP256Signer" ? null : contract.runtimeCodeHash,
+                name === "weightedP256Signer" ||
+                chainBoundContractNames.has(name)
+                  ? null
+                  : contract.runtimeCodeHash,
               // Anvil's wallet contracts are read from its genesis.
               ...(name === "timelockPolicy" ? { deploymentBlock: 0 } : {})
             }
