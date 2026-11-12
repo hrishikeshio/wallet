@@ -87,29 +87,29 @@ const canonicalContracts = {
       "0x0aded6c617c56c2613afd7361d232d74dc937d78662f38c14e1848d891437070"
   },
   webAuthnRootValidator: {
-    address: "0xBe35d48B4656e2B708BfaA81A9fd39FEe9652e03"
+    address: "0x0E46Cd44F512E9B8be4D7fA72a2657Fbf8EE7Ca0"
   },
   webAuthnSigner: {
-    address: "0x7829d99a4aB98f61d2170f69d386A1f452141fc1"
+    address: "0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e"
   },
   erc6492BootstrapFactory: {
     address: "0x2A0937A0b159B78E0c28944d98a96685882E9c40"
   },
   callPolicy: {
-    address: "0x365266C4Df59dFe384b076192489E82c47A6422b",
+    address: "0x9a52283276A0ec8740DF50bF01B28A80D880eaf2",
     version: "0.0.4"
   },
   timestampPolicy: {
-    address: "0xCac601D9A33447a687dF4277EE453609BFcBD0Be"
+    address: "0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F"
   },
   rateLimitPolicy: {
-    address: "0xe923B824FD97450D593b6c9e44AaBefFbe4fe17F"
+    address: "0xf63d4139B25c836334edD76641356c6b74C86873"
   },
   denySignaturePolicy: {
     address: "0xEea907FdFC9e7155117993F8ff6494dC4eFb91e7"
   },
   sudoPolicy: {
-    address: "0xb58fB922198a436c0C8f1119129B477FC4Bddb1D"
+    address: "0xE9A3ebC4EDc81228129CD9c0c8DE62581AB197EE"
   },
   p256Verifier: {
     address: "0xc2b78104907F722DABAc4C69f826a522B2754De4"
@@ -122,7 +122,7 @@ const canonicalContracts = {
     version: "1"
   },
   weightedEcdsaSigner: {
-    address: "0x092edb7a5cb65725e3e78452c1C79B13d7B4f32a"
+    address: "0x83453930B2e93e624341ba3AAA53c8275b9f01c7"
   },
   timelockPolicy: {
     address: "0xF1294269053831D58c7e6384B8f598Fa35900D4f"
@@ -194,23 +194,33 @@ const deployments = [
       entryPoint:
         "0x14ee3fe0191de027aecf20ffd7dbd985f5023b898fa429485d2dfe2286b42750",
       sliceStaker: null,
-      kernelImplementation: null,
-      kernelImmutableEcdsa: null,
-      kernelFactory: null,
-      webAuthnRootValidator: null,
-      webAuthnSigner: null,
+      kernelImplementation:
+        "0xf44970873402d1ffe6d2ef4875ee46361513ad5c29cc97f5030020c7feb0f974",
+      kernelImmutableEcdsa:
+        "0x842045424bbc4896fd1c50b7273a263129426624333c0e7d001adfc1f3c0c647",
+      kernelFactory:
+        "0xc962dc5e7447a3188a1ec4827e668fee7adbcd426d1440dc8b1f8669697c9770",
+      webAuthnRootValidator:
+        "0x3a7ba1a46d0c03a714e2a84dbcadd7265076d03f703aa9a7007b9a31df04ddd5",
+      webAuthnSigner:
+        "0x8193a72faf611507479c5d0c7cfd8d13ae4cc7c786b759f6c1bc46e31165fa50",
       erc6492BootstrapFactory: null,
-      callPolicy: null,
-      timestampPolicy: null,
-      rateLimitPolicy: null,
+      callPolicy:
+        "0x99fc4b02bdbb9a5133728a2bfffb458bf8530b1b068d6d4334f69dcb454ace78",
+      timestampPolicy:
+        "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
+      rateLimitPolicy:
+        "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
       denySignaturePolicy: null,
-      sudoPolicy: null,
+      sudoPolicy:
+        "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
-      weightedEcdsaSigner: null,
+      weightedEcdsaSigner:
+        "0xebe6e1d6901bd4fb6bffaed88043a65dba28c55735b798f7b515fc3754a275c7",
       timelockPolicy: null,
       slicerRegistryPolicy: null
     }
@@ -277,23 +287,33 @@ const deployments = [
       entryPoint:
         "0x8500fa816e3e71f78b1ad6e164b455c900b0b7f835e77916f8c43974a24050c2",
       sliceStaker: null,
-      kernelImplementation: null,
-      kernelImmutableEcdsa: null,
-      kernelFactory: null,
-      webAuthnRootValidator: null,
-      webAuthnSigner: null,
+      kernelImplementation:
+        "0xcac2c6dc0daff405c18f5fbc720f8e6074b1b242b6e16f5814454e3246caea38",
+      kernelImmutableEcdsa:
+        "0x0833b4dd42194405aca44429947d06e796db630362e3fa12936e8bf20ccf8f97",
+      kernelFactory:
+        "0xc962dc5e7447a3188a1ec4827e668fee7adbcd426d1440dc8b1f8669697c9770",
+      webAuthnRootValidator:
+        "0x3a7ba1a46d0c03a714e2a84dbcadd7265076d03f703aa9a7007b9a31df04ddd5",
+      webAuthnSigner:
+        "0x8193a72faf611507479c5d0c7cfd8d13ae4cc7c786b759f6c1bc46e31165fa50",
       erc6492BootstrapFactory: null,
-      callPolicy: null,
-      timestampPolicy: null,
-      rateLimitPolicy: null,
+      callPolicy:
+        "0x99fc4b02bdbb9a5133728a2bfffb458bf8530b1b068d6d4334f69dcb454ace78",
+      timestampPolicy:
+        "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
+      rateLimitPolicy:
+        "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
       denySignaturePolicy: null,
-      sudoPolicy: null,
+      sudoPolicy:
+        "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
-      weightedEcdsaSigner: null,
+      weightedEcdsaSigner:
+        "0xb9286d78ad5228e3eb7bea118a0f2b36c1305ba1d9a7df05d8875438df937ba6",
       timelockPolicy: null,
       slicerRegistryPolicy: null
     }
@@ -365,23 +385,33 @@ const deployments = [
       entryPoint:
         "0x826b7ec542db9f3345234a25c2a6330a61f99483dedb6e6709928cc97e4e4d5d",
       sliceStaker: null,
-      kernelImplementation: null,
-      kernelImmutableEcdsa: null,
-      kernelFactory: null,
-      webAuthnRootValidator: null,
-      webAuthnSigner: null,
+      kernelImplementation:
+        "0xf8dd3e6bdb034eb9357a8ed1553de7eec56d0687a925f945cbc18037ee44ca05",
+      kernelImmutableEcdsa:
+        "0x6720b0b30c3e4e51b14f49332cf78c8521a4e57abcd037b6868665f2c1a09c9e",
+      kernelFactory:
+        "0xc962dc5e7447a3188a1ec4827e668fee7adbcd426d1440dc8b1f8669697c9770",
+      webAuthnRootValidator:
+        "0x3a7ba1a46d0c03a714e2a84dbcadd7265076d03f703aa9a7007b9a31df04ddd5",
+      webAuthnSigner:
+        "0x8193a72faf611507479c5d0c7cfd8d13ae4cc7c786b759f6c1bc46e31165fa50",
       erc6492BootstrapFactory: null,
-      callPolicy: null,
-      timestampPolicy: null,
-      rateLimitPolicy: null,
+      callPolicy:
+        "0x99fc4b02bdbb9a5133728a2bfffb458bf8530b1b068d6d4334f69dcb454ace78",
+      timestampPolicy:
+        "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
+      rateLimitPolicy:
+        "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
       denySignaturePolicy: null,
-      sudoPolicy: null,
+      sudoPolicy:
+        "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
-      weightedEcdsaSigner: null,
+      weightedEcdsaSigner:
+        "0x5ae11b4f14f968675065d543378ca09a9d6e0c263f99d28ce5b51a149b0b08b2",
       timelockPolicy: null,
       slicerRegistryPolicy: null
     }
@@ -449,23 +479,33 @@ const deployments = [
       entryPoint:
         "0x366bdda453c3f5701b236ddf48347220c1ea6404a7f01861d79a30d25bb6eb74",
       sliceStaker: null,
-      kernelImplementation: null,
-      kernelImmutableEcdsa: null,
-      kernelFactory: null,
-      webAuthnRootValidator: null,
-      webAuthnSigner: null,
+      kernelImplementation:
+        "0xb9f12a225a92f41140f8aa7e834215e34d56aa7829c598c047e388bd916e864c",
+      kernelImmutableEcdsa:
+        "0x20b13c014b8d30fc38e9d169a6c1fdbc1ef7bacb486fdcbb544d09885ed4e614",
+      kernelFactory:
+        "0xc962dc5e7447a3188a1ec4827e668fee7adbcd426d1440dc8b1f8669697c9770",
+      webAuthnRootValidator:
+        "0x3a7ba1a46d0c03a714e2a84dbcadd7265076d03f703aa9a7007b9a31df04ddd5",
+      webAuthnSigner:
+        "0x8193a72faf611507479c5d0c7cfd8d13ae4cc7c786b759f6c1bc46e31165fa50",
       erc6492BootstrapFactory: null,
-      callPolicy: null,
-      timestampPolicy: null,
-      rateLimitPolicy: null,
+      callPolicy:
+        "0x99fc4b02bdbb9a5133728a2bfffb458bf8530b1b068d6d4334f69dcb454ace78",
+      timestampPolicy:
+        "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
+      rateLimitPolicy:
+        "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
       denySignaturePolicy: null,
-      sudoPolicy: null,
+      sudoPolicy:
+        "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedP256Signer: null,
-      weightedEcdsaSigner: null,
+      weightedEcdsaSigner:
+        "0x1f36d1f8cbc3aff79bceb0b73f2716a785e1928fa61f76d145d626ab5ccc6226",
       timelockPolicy: null,
       slicerRegistryPolicy: null
     }

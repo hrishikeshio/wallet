@@ -3,13 +3,6 @@ pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
 import {Erc6492BootstrapFactory} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
-import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
-import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
-import {CallPolicy} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
-import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
-import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
@@ -18,7 +11,9 @@ import {WeightedP256Signer} from "../../src/signers/WeightedP256Signer.sol";
 
 /// @dev Every contract Slice builds from this project's source sits in `deployments/addresses.json`
 ///      at the CREATE2 address its compiled init code and salt give under the canonical deployer,
-///      the address DeploySliceWalletContracts and the local seed deploy it to.
+///      the address DeploySliceWalletContracts and the local seed deploy it to. Each ZeroDev module
+///      sits at the address ZeroDev deployed it to: its pinned init code
+///      (`deployments/zerodev-modules.json`) under the canonical deployer with salt zero.
 contract ManifestAddressesTest is Test {
     string private deployments;
 
@@ -49,18 +44,30 @@ contract ManifestAddressesTest is Test {
         );
     }
 
-    function testVendoredZeroDevModulesSitAtTheirManifestAddresses() public view {
-        _assertManifest(
-            "weightedEcdsaSigner", "slice.kernel.weighted-ecdsa-signer.v1", type(WeightedECDSASigner).creationCode
-        );
-        _assertManifest(
-            "webAuthnRootValidator", "slice.kernel.webauthn-validator.v1", type(WebAuthnValidator).creationCode
-        );
-        _assertManifest("webAuthnSigner", "slice.kernel.webauthn-signer.v1", type(WebAuthnSigner).creationCode);
-        _assertManifest("sudoPolicy", "slice.kernel.sudo-policy.v1", type(SudoPolicy).creationCode);
-        _assertManifest("callPolicy", "slice.kernel.call-policy.v1", type(CallPolicy).creationCode);
-        _assertManifest("timestampPolicy", "slice.kernel.timestamp-policy.v1", type(TimestampPolicy).creationCode);
-        _assertManifest("rateLimitPolicy", "slice.kernel.rate-limit-policy.v1", type(RateLimitPolicy).creationCode);
+    function testZeroDevModulesSitWhereTheirPinnedInitCodeLands() public view {
+        string memory modules = vm.readFile("deployments/zerodev-modules.json");
+        string[7] memory keys = [
+            "webAuthnRootValidator",
+            "webAuthnSigner",
+            "sudoPolicy",
+            "weightedEcdsaSigner",
+            "callPolicy",
+            "timestampPolicy",
+            "rateLimitPolicy"
+        ];
+        assertEq(vm.parseJsonBytes32(modules, ".create2.salt"), bytes32(0));
+        assertEq(vm.parseJsonAddress(modules, ".create2.factory"), CREATE2_FACTORY);
+        for (uint256 i = 0; i < keys.length; i++) {
+            string memory entry = string.concat(".contracts[", vm.toString(i), "]");
+            assertEq(vm.parseJsonString(modules, string.concat(entry, ".key")), keys[i]);
+            address expected = vm.parseJsonAddress(modules, string.concat(entry, ".expected_address"));
+            bytes memory initCode = vm.parseJsonBytes(modules, string.concat(entry, ".init_code"));
+            assertEq(vm.computeCreate2Address(bytes32(0), keccak256(initCode)), expected, keys[i]);
+            assertEq(
+                vm.parseJsonAddress(deployments, string.concat(".contracts.", keys[i], ".address")), expected, keys[i]
+            );
+        }
+        assertFalse(vm.keyExistsJson(modules, ".contracts[7]"));
     }
 
     function _assertManifest(string memory key, string memory saltLabel, bytes memory initCode) private view {

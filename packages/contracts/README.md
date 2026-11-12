@@ -1,9 +1,9 @@
 # Slice Wallet Contracts
 
 The onchain enforcement layer of Slice Wallet. This project contains
-the Slice-owned Kernel modules and revocation registry, the ZeroDev
-modules Slice builds and deploys itself, their deployment facts, and the tests
-and scripts needed to reproduce them.
+the Slice-owned Kernel modules and revocation registry, the vendored sources
+of the ZeroDev modules the wallets use from ZeroDev's own deployments, their
+deployment facts, and the tests and scripts needed to reproduce them.
 
 ## Scope
 
@@ -34,10 +34,10 @@ It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
 from the pinned commit without source changes, compiled with this project's
 settings and constructed with Slice's owner (see [Slice Staker](#slice-staker)).
 
-Every ZeroDev module the wallet uses is vendored here without source changes,
-compiled with this project's settings and deployed by Slice under its own
-CREATE2 salt (`slice.kernel.<module>.v1`), never taken from an earlier
-deployment:
+The wallets use ZeroDev's own deployments of the ZeroDev modules, at the
+addresses ZeroDev deployed them to on every supported chain (the canonical
+CREATE2 deployer, salt zero). Their sources are vendored here without changes,
+and the tests run them:
 
 - From `zerodevapp/kernel-7579-plugins` PR #61 (the Trail of Bits remediation
   snapshot), in `src/kernel-7579-plugins/`: `WebAuthnValidator` (the root
@@ -45,13 +45,19 @@ deployment:
 - From the kernel-7579-plugins per-module projects, in
   `src/kernel-7579-plugins-v3/`: `CallPolicy` (v0.0.4), `TimestampPolicy` and
   `RateLimitPolicy`, which PR #61 drops or redesigns. They build on the Kernel
-  v3.1 SDK base in `src/kernel-v3/`.
+  v3.1 SDK base in `src/kernel-v3/`. ZeroDev's later `RateLimitPolicy`
+  (`0xE2663E2f94ef2Dc11CC06A7914A037d78a0652Dc`) is PR #61's redesign, which
+  reads the block timestamp while validating, and is not used.
 
-`test/Deployments/ManifestAddresses.t.sol` checks that each one, like every
-Slice contract, sits at the address its init code and salt give.
+`deployments/zerodev-modules.json` holds the exact init code of each of
+ZeroDev's deployments (see [ZeroDev module artifacts](#zerodev-module-artifacts)).
+`test/Deployments/ManifestAddresses.t.sol` checks that each module sits where
+that init code lands, and each Slice contract at the address its init code and
+salt give.
 
 The project also owns `deployments/addresses.json`, the Kernel release
-manifest `deployments/kernel-v0.4.0.json`, Foundry deployment and
+manifest `deployments/kernel-v0.4.0.json`, the ZeroDev module manifest
+`deployments/zerodev-modules.json`, Foundry deployment and
 local-seeding scripts, invariant/unit tests, and the pinned third-party
 Solidity dependencies needed to build the contracts.
 
@@ -183,6 +189,36 @@ contract's creation code, constructor arguments, init code, and CREATE2 address
 under the canonical deployer with salt zero. Local seeding deploys exactly that
 init code, and `addresses.json` pins the resulting addresses and init-code
 hashes. The Staker is not part of the release: see [Slice Staker](#slice-staker).
+
+## ZeroDev module artifacts
+
+The ZeroDev modules are ZeroDev's deployments, never Slice's, and
+`deployments/zerodev-modules.json` pins exactly what they are:
+
+```bash
+bash ../scripts/build-zerodev-modules.sh          # rewrite the manifest
+bash ../scripts/build-zerodev-modules.sh --check  # verify it reproduces
+```
+
+- The four PR #61 modules are built from a checkout of `a868ce8b` with its own
+  `foundry.toml` (solc 0.8.30, via-IR, 20,000 optimizer runs, CBOR metadata)
+  and EVM version `osaka`, Foundry's default when ZeroDev built them. solc
+  0.8.30 emits the same code for `osaka` as for `prague`; only the metadata
+  records it. The metadata hashes upstream's source tree, so only that tree
+  reproduces them.
+- `CallPolicy`, `RateLimitPolicy` and `TimestampPolicy` are built from the
+  vendored copies with the settings ZeroDev deployed them with (solc 0.8.24,
+  via-IR, 200 optimizer runs, Paris, no CBOR metadata). Their bytecode carries
+  no metadata, so where the source sits doesn't change it.
+
+The script refuses any init code that doesn't land on ZeroDev's address. Local
+seeding deploys exactly that init code, so local chains and the end-to-end
+runs execute the deployed bytecode. The Foundry tests compile the vendored
+sources with this project's settings instead: the same source, other compiler
+settings, so their gas figures are this project's build's.
+`scripts/deploy-wallet-contracts.sh` never deploys these modules: it records
+their runtime on each chain and stops where one is missing. Anyone can deploy
+a missing one by sending its init code to the CREATE2 deployer with salt zero.
 
 ## Slice Staker
 
@@ -340,19 +376,19 @@ In this order, on every supported chain:
 1. **Slice's multisig**, at its one address. It must exist before the Staker:
    the Staker's CREATE2 address depends on its owner. Record it as
    `contracts.sliceStaker.owner`.
-2. **The Kernel release**: `KernelUUPS`, `KernelImmutableECDSA`, then
-   `KernelFactory`, each by sending salt zero followed by its manifest
-   `init_code` to the CREATE2 deployer. EntryPoint v0.9 must already be
-   there.
+2. **The Kernel release and ZeroDev's modules**: `KernelUUPS`,
+   `KernelImmutableECDSA`, then `KernelFactory`, and each module in
+   `deployments/zerodev-modules.json`, each by sending salt zero followed by
+   its manifest `init_code` to the CREATE2 deployer. EntryPoint v0.9 must
+   already be there. ZeroDev deployed all of them on the supported chains.
 3. **The Slice Staker** (`bun run deploy:wallet-contracts` from the repository
    root does this before step 4): deploy it, then have the multisig call
    `approveFactory(KernelFactory, true)` and `stake(EntryPoint v0.9, delay)`
    with at least the chain policy's `sliceStaker.minimumStakeWei`, for at least
    its `minimumUnstakeDelaySec` (never under a day). Rerun the command, or
    `verify:chains`, to record the observed owner, approval and stake.
-4. **The Slice contracts and the ZeroDev modules Slice builds**:
-   `bun run deploy:wallet-contracts` deploys the ones missing and records their
-   runtime hashes.
+4. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
+   missing and records their runtime hashes, and those of ZeroDev's modules.
 
 A chain is admitted only with all of it recorded: `chainAdmission.ts` in
 `@slicekit/wallet` requires the Staker's runtime code, its recorded owner,

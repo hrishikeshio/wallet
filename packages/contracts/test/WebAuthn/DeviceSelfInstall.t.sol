@@ -927,10 +927,10 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         address owner = 0x2222222222222222222222222222222222222222;
         bytes4 id = 0xf2fd7058;
         KernelInstall[] memory installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(id, 0xb58fB922198a436c0C8f1119129B477FC4Bddb1D, "");
+        installs[0] = _policyInstall(id, 0xE9A3ebC4EDc81228129CD9c0c8DE62581AB197EE, "");
         installs[1] = _signerInstall(
             id,
-            0x7829d99a4aB98f61d2170f69d386A1f452141fc1,
+            0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e,
             abi.encode(
                 uint256(1), uint256(2), bytes32(0x1111111111111111111111111111111111111111111111111111111111111111)
             )
@@ -943,11 +943,11 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         // The digest the root passkey signs, with no chain id in its domain.
         assertEq(
             _anyChainInstallDigest(owner, _approvalNonce(id, 0), installs),
-            0x1a54380ba84123980a8b43b8ae9ec28fce8d8b023e72bd6b65cbf130427f1f56
+            0x27871002b12be35590fbb4c152a45d293e1ac906f9cc659a6a11a79c83dd4339
         );
         assertEq(
             _anyChainInstallDigest(owner, _approvalNonce(id, 1), installs),
-            0xa59819815b068b5401ae25bb6ef52a59fff977540d2881bdedc3a195ccd99b46
+            0xad8866dda8ad5a8b13571da60721fa6cf429036853bc8f162fffa42b434588fd
         );
         // The enabling operation's nonce, and the replayable form's.
         assertEq(
@@ -962,7 +962,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
             _approvalNonce(id, 0), installs, _filled(0xaa, 40), _permissionSignature(1, _filled(0xbb, 40))
         );
         assertEq(envelope.length, 1216);
-        assertEq(keccak256(envelope), 0x2b46cda971bf733d2277fda92903cdd305b8a0b17082afa0194736d70d11ffb1);
+        assertEq(keccak256(envelope), 0xb20c23cb34f1441c91c5506da7db0fccdf8322b4d2541f4717ca550951ecfe76);
     }
 
     function _filled(bytes1 value, uint256 length) private pure returns (bytes memory filled) {

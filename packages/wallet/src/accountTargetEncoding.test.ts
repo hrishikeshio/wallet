@@ -91,11 +91,11 @@ const full: SliceWalletAccountTarget = {
 const bareHash =
   "0x5019bbdf6acf7ffc755415eda470494db3011e8fd19b9a6fc1b6a3b4629206e9"
 const fullHash =
-  "0x063ddb5547e4eb71583e0df1bff08b0070e326795ef544a1e9d4f4e1f82521d0"
+  "0x1a1eb23c69d2002f39451e1059e49506b54aeece1131560c2396cb7f1d848892"
 
 describe("an account's target", () => {
   test("hashes as the contract tests hash it", () => {
-    expect(recovery.permissionId).toBe("0x68392e7e")
+    expect(recovery.permissionId).toBe("0x18b205c1")
     expect(hashSliceWalletAccountTarget(bare)).toBe(bareHash)
     expect(hashSliceWalletAccountTarget(full)).toBe(fullHash)
   })
@@ -120,7 +120,7 @@ describe("an account's target", () => {
     expect(canonical).toEqual({
       account,
       recovery: {
-        permissionId: "0x68392e7e",
+        permissionId: "0x18b205c1",
         recoveryGuardians: {
           guardians: [
             {
@@ -298,7 +298,7 @@ describe("a target's markers", () => {
       "0x035019bbdf6acf7ffc755415eda470494db3011e8fd19b9a"
     )
     expect(toHex(getSliceWalletAccountTargetKey(fullHash), { size: 24 })).toBe(
-      "0x03063ddb5547e4eb71583e0df1bff08b0070e326795ef544"
+      "0x031a1eb23c69d2002f39451e1059e49506b54aeece113156"
     )
     expect(
       buildSliceWalletAccountTargetMarkerCalls({
@@ -326,7 +326,7 @@ describe("a target's markers", () => {
       }).map(({ data }) => data)
     ).toEqual([
       "0x7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
-      "0x7adc576e000000000000000003063ddb5547e4eb71583e0df1bff08b0070e326795ef5440000000000000000000000000000000000000000000000000000000000000001"
+      "0x7adc576e0000000000000000031a1eb23c69d2002f39451e1059e49506b54aeece1131560000000000000000000000000000000000000000000000000000000000000001"
     ])
     expect(() => getSliceWalletAccountTargetKey("0x1234")).toThrow("32 bytes")
     expect(() =>

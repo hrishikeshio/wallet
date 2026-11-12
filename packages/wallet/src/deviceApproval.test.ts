@@ -167,7 +167,7 @@ describe("a device approval's typed data", () => {
       hashTypedData(
         buildSliceWalletDeviceApprovalTypedData({ account, credential })
       )
-    ).toBe("0x1a54380ba84123980a8b43b8ae9ec28fce8d8b023e72bd6b65cbf130427f1f56")
+    ).toBe("0x27871002b12be35590fbb4c152a45d293e1ac906f9cc659a6a11a79c83dd4339")
     expect(
       hashTypedData(
         buildSliceWalletDeviceApprovalTypedData({
@@ -176,7 +176,7 @@ describe("a device approval's typed data", () => {
           credential
         })
       )
-    ).toBe("0xa59819815b068b5401ae25bb6ef52a59fff977540d2881bdedc3a195ccd99b46")
+    ).toBe("0xad8866dda8ad5a8b13571da60721fa6cf429036853bc8f162fffa42b434588fd")
   })
 
   test("is not a chain's own approval of the same packages", () => {
@@ -222,7 +222,7 @@ describe("a device approval's typed data", () => {
     })
     expect(size(envelope)).toBe(1216)
     expect(keccak256(envelope)).toBe(
-      "0x2b46cda971bf733d2277fda92903cdd305b8a0b17082afa0194736d70d11ffb1"
+      "0xb20c23cb34f1441c91c5506da7db0fccdf8322b4d2541f4717ca550951ecfe76"
     )
   })
 })

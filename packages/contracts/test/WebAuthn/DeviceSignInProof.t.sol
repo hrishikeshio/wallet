@@ -429,11 +429,11 @@ contract DeviceSignInProofTest is KernelV4Harness {
     ///      0xf2fd7058, key coordinates 1 and 2) and both assertions are placeholders; the modules
     ///      and the helper are at the addresses Slice's manifest pins.
     function testTheWalletSdksSignInProofEncodingIsTheOneTheVerifiersTake() public view {
-        address owner = 0x2e2f84d6c2993c514a4C7fEb3232C4A432057939;
+        address owner = 0xC02126271C0e63CbC71A909186f7332F85b6e452;
         bytes4 id = 0xf2fd7058;
         KernelInstall[] memory creation = new KernelInstall[](1);
         creation[0] = _rootInstall(
-            0xBe35d48B4656e2B708BfaA81A9fd39FEe9652e03,
+            0x0E46Cd44F512E9B8be4D7fA72a2657Fbf8EE7Ca0,
             abi.encode(
                 uint256(3), uint256(4), bytes32(0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
             )
@@ -444,10 +444,10 @@ contract DeviceSignInProofTest is KernelV4Harness {
         Approval memory approval;
         approval.nonce = uint256(_approvalKey(id)) << 64;
         approval.installs = new KernelInstall[](2);
-        approval.installs[0] = _policyInstall(id, 0xb58fB922198a436c0C8f1119129B477FC4Bddb1D, "");
+        approval.installs[0] = _policyInstall(id, 0xE9A3ebC4EDc81228129CD9c0c8DE62581AB197EE, "");
         approval.installs[1] = _signerInstall(
             id,
-            0x7829d99a4aB98f61d2170f69d386A1f452141fc1,
+            0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e,
             abi.encode(
                 uint256(1), uint256(2), bytes32(0x1111111111111111111111111111111111111111111111111111111111111111)
             )
@@ -460,12 +460,12 @@ contract DeviceSignInProofTest is KernelV4Harness {
         bytes memory throughHelper =
             _wrap(0x2A0937A0b159B78E0c28944d98a96685882E9c40, _compressedFor(creation, 0, approval), signature);
         assertEq(throughHelper.length, 1280);
-        assertEq(keccak256(throughHelper), 0x9896f4c761ada06bffc1695b8db72ee866e1c7c87f87cf69fcf5e44a91842fee);
+        assertEq(keccak256(throughHelper), 0x325dcc5e8d965acc5493ee9fe375a335570c02700e45ed9fb8ef21f4b457000c);
 
         // To the account itself: the hand-in alone.
         bytes memory toTheAccount = _wrap(owner, _handIn(approval), signature);
         assertEq(toTheAccount.length, 2176);
-        assertEq(keccak256(toTheAccount), 0xd3d2e29bf6040fb354e58966975c2d449f1456c3568bd09bbb87bc6ffe65a21c);
+        assertEq(keccak256(toTheAccount), 0xa924f663c9f3d16a38d988a6a8feebef1ac4836fb0e421085de548df88a3fa07);
     }
 
     /// @dev Bytes in the WebAuthn modules' assertion encoding, signed by no one.

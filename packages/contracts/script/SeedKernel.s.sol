@@ -6,13 +6,6 @@ import {Erc6492BootstrapFactory} from "../src/factories/Erc6492BootstrapFactory.
 import {SlicerRegistryPolicy} from "../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../src/policies/TimelockPolicy.sol";
 import {WeightedP256Signer} from "../src/signers/WeightedP256Signer.sol";
-import {WeightedECDSASigner} from "../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
-import {WebAuthnSigner} from "../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {WebAuthnValidator} from "../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
-import {SudoPolicy} from "../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
-import {CallPolicy} from "../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
-import {RateLimitPolicy} from "../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
-import {TimestampPolicy} from "../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {DenySignaturePolicy} from "../src/policies/DenySignaturePolicy.sol";
 import {AuthorizationRevocationRegistry} from "../src/registries/AuthorizationRevocationRegistry.sol";
 import {DelegationVerifier} from "../src/verification/DelegationVerifier.sol";
@@ -34,13 +27,15 @@ abstract contract SeedHelpers is Script {
 /// @notice Reproduces the Kernel v4 release Slice pins on local Anvil chains.
 /// Core initcode is read from the release manifest that
 /// packages/contracts/scripts/build-kernel-release.sh builds from ZeroDev's
-/// commit c960b42d2ed4adb0d5328f6e762962debdf8e57a. Every contract Slice builds
-/// for wallets (its modules, the vendored ZeroDev ones, the authorization
-/// revocation registry and the delegation verifier) is deployed from this
-/// project's source under the salts its deployment scripts use, so local
-/// chains need no other wallet seed. Infrastructure Slice does not build
-/// (EntryPoint, its SenderCreator, Multicall3, the CREATE2 deployer and the
-/// P-256 verifiers) is copied from Base.
+/// commit c960b42d2ed4adb0d5328f6e762962debdf8e57a. ZeroDev's modules are
+/// deployed from deployments/zerodev-modules.json, the exact init code of
+/// ZeroDev's deployments, at their addresses. Every contract Slice builds for
+/// wallets (its modules, the authorization revocation registry and the
+/// delegation verifier) is deployed from this project's source under the salts
+/// its deployment scripts use, so local chains need no other wallet seed.
+/// Infrastructure Slice does not build (EntryPoint, its SenderCreator,
+/// Multicall3, the CREATE2 deployer and the P-256 verifiers) is copied from
+/// Base.
 /// Slice's Staker (the vendored src/Staker.sol) is deployed with Anvil's first
 /// account as its owner, which approves KernelFactory and stakes, as on a
 /// public chain.
@@ -63,7 +58,21 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         vm.startBroadcast();
         (bool success,) = CREATE2_FACTORY.call(bytes.concat(bytes32(0), initCode));
         vm.stopBroadcast();
-        require(success && expected.code.length != 0, "Kernel v4 CREATE2 deployment failed");
+        require(success && expected.code.length != 0, "Pinned CREATE2 deployment failed");
+    }
+
+    /// @dev ZeroDev's modules: each manifest init code, sent to the CREATE2 deployer with salt zero, lands where
+    ///      ZeroDev deployed it on every public chain.
+    function _deployZeroDevModules() private {
+        string memory manifest = vm.readFile("deployments/zerodev-modules.json");
+        for (uint256 i = 0; vm.keyExistsJson(manifest, string.concat(".contracts[", vm.toString(i), "]")); i++) {
+            string memory entry = string.concat(".contracts[", vm.toString(i), "]");
+            _deployReleaseContract(
+                manifest,
+                string.concat(entry, ".init_code"),
+                vm.parseJsonAddress(manifest, string.concat(entry, ".expected_address"))
+            );
+        }
     }
 
     /// @dev Deploys `initCode` under `keccak256(saltLabel)`, as the deployment scripts do.
@@ -116,13 +125,7 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         _deployLocalContract("slice.kernel.timelock-policy.v1", type(TimelockPolicy).creationCode);
         _deployLocalContract("slice.kernel.slicer-registry-policy.v1", type(SlicerRegistryPolicy).creationCode);
         _deployLocalContract("slice.kernel.erc6492-bootstrap-factory.v1", type(Erc6492BootstrapFactory).creationCode);
-        _deployLocalContract("slice.kernel.weighted-ecdsa-signer.v1", type(WeightedECDSASigner).creationCode);
-        _deployLocalContract("slice.kernel.webauthn-validator.v1", type(WebAuthnValidator).creationCode);
-        _deployLocalContract("slice.kernel.webauthn-signer.v1", type(WebAuthnSigner).creationCode);
-        _deployLocalContract("slice.kernel.sudo-policy.v1", type(SudoPolicy).creationCode);
-        _deployLocalContract("slice.kernel.call-policy.v1", type(CallPolicy).creationCode);
-        _deployLocalContract("slice.kernel.timestamp-policy.v1", type(TimestampPolicy).creationCode);
-        _deployLocalContract("slice.kernel.rate-limit-policy.v1", type(RateLimitPolicy).creationCode);
+        _deployZeroDevModules();
         _deployLocalContract("slice.kernel.deny-signature-policy.v1", type(DenySignaturePolicy).creationCode);
         _deployLocalContract(
             "slice.kernel.authorization-revocation-registry.v1", type(AuthorizationRevocationRegistry).creationCode

@@ -11,7 +11,7 @@ import {
 } from "./nonce"
 
 const permissionId = "0xf2fd7058" as const
-const validator = "0x7829d99a4aB98f61d2170f69d386A1f452141fc1" as const
+const validator = "0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e" as const
 
 const modeOf = (key: bigint) => decodeKernelNonce(key << 64n).validationMode
 

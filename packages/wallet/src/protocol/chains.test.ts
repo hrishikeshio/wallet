@@ -89,7 +89,7 @@ describe("Slice Wallet chain manifest", () => {
     ).toThrow()
   })
 
-  test("de-admits authorities while Kernel runtime evidence is missing", () => {
+  test("de-admits authorities while Slice's module and Staker runtime evidence is missing", () => {
     const base = getSliceWalletChainPolicy(8453)
 
     expect(base.authorityAdmission).toEqual({
@@ -97,19 +97,34 @@ describe("Slice Wallet chain manifest", () => {
       generic: false,
       management: false
     })
-    // The ZeroDev modules Slice builds from source have no runtime until
-    // Slice deploys them.
-    expect(base.contracts.timestampPolicy.runtimeCodeHash).toBeNull()
-    expect(base.contracts.rateLimitPolicy.runtimeCodeHash).toBeNull()
-    expect(base.contracts.callPolicy.runtimeCodeHash).toBeNull()
-    expect(base.contracts.webAuthnRootValidator.runtimeCodeHash).toBeNull()
-    expect(base.contracts.weightedEcdsaSigner.runtimeCodeHash).toBeNull()
+    // The wallets use ZeroDev's own deployments of its modules, recorded on
+    // every chain.
+    const zeroDevModules = {
+      callPolicy: "0x9a52283276A0ec8740DF50bF01B28A80D880eaf2",
+      rateLimitPolicy: "0xf63d4139B25c836334edD76641356c6b74C86873",
+      sudoPolicy: "0xE9A3ebC4EDc81228129CD9c0c8DE62581AB197EE",
+      timestampPolicy: "0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F",
+      webAuthnRootValidator: "0x0E46Cd44F512E9B8be4D7fA72a2657Fbf8EE7Ca0",
+      webAuthnSigner: "0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e",
+      weightedEcdsaSigner: "0x83453930B2e93e624341ba3AAA53c8275b9f01c7"
+    } as const
+    for (const [name, address] of Object.entries(zeroDevModules)) {
+      const contract = base.contracts[name as keyof typeof zeroDevModules]
+      expect(contract.address).toBe(address)
+      expect(contract.runtimeCodeHash).not.toBeNull()
+    }
+    // Slice's own modules have no runtime until Slice deploys them.
     expect(base.contracts.weightedP256Signer.runtimeCodeHash).toBeNull()
     expect(base.contracts.timelockPolicy.runtimeCodeHash).toBeNull()
     expect(base.contracts.slicerRegistryPolicy.runtimeCodeHash).toBeNull()
+    expect(base.contracts.denySignaturePolicy.runtimeCodeHash).toBeNull()
+    expect(base.contracts.erc6492BootstrapFactory.runtimeCodeHash).toBeNull()
+    // ZeroDev deployed the Kernel release at its CREATE2 addresses on every
+    // chain (2026-11-11).
     expect(base.contracts.kernelFactory.initCodeHash).not.toBeNull()
-    expect(base.contracts.kernelFactory.runtimeCodeHash).toBeNull()
-    expect(base.contracts.kernelImplementation.runtimeCodeHash).toBeNull()
+    expect(base.contracts.kernelFactory.runtimeCodeHash).not.toBeNull()
+    expect(base.contracts.kernelImplementation.runtimeCodeHash).not.toBeNull()
+    expect(base.contracts.kernelImmutableEcdsa.runtimeCodeHash).not.toBeNull()
     // The Slice Staker's owner fixes its address; it has no runtime until
     // Slice deploys it.
     expect(base.contracts.sliceStaker.owner).not.toBeNull()

@@ -33,7 +33,7 @@ import {
 } from "./recoveryGuardians"
 import type { SliceWalletRecoveryGuardians } from "./types/recovery"
 
-const signerModule = "0x092edb7a5cb65725e3e78452c1C79B13d7B4f32a"
+const signerModule = "0x83453930B2e93e624341ba3AAA53c8275b9f01c7"
 const account = getAddress("0x000000000000000000000000000000000000acc0")
 const permissionId = "0x5ec0e7ed"
 const replayableNonce =
@@ -162,10 +162,10 @@ describe("recovery guardians", () => {
     // the same inputs on chain 8453; the Foundry suite checks those against
     // the deployed signer through Kernel and EntryPoint.
     expect(hashTypedData(approval())).toBe(
-      "0xa72932de03b57586871ea26e95e94b1c95e45c3c9afdc97821fd581d71dd4730"
+      "0x1e2ec28b60b4acfb6d4e1ad586100292ba74e3a17f7df9475be02767d2259701"
     )
     expect(hashTypedData(approval(chainBoundNonce))).toBe(
-      "0x95a048630431e898be12ccbaa637716a41f2625da9640b81d0ea7633be2b3442"
+      "0xba7efa219fd4451fd31ba35fb5b2495c4c403e69175d6bf0faa33c8063f5e5e1"
     )
     const epochTwo = (replayable: boolean) =>
       getSliceWalletRecoveryFinalizationTypedData({
@@ -176,10 +176,10 @@ describe("recovery guardians", () => {
         userOperationHash: operationHash
       })
     expect(hashTypedData(epochTwo(true))).toBe(
-      "0xcfeec1cfe01d5a0a4e307f459316c057c2637699b47a8f1ec102fb30f644a22b"
+      "0xc437720f2643c26fb409f170f187b9cc867d0f8d54308ee1757e641f883f1e74"
     )
     expect(hashTypedData(epochTwo(false))).toBe(
-      "0xea4417f9b57e7e5439382b49a079c6655a8eba7d796994b65afb57578328eb3e"
+      "0x2211d28164cee4093f268d635fd93508e81609e9ba73809b37e52354aa112be7"
     )
   })
 
@@ -200,7 +200,7 @@ describe("recovery guardians", () => {
     const signature = await alice.signTypedData(approval())
     // Foundry's vm.sign of the same digest with the same key.
     expect(signature).toBe(
-      "0xb81eda7060375ed0e12d3a4308c17b4ceda801769cee065c18bef857b6288f7f4a81ff1eaace784f0ba727215036a268d8d1d29c71feb033c226c84bbb5bbd201c"
+      "0x786384cb383d05f5a0b20a2f0c2ecb0b32c6081bd1cb6555d7e1c8fb47aeb2ed2a8298fd86fe703fefffd9e0fd6318f5ba06e18b87ea4b7221b469f99f550bfc1b"
     )
     const { r, s, yParity } = parseSignature(signature)
     const yParityForm = concat([r, s, toHex(yParity as number, { size: 1 })])
