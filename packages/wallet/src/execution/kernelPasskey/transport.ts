@@ -23,7 +23,7 @@ import {
   isSliceIdSponsorshipPaused,
   isSliceWalletPaymasterFailure,
   keepSliceIdSponsorshipPause
-} from "../../protocol/execution/utils/slicePaymasterFailure"
+} from "../../protocol/execution/utils/sliceIdSponsorship"
 import type {
   CreateSliceKernelPasskeyTransportParameters,
   SliceAccountClientCall,

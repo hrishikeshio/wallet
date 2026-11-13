@@ -41,6 +41,10 @@ export * from "./permissionSigners"
 export * from "./protocol/accountTarget"
 export * from "./protocol/accountTargetMarkers"
 export * from "./protocol/devicePermission"
+export {
+  isSliceIdSponsorshipPaused,
+  withSliceIdSponsorship
+} from "./protocol/execution/utils/sliceIdSponsorship"
 export { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
 export * from "./recovery"
 export * from "./recoveryCode"

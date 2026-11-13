@@ -13,11 +13,7 @@ import {
   type UserOperation
 } from "viem/account-abstraction"
 import { normalizeSliceWalletUserOperation } from "../protocol/execution/utils/normalizeUserOperation"
-import {
-  isSliceIdSponsorshipPaused,
-  isSliceWalletPaymasterFailure,
-  keepSliceIdSponsorshipPause
-} from "../protocol/execution/utils/slicePaymasterFailure"
+import { withSliceIdSponsorship } from "../protocol/execution/utils/sliceIdSponsorship"
 import type { SliceWalletRequestPaymasterService } from "../types/bundler"
 
 export const createSliceWalletAccountBundler = ({
@@ -43,61 +39,41 @@ export const createSliceWalletAccountBundler = ({
 }) => {
   if (account.entryPoint.version !== "0.9")
     throw new Error("Slice wallet preparation requires EntryPoint 0.9.")
-  // Slice ID's own paymaster, when the request names none of its own, and not
-  // while it says it sponsors nothing on this chain: then the operation goes
-  // unsponsored at once.
+  // Slice ID's own paymaster, when the request names none of its own.
   const sliceIdPaymasterUrl =
-    paymasterService?.url === undefined &&
-    defaultPaymasterUrl !== undefined &&
-    !isSliceIdSponsorshipPaused(defaultPaymasterUrl)
-      ? defaultPaymasterUrl
-      : undefined
-  const paymasterUrl = paymasterService?.url ?? sliceIdPaymasterUrl
-  const paymasterClient =
-    paymasterUrl === undefined
-      ? undefined
-      : createPaymasterClient({ transport: transportForUrl(paymasterUrl) })
-  const bundler = createBundlerClient({
+    paymasterService?.url === undefined ? defaultPaymasterUrl : undefined
+  const unsponsored = createBundlerClient({
     account,
     chain,
     client,
-    ...(paymasterClient === undefined ? {} : { paymaster: paymasterClient }),
-    ...(paymasterClient === undefined || paymasterService?.context === undefined
-      ? {}
-      : { paymasterContext: paymasterService.context.value }),
     transport: transportForUrl(bundlerUrl)
   })
-  const unsponsored =
-    sliceIdPaymasterUrl === undefined
-      ? undefined
+  const paymasterUrl = paymasterService?.url ?? sliceIdPaymasterUrl
+  const bundler =
+    paymasterUrl === undefined
+      ? unsponsored
       : createBundlerClient({
           account,
           chain,
           client,
+          paymaster: createPaymasterClient({
+            transport: transportForUrl(paymasterUrl)
+          }),
+          ...(paymasterService?.context === undefined
+            ? {}
+            : { paymasterContext: paymasterService.context.value }),
           transport: transportForUrl(bundlerUrl)
         })
-  // Slice ID sponsors what it can. Where its paymaster doesn't (an operation
-  // its policy refuses, or no provider serving it yet), the account pays its
-  // own gas. The paymaster answers before anything is signed, so the
-  // operation is prepared again without it, and a pause the answer names
-  // spares the next operations the request. An app's own paymaster is never
-  // dropped this way.
-  const sponsoredWherePossible = async <Result>(
+  // Slice ID sponsors what it can and the account pays the rest
+  // (`withSliceIdSponsorship`); an app's own paymaster is used as named.
+  const sponsoredWherePossible = <Result>(
     run: (client: typeof bundler) => Promise<Result>
-  ) => {
-    try {
-      return await run(bundler)
-    } catch (error) {
-      if (
-        unsponsored === undefined ||
-        sliceIdPaymasterUrl === undefined ||
-        !isSliceWalletPaymasterFailure(error, sliceIdPaymasterUrl)
-      )
-        throw error
-      keepSliceIdSponsorshipPause(error, sliceIdPaymasterUrl)
-      return run(unsponsored)
-    }
-  }
+  ) =>
+    paymasterService?.url !== undefined
+      ? run(bundler)
+      : withSliceIdSponsorship(sliceIdPaymasterUrl, (url) =>
+          run(url === undefined ? unsponsored : bundler)
+        )
   return bundler.extend(() => ({
     prepareUserOperation: async (
       parameters: Parameters<typeof bundler.prepareUserOperation>[0]

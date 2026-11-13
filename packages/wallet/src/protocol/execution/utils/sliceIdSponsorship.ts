@@ -83,3 +83,28 @@ export const keepSliceIdSponsorshipPause = (
     now + Math.min(seconds * 1000, maximumPauseMs)
   )
 }
+
+/**
+ * Runs `run` with Slice ID's paymaster at `paymasterUrl`, and again without
+ * one where that paymaster sponsors nothing (an operation its policy
+ * refuses, or no provider serving the chain yet): the account then pays its
+ * own gas. A paymaster answers while the operation is prepared, before it is
+ * signed, so `run` prepares from scratch and may sign and send. While a
+ * pause the paymaster named lasts, `run` goes unsponsored at once. Without a
+ * paymaster URL, `run` goes unsponsored. Only Slice ID's paymaster is meant
+ * here: an app's own paymaster is never dropped.
+ */
+export const withSliceIdSponsorship = async <Result>(
+  paymasterUrl: string | undefined,
+  run: (paymasterUrl: string | undefined) => Promise<Result>
+): Promise<Result> => {
+  if (paymasterUrl === undefined || isSliceIdSponsorshipPaused(paymasterUrl))
+    return run(undefined)
+  try {
+    return await run(paymasterUrl)
+  } catch (error) {
+    if (!isSliceWalletPaymasterFailure(error, paymasterUrl)) throw error
+    keepSliceIdSponsorshipPause(error, paymasterUrl)
+    return run(undefined)
+  }
+}
