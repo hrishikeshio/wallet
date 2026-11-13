@@ -236,4 +236,25 @@ describe("canonical Slice Wallet config", () => {
       })
     ).toThrow("requires loopback transports")
   })
+
+  test("sends Anvil's operations to Slice ID's bundler on the local registry unless the app names one", () => {
+    Reflect.set(globalThis, serviceOriginsHook, {
+      id: "https://localhost:3003",
+      registry: "http://localhost:3004"
+    })
+    const { bundlerUrl: _bundlerUrl, ...rpcOnly } =
+      localParameters.transports[31337]
+    expect(
+      resolveCanonicalSliceWalletConfig({
+        ...localParameters,
+        transports: { 31337: rpcOnly }
+      }).chains[0]?.bundlerUrl
+    ).toBe("http://localhost:3004/v1/wallet-rpc/31337/bundler")
+    expect(() =>
+      resolveCanonicalSliceWalletConfig({
+        ...localParameters,
+        transports: { 31337: { bundlerUrl: "http://localhost:4337" } }
+      })
+    ).toThrow("requires an explicit loopback RPC")
+  })
 })
