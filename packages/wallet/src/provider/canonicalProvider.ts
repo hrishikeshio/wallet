@@ -12,9 +12,12 @@ export const createSliceWalletProvider = (
   const config = resolveCanonicalSliceWalletConfig(parameters)
   return createSliceWalletProviderInternal({
     ...config,
+    // The app's own transport for a chain, unless it named that chain's RPC.
     chains: config.chains.map((chainConfig) => {
-      const rpcTransport = integrations.chainTransports?.[chainConfig.chain.id]
-      return rpcTransport === undefined
+      const chainId = chainConfig.chain.id
+      const rpcTransport = integrations.chainTransports?.[chainId]
+      return rpcTransport === undefined ||
+        parameters?.transports?.[chainId]?.rpcUrl !== undefined
         ? chainConfig
         : { ...chainConfig, rpcTransport }
     }),

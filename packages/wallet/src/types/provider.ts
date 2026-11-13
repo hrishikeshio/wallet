@@ -122,7 +122,8 @@ export type SliceWalletProviderIntegrations = {
   /**
    * The app's own transport for each chain, as wagmi holds it (the Slice ID
    * connector passes wagmi's). The wallet reads that chain through it in
-   * place of an RPC URL.
+   * place of the default RPC; an `rpcUrl` the app names for the chain in
+   * `transports` takes precedence.
    */
   chainTransports?: Readonly<Record<number, Transport>>
   /** Optional HTTP client shared by registry, RPC, bundler and paymaster requests. */

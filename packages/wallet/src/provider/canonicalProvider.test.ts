@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { numberToHex } from "viem"
-import { anvil } from "viem/chains"
+import { custom, numberToHex } from "viem"
+import { anvil, base } from "viem/chains"
 import { createSliceWalletProvider } from "./canonicalProvider"
 
 const serviceOriginsHook = Symbol.for("slice.serviceOrigins")
@@ -60,6 +60,73 @@ describe("canonical Slice Wallet provider", () => {
       })
     } finally {
       provider.destroy()
+      if (previousWindow)
+        Object.defineProperty(globalThis, "window", previousWindow)
+      else Reflect.deleteProperty(globalThis, "window")
+      if (previousDocument)
+        Object.defineProperty(globalThis, "document", previousDocument)
+      else Reflect.deleteProperty(globalThis, "document")
+    }
+  })
+  test("reads through the app's chain transport unless the app names the chain's RPC", async () => {
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
+    const previousDocument = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "document"
+    )
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { location: { origin: "https://app.example" } }
+    })
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: {}
+    })
+    const transportMethods: string[] = []
+    const appTransport = custom({
+      request: async ({ method }) => {
+        transportMethods.push(method)
+        return "0x7"
+      }
+    })
+    const fetchedUrls: string[] = []
+    const fetchImpl: typeof fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        fetchedUrls.push(new Request(input, init).url)
+        return Response.json({ jsonrpc: "2.0", id: 1, result: "0x2a" })
+      },
+      { preconnect: () => {} }
+    )
+    const withAppTransport = createSliceWalletProvider(
+      { chainIds: [base.id] },
+      { chainTransports: { [base.id]: appTransport }, fetch: fetchImpl }
+    )
+    const withNamedRpc = createSliceWalletProvider(
+      {
+        chainIds: [anvil.id],
+        transports: {
+          [anvil.id]: {
+            rpcUrl: "http://localhost:8545",
+            bundlerUrl: "http://localhost:4337"
+          }
+        }
+      },
+      { chainTransports: { [anvil.id]: appTransport }, fetch: fetchImpl }
+    )
+    try {
+      expect(
+        await withAppTransport.request({ method: "eth_blockNumber" })
+      ).toBe("0x7")
+      expect(transportMethods).toEqual(["eth_blockNumber"])
+      expect(fetchedUrls).toEqual([])
+      expect(await withNamedRpc.request({ method: "eth_blockNumber" })).toBe(
+        "0x2a"
+      )
+      expect(transportMethods).toEqual(["eth_blockNumber"])
+      expect(fetchedUrls).toEqual(["http://localhost:8545/"])
+    } finally {
+      withAppTransport.destroy()
+      withNamedRpc.destroy()
       if (previousWindow)
         Object.defineProperty(globalThis, "window", previousWindow)
       else Reflect.deleteProperty(globalThis, "window")
