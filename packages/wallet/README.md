@@ -184,7 +184,7 @@ The browser key is a non-extractable P-256 key isolated by exact origin, account
 }
 ```
 
-On a chain where Slice ID sponsors operations, it also returns `sliceSponsorship: { supported: true }`: a `paymasterService` request without a URL goes to Slice ID's own paymaster.
+On a chain where Slice ID sponsors operations, it also returns `sliceSponsorship: { supported: true }`: a `paymasterService` request without a URL goes to Slice ID's own paymaster. Where that paymaster sponsors nothing, the operation goes unsponsored and the account pays its own gas; a paymaster the app names is never dropped.
 
 This is separate from the `atomic` EIP-5792 capability. A wallet may support EIP-5792 without supporting Slice permissions or promptless execution. The typed actions check `slicePermissions` and throw `SliceWalletPermissionUnsupportedWalletError` with code `SLICE_PERMISSIONS_UNSUPPORTED` when it is absent, including when the wallet does not implement capability discovery. Provider errors otherwise retain their numeric EIP-1193/Slice codes, including `-32602` for invalid input, `4100` for a disconnected account, `4200` for an unsupported method, and `4901`/`4902` for chain errors.
 

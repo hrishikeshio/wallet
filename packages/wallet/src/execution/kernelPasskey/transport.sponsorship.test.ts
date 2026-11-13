@@ -1,0 +1,171 @@
+import { describe, expect, it, mock } from "bun:test"
+import {
+  type Address,
+  createPublicClient,
+  type Hex,
+  http,
+  RpcRequestError
+} from "viem"
+import type { UserOperation } from "viem/account-abstraction"
+import { base } from "viem/chains"
+import { getSliceWalletPaymasterUrl } from "../../protocol/chains"
+import { sliceKernelPasskeyBackend } from "../../protocol/execution"
+import type { SliceWalletKernelAccount } from "../../types/account"
+import type {
+  SliceKernelPasskeyBundlerClient,
+  SliceKernelPasskeyPaymasterClient,
+  SliceKernelPasskeySendUserOperationParameters
+} from "../../types/accountClient"
+import { createSliceKernelPasskeyTransport } from "./transport"
+
+const accountAddress: Address = "0x0000000000000000000000000000000000000001"
+const call = {
+  data: "0x1234",
+  to: "0x0000000000000000000000000000000000000003",
+  value: 0n
+} satisfies { data: Hex; to: Address; value: bigint }
+const userOperationHash = `0x${"aa".repeat(32)}` as Hex
+const client = createPublicClient({
+  chain: base,
+  transport: http("https://base.test")
+})
+const sliceIdPaymasterUrl = getSliceWalletPaymasterUrl(base.id) ?? ""
+const appPaymasterUrl = "https://shop.test/api/paymaster"
+const account = { address: accountAddress } as never as SliceWalletKernelAccount
+const paymaster = {
+  getPaymasterData: mock(async () => ({ paymasterAndData: "0x" as Hex })),
+  getPaymasterStubData: mock(async () => ({ paymasterAndData: "0x" as Hex }))
+} satisfies SliceKernelPasskeyPaymasterClient
+const refusedBy = (url: string) =>
+  new RpcRequestError({
+    body: { id: 1, jsonrpc: "2.0", method: "pm_getPaymasterStubData" },
+    error: {
+      code: -32000,
+      message: "No Slice ID paymaster sponsors this operation"
+    },
+    url
+  })
+const request = (paymasterUrl: string) => ({
+  account: accountAddress,
+  backend: sliceKernelPasskeyBackend,
+  calls: [call],
+  chainId: base.id,
+  paymasterUrl
+})
+const receipt = async () => ({
+  receipt: { transactionHash: `0x${"bb".repeat(32)}` as Hex },
+  success: true
+})
+
+describe("Slice account sponsorship", () => {
+  it("names Slice ID's paymaster on Base", () => {
+    expect(sliceIdPaymasterUrl).toStartWith("https://")
+  })
+
+  it("sends unsponsored where Slice ID's paymaster sponsors nothing", async () => {
+    const sendUserOperation = mock(
+      async (
+        parameters: SliceKernelPasskeySendUserOperationParameters
+      ): Promise<Hex> => {
+        if (parameters.paymaster !== undefined)
+          throw refusedBy(sliceIdPaymasterUrl)
+        return userOperationHash
+      }
+    )
+    const transport = createSliceKernelPasskeyTransport({
+      account,
+      bundlerUrl: "https://shop.test/api/bundler",
+      client,
+      createBundlerClient: () =>
+        ({
+          sendUserOperation,
+          waitForUserOperationReceipt: receipt
+        }) satisfies SliceKernelPasskeyBundlerClient,
+      createPaymasterClient: () => paymaster
+    })
+
+    expect(await transport.submitCalls(request(sliceIdPaymasterUrl))).toEqual({
+      executionId: userOperationHash
+    })
+    expect(sendUserOperation).toHaveBeenCalledTimes(2)
+    expect(sendUserOperation.mock.calls[1]?.[0]).toEqual({
+      account,
+      calls: [call]
+    })
+  })
+
+  it("prepares again without Slice ID's paymaster before signing", async () => {
+    const signUserOperation = mock(async () => "0x1234" as Hex)
+    const prepareUserOperation = mock(
+      async (parameters: { paymaster?: unknown }) => {
+        if (parameters.paymaster !== undefined)
+          throw refusedBy(sliceIdPaymasterUrl)
+        return {
+          callData: "0x1234",
+          callGasLimit: 1n,
+          maxFeePerGas: 1n,
+          maxPriorityFeePerGas: 1n,
+          nonce: 0n,
+          preVerificationGas: 1n,
+          sender: accountAddress,
+          signature: "0x",
+          verificationGasLimit: 1n
+        } satisfies UserOperation<"0.9">
+      }
+    )
+    const sendPreparedUserOperation = mock(
+      async (operation: UserOperation<"0.9">): Promise<Hex> => {
+        expect(operation.paymaster).toBeUndefined()
+        expect(operation.signature).toBe("0x1234")
+        return userOperationHash
+      }
+    )
+    const transport = createSliceKernelPasskeyTransport({
+      account: {
+        address: accountAddress,
+        signUserOperation
+      } as never as SliceWalletKernelAccount,
+      bundlerUrl: "https://shop.test/api/bundler",
+      client,
+      createBundlerClient: () =>
+        ({
+          prepareUserOperation,
+          sendPreparedUserOperation,
+          sendUserOperation: async () => {
+            throw new Error("Prepared submission must be used.")
+          },
+          waitForUserOperationReceipt: receipt
+        }) satisfies SliceKernelPasskeyBundlerClient,
+      createPaymasterClient: () => paymaster
+    })
+
+    expect(await transport.submitCalls(request(sliceIdPaymasterUrl))).toEqual({
+      executionId: userOperationHash
+    })
+    expect(prepareUserOperation).toHaveBeenCalledTimes(2)
+    expect(signUserOperation).toHaveBeenCalledTimes(1)
+    expect(sendPreparedUserOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it("never drops a paymaster the app names", async () => {
+    const sendUserOperation = mock(async (): Promise<Hex> => {
+      throw refusedBy(appPaymasterUrl)
+    })
+    const transport = createSliceKernelPasskeyTransport({
+      account,
+      bundlerUrl: "https://shop.test/api/bundler",
+      client,
+      createBundlerClient: () =>
+        ({
+          sendUserOperation,
+          waitForUserOperationReceipt: receipt
+        }) satisfies SliceKernelPasskeyBundlerClient,
+      createPaymasterClient: () => paymaster
+    })
+
+    await expect(
+      transport.submitCalls(request(appPaymasterUrl))
+    ).rejects.toThrow()
+    expect(sendUserOperation).toHaveBeenCalledTimes(1)
+  })
+})

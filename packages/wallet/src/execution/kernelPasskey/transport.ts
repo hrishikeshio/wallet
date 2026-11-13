@@ -3,29 +3,24 @@ import {
   BaseError,
   encodeAbiParameters,
   type Hex,
-  http,
   keccak256,
   parseAbiParameters,
   RpcRequestError,
   zeroAddress
 } from "viem"
-import {
-  createBundlerClient,
-  createPaymasterClient,
-  formatUserOperationRequest,
-  type PrepareUserOperationParameterType,
-  type SmartAccount,
-  type UserOperation
+import type {
+  PrepareUserOperationParameterType,
+  SmartAccount,
+  UserOperation
 } from "viem/account-abstraction"
 import { base } from "viem/chains"
+import { getSliceWalletPaymasterUrl } from "../../protocol/chains"
 import {
   normalizeSliceWalletUserOperation,
   sliceKernelPasskeyBackend
 } from "../../protocol/execution"
-import { sliceKernelConfig } from "../../protocol/index"
+import { isSliceWalletPaymasterFailure } from "../../protocol/execution/utils/slicePaymasterFailure"
 import type {
-  CreateSliceKernelPasskeyBundlerClient,
-  CreateSliceKernelPasskeyPaymasterClient,
   CreateSliceKernelPasskeyTransportParameters,
   SliceAccountClientCall,
   SliceAccountClientExecutionRequest,
@@ -35,6 +30,10 @@ import type {
 } from "../../types/accountClient"
 import { getSliceBundlerRetryReason } from "../utils/bundlerRejection"
 import { SliceAccountClientExecutionError } from "../utils/sliceAccountClient"
+import {
+  createDefaultSliceKernelPasskeyBundlerClient,
+  createDefaultSliceKernelPasskeyPaymasterClient
+} from "./clients"
 import { submitObservedUserOperation } from "./observedSubmission"
 
 type SliceKernelPasskeyPrepareUserOperationParameters = {
@@ -54,84 +53,6 @@ type SliceKernelPasskeyPrepareUserOperationParameters = {
 )
 
 const normalizeAddress = (address: string) => address.toLowerCase()
-
-const createDefaultSliceKernelPasskeyBundlerClient: CreateSliceKernelPasskeyBundlerClient =
-  ({ bundlerUrl, chain, client }) => {
-    const bundlerClient = createBundlerClient({
-      chain,
-      client,
-      transport: http(bundlerUrl)
-    })
-
-    return {
-      prepareUserOperation: (parameters) => {
-        const { account, paymaster, paymasterContext } = parameters
-        if (parameters.calls !== undefined) {
-          return bundlerClient.prepareUserOperation({
-            account,
-            calls: parameters.calls,
-            ...(paymaster === undefined ? {} : { paymaster }),
-            ...(paymasterContext === undefined ? {} : { paymasterContext })
-          }) as Promise<UserOperation<"0.9">>
-        }
-        return bundlerClient.prepareUserOperation({
-          account,
-          callData: parameters.callData,
-          ...(parameters.factory === undefined
-            ? {}
-            : { factory: parameters.factory }),
-          ...(parameters.factoryData === undefined
-            ? {}
-            : { factoryData: parameters.factoryData }),
-          nonce: parameters.nonce,
-          ...(parameters.parameters === undefined
-            ? {}
-            : { parameters: parameters.parameters }),
-          ...(paymaster === undefined ? {} : { paymaster }),
-          ...(paymasterContext === undefined ? {} : { paymasterContext })
-        }) as Promise<UserOperation<"0.9">>
-      },
-      sendPreparedUserOperation: (userOperation) =>
-        bundlerClient.request(
-          {
-            method: "eth_sendUserOperation",
-            params: [
-              formatUserOperationRequest(userOperation),
-              sliceKernelConfig.entryPoint
-            ]
-          },
-          { retryCount: 0 }
-        ),
-      sendUserOperation: async ({
-        account,
-        calls,
-        paymaster,
-        paymasterContext
-      }) =>
-        bundlerClient.sendUserOperation({
-          account,
-          calls,
-          ...(paymaster !== undefined ? { paymaster } : {}),
-          ...(paymasterContext === undefined ? {} : { paymasterContext })
-        }),
-      waitForUserOperationReceipt: ({ hash }) =>
-        bundlerClient.waitForUserOperationReceipt({ hash })
-    }
-  }
-
-const createDefaultSliceKernelPasskeyPaymasterClient: CreateSliceKernelPasskeyPaymasterClient =
-  ({ paymasterUrl }) => {
-    const paymasterClient = createPaymasterClient({
-      transport: http(paymasterUrl)
-    })
-
-    return {
-      getPaymasterData: (parameters) =>
-        paymasterClient.getPaymasterData(parameters),
-      getPaymasterStubData: (parameters) =>
-        paymasterClient.getPaymasterStubData(parameters)
-    }
-  }
 
 const assertSliceKernelExecutionRequest = ({
   account,
@@ -307,29 +228,51 @@ export const createSliceKernelPasskeyTransport = ({
       // Slice-controlled sponsorship is selected by the caller's chain
       // configuration. An explicit request-scoped ERC-7677 service remains
       // usable on every provisioned chain.
-      const paymasterUrl = request.paymasterUrl
-      const paymaster =
+      let paymasterUrl = request.paymasterUrl
+      let paymaster =
         paymasterUrl === undefined
           ? undefined
           : createPaymasterClient({ paymasterUrl })
-      const paymasterContext =
+      let paymasterContext =
         request.paymasterContext === undefined
           ? undefined
           : canonicalizePaymasterContext(request.paymasterContext)
+      // Slice ID sponsors what it can. Where its own paymaster doesn't (an
+      // operation its policy refuses, or no provider serving it yet), the
+      // account pays its own gas: the paymaster answers before anything is
+      // signed, so the operation is prepared again without it. Another
+      // paymaster the caller names is never dropped this way.
+      const dropsSliceIdSponsorship = (error: unknown) => {
+        if (
+          paymasterUrl === undefined ||
+          paymasterUrl !== getSliceWalletPaymasterUrl(chain.id) ||
+          !isSliceWalletPaymasterFailure(error, paymasterUrl)
+        )
+          return false
+        paymasterUrl = undefined
+        paymaster = undefined
+        paymasterContext = undefined
+        return true
+      }
       let userOperationHash: Hex
       if (
         bundlerClient.prepareUserOperation &&
         bundlerClient.sendPreparedUserOperation
       ) {
         let userOperation: UserOperation<"0.9">
-        try {
-          userOperation = await prepareAndSign({
+        const prepareAndSignCalls = () =>
+          prepareAndSign({
             account,
             calls: request.calls,
             ...(paymaster !== undefined ? { paymaster } : {}),
             ...(paymasterContext === undefined
               ? {}
               : { paymasterContext: paymasterContext.value })
+          })
+        try {
+          userOperation = await prepareAndSignCalls().catch((error) => {
+            if (!dropsSliceIdSponsorship(error)) throw error
+            return prepareAndSignCalls()
           })
         } catch (error) {
           throw toPreBroadcastExecutionError(
@@ -431,13 +374,18 @@ export const createSliceKernelPasskeyTransport = ({
           }
         }
       } else {
-        userOperationHash = await bundlerClient.sendUserOperation({
-          account,
-          calls: request.calls,
-          ...(paymaster !== undefined ? { paymaster } : {}),
-          ...(paymasterContext === undefined
-            ? {}
-            : { paymasterContext: paymasterContext.value })
+        const sendCalls = () =>
+          bundlerClient.sendUserOperation({
+            account,
+            calls: request.calls,
+            ...(paymaster !== undefined ? { paymaster } : {}),
+            ...(paymasterContext === undefined
+              ? {}
+              : { paymasterContext: paymasterContext.value })
+          })
+        userOperationHash = await sendCalls().catch((error) => {
+          if (!dropsSliceIdSponsorship(error)) throw error
+          return sendCalls()
         })
       }
       try {

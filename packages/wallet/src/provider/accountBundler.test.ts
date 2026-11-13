@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { createPublicClient, custom, type Hex, zeroAddress } from "viem"
+import { createPublicClient, custom, type Hex, http, zeroAddress } from "viem"
 import {
   entryPoint09Abi,
   entryPoint09Address,
@@ -103,5 +103,131 @@ describe("account bundler paymaster context", () => {
       new Set([context.canonicalJson])
     )
     expect(Object.isFrozen(context.value)).toBe(true)
+  })
+})
+
+describe("account bundler sponsorship", () => {
+  const sliceIdPaymaster =
+    "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster"
+  const appPaymaster = "https://shop.example/api/paymaster"
+  const operationHash = `0x${"11".repeat(32)}` as Hex
+  const setup = async () => {
+    const sent: Record<string, unknown>[] = []
+    const paymasterCalls: string[] = []
+    const fetchFn: typeof fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const request = new Request(input, init)
+        const body = (await request.json()) as {
+          id: number
+          method: string
+          params: Record<string, unknown>[]
+        }
+        if (request.url === sliceIdPaymaster || request.url === appPaymaster) {
+          paymasterCalls.push(request.url)
+          return Response.json(
+            {
+              error: {
+                code: -32000,
+                message: "No Slice ID paymaster sponsors this operation"
+              },
+              id: body.id,
+              jsonrpc: "2.0"
+            },
+            { status: 403 }
+          )
+        }
+        if (body.method !== "eth_sendUserOperation")
+          throw new Error(`Unexpected bundler RPC: ${body.method}`)
+        sent.push(body.params[0] ?? {})
+        return Response.json({
+          id: body.id,
+          jsonrpc: "2.0",
+          result: operationHash
+        })
+      },
+      { preconnect: () => {} }
+    )
+    const publicClient = createPublicClient({
+      chain: base,
+      transport: custom({
+        request: async ({ method }) => {
+          if (method === "eth_getCode") return "0x01"
+          throw new Error(`Unexpected node RPC: ${method}`)
+        }
+      })
+    })
+    const account = await toSmartAccount({
+      client: publicClient,
+      encodeCalls: async () => "0x",
+      entryPoint: {
+        abi: entryPoint09Abi,
+        address: entryPoint09Address,
+        version: "0.9"
+      },
+      getAddress: async () => zeroAddress,
+      getFactoryArgs: async () => ({}),
+      getNonce: async () => 0n,
+      getStubSignature: async () => "0x",
+      signMessage: async () => "0x",
+      signTypedData: async () => "0x",
+      signUserOperation: async () => "0x1234"
+    })
+    const bundlerFor = (
+      paymasterService?: Parameters<
+        typeof createSliceWalletAccountBundler
+      >[0]["paymasterService"]
+    ) =>
+      createSliceWalletAccountBundler({
+        account,
+        bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
+        chain: base,
+        client: publicClient,
+        defaultPaymasterUrl: sliceIdPaymaster,
+        ...(paymasterService === undefined ? {} : { paymasterService }),
+        transportForUrl: (url) => http(url, { fetchFn })
+      })
+    return { bundlerFor, paymasterCalls, sent }
+  }
+  const gas = {
+    callGasLimit: 1n,
+    maxFeePerGas: 2n,
+    maxPriorityFeePerGas: 1n,
+    preVerificationGas: 1n,
+    verificationGasLimit: 1n
+  }
+
+  it("sends unsponsored where Slice ID's paymaster sponsors nothing", async () => {
+    const { bundlerFor, paymasterCalls, sent } = await setup()
+
+    expect(
+      await bundlerFor().sendUserOperation({
+        calls: [{ to: zeroAddress, value: 0n }],
+        ...gas
+      })
+    ).toBe(operationHash)
+    expect(paymasterCalls).toEqual([sliceIdPaymaster])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.paymaster).toBeUndefined()
+    expect(sent[0]?.signature).toBe("0x1234")
+
+    const prepared = await bundlerFor({}).prepareUserOperation({
+      calls: [{ to: zeroAddress, value: 0n }],
+      ...gas
+    })
+    expect(prepared.paymaster).toBeUndefined()
+    expect(paymasterCalls).toEqual([sliceIdPaymaster, sliceIdPaymaster])
+  })
+
+  it("never drops a paymaster the app names", async () => {
+    const { bundlerFor, paymasterCalls, sent } = await setup()
+
+    await expect(
+      bundlerFor({ url: appPaymaster }).sendUserOperation({
+        calls: [{ to: zeroAddress, value: 0n }],
+        ...gas
+      })
+    ).rejects.toThrow()
+    expect(paymasterCalls).toEqual([appPaymaster])
+    expect(sent).toEqual([])
   })
 })
