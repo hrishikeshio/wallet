@@ -1,8 +1,13 @@
 import { describe, expect, it } from "bun:test"
-import type { Address, Hex } from "viem"
+import { type Address, custom, type Hex } from "viem"
+import { base } from "viem/chains"
 import { createSliceWalletCallTracker } from "./callTracker"
 import { SliceWalletProviderRpcError } from "./errors"
-import { forwardSliceWalletRpc, isSliceWalletForwardedRpcMethod } from "./rpc"
+import {
+  forwardSliceWalletRpc,
+  forwardSliceWalletRpcThrough,
+  isSliceWalletForwardedRpcMethod
+} from "./rpc"
 
 const hash = `0x${"11".repeat(32)}` as Hex
 const blockHash = `0x${"22".repeat(32)}` as Hex
@@ -36,6 +41,47 @@ describe("portable provider runtime helpers", () => {
         rpcUrl: "https://rpc.example"
       })
     ).resolves.toEqual({ handled: false })
+  })
+
+  it("forwards a read through the app's own transport, and its RPC error as such", async () => {
+    const requests: { method: string; params?: object }[] = []
+    const transport = custom({
+      request: async ({ method, params }) => {
+        requests.push({ method, params })
+        if (method === "eth_call")
+          throw Object.assign(new Error("execution reverted"), { code: 3 })
+        return "0x2a"
+      }
+    })
+
+    await expect(
+      forwardSliceWalletRpcThrough({
+        chain: base,
+        method: "eth_blockNumber",
+        params: [],
+        transport
+      })
+    ).resolves.toEqual({ handled: true, result: "0x2a" })
+    const revert = await forwardSliceWalletRpcThrough({
+      chain: base,
+      method: "eth_call",
+      params: [{ to: account }, "latest"],
+      transport
+    }).catch((error: Error) => error)
+    expect(revert).toBeInstanceOf(SliceWalletProviderRpcError)
+    expect((revert as SliceWalletProviderRpcError).code).toBe(3)
+    await expect(
+      forwardSliceWalletRpcThrough({
+        chain: base,
+        method: "personal_sign",
+        params: [],
+        transport
+      })
+    ).resolves.toEqual({ handled: false })
+    expect(requests.map(({ method }) => method)).toEqual([
+      "eth_blockNumber",
+      "eth_call"
+    ])
   })
 
   it("maps UserOperation success rather than the outer transaction status", async () => {

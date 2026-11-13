@@ -1,4 +1,11 @@
-import { numberToHex } from "viem"
+import {
+  BaseError,
+  type Chain,
+  numberToHex,
+  RpcError,
+  RpcRequestError,
+  type Transport
+} from "viem"
 import type { SliceWalletProviderValue } from "../types"
 import { SliceWalletProviderRpcError } from "./errors"
 
@@ -87,4 +94,61 @@ export const forwardSliceWalletRpc = async ({
     throw new SliceWalletProviderRpcError(-32603, "RPC request failed.")
   }
   return { handled: true as const, result: responseRecord.result ?? null }
+}
+
+/**
+ * Forwards a read the wallet doesn't answer itself through the app's own
+ * transport (wagmi's), as `forwardSliceWalletRpc` does over an RPC URL.
+ */
+export const forwardSliceWalletRpcThrough = async ({
+  chain,
+  method,
+  params,
+  transport
+}: {
+  chain: Chain
+  method: string
+  params: SliceWalletProviderValue | undefined
+  transport: Transport
+}) => {
+  if (!isSliceWalletForwardedRpcMethod(method)) {
+    return { handled: false as const }
+  }
+  const { request } = transport({ chain, retryCount: 0 })
+  try {
+    const result = await request({
+      method,
+      // Callers may hand quantities as bigints; JSON-RPC takes hex.
+      params: JSON.parse(
+        JSON.stringify(params ?? [], (_key, value) =>
+          typeof value === "bigint" ? numberToHex(value) : value
+        )
+      ) as SliceWalletProviderValue
+    })
+    return {
+      handled: true as const,
+      result: (result ?? null) as SliceWalletProviderValue
+    }
+  } catch (error) {
+    // The innermost error carrying a code is the node's (an HTTP transport's
+    // RpcRequestError) or the EIP-1193 transport's own, which viem wraps.
+    let code = -32603
+    let message = "RPC request failed."
+    if (error instanceof BaseError)
+      error.walk((cause) => {
+        if (cause instanceof RpcRequestError || cause instanceof RpcError) {
+          code = cause.code
+          message = cause.details
+        } else if (
+          cause instanceof Error &&
+          "code" in cause &&
+          typeof cause.code === "number"
+        ) {
+          code = cause.code
+          message = cause.message
+        }
+        return false
+      })
+    throw new SliceWalletProviderRpcError(code, message)
+  }
 }

@@ -1,4 +1,4 @@
-import type { Address, Hex } from "viem"
+import type { Address, Hex, Transport } from "viem"
 import type { SliceWalletProtocolValue } from "../protocol/index"
 import type {
   CreateSliceWalletCeremonyRootSignerParameters,
@@ -119,6 +119,12 @@ export type SliceWalletParameters = {
 }
 
 export type SliceWalletProviderIntegrations = {
+  /**
+   * The app's own transport for each chain, as wagmi holds it (the Slice ID
+   * connector passes wagmi's). The wallet reads that chain through it in
+   * place of an RPC URL.
+   */
+  chainTransports?: Readonly<Record<number, Transport>>
   /** Optional HTTP client shared by registry, RPC, bundler and paymaster requests. */
   fetch?: typeof fetch
   prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]

@@ -1,4 +1,4 @@
-import type { Address, Chain, Hex } from "viem"
+import type { Address, Chain, Hex, Transport } from "viem"
 import type {
   SerializedWalletPolicyDescriptor,
   WalletCall
@@ -18,6 +18,8 @@ export type SliceWalletProviderChainConfig = {
   chain: Chain
   paymasterUrl?: string
   rpcUrl: string
+  /** The app's own transport, read through in place of `rpcUrl`. */
+  rpcTransport?: Transport
 }
 
 export type SliceWalletProviderConfig = {

@@ -92,7 +92,7 @@ import {
 } from "./errors"
 import { revokeSliceWalletGrantState } from "./grantRevocation"
 import { toSliceWalletGenericPermissions } from "./protocol"
-import { forwardSliceWalletRpc } from "./rpc"
+import { forwardSliceWalletRpc, forwardSliceWalletRpcThrough } from "./rpc"
 import {
   clearStoredSliceWalletAccount,
   clearStoredSliceWalletGrant,
@@ -542,9 +542,11 @@ const createSliceWalletChainRuntime = (
   const { browserDocument, browserWindow, storage } =
     getBrowserDependencies(config)
   const fetchImpl = config.fetch ?? fetch
+  // The app's own transport when it hands one (wagmi's), else the RPC URL.
   const publicClient = createPublicClient({
     chain: config.chain,
-    transport: http(config.rpcUrl, { fetchFn: fetchImpl })
+    transport:
+      config.rpcTransport ?? http(config.rpcUrl, { fetchFn: fetchImpl })
   })
   const receiptClient = createBundlerClient({
     chain: config.chain,
@@ -2249,12 +2251,19 @@ const createSliceWalletChainRuntime = (
       method: string,
       params: SliceWalletProviderValue | undefined
     ) =>
-      forwardSliceWalletRpc({
-        fetch: fetchImpl,
-        method,
-        params,
-        rpcUrl: config.rpcUrl
-      }),
+      config.rpcTransport === undefined
+        ? forwardSliceWalletRpc({
+            fetch: fetchImpl,
+            method,
+            params,
+            rpcUrl: config.rpcUrl
+          })
+        : forwardSliceWalletRpcThrough({
+            chain: config.chain,
+            method,
+            params,
+            transport: config.rpcTransport
+          }),
     getAccounts: async () => {
       const wallet = await hydrate()
       if (wallet === null) return []
