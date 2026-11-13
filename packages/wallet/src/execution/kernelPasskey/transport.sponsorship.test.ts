@@ -36,11 +36,12 @@ const paymaster = {
   getPaymasterData: mock(async () => ({ paymasterAndData: "0x" as Hex })),
   getPaymasterStubData: mock(async () => ({ paymasterAndData: "0x" as Hex }))
 } satisfies SliceKernelPasskeyPaymasterClient
-const refusedBy = (url: string) =>
+const refusedBy = (url: string, retryAfter?: number) =>
   new RpcRequestError({
     body: { id: 1, jsonrpc: "2.0", method: "pm_getPaymasterStubData" },
     error: {
       code: -32000,
+      ...(retryAfter === undefined ? {} : { data: { retryAfter } }),
       message: "No Slice ID paymaster sponsors this operation"
     },
     url
@@ -167,5 +168,41 @@ describe("Slice account sponsorship", () => {
       transport.submitCalls(request(appPaymasterUrl))
     ).rejects.toThrow()
     expect(sendUserOperation).toHaveBeenCalledTimes(1)
+  })
+  // Last: the pause it keeps lasts a second past it.
+  it("stops asking while Slice ID's paymaster says it sponsors nothing on the chain for now", async () => {
+    const createPaymasterClient = mock(() => paymaster)
+    const sendUserOperation = mock(
+      async (
+        parameters: SliceKernelPasskeySendUserOperationParameters
+      ): Promise<Hex> => {
+        if (parameters.paymaster !== undefined)
+          throw refusedBy(sliceIdPaymasterUrl, 1)
+        return userOperationHash
+      }
+    )
+    const transport = createSliceKernelPasskeyTransport({
+      account,
+      bundlerUrl: "https://shop.test/api/bundler",
+      client,
+      createBundlerClient: () =>
+        ({
+          sendUserOperation,
+          waitForUserOperationReceipt: receipt
+        }) satisfies SliceKernelPasskeyBundlerClient,
+      createPaymasterClient
+    })
+
+    for (const _ of [1, 2])
+      expect(await transport.submitCalls(request(sliceIdPaymasterUrl))).toEqual(
+        { executionId: userOperationHash }
+      )
+    // The first asks and goes unsponsored; the second doesn't ask.
+    expect(createPaymasterClient).toHaveBeenCalledTimes(1)
+    expect(sendUserOperation).toHaveBeenCalledTimes(3)
+    expect(sendUserOperation.mock.calls[2]?.[0]).toEqual({
+      account,
+      calls: [call]
+    })
   })
 })

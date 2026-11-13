@@ -111,7 +111,13 @@ describe("account bundler sponsorship", () => {
     "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster"
   const appPaymaster = "https://shop.example/api/paymaster"
   const operationHash = `0x${"11".repeat(32)}` as Hex
-  const setup = async () => {
+  const setup = async ({
+    paused = false,
+    sliceIdPaymaster: paymasterUrl = sliceIdPaymaster
+  }: {
+    paused?: boolean
+    sliceIdPaymaster?: string
+  } = {}) => {
     const sent: Record<string, unknown>[] = []
     const paymasterCalls: string[] = []
     const fetchFn: typeof fetch = Object.assign(
@@ -122,18 +128,23 @@ describe("account bundler sponsorship", () => {
           method: string
           params: Record<string, unknown>[]
         }
-        if (request.url === sliceIdPaymaster || request.url === appPaymaster) {
+        if (request.url === paymasterUrl || request.url === appPaymaster) {
           paymasterCalls.push(request.url)
           return Response.json(
             {
               error: {
                 code: -32000,
-                message: "No Slice ID paymaster sponsors this operation"
+                message: paused
+                  ? "Slice ID sponsors no operation on this chain for now"
+                  : "No Slice ID paymaster sponsors this operation",
+                ...(paused ? { data: { retryAfter: 600 } } : {})
               },
               id: body.id,
               jsonrpc: "2.0"
             },
-            { status: 403 }
+            paused
+              ? { headers: { "retry-after": "600" }, status: 503 }
+              : { status: 403 }
           )
         }
         if (body.method !== "eth_sendUserOperation")
@@ -182,7 +193,7 @@ describe("account bundler sponsorship", () => {
         bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
         chain: base,
         client: publicClient,
-        defaultPaymasterUrl: sliceIdPaymaster,
+        defaultPaymasterUrl: paymasterUrl,
         ...(paymasterService === undefined ? {} : { paymasterService }),
         transportForUrl: (url) => http(url, { fetchFn })
       })
@@ -216,6 +227,29 @@ describe("account bundler sponsorship", () => {
     })
     expect(prepared.paymaster).toBeUndefined()
     expect(paymasterCalls).toEqual([sliceIdPaymaster, sliceIdPaymaster])
+  })
+
+  it("stops asking while Slice ID's paymaster says it sponsors nothing on the chain for now", async () => {
+    // A paymaster of this test alone: the pause outlives it.
+    const pausedPaymaster = `${sliceIdPaymaster}?paused`
+    const { bundlerFor, paymasterCalls, sent } = await setup({
+      paused: true,
+      sliceIdPaymaster: pausedPaymaster
+    })
+
+    for (const _ of [1, 2])
+      expect(
+        await bundlerFor().sendUserOperation({
+          calls: [{ to: zeroAddress, value: 0n }],
+          ...gas
+        })
+      ).toBe(operationHash)
+    // Asked once: the second operation goes unsponsored without asking.
+    expect(paymasterCalls).toEqual([pausedPaymaster])
+    expect(sent).toHaveLength(2)
+    expect(sent.every((operation) => operation.paymaster === undefined)).toBe(
+      true
+    )
   })
 
   it("never drops a paymaster the app names", async () => {

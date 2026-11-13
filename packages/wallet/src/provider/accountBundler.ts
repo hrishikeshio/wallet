@@ -13,7 +13,11 @@ import {
   type UserOperation
 } from "viem/account-abstraction"
 import { normalizeSliceWalletUserOperation } from "../protocol/execution/utils/normalizeUserOperation"
-import { isSliceWalletPaymasterFailure } from "../protocol/execution/utils/slicePaymasterFailure"
+import {
+  isSliceIdSponsorshipPaused,
+  isSliceWalletPaymasterFailure,
+  keepSliceIdSponsorshipPause
+} from "../protocol/execution/utils/slicePaymasterFailure"
 import type { SliceWalletRequestPaymasterService } from "../types/bundler"
 
 export const createSliceWalletAccountBundler = ({
@@ -39,10 +43,16 @@ export const createSliceWalletAccountBundler = ({
 }) => {
   if (account.entryPoint.version !== "0.9")
     throw new Error("Slice wallet preparation requires EntryPoint 0.9.")
-  const paymasterUrl = paymasterService?.url ?? defaultPaymasterUrl
-  // Slice ID's own paymaster, when the request names none of its own.
+  // Slice ID's own paymaster, when the request names none of its own, and not
+  // while it says it sponsors nothing on this chain: then the operation goes
+  // unsponsored at once.
   const sliceIdPaymasterUrl =
-    paymasterService?.url === undefined ? defaultPaymasterUrl : undefined
+    paymasterService?.url === undefined &&
+    defaultPaymasterUrl !== undefined &&
+    !isSliceIdSponsorshipPaused(defaultPaymasterUrl)
+      ? defaultPaymasterUrl
+      : undefined
+  const paymasterUrl = paymasterService?.url ?? sliceIdPaymasterUrl
   const paymasterClient =
     paymasterUrl === undefined
       ? undefined
@@ -52,7 +62,7 @@ export const createSliceWalletAccountBundler = ({
     chain,
     client,
     ...(paymasterClient === undefined ? {} : { paymaster: paymasterClient }),
-    ...(paymasterService?.context === undefined
+    ...(paymasterClient === undefined || paymasterService?.context === undefined
       ? {}
       : { paymasterContext: paymasterService.context.value }),
     transport: transportForUrl(bundlerUrl)
@@ -69,7 +79,8 @@ export const createSliceWalletAccountBundler = ({
   // Slice ID sponsors what it can. Where its paymaster doesn't (an operation
   // its policy refuses, or no provider serving it yet), the account pays its
   // own gas. The paymaster answers before anything is signed, so the
-  // operation is prepared again without it. An app's own paymaster is never
+  // operation is prepared again without it, and a pause the answer names
+  // spares the next operations the request. An app's own paymaster is never
   // dropped this way.
   const sponsoredWherePossible = async <Result>(
     run: (client: typeof bundler) => Promise<Result>
@@ -83,6 +94,7 @@ export const createSliceWalletAccountBundler = ({
         !isSliceWalletPaymasterFailure(error, sliceIdPaymasterUrl)
       )
         throw error
+      keepSliceIdSponsorshipPause(error, sliceIdPaymasterUrl)
       return run(unsponsored)
     }
   }

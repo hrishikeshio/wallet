@@ -19,7 +19,11 @@ import {
   normalizeSliceWalletUserOperation,
   sliceKernelPasskeyBackend
 } from "../../protocol/execution"
-import { isSliceWalletPaymasterFailure } from "../../protocol/execution/utils/slicePaymasterFailure"
+import {
+  isSliceIdSponsorshipPaused,
+  isSliceWalletPaymasterFailure,
+  keepSliceIdSponsorshipPause
+} from "../../protocol/execution/utils/slicePaymasterFailure"
 import type {
   CreateSliceKernelPasskeyTransportParameters,
   SliceAccountClientCall,
@@ -228,27 +232,38 @@ export const createSliceKernelPasskeyTransport = ({
       // Slice-controlled sponsorship is selected by the caller's chain
       // configuration. An explicit request-scoped ERC-7677 service remains
       // usable on every provisioned chain.
-      let paymasterUrl = request.paymasterUrl
+      const sliceIdPaymasterUrl = getSliceWalletPaymasterUrl(chain.id)
+      // While Slice ID's paymaster says it sponsors nothing on this chain,
+      // the operation goes unsponsored at once.
+      const sliceIdSponsorshipPaused =
+        request.paymasterUrl !== undefined &&
+        request.paymasterUrl === sliceIdPaymasterUrl &&
+        isSliceIdSponsorshipPaused(request.paymasterUrl)
+      let paymasterUrl = sliceIdSponsorshipPaused
+        ? undefined
+        : request.paymasterUrl
       let paymaster =
         paymasterUrl === undefined
           ? undefined
           : createPaymasterClient({ paymasterUrl })
       let paymasterContext =
-        request.paymasterContext === undefined
+        sliceIdSponsorshipPaused || request.paymasterContext === undefined
           ? undefined
           : canonicalizePaymasterContext(request.paymasterContext)
       // Slice ID sponsors what it can. Where its own paymaster doesn't (an
       // operation its policy refuses, or no provider serving it yet), the
       // account pays its own gas: the paymaster answers before anything is
-      // signed, so the operation is prepared again without it. Another
+      // signed, so the operation is prepared again without it, and a pause
+      // the answer names spares the next operations the request. Another
       // paymaster the caller names is never dropped this way.
       const dropsSliceIdSponsorship = (error: unknown) => {
         if (
           paymasterUrl === undefined ||
-          paymasterUrl !== getSliceWalletPaymasterUrl(chain.id) ||
+          paymasterUrl !== sliceIdPaymasterUrl ||
           !isSliceWalletPaymasterFailure(error, paymasterUrl)
         )
           return false
+        keepSliceIdSponsorshipPause(error, paymasterUrl)
         paymasterUrl = undefined
         paymaster = undefined
         paymasterContext = undefined

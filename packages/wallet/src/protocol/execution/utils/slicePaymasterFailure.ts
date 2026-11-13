@@ -7,26 +7,79 @@ const sameUrl = (candidate: string, target: string) => {
 }
 
 /**
- * Whether an error came from the paymaster at `paymasterUrl`: its request
- * failed, or it answered with a JSON-RPC error. viem keeps the URL on either
- * error, somewhere along its causes, so a failure of the bundler or of the
- * account's signature never reads as the paymaster's.
+ * The error, along `error`'s causes, that the paymaster at `paymasterUrl`
+ * raised: its request failed, or it answered with a JSON-RPC error. viem keeps
+ * the URL on either, so a failure of the bundler or of the account's
+ * signature never reads as the paymaster's.
  */
-export const isSliceWalletPaymasterFailure = (
-  error: unknown,
-  paymasterUrl: string
-) => {
+const findPaymasterFailure = (error: unknown, paymasterUrl: string) => {
   const target = new URL(paymasterUrl).href
   let current = error
   for (let depth = 0; depth < 16; depth += 1) {
-    if (typeof current !== "object" || current === null) return false
+    if (typeof current !== "object" || current === null) return undefined
     if (
       "url" in current &&
       typeof current.url === "string" &&
       sameUrl(current.url, target)
     )
-      return true
+      return current
     current = "cause" in current ? current.cause : undefined
   }
+  return undefined
+}
+
+/** Whether an error came from the paymaster at `paymasterUrl`. */
+export const isSliceWalletPaymasterFailure = (
+  error: unknown,
+  paymasterUrl: string
+) => findPaymasterFailure(error, paymasterUrl) !== undefined
+
+/** The longest pause kept, whatever a paymaster asks. */
+const maximumPauseMs = 60 * 60_000
+/** Until when each Slice ID paymaster said it sponsors nothing on its chain. */
+const pausedUntil = new Map<string, number>()
+
+/**
+ * Whether Slice ID's paymaster at `paymasterUrl` said it sponsors no
+ * operation on its chain for now. The wallet then sends unsponsored without
+ * asking it, until the time it named.
+ */
+export const isSliceIdSponsorshipPaused = (
+  paymasterUrl: string,
+  now = Date.now()
+) => {
+  const key = new URL(paymasterUrl).href
+  const until = pausedUntil.get(key)
+  if (until === undefined) return false
+  if (until > now) return true
+  pausedUntil.delete(key)
   return false
+}
+
+/**
+ * Keeps the pause a failure of Slice ID's paymaster names: its JSON-RPC
+ * error's `data.retryAfter`, in seconds, which it sends when no provider
+ * serves the chain's EntryPoint for now. A refusal of one operation names
+ * none, and pauses nothing.
+ */
+export const keepSliceIdSponsorshipPause = (
+  error: unknown,
+  paymasterUrl: string,
+  now = Date.now()
+) => {
+  const failure = findPaymasterFailure(error, paymasterUrl)
+  if (
+    failure === undefined ||
+    !("data" in failure) ||
+    typeof failure.data !== "object" ||
+    failure.data === null ||
+    !("retryAfter" in failure.data)
+  )
+    return
+  const seconds = Number(failure.data.retryAfter)
+  if (!Number.isFinite(seconds) || seconds <= 0) return
+  pausedUntil.set(
+    new URL(paymasterUrl).href,
+    now + Math.min(seconds * 1000, maximumPauseMs)
+  )
 }
