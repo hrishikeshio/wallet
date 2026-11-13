@@ -567,6 +567,29 @@ describe("Slice Wallet provider dispatch", () => {
     )
   })
 
+  test("advertises Slice ID sponsorship only on chains where the wallet has Slice ID's paymaster", async () => {
+    const { provider, runtime } = createProvider()
+    runtime.paymasterAvailable.mockImplementation(
+      (chainId?: number) => chainId === base.id
+    )
+
+    expect(
+      await request(provider, "wallet_getCapabilities", [
+        account,
+        [numberToHex(base.id), numberToHex(optimism.id)]
+      ])
+    ).toMatchObject({
+      [numberToHex(base.id)]: { sliceSponsorship: { supported: true } },
+      [numberToHex(optimism.id)]: { paymasterService: { supported: true } }
+    })
+    expect(
+      await request(provider, "wallet_getCapabilities", [
+        account,
+        [numberToHex(optimism.id)]
+      ])
+    ).not.toHaveProperty([numberToHex(optimism.id), "sliceSponsorship"])
+  })
+
   test("exposes only the finalized custom session-permission method names", async () => {
     const { getGrants, provider, revokeGrant, rotateGrant } = createProvider()
 

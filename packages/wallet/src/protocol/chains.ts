@@ -727,6 +727,23 @@ export const getSliceWalletChainManifest = (chainId: number) => {
   return manifest
 }
 
+/**
+ * Slice ID's paymaster on a chain where it sponsors operations (its manifest
+ * lists sponsored ones), so any app using Slice ID can ask for sponsorship
+ * without a paymaster of its own. None on a development chain, whose
+ * manifest carries production transports, or where Slice ID sponsors nothing.
+ */
+export const getSliceWalletPaymasterUrl = (chainId: number) => {
+  const manifest = sliceWalletChainManifests[chainId]
+  if (
+    manifest === undefined ||
+    sliceWalletDevelopmentChainIds.some((id) => id === chainId) ||
+    manifest.funding.sponsoredSecurityOperations.length === 0
+  )
+    return undefined
+  return manifest.defaultTransports.paymasterUrl
+}
+
 export const getSliceWalletChainPolicy = (chainId: number) => {
   const manifest = sliceWalletChainManifests[chainId]
   if (manifest === undefined) {

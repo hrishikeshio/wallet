@@ -120,7 +120,7 @@ transports.
 
 ## Provider
 
-Use `createSliceWalletProvider()` from `@slicekit/wallet/provider`. The canonical factory always uses Slice ID and fixes all account security metadata; applications may select admitted chains and override only RPC and bundler transports. A request may supply its own ERC-7677 paymaster URL and canonical JSON-compatible context. Applications using Wagmi can adapt this public provider through a custom connector.
+Use `createSliceWalletProvider()` from `@slicekit/wallet/provider`. The canonical factory always uses Slice ID and fixes all account security metadata; applications may select admitted chains and override only RPC and bundler transports. A request may supply its own ERC-7677 paymaster URL and canonical JSON-compatible context, or ask for sponsorship with a `paymasterService` capability naming no URL: on a chain where Slice ID sponsors operations (`sliceSponsorship` below), Slice ID's own paymaster then sponsors what its policy covers. Applications using Wagmi can adapt this public provider through a custom connector.
 
 The provider exposes root-confirmed account, signature, and call methods plus Slice's versioned session-permission methods. Slice does not advertise ERC-7710 or ERC-7715 compatibility. Calls that do not match an active Slice permission are sent through the visible root ceremony.
 
@@ -183,6 +183,8 @@ The browser key is a non-extractable P-256 key isolated by exact origin, account
   }
 }
 ```
+
+On a chain where Slice ID sponsors operations, it also returns `sliceSponsorship: { supported: true }`: a `paymasterService` request without a URL goes to Slice ID's own paymaster.
 
 This is separate from the `atomic` EIP-5792 capability. A wallet may support EIP-5792 without supporting Slice permissions or promptless execution. The typed actions check `slicePermissions` and throw `SliceWalletPermissionUnsupportedWalletError` with code `SLICE_PERMISSIONS_UNSUPPORTED` when it is absent, including when the wallet does not implement capability discovery. Provider errors otherwise retain their numeric EIP-1193/Slice codes, including `-32602` for invalid input, `4100` for a disconnected account, `4200` for an unsupported method, and `4901`/`4902` for chain errors.
 

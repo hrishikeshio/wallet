@@ -654,6 +654,11 @@ export const createSliceWalletProviderInternal = (
           {
             atomic: { status: "supported" },
             paymasterService: { supported: true },
+            // Slice ID sponsors here through its own paymaster: ask for
+            // sponsorship without a paymaster URL.
+            ...(runtime.paymasterAvailable(chainId)
+              ? { sliceSponsorship: { supported: true } }
+              : {}),
             ...(hasGenericAuthorityDeployment(chainId)
               ? {
                   slicePermissions: {

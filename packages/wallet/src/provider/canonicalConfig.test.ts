@@ -32,15 +32,19 @@ describe("canonical Slice Wallet config", () => {
     const config = resolveCanonicalSliceWalletConfig()
 
     expect(
-      config.chains.map(({ bundlerUrl, chain, rpcUrl }) => ({
+      config.chains.map(({ bundlerUrl, chain, paymasterUrl, rpcUrl }) => ({
         bundlerUrl,
         chainId: chain.id,
+        ...(paymasterUrl === undefined ? {} : { paymasterUrl }),
         rpcUrl
       }))
     ).toEqual([
       {
         bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
         chainId: 8453,
+        // Slice ID sponsors on Base alone: the other chains have no paymaster.
+        paymasterUrl:
+          "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster",
         rpcUrl: "https://mainnet.base.org"
       },
       {
