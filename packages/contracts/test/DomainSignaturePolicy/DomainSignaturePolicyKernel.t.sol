@@ -77,25 +77,30 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
 
         Message memory ordinary = _grant(false);
         Message memory replayable = _grant(true);
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, replayable.digest);
-        address wrongSigner = ecrecover(ordinary.digest, v, r, s);
+        // Both modules were reinstalled above, so permission and root approvals sign at epoch 2.
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, _permissionMessage(ID, replayable.digest, 2));
+        address wrongSigner = ecrecover(_permissionMessage(ID, ordinary.digest, 2), v, r, s);
         assertTrue(wrongSigner != address(0) && wrongSigner != owners[0] && wrongSigner != owners[1]);
 
         for (uint256 i; i < 2; i++) {
             Message memory message = i == 0 ? ordinary : replayable;
-            bytes memory approvals = _two(key, 0, BOB, 1, message.digest, message.digest);
+            bytes32 permissionDigest = _permissionMessage(ID, message.digest, 2);
+            bytes32 rootDigest = _rootMessage(message.digest, 2);
+            bytes memory approvals = _two(key, 0, BOB, 1, permissionDigest, permissionDigest);
             assertEq(
                 IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message, approvals)), MAGIC
             );
+            approvals = _two(key, 0, BOB, 1, rootDigest, rootDigest);
             assertEq(
                 IWeightedMessageAccount(account)
                     .isValidSignature(message.hash, bytes.concat(hex"00", approvals, message.trailer)),
                 MAGIC
             );
-            approvals = _one(key, 0, message.digest);
+            approvals = _one(key, 0, permissionDigest);
             assertEq(
                 IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message, approvals)), INVALID
             );
+            approvals = _one(key, 0, rootDigest);
             assertEq(
                 IWeightedMessageAccount(account)
                     .isValidSignature(message.hash, bytes.concat(hex"00", approvals, message.trailer)),
@@ -145,7 +150,7 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         Message memory message = _grant(false);
         bytes[] memory signatures = new bytes[](2);
         signatures[0] = message.preimage;
-        signatures[1] = _one(BOB, 1, digest);
+        signatures[1] = _one(BOB, 1, _permissionMessage(ID, digest, 1));
         assertEq(
             IWeightedMessageAccount(account)
                 .isValidSignature(hash, abi.encodePacked(bytes1(0x02), PERMISSION, abi.encode(signatures))),
@@ -308,8 +313,8 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         message.trailer = abi.encodePacked(domain, contents, description, uint16(description.length));
     }
 
-    function _signature(Message memory message) private pure returns (bytes memory) {
-        return _signature(message, _one(BOB, 1, message.digest));
+    function _signature(Message memory message) private view returns (bytes memory) {
+        return _signature(message, _one(BOB, 1, _permissionMessage(ID, message.digest, 1)));
     }
 
     function _signature(Message memory message, bytes memory approvals) private pure returns (bytes memory) {

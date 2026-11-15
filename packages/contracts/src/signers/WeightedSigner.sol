@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Adapted from zerodevapp/kernel-7579-plugins at
 // a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61).
-// Changes: mixed-key approvals via the shared WeightedThresholdBase;
+// Changes: mixed-key approvals via the shared WeightedThresholdBase; message approvals
+// bound to the permission id and configuration epoch like operation approvals;
 // Slice module name/domain; soft-fail unknown stateless message signers, matching
 // the shared message verifier. Storage, epochs, weights and events stay upstream's.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/signers/WeightedECDSASigner.sol
@@ -49,6 +50,8 @@ contract WeightedSigner is
         keccak256("Proposal(address account,bytes32 id,bytes callData,uint256 nonce,uint256 configurationEpoch)");
     bytes32 private constant USER_OP_TYPEHASH =
         keccak256("WeightedUserOperation(bytes32 userOpHash,uint256 configurationEpoch)");
+    bytes32 private constant MESSAGE_TYPEHASH =
+        keccak256("WeightedMessage(bytes32 id,bytes32 hash,uint256 configurationEpoch)");
     uint256 private constant REPLAYABLE_MODE_MASK = uint256(0x40) << 248;
 
     error ZeroWeightSigner();
@@ -169,7 +172,10 @@ contract WeightedSigner is
     }
 
     /// @notice Validate an ERC-1271 signature
-    /// @dev The `sender` parameter (requesting protocol) is intentionally unused.
+    /// @dev Owners sign Kernel's hash wrapped with the permission id and its configuration epoch,
+    ///      so a reinstall or renewal voids earlier message approvals as it voids operation approvals.
+    ///      The wrapper leaves out the chain: Kernel's hash already binds it unless replayable.
+    ///      The `sender` parameter (requesting protocol) is intentionally unused.
     ///      This signer authenticates the SIGNERS (guardians), not the requesting protocol.
     ///      WARNING: Because sender is ignored, any protocol can request signature
     ///      validation. If you need to restrict which protocols can request signatures,
@@ -181,7 +187,10 @@ contract WeightedSigner is
         returns (bytes4)
     {
         uint256 threshold = weightedStorage[id][msg.sender].threshold;
-        return _verifySorted(id, msg.sender, hash, sig, threshold) ? ERC1271_MAGICVALUE : ERC1271_INVALID;
+        bytes32 bound = _hashTypedDataSansChainId(
+            keccak256(abi.encode(MESSAGE_TYPEHASH, id, hash, configurationEpoch[id][msg.sender]))
+        );
+        return _verifySorted(id, msg.sender, bound, sig, threshold) ? ERC1271_MAGICVALUE : ERC1271_INVALID;
     }
 
     function validateSignatureWithData(bytes32 hash, bytes calldata signature, bytes calldata data)

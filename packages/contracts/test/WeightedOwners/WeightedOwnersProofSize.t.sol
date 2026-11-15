@@ -67,9 +67,8 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
             _widestClientDataTail()
         );
         (uint256 x, uint256 y) = vm.publicKeyP256(BOB);
-        bytes memory abiAssertion = abi.encode(
-            _widestAuthenticatorData(), string(clientDataJSON), uint256(1), uint256(1), uint256(1), false
-        );
+        bytes memory abiAssertion =
+            abi.encode(_widestAuthenticatorData(), string(clientDataJSON), uint256(1), uint256(1), uint256(1), false);
         // The same assertion as the vendored WebAuthn modules' ABI form, with the key alongside.
         uint256 abiForm = abi.encodePacked(uint8(1), x, y, abiAssertion).length;
         emit log_named_uint("widest compact passkey approval bytes", compact.length);
@@ -93,7 +92,7 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
     function _proof(bytes memory authenticatorData, bytes memory tail) private returns (bytes memory wrapped) {
         (bytes32 hash, bytes32 digest, bytes memory trailer) = _grant();
         bytes memory signature =
-            bytes.concat(hex"00", _passkeyApproval(BOB, digest, authenticatorData, tail), trailer);
+            bytes.concat(hex"00", _passkeyApproval(BOB, _rootMessage(digest, 1), authenticatorData, tail), trailer);
         wrapped = bytes.concat(
             abi.encode(
                 address(bootstrap), LibZip.cdCompress(abi.encodeCall(bootstrap.deploy, (packages, 0))), signature
@@ -114,7 +113,9 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
     /// @dev A sign-in grant's hash, the ERC-7739 digest the root signs, and the trailer Kernel reads.
     function _grant() private view returns (bytes32 hash, bytes32 digest, bytes memory trailer) {
         bytes32 domain = keccak256(
-            abi.encode(DOMAIN_TYPEHASH, keccak256("ERC-8128 Delegation"), keccak256("1"), block.chainid, address(0xD311))
+            abi.encode(
+                DOMAIN_TYPEHASH, keccak256("ERC-8128 Delegation"), keccak256("1"), block.chainid, address(0xD311)
+            )
         );
         bytes32 contents = keccak256(abi.encode(keccak256(GRANT_TYPE), keccak256("sign in")));
         bytes32 nestedType = keccak256(
@@ -124,7 +125,9 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
             )
         );
         bytes32 nested = keccak256(
-            abi.encode(nestedType, contents, keccak256("Kernel"), keccak256("0.4.0"), block.chainid, account, bytes32(0))
+            abi.encode(
+                nestedType, contents, keccak256("Kernel"), keccak256("0.4.0"), block.chainid, account, bytes32(0)
+            )
         );
         hash = _typedDataHash(domain, contents);
         digest = _typedDataHash(domain, nested);

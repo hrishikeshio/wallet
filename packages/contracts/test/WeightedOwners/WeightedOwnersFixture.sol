@@ -162,6 +162,28 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
         );
     }
 
+    /// @dev What root owners sign for a message or Kernel install approval: Kernel's hash and the
+    ///      configuration epoch, in the validator's chain-agnostic domain.
+    function _rootMessage(bytes32 hash, uint256 epoch) internal view returns (bytes32) {
+        return _typedDataHash(
+            _domain(address(validator), false, true),
+            keccak256(abi.encode(keccak256("WeightedMessage(bytes32 hash,uint256 configurationEpoch)"), hash, epoch))
+        );
+    }
+
+    /// @dev What a permission's owners sign for a message: Kernel's hash, the permission id and its
+    ///      configuration epoch, in the signer's chain-agnostic domain.
+    function _permissionMessage(bytes32 id, bytes32 hash, uint256 epoch) internal view returns (bytes32) {
+        return _typedDataHash(
+            _domain(address(signer), true, true),
+            keccak256(
+                abi.encode(
+                    keccak256("WeightedMessage(bytes32 id,bytes32 hash,uint256 configurationEpoch)"), id, hash, epoch
+                )
+            )
+        );
+    }
+
     function _rootSignature(PackedUserOperation memory op, uint256 key, uint8 kind, uint256 epoch)
         internal
         view

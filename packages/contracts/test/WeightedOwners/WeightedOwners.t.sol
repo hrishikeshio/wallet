@@ -23,9 +23,12 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
             assertEq(validator.validateUserOp(op, HASH), 0);
             op.signature = _one(ALICE, kind, _finalDigest(address(signer), true, HASH, 0, 1));
             assertEq(signer.checkUserOpSignature(ID, op, HASH), 0);
+            bytes memory rootMessage = _one(ALICE, kind, _rootMessage(HASH, 1));
+            assertEq(validator.isValidSignatureWithSender(address(0), HASH, rootMessage), MAGIC);
+            bytes memory permissionMessage = _one(ALICE, kind, _permissionMessage(ID, HASH, 1));
+            assertEq(signer.checkSignature(ID, address(0), HASH, permissionMessage), MAGIC);
+            // The stateless paths prove the bare hash against the configuration the caller supplies.
             bytes memory signature = _one(ALICE, kind, HASH);
-            assertEq(validator.isValidSignatureWithSender(address(0), HASH, signature), MAGIC);
-            assertEq(signer.checkSignature(ID, address(0), HASH, signature), MAGIC);
             assertTrue(signer.validateSignatureWithData(HASH, signature, config));
             assertTrue(signer.validateSignatureWithDataWithSender(address(0), HASH, signature, config));
             validator.onUninstall("");
@@ -89,12 +92,15 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
 
     function testDuplicateAndUnsortedMessageApprovalsNeverAddWeight() public {
         validator.onInstall(_mixedConfig(2));
-        bytes memory duplicate = _two(ALICE, 0, ALICE, 0, HASH, HASH);
+        bytes32 message = _rootMessage(HASH, 1);
+        bytes memory duplicate = _two(ALICE, 0, ALICE, 0, message, message);
         assertEq(validator.isValidSignatureWithSender(address(0), HASH, duplicate), INVALID);
-        bytes memory sorted =
-            _owner(ALICE, 0) < _owner(BOB, 1) ? _two(ALICE, 0, BOB, 1, HASH, HASH) : _two(BOB, 1, ALICE, 0, HASH, HASH);
-        bytes memory reversed =
-            _owner(ALICE, 0) > _owner(BOB, 1) ? _two(ALICE, 0, BOB, 1, HASH, HASH) : _two(BOB, 1, ALICE, 0, HASH, HASH);
+        bytes memory sorted = _owner(ALICE, 0) < _owner(BOB, 1)
+            ? _two(ALICE, 0, BOB, 1, message, message)
+            : _two(BOB, 1, ALICE, 0, message, message);
+        bytes memory reversed = _owner(ALICE, 0) > _owner(BOB, 1)
+            ? _two(ALICE, 0, BOB, 1, message, message)
+            : _two(BOB, 1, ALICE, 0, message, message);
         assertEq(validator.isValidSignatureWithSender(address(0), HASH, sorted), MAGIC);
         assertEq(validator.isValidSignatureWithSender(address(0), HASH, reversed), INVALID);
     }
@@ -120,9 +126,17 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         validator.onInstall(config);
         signer.onInstall(bytes.concat(ID, config));
         // An unknown first signer must fail even when a valid last signer alone meets threshold.
+        bytes32 rootMessage = _rootMessage(HASH, 1);
+        bytes32 permissionMessage = _permissionMessage(ID, HASH, 1);
+        assertEq(
+            validator.isValidSignatureWithSender(address(0), HASH, _two(BOB, 0, ALICE, 0, rootMessage, rootMessage)),
+            INVALID
+        );
+        assertEq(
+            signer.checkSignature(ID, address(0), HASH, _two(BOB, 0, ALICE, 0, permissionMessage, permissionMessage)),
+            INVALID
+        );
         bytes memory signature = _two(BOB, 0, ALICE, 0, HASH, HASH);
-        assertEq(validator.isValidSignatureWithSender(address(0), HASH, signature), INVALID);
-        assertEq(signer.checkSignature(ID, address(0), HASH, signature), INVALID);
         assertFalse(signer.validateSignatureWithData(HASH, signature, config));
         assertFalse(signer.validateSignatureWithDataWithSender(address(0), HASH, signature, config));
     }
@@ -155,7 +169,8 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
 
     function testPermissionAndAccountStorageAreIsolated() public {
         signer.onInstall(bytes.concat(ID, _config(ALICE, 0)));
-        bytes memory signature = _one(ALICE, 0, HASH);
+        bytes memory signature = _one(ALICE, 0, _permissionMessage(ID, HASH, 1));
+        assertEq(signer.checkSignature(ID, address(0), HASH, signature), MAGIC);
         assertEq(signer.checkSignature(bytes32(uint256(2)), address(0), HASH, signature), INVALID);
         vm.prank(address(0xBEEF));
         assertEq(signer.checkSignature(ID, address(0), HASH, signature), INVALID);
@@ -237,7 +252,7 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
 
     function testMalformedPackedApprovalsSoftFail() public {
         validator.onInstall(_config(BOB, 1));
-        bytes memory good = _one(BOB, 1, HASH);
+        bytes memory good = _one(BOB, 1, _rootMessage(HASH, 1));
         assertEq(validator.isValidSignatureWithSender(address(0), HASH, good), MAGIC);
         bytes[] memory bad = new bytes[](6);
         bad[0] = bytes.concat(good, hex"00");
@@ -249,6 +264,63 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         for (uint256 i; i < bad.length; i++) {
             assertEq(validator.isValidSignatureWithSender(address(0), HASH, bad[i]), INVALID);
         }
+    }
+
+    /// @dev A lone approval refused at 2-of-2 stays refused after the owners lower the threshold, and
+    ///      an approval from a threshold-1 configuration cannot be completed by an owner added later.
+    function testOwnerChangeVoidsRootMessageApprovals() public {
+        (uint256 low, uint8 lowKind, uint256 high, uint8 highKind) =
+            _owner(ALICE, 0) < _owner(BOB, 1) ? (ALICE, 0, BOB, 1) : (BOB, 1, ALICE, 0);
+        address[] memory owners = new address[](2);
+        uint24[] memory weights = new uint24[](2);
+        owners[0] = _owner(ALICE, 0);
+        owners[1] = _owner(BOB, 1);
+        weights[0] = 1;
+        weights[1] = 1;
+        validator.onInstall(abi.encode(owners, weights, uint24(2)));
+        bytes memory stale = _one(ALICE, 0, _rootMessage(HASH, 1));
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, stale), INVALID);
+        validator.onUninstall("");
+        validator.onInstall(abi.encode(owners, weights, uint24(1)));
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, stale), INVALID);
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, _one(ALICE, 0, _rootMessage(HASH, 2))), MAGIC);
+
+        // Threshold raised: an approval from the threshold-1 epoch plus the new owner's falls short.
+        validator.onUninstall("");
+        validator.onInstall(_config(low, lowKind));
+        bytes memory before = _approval(low, lowKind, _rootMessage(HASH, 3));
+        validator.onUninstall("");
+        validator.onInstall(abi.encode(owners, weights, uint24(2)));
+        bytes memory completed = bytes.concat(before, _approval(high, highKind, _rootMessage(HASH, 4)));
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, completed), INVALID);
+        bytes32 current = _rootMessage(HASH, 4);
+        assertEq(
+            validator.isValidSignatureWithSender(
+                address(0), HASH, _two(low, lowKind, high, highKind, current, current)
+            ),
+            MAGIC
+        );
+    }
+
+    /// @dev A permission's message approvals die with a same-id reinstall and never serve another id.
+    function testReinstallVoidsPermissionMessageApprovals() public {
+        address[] memory owners = new address[](2);
+        uint24[] memory weights = new uint24[](2);
+        owners[0] = _owner(ALICE, 0);
+        owners[1] = _owner(CAROL, 2);
+        weights[0] = 1;
+        weights[1] = 1;
+        signer.onInstall(bytes.concat(ID, abi.encode(owners, weights, uint24(2))));
+        bytes memory stale = _one(ALICE, 0, _permissionMessage(ID, HASH, 1));
+        assertEq(signer.checkSignature(ID, address(0), HASH, stale), INVALID);
+        signer.onUninstall(bytes.concat(ID));
+        signer.onInstall(bytes.concat(ID, _config(ALICE, 0)));
+        assertEq(signer.checkSignature(ID, address(0), HASH, stale), INVALID);
+        bytes memory fresh = _one(ALICE, 0, _permissionMessage(ID, HASH, 2));
+        assertEq(signer.checkSignature(ID, address(0), HASH, fresh), MAGIC);
+        bytes32 other = bytes32(uint256(2));
+        signer.onInstall(bytes.concat(other, _config(ALICE, 0)));
+        assertEq(signer.checkSignature(other, address(0), HASH, fresh), INVALID);
     }
 
     function _truncated(bytes memory data, uint256 cut) private pure returns (bytes memory result) {

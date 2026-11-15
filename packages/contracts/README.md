@@ -38,7 +38,11 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   passkey and raw P-256 approvals. P-256 keys arrive compressed and a passkey
   approval carries only the client data after its challenge, which keeps
   counterfactual sign-in proofs small. The wire format is documented in
-  [`WeightedThresholdBase.sol`](./src/base/WeightedThresholdBase.sol).
+  [`WeightedThresholdBase.sol`](./src/base/WeightedThresholdBase.sol). Message and
+  install approvals sign Kernel's hash wrapped with the configuration epoch (and, for
+  `WeightedSigner`, the permission id), so an owner change or a reinstall voids them
+  as it voids operation approvals. Operation proposals don't cover gas or paymaster
+  fields: the owner who gives the final approval chooses them.
 - `DomainSignaturePolicy`: expiring ERC-1271 authority for selected EIP-712
   domains, checked by reconstructing Kernel's nested ERC-7739 digest. It
   refuses operations and authorizes every message type within an allowed domain.
@@ -49,7 +53,10 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   another wrapped operation. If an external call precedes a renewed approval in one
   batch, the renewed grant is charged conservatively in full: the hook cannot know
   how much the intermediate call consumed. Put approvals before spender calls to
-  avoid that ambiguity. Gas, EntryPoint prefunding and paymaster fees are separate.
+  avoid that ambiguity. Gas, EntryPoint prefunding and paymaster fees are separate,
+  and nothing in the planned composition bounds them yet: a holder who signs its own
+  operations sets their fees, so these permissions need a fee bound or sponsored
+  operations before they ship.
   Only standard ERC-20 semantics are supported: exclude fee-on-transfer/rebasing
   tokens, indirect approval mechanisms and arbitrary token mutation. Compose with
   explicit call rules and `DenySignaturePolicy`; existing allowances remain authority
@@ -75,7 +82,8 @@ failed cleanup may leave module-local state after authority has been revoked.
 Message verification soft-fails for an unknown signer, allowing Kernel’s ordinary
 then replayable ERC-7739 attempts; malformed encodings can still revert. Configuration
 epochs are local installation counters, so cross-chain signing must group actual
-owner configurations rather than assuming equal epoch numbers mean equal owners.
+owner configurations rather than assuming equal epoch numbers mean equal owners. A
+chain whose epoch differs needs its own message and install approvals.
 See the [weighted-owner plan](../../../plans/slice-id/plan_P1_slice-id-weighted-owners.md)
 for the remaining validation and approval gates.
 

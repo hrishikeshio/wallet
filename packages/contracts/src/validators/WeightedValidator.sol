@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Adapted from zerodevapp/kernel-7579-plugins at
 // a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61).
-// Changes: mixed-key approvals via the shared WeightedThresholdBase;
-// Slice module name/domain. Storage, epochs, weights and events stay upstream's.
+// Changes: mixed-key approvals via the shared WeightedThresholdBase; message and install
+// approvals bound to the configuration epoch like operation approvals; Slice module
+// name/domain. Storage, epochs, weights and events stay upstream's.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/validators/WeightedECDSAValidator.sol
 // EntryPoint v0.9 only: the final approval uses the raw userOpHash.
 pragma solidity ^0.8.0;
@@ -37,6 +38,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         keccak256("Proposal(address account,bytes32 id,bytes callData,uint256 nonce,uint256 configurationEpoch)");
     bytes32 private constant USER_OP_TYPEHASH =
         keccak256("WeightedUserOperation(bytes32 userOpHash,uint256 configurationEpoch)");
+    bytes32 private constant MESSAGE_TYPEHASH = keccak256("WeightedMessage(bytes32 hash,uint256 configurationEpoch)");
     uint256 private constant REPLAYABLE_MODE_MASK = uint256(0x40) << 248;
 
     error ZeroWeightSigner();
@@ -157,12 +159,16 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         return replayable ? _hashTypedDataSansChainId(structHash) : _hashTypedData(structHash);
     }
 
-    /// @notice ERC-1271 validation. ep-agnostic and byte-identical across variants (signs `hash`
-    ///         directly). This is the EC-01-critical path: strictly ascending signers, ordering
-    ///         check before weight is counted.
+    /// @notice ERC-1271 validation, also used for Kernel's install approvals. Owners sign Kernel's
+    ///         hash wrapped with the configuration epoch, so an owner change voids message and
+    ///         install approvals as it voids operation approvals. The wrapper leaves out the chain:
+    ///         Kernel's hash already binds the account and, unless replayable, the chain.
+    ///         Strictly ascending signers, ordering checked before weight is counted.
     function isValidSignatureWithSender(address, bytes32 hash, bytes calldata data) external view returns (bytes4) {
         uint256 threshold = weightedStorage[msg.sender].threshold;
-        return _verifySorted(bytes32(0), msg.sender, hash, data, threshold) ? ERC1271_MAGICVALUE : ERC1271_INVALID;
+        bytes32 bound =
+            _hashTypedDataSansChainId(keccak256(abi.encode(MESSAGE_TYPEHASH, hash, configurationEpoch[msg.sender])));
+        return _verifySorted(bytes32(0), msg.sender, bound, data, threshold) ? ERC1271_MAGICVALUE : ERC1271_INVALID;
     }
 }
 

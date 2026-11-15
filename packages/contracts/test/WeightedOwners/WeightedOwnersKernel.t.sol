@@ -119,6 +119,62 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         assertEq(recorder.callCount(), 1);
     }
 
+    /// @dev The main passkey's approval of a device permission, signed before 2FA and never handed in,
+    ///      cannot be completed by the device once both are owners at threshold 2.
+    function testPreTwoFactorInstallApprovalCannotBeCompletedByOneFactor() public {
+        kernelFactory.deploy(packages, 0);
+        bytes4 second = 0xa1100002;
+        KernelInstall[] memory installs = new KernelInstall[](2);
+        installs[0] = _policyInstall(second, packages[1].module, "");
+        installs[1] = _signerInstall(second, address(signer), _config(CAROL, 2));
+        uint256 installNonce = uint256(0xD3) << 64;
+        bytes32 digest = _installDigest(account, installNonce, installs);
+        bytes memory beforeTwoFactor = _approval(BOB, 1, _rootMessage(digest, 1));
+
+        address[] memory owners = new address[](2);
+        uint24[] memory weights = new uint24[](2);
+        owners[0] = _owner(BOB, 1);
+        owners[1] = _owner(CAROL, 2);
+        weights[0] = 1;
+        weights[1] = 1;
+        PackedUserOperation memory op = _op(account, 0, "", _rotation(abi.encode(owners, weights, uint24(2))));
+        op.signature = _rootSignature(op, BOB, 1, 1);
+        _submit(op);
+        assertEq(validator.configurationEpoch(account), 2);
+
+        bytes memory deviceNow = _approval(CAROL, 2, _rootMessage(digest, 2));
+        bool bobFirst = _owner(BOB, 1) < _owner(CAROL, 2);
+        assertFalse(
+            _handIn(
+                installNonce,
+                installs,
+                bobFirst ? bytes.concat(beforeTwoFactor, deviceNow) : bytes.concat(deviceNow, beforeTwoFactor)
+            )
+        );
+        bytes memory bobNow = _approval(BOB, 1, _rootMessage(digest, 2));
+        assertTrue(
+            _handIn(
+                installNonce, installs, bobFirst ? bytes.concat(bobNow, deviceNow) : bytes.concat(deviceNow, bobNow)
+            )
+        );
+    }
+
+    function _handIn(uint256 installNonce, KernelInstall[] memory installs, bytes memory signature)
+        private
+        returns (bool ok)
+    {
+        vm.prank(address(0xCA11E2));
+        (ok,) = account.call(
+            abi.encodeWithSignature(
+                "installModule(bool,uint256,(uint256,address,bytes,bytes)[],bytes)",
+                false,
+                installNonce,
+                installs,
+                signature
+            )
+        );
+    }
+
     function testRootApprovesPermissionInstallationThroughEnableMode() public {
         kernelFactory.deploy(packages, 0);
         bytes4 second = 0xa1100002;
@@ -126,7 +182,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         installs[0] = _signerInstall(second, address(signer), _config(ALICE, 0));
         PackedUserOperation memory op =
             _op(account, ENABLE_MODE << 248 | _permissionNonce(second, 0, false), "", _record());
-        bytes memory rootApproval = _one(BOB, 1, _installDigest(account, 0, installs));
+        bytes memory rootApproval = _one(BOB, 1, _rootMessage(_installDigest(account, 0, installs), 1));
         bytes memory opApproval = _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1));
         op.signature = _enableSignature(0, installs, rootApproval, _permissionSignature(0, opApproval));
         _submit(op);
@@ -140,7 +196,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         bytes32 digest = _typedDataHash(
             _domainSeparator(account), keccak256(abi.encode(keccak256("PersonalSign(bytes prefixed)"), hash))
         );
-        bytes memory signature = bytes.concat(hex"00", _one(BOB, 1, digest));
+        bytes memory signature = bytes.concat(hex"00", _one(BOB, 1, _rootMessage(digest, 1)));
         assertEq(IWeightedMessageAccount(account).isValidSignature(hash, signature), MAGIC);
         bytes memory wrapped = bytes.concat(
             abi.encode(address(kernelFactory), abi.encodeCall(kernelFactory.deploy, (packages, 0)), signature),
@@ -172,7 +228,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         for (uint256 i; i < 2; i++) {
             assertEq(account.code.length, 0);
             uint256 before = vm.snapshotState();
-            bytes memory signature = bytes.concat(hex"00", _one(i == 0 ? BOB : CAROL, 1, digest));
+            bytes memory signature = bytes.concat(hex"00", _one(i == 0 ? BOB : CAROL, 1, _rootMessage(digest, 1)));
             bytes memory wrapped = bytes.concat(
                 abi.encode(address(bootstrap), preparation, signature),
                 hex"6492649264926492649264926492649264926492649264926492649264926492"
