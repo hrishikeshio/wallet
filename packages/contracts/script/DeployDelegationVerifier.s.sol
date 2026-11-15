@@ -20,6 +20,6 @@ contract DeployDelegationVerifierScript is Script {
     }
 
     function computeAddress() public view returns (address) {
-        return vm.computeCreate2Address(SALT, keccak256(type(DelegationVerifier).creationCode));
+        return vm.computeCreate2Address(SALT, keccak256(type(DelegationVerifier).creationCode), CREATE2_FACTORY);
     }
 }

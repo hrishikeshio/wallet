@@ -7,7 +7,7 @@ deployment facts, and the tests and scripts needed to reproduce them.
 
 ## Scope
 
-This project builds seven Slice-owned contracts:
+The currently integrated Slice-owned contracts are:
 
 - `AuthorizationRevocationRegistry`: issuer-scoped revocation IDs and monotonic
   epochs for ERC-8128 delegation profiles.
@@ -29,6 +29,53 @@ This project builds seven Slice-owned contracts:
   [App grants sign no messages](#app-grants-sign-no-messages).
 - `DelegationVerifier`: stateless verification of ERC-8395 grant proofs, with
   its own notes in [`src/verification/README.md`](./src/verification/README.md).
+
+The weighted-owner modules are implemented beside the vendored sources and
+remain subject to the plan’s review and deployment gates; they are not yet in the wallet manifests:
+
+- `WeightedValidator` and `WeightedSigner`: upstream weighted aggregation,
+  storage and configuration epochs, with a shared decoder for ECDSA, WebAuthn
+  and raw P-256 approvals. The wire format is documented in
+  [`WeightedThresholdBase.sol`](./src/base/WeightedThresholdBase.sol).
+- `DomainSignaturePolicy`: expiring ERC-1271 authority for selected EIP-712
+  domains, checked by reconstructing Kernel's nested ERC-7739 digest. It
+  refuses operations and authorizes every message type within an allowed domain.
+- `SpendingLimitHook`: per-permission periodic budgets for native net outflow,
+  direct standard ERC-20 transfers and approval grants. An approval consumes budget
+  when granted; subsequent spender pulls do not consume it again, including inside
+  another wrapped operation. If an external call precedes a renewed approval in one
+  batch, the renewed grant is charged conservatively in full: the hook cannot know
+  how much the intermediate call consumed. Put approvals before spender calls to
+  avoid that ambiguity. Gas, EntryPoint prefunding and paymaster fees are separate.
+  Only standard ERC-20 semantics are supported: exclude fee-on-transfer/rebasing
+  tokens, indirect approval mechanisms and arbitrary token mutation. Compose with
+  explicit call rules and `DenySignaturePolicy`; existing allowances remain authority
+  that can be exercised later, including after a permission is revoked.
+- `ScopedCallPolicy`: the vendored call policy adapted to unwrap Kernel v4's
+  `executeUserOp` prefix, required for permissions with scoped execution hooks.
+  It uses bounded decoding, requires a live policy ID and accepts only supported
+  execution modes. Call-rule semantics stay upstream's: selector zero matches both
+  empty calldata and nonempty calldata beginning with four zero bytes, subject to
+  the same target, value and parameter rules. It does not enforce an empty-data-only
+  native-transfer permission; SDK and consent integration must reflect that boundary.
+- `ParentExecutor`: the configured parent executes through a child's installed
+  executor, including changes to the child's owners.
+
+The module deployment scripts and the aggregate reuse `CanonicalCreate2Script`,
+which calls the canonical factory explicitly on every chain. Deployment integration
+must still attest the expected runtime on both newly deployed and existing-code paths.
+
+Install and revoke each permission’s signer, policies and scoped hook atomically;
+removing only a policy does not revoke its signer. Parent-link displays must combine
+`ParentExecutor.parent(child)` with Kernel’s executor installation status because
+failed cleanup may leave module-local state after authority has been revoked.
+
+Message verification soft-fails for an unknown signer, allowing Kernel’s ordinary
+then replayable ERC-7739 attempts; malformed encodings can still revert. Configuration
+epochs are local installation counters, so cross-chain signing must group actual
+owner configurations rather than assuming equal epoch numbers mean equal owners.
+See the [weighted-owner plan](../../../plans/slice-id/plan_P1_slice-id-weighted-owners.md)
+for the remaining validation and approval gates.
 
 It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
 from the pinned commit without source changes, compiled with this project's

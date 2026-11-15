@@ -78,7 +78,7 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
     /// @dev Deploys `initCode` under `keccak256(saltLabel)`, as the deployment scripts do.
     function _deployLocalContract(string memory saltLabel, bytes memory initCode) private returns (address expected) {
         bytes32 salt = keccak256(bytes(saltLabel));
-        expected = vm.computeCreate2Address(salt, keccak256(initCode));
+        expected = vm.computeCreate2Address(salt, keccak256(initCode), CREATE2_FACTORY);
         if (expected.code.length != 0) return expected;
         vm.startBroadcast();
         (bool success,) = CREATE2_FACTORY.call(bytes.concat(salt, initCode));

@@ -26,7 +26,7 @@ abstract contract SliceStakerDeployment is Script {
     }
 
     function _sliceStakerAddress(address owner) internal view returns (address) {
-        return vm.computeCreate2Address(SLICE_STAKER_SALT, keccak256(_sliceStakerInitCode(owner)));
+        return vm.computeCreate2Address(SLICE_STAKER_SALT, keccak256(_sliceStakerInitCode(owner)), CREATE2_FACTORY);
     }
 
     /// @dev Idempotent: an existing deployment at the derived address is kept.

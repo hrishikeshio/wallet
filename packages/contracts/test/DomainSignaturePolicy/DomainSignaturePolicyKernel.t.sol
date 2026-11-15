@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.30;
+
+import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
+import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
+import {DomainSignaturePolicy, SignatureDomain} from "../../src/policies/DomainSignaturePolicy.sol";
+import {IKernelV4Modules} from "../CallPolicy/AppGrantFixture.sol";
+import {IWeightedMessageAccount} from "../WeightedOwners/WeightedOwnersKernel.t.sol";
+import {WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
+
+contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
+    bytes private constant GRANT_TYPE =
+        "Delegation(string issuer,string delegate,AudienceScope[] audienceScopes,bytes32 id,uint64 epoch,uint64 validAfter,uint64 validUntil,uint32 maxRequestValiditySeconds,uint32 remainingDelegations,string delegateProfile,string[] requiredComponents,bytes32 parentGrantHash)AudienceScope(string audience,string[] scopes)";
+    address private constant VERIFIER = address(0xD311);
+    DomainSignaturePolicy private policy;
+    address private account;
+    uint48 private expiry;
+
+    struct Message {
+        bytes32 hash;
+        bytes32 digest;
+        bytes preimage;
+        bytes trailer;
+    }
+
+    function setUp() public {
+        _deployKernelV4();
+        _owners();
+        vm.warp(1_800_000_000);
+        expiry = uint48(block.timestamp + 7 days);
+        policy = new DomainSignaturePolicy();
+        SignatureDomain[] memory domains = new SignatureDomain[](1);
+        domains[0] = SignatureDomain(keccak256("ERC-8128 Delegation"), keccak256("1"), VERIFIER);
+        KernelInstall[] memory packages = new KernelInstall[](3);
+        packages[0] = _rootInstall(address(validator), _mixedConfig(2));
+        packages[1] = _policyInstall(PERMISSION, address(policy), abi.encode(expiry, domains));
+        packages[2] = _signerInstall(PERMISSION, address(signer), _config(BOB, 1));
+        account = kernelFactory.deploy(packages, 0);
+    }
+
+    function testRememberedOwnerSignsDelegationWithoutOtherRootOwnersAndExpires() public {
+        Message memory message = _grant(false);
+        bytes memory signature = _signature(message);
+        assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, signature), MAGIC);
+        vm.warp(expiry + 1);
+        assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, signature), INVALID);
+    }
+
+    function testReplayableNestedMessageStillBindsCheckingChainDomain() public {
+        Message memory message = _grant(true);
+        bytes memory signature = _signature(message);
+        assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, signature), MAGIC);
+        vm.chainId(block.chainid + 1);
+        assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, signature), INVALID);
+    }
+
+    function testMixedECDSAAndPasskeyMessagesReachReplayableFallback() public {
+        // Put ECDSA first: a signature for the other digest recovers a non-guardian,
+        // rather than WebAuthn simply returning an invalid signature before it is reached.
+        uint256 key = 1;
+        while (key < 256 && _owner(key, 0) >= _owner(BOB, 1)) key++;
+        assertLt(key, 256);
+        address[] memory owners = new address[](2);
+        uint24[] memory weights = new uint24[](2);
+        owners[0] = _owner(key, 0);
+        owners[1] = _owner(BOB, 1);
+        weights[0] = 1;
+        weights[1] = 1;
+        bytes memory config = abi.encode(owners, weights, uint24(2));
+        vm.startPrank(account);
+        signer.onUninstall(bytes.concat(ID));
+        signer.onInstall(bytes.concat(ID, config));
+        validator.onUninstall("");
+        validator.onInstall(config);
+        vm.stopPrank();
+
+        Message memory ordinary = _grant(false);
+        Message memory replayable = _grant(true);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, replayable.digest);
+        address wrongSigner = ecrecover(ordinary.digest, v, r, s);
+        assertTrue(wrongSigner != address(0) && wrongSigner != owners[0] && wrongSigner != owners[1]);
+
+        for (uint256 i; i < 2; i++) {
+            Message memory message = i == 0 ? ordinary : replayable;
+            bytes memory approvals = _two(key, 0, BOB, 1, message.digest, message.digest);
+            assertEq(
+                IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message, approvals)), MAGIC
+            );
+            assertEq(
+                IWeightedMessageAccount(account)
+                    .isValidSignature(message.hash, bytes.concat(hex"00", approvals, message.trailer)),
+                MAGIC
+            );
+            approvals = _one(key, 0, message.digest);
+            assertEq(
+                IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message, approvals)), INVALID
+            );
+            assertEq(
+                IWeightedMessageAccount(account)
+                    .isValidSignature(message.hash, bytes.concat(hex"00", approvals, message.trailer)),
+                INVALID
+            );
+        }
+    }
+
+    function testRejectsPermitEvenWhenRememberedOwnerSignsIt() public {
+        bytes memory description = "Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)";
+        bytes32 contents = keccak256(
+            abi.encode(keccak256(description), account, address(this), uint256(100), uint256(0), uint256(expiry))
+        );
+        Message memory permit =
+            _message(description, "Permit", contents, keccak256("Token"), keccak256("1"), address(0x70), false);
+        assertEq(IWeightedMessageAccount(account).isValidSignature(permit.hash, _signature(permit)), INVALID);
+    }
+
+    function testDomainFieldsCannotBeSubstituted() public {
+        for (uint256 field; field < 3; field++) {
+            Message memory message = _message(
+                GRANT_TYPE,
+                "Delegation",
+                _contents(),
+                field == 0 ? keccak256("Other") : keccak256("ERC-8128 Delegation"),
+                field == 1 ? keccak256("2") : keccak256("1"),
+                field == 2 ? address(0xBAD) : VERIFIER,
+                false
+            );
+            assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message)), INVALID);
+        }
+    }
+
+    function testClaimingAnAllowedDomainDoesNotAuthorizeADifferentMessage() public {
+        Message memory message = _grant(false);
+        Message memory other =
+            _message(GRANT_TYPE, "Delegation", _contents(), keccak256("Other"), keccak256("1"), VERIFIER, false);
+        other.preimage = message.preimage;
+        assertEq(IWeightedMessageAccount(account).isValidSignature(other.hash, _signature(other)), INVALID);
+    }
+
+    function testRefusesPersonalSignAndEveryUserOperation() public {
+        bytes32 hash = keccak256("personal sign");
+        bytes32 digest = _typedDataHash(
+            _domainSeparator(account), keccak256(abi.encode(keccak256("PersonalSign(bytes prefixed)"), hash))
+        );
+        Message memory message = _grant(false);
+        bytes[] memory signatures = new bytes[](2);
+        signatures[0] = message.preimage;
+        signatures[1] = _one(BOB, 1, digest);
+        assertEq(
+            IWeightedMessageAccount(account)
+                .isValidSignature(hash, abi.encodePacked(bytes1(0x02), PERMISSION, abi.encode(signatures))),
+            INVALID
+        );
+
+        PackedUserOperation memory op =
+            _op(account, _permissionNonce(PERMISSION, 0, false), "", _single(address(0xBEEF), 0, ""));
+        signatures[1] = _one(BOB, 1, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1));
+        op.signature = abi.encode(signatures);
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(op);
+    }
+
+    function testUninstallClearsExpiryAndDomains() public {
+        vm.prank(account);
+        policy.onUninstall(bytes.concat(ID));
+        (uint48 validUntil, uint8 count) = policy.configuration(ID, account);
+        assertEq(validUntil, 0);
+        assertEq(count, 0);
+        (bytes32 name, bytes32 version, address verifying) = policy.domains(0, ID, account);
+        assertEq(name, 0);
+        assertEq(version, 0);
+        assertEq(verifying, address(0));
+        Message memory message = _grant(false);
+        assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message)), INVALID);
+    }
+
+    function testRootAtomicallyRevokesPolicyAndSigner() public {
+        Message memory message = _grant(false);
+        bytes memory signature = _signature(message);
+        assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, signature), MAGIC);
+        address[] memory targets = new address[](2);
+        targets[0] = account;
+        targets[1] = account;
+        bytes[] memory calls = new bytes[](2);
+        calls[0] = abi.encodeCall(
+            IKernelV4Modules.uninstallModule,
+            (5, address(policy), abi.encode(bytes.concat(ID), abi.encodePacked(PERMISSION)))
+        );
+        calls[1] = abi.encodeCall(
+            IKernelV4Modules.uninstallModule,
+            (6, address(signer), abi.encode(bytes.concat(ID), abi.encodePacked(PERMISSION)))
+        );
+        PackedUserOperation memory op = _op(account, 0, "", _batch(targets, calls));
+        op.signature = _two(
+            BOB,
+            1,
+            CAROL,
+            2,
+            _proposal(address(validator), false, op, 0, 1),
+            _finalDigest(address(validator), false, _signingHash(op), 0, 1)
+        );
+        _submit(op);
+        bytes21 validationId = bytes21(abi.encodePacked(bytes1(0x02), PERMISSION));
+        assertFalse(IKernelV4Modules(account).validationInfo(validationId).installed);
+        (uint48 validUntil, uint8 count) = policy.configuration(ID, account);
+        assertEq(validUntil, 0);
+        assertEq(count, 0);
+        (uint24 total, uint24 threshold,) = signer.weightedStorage(ID, account);
+        assertEq(total, 0);
+        assertEq(threshold, 0);
+        vm.expectRevert(abi.encodeWithSelector(IKernelV4Modules.InvalidVid.selector, validationId));
+        IWeightedMessageAccount(account).isValidSignature(message.hash, signature);
+    }
+
+    function testInstallRequiresFiniteExpiryAndOneToEightDomains() public {
+        SignatureDomain[] memory domains = new SignatureDomain[](1);
+        vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
+        policy.onInstall(bytes.concat(ID, abi.encode(uint48(0), domains)));
+        vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
+        policy.onInstall(bytes.concat(ID, abi.encode(expiry, new SignatureDomain[](0))));
+        vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
+        policy.onInstall(bytes.concat(ID, abi.encode(expiry, new SignatureDomain[](9))));
+        policy.onInstall(bytes.concat(ID, abi.encode(expiry, new SignatureDomain[](8))));
+        (uint48 validUntil, uint8 count) = policy.configuration(ID, address(this));
+        assertEq(validUntil, expiry);
+        assertEq(count, 8);
+    }
+
+    function testSignaturePreimageAndWebAuthnGrantSizes() public {
+        Message memory message = _grant(false);
+        emit log_named_uint("domain preimage bytes", message.preimage.length);
+        emit log_named_uint("WebAuthn delegation ERC-1271 envelope bytes", _signature(message).length);
+        assertEq(message.preimage.length, 128);
+        assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message)), MAGIC);
+    }
+
+    function _grant(bool replayable) private view returns (Message memory) {
+        return _message(
+            GRANT_TYPE,
+            "Delegation",
+            _contents(),
+            keccak256("ERC-8128 Delegation"),
+            keccak256("1"),
+            VERIFIER,
+            replayable
+        );
+    }
+
+    function _contents() private view returns (bytes32) {
+        bytes32[] memory scopes = new bytes32[](1);
+        scopes[0] = keccak256("base");
+        bytes32 audience = keccak256(
+            abi.encode(
+                keccak256("AudienceScope(string audience,string[] scopes)"),
+                keccak256("https://example.test"),
+                keccak256(abi.encodePacked(scopes))
+            )
+        );
+        return keccak256(
+            abi.encode(
+                keccak256(GRANT_TYPE),
+                keccak256(bytes(string.concat("eip155:", vm.toString(block.chainid), ":", vm.toString(account)))),
+                keccak256("eip155:1:0x0000000000000000000000000000000000000001"),
+                keccak256(abi.encodePacked(audience)),
+                bytes32(uint256(1)),
+                uint64(0),
+                uint64(block.timestamp),
+                uint64(expiry),
+                uint32(60),
+                uint32(0),
+                keccak256(""),
+                keccak256(""),
+                bytes32(0)
+            )
+        );
+    }
+
+    function _message(
+        bytes memory description,
+        string memory contentsName,
+        bytes32 contents,
+        bytes32 name,
+        bytes32 version,
+        address verifying,
+        bool replayable
+    ) private view returns (Message memory message) {
+        bytes32 domain = keccak256(abi.encode(DOMAIN_TYPEHASH, name, version, block.chainid, verifying));
+        bytes32 nestedType = keccak256(
+            abi.encodePacked(
+                "TypedDataSign(",
+                contentsName,
+                replayable
+                    ? " contents,string name,string version,address verifyingContract,bytes32 salt)"
+                    : " contents,string name,string version,uint256 chainId,address verifyingContract,bytes32 salt)",
+                description
+            )
+        );
+        bytes32 nested = replayable
+            ? keccak256(abi.encode(nestedType, contents, keccak256("Kernel"), keccak256("0.4.0"), account, bytes32(0)))
+            : keccak256(
+                abi.encode(
+                    nestedType, contents, keccak256("Kernel"), keccak256("0.4.0"), block.chainid, account, bytes32(0)
+                )
+            );
+        message.hash = _typedDataHash(domain, contents);
+        message.digest = _typedDataHash(domain, nested);
+        message.preimage = abi.encode(uint256(0), nestedType, contents, replayable);
+        message.trailer = abi.encodePacked(domain, contents, description, uint16(description.length));
+    }
+
+    function _signature(Message memory message) private pure returns (bytes memory) {
+        return _signature(message, _one(BOB, 1, message.digest));
+    }
+
+    function _signature(Message memory message, bytes memory approvals) private pure returns (bytes memory) {
+        bytes[] memory signatures = new bytes[](2);
+        signatures[0] = message.preimage;
+        signatures[1] = approvals;
+        return abi.encodePacked(bytes1(0x02), PERMISSION, abi.encode(signatures), message.trailer);
+    }
+}

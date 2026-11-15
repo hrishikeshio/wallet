@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.30;
+
+import {ERC20} from "solady/tokens/ERC20.sol";
+import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
+import {IAccountExecute} from "../../src/interfaces/IAccountExecute.sol";
+import {SpendingLimitHook, SpendingLimit} from "../../src/hooks/SpendingLimitHook.sol";
+import {ScopedCallPolicy, Permission, ParamRule, CallType} from "../../src/policies/ScopedCallPolicy.sol";
+import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
+import {IWeightedMessageAccount} from "../WeightedOwners/WeightedOwnersKernel.t.sol";
+import {WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
+
+contract BudgetToken is ERC20 {
+    function name() public pure override returns (string memory) {
+        return "Budget Token";
+    }
+
+    function symbol() public pure override returns (string memory) {
+        return "BGT";
+    }
+
+    function mint(address to, uint256 amount) external {
+        _mint(to, amount);
+    }
+
+    function increaseAllowance(address spender, uint256 amount) external returns (bool) {
+        _approve(msg.sender, spender, allowance(msg.sender, spender) + amount);
+        return true;
+    }
+
+    function decreaseAllowance(address spender, uint256 amount) external returns (bool) {
+        _approve(msg.sender, spender, allowance(msg.sender, spender) - amount);
+        return true;
+    }
+}
+
+contract BudgetSpender {
+    function spend(ERC20 token, uint256 amount) external {
+        token.transferFrom(msg.sender, address(this), amount);
+    }
+}
+
+contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
+    bytes4 private constant APP_PERMISSION = 0xa1100002;
+    SpendingLimitHook private hook;
+    ScopedCallPolicy private calls;
+    DenySignaturePolicy private deny;
+    BudgetToken private token;
+    BudgetSpender private spender;
+    address private account;
+    uint64 private sequence;
+
+    function setUp() public {
+        _deployKernelV4();
+        _owners();
+        vm.warp(10 days + 1);
+        hook = new SpendingLimitHook();
+        calls = new ScopedCallPolicy();
+        deny = new DenySignaturePolicy();
+        token = new BudgetToken();
+        spender = new BudgetSpender();
+        KernelInstall[] memory packages = new KernelInstall[](9);
+        packages[0] = _rootInstall(address(validator), _config(BOB, 1));
+        _permission(packages, 1, PERMISSION, ALICE, 0);
+        _permission(packages, 5, APP_PERMISSION, CAROL, 2);
+        account = kernelFactory.deploy(packages, 0);
+        token.mint(account, 1000);
+        vm.deal(account, 10 ether);
+    }
+
+    function testOwnerAllowanceCountsTransfersAndResetsOnlyAtPeriodBoundary() public {
+        _send(_transfer(60));
+        assertEq(token.balanceOf(address(0xBEEF)), 60);
+        assertEq(_spent(PERMISSION), 60);
+        _send(_transfer(41));
+        assertEq(token.balanceOf(address(0xBEEF)), 60);
+        assertEq(_spent(PERMISSION), 60);
+        _send(_transfer(40));
+        assertEq(token.balanceOf(address(0xBEEF)), 100);
+        assertEq(_spent(PERMISSION), 100);
+        vm.warp(11 days);
+        _send(_transfer(100));
+        assertEq(token.balanceOf(address(0xBEEF)), 200);
+        assertEq(_spent(PERMISSION), 100);
+    }
+
+    function testAppPermissionHasAnIndependentBudgetAndSignsNoMessages() public {
+        _send(_transfer(100));
+        PackedUserOperation memory op = _op(
+            account,
+            _permissionNonce(APP_PERMISSION, 0, false),
+            "",
+            bytes.concat(IAccountExecute.executeUserOp.selector, _transfer(70))
+        );
+        op.signature =
+            _permissionSignature(2, _one(CAROL, 2, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1)));
+        _submit(op);
+        assertEq(_spent(PERMISSION), 100);
+        assertEq(_spent(APP_PERMISSION), 70);
+        assertEq(token.balanceOf(address(0xBEEF)), 170);
+        bytes32 hash = keccak256("permit");
+        bytes32 digest = _typedDataHash(
+            _domainSeparator(account), keccak256(abi.encode(keccak256("PersonalSign(bytes prefixed)"), hash))
+        );
+        bytes memory sig =
+            abi.encodePacked(bytes1(0x02), APP_PERMISSION, _permissionSignature(2, _one(CAROL, 2, digest)));
+        assertEq(IWeightedMessageAccount(account).isValidSignature(hash, sig), INVALID);
+    }
+
+    function testApprovalAloneConsumesBudgetAndCannotExceedIt() public {
+        _send(_approve(80));
+        assertEq(token.allowance(account, address(spender)), 80);
+        assertEq(_spent(PERMISSION), 80);
+        _send(_approve(101));
+        assertEq(token.allowance(account, address(spender)), 80);
+        assertEq(_spent(PERMISSION), 80);
+        _send(_approve(100));
+        assertEq(token.allowance(account, address(spender)), 100);
+        assertEq(_spent(PERMISSION), 100);
+    }
+
+    function testApprovalRevocationDoesNotRefundSpentBudget() public {
+        _send(_approve(80));
+        _send(_approve(0));
+        assertEq(token.allowance(account, address(spender)), 0);
+        assertEq(_spent(PERMISSION), 80);
+        _send(_approve(21));
+        assertEq(token.allowance(account, address(spender)), 0);
+        _send(_approve(20));
+        assertEq(token.allowance(account, address(spender)), 20);
+        assertEq(_spent(PERMISSION), 100);
+    }
+
+    function testRepeatedApprovalOfSameSpenderIsCountedOnce() public {
+        address[] memory targets = new address[](2);
+        targets[0] = address(token);
+        targets[1] = address(token);
+        bytes[] memory data = new bytes[](2);
+        data[0] = abi.encodeCall(ERC20.approve, (address(spender), 70));
+        data[1] = abi.encodeCall(ERC20.approve, (address(spender), 100));
+        _send(_batch(targets, data));
+        assertEq(token.allowance(account, address(spender)), 100);
+        assertEq(_spent(PERMISSION), 100);
+    }
+
+    function testApproveAndSpendChargesGrantOnlyOnce() public {
+        address[] memory targets = new address[](2);
+        targets[0] = address(token);
+        targets[1] = address(spender);
+        bytes[] memory data = new bytes[](2);
+        data[0] = abi.encodeCall(ERC20.approve, (address(spender), 100));
+        data[1] = abi.encodeCall(BudgetSpender.spend, (token, 60));
+        _send(_batch(targets, data));
+        assertEq(token.balanceOf(address(spender)), 60);
+        assertEq(token.allowance(account, address(spender)), 40);
+        assertEq(_spent(PERMISSION), 100);
+    }
+
+    function testLaterAllowanceConsumptionIsNotChargedAgain() public {
+        _send(_approve(80));
+        _send(_single(address(spender), 0, abi.encodeCall(BudgetSpender.spend, (token, 60))));
+        assertEq(token.balanceOf(address(spender)), 60);
+        assertEq(token.allowance(account, address(spender)), 20);
+        assertEq(_spent(PERMISSION), 80);
+        _send(_transfer(20));
+        assertEq(token.balanceOf(address(0xBEEF)), 20);
+        assertEq(_spent(PERMISSION), 100);
+    }
+
+    function testAllowanceConsumptionInNewPeriodDoesNotUseNewBudget() public {
+        _send(_approve(100));
+        vm.warp(11 days);
+        _send(_single(address(spender), 0, abi.encodeCall(BudgetSpender.spend, (token, 100))));
+        assertEq(token.balanceOf(address(spender)), 100);
+        assertEq(_spent(PERMISSION), 0);
+        _send(_transfer(100));
+        assertEq(_spent(PERMISSION), 100);
+    }
+
+    function testRevocationCannotDiscountDirectTransferInSameBatch() public {
+        _send(_approve(80));
+        address[] memory targets = new address[](2);
+        targets[0] = address(token);
+        targets[1] = address(token);
+        bytes[] memory data = new bytes[](2);
+        data[0] = abi.encodeCall(ERC20.approve, (address(spender), 0));
+        data[1] = abi.encodeCall(ERC20.transfer, (address(0xBEEF), 21));
+        _send(_batch(targets, data));
+        assertEq(token.allowance(account, address(spender)), 80);
+        assertEq(token.balanceOf(address(0xBEEF)), 0);
+        assertEq(_spent(PERMISSION), 80);
+    }
+
+    function testConsumedAllowanceCannotBeReplenishedForFreeInSameBatch() public {
+        address[] memory targets = new address[](3);
+        targets[0] = address(token);
+        targets[1] = address(spender);
+        targets[2] = address(token);
+        bytes[] memory data = new bytes[](3);
+        data[0] = abi.encodeCall(ERC20.approve, (address(spender), 100));
+        data[1] = abi.encodeCall(BudgetSpender.spend, (token, 60));
+        data[2] = abi.encodeCall(ERC20.approve, (address(spender), 60));
+        _send(_batch(targets, data));
+        assertEq(token.balanceOf(address(spender)), 0);
+        assertEq(token.allowance(account, address(spender)), 0);
+        assertEq(_spent(PERMISSION), 0);
+    }
+
+    function testGrantAfterExternalCallIsConservativelyChargedInFull() public {
+        _send(_approve(80));
+        vm.warp(11 days);
+        address[] memory targets = new address[](2);
+        targets[0] = address(spender);
+        targets[1] = address(token);
+        bytes[] memory data = new bytes[](2);
+        data[0] = abi.encodeCall(BudgetSpender.spend, (token, 60));
+        data[1] = abi.encodeCall(ERC20.approve, (address(spender), 80));
+        _send(_batch(targets, data));
+        assertEq(token.balanceOf(address(spender)), 60);
+        assertEq(token.allowance(account, address(spender)), 80);
+        assertEq(_spent(PERMISSION), 80);
+    }
+
+    function testAllowanceAdjustmentsChargeIncreasesAndNeverRefundDecreases() public {
+        _send(_single(address(token), 0, abi.encodeCall(BudgetToken.increaseAllowance, (address(spender), 80))));
+        _send(_single(address(token), 0, abi.encodeCall(BudgetToken.decreaseAllowance, (address(spender), 60))));
+        assertEq(token.allowance(account, address(spender)), 20);
+        assertEq(_spent(PERMISSION), 80);
+        _send(_single(address(token), 0, abi.encodeCall(BudgetToken.increaseAllowance, (address(spender), 20))));
+        assertEq(token.allowance(account, address(spender)), 40);
+        assertEq(_spent(PERMISSION), 100);
+    }
+
+    function testDirectTransferFromAccountConsumesBudget() public {
+        vm.prank(account);
+        token.approve(account, 50);
+        _send(_single(address(token), 0, abi.encodeCall(ERC20.transferFrom, (account, address(0xBEEF), 40))));
+        assertEq(token.balanceOf(address(0xBEEF)), 40);
+        assertEq(_spent(PERMISSION), 40);
+    }
+
+    function testSelfTransferDoesNotConsumeBudget() public {
+        _send(_single(address(token), 0, abi.encodeCall(ERC20.transfer, (account, 1000))));
+        assertEq(token.balanceOf(account), 1000);
+        assertEq(_spent(PERMISSION), 0);
+    }
+
+    function testRevertingTransferRollsBackBudgetAndActiveContext() public {
+        vm.prank(account);
+        token.transfer(address(0xF00D), 980);
+        _send(_transfer(50));
+        assertEq(token.balanceOf(account), 20);
+        assertEq(token.balanceOf(address(0xBEEF)), 0);
+        assertEq(_spent(PERMISSION), 0);
+        _send(_transfer(20));
+        assertEq(_spent(PERMISSION), 20);
+    }
+
+    function testHookRejectsUnsupportedTokenCallsAndSelfApprovals() public {
+        vm.expectRevert(SpendingLimitHook.InvalidExecution.selector);
+        vm.prank(account);
+        hook.preCheck(
+            _hookId(PERMISSION),
+            address(0),
+            0,
+            _single(address(token), 0, abi.encodeCall(BudgetToken.mint, (account, 100)))
+        );
+        vm.expectRevert(SpendingLimitHook.InvalidExecution.selector);
+        vm.prank(account);
+        hook.preCheck(
+            _hookId(PERMISSION),
+            address(0),
+            0,
+            _single(address(token), 0, abi.encodeCall(ERC20.approve, (account, 100)))
+        );
+    }
+
+    function testNativeOutflowIsBoundedAndRootCanAlwaysRecover() public {
+        address receiver = address(0xBEEF);
+        _send(_single(receiver, 0.7 ether, ""));
+        assertEq(receiver.balance, 0.7 ether);
+        _send(_single(receiver, 0.4 ether, ""));
+        assertEq(receiver.balance, 0.7 ether);
+        PackedUserOperation memory op = _op(account, 0, "", _transfer(200));
+        op.signature = _rootSignature(op, BOB, 1, 1);
+        _submit(op);
+        assertEq(token.balanceOf(receiver), 200);
+        assertEq(_spent(PERMISSION), 0);
+    }
+
+    function testHookCannotBeBypassedByOmittingExecutionWrapper() public {
+        PackedUserOperation memory op = _op(account, _permissionNonce(PERMISSION, sequence, false), "", _transfer(1));
+        op.signature =
+            _permissionSignature(2, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1)));
+        vm.expectRevert();
+        _submit(op);
+        assertEq(token.balanceOf(address(0xBEEF)), 0);
+    }
+
+    function testDirectCallRulesStillRejectUnlistedTargetsAndSelectors() public {
+        PackedUserOperation memory op = _op(
+            account,
+            _permissionNonce(PERMISSION, sequence, false),
+            "",
+            bytes.concat(
+                IAccountExecute.executeUserOp.selector,
+                _single(address(token), 0, abi.encodeCall(BudgetToken.mint, (account, 100)))
+            )
+        );
+        op.signature =
+            _permissionSignature(2, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1)));
+        vm.expectRevert();
+        _submit(op);
+        assertEq(token.balanceOf(account), 1000);
+    }
+
+    function testContextCannotBeReusedOrChangedAndNestedChecksFail() public {
+        bytes32 id = _hookId(PERMISSION);
+        vm.prank(account);
+        bytes memory context = hook.preCheck(id, address(0), 0, _transfer(1));
+        vm.expectRevert(SpendingLimitHook.ActiveExecution.selector);
+        vm.prank(account);
+        hook.preCheck(_hookId(APP_PERMISSION), address(0), 0, _transfer(1));
+        vm.expectRevert(SpendingLimitHook.InvalidContext.selector);
+        vm.prank(account);
+        hook.postCheck(id, bytes.concat(context, hex"00"));
+        vm.expectRevert(SpendingLimitHook.ActiveExecution.selector);
+        vm.prank(account);
+        hook.onUninstall(bytes.concat(id));
+        vm.prank(account);
+        hook.postCheck(id, context);
+        vm.expectRevert(SpendingLimitHook.InvalidContext.selector);
+        vm.prank(account);
+        hook.postCheck(id, context);
+    }
+
+    function testSelfCallsAndDelegateCallsAreRefusedByHookItself() public {
+        vm.expectRevert(SpendingLimitHook.InvalidExecution.selector);
+        vm.prank(account);
+        hook.preCheck(_hookId(PERMISSION), address(0), 0, _single(account, 0, ""));
+        vm.expectRevert(SpendingLimitHook.InvalidExecution.selector);
+        vm.prank(account);
+        hook.preCheck(
+            _hookId(PERMISSION),
+            address(0),
+            0,
+            abi.encodeWithSelector(
+                EXECUTE_SELECTOR, bytes32(uint256(0xff) << 248), abi.encodePacked(address(token), hex"")
+            )
+        );
+    }
+
+    function testFuzzTransfersCannotExceedBudget(uint128 a, uint128 b) public {
+        a = uint128(bound(a, 0, 150));
+        b = uint128(bound(b, 0, 150));
+        _send(_transfer(a));
+        _send(_transfer(b));
+        uint256 expected = a <= 100 ? a : 0;
+        if (b <= 100 - expected) expected += b;
+        assertEq(_spent(PERMISSION), expected);
+        assertEq(token.balanceOf(address(0xBEEF)), expected);
+    }
+
+    function _permission(KernelInstall[] memory packages, uint256 start, bytes4 id, uint256 key, uint8 kind)
+        private
+        view
+    {
+        Permission[] memory rules = new Permission[](7);
+        rules[0] = Permission(CallType.wrap(0), address(token), ERC20.transfer.selector, 0, new ParamRule[](0));
+        rules[1] = Permission(CallType.wrap(0), address(token), ERC20.approve.selector, 0, new ParamRule[](0));
+        rules[2] = Permission(CallType.wrap(0), address(spender), BudgetSpender.spend.selector, 0, new ParamRule[](0));
+        rules[3] = Permission(CallType.wrap(0), address(0xBEEF), bytes4(0), 1 ether, new ParamRule[](0));
+        rules[4] = Permission(CallType.wrap(0), address(token), ERC20.transferFrom.selector, 0, new ParamRule[](0));
+        rules[5] =
+            Permission(CallType.wrap(0), address(token), BudgetToken.increaseAllowance.selector, 0, new ParamRule[](0));
+        rules[6] =
+            Permission(CallType.wrap(0), address(token), BudgetToken.decreaseAllowance.selector, 0, new ParamRule[](0));
+        packages[start] = _policyInstall(id, address(calls), abi.encode(rules));
+        packages[start + 1] = _policyInstall(id, address(deny), "");
+        packages[start + 2] = _signerInstall(id, address(signer), _config(key, kind));
+        SpendingLimit[] memory limits = new SpendingLimit[](2);
+        limits[0] = SpendingLimit(address(token), 100, 1 days);
+        limits[1] = SpendingLimit(address(0), 1 ether, 1 days);
+        packages[start + 3] = KernelInstall(
+            11,
+            address(hook),
+            bytes.concat(_hookId(id), abi.encode(limits)),
+            abi.encodePacked(hex"0102", id, bytes16(0))
+        );
+    }
+
+    function _hookId(bytes4 id) private pure returns (bytes32) {
+        return bytes32(abi.encodePacked(hex"0102", id, bytes16(0)));
+    }
+
+    function _transfer(uint256 amount) private view returns (bytes memory) {
+        return _single(address(token), 0, abi.encodeCall(ERC20.transfer, (address(0xBEEF), amount)));
+    }
+
+    function _approve(uint256 amount) private view returns (bytes memory) {
+        return _single(address(token), 0, abi.encodeCall(ERC20.approve, (address(spender), amount)));
+    }
+
+    function _spent(bytes4 permission) private view returns (uint256 spent) {
+        (,, spent) = hook.spendingLimit(0, _hookId(permission), account);
+    }
+
+    function _send(bytes memory data) private {
+        PackedUserOperation memory op = _op(
+            account,
+            _permissionNonce(PERMISSION, sequence++, false),
+            "",
+            bytes.concat(IAccountExecute.executeUserOp.selector, data)
+        );
+        op.signature =
+            _permissionSignature(2, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1)));
+        _submit(op);
+    }
+}

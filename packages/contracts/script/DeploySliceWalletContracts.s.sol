@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {Script} from "forge-std/Script.sol";
+import {CanonicalCreate2Script} from "./CanonicalCreate2Script.sol";
 import {Erc6492BootstrapFactory} from "../src/factories/Erc6492BootstrapFactory.sol";
 import {AuthorizationRevocationRegistry} from "../src/registries/AuthorizationRevocationRegistry.sol";
 import {SlicerRegistryPolicy} from "../src/policies/SlicerRegistryPolicy.sol";
@@ -16,7 +16,7 @@ import {DeployDelegationVerifierScript} from "./DeployDelegationVerifier.s.sol";
 /// missing on the target chain, then verifies and records the resulting runtime
 /// bytecode. The ZeroDev modules the wallets use are ZeroDev's own deployments
 /// (`deployments/zerodev-modules.json`), never deployed here.
-contract DeploySliceWalletContractsScript is Script {
+contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
     uint256 private constant AUTHORIZATION_REGISTRY = 1 << 0;
     uint256 private constant SLICER_REGISTRY_POLICY = 1 << 1;
     uint256 private constant TIMELOCK_POLICY = 1 << 2;
@@ -76,19 +76,5 @@ contract DeploySliceWalletContractsScript is Script {
 
     function _deployDenySignaturePolicy() private returns (address) {
         return _deployCreate2(DENY_SIGNATURE_POLICY_SALT, type(DenySignaturePolicy).creationCode, "DenySignaturePolicy");
-    }
-
-    /// @dev Sends `salt` and `initCode` to the canonical CREATE2 deployer itself, unless the contract is already
-    ///      there. Forge routes a salted `new` through that deployer on most chains but not on every one: on OP Mainnet
-    ///      Forge 1.9.0 creates from the sender, which lands elsewhere.
-    function _deployCreate2(bytes32 salt, bytes memory initCode, string memory name)
-        private
-        returns (address deployed)
-    {
-        deployed = vm.computeCreate2Address(salt, keccak256(initCode));
-        if (deployed.code.length > 0) return deployed;
-        vm.broadcast();
-        (bool success,) = CREATE2_FACTORY.call(bytes.concat(salt, initCode));
-        require(success && deployed.code.length > 0, string.concat(name, " CREATE2 deployment failed"));
     }
 }

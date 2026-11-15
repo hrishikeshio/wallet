@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.30;
+
+import {Vm} from "forge-std/Vm.sol";
+import {LibZip} from "solady/utils/LibZip.sol";
+import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
+import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+import {Erc6492BootstrapFactory, KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
+import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
+import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
+import {IKernelV4Modules} from "../CallPolicy/AppGrantFixture.sol";
+import {CallRecorder} from "../utils/KernelV4Harness.sol";
+import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
+import {ViemVerificationBytecode} from "../utils/ViemVerificationBytecode.sol";
+import {WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
+
+interface IWeightedMessageAccount {
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4);
+}
+
+contract WeightedOwnersKernelTest is WeightedOwnersFixture {
+    WebAuthnSigner private device;
+    CallRecorder private recorder;
+    KernelInstall[] private packages;
+    address private account;
+
+    function setUp() public {
+        _deployKernelV4();
+        _owners();
+        device = new WebAuthnSigner();
+        recorder = new CallRecorder();
+        packages.push(_rootInstall(address(validator), _config(BOB, 1)));
+        packages.push(_policyInstall(PERMISSION, address(new SudoPolicy()), ""));
+        packages.push(_signerInstall(PERMISSION, address(device), _webAuthnInstallData(CAROL)));
+        account = _accountAddress(packages, 0);
+    }
+
+    function testMainPasskeyCreatesAccountAndDeviceStillExecutes() public {
+        PackedUserOperation memory op = _op(account, 0, _initCode(packages, 0), _record());
+        op.signature = _rootSignature(op, BOB, 1, 1);
+        _submit(op);
+        assertEq(recorder.callCount(), 1);
+        assertEq(recorder.lastCaller(), account);
+        (uint24 total, uint24 threshold, address first) = validator.weightedStorage(account);
+        assertEq(total, 1);
+        assertEq(threshold, 1);
+        assertEq(first, _owner(BOB, 1));
+        op = _op(account, _permissionNonce(PERMISSION, 0, false), "", _record());
+        op.signature = _permissionSignature(1, _webAuthnSignature(CAROL, _signingHash(op)));
+        _submit(op);
+        assertEq(recorder.callCount(), 2);
+    }
+
+    function testRootRotationIsAtomicAndCanBeReplayedOnTwoChains() public {
+        kernelFactory.deploy(packages, 0);
+        PackedUserOperation memory op = _op(account, _rootNonce(0, true), "", _rotation(_config(ALICE, 0)));
+        op.signature = _rootSignature(op, BOB, 1, 1);
+        uint256 snapshot = vm.snapshotState();
+        uint256[2] memory chains = [uint256(1), uint256(8453)];
+        for (uint256 i; i < chains.length; i++) {
+            vm.revertToState(snapshot);
+            vm.chainId(chains[i]);
+            _submit(op);
+            assertEq(validator.configurationEpoch(account), 2);
+            (uint24 oldWeight,) = validator.guardian(_owner(BOB, 1), account);
+            (uint24 newWeight,) = validator.guardian(_owner(ALICE, 0), account);
+            assertEq(oldWeight, 0);
+            assertEq(newWeight, 1);
+            PackedUserOperation memory next = _op(account, _rootNonce(0, false), "", _record());
+            next.signature = _rootSignature(next, ALICE, 0, 2);
+            _submit(next);
+            assertEq(recorder.callCount(), 1);
+        }
+    }
+
+    function testTwoFactorRequiresTwoOwnersAndRemovesDeviceBypass() public {
+        kernelFactory.deploy(packages, 0);
+        address[] memory targets = new address[](4);
+        targets[0] = address(validator);
+        targets[1] = address(validator);
+        targets[2] = account;
+        targets[3] = account;
+        bytes[] memory calls = new bytes[](4);
+        calls[0] = abi.encodeCall(WeightedValidator.onUninstall, (""));
+        calls[1] = abi.encodeCall(WeightedValidator.onInstall, (_mixedConfig(2)));
+        calls[2] = abi.encodeCall(
+            IKernelV4Modules.uninstallModule,
+            (5, packages[1].module, abi.encode(bytes.concat(ID), abi.encodePacked(PERMISSION)))
+        );
+        calls[3] = abi.encodeCall(
+            IKernelV4Modules.uninstallModule,
+            (6, address(device), abi.encode(bytes.concat(ID), abi.encodePacked(PERMISSION)))
+        );
+        PackedUserOperation memory op = _op(account, 0, "", _batch(targets, calls));
+        op.signature = _rootSignature(op, BOB, 1, 1);
+        _submit(op);
+        assertFalse(
+            IKernelV4Modules(account).validationInfo(bytes21(abi.encodePacked(bytes1(0x02), PERMISSION))).installed
+        );
+        op = _op(account, _permissionNonce(PERMISSION, 0, false), "", _record());
+        op.signature = _permissionSignature(1, _webAuthnSignature(CAROL, _signingHash(op)));
+        vm.expectRevert();
+        _submit(op);
+
+        op = _op(account, 1, "", _record());
+        op.signature = _rootSignature(op, BOB, 1, 2);
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(op);
+        op.signature = _two(
+            BOB,
+            1,
+            CAROL,
+            2,
+            _proposal(address(validator), false, op, 0, 2),
+            _finalDigest(address(validator), false, _signingHash(op), op.nonce, 2)
+        );
+        _submit(op);
+        assertEq(recorder.callCount(), 1);
+    }
+
+    function testRootApprovesPermissionInstallationThroughEnableMode() public {
+        kernelFactory.deploy(packages, 0);
+        bytes4 second = 0xa1100002;
+        KernelInstall[] memory installs = new KernelInstall[](1);
+        installs[0] = _signerInstall(second, address(signer), _config(ALICE, 0));
+        PackedUserOperation memory op =
+            _op(account, ENABLE_MODE << 248 | _permissionNonce(second, 0, false), "", _record());
+        bytes memory rootApproval = _one(BOB, 1, _installDigest(account, 0, installs));
+        bytes memory opApproval = _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1));
+        op.signature = _enableSignature(0, installs, rootApproval, _permissionSignature(0, opApproval));
+        _submit(op);
+        assertEq(recorder.callCount(), 1);
+        assertEq(signer.configurationEpoch(bytes32(second), account), 1);
+    }
+
+    function testRootSignsERC1271AndWrappedERC6492WithoutSharingOtherAccountsAuthority() public {
+        kernelFactory.deploy(packages, 0);
+        bytes32 hash = keccak256("sign in");
+        bytes32 digest = _typedDataHash(
+            _domainSeparator(account), keccak256(abi.encode(keccak256("PersonalSign(bytes prefixed)"), hash))
+        );
+        bytes memory signature = bytes.concat(hex"00", _one(BOB, 1, digest));
+        assertEq(IWeightedMessageAccount(account).isValidSignature(hash, signature), MAGIC);
+        bytes memory wrapped = bytes.concat(
+            abi.encode(address(kernelFactory), abi.encodeCall(kernelFactory.deploy, (packages, 0)), signature),
+            hex"6492649264926492649264926492649264926492649264926492649264926492"
+        );
+        assertEq(IWeightedMessageAccount(account).isValidSignature(hash, wrapped), MAGIC);
+        address other = kernelFactory.deploy(packages, 1);
+        assertEq(IWeightedMessageAccount(other).isValidSignature(hash, signature), INVALID);
+    }
+
+    function testCreationAndValidationUseOnlyAccountAssociatedStorage() public {
+        PackedUserOperation memory op = _op(account, 0, _initCode(packages, 0), _record());
+        op.signature = _rootSignature(op, BOB, 1, 1);
+        Vm.DebugStep[] memory steps = _traceValidation(op);
+        Erc7562Trace.Report memory report = Erc7562Trace.inspect(steps, account, address(validator));
+        assertGt(report.reads, 0);
+        assertGt(report.writes, 0);
+        assertFalse(report.touchedUnassociatedStorage);
+        assertFalse(report.usedBlockedOpcode);
+    }
+
+    function testUndeployedRootSignInThroughCompressedERC6492Bootstrap() public {
+        Erc6492BootstrapFactory bootstrap = new Erc6492BootstrapFactory();
+        bytes32 hash = keccak256("counterfactual sign in");
+        bytes32 digest = _typedDataHash(
+            _domainSeparator(account), keccak256(abi.encode(keccak256("PersonalSign(bytes prefixed)"), hash))
+        );
+        bytes memory preparation = LibZip.cdCompress(abi.encodeCall(bootstrap.deploy, (packages, 0)));
+        for (uint256 i; i < 2; i++) {
+            assertEq(account.code.length, 0);
+            uint256 before = vm.snapshotState();
+            bytes memory signature = bytes.concat(hex"00", _one(i == 0 ? BOB : CAROL, 1, digest));
+            bytes memory wrapped = bytes.concat(
+                abi.encode(address(bootstrap), preparation, signature),
+                hex"6492649264926492649264926492649264926492649264926492649264926492"
+            );
+            bytes memory initCode =
+                bytes.concat(ViemVerificationBytecode.ERC6492_SIGNATURE_VALIDATOR, abi.encode(account, hash, wrapped));
+            address answer;
+            assembly ("memory-safe") {
+                answer := create(0, add(initCode, 0x20), mload(initCode))
+            }
+            bool valid = answer != address(0) && answer.code.length == 1 && answer.code[0] == 0x01;
+            assertEq(valid, i == 0);
+            if (valid) assertGt(account.code.length, 0);
+            vm.revertToState(before);
+        }
+    }
+
+    function testGasAndApprovalSize() public {
+        for (uint8 kind; kind < 3; kind++) {
+            KernelInstall[] memory installs = new KernelInstall[](1);
+            installs[0] = _rootInstall(address(validator), _config(ALICE, kind));
+            address owner = kernelFactory.deploy(installs, kind + 10);
+            PackedUserOperation memory op = _op(owner, 0, "", _record());
+            op.signature = _rootSignature(op, ALICE, kind, 1);
+            uint256 gasBefore = gasleft();
+            _submit(op);
+            emit log_named_uint(string.concat("handleOps gas for key type ", vm.toString(kind)), gasBefore - gasleft());
+            emit log_named_uint(string.concat("approval bytes for key type ", vm.toString(kind)), op.signature.length);
+        }
+    }
+
+    function _rotation(bytes memory config) private view returns (bytes memory) {
+        address[] memory targets = new address[](2);
+        targets[0] = address(validator);
+        targets[1] = address(validator);
+        bytes[] memory calls = new bytes[](2);
+        calls[0] = abi.encodeCall(WeightedValidator.onUninstall, (""));
+        calls[1] = abi.encodeCall(WeightedValidator.onInstall, (config));
+        return _batch(targets, calls);
+    }
+
+    function _record() private view returns (bytes memory) {
+        return _single(address(recorder), 0, abi.encodeCall(CallRecorder.record, (1, address(this))));
+    }
+}
