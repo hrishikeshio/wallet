@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Adapted from zerodevapp/kernel-7579-plugins at
+// Based on zerodevapp/kernel-7579-plugins at
 // 00746ff559ada1c730d0a860287c3f3b0dec31e4:
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/00746ff559ada1c730d0a860287c3f3b0dec31e4/hooks/spendlingLimits/src/SpendingLimit.sol
-// Changes: Kernel v4 scoped callbacks and storage; periodic budgets; charge ERC-20
-// transfers and allowance grants without charging spender pulls again. Reject overlapping checks and
-// self/delegate calls so execution cannot replace the configuration being checked.
+// New logic rather than an adaptation: upstream's lifetime, account-wide limit on balance
+// changes becomes a per-permission, per-period budget on Kernel v4 scoped callbacks. Native
+// value is still charged as net balance outflow; ERC-20 transfers and allowance increases are
+// charged from the calls, so a spender's later pull isn't charged again. Overlapping checks
+// and self/delegate calls are rejected so execution cannot replace the configuration being checked.
 pragma solidity ^0.8.30;
 
 import {ERC20} from "solady/tokens/ERC20.sol";
@@ -182,12 +184,7 @@ contract SpendingLimitHook is IScopedExecutionHook {
                     abi.decode(LibBytes.slice(data, 4), (address, address, uint256));
                 if (from == msg.sender && to != msg.sender) spending[index] += amount;
             } else {
-                if (
-                    selector != ERC20.approve.selector
-                        && selector != bytes4(keccak256("increaseAllowance(address,uint256)"))
-                        && selector != bytes4(keccak256("decreaseAllowance(address,uint256)"))
-                ) revert InvalidExecution();
-                if (data.length != 68) revert InvalidExecution();
+                if (selector != ERC20.approve.selector || data.length != 68) revert InvalidExecution();
                 (address spender, uint256 amount) = abi.decode(LibBytes.slice(data, 4), (address, uint256));
                 // The account can transfer directly; approving itself only aliases that authority.
                 if (spender == msg.sender) revert InvalidExecution();
@@ -198,17 +195,9 @@ contract SpendingLimitHook is IScopedExecutionHook {
                         index, spender, externalCall ? 0 : ERC20(calls[i].target).allowance(msg.sender, spender)
                     );
                 }
-                uint256 before = approvals[j].allowance;
-                if (selector == ERC20.approve.selector) {
-                    if (amount > before) spending[index] += amount - before;
-                    approvals[j].allowance = amount;
-                } else if (selector == bytes4(keccak256("increaseAllowance(address,uint256)"))) {
-                    spending[index] += amount;
-                    approvals[j].allowance = before + amount;
-                } else {
-                    // Revoking authority never refunds the budget already spent on granting it.
-                    approvals[j].allowance = before > amount ? before - amount : 0;
-                }
+                // Only an increase is new authority; lowering an allowance never refunds the budget.
+                if (amount > approvals[j].allowance) spending[index] += amount - approvals[j].allowance;
+                approvals[j].allowance = amount;
             }
         }
     }

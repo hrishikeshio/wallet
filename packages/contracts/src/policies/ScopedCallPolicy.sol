@@ -3,8 +3,8 @@
 // 00746ff559ada1c730d0a860287c3f3b0dec31e4:
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/00746ff559ada1c730d0a860287c3f3b0dec31e4/policies/call-policy/src/CallPolicy.sol
 // Changes: unwrap Kernel v4's executeUserOp selector before checking execute;
-// bound ABI decoding and reject inactive IDs/unsupported modes.
-// Storage and call-rule semantics stay upstream's, including selector zero.
+// bound ABI decoding, reject inactive IDs/unsupported modes, and reserve selector zero
+// for empty calldata. Storage and nonzero-selector call rules stay upstream's.
 // The upstream entrypoint is not virtual, so this adaptation cannot inherit it.
 pragma solidity ^0.8.0;
 
@@ -18,7 +18,7 @@ import {IAccountExecute} from "../interfaces/IAccountExecute.sol";
 struct Permission {
     CallType callType; // calltype can be CALLTYPE_SINGLE/CALLTYPE_DELEGATECALL
     address target;
-    bytes4 selector;
+    bytes4 selector; // Zero authorizes only empty calldata, never a selector-zero function.
     uint256 valueLimit;
     ParamRule[] rules;
 }
@@ -60,8 +60,7 @@ contract ScopedCallPolicy is PolicyBase {
     }
 
     function setPermission(bytes32 _id, bytes32 _permissionHash, address _owner, bytes memory _permission) internal {
-        bytes32 slot =
-            keccak256(bytes.concat(bytes32(uint256(uint160(_owner))), keccak256(bytes.concat(_id, _permissionHash))));
+        bytes32 slot = keccak256(bytes.concat(bytes32(uint256(uint160(_owner))), keccak256(bytes.concat(_id,_permissionHash))));
 
         uint256 length = _permission.length;
         assembly {
@@ -73,14 +72,8 @@ contract ScopedCallPolicy is PolicyBase {
         }
     }
 
-    function encodedPermissions(bytes32 _id, bytes32 _permissionHash, address _owner)
-        public
-        view
-        returns (bytes memory encoded)
-    {
-        bytes32 slot = keccak256(
-            bytes.concat(bytes32(uint256(uint160(_owner))), keccak256(bytes.concat(_id, _permissionHash)))
-        );
+    function encodedPermissions(bytes32 _id, bytes32 _permissionHash, address _owner) public view returns(bytes memory encoded) {
+        bytes32 slot = keccak256(bytes.concat(bytes32(uint256(uint160(_owner))), keccak256(bytes.concat(_id,_permissionHash))));
         uint256 length;
         assembly {
             encoded := mload(0x40)
@@ -152,6 +145,9 @@ contract ScopedCallPolicy is PolicyBase {
         bytes calldata data,
         uint256 value
     ) internal returns (bool) {
+        if (data.length != 0 && (data.length < 4 || bytes4(data[0:4]) == bytes4(0))) {
+            revert InvalidCallData();
+        }
         bytes4 _data = data.length == 0 ? bytes4(0x0) : bytes4(data[0:4]);
         bytes32 permissionHash = keccak256(abi.encodePacked(callType, target, _data));
         bytes memory encodedPermission = encodedPermissions(id, permissionHash, wallet);
@@ -160,7 +156,7 @@ contract ScopedCallPolicy is PolicyBase {
         // e.g. allow to call `approve` function of `ANY` ERC20 token contracts
         if (encodedPermission.length == 0) {
             bytes32 permissionHashWithZeroAddress = keccak256(abi.encodePacked(callType, address(0), _data));
-            encodedPermission = encodedPermissions(id, permissionHashWithZeroAddress, wallet);
+            encodedPermission = encodedPermissions(id,permissionHashWithZeroAddress,wallet);
         }
 
         // if still no permission found, then the call is not allowed
@@ -222,6 +218,7 @@ contract ScopedCallPolicy is PolicyBase {
             if (!(permissions[i].callType == CALLTYPE_SINGLE) && !(permissions[i].callType == CALLTYPE_DELEGATECALL)) {
                 revert InvalidCallType();
             }
+            if (permissions[i].selector == bytes4(0) && permissions[i].rules.length != 0) revert InvalidCallData();
             // check if the permissionHash is unique
             bytes32 permissionHash =
                 keccak256(abi.encodePacked(permissions[i].callType, permissions[i].target, permissions[i].selector));
@@ -234,7 +231,10 @@ contract ScopedCallPolicy is PolicyBase {
                 }
             }
 
-            setPermission(id, permissionHash, msg.sender, abi.encode(permissions[i].valueLimit, permissions[i].rules));
+            setPermission(
+                id,permissionHash,msg.sender,
+                abi.encode(permissions[i].valueLimit, permissions[i].rules)
+            );
         }
         status[id][msg.sender] = Status.Live;
         usedIds[msg.sender]++;

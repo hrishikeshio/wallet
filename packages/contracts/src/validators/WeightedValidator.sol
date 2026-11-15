@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Adapted from zerodevapp/kernel-7579-plugins at
 // a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61).
-// Changes: mixed-key approval encoding via the shared WeightedThresholdBase;
+// Changes: mixed-key approvals via the shared WeightedThresholdBase;
 // Slice module name/domain. Storage, epochs, weights and events stay upstream's.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/validators/WeightedECDSAValidator.sol
 // EntryPoint v0.9 only: the final approval uses the raw userOpHash.
@@ -148,9 +148,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         );
         bytes32 proposalHash = _hashForMode(proposalStructHash, replayable);
         bytes32 finalHash = _hashForMode(keccak256(abi.encode(USER_OP_TYPEHASH, userOpHash, epoch)), replayable);
-        return _verifyUserOp(
-            bytes32(0), msg.sender, proposalHash, finalHash, _decodeApprovals(userOp.signature), threshold
-        )
+        return _verifyUserOp(bytes32(0), msg.sender, proposalHash, finalHash, userOp.signature, threshold)
             ? SIG_VALIDATION_SUCCESS_UINT
             : SIG_VALIDATION_FAILED_UINT;
     }
@@ -164,9 +162,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     ///         check before weight is counted.
     function isValidSignatureWithSender(address, bytes32 hash, bytes calldata data) external view returns (bytes4) {
         uint256 threshold = weightedStorage[msg.sender].threshold;
-        return _verifySorted(bytes32(0), msg.sender, hash, _decodeApprovals(data), threshold)
-            ? ERC1271_MAGICVALUE
-            : ERC1271_INVALID;
+        return _verifySorted(bytes32(0), msg.sender, hash, data, threshold) ? ERC1271_MAGICVALUE : ERC1271_INVALID;
     }
 }
 

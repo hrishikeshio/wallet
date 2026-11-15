@@ -34,14 +34,17 @@ The weighted-owner modules are implemented beside the vendored sources and
 remain subject to the plan’s review and deployment gates; they are not yet in the wallet manifests:
 
 - `WeightedValidator` and `WeightedSigner`: upstream weighted aggregation,
-  storage and configuration epochs, with a shared decoder for ECDSA, WebAuthn
-  and raw P-256 approvals. The wire format is documented in
+  storage and configuration epochs, with a shared decoder for packed ECDSA,
+  passkey and raw P-256 approvals. P-256 keys arrive compressed and a passkey
+  approval carries only the client data after its challenge, which keeps
+  counterfactual sign-in proofs small. The wire format is documented in
   [`WeightedThresholdBase.sol`](./src/base/WeightedThresholdBase.sol).
 - `DomainSignaturePolicy`: expiring ERC-1271 authority for selected EIP-712
   domains, checked by reconstructing Kernel's nested ERC-7739 digest. It
   refuses operations and authorizes every message type within an allowed domain.
 - `SpendingLimitHook`: per-permission periodic budgets for native net outflow,
-  direct standard ERC-20 transfers and approval grants. An approval consumes budget
+  direct standard ERC-20 transfers and allowance increases through `approve`
+  (`increaseAllowance`/`decreaseAllowance` are refused). An approval consumes budget
   when granted; subsequent spender pulls do not consume it again, including inside
   another wrapped operation. If an external call precedes a renewed approval in one
   batch, the renewed grant is charged conservatively in full: the hook cannot know
@@ -54,10 +57,9 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
 - `ScopedCallPolicy`: the vendored call policy adapted to unwrap Kernel v4's
   `executeUserOp` prefix, required for permissions with scoped execution hooks.
   It uses bounded decoding, requires a live policy ID and accepts only supported
-  execution modes. Call-rule semantics stay upstream's: selector zero matches both
-  empty calldata and nonempty calldata beginning with four zero bytes, subject to
-  the same target, value and parameter rules. It does not enforce an empty-data-only
-  native-transfer permission; SDK and consent integration must reflect that boundary.
+  execution modes. Nonzero-selector call rules stay upstream's; selector zero
+  authorizes only empty calldata, so a native-transfer rule can't reach a
+  contract's fallback with data.
 - `ParentExecutor`: the configured parent executes through a child's installed
   executor, including changes to the child's owners.
 

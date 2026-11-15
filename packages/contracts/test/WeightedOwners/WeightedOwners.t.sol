@@ -197,7 +197,7 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         assertEq(validator.validateUserOp(op, HASH), 1);
         validator.onInstall(_mixedConfig(1));
         assertEq(validator.validateUserOp(op, HASH), 1);
-        op.signature = abi.encode(new bytes[](0));
+        op.signature = "";
         assertEq(validator.validateUserOp(op, HASH), 1);
     }
 
@@ -221,6 +221,46 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
             _finalDigest(address(validator), false, HASH, 0, 1)
         );
         assertEq(validator.validateUserOp(op, HASH), 1);
+    }
+
+    function testCompressedKeysOfBothParitiesVerify() public view {
+        bool[2] memory seen;
+        for (uint256 key = 1; key < 64 && !(seen[0] && seen[1]); key++) {
+            (, uint256 y) = vm.publicKeyP256(key);
+            seen[y & 1] = true;
+            for (uint8 kind = 1; kind < 3; kind++) {
+                assertTrue(signer.validateSignatureWithData(HASH, _one(key, kind, HASH), _config(key, kind)));
+            }
+        }
+        assertTrue(seen[0] && seen[1]);
+    }
+
+    function testMalformedPackedApprovalsSoftFail() public {
+        validator.onInstall(_config(BOB, 1));
+        bytes memory good = _one(BOB, 1, HASH);
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, good), MAGIC);
+        bytes[] memory bad = new bytes[](6);
+        bad[0] = bytes.concat(good, hex"00");
+        bad[1] = _truncated(good, 1);
+        bad[2] = _withByte(good, 1, 0x04);
+        bad[3] = _withByte(good, 1, good[1] ^ 0x01);
+        bad[4] = _withByte(good, 0, 0x03);
+        bad[5] = _withByte(good, good.length - 2, good[good.length - 2] ^ 0x01);
+        for (uint256 i; i < bad.length; i++) {
+            assertEq(validator.isValidSignatureWithSender(address(0), HASH, bad[i]), INVALID);
+        }
+    }
+
+    function _truncated(bytes memory data, uint256 cut) private pure returns (bytes memory result) {
+        result = new bytes(data.length - cut);
+        for (uint256 i; i < result.length; i++) {
+            result[i] = data[i];
+        }
+    }
+
+    function _withByte(bytes memory data, uint256 index, bytes1 value) private pure returns (bytes memory result) {
+        result = bytes.concat(data);
+        result[index] = value;
     }
 
     function testFuzzMalformedApprovalsCannotAuthorize(bytes calldata signature) public {

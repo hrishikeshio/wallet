@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Adapted from zerodevapp/kernel-7579-plugins at
 // a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61).
-// Changes: mixed-key approval encoding via the shared WeightedThresholdBase;
+// Changes: mixed-key approvals via the shared WeightedThresholdBase;
 // Slice module name/domain; soft-fail unknown stateless message signers, matching
 // the shared message verifier. Storage, epochs, weights and events stay upstream's.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/signers/WeightedECDSASigner.sol
@@ -159,7 +159,7 @@ contract WeightedSigner is
         bytes32 proposalHash = _hashForMode(proposalStructHash, replayable);
         bytes32 finalHash = _hashForMode(keccak256(abi.encode(USER_OP_TYPEHASH, userOpHash, epoch)), replayable);
         uint256 threshold = weightedStorage[id][msg.sender].threshold;
-        return _verifyUserOp(id, msg.sender, proposalHash, finalHash, _decodeApprovals(userOp.signature), threshold)
+        return _verifyUserOp(id, msg.sender, proposalHash, finalHash, userOp.signature, threshold)
             ? SIG_VALIDATION_SUCCESS_UINT
             : SIG_VALIDATION_FAILED_UINT;
     }
@@ -181,8 +181,7 @@ contract WeightedSigner is
         returns (bytes4)
     {
         uint256 threshold = weightedStorage[id][msg.sender].threshold;
-        return
-            _verifySorted(id, msg.sender, hash, _decodeApprovals(sig), threshold) ? ERC1271_MAGICVALUE : ERC1271_INVALID;
+        return _verifySorted(id, msg.sender, hash, sig, threshold) ? ERC1271_MAGICVALUE : ERC1271_INVALID;
     }
 
     function validateSignatureWithData(bytes32 hash, bytes calldata signature, bytes calldata data)
@@ -193,7 +192,7 @@ contract WeightedSigner is
     {
         (address[] memory guardians, uint24[] memory weights, uint24 threshold) =
             abi.decode(data, (address[], uint24[], uint24));
-        return _validateStatelessSignature(hash, _decodeApprovals(signature), guardians, weights, threshold);
+        return _validateStatelessSignature(hash, signature, guardians, weights, threshold);
     }
 
     function validateSignatureWithDataWithSender(address, bytes32 hash, bytes calldata signature, bytes calldata data)
@@ -204,7 +203,7 @@ contract WeightedSigner is
     {
         (address[] memory guardians, uint24[] memory weights, uint24 threshold) =
             abi.decode(data, (address[], uint24[], uint24));
-        return _validateStatelessSignature(hash, _decodeApprovals(signature), guardians, weights, threshold);
+        return _validateStatelessSignature(hash, signature, guardians, weights, threshold);
     }
 
     // ==================== Stateless (memory-config) validation ====================
@@ -214,7 +213,7 @@ contract WeightedSigner is
 
     function _validateStatelessSignature(
         bytes32 hash,
-        bytes[] calldata approvals,
+        bytes calldata sig,
         address[] memory guardians,
         uint24[] memory weights,
         uint24 threshold
@@ -223,7 +222,8 @@ contract WeightedSigner is
             return false;
         }
 
-        uint256 sigCount = approvals.length;
+        uint256[] memory ends = _approvalEnds(sig);
+        uint256 sigCount = ends.length;
         if (sigCount == 0) {
             return false;
         }
@@ -234,7 +234,7 @@ contract WeightedSigner is
 
         // Process all signatures except the last one
         for (uint256 i = 0; i < sigCount - 1; i++) {
-            signer = _recoverSigner(hash, approvals[i]);
+            signer = _recoverSigner(hash, _approval(sig, ends, i));
 
             if (signer <= lastSigner) {
                 return false;
@@ -252,7 +252,7 @@ contract WeightedSigner is
         }
 
         // Process last signature
-        signer = _recoverSigner(hash, approvals[sigCount - 1]);
+        signer = _recoverSigner(hash, _approval(sig, ends, sigCount - 1));
         if (signer <= lastSigner) {
             return false;
         }

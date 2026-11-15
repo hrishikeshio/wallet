@@ -222,14 +222,25 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         assertEq(_spent(PERMISSION), 80);
     }
 
-    function testAllowanceAdjustmentsChargeIncreasesAndNeverRefundDecreases() public {
-        _send(_single(address(token), 0, abi.encodeCall(BudgetToken.increaseAllowance, (address(spender), 80))));
-        _send(_single(address(token), 0, abi.encodeCall(BudgetToken.decreaseAllowance, (address(spender), 60))));
+    function testApprovalsChargeIncreasesOnlyAndNonstandardAdjustmentsAreRefused() public {
+        _send(_approve(80));
+        _send(_approve(20));
         assertEq(token.allowance(account, address(spender)), 20);
         assertEq(_spent(PERMISSION), 80);
-        _send(_single(address(token), 0, abi.encodeCall(BudgetToken.increaseAllowance, (address(spender), 20))));
+        _send(_approve(40));
         assertEq(token.allowance(account, address(spender)), 40);
         assertEq(_spent(PERMISSION), 100);
+        bytes4[2] memory adjustments = [BudgetToken.increaseAllowance.selector, BudgetToken.decreaseAllowance.selector];
+        for (uint256 i; i < adjustments.length; i++) {
+            vm.expectRevert(SpendingLimitHook.InvalidExecution.selector);
+            vm.prank(account);
+            hook.preCheck(
+                _hookId(PERMISSION),
+                address(0),
+                0,
+                _single(address(token), 0, abi.encodeWithSelector(adjustments[i], address(spender), 1))
+            );
+        }
     }
 
     function testDirectTransferFromAccountConsumesBudget() public {

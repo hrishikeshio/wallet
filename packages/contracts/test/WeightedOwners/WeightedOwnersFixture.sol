@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
+import {Base64} from "solady/utils/Base64.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
@@ -54,17 +55,52 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
             (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
             return abi.encodePacked(kind, r, s, v);
         }
-        (uint256 x, uint256 y) = vm.publicKeyP256(key);
-        if (kind == 1) return abi.encodePacked(kind, x, y, _webAuthnSignature(key, digest));
+        if (kind == 1) return _passkeyApproval(key, digest, _authenticatorData(), _clientDataTail());
         (bytes32 p256R, bytes32 p256S) = vm.signP256(key, sha256(abi.encodePacked(digest)));
         if (uint256(p256S) > P256_N / 2) p256S = bytes32(P256_N - uint256(p256S));
-        return abi.encodePacked(kind, x, y, p256R, p256S);
+        return abi.encodePacked(kind, _compressedKey(key), p256R, p256S);
+    }
+
+    /// @dev A passkey approval: the client data after the challenge rides along, and the
+    ///      validator rebuilds the JSON's start from the hash it checks.
+    function _passkeyApproval(uint256 key, bytes32 digest, bytes memory authenticatorData, bytes memory tail)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        bytes memory clientDataJSON = bytes.concat(
+            '{"type":"webauthn.get","challenge":"', bytes(Base64.encode(abi.encodePacked(digest), true, true)), tail
+        );
+        bytes32 message = sha256(abi.encodePacked(authenticatorData, sha256(clientDataJSON)));
+        (bytes32 r, bytes32 s) = vm.signP256(key, message);
+        if (uint256(s) > P256_N / 2) s = bytes32(P256_N - uint256(s));
+        return abi.encodePacked(
+            uint8(1),
+            _compressedKey(key),
+            r,
+            s,
+            uint16(authenticatorData.length),
+            authenticatorData,
+            uint16(tail.length),
+            tail
+        );
+    }
+
+    function _authenticatorData() internal pure returns (bytes memory) {
+        return abi.encodePacked(sha256("id.slice.so"), bytes1(0x05), bytes4(0));
+    }
+
+    function _clientDataTail() internal pure returns (bytes memory) {
+        return bytes('","origin":"https://id.slice.so","crossOrigin":false}');
+    }
+
+    function _compressedKey(uint256 key) internal pure returns (bytes memory) {
+        (uint256 x, uint256 y) = vm.publicKeyP256(key);
+        return abi.encodePacked(uint8(2 + (y & 1)), x);
     }
 
     function _one(uint256 key, uint8 kind, bytes32 digest) internal pure returns (bytes memory) {
-        bytes[] memory approvals = new bytes[](1);
-        approvals[0] = _approval(key, kind, digest);
-        return abi.encode(approvals);
+        return _approval(key, kind, digest);
     }
 
     function _two(uint256 first, uint8 firstKind, uint256 last, uint8 lastKind, bytes32 proposal, bytes32 finalHash)
@@ -72,10 +108,7 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
         pure
         returns (bytes memory)
     {
-        bytes[] memory approvals = new bytes[](2);
-        approvals[0] = _approval(first, firstKind, proposal);
-        approvals[1] = _approval(last, lastKind, finalHash);
-        return abi.encode(approvals);
+        return bytes.concat(_approval(first, firstKind, proposal), _approval(last, lastKind, finalHash));
     }
 
     function _domain(address module, bool permission, bool replayable) internal view returns (bytes32) {

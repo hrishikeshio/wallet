@@ -2,13 +2,14 @@
 // Adapted from zerodevapp/kernel-7579-plugins at
 // a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61):
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/base/WeightedThresholdBase.sol
-// Changes: decode a bounded ABI array of typed approvals instead of fixed ECDSA
-// slices; verify P-256/WebAuthn with the vendored helpers; soft-fail unknown message
-// signers so Kernel can try its replayable digest. Counting is unchanged.
+// Changes: packed, typed approvals instead of fixed 65-byte ECDSA slices; P-256 owners
+// verified with the vendored helpers from compressed keys, and a passkey's client data
+// carried from its challenge on; unknown message signers soft-fail so Kernel can try its
+// replayable digest. Counting is unchanged.
 pragma solidity ^0.8.0;
 
+import {Base64} from "solady/utils/Base64.sol";
 import {ECDSA} from "solady/utils/ECDSA.sol";
-import {LibBytes} from "solady/utils/LibBytes.sol";
 import {P256Validation} from "../kernel-7579-plugins/src/utils/P256Validation.sol";
 import {WebAuthnValidation} from "../kernel-7579-plugins/src/utils/WebAuthnValidation.sol";
 
@@ -20,7 +21,21 @@ import {WebAuthnValidation} from "../kernel-7579-plugins/src/utils/WebAuthnValid
 /// @dev    Weight lookups are indirected through `_guardianWeight` so each adapter can plug in
 ///         its own storage layout (id-keyed for the signer, single-config for the validator)
 ///         without duplicating the aggregation invariants.
+///
+///         Approvals are concatenated. Each is a one-byte key type, then:
+///         0 secp256k1: r(32) s(32) v(1).
+///         1 passkey: key(33) r(32) s(32) authenticatorData length(2) authenticatorData
+///           client data length(2) client data. The client data is everything after the
+///           challenge; the full JSON is CLIENT_DATA_PREFIX, base64url(hash), then it, the
+///           layout WebAuthnValidation already requires (type at 1, challenge at 23).
+///         2 browser P-256 key: key(33) r(32) s(32) over SHA-256(hash), as WebCrypto signs.
+///         Keys are SEC1-compressed points. A P-256 owner's id is the last 20 bytes of
+///         keccak256(x || y), the same for both P-256 forms. Lengths are big-endian.
 abstract contract WeightedThresholdBase {
+    string private constant CLIENT_DATA_PREFIX = '{"type":"webauthn.get","challenge":"';
+    uint256 private constant ECDSA_APPROVAL_LENGTH = 66;
+    uint256 private constant P256_APPROVAL_LENGTH = 98;
+
     // ZeroWeightSigner() / SignersNotSorted() are declared by each concrete adapter so that
     // `<Adapter>.ZeroWeightSigner.selector` resolves in that adapter's test suite (Solidity does
     // not expose inherited errors via the derived contract name). The base reverts through the
@@ -44,7 +59,7 @@ abstract contract WeightedThresholdBase {
     ///      strictly ASCENDING order; a zero-weight signer returns false so Kernel can try
     ///      its replayable ERC-7739 digest. Threshold reached via `>=`.
     /// @return ok True iff the accumulated distinct-signer weight reaches `threshold`.
-    function _verifySorted(bytes32 cfg, address account, bytes32 hash, bytes[] calldata approvals, uint256 threshold)
+    function _verifySorted(bytes32 cfg, address account, bytes32 hash, bytes calldata sig, uint256 threshold)
         internal
         view
         returns (bool ok)
@@ -53,7 +68,8 @@ abstract contract WeightedThresholdBase {
             return false;
         }
 
-        uint256 sigCount = approvals.length;
+        uint256[] memory ends = _approvalEnds(sig);
+        uint256 sigCount = ends.length;
         if (sigCount == 0) {
             return false;
         }
@@ -64,7 +80,7 @@ abstract contract WeightedThresholdBase {
 
         // Process all signatures except the last one
         for (uint256 i = 0; i < sigCount - 1; i++) {
-            signer = _recoverSigner(hash, approvals[i]);
+            signer = _recoverSigner(hash, _approval(sig, ends, i));
 
             // Enforce sorted order to prevent signature reuse (EC-01: ordering check BEFORE counting)
             if (signer <= lastSigner) {
@@ -84,7 +100,7 @@ abstract contract WeightedThresholdBase {
         }
 
         // Process last signature
-        signer = _recoverSigner(hash, approvals[sigCount - 1]);
+        signer = _recoverSigner(hash, _approval(sig, ends, sigCount - 1));
         if (signer <= lastSigner) {
             return false;
         }
@@ -113,15 +129,15 @@ abstract contract WeightedThresholdBase {
         address account,
         bytes32 proposalHash,
         bytes32 finalHash,
-        bytes[] calldata approvals,
+        bytes calldata sig,
         uint256 threshold
     ) internal view returns (bool ok) {
         if (threshold == 0) {
             return false;
         }
 
-        uint256 sigCount = approvals.length;
-        if (sigCount == 0) {
+        uint256[] memory ends = _approvalEnds(sig);
+        if (ends.length == 0) {
             return false;
         }
 
@@ -130,13 +146,13 @@ abstract contract WeightedThresholdBase {
         address lastSigner = address(0);
 
         // Track proposalHash signers to prevent double-counting with the finalHash signer
-        address[] memory proposalSigners = new address[](sigCount - 1);
+        address[] memory proposalSigners = new address[](ends.length - 1);
 
         // Process all signatures except the last one (they sign proposalHash)
         // Signers must be in strictly ascending order to prevent reuse
         // NOTE: No early return - must always verify the finalHash signature
-        for (uint256 i = 0; i < sigCount - 1; i++) {
-            signer = _recoverSigner(proposalHash, approvals[i]);
+        for (uint256 i = 0; i < ends.length - 1; i++) {
+            signer = _recoverSigner(proposalHash, _approval(sig, ends, i));
 
             // Enforce sorted order to prevent signature reuse (EC-01: ordering check BEFORE counting)
             if (signer <= lastSigner) {
@@ -155,7 +171,7 @@ abstract contract WeightedThresholdBase {
         }
 
         // Last signature MUST verify finalHash to bind the full userOp
-        signer = _recoverSigner(finalHash, approvals[sigCount - 1]);
+        signer = _recoverSigner(finalHash, _approval(sig, ends, ends.length - 1));
 
         uint256 lastWeight = _guardianWeight(cfg, account, signer);
         // If last signer has zero weight, return false (don't revert)
@@ -180,47 +196,93 @@ abstract contract WeightedThresholdBase {
         return totalWeight >= threshold;
     }
 
-    /// @dev Approvals are abi.encode(bytes[]). Each entry is a one-byte key type followed by:
-    ///      0: 65-byte ECDSA signature; 1: x || y || legacy WebAuthn assertion;
-    ///      2: x || y || 64-byte P-256 signature over SHA-256(hash), as WebCrypto signs it.
-    ///      A P-256 id is the last 20 bytes of keccak256(x || y), shared by both P-256 forms.
-    ///      Malformed ABI reverts; a well-formed dummy last approval soft-fails.
-    function _decodeApprovals(bytes calldata sig) internal pure returns (bytes[] calldata approvals) {
-        if (sig.length == 0) {
-            assembly ("memory-safe") {
-                approvals.offset := sig.offset
-                approvals.length := 0
-            }
-            return approvals;
+    /// @dev Where each approval ends. Empty when `sig` isn't exactly a sequence of whole
+    ///      approvals, so a malformed signature soft-fails like a wrong one.
+    function _approvalEnds(bytes calldata sig) internal pure returns (uint256[] memory ends) {
+        uint256 count;
+        uint256 cursor;
+        while (cursor < sig.length) {
+            uint256 length = _approvalLength(sig, cursor);
+            if (length == 0) return new uint256[](0);
+            cursor += length;
+            count++;
         }
-        bytes calldata array = LibBytes.dynamicStructInCalldata(sig, 0);
-        LibBytes.checkInCalldata(array, sig);
-        uint256 length = uint256(bytes32(array[0:32]));
-        require(length <= (array.length - 32) / 32);
-        assembly ("memory-safe") {
-            approvals.offset := add(array.offset, 32)
-            approvals.length := length
+        ends = new uint256[](count);
+        cursor = 0;
+        for (uint256 i = 0; i < count; i++) {
+            cursor += _approvalLength(sig, cursor);
+            ends[i] = cursor;
         }
-        LibBytes.checkInCalldata(approvals, sig);
     }
 
+    function _approval(bytes calldata sig, uint256[] memory ends, uint256 i) internal pure returns (bytes calldata) {
+        return sig[i == 0 ? 0 : ends[i - 1]:ends[i]];
+    }
+
+    /// @dev The approval's length from `start`, or 0 if it doesn't fit in `sig`.
+    function _approvalLength(bytes calldata sig, uint256 start) private pure returns (uint256) {
+        uint256 remaining = sig.length - start;
+        uint8 keyType = uint8(sig[start]);
+        if (keyType == 0) return remaining >= ECDSA_APPROVAL_LENGTH ? ECDSA_APPROVAL_LENGTH : 0;
+        if (keyType == 2) return remaining >= P256_APPROVAL_LENGTH ? P256_APPROVAL_LENGTH : 0;
+        if (keyType != 1 || remaining < P256_APPROVAL_LENGTH + 4) return 0;
+        uint256 clientAt = P256_APPROVAL_LENGTH + 2 + uint16(bytes2(sig[start + 98:start + 100]));
+        if (remaining < clientAt + 2) return 0;
+        uint256 length = clientAt + 2 + uint16(bytes2(sig[start + clientAt:start + clientAt + 2]));
+        return remaining >= length ? length : 0;
+    }
+
+    /// @dev `approval` is one whole approval, as `_approvalEnds` delimits it.
     function _recoverSigner(bytes32 hash, bytes calldata approval) internal view returns (address) {
-        if (approval.length == 0) return address(0);
         uint8 keyType = uint8(approval[0]);
         if (keyType == 0) {
-            return approval.length == 66 ? ECDSA.tryRecoverCalldata(hash, approval[1:]) : address(0);
+            return ECDSA.tryRecoverCalldata(hash, approval[1:]);
         }
-        if (keyType > 2 || approval.length < 65) return address(0);
-        (uint256 x, uint256 y) = abi.decode(approval[1:65], (uint256, uint256));
+        (uint256 x, uint256 y) = _decompress(approval[1:34]);
+        if (!P256Validation.isValidPublicKey(x, y)) return address(0);
         bool valid;
         if (keyType == 2) {
-            valid = P256Validation.verify(sha256(abi.encodePacked(hash)), approval[65:], x, y);
+            valid = P256Validation.verify(sha256(abi.encodePacked(hash)), approval[34:98], x, y);
         } else {
-            if (!P256Validation.isValidPublicKey(x, y)) return address(0);
-            (bytes memory auth, string memory client, uint256 responseIndex, uint256 r, uint256 s,) =
-                abi.decode(approval[65:], (bytes, string, uint256, uint256, uint256, bool));
-            valid = WebAuthnValidation.verify(hash, auth, client, responseIndex, r, s, x, y);
+            uint256 clientAt = P256_APPROVAL_LENGTH + 2 + uint16(bytes2(approval[98:100]));
+            string memory clientDataJSON = string.concat(
+                CLIENT_DATA_PREFIX, Base64.encode(abi.encodePacked(hash), true, true), string(approval[clientAt + 2:])
+            );
+            valid = WebAuthnValidation.verify(
+                hash,
+                approval[100:clientAt],
+                clientDataJSON,
+                1,
+                uint256(bytes32(approval[34:66])),
+                uint256(bytes32(approval[66:98])),
+                x,
+                y
+            );
         }
-        return valid ? address(uint160(uint256(keccak256(approval[1:65])))) : address(0);
+        return valid ? address(uint160(uint256(keccak256(abi.encode(x, y))))) : address(0);
+    }
+
+    /// @dev Expands a SEC1-compressed point; the caller checks the result is on the curve,
+    ///      which also rejects an x with no square root. P-256's p ≡ 3 (mod 4), so the root
+    ///      is rhs^((p + 1) / 4).
+    function _decompress(bytes calldata key) private view returns (uint256 x, uint256 y) {
+        uint256 prefix = uint8(key[0]);
+        x = uint256(bytes32(key[1:33]));
+        if ((prefix != 2 && prefix != 3) || x >= P256Validation.P) return (0, 0);
+        uint256 p = P256Validation.P;
+        uint256 rhs = addmod(mulmod(addmod(mulmod(x, x, p), P256Validation.A, p), x, p), P256Validation.B, p);
+        uint256 exponent = (p + 1) / 4;
+        assembly ("memory-safe") {
+            let m := mload(0x40)
+            mstore(m, 0x20)
+            mstore(add(m, 0x20), 0x20)
+            mstore(add(m, 0x40), 0x20)
+            mstore(add(m, 0x60), rhs)
+            mstore(add(m, 0x80), exponent)
+            mstore(add(m, 0xa0), p)
+            // modexp; a failed call leaves y = 0, which the on-curve check rejects.
+            if staticcall(gas(), 0x05, m, 0xc0, m, 0x20) { y := mload(m) }
+        }
+        if ((y & 1) != (prefix & 1)) y = p - y;
     }
 }
