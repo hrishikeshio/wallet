@@ -389,15 +389,42 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
     ///      beneficiary. Its maximum cost is far above the permission's gas budget, so it never
     ///      validates and the account pays nothing.
     function testFeesAboveTheGasBudgetAreRefused() public {
-        PackedUserOperation memory op = _withFees(_ownerOp(_single(address(0xBEEF), 0, "")), 1000 gwei, 1000 gwei);
-        // The audit's reproduction: about 9.2 ETH of the account's 10 ETH, without the policy.
-        op.accountGasLimits = bytes32(uint256(2_000_000) << 128 | 200_000);
-        op.preVerificationGas = 7_000_000;
-        _signed(op);
+        PackedUserOperation memory op = _signed(_costly(_ownerOp(_single(address(0xBEEF), 0, ""))));
         uint256 before = _accountValue();
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(op);
         assertEq(_accountValue(), before);
+        assertEq(_gasLeft(PERMISSION), GAS_BUDGET);
+    }
+
+    /// @dev The app permission's raw P-256 key is held to its own budget the same way.
+    function testAppKeyFeesAreBoundedByItsOwnBudget() public {
+        PackedUserOperation memory op = _costly(
+            _op(
+                account,
+                _permissionNonce(APP_PERMISSION, 0, false),
+                "",
+                bytes.concat(IAccountExecute.executeUserOp.selector, _single(address(0xBEEF), 0, ""))
+            )
+        );
+        op.signature = _permissionSignature(
+            POLICIES, _one(CAROL, 2, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1))
+        );
+        uint256 before = _accountValue();
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(op);
+        assertEq(_accountValue(), before);
+        assertEq(_gasLeft(APP_PERMISSION), GAS_BUDGET);
+    }
+
+    /// @dev Fees drawn from an existing EntryPoint deposit come off the same budget.
+    function testFeesFromAnExistingDepositAreBoundedTheSameWay() public {
+        vm.deal(account, 0);
+        ENTRY_POINT.depositTo{value: 10 ether}(account);
+        PackedUserOperation memory op = _signed(_costly(_ownerOp(_single(address(0xBEEF), 0, ""))));
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(op);
+        assertEq(ENTRY_POINT.balanceOf(account), 10 ether);
         assertEq(_gasLeft(PERMISSION), GAS_BUDGET);
     }
 
@@ -500,6 +527,14 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         op.signature = _permissionSignature(
             POLICIES, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1))
         );
+        return op;
+    }
+
+    /// @dev The audit's reproduction: about 9.2 ETH of the account's 10 ETH without the policy.
+    function _costly(PackedUserOperation memory op) private pure returns (PackedUserOperation memory) {
+        op = _withFees(op, 1000 gwei, 1000 gwei);
+        op.accountGasLimits = bytes32(uint256(2_000_000) << 128 | 200_000);
+        op.preVerificationGas = 7_000_000;
         return op;
     }
 

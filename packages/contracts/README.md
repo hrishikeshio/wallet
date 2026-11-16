@@ -69,6 +69,13 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   validation. The budget doesn't refill: a permission that needs more comes back
   under a new id. It can also require a paymaster, optionally a named one, and it
   refuses every signature.
+  - Size budgets on gas limits times maximum fee: that is what each operation is
+    charged, sponsored or not, and it is well above what operations usually cost.
+  - A token paymaster bills the account in tokens, outside the hook's token budget.
+    The ETH cost behind the bill stays within this budget, at the paymaster's rate.
+    A permission meant to be sponsored names its sponsor.
+  - Nothing on chain checks the composition: the builder of these permissions must
+    refuse `SpendingLimitHook` without `GasPolicy`.
 - `ScopedCallPolicy`: the vendored call policy adapted to unwrap Kernel v4's
   `executeUserOp` prefix, required for permissions with scoped execution hooks.
   It uses bounded decoding, requires a live policy ID and accepts only supported
