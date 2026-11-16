@@ -57,7 +57,7 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
                 id,
                 abi.encode(
                     type(uint48).max,
-                    GrantLimits(new bytes32[](0), new bytes32[](0), 0, type(uint32).max, type(uint32).max)
+                    GrantLimits(true, new bytes32[](0), true, new bytes32[](0), 0, type(uint32).max, type(uint32).max)
                 )
             )
         );
@@ -81,7 +81,7 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
 
     function testMalformedEntryListsFail() public {
         bytes32 id = bytes32(bytes4(0xb2000000));
-        _install(id, GrantLimits(_h("https://shop.example"), _h("base"), 1 days, 60, 0));
+        _install(id, GrantLimits(false, _h("https://shop.example"), false, _h("base"), 1 days, 60, 0));
         bytes32[11] memory f = _baseFields();
         bytes32 shop = keccak256("https://shop.example");
         bytes32 base = keccak256("base");
@@ -112,7 +112,7 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
     ///      after it starts, whatever the session bound.
     function testWordsOutsideTheirTypesFail() public {
         bytes32 id = bytes32(bytes4(0xb3000000));
-        _install(id, GrantLimits(new bytes32[](0), new bytes32[](0), 0, 60, 0));
+        _install(id, GrantLimits(true, new bytes32[](0), true, new bytes32[](0), 0, 60, 0));
         bytes32[] memory entries = _entry("https://shop.example", "base");
         assertEq(_check(id, _baseFields(), entries), uint256(expiry) << 160);
 
@@ -139,13 +139,40 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
     /// @dev Grant verifiers refuse a zero request window, so a zero cap is refused at install.
     function testZeroRequestWindowIsRefusedAtInstall() public {
         vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
-        _install(bytes32(bytes4(0xb4000000)), GrantLimits(new bytes32[](0), new bytes32[](0), 0, 0, 0));
+        _install(bytes32(bytes4(0xb4000000)), GrantLimits(true, new bytes32[](0), true, new bytes32[](0), 0, 0, 0));
+    }
+
+    /// @dev A flag and a list never both say which audiences or scopes pass, and a permission names at
+    ///      least one audience.
+    function testContradictoryOrEmptyLimitsAreRefusedAtInstall() public {
+        bytes32 id = bytes32(bytes4(0xb7000000));
+        GrantLimits[3] memory refused = [
+            GrantLimits(true, _h("https://shop.example"), true, new bytes32[](0), 0, 60, 0),
+            GrantLimits(false, new bytes32[](0), true, new bytes32[](0), 0, 60, 0),
+            GrantLimits(true, new bytes32[](0), true, _h("base"), 0, 60, 0)
+        ];
+        for (uint256 i; i < refused.length; i++) {
+            vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
+            _install(id, refused[i]);
+        }
+    }
+
+    /// @dev Without anyScope, an empty scope list allows no scope: sign-in only, as an empty scope list
+    ///      means in a grant.
+    function testAnEmptyScopeListMeansSignInOnly() public {
+        bytes32 id = bytes32(bytes4(0xb8000000));
+        _install(id, GrantLimits(true, new bytes32[](0), false, new bytes32[](0), 0, 60, 0));
+        bytes32[] memory signInOnly = new bytes32[](2);
+        (signInOnly[0], signInOnly[1]) = (keccak256("https://shop.example"), bytes32(0));
+        assertEq(_check(id, _baseFields(), signInOnly), uint256(expiry) << 160);
+        assertEq(_check(id, _baseFields(), _entry("https://shop.example", "base")), FAILED);
+        assertEq(_check(id, _baseFields(), _entry("https://shop.example", "*")), FAILED);
     }
 
     /// @dev A slot that isn't the canonical encoding fails like a wrong signature, without reverting.
     function testMalformedSlotsSoftFail() public {
         bytes32 id = bytes32(bytes4(0xb5000000));
-        _install(id, GrantLimits(new bytes32[](0), new bytes32[](0), 0, 60, 0));
+        _install(id, GrantLimits(true, new bytes32[](0), true, new bytes32[](0), 0, 60, 0));
         bytes32[] memory entries = _entry("https://shop.example", "base");
         bytes memory good = abi.encode(bytes32(0), false, _baseFields(), entries);
         bytes[6] memory slots;
@@ -177,7 +204,7 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
         KernelInstall[] memory packages = new KernelInstall[](3);
         packages[0] = _rootInstall(address(validator), _config(BOB, 1));
         packages[1] = _policyInstall(
-            PERMISSION, address(policy), abi.encode(expiry, GrantLimits(audiences, scopes, 1 days, 60, 1))
+            PERMISSION, address(policy), abi.encode(expiry, GrantLimits(false, audiences, false, scopes, 1 days, 60, 1))
         );
         packages[2] = _signerInstall(PERMISSION, address(signer), _config(CAROL, 2));
         address fresh = _accountAddress(packages, 9);

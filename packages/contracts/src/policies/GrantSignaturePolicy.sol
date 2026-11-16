@@ -6,11 +6,15 @@ import {DelegationVerifier} from "../verification/DelegationVerifier.sol";
 import {DomainSignaturePolicy, SignatureDomain} from "./DomainSignaturePolicy.sol";
 
 /// @notice The ERC-8395 grants a permission may sign. Audiences and scopes are the keccak256 of their
-///         strings, as many as needed; an empty list, or one holding keccak256("*"), allows any (so the
-///         literal scope "*" can't be listed alone). `maxSessionSeconds` bounds validUntil - validAfter,
-///         zero leaving only the permission's own expiry. `maxRequestValiditySeconds` must be at least 1.
+///         strings, as many as needed. `anyAudience` allows every audience, with an empty list; without
+///         it the list must name at least one. `anyScope` allows every scope, with an empty list;
+///         without it only listed scopes pass, and an empty list allows none: sign-in only, as an empty
+///         scope list means in a grant. `maxSessionSeconds` bounds validUntil - validAfter, zero leaving
+///         only the permission's own expiry. `maxRequestValiditySeconds` must be at least 1.
 struct GrantLimits {
+    bool anyAudience;
     bytes32[] audiences;
+    bool anyScope;
     bytes32[] scopes;
     uint64 maxSessionSeconds;
     uint32 maxRequestValiditySeconds;
@@ -39,7 +43,6 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
         "Delegation(string issuer,string delegate,AudienceScope[] audienceScopes,bytes32 id,uint64 epoch,uint64 validAfter,uint64 validUntil,uint32 maxRequestValiditySeconds,uint32 remainingDelegations,string delegateProfile,string[] requiredComponents,bytes32 parentGrantHash)AudienceScope(string audience,string[] scopes)"
     );
     bytes32 private constant AUDIENCE_SCOPE_TYPEHASH = keccak256("AudienceScope(string audience,string[] scopes)");
-    bytes32 private constant ANY = keccak256("*");
 
     struct Limits {
         uint64 maxSessionSeconds;
@@ -60,8 +63,12 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
     /// @dev Install data is abi.encode(uint48 validUntil, GrantLimits limits).
     function _policyOninstall(bytes32 id, bytes calldata data) internal override {
         (uint48 validUntil, GrantLimits memory config) = abi.decode(data, (uint48, GrantLimits));
-        // Grant verifiers refuse a zero request window, so a zero cap would sign nothing usable.
-        if (config.maxRequestValiditySeconds == 0) revert InvalidConfiguration();
+        // A flag and a list never both say which audiences or scopes pass, a permission names at least
+        // one audience, and grant verifiers refuse a zero request window.
+        if (
+            (config.anyAudience ? config.audiences.length != 0 : config.audiences.length == 0)
+                || (config.anyScope && config.scopes.length != 0) || config.maxRequestValiditySeconds == 0
+        ) revert InvalidConfiguration();
         SignatureDomain[] memory grantDomain = new SignatureDomain[](1);
         grantDomain[0] = SignatureDomain(keccak256("ERC-8128 Delegation"), keccak256("1"), address(DELEGATION_VERIFIER));
         _configure(id, validUntil, grantDomain);
@@ -69,9 +76,11 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
             config.maxSessionSeconds,
             config.maxRequestValiditySeconds,
             config.maxRemainingDelegations,
-            _allow(allowedAudience, id, config.audiences),
-            _allow(allowedScope, id, config.scopes)
+            config.anyAudience,
+            config.anyScope
         );
+        _allow(allowedAudience, id, config.audiences);
+        _allow(allowedScope, id, config.scopes);
         emit GrantLimitsInstalled(id, msg.sender, config);
     }
 
@@ -103,17 +112,11 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
         return _checkMessage(id, hash, 0, nestedTypeHash, keccak256(abi.encode(words)), replayable);
     }
 
-    /// @dev Adds `values` to the set, unless they allow any (empty, or holding "*"): returns whether
-    ///      they do.
     function _allow(
         mapping(bytes32 => mapping(bytes32 => mapping(address => bool))) storage set,
         bytes32 id,
         bytes32[] memory values
-    ) private returns (bool any) {
-        if (values.length == 0) return true;
-        for (uint256 i; i < values.length; i++) {
-            if (values[i] == ANY) return true;
-        }
+    ) private {
         for (uint256 i; i < values.length; i++) {
             set[values[i]][id][msg.sender] = true;
         }

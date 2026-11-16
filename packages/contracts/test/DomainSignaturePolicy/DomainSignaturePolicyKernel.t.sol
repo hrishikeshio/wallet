@@ -391,7 +391,9 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
     address private constant DELEGATION_VERIFIER = 0x1414dC8A04a403aa24794e515d9b5F25ed83b44e;
 
     function testGrantPolicySignsGrantsOnlyForItsAudiencesAndScopes() public {
-        _grantPolicyAccount(_limits(_two("https://shop.example", "https://dashboard.example"), _one("erc8128:request")));
+        _grantPolicyAccount(
+            _limits(false, _two("https://shop.example", "https://dashboard.example"), false, _one("erc8128:request"))
+        );
 
         DelegationVerifier.Delegation memory grant = _audienceGrant("https://shop.example", "");
         assertEq(_isValidGrant(grant, grant, false), MAGIC);
@@ -413,25 +415,29 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         assertEq(_isValidGrant(grant, grant, false), INVALID);
     }
 
-    /// @dev An empty list, or "*", allows any audience or scope: one permission signs in everywhere.
-    function testGrantPolicyWildcardsAllowEveryAudienceAndScope() public {
+    /// @dev anyAudience lets one permission sign in everywhere; without anyScope and with no scopes
+    ///      listed, its grants confer no application scopes.
+    function testGrantPolicyFlagsAllowEveryAudienceOrScope() public {
         uint256 initial = vm.snapshotState();
-        _grantPolicyAccount(_limits(new bytes32[](0), new bytes32[](0)));
+        _grantPolicyAccount(_limits(true, new bytes32[](0), true, new bytes32[](0)));
         DelegationVerifier.Delegation memory grant = _audienceGrant("https://any.example", "https://else.example");
         grant.audienceScopes[1].scopes[0] = "erc8128:payments";
         assertEq(_isValidGrant(grant, grant, false), MAGIC);
-
-        vm.revertToState(initial);
-        _grantPolicyAccount(_limits(_two("https://shop.example", "*"), _one("*")));
-        assertEq(_isValidGrant(grant, grant, false), MAGIC);
         grant = _audienceGrant("", "");
         assertEq(_isValidGrant(grant, grant, false), INVALID);
+
+        vm.revertToState(initial);
+        _grantPolicyAccount(_limits(true, new bytes32[](0), false, new bytes32[](0)));
+        grant = _audienceGrant("https://any.example", "");
+        assertEq(_isValidGrant(grant, grant, false), INVALID);
+        grant.audienceScopes[0].scopes = new string[](0);
+        assertEq(_isValidGrant(grant, grant, false), MAGIC);
     }
 
     /// @dev A grant never outlives the permission, its session stays within the length allowed, and
     ///      its request window and redelegation stay within their caps.
     function testGrantPolicyBoundsSessionsRequestsAndRedelegation() public {
-        GrantLimits memory limits = _limits(new bytes32[](0), new bytes32[](0));
+        GrantLimits memory limits = _limits(true, new bytes32[](0), true, new bytes32[](0));
         limits.maxSessionSeconds = 1 days;
         limits.maxRequestValiditySeconds = 60;
         limits.maxRemainingDelegations = 1;
@@ -462,7 +468,7 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
     ///      one that names another audience fails, and so does any message that isn't a grant, or a
     ///      malformed entry list.
     function testGrantPolicyChecksTheGrantThatWasSigned() public {
-        _grantPolicyAccount(_limits(_one("https://shop.example"), new bytes32[](0)));
+        _grantPolicyAccount(_limits(false, _one("https://shop.example"), true, new bytes32[](0)));
         DelegationVerifier.Delegation memory presented = _audienceGrant("https://shop.example", "");
         DelegationVerifier.Delegation memory signed = _audienceGrant("https://other.example", "");
         assertEq(_isValidGrant(signed, presented, false), INVALID);
@@ -491,7 +497,12 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
 
     function testGrantPolicyInstallsItsLimitsOnce() public {
         GrantSignaturePolicy grantPolicy = new GrantSignaturePolicy();
-        GrantLimits memory limits = _limits(_one("https://shop.example"), _two("erc8128:request", "*"));
+        vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
+        grantPolicy.onInstall(
+            bytes.concat(ID, abi.encode(expiry, _limits(true, _one("https://shop.example"), true, new bytes32[](0))))
+        );
+
+        GrantLimits memory limits = _limits(false, _one("https://shop.example"), true, new bytes32[](0));
         vm.expectEmit(address(grantPolicy));
         emit GrantSignaturePolicy.GrantLimitsInstalled(ID, address(this), limits);
         grantPolicy.onInstall(bytes.concat(ID, abi.encode(expiry, limits)));
@@ -503,7 +514,6 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         assertFalse(anyAudience);
         assertTrue(anyScope);
         assertTrue(grantPolicy.allowedAudience(keccak256("https://shop.example"), ID, address(this)));
-        assertFalse(grantPolicy.allowedScope(keccak256("erc8128:request"), ID, address(this)));
 
         grantPolicy.onUninstall(bytes.concat(ID));
         (,,, anyAudience, anyScope) = grantPolicy.limits(ID, address(this));
@@ -518,7 +528,7 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         for (uint256 i; i < audiences.length; i++) {
             audiences[i] = keccak256(bytes(string.concat("https://site", vm.toString(i), ".example")));
         }
-        _grantPolicyAccount(_limits(audiences, _one("erc8128:request")));
+        _grantPolicyAccount(_limits(false, audiences, false, _one("erc8128:request")));
         DelegationVerifier.Delegation memory grant = _audienceGrant("https://site39.example", "https://site0.example");
         assertEq(_isValidGrant(grant, grant, false), MAGIC);
         grant = _audienceGrant("https://site40.example", "");
@@ -526,7 +536,7 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
     }
 
     function testGrantPolicySignatureSize() public {
-        _grantPolicyAccount(_limits(_one("https://shop.example"), new bytes32[](0)));
+        _grantPolicyAccount(_limits(false, _one("https://shop.example"), true, new bytes32[](0)));
         DelegationVerifier.Delegation memory grant = _audienceGrant("https://shop.example", "");
         Message memory message = _grantMessage(grant, false);
         (, bytes32 nestedType,,) = abi.decode(message.preimage, (uint256, bytes32, bytes32, bool));
@@ -548,8 +558,12 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         account = kernelFactory.deploy(packages, 1);
     }
 
-    function _limits(bytes32[] memory audiences, bytes32[] memory scopes) private view returns (GrantLimits memory) {
-        return GrantLimits(audiences, scopes, uint64(expiry - block.timestamp), 60, 0);
+    function _limits(bool anyAudience, bytes32[] memory audiences, bool anyScope, bytes32[] memory scopes)
+        private
+        view
+        returns (GrantLimits memory)
+    {
+        return GrantLimits(anyAudience, audiences, anyScope, scopes, uint64(expiry - block.timestamp), 60, 0);
     }
 
     function _one(string memory value) private pure returns (bytes32[] memory values) {
