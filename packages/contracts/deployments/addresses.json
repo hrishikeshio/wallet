@@ -113,9 +113,9 @@
       "version": "1",
       "address": "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd"
     },
-    "grantAudiencePolicy": {
+    "grantSignaturePolicy": {
       "version": "1",
-      "address": "0x231662430a7Ac4c8a16946a1DB7A679177d69e48"
+      "address": "0xF8c542d18eB91bac74ed658C04Ad5961F393D482"
     }
   },
   "chains": {
@@ -152,7 +152,7 @@
         "scopedCallPolicy": null,
         "gasPolicy": null,
         "cosignedCheckoutSigner": null,
-        "grantAudiencePolicy": null
+        "grantSignaturePolicy": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 26399180
@@ -203,7 +203,7 @@
         "scopedCallPolicy": null,
         "gasPolicy": null,
         "cosignedCheckoutSigner": null,
-        "grantAudiencePolicy": null
+        "grantSignaturePolicy": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 159446214
@@ -254,7 +254,7 @@
         "scopedCallPolicy": null,
         "gasPolicy": null,
         "cosignedCheckoutSigner": null,
-        "grantAudiencePolicy": null
+        "grantSignaturePolicy": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 56509728
@@ -305,7 +305,7 @@
         "scopedCallPolicy": null,
         "gasPolicy": null,
         "cosignedCheckoutSigner": null,
-        "grantAudiencePolicy": null
+        "grantSignaturePolicy": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 523584792

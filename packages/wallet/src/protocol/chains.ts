@@ -162,9 +162,9 @@ const canonicalContracts = {
     version: "1",
     address: "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd"
   },
-  grantAudiencePolicy: {
+  grantSignaturePolicy: {
     version: "1",
-    address: "0x231662430a7Ac4c8a16946a1DB7A679177d69e48"
+    address: "0xF8c542d18eB91bac74ed658C04Ad5961F393D482"
   }
 } as const
 const deployments = [
@@ -271,7 +271,7 @@ const deployments = [
       scopedCallPolicy: null,
       gasPolicy: null,
       cosignedCheckoutSigner: null,
-      grantAudiencePolicy: null
+      grantSignaturePolicy: null
     }
   },
   {
@@ -377,7 +377,7 @@ const deployments = [
       scopedCallPolicy: null,
       gasPolicy: null,
       cosignedCheckoutSigner: null,
-      grantAudiencePolicy: null
+      grantSignaturePolicy: null
     }
   },
   {
@@ -490,7 +490,7 @@ const deployments = [
       scopedCallPolicy: null,
       gasPolicy: null,
       cosignedCheckoutSigner: null,
-      grantAudiencePolicy: null
+      grantSignaturePolicy: null
     }
   },
   {
@@ -597,7 +597,7 @@ const deployments = [
       scopedCallPolicy: null,
       gasPolicy: null,
       cosignedCheckoutSigner: null,
-      grantAudiencePolicy: null
+      grantSignaturePolicy: null
     }
   }
 ] as const
@@ -718,9 +718,9 @@ const buildContracts = (
       ...canonicalContracts.cosignedCheckoutSigner,
       runtimeCodeHash: runtimeCodeHashes.cosignedCheckoutSigner ?? null
     },
-    grantAudiencePolicy: {
-      ...canonicalContracts.grantAudiencePolicy,
-      runtimeCodeHash: runtimeCodeHashes.grantAudiencePolicy ?? null
+    grantSignaturePolicy: {
+      ...canonicalContracts.grantSignaturePolicy,
+      runtimeCodeHash: runtimeCodeHashes.grantSignaturePolicy ?? null
     }
   }) satisfies SliceWalletContractDeployments
 

@@ -8,7 +8,7 @@ import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
 import {GasPolicy} from "../../src/policies/GasPolicy.sol";
-import {GrantAudiencePolicy} from "../../src/policies/GrantAudiencePolicy.sol";
+import {GrantSignaturePolicy} from "../../src/policies/GrantSignaturePolicy.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
 import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
@@ -38,7 +38,7 @@ contract OpcodesTest is Test {
             address(new ScopedCallPolicy()),
             address(new GasPolicy()),
             address(new CosignedCheckoutSigner()),
-            address(new GrantAudiencePolicy()),
+            address(new GrantSignaturePolicy()),
             address(new Staker(address(this)))
         ];
         for (uint256 i; i < deployed.length; i++) {
@@ -63,7 +63,7 @@ contract OpcodesTest is Test {
             type(ScopedCallPolicy).creationCode,
             type(GasPolicy).creationCode,
             type(CosignedCheckoutSigner).creationCode,
-            type(GrantAudiencePolicy).creationCode,
+            type(GrantSignaturePolicy).creationCode,
             type(Staker).creationCode
         ];
         for (uint256 i; i < creations.length; i++) {

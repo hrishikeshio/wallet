@@ -10,7 +10,7 @@ import {AuthorizationRevocationRegistry} from "../../src/registries/Authorizatio
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
-import {GrantAudiencePolicy} from "../../src/policies/GrantAudiencePolicy.sol";
+import {GrantSignaturePolicy} from "../../src/policies/GrantSignaturePolicy.sol";
 import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
 import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
@@ -71,7 +71,7 @@ contract ManifestAddressesTest is Test {
             type(CosignedCheckoutSigner).creationCode
         );
         _assertManifest(
-            "grantAudiencePolicy", "slice.kernel.grant-audience-policy.v1", type(GrantAudiencePolicy).creationCode
+            "grantSignaturePolicy", "slice.kernel.grant-signature-policy.v1", type(GrantSignaturePolicy).creationCode
         );
     }
 

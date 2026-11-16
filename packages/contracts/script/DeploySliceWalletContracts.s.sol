@@ -10,7 +10,7 @@ import {DenySignaturePolicy} from "../src/policies/DenySignaturePolicy.sol";
 import {WeightedValidator} from "../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../src/signers/WeightedSigner.sol";
 import {DomainSignaturePolicy} from "../src/policies/DomainSignaturePolicy.sol";
-import {GrantAudiencePolicy} from "../src/policies/GrantAudiencePolicy.sol";
+import {GrantSignaturePolicy} from "../src/policies/GrantSignaturePolicy.sol";
 import {SpendingLimitHook} from "../src/hooks/SpendingLimitHook.sol";
 import {ParentExecutor} from "../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../src/policies/ScopedCallPolicy.sol";
@@ -58,7 +58,7 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
     bytes32 private constant SCOPED_CALL_POLICY_SALT = keccak256("slice.kernel.scoped-call-policy.v1");
     bytes32 private constant GAS_POLICY_SALT = keccak256("slice.kernel.gas-policy.v1");
     bytes32 private constant COSIGNED_CHECKOUT_SIGNER_SALT = keccak256("slice.kernel.cosigned-checkout-signer.v1");
-    bytes32 private constant GRANT_AUDIENCE_POLICY_SALT = keccak256("slice.kernel.grant-audience-policy.v1");
+    bytes32 private constant GRANT_AUDIENCE_POLICY_SALT = keccak256("slice.kernel.grant-signature-policy.v1");
 
     function run() external returns (address[16] memory deployed) {
         uint256 deploymentMask = vm.envOr("SLICE_WALLET_DEPLOYMENT_MASK", ALL_CONTRACTS);
@@ -104,7 +104,7 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
         }
         if (deploymentMask & GRANT_AUDIENCE_POLICY != 0) {
             deployed[15] = _deployCreate2(
-                GRANT_AUDIENCE_POLICY_SALT, type(GrantAudiencePolicy).creationCode, "GrantAudiencePolicy"
+                GRANT_AUDIENCE_POLICY_SALT, type(GrantSignaturePolicy).creationCode, "GrantSignaturePolicy"
             );
         }
     }

@@ -60,14 +60,19 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   refuses operations and authorizes every message type within an allowed domain.
   Uninstalling retires the id, so a renewal takes a new id and an unspent install
   approval can't restore a revoked permission.
-- `GrantAudiencePolicy`: `DomainSignaturePolicy` fixed to the ERC-8395 grant
-  domain (`DelegationVerifier`, at its address on every chain) with an allowlist
-  of up to eight audiences: a sign-in owner that signs grants, and so creates
-  sessions, only for those websites. The policy slot carries the grant itself,
-  which `DelegationVerifier.hashGrantStruct` hashes, so every audience the signed
-  grant names must be allowed; audiences match exactly. It refuses other message
-  types and every operation. An audience-limited grant's ERC-1271 envelope is
-  about 0.9 KB longer than a domain-only one (1,825 bytes with one audience).
+- `GrantSignaturePolicy`: `DomainSignaturePolicy` fixed to the ERC-8395 grant
+  domain (`DelegationVerifier`, at its address on every chain), for a sign-in
+  owner that signs grants, and so creates sessions, within limits set at
+  install (`GrantLimits`): the audiences (websites) and scopes a grant may name,
+  each up to eight and matched exactly, with an empty list or `"*"` allowing any;
+  the longest session (`validUntil - validAfter`); the longest request window
+  (`maxRequestValiditySeconds`); and how far a grant may be passed on
+  (`remainingDelegations`). A grant never outlives the permission. The policy
+  slot carries the grant's EIP-712 words, strings as their hashes, and the policy
+  rebuilds `DelegationVerifier.hashGrantStruct` from them, so the digest checked
+  commits to every value it limits. It refuses other message types and every
+  operation. A grant's ERC-1271 envelope grows by about 450 bytes (1,345 bytes
+  with one audience, against 897 for a domain-only one).
 - `SpendingLimitHook`: per-permission periodic budgets for native net outflow,
   direct standard ERC-20 transfers and allowance increases through `approve`
   (`increaseAllowance`/`decreaseAllowance` are refused). An approval consumes budget
