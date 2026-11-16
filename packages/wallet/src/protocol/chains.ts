@@ -196,7 +196,8 @@ const deployments = [
       rpcUrl: "https://eth.merkle.io"
     },
     deploymentBlocks: {
-      timelockPolicy: 26399180
+      timelockPolicy: 26399180,
+      weightedValidator: null
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -297,7 +298,8 @@ const deployments = [
       rpcUrl: "https://mainnet.optimism.io"
     },
     deploymentBlocks: {
-      timelockPolicy: 159446214
+      timelockPolicy: 159446214,
+      weightedValidator: null
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -398,7 +400,8 @@ const deployments = [
       rpcUrl: "https://mainnet.base.org"
     },
     deploymentBlocks: {
-      timelockPolicy: 56509728
+      timelockPolicy: 56509728,
+      weightedValidator: null
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -506,7 +509,8 @@ const deployments = [
       rpcUrl: "https://arb1.arbitrum.io/rpc"
     },
     deploymentBlocks: {
-      timelockPolicy: 523584792
+      timelockPolicy: 523584792,
+      weightedValidator: null
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -574,7 +578,9 @@ const buildContracts = (
   runtimeCodeHashes: Readonly<
     Record<keyof typeof canonicalContracts, Hex | null>
   >,
-  deploymentBlocks: { readonly timelockPolicy: number | null }
+  deploymentBlocks: Readonly<
+    Record<"timelockPolicy" | "weightedValidator", number | null>
+  >
 ) =>
   ({
     entryPoint: {
@@ -644,7 +650,8 @@ const buildContracts = (
     },
     weightedValidator: {
       ...canonicalContracts.weightedValidator,
-      runtimeCodeHash: runtimeCodeHashes.weightedValidator ?? null
+      runtimeCodeHash: runtimeCodeHashes.weightedValidator ?? null,
+      deploymentBlock: deploymentBlocks.weightedValidator
     },
     weightedSigner: {
       ...canonicalContracts.weightedSigner,
@@ -704,6 +711,11 @@ const chainBoundContractNames = new Set<string>([
   "weightedEcdsaSigner",
   "cosignedCheckoutSigner"
 ])
+// The indexer reads these from their deployment block.
+const indexedContractNames = new Set<string>([
+  "timelockPolicy",
+  "weightedValidator"
+])
 
 const developmentManifest = freezeManifest({
   ...canonicalDevelopmentManifest,
@@ -754,7 +766,7 @@ const developmentManifest = freezeManifest({
                 ? null
                 : contract.runtimeCodeHash,
               // Anvil's wallet contracts are read from its genesis.
-              ...(name === "timelockPolicy" ? { deploymentBlock: 0 } : {})
+              ...(indexedContractNames.has(name) ? { deploymentBlock: 0 } : {})
             }
       ]
     )

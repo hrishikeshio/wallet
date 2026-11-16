@@ -141,7 +141,8 @@
         "grantSignaturePolicy": null
       },
       "deploymentBlocks": {
-        "timelockPolicy": 26399180
+        "timelockPolicy": 26399180,
+        "weightedValidator": null
       },
       "sliceStaker": {
         "owner": "0x49c037287Ee60231Ca049651c147c9eC5BAEc47F",
@@ -189,7 +190,8 @@
         "grantSignaturePolicy": null
       },
       "deploymentBlocks": {
-        "timelockPolicy": 159446214
+        "timelockPolicy": 159446214,
+        "weightedValidator": null
       },
       "sliceStaker": {
         "owner": "0x49c037287Ee60231Ca049651c147c9eC5BAEc47F",
@@ -237,7 +239,8 @@
         "grantSignaturePolicy": null
       },
       "deploymentBlocks": {
-        "timelockPolicy": 56509728
+        "timelockPolicy": 56509728,
+        "weightedValidator": null
       },
       "sliceStaker": {
         "owner": "0x49c037287Ee60231Ca049651c147c9eC5BAEc47F",
@@ -285,7 +288,8 @@
         "grantSignaturePolicy": null
       },
       "deploymentBlocks": {
-        "timelockPolicy": 523584792
+        "timelockPolicy": 523584792,
+        "weightedValidator": null
       },
       "sliceStaker": {
         "owner": "0x49c037287Ee60231Ca049651c147c9eC5BAEc47F",

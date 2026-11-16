@@ -54,7 +54,13 @@ export type SliceWalletContractDeployments = {
   readonly webAuthnSigner: SliceWalletContractDeployment
   readonly weightedEcdsaSigner: SliceWalletContractDeployment
   readonly weightedSigner: SliceWalletContractDeployment
-  readonly weightedValidator: SliceWalletContractDeployment
+  readonly weightedValidator: SliceWalletContractDeployment & {
+    /**
+     * The block it was deployed at, where accounts' roots are indexed from;
+     * null on a chain where it isn't deployed.
+     */
+    readonly deploymentBlock: number | null
+  }
 }
 
 export type SliceWalletExecutionSafetyEnvelope = {
