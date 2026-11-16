@@ -41,7 +41,8 @@ const walletContractFunctionSignatures = [
   "completeOwnershipHandover(address)",
   "computeUserOpKey(address,bytes,uint256)",
   "configuration(bytes32,address)",
-  "configurationEpoch(address)",
+  "configurationHash(address)",
+  "configurationHash(bytes32,address)",
   "configurationEpoch(bytes32,address)",
   "configuredEntryPoint(bytes32,address)",
   "createProposal(bytes32,bytes,uint256)",
@@ -134,7 +135,6 @@ const walletContractFunctionSignatures = [
   "verifyEthereumGrant((string,string,(string,string[])[],bytes32,uint64,uint64,uint64,uint32,uint32,string,string[],bytes32),address,bytes,bool)",
   "verifyP256Grant((string,string,(string,string[])[],bytes32,uint64,uint64,uint64,uint32,uint32,string,string[],bytes32),bytes32,bytes32,bytes)",
   "webAuthnSignerStorage(bytes32,address)",
-  "webAuthnValidatorStorage(address)",
   "weightedStorage(address)",
   "weightedStorage(bytes32,address)",
   "withdrawStake(address,address)"

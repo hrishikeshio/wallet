@@ -129,10 +129,6 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
             vm.createSelectFork(vm.envString("SEED_KERNEL_LOCAL_RPC"));
         }
 
-        _deployLocalContract(
-            "slice.kernel.weighted-p256-signer.v1",
-            vm.parseJsonBytes(vm.readFile("deployments/weighted-p256-signer.json"), ".initCode")
-        );
         _deployLocalContract("slice.kernel.timelock-policy.v1", type(TimelockPolicy).creationCode);
         _deployLocalContract("slice.kernel.slicer-registry-policy.v1", type(SlicerRegistryPolicy).creationCode);
         _deployLocalContract("slice.kernel.erc6492-bootstrap-factory.v1", type(Erc6492BootstrapFactory).creationCode);

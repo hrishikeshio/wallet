@@ -11,24 +11,25 @@ import {
 const releaseCommit = "c960b42d2ed4adb0d5328f6e762962debdf8e57a"
 const multisig = "0x5150000000000000000000000000000000000001"
 const runtimeCodeHashes = {
-  callPolicy: "0x1234",
+  cosignedCheckoutSigner: "0x1234",
   entryPoint: "0x1234",
+  erc6492BootstrapFactory: "0x1234",
   kernelFactory: "0x1234",
   kernelImmutableEcdsa: "0x1234",
   kernelImplementation: "0x1234",
   p256Verifier: "0x1234",
   rateLimitPolicy: "0x1234",
   denySignaturePolicy: "0x1234",
+  scopedCallPolicy: "0x1234",
   slicerRegistryPolicy: "0x1234",
   sliceStaker: "0x1234",
   soladyP256Verifier: "0x1234",
   sudoPolicy: "0x1234",
   timelockPolicy: "0x1234",
   timestampPolicy: "0x1234",
-  webAuthnRootValidator: "0x1234",
   webAuthnSigner: "0x1234",
   weightedEcdsaSigner: "0x1234",
-  weightedP256Signer: "0x1234"
+  weightedValidator: "0x1234"
 } as const
 const sliceStaker = {
   kernelFactoryApproved: true,
@@ -71,9 +72,20 @@ describe("Kernel v4 chain admission", () => {
     ).toBe(false)
     for (const name of [
       "entryPoint",
+      "erc6492BootstrapFactory",
       "kernelFactory",
       "kernelImmutableEcdsa",
-      "sliceStaker"
+      "kernelImplementation",
+      "p256Verifier",
+      "scopedCallPolicy",
+      "sliceStaker",
+      "soladyP256Verifier",
+      "sudoPolicy",
+      "timelockPolicy",
+      "timestampPolicy",
+      "webAuthnSigner",
+      "weightedEcdsaSigner",
+      "weightedValidator"
     ] as const) {
       expect(
         hasCompleteSliceWalletAdmissionEvidence(
@@ -163,7 +175,7 @@ describe("Kernel v4 chain admission", () => {
           ...admitted,
           runtimeCodeHashes: {
             ...runtimeCodeHashes,
-            weightedP256Signer: null
+            cosignedCheckoutSigner: null
           }
         },
         requirement
@@ -182,6 +194,33 @@ describe("Kernel v4 chain admission", () => {
         )
       ).toBe(false)
     }
+  })
+
+  test("doesn't wait for modules no SDK path installs yet", () => {
+    const withoutUnusedModules = {
+      ...admitted,
+      runtimeCodeHashes: {
+        ...runtimeCodeHashes,
+        domainSignaturePolicy: null,
+        gasPolicy: null,
+        grantSignaturePolicy: null,
+        parentExecutor: null,
+        spendingLimitHook: null,
+        weightedSigner: null
+      }
+    }
+    expect(
+      hasVerifiedGenericAuthorityDeployment(withoutUnusedModules, requirement)
+    ).toBe(true)
+    expect(
+      hasVerifiedCheckoutAuthorityDeployment(withoutUnusedModules, requirement)
+    ).toBe(true)
+    expect(
+      hasVerifiedManagementAuthorityDeployment(
+        withoutUnusedModules,
+        requirement
+      )
+    ).toBe(true)
   })
 
   test("admits wallet authority without the revocation registry, which belongs to the authorization chain", () => {

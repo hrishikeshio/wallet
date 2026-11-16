@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { withDeAdmittedChain } from "../protocol/test/deAdmittedChain"
+import { withAdmittedChains } from "../protocol/test/admittedChains"
 import type { SliceWalletParameters } from "../types"
 import { resolveCanonicalSliceWalletConfig } from "./canonicalConfig"
 
@@ -28,43 +28,35 @@ describe("canonical Slice Wallet config", () => {
     }
   } as const satisfies SliceWalletParameters
 
-  test("defaults to Base, then every other admitted production chain", () => {
-    const config = resolveCanonicalSliceWalletConfig()
+  test("defaults to Base, refused until it is admitted", async () => {
+    // No production chain is admitted until the go-live deployment records
+    // the modules the SDK installs; the other admitted ones follow Base.
+    expect(() => resolveCanonicalSliceWalletConfig()).toThrow(
+      "Slice Wallet chain 8453 is not provisioned."
+    )
+    await withAdmittedChains([8453], () => {
+      const config = resolveCanonicalSliceWalletConfig()
 
-    expect(
-      config.chains.map(({ bundlerUrl, chain, paymasterUrl, rpcUrl }) => ({
-        bundlerUrl,
-        chainId: chain.id,
-        ...(paymasterUrl === undefined ? {} : { paymasterUrl }),
-        rpcUrl
-      }))
-    ).toEqual([
-      {
-        bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
-        chainId: 8453,
-        // Slice ID sponsors on Base alone: the other chains have no paymaster.
-        paymasterUrl:
-          "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster",
-        rpcUrl: "https://mainnet.base.org"
-      },
-      {
-        bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/1/bundler",
-        chainId: 1,
-        rpcUrl: "https://eth.merkle.io"
-      },
-      {
-        bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/10/bundler",
-        chainId: 10,
-        rpcUrl: "https://mainnet.optimism.io"
-      },
-      {
-        bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/42161/bundler",
-        chainId: 42161,
-        rpcUrl: "https://arb1.arbitrum.io/rpc"
-      }
-    ])
-    expect(config.defaultChainId).toBe(8453)
-    expect(config.requireAdmittedChain).toBe(true)
+      expect(
+        config.chains.map(({ bundlerUrl, chain, paymasterUrl, rpcUrl }) => ({
+          bundlerUrl,
+          chainId: chain.id,
+          ...(paymasterUrl === undefined ? {} : { paymasterUrl }),
+          rpcUrl
+        }))
+      ).toEqual([
+        {
+          bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
+          chainId: 8453,
+          // Slice ID sponsors on Base alone.
+          paymasterUrl:
+            "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster",
+          rpcUrl: "https://mainnet.base.org"
+        }
+      ])
+      expect(config.defaultChainId).toBe(8453)
+      expect(config.requireAdmittedChain).toBe(true)
+    })
   })
 
   test("rejects unsupported chains and security-metadata overrides", () => {
@@ -85,23 +77,22 @@ describe("canonical Slice Wallet config", () => {
   })
 
   test("rejects configured production chains that are not admitted", async () => {
-    // A chain added later stays out until it is admitted, wherever it is
-    // listed, and the default refuses a Base pending admission.
-    await withDeAdmittedChain(1, () => {
+    // A chain stays out until it is admitted, wherever it is listed.
+    expect(() =>
+      resolveCanonicalSliceWalletConfig({ chainIds: [10, 1] })
+    ).toThrow("Slice Wallet chain 10 is not provisioned.")
+    await withAdmittedChains([10], () => {
       expect(() =>
         resolveCanonicalSliceWalletConfig({ chainIds: [10, 1] })
       ).toThrow("Slice Wallet chain 1 is not provisioned.")
     })
-    await withDeAdmittedChain(8453, () => {
-      expect(() => resolveCanonicalSliceWalletConfig()).toThrow(
-        "Slice Wallet chain 8453 is not provisioned."
-      )
+    await withAdmittedChains([10, 1], () => {
+      expect(
+        resolveCanonicalSliceWalletConfig({ chainIds: [10, 1] }).chains.map(
+          ({ chain }) => chain.id
+        )
+      ).toEqual([10, 1])
     })
-    expect(
-      resolveCanonicalSliceWalletConfig({ chainIds: [10, 1] }).chains.map(
-        ({ chain }) => chain.id
-      )
-    ).toEqual([10, 1])
   })
 
   test("reports an empty chain policy separately from duplicate chains", () => {

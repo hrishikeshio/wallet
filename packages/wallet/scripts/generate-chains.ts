@@ -169,8 +169,11 @@ if (contractNames.some((name) => !/^[A-Za-z_$][\w$]*$/.test(name))) {
 // A contract whose recorded runtimes differ between chains holds the chain it
 // was created on (an EIP-712 domain), so Base's hash can't describe a local
 // chain's copy: the development manifest records none for it.
+// CosignedCheckoutSigner holds its domain's chain too, but only Base records
+// its runtime, so there is no other to differ from it.
 const chainBoundContractNames = contractNames.filter(
   (name) =>
+    name === "cosignedCheckoutSigner" ||
     new Set(
       entries
         .map(({ runtimeCodeHashes }) => runtimeCodeHashes[name])
@@ -282,11 +285,9 @@ const developmentManifest = freezeManifest({
             ${JSON.stringify({ ...developmentStaker, runtimeCodeHash: null }, null, 2)}
           : {
               ...contract,
-              runtimeCodeHash:
-                name === "weightedP256Signer" ||
-                chainBoundContractNames.has(name)
-                  ? null
-                  : contract.runtimeCodeHash,
+              runtimeCodeHash: chainBoundContractNames.has(name)
+                ? null
+                : contract.runtimeCodeHash,
               // Anvil's wallet contracts are read from its genesis.
               ...(name === "timelockPolicy" ? { deploymentBlock: 0 } : {})
             }

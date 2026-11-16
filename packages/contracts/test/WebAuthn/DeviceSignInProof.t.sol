@@ -429,18 +429,20 @@ contract DeviceSignInProofTest is KernelV4Harness {
     ///      (`buildSliceWalletDeviceSignInProof`), in both its layouts, as the helpers below
     ///      build what the verifiers take in this suite: the same literals are asserted in the
     ///      SDK's `deviceSignInProof.test.ts`. The account is the one KernelFactory creates at
-    ///      index 0 from a root passkey with key coordinates 3 and 4. The device (permission id
-    ///      0xf2fd7058, key coordinates 1 and 2) and both assertions are placeholders; the modules
-    ///      and the helper are at the addresses Slice's manifest pins.
+    ///      index 0 from a root passkey with key coordinates 3 and 4, alone in WeightedValidator
+    ///      under the creation salt (zero). The device (permission id 0xf2fd7058, key coordinates
+    ///      1 and 2), the root's packed approval and the device's assertion are placeholders; the
+    ///      modules and the helper are at the addresses Slice's manifest pins.
     function testTheWalletSdksSignInProofEncodingIsTheOneTheVerifiersTake() public view {
-        address owner = 0xC02126271C0e63CbC71A909186f7332F85b6e452;
+        address owner = 0x9f3EdA73b00664783C251a757D24eCB770B2b75a;
         bytes4 id = 0xf2fd7058;
+        address[] memory owners = new address[](1);
+        uint24[] memory weights = new uint24[](1);
+        owners[0] = address(uint160(uint256(keccak256(abi.encode(uint256(3), uint256(4))))));
+        weights[0] = 1;
         KernelInstall[] memory creation = new KernelInstall[](1);
         creation[0] = _rootInstall(
-            0x0E46Cd44F512E9B8be4D7fA72a2657Fbf8EE7Ca0,
-            abi.encode(
-                uint256(3), uint256(4), bytes32(0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
-            )
+            0x5427f68f0d8445968bbE4b50763176d47Ee195b8, abi.encode(owners, weights, uint24(1), bytes32(0))
         );
         // The SDK derives the account's address as KernelFactory does.
         assertEq(_accountAddress(creation, 0), owner);
@@ -456,20 +458,42 @@ contract DeviceSignInProofTest is KernelV4Harness {
                 uint256(1), uint256(2), bytes32(0x1111111111111111111111111111111111111111111111111111111111111111)
             )
         );
-        approval.signature = _placeholderAssertion(0xaa, "approval", 5, 6);
+        approval.signature = _placeholderApproval(0xaa, 5, 6);
         bytes memory signature =
             abi.encodePacked(bytes1(0x02), id, _permissionSignature(1, _placeholderAssertion(0xbb, "grant", 7, 8)));
 
         // Through the helper: the creation and the hand-in, compressed.
         bytes memory throughHelper =
             _wrap(0x2A0937A0b159B78E0c28944d98a96685882E9c40, _compressedFor(creation, 0, approval), signature);
-        assertEq(throughHelper.length, 1280);
-        assertEq(keccak256(throughHelper), 0x325dcc5e8d965acc5493ee9fe375a335570c02700e45ed9fb8ef21f4b457000c);
+        assertEq(throughHelper.length, 1216);
+        assertEq(keccak256(throughHelper), 0x0d20a15a511ea536efdce3468ce70f3384f7144914587b29c0fd5f7352f85cf4);
 
         // To the account itself: the hand-in alone.
         bytes memory toTheAccount = _wrap(owner, _handIn(approval), signature);
-        assertEq(toTheAccount.length, 2176);
-        assertEq(keccak256(toTheAccount), 0xa924f663c9f3d16a38d988a6a8feebef1ac4836fb0e421085de548df88a3fa07);
+        assertEq(toTheAccount.length, 1920);
+        assertEq(keccak256(toTheAccount), 0xc10ce0d0a7ee8f8502abbe33ab038018f047a1707c8a31f6c36859b41881a153);
+    }
+
+    /// @dev The root passkey's (key coordinates 3 and 4) approval in the weighted modules' packed
+    ///      passkey form, signed by no one: its compressed key, r and s, 37 bytes of authenticator
+    ///      data and the client data after the challenge.
+    function _placeholderApproval(bytes1 fill, uint256 r, uint256 s) private pure returns (bytes memory) {
+        bytes memory authenticatorData = new bytes(37);
+        for (uint256 i = 0; i < authenticatorData.length; i++) {
+            authenticatorData[i] = fill;
+        }
+        bytes memory tail = bytes(',"origin":"https://id.slice.so","crossOrigin":false}');
+        return abi.encodePacked(
+            uint8(1),
+            uint8(2),
+            uint256(3),
+            r,
+            s,
+            uint16(authenticatorData.length),
+            authenticatorData,
+            uint16(tail.length),
+            tail
+        );
     }
 
     /// @dev Bytes in the WebAuthn modules' assertion encoding, signed by no one.

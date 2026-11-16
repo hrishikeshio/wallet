@@ -18,7 +18,7 @@ import {
   sliceWalletSupportedChainIds
 } from "./chains"
 import { sliceKernelSlicerRegistryPolicyAddress } from "./execution/utils/sliceKernelAddresses"
-import { withDeAdmittedChain } from "./test/deAdmittedChain"
+import { withAdmittedChains } from "./test/admittedChains"
 
 describe("Slice Wallet chain manifest", () => {
   test("executes batched reads through Multicall3 without Runtime initialization", async () => {
@@ -77,7 +77,7 @@ describe("Slice Wallet chain manifest", () => {
     expect(Object.isFrozen(base.chain)).toBe(true)
     expect(Object.isFrozen(base.chain.nativeCurrency)).toBe(true)
     expect(Object.isFrozen(base.contracts)).toBe(true)
-    expect(Object.isFrozen(base.contracts.weightedP256Signer)).toBe(true)
+    expect(Object.isFrozen(base.contracts.cosignedCheckoutSigner)).toBe(true)
     expect(Object.isFrozen(base.authorityAdmission)).toBe(true)
     expect(Object.isFrozen(base.executionSafety)).toBe(true)
     expect(Object.isFrozen(base.defaultTransports)).toBe(true)
@@ -87,166 +87,143 @@ describe("Slice Wallet chain manifest", () => {
     ).toThrow()
   })
 
-  test("admits every production chain: generic authority everywhere, checkout on Base only, management nowhere", () => {
-    const base = getSliceWalletChainPolicy(8453)
-
-    // Checkout needs WeightedP256Signer, deployed on Base only; management
-    // needs validation storage reads, allowed on no chain yet.
-    expect(
-      Object.fromEntries(
-        [1, 10, 8453, 42161].map((chainId) => [
-          chainId,
-          getSliceWalletChainPolicy(chainId).authorityAdmission
-        ])
-      )
-    ).toEqual({
-      1: { checkout: false, generic: true, management: false },
-      10: { checkout: false, generic: true, management: false },
-      8453: { checkout: true, generic: true, management: false },
-      42161: { checkout: false, generic: true, management: false }
-    })
+  test("admits no production chain until the modules the SDK installs are deployed there", () => {
+    const productionChainIds = [1, 10, 8453, 42161] as const
+    // The SDK's root, call rules and checkout signer have addresses but no
+    // runtime on any production chain: the go-live deployment records them.
+    const pendingModules = {
+      cosignedCheckoutSigner: "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd",
+      scopedCallPolicy: "0x263Fb57C073FE3528C959Fa59cc3b7E48faC2312",
+      weightedValidator: "0x5427f68f0d8445968bbE4b50763176d47Ee195b8"
+    } as const
     // The wallets use ZeroDev's own deployments of its modules, recorded on
     // every chain.
     const zeroDevModules = {
-      callPolicy: "0x9a52283276A0ec8740DF50bF01B28A80D880eaf2",
       rateLimitPolicy: "0xf63d4139B25c836334edD76641356c6b74C86873",
       sudoPolicy: "0xE9A3ebC4EDc81228129CD9c0c8DE62581AB197EE",
       timestampPolicy: "0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F",
-      webAuthnRootValidator: "0x0E46Cd44F512E9B8be4D7fA72a2657Fbf8EE7Ca0",
       webAuthnSigner: "0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e",
       weightedEcdsaSigner: "0x83453930B2e93e624341ba3AAA53c8275b9f01c7"
     } as const
-    for (const [name, address] of Object.entries(zeroDevModules)) {
-      const contract = base.contracts[name as keyof typeof zeroDevModules]
-      expect(contract.address).toBe(address)
-      expect(contract.runtimeCodeHash).not.toBeNull()
-    }
     // Slice deployed its own contracts on 2026-11-12: the Staker, the
     // bootstrap factory, TimelockPolicy and DenySignaturePolicy on every
-    // production chain, its WeightedP256Signer and SlicerRegistryPolicy on
-    // Base only.
+    // production chain, SlicerRegistryPolicy on Base only.
     const sliceContracts = {
       denySignaturePolicy: "0xEea907FdFC9e7155117993F8ff6494dC4eFb91e7",
       erc6492BootstrapFactory: "0x2A0937A0b159B78E0c28944d98a96685882E9c40",
       sliceStaker: "0x6A050D4D492735F8CDec62fdB118FDbeA59daAff",
       timelockPolicy: "0xF1294269053831D58c7e6384B8f598Fa35900D4f"
     } as const
-    const baseOnlyContracts = {
-      slicerRegistryPolicy: sliceKernelSlicerRegistryPolicyAddress,
-      weightedP256Signer: base.contracts.weightedP256Signer.address
-    } as const
-    expect(baseOnlyContracts).toEqual({
-      slicerRegistryPolicy: "0x20Cc5bF73f9276Bc520395958E45a3D41B299420",
-      weightedP256Signer: "0x963B1377e87701a94357b924c9C1cF2d9263FB06"
-    })
-    for (const chainId of [1, 10, 8453, 42161]) {
-      const { contracts } = getSliceWalletChainPolicy(chainId)
-      for (const [name, address] of Object.entries(sliceContracts)) {
-        const contract = contracts[name as keyof typeof sliceContracts]
+    expect(sliceKernelSlicerRegistryPolicyAddress).toBe(
+      "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
+    )
+    for (const chainId of productionChainIds) {
+      const manifest = getSliceWalletChainPolicy(chainId)
+      const { contracts } = manifest
+      expect(manifest.admitted).toBe(false)
+      expect(manifest.authorityAdmission).toEqual({
+        checkout: false,
+        generic: false,
+        management: false
+      })
+      for (const [name, address] of Object.entries(pendingModules)) {
+        const contract = contracts[name as keyof typeof pendingModules]
+        expect(contract.address).toBe(address)
+        expect(contract.runtimeCodeHash).toBeNull()
+      }
+      for (const [name, address] of Object.entries({
+        ...zeroDevModules,
+        ...sliceContracts
+      })) {
+        const contract = contracts[name as keyof typeof zeroDevModules]
         expect(contract.address).toBe(address)
         expect(contract.runtimeCodeHash).not.toBeNull()
       }
-      for (const [name, address] of Object.entries(baseOnlyContracts)) {
-        const contract = contracts[name as keyof typeof baseOnlyContracts]
-        expect(contract.address).toBe(address)
-        if (chainId === 8453) expect(contract.runtimeCodeHash).not.toBeNull()
-        else expect(contract.runtimeCodeHash).toBeNull()
-      }
+      expect(contracts.slicerRegistryPolicy.address).toBe(
+        sliceKernelSlicerRegistryPolicyAddress
+      )
+      if (chainId === 8453)
+        expect(contracts.slicerRegistryPolicy.runtimeCodeHash).not.toBeNull()
+      else expect(contracts.slicerRegistryPolicy.runtimeCodeHash).toBeNull()
       // The Staker's owner, Slice's Safe, fixes its address on every chain.
       expect(contracts.sliceStaker.owner).toBe(
         "0x49c037287Ee60231Ca049651c147c9eC5BAEc47F"
       )
-    }
-    // ZeroDev deployed the Kernel release at its CREATE2 addresses on every
-    // chain (2026-11-11).
-    expect(base.contracts.kernelFactory.initCodeHash).not.toBeNull()
-    expect(base.contracts.kernelFactory.runtimeCodeHash).not.toBeNull()
-    expect(base.contracts.kernelImplementation.runtimeCodeHash).not.toBeNull()
-    expect(base.contracts.kernelImmutableEcdsa.runtimeCodeHash).not.toBeNull()
-    // Slice's Staker approved KernelFactory and staked in EntryPoint on every
-    // chain (2026-11-12): each is admitted, for the authorities above.
-    for (const chainId of [1, 10, 8453, 42161]) {
-      const manifest = getSliceWalletChainPolicy(chainId)
-      expect(manifest.admitted).toBe(true)
-      expect(
-        assertSliceWalletAuthorityDeployment({ authority: "generic", chainId })
-      ).toBe(manifest)
-      if (chainId === 8453)
-        expect(
-          assertSliceWalletAuthorityDeployment({
-            authority: "checkout",
-            chainId
-          })
-        ).toBe(manifest)
-      else
+      // ZeroDev deployed the Kernel release at its CREATE2 addresses on
+      // every chain (2026-11-11).
+      expect(contracts.kernelFactory.initCodeHash).not.toBeNull()
+      expect(contracts.kernelFactory.runtimeCodeHash).not.toBeNull()
+      expect(contracts.kernelImplementation.runtimeCodeHash).not.toBeNull()
+      expect(contracts.kernelImmutableEcdsa.runtimeCodeHash).not.toBeNull()
+      for (const authority of ["checkout", "generic", "management"] as const)
         expect(() =>
-          assertSliceWalletAuthorityDeployment({
-            authority: "checkout",
-            chainId
-          })
-        ).toThrow(
-          `Slice Wallet checkout authority is not verified on chain ${chainId}.`
-        )
-      expect(() =>
-        assertSliceWalletAuthorityDeployment({
-          authority: "management",
-          chainId
-        })
-      ).toThrow(
-        `Slice Wallet management authority is not verified on chain ${chainId}.`
-      )
+          assertSliceWalletAuthorityDeployment({ authority, chainId })
+        ).toThrow(`Slice Wallet chain ${chainId} is not provisioned.`)
     }
   })
 
-  test("keeps every authority closed on a chain pending admission", async () => {
-    // A chain added later records its deployment before its admission
-    // evidence is complete, as Base did until 2026-11-12.
-    await withDeAdmittedChain(8453, () => {
-      expect(getSliceWalletChainPolicy(8453)).toMatchObject({
-        admitted: false,
-        authorityAdmission: {
-          checkout: false,
-          generic: false,
-          management: false
-        }
-      })
-      for (const authority of ["checkout", "generic", "management"] as const)
+  test("opens only the authorities an admitted chain is verified for", async () => {
+    await withAdmittedChains([1, 8453], () => {
+      for (const chainId of [1, 8453]) {
+        const manifest = getSliceWalletChainManifest(chainId)
+        expect(
+          assertSliceWalletAuthorityDeployment({
+            authority: "generic",
+            chainId
+          })
+        ).toBe(manifest)
         expect(() =>
-          assertSliceWalletAuthorityDeployment({ authority, chainId: 8453 })
-        ).toThrow("Slice Wallet chain 8453 is not provisioned.")
+          assertSliceWalletAuthorityDeployment({
+            authority: "management",
+            chainId
+          })
+        ).toThrow(
+          `Slice Wallet management authority is not verified on chain ${chainId}.`
+        )
+      }
+      expect(
+        assertSliceWalletAuthorityDeployment({
+          authority: "checkout",
+          chainId: 8453
+        })
+      ).toBe(getSliceWalletChainManifest(8453))
+      expect(() =>
+        assertSliceWalletAuthorityDeployment({
+          authority: "checkout",
+          chainId: 1
+        })
+      ).toThrow("Slice Wallet checkout authority is not verified on chain 1.")
     })
-    expect(
+    expect(() =>
       assertSliceWalletAuthorityDeployment({
-        authority: "checkout",
+        authority: "generic",
         chainId: 8453
       })
-    ).toBe(getSliceWalletChainPolicy(8453))
+    ).toThrow("Slice Wallet chain 8453 is not provisioned.")
   })
 
   test("exposes only chains with complete admission evidence", () => {
     // Which evidence admits a chain is scripts/lib/chainAdmission.test.ts's
-    // subject; every production chain has all of it.
-    expect(sliceWalletSupportedChainIds).toEqual([1, 10, 8453, 42161])
-    for (const chainId of sliceWalletSupportedChainIds) {
-      const manifest = getSliceWalletChainPolicy(chainId)
-      expect(manifest.admitted).toBe(true)
-      expect(getSliceWalletChainManifest(chainId)).toBe(manifest)
-    }
-    expect(() => getSliceWalletChainManifest(137)).toThrow(
-      "Slice Wallet chain 137 is not provisioned."
-    )
+    // subject; no production chain has all of it yet.
+    expect(sliceWalletSupportedChainIds).toEqual([])
+    for (const chainId of [1, 10, 8453, 42161, 137])
+      expect(() => getSliceWalletChainManifest(chainId)).toThrow(
+        `Slice Wallet chain ${chainId} is not provisioned.`
+      )
   })
 
   test("admits the deterministically seeded local development chain", () => {
     expect(sliceWalletDevelopmentChainIds).toEqual([anvil.id])
     const local = getSliceWalletChainManifest(anvil.id)
 
+    expect(local.admitted).toBe(true)
     expect(local.authorityAdmission).toEqual({
       checkout: true,
       generic: true,
       management: true
     })
-    expect(local.contracts.weightedP256Signer.runtimeCodeHash).toBeNull()
+    // Its runtime holds the chain it was created on.
+    expect(local.contracts.cosignedCheckoutSigner.runtimeCodeHash).toBeNull()
     expect(local.contracts.kernelFactory.initCodeHash).not.toBeNull()
     // Seeding deploys Slice's Staker with Anvil's first account as its owner.
     expect(local.contracts.sliceStaker).toEqual({

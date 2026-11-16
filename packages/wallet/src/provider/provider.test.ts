@@ -3,7 +3,7 @@ import { type Address, numberToHex } from "viem"
 import { base, optimism } from "viem/chains"
 import { sliceWalletKernelAddresses } from "../protocol/constants"
 import type { SliceWalletProtocolValue } from "../protocol/index"
-import { withDeAdmittedChain } from "../protocol/test/deAdmittedChain"
+import { withAdmittedChains } from "../protocol/test/admittedChains"
 import type {
   SliceWalletCeremonyExtensionInput,
   SliceWalletProviderValue
@@ -541,14 +541,14 @@ describe("Slice Wallet provider dispatch", () => {
       version: "1"
     }
 
+    // No production chain has generic authority until it is admitted.
     expect(
       await request(provider, "wallet_getCapabilities", [account, chains])
     ).toEqual({
-      [numberToHex(base.id)]: { ...capabilities, slicePermissions },
-      [numberToHex(optimism.id)]: { ...capabilities, slicePermissions }
+      [numberToHex(base.id)]: capabilities,
+      [numberToHex(optimism.id)]: capabilities
     })
-    // A chain added later has no generic authority until it is admitted.
-    await withDeAdmittedChain(optimism.id, async () => {
+    await withAdmittedChains([base.id], async () => {
       expect(
         await request(provider, "wallet_getCapabilities", [account, chains])
       ).toEqual({
@@ -556,7 +556,7 @@ describe("Slice Wallet provider dispatch", () => {
         [numberToHex(optimism.id)]: capabilities
       })
     })
-    // Ethereum is admitted, but not one of this provider's chains.
+    // Ethereum isn't one of this provider's chains.
     expect(
       await request(provider, "wallet_getCapabilities", [account, ["0x1"]])
     ).toEqual({})

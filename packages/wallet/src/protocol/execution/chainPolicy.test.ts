@@ -21,11 +21,12 @@ const validUserOperation: UserOperation<"0.9"> = {
 
 describe("Slice wallet chain policy", () => {
   test("admits only provisioned wallet chains", () => {
-    // Every production chain was admitted on 2026-11-12.
-    expect(isSupportedSliceWalletChainId(1)).toBe(true)
-    expect(isSupportedSliceWalletChainId(10)).toBe(true)
-    expect(isSupportedSliceWalletChainId(8453)).toBe(true)
-    expect(isSupportedSliceWalletChainId(42_161)).toBe(true)
+    // No production chain is admitted until the go-live deployment records
+    // the modules the SDK installs.
+    expect(isSupportedSliceWalletChainId(1)).toBe(false)
+    expect(isSupportedSliceWalletChainId(10)).toBe(false)
+    expect(isSupportedSliceWalletChainId(8453)).toBe(false)
+    expect(isSupportedSliceWalletChainId(42_161)).toBe(false)
     expect(isSupportedSliceWalletChainId(31_337)).toBe(true)
     expect(isSupportedSliceWalletChainId(31_338)).toBe(false)
     expect(isSupportedSliceWalletChainId(137)).toBe(false)
@@ -33,14 +34,22 @@ describe("Slice wallet chain policy", () => {
   })
 
   test("accepts a Base checkout operation within absolute and relative caps", () => {
-    for (const chainId of [8453, 31_337])
-      expect(
-        validateSliceWalletExecutionGasPolicy({
-          baseFeePerGas: 1_000_000_000n,
-          chainId,
-          userOperation: validUserOperation
-        })
-      ).toBeNull()
+    // The development chain carries Base's caps; Base itself waits for
+    // admission.
+    expect(
+      validateSliceWalletExecutionGasPolicy({
+        baseFeePerGas: 1_000_000_000n,
+        chainId: 31_337,
+        userOperation: validUserOperation
+      })
+    ).toBeNull()
+    expect(
+      validateSliceWalletExecutionGasPolicy({
+        baseFeePerGas: 1_000_000_000n,
+        chainId: 8453,
+        userOperation: validUserOperation
+      })
+    ).toBe("unsupported_checkout_chain")
   })
 
   test.each([
@@ -113,7 +122,7 @@ describe("Slice wallet chain policy", () => {
   })
 
   test("fails closed for a chain outside the checkout registry", () => {
-    // Admitted wallet chains, but checkout runs on Base only.
+    // Checkout runs on Base only, whichever wallet chains are admitted.
     for (const chainId of [1, 10, 42_161])
       expect(
         validateSliceWalletExecutionGasPolicy({

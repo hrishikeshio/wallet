@@ -20,7 +20,6 @@ export type SliceWalletStakerDeployment = {
 }
 
 export type SliceWalletContractDeployments = {
-  readonly callPolicy: SliceWalletContractDeployment
   readonly cosignedCheckoutSigner: SliceWalletContractDeployment
   readonly domainSignaturePolicy: SliceWalletContractDeployment
   readonly erc6492BootstrapFactory: SliceWalletContractDeployment
@@ -52,12 +51,8 @@ export type SliceWalletContractDeployments = {
     readonly deploymentBlock: number | null
   }
   readonly timestampPolicy: SliceWalletContractDeployment
-  readonly webAuthnRootValidator: SliceWalletContractDeployment
   readonly webAuthnSigner: SliceWalletContractDeployment
   readonly weightedEcdsaSigner: SliceWalletContractDeployment
-  readonly weightedP256Signer: SliceWalletContractDeployment & {
-    readonly version: "1"
-  }
   readonly weightedSigner: SliceWalletContractDeployment
   readonly weightedValidator: SliceWalletContractDeployment
 }

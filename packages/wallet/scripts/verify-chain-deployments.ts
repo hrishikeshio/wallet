@@ -164,7 +164,7 @@ const predictionRecovery = await buildRecoveryPermissionInitConfig({
 const predictionPackages = [
   {
     internalData: "0x" as const,
-    module: getAddress(deployments.contracts.webAuthnRootValidator.address),
+    module: getAddress(deployments.contracts.weightedValidator.address),
     moduleData: encodeSliceWalletRootValidatorData(predictionCredential),
     moduleType: kernelModuleType.validator
   },

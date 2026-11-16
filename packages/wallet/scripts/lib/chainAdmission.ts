@@ -25,21 +25,31 @@ export type SliceStakerAdmissionRequirement = {
 /** ERC-7562's MIN_UNSTAKE_DELAY; no chain policy may ask for less. */
 export const minimumSliceStakerUnstakeDelaySec = 86_400
 
+/**
+ * What every authority relies on: Kernel and the Staker accounts deploy
+ * through, the root (WeightedValidator) and the P-256 verifiers behind every
+ * passkey, the bootstrap factory a device's sign-in proof goes through for an
+ * account without code, recovery's modules (ScopedCallPolicy, TimelockPolicy,
+ * WeightedECDSASigner), a device's (SudoPolicy, WebAuthnSigner), and the
+ * validity window scoped permissions carry (TimestampPolicy). A module no SDK
+ * path installs yet is not required.
+ */
 const requiredWalletContractNames = [
-  "callPolicy",
   "entryPoint",
+  "erc6492BootstrapFactory",
   "kernelFactory",
   "kernelImmutableEcdsa",
   "kernelImplementation",
   "p256Verifier",
+  "scopedCallPolicy",
   "sliceStaker",
   "soladyP256Verifier",
   "sudoPolicy",
   "timelockPolicy",
   "timestampPolicy",
-  "webAuthnRootValidator",
   "webAuthnSigner",
-  "weightedEcdsaSigner"
+  "weightedEcdsaSigner",
+  "weightedValidator"
 ] as const
 
 const hasRuntime = (deployment: AdmissionEvidence, contractName: string) =>
@@ -98,7 +108,7 @@ export const hasVerifiedCheckoutAuthorityDeployment = (
   sliceStaker: SliceStakerAdmissionRequirement
 ) =>
   hasCompleteSliceWalletAdmissionEvidence(deployment, sliceStaker) &&
-  hasRuntime(deployment, "weightedP256Signer")
+  hasRuntime(deployment, "cosignedCheckoutSigner")
 
 export const hasVerifiedManagementAuthorityDeployment = (
   deployment: AdmissionEvidence,

@@ -19,11 +19,7 @@ The currently integrated Slice-owned contracts are:
   as its header lists.
 - `CosignedCheckoutSigner`: Faster checkout's fixed 2-of-2 signer, combining an
   origin-bound P-256 session key with Slice's ECDSA policy co-signer, whose
-  approval of each operation carries a deadline returned as `validUntil`. Its
-  predecessor, deployed as `WeightedP256Signer`, is still the live checkout
-  signer (`weightedP256Signer` in `addresses.json`) until the wallet SDK moves to
-  this one in phase 2: the manifest, the deployment command and the local seed
-  build it from the init code `deployments/weighted-p256-signer.json` pins.
+  approval of each operation carries a deadline returned as `validUntil`.
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification, alone or
   followed by one call to the account (`deployAndCall`: a device passkey's
@@ -36,7 +32,8 @@ The currently integrated Slice-owned contracts are:
   its own notes in [`src/verification/README.md`](./src/verification/README.md).
 
 The weighted-owner modules are implemented beside the vendored sources and
-remain subject to the plan’s review and deployment gates; they are not yet in the wallet manifests:
+remain subject to the plan’s review and deployment gates; the wallet manifests
+record their addresses, and no runtime until they are deployed:
 
 - `WeightedValidator` and `WeightedSigner`: upstream weighted aggregation and
   storage, with a shared decoder for packed ECDSA,
@@ -189,11 +186,6 @@ and the tests run them:
   `RateLimitPolicy` (`0xE2663E2f94ef2Dc11CC06A7914A037d78a0652Dc`) is PR #61's
   redesign, which reads the block timestamp while validating, and is not used.
 
-`WebAuthnValidator`, the first root, and `CallPolicy` v0.0.4 are no longer
-vendored or tested: `WeightedValidator` and `ScopedCallPolicy` replace them.
-Their ZeroDev deployments stay in the manifests while the wallet SDK still
-installs them, until it moves to the new modules.
-
 `deployments/zerodev-modules.json` holds the exact init code of each of
 ZeroDev's deployments (see [ZeroDev module artifacts](#zerodev-module-artifacts)).
 `test/Deployments/ManifestAddresses.t.sol` checks that each module sits where
@@ -333,17 +325,16 @@ bash ../scripts/build-zerodev-modules.sh          # rewrite the manifest
 bash ../scripts/build-zerodev-modules.sh --check  # verify it reproduces
 ```
 
-- The four PR #61 modules are built from a checkout of `a868ce8b` with its own
+- The three PR #61 modules are built from a checkout of `a868ce8b` with its own
   `foundry.toml` (solc 0.8.30, via-IR, 20,000 optimizer runs, CBOR metadata)
   and EVM version `osaka`, Foundry's default when ZeroDev built them. solc
   0.8.30 emits the same code for `osaka` as for `prague`; only the metadata
   records it. The metadata hashes upstream's source tree, so only that tree
   reproduces them.
-- `CallPolicy`, `RateLimitPolicy` and `TimestampPolicy` are built with the
-  settings ZeroDev deployed them with (solc 0.8.24, via-IR, 200 optimizer runs,
-  Paris, no CBOR metadata): the last two from the vendored copies, `CallPolicy`
-  from upstream's tree at `00746ff5`, since it is no longer vendored. Their
-  bytecode carries no metadata, so where the source sits doesn't change it.
+- `RateLimitPolicy` and `TimestampPolicy` are built from the vendored copies
+  with the settings ZeroDev deployed them with (solc 0.8.24, via-IR, 200
+  optimizer runs, Paris, no CBOR metadata). Their bytecode carries no metadata,
+  so where the source sits doesn't change it.
 
 The script refuses any init code that doesn't land on ZeroDev's address. Local
 seeding deploys exactly that init code, so local chains and the end-to-end
@@ -426,7 +417,7 @@ queries no event log, and chains need not share a history or nonces.
   generation 0, and a method that returns installs under its next one.
   Nothing lists an account's permissions, so each read asks about all eight
   generations in one call per chain. Setting a method up reads
-  `validationInfo`, `CallPolicy.status`, `TimelockPolicy.timelockConfig` and
+  `validationInfo`, `ScopedCallPolicy.status`, `TimelockPolicy.timelockConfig` and
   `WeightedECDSASigner.weightedStorage` to find a generation the account
   holds or never used. Recovering reads `validationInfo`, `timelockConfig`,
   `weightedStorage`, `configurationEpoch` and each expected guardian's entry,
@@ -523,7 +514,7 @@ In this order, on every supported chain:
    `verify:chains`, to record the observed owner, approval and stake.
 4. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
    missing on each chain (the weighted-owner modules and the cosigned checkout
-   signer included; store management and both checkout signers on Base only)
+   signer included; store management and the checkout signer on Base only)
    and records their runtime hashes, and those of ZeroDev's modules. A contract
    that doesn't belong on a chain records none there, whatever is deployed at
    its address.
@@ -545,9 +536,11 @@ In this order, on every supported chain:
      ones already verified, and fails while any isn't.
 
 A chain is admitted only with all of it recorded: `chainAdmission.ts` in
-`@slicekit/wallet` requires the Staker's runtime code, its recorded owner,
-`KernelFactory` approved and the stake, and `verify:chains` (weekly in CI)
-checks them on the chain.
+`@slicekit/wallet` requires the runtime of every contract the SDK relies on
+(`WeightedValidator`, `ScopedCallPolicy` and, for checkout,
+`CosignedCheckoutSigner` among them), the Staker's runtime code, its recorded
+owner, `KernelFactory` approved and the stake, and `verify:chains` (weekly in
+CI) checks them on the chain.
 
 ## Relationship to the packages
 
