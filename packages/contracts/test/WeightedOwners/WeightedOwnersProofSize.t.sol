@@ -7,12 +7,7 @@ import {Erc6492BootstrapFactory, KernelInstall} from "../../src/factories/Erc649
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
-import {
-    CallPolicy,
-    Permission,
-    ParamRule,
-    CallType
-} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {ScopedCallPolicy, Permission, ParamRule, CallType} from "../../src/policies/ScopedCallPolicy.sol";
 import {ViemVerificationBytecode} from "../utils/ViemVerificationBytecode.sol";
 import {WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
 
@@ -42,7 +37,7 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
         rules[1] = _allow(address(validator), WeightedValidator.onUninstall.selector);
         rules[2] = _allow(address(validator), WeightedValidator.onInstall.selector);
         packages.push(_rootInstall(address(validator), _config(BOB, 1)));
-        packages.push(_policyInstall(PERMISSION, address(new CallPolicy()), abi.encode(rules)));
+        packages.push(_policyInstall(PERMISSION, address(new ScopedCallPolicy()), abi.encode(rules)));
         packages.push(
             _policyInstall(PERMISSION, address(timelock), abi.encode(uint48(3 days), uint48(30 days), address(0)))
         );

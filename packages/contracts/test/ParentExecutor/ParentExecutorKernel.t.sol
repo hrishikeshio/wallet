@@ -6,7 +6,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
-import {IKernelV4Modules} from "../CallPolicy/AppGrantFixture.sol";
+import {IKernelV4Modules} from "../AppGrant/AppGrantFixture.sol";
 import {CallRecorder} from "../utils/KernelV4Harness.sol";
 import {WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
 

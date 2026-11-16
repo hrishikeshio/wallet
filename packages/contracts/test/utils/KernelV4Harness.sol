@@ -24,6 +24,15 @@ interface IKernelV4Account {
         returns (uint256 validationData);
 }
 
+interface IWeightedRoot {
+    function configurationEpoch(address account) external view returns (uint256);
+    function guardian(address owner, address account) external view returns (uint24 weight, address next);
+    function weightedStorage(address account)
+        external
+        view
+        returns (uint24 totalWeight, uint24 threshold, address firstGuardian);
+}
+
 /// @dev Records the calls an account makes, as an ordinary call target.
 contract CallRecorder {
     struct Call {
@@ -328,14 +337,147 @@ abstract contract KernelV4Harness is Test {
         return abi.encode(installNonce, installs, approval, permissionSignature);
     }
 
+    // ==================== Weighted root ====================
+
+    /// @dev WeightedValidator's install data for the root Slice ID creates: one passkey owner,
+    ///      weight 1, threshold 1.
+    function _passkeyRootData(uint256 privateKey) internal pure returns (bytes memory) {
+        address[] memory owners = new address[](1);
+        uint24[] memory weights = new uint24[](1);
+        owners[0] = _passkeyOwner(privateKey);
+        weights[0] = 1;
+        return abi.encode(owners, weights, uint24(1));
+    }
+
+    /// @dev A P-256 owner's address in the weighted modules: the low 20 bytes of keccak(x, y).
+    function _passkeyOwner(uint256 privateKey) internal pure returns (address) {
+        (uint256 x, uint256 y) = vm.publicKeyP256(privateKey);
+        return address(uint160(uint256(keccak256(abi.encode(x, y)))));
+    }
+
+    /// @dev The weighted modules' EIP-712 domain, without the chain for replayable hashes.
+    function _weightedDomain(address module, bool permission, bool replayable) internal view returns (bytes32) {
+        bytes32 name = permission ? keccak256("WeightedSigner") : keccak256("WeightedValidator");
+        return replayable
+            ? keccak256(
+                abi.encode(
+                    keccak256("EIP712Domain(string name,string version,address verifyingContract)"),
+                    name,
+                    keccak256("0.0.1"),
+                    module
+                )
+            )
+            : keccak256(abi.encode(DOMAIN_TYPEHASH, name, keccak256("0.0.1"), block.chainid, module));
+    }
+
+    /// @dev The epoch an approval for `account` signs at: the root's current configuration, or the
+    ///      first one for an account that its operation's `initCode` creates.
+    function _rootEpoch(address root, address account) internal view returns (uint256 epoch) {
+        epoch = IWeightedRoot(root).configurationEpoch(account);
+        if (epoch == 0) epoch = 1;
+    }
+
+    /// @dev Whether `key`'s passkey is the root's only owner.
+    function _rootIsPasskey(address root, address account, uint256 key) internal view returns (bool) {
+        (uint24 weight,) = IWeightedRoot(root).guardian(_passkeyOwner(key), account);
+        (uint24 totalWeight,,) = IWeightedRoot(root).weightedStorage(account);
+        return weight != 0 && weight == totalWeight;
+    }
+
+    function _passkeyRootSignature(address root, PackedUserOperation memory op, uint256 privateKey)
+        internal
+        view
+        returns (bytes memory)
+    {
+        return _passkeyRootSignature(root, op, privateKey, _rootEpoch(root, op.sender));
+    }
+
+    function _passkeyRootMessageSignature(address root, address account, bytes32 hash, uint256 privateKey)
+        internal
+        view
+        returns (bytes memory)
+    {
+        return _passkeyRootMessageSignature(root, hash, privateKey, _rootEpoch(root, account));
+    }
+
+    /// @dev A one-passkey root's approval of `op`: `WeightedUserOperation(userOpHash, epoch)`.
+    function _passkeyRootSignature(address root, PackedUserOperation memory op, uint256 privateKey, uint256 epoch)
+        internal
+        view
+        returns (bytes memory)
+    {
+        bytes32 digest = _typedDataHash(
+            _weightedDomain(root, false, op.nonce >> 248 & REPLAYABLE_MODE != 0),
+            keccak256(
+                abi.encode(
+                    keccak256("WeightedUserOperation(bytes32 userOpHash,uint256 configurationEpoch)"),
+                    _signingHash(op),
+                    epoch
+                )
+            )
+        );
+        return _passkeyApproval(privateKey, digest, _authenticatorData(), _clientDataTail());
+    }
+
+    /// @dev A one-passkey root's approval of a Kernel hash, an ERC-1271 message or an install
+    ///      digest: `WeightedMessage(hash, epoch)` in the validator's chain-agnostic domain.
+    function _passkeyRootMessageSignature(address root, bytes32 hash, uint256 privateKey, uint256 epoch)
+        internal
+        view
+        returns (bytes memory)
+    {
+        bytes32 digest = _typedDataHash(
+            _weightedDomain(root, false, true),
+            keccak256(abi.encode(keccak256("WeightedMessage(bytes32 hash,uint256 configurationEpoch)"), hash, epoch))
+        );
+        return _passkeyApproval(privateKey, digest, _authenticatorData(), _clientDataTail());
+    }
+
+    /// @dev A packed passkey approval (type 1): the client data after the challenge rides along,
+    ///      and the weighted modules rebuild the JSON's start from the hash they check.
+    function _passkeyApproval(uint256 key, bytes32 digest, bytes memory authenticatorData, bytes memory tail)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        bytes memory clientDataJSON = bytes.concat(
+            '{"type":"webauthn.get","challenge":"', bytes(Base64.encode(abi.encodePacked(digest), true, true)), tail
+        );
+        bytes32 message = sha256(abi.encodePacked(authenticatorData, sha256(clientDataJSON)));
+        (bytes32 r, bytes32 s) = vm.signP256(key, message);
+        if (uint256(s) > P256_N / 2) s = bytes32(P256_N - uint256(s));
+        return abi.encodePacked(
+            uint8(1),
+            _compressedKey(key),
+            r,
+            s,
+            uint16(authenticatorData.length),
+            authenticatorData,
+            uint16(tail.length),
+            tail
+        );
+    }
+
+    function _authenticatorData() internal pure returns (bytes memory) {
+        return abi.encodePacked(sha256("id.slice.so"), bytes1(0x05), bytes4(0));
+    }
+
+    function _clientDataTail() internal pure returns (bytes memory) {
+        return bytes('","origin":"https://id.slice.so","crossOrigin":false}');
+    }
+
+    function _compressedKey(uint256 key) internal pure returns (bytes memory) {
+        (uint256 x, uint256 y) = vm.publicKeyP256(key);
+        return abi.encodePacked(uint8(2 + (y & 1)), x);
+    }
+
     // ==================== WebAuthn ====================
 
     function _webAuthnKey(uint256 privateKey) internal pure returns (uint256 x, uint256 y) {
         return vm.publicKeyP256(privateKey);
     }
 
-    /// @dev `abi.encode(WebAuthnValidatorData(x, y), bytes32 authenticatorIdHash)`, the validator's
-    ///      and the signer's install data.
+    /// @dev `abi.encode(x, y, bytes32 authenticatorIdHash)`, WebAuthnSigner's install data.
     function _webAuthnInstallData(uint256 privateKey) internal pure returns (bytes memory) {
         (uint256 x, uint256 y) = _webAuthnKey(privateKey);
         return abi.encode(x, y, keccak256(abi.encode("credential", privateKey)));

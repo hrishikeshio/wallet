@@ -7,19 +7,14 @@ import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
-import {
-    CallPolicy,
-    Permission,
-    ParamRule,
-    CallType
-} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {ScopedCallPolicy, Permission, ParamRule, CallType} from "../../src/policies/ScopedCallPolicy.sol";
 import {GuardianSignatures} from "../WeightedECDSASigner/GuardianSignatures.sol";
 import {WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
 
 contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
     TimelockPolicy private timelock;
     WeightedECDSASigner private guardians;
-    CallPolicy private calls;
+    ScopedCallPolicy private calls;
     KernelInstall[] private packages;
     address private account;
 
@@ -28,7 +23,7 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
         _owners();
         timelock = new TimelockPolicy();
         guardians = new WeightedECDSASigner();
-        calls = new CallPolicy();
+        calls = new ScopedCallPolicy();
         packages.push(_rootInstall(address(validator), _config(BOB, 1)));
         Permission[] memory rules = new Permission[](3);
         rules[0] = _allow(address(timelock), TimelockPolicy.createProposal.selector);

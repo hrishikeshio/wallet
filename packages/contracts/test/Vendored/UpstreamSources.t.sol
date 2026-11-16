@@ -15,12 +15,12 @@ contract UpstreamSourcesTest is Test {
     /// remediation snapshot of the plugin modules.
     string private constant KERNEL_7579_PLUGINS_COMMIT = "a868ce8b83ec7022bed7e959453a17a12b2d4c4d";
     /// @dev A kernel-7579-plugins master commit carrying the per-module projects that ZeroDev's
-    /// CallPolicy (v0.0.4), RateLimitPolicy and TimestampPolicy come from. Upstream did not change
-    /// the three files again before removing those projects (88a4d4c3), and has published no
-    /// later source of CallPolicy or TimestampPolicy.
+    /// RateLimitPolicy and TimestampPolicy come from. Upstream did not change the two files again
+    /// before removing those projects (88a4d4c3), and has published no later source of
+    /// TimestampPolicy.
     string private constant KERNEL_7579_PLUGINS_V3_COMMIT = "00746ff559ada1c730d0a860287c3f3b0dec31e4";
-    /// @dev zerodevapp/kernel release/v3.1: the SDK base those policies build on, at the commit
-    /// CallPolicy's and RateLimitPolicy's projects pin (`lib/kernel_v3`). TimestampPolicy's pins
+    /// @dev zerodevapp/kernel release/v3.1: the SDK base those policies and ScopedCallPolicy build
+    /// on, at the commit RateLimitPolicy's project pins (`lib/kernel_v3`). TimestampPolicy's pins
     /// a later one (49842d56) and compiles to the same bytecode on either.
     string private constant KERNEL_V3_COMMIT = "379417c7d4932537ec0781fe83d97239244bd11a";
 
@@ -69,16 +69,9 @@ contract UpstreamSourcesTest is Test {
         _assertKernel7579PluginsFile(
             "src/utils/WebAuthnValidation.sol", 0x34e03ffded516bc727867f36e09bbe2af6b0d257f1afbb36ca8d723af0388eb8
         );
-        _assertKernel7579PluginsFile(
-            "src/validators/WebAuthnValidator.sol", 0x130ed8a834c68393bdb9d62a681930a77be084b59cd944cc509ed94fb67e0311
-        );
     }
 
     function testKernel7579PluginsV3FilesAreUnchanged() public view {
-        _assertKernel7579PluginsV3File(
-            "policies/call-policy/src/CallPolicy.sol",
-            0xedab8e71ef0d9acce5faeb25f95a46a7059cc562f89da6cd64c1f216d227c880
-        );
         _assertKernel7579PluginsV3File(
             "policies/ratelimit/src/RateLimitPolicy.sol",
             0xf888d1d548869ecc276cde7350cd54a90095b3181cc62b9dc9086bd691cda4bb
@@ -177,7 +170,7 @@ contract UpstreamSourcesTest is Test {
         );
     }
 
-    /// @dev CallPolicy, RateLimitPolicy and TimestampPolicy keep their upstream per-project paths
+    /// @dev RateLimitPolicy and TimestampPolicy keep their upstream per-project paths
     /// under src/kernel-7579-plugins-v3/, where a context remapping resolves their `kernel/`
     /// imports to the Kernel v3.1 SDK files in src/kernel-v3/.
     function _assertKernel7579PluginsV3File(string memory path, bytes32 upstreamSha256) private view {

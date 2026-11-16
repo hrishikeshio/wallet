@@ -4,14 +4,14 @@ pragma solidity ^0.8.30;
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {CallPolicy, Status} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {ScopedCallPolicy, Status} from "../../src/policies/ScopedCallPolicy.sol";
 import {AppGrantFixture, IKernelV4Modules} from "./AppGrantFixture.sol";
 
 /// @dev What revoking an app grant ends. The root approves a grant's modules off chain, at one of
 ///      the account's install nonces, and whoever holds that approval installs the grant with it:
 ///      in an operation's validation (Kernel's enable mode) or by handing it to the account. An
 ///      approval the root never withdrew is as good after the grant's revocation as before: only
-///      the grant's own modules can refuse to come back. CallPolicy v0.0.4, TimestampPolicy and
+///      the grant's own modules can refuse to come back. ScopedCallPolicy, TimestampPolicy and
 ///      RateLimitPolicy (kernel-7579-plugins 00746ff5) do, for good, and they refuse to be
 ///      installed over a live grant too.
 contract AppPermissionRevocationTest is AppGrantFixture {
@@ -111,7 +111,7 @@ contract AppPermissionRevocationTest is AppGrantFixture {
 
         // The grant is as it was: its amount rule holds, and one of its operations is spent.
         op = _grantOp(account, APP_ID, _record(101));
-        vm.expectRevert(_validationRevert(CallPolicy.CallViolatesParamRule.selector));
+        vm.expectRevert(_validationRevert(ScopedCallPolicy.CallViolatesParamRule.selector));
         _submit(op);
         (, uint48 remaining,) = rateLimitPolicy.rateLimitConfigs(bytes32(APP_ID), account);
         assertEq(remaining, COUNT - 1);

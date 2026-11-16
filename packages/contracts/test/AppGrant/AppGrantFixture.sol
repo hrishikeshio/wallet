@@ -3,17 +3,12 @@ pragma solidity ^0.8.30;
 
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {
-    CallPolicy,
-    ParamCondition,
-    ParamRule,
-    Permission
-} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {ScopedCallPolicy, ParamCondition, ParamRule, Permission} from "../../src/policies/ScopedCallPolicy.sol";
 import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
 import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
@@ -38,10 +33,10 @@ interface IKernelV4Modules {
     function validationInfo(bytes21 validationId) external view returns (ValidationInfo memory);
 }
 
-/// @dev An app grant as `@slicekit/wallet` installs it (`toWalletPermissionPolicies`) on Kernel v4
-///      (c960b42): ZeroDev's CallPolicy v0.0.4, TimestampPolicy and RateLimitPolicy
-///      (kernel-7579-plugins 00746ff5), Slice's DenySignaturePolicy, and a session key behind PR
-///      #61's WebAuthnSigner, under a WebAuthn root. Operations go through EntryPoint v0.9
+/// @dev An app grant in `@slicekit/wallet`'s layout (`toWalletPermissionPolicies`) on Kernel v4
+///      (c960b42), with ScopedCallPolicy for its call rules: ZeroDev's TimestampPolicy and
+///      RateLimitPolicy (kernel-7579-plugins 00746ff5), Slice's DenySignaturePolicy, and a session
+///      key behind PR #61's WebAuthnSigner, under a one-passkey WeightedValidator root. Operations go through EntryPoint v0.9
 ///      `handleOps`; the grant's first one may install it, in Kernel's enable mode.
 abstract contract AppGrantFixture is KernelV4Harness {
     uint256 internal constant ROOT_KEY = 0xA11CE;
@@ -51,8 +46,8 @@ abstract contract AppGrantFixture is KernelV4Harness {
     uint48 internal constant COUNT = 10;
     address internal constant RECIPIENT = address(0xbeef);
 
-    WebAuthnValidator internal rootValidator;
-    CallPolicy internal callPolicy;
+    WeightedValidator internal rootValidator;
+    ScopedCallPolicy internal callPolicy;
     TimestampPolicy internal timestampPolicy;
     RateLimitPolicy internal rateLimitPolicy;
     DenySignaturePolicy internal denySignaturePolicy;
@@ -64,8 +59,8 @@ abstract contract AppGrantFixture is KernelV4Harness {
     function _deployAppGrantModules() internal {
         vm.warp(1_800_000_000);
         _deployKernelV4();
-        rootValidator = new WebAuthnValidator();
-        callPolicy = new CallPolicy();
+        rootValidator = new WeightedValidator();
+        callPolicy = new ScopedCallPolicy();
         timestampPolicy = new TimestampPolicy();
         rateLimitPolicy = new RateLimitPolicy();
         denySignaturePolicy = new DenySignaturePolicy();
@@ -85,7 +80,7 @@ abstract contract AppGrantFixture is KernelV4Harness {
     /// @dev The root passkey, then `grant`: the packages of an account created holding it.
     function _accountPackages(KernelInstall[] memory grant) internal view returns (KernelInstall[] memory packages) {
         packages = new KernelInstall[](1 + grant.length);
-        packages[0] = _rootInstall(address(rootValidator), _webAuthnInstallData(ROOT_KEY));
+        packages[0] = _rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY));
         for (uint256 i = 0; i < grant.length; i++) {
             packages[1 + i] = grant[i];
         }
@@ -178,7 +173,9 @@ abstract contract AppGrantFixture is KernelV4Harness {
         view
         returns (bytes memory)
     {
-        return _webAuthnSignature(ROOT_KEY, _installDigest(sender, installNonce, installs));
+        return _passkeyRootMessageSignature(
+            address(rootValidator), _installDigest(sender, installNonce, installs), ROOT_KEY, 1
+        );
     }
 
     /// @dev The session key's operation in enable mode: during validation it installs `installs`
@@ -218,6 +215,6 @@ abstract contract AppGrantFixture is KernelV4Harness {
             );
         }
         op = _roomy(_op(sender, ENTRY_POINT.getNonce(sender, 0), "", _batch(targets, data)));
-        op.signature = _webAuthnSignature(ROOT_KEY, _signingHash(op));
+        op.signature = _passkeyRootSignature(address(rootValidator), op, ROOT_KEY, 1);
     }
 }

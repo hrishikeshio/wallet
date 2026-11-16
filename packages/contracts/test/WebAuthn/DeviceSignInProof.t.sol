@@ -7,7 +7,7 @@ import {LibZip} from "solady/utils/LibZip.sol";
 import {Erc6492BootstrapFactory, KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {DelegationVerifier} from "../../src/verification/DelegationVerifier.sol";
 import {IKernelV4Factory, KernelV4Harness} from "../utils/KernelV4Harness.sol";
 import {ViemVerificationBytecode} from "../utils/ViemVerificationBytecode.sol";
@@ -89,7 +89,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
         bytes signature;
     }
 
-    WebAuthnValidator private rootValidator;
+    WeightedValidator private rootValidator;
     SudoPolicy private sudoPolicy;
     WebAuthnSigner private webAuthnSigner;
     DelegationVerifier private verifier;
@@ -101,7 +101,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
 
     function setUp() public {
         _deployKernelV4();
-        rootValidator = new WebAuthnValidator();
+        rootValidator = new WeightedValidator();
         sudoPolicy = new SudoPolicy();
         webAuthnSigner = new WebAuthnSigner();
         verifier = new DelegationVerifier();
@@ -114,7 +114,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
         }
         vm.etch(MULTICALL3, deployed.code);
 
-        packages.push(_rootInstall(address(rootValidator), _webAuthnInstallData(ROOT_KEY)));
+        packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
         account = kernelFactory.deploy(packages, 0);
         fresh = _accountAddress(packages, INDEX);
         vm.deal(account, 1 ether);
@@ -143,7 +143,11 @@ contract DeviceSignInProofTest is KernelV4Harness {
         assertEq(
             _kernel(account)
                 .isValidSignature(
-                    GRANT, abi.encodePacked(bytes1(0x00), _webAuthnSignature(ROOT_KEY, _nested(account, GRANT)))
+                    GRANT,
+                    abi.encodePacked(
+                        bytes1(0x00),
+                        _passkeyRootMessageSignature(address(rootValidator), account, _nested(account, GRANT), ROOT_KEY)
+                    )
                 ),
             ERC1271_MAGIC
         );
@@ -642,12 +646,14 @@ contract DeviceSignInProofTest is KernelV4Harness {
                 )
             );
         }
-        approval.signature = _webAuthnSignature(
-            rootKey,
+        approval.signature = _passkeyRootMessageSignature(
+            address(rootValidator),
+            owner,
             _typedDataHash(
                 keccak256(abi.encode(ANY_CHAIN_DOMAIN_TYPEHASH, keccak256("Kernel"), keccak256("0.4.0"), owner)),
                 keccak256(abi.encode(INSTALL_PACKAGES_TYPEHASH, approval.nonce, keccak256(abi.encodePacked(hashes))))
-            )
+            ),
+            rootKey
         );
     }
 
@@ -657,15 +663,15 @@ contract DeviceSignInProofTest is KernelV4Harness {
         returns (PackedUserOperation memory op)
     {
         op = _op(sender, ENTRY_POINT.getNonce(sender, 0), "", callData);
-        op.signature = _webAuthnSignature(rootKey, _signingHash(op));
+        op.signature = _passkeyRootSignature(address(rootValidator), op, rootKey);
     }
 
     function _rootReplacement(uint256 key) private view returns (bytes memory) {
         address[] memory targets = new address[](2);
         bytes[] memory data = new bytes[](2);
         (targets[0], targets[1]) = (address(rootValidator), address(rootValidator));
-        data[0] = abi.encodeCall(WebAuthnValidator.onUninstall, (""));
-        data[1] = abi.encodeCall(WebAuthnValidator.onInstall, (_webAuthnInstallData(key)));
+        data[0] = abi.encodeCall(WeightedValidator.onUninstall, (""));
+        data[1] = abi.encodeCall(WeightedValidator.onInstall, (_passkeyRootData(key)));
         return _batch(targets, data);
     }
 

@@ -9,7 +9,7 @@ import {Erc6492BootstrapFactory, KernelInstall} from "../../src/factories/Erc649
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
-import {IKernelV4Modules} from "../CallPolicy/AppGrantFixture.sol";
+import {IKernelV4Modules} from "../AppGrant/AppGrantFixture.sol";
 import {CallRecorder} from "../utils/KernelV4Harness.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {ViemVerificationBytecode} from "../utils/ViemVerificationBytecode.sol";

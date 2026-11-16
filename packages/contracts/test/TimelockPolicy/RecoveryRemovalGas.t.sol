@@ -4,7 +4,7 @@ pragma solidity ^0.8.30;
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
-import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
 interface IRecoverySignerRemoval {
@@ -19,13 +19,14 @@ contract RecoveryRemovalGasTest is KernelV4Harness {
     bytes32 private constant ID = bytes32(PERMISSION_ID);
     uint256 private constant ROOT_KEY = 0xA11CE;
     WeightedECDSASigner private signer;
+    WeightedValidator private root;
     address private account;
     KernelInstall private signerInstall;
 
     function setUp() public {
         _deployKernelV4();
         signer = new WeightedECDSASigner();
-        WebAuthnValidator root = new WebAuthnValidator();
+        root = new WeightedValidator();
         // The SDK admits up to sixteen guardians. These are committed in
         // setup, so deletion costs use clean storage, as in a later transaction.
         address[] memory guardians = new address[](16);
@@ -35,7 +36,7 @@ contract RecoveryRemovalGasTest is KernelV4Harness {
             weights[i] = 1;
         }
         KernelInstall[] memory installs = new KernelInstall[](2);
-        installs[0] = _rootInstall(address(root), _webAuthnInstallData(ROOT_KEY));
+        installs[0] = _rootInstall(address(root), _passkeyRootData(ROOT_KEY));
         installs[1] = _signerInstall(PERMISSION_ID, address(signer), abi.encode(guardians, weights, uint24(1)));
         signerInstall = installs[1];
         account = kernelFactory.deploy(installs, 0);
@@ -52,7 +53,7 @@ contract RecoveryRemovalGasTest is KernelV4Harness {
         );
         PackedUserOperation memory op = _op(account, _rootNonce(0, false), "", _single(account, 0, removal));
         op.accountGasLimits = bytes32(uint256(3_000_000) << 128 | 143_000);
-        op.signature = _webAuthnSignature(ROOT_KEY, _signingHash(op));
+        op.signature = _passkeyRootSignature(address(root), op, ROOT_KEY);
         _submit(op);
         assertFalse(
             IRecoverySignerRemoval(account).isModuleInstalled(6, address(signer), abi.encodePacked(PERMISSION_ID))
@@ -69,7 +70,7 @@ contract RecoveryRemovalGasTest is KernelV4Harness {
         calls[0] = abi.encodeCall(IRecoverySignerRemoval.onUninstall, (bytes.concat(ID)));
         calls[1] = abi.encodeCall(IRecoverySignerRemoval.installModule, (reinstall));
         op = _op(account, _rootNonce(1, false), "", _batch(targets, calls));
-        op.signature = _webAuthnSignature(ROOT_KEY, _signingHash(op));
+        op.signature = _passkeyRootSignature(address(root), op, ROOT_KEY);
         _submit(op);
         assertTrue(
             IRecoverySignerRemoval(account).isModuleInstalled(6, address(signer), abi.encodePacked(PERMISSION_ID))

@@ -5,7 +5,7 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {DomainSignaturePolicy, SignatureDomain} from "../../src/policies/DomainSignaturePolicy.sol";
-import {IKernelV4Modules} from "../CallPolicy/AppGrantFixture.sol";
+import {IKernelV4Modules} from "../AppGrant/AppGrantFixture.sol";
 import {IWeightedMessageAccount} from "../WeightedOwners/WeightedOwnersKernel.t.sol";
 import {WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
 

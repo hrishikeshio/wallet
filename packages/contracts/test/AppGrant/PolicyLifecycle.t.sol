@@ -2,12 +2,7 @@
 pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
-import {
-    CallPolicy,
-    ParamCondition,
-    ParamRule,
-    Permission
-} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {ScopedCallPolicy, ParamCondition, ParamRule, Permission} from "../../src/policies/ScopedCallPolicy.sol";
 import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
 import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {IERC7579Account} from "../../src/kernel-v3/src/interfaces/IERC7579Account.sol";
@@ -23,7 +18,7 @@ interface IPolicyLifecycle {
     function usedIds(address account) external view returns (uint256);
 }
 
-/// @dev The lifecycle CallPolicy v0.0.4, TimestampPolicy and RateLimitPolicy share
+/// @dev The lifecycle ScopedCallPolicy, TimestampPolicy and RateLimitPolicy share
 ///      (kernel-7579-plugins 00746ff5): an account installs a permission id once. While the id is
 ///      live its configuration cannot be replaced, and once removed it never serves again. So a
 ///      revoked grant stays revoked whatever approval of it is still around, and a permission
@@ -39,12 +34,12 @@ contract PolicyLifecycleTest is Test {
     uint8 private constant LIVE = 1;
     uint8 private constant DEPRECATED = 2;
 
-    CallPolicy private callPolicy;
+    ScopedCallPolicy private callPolicy;
     TimestampPolicy private timestampPolicy;
     RateLimitPolicy private rateLimitPolicy;
 
     function setUp() public {
-        callPolicy = new CallPolicy();
+        callPolicy = new ScopedCallPolicy();
         timestampPolicy = new TimestampPolicy();
         rateLimitPolicy = new RateLimitPolicy();
     }
@@ -57,10 +52,9 @@ contract PolicyLifecycleTest is Test {
         );
     }
 
-    /// @dev TimestampPolicy and RateLimitPolicy answer for a live id only. CallPolicy keeps a
-    ///      removed id's rules stored and still checks calls against them: Kernel asks a policy
-    ///      only for a permission that holds it, and none can hold this id again.
-    function testARemovedIdIsAnsweredByCallPolicyAlone() public {
+    /// @dev All three answer for a live id only: a removed id never serves again, whatever rules
+    ///      it still has stored.
+    function testARemovedIdIsAnsweredByNone() public {
         PackedUserOperation memory op = _operation(SELECTOR, TARGET, 10);
         address[3] memory policies = [address(callPolicy), address(timestampPolicy), address(rateLimitPolicy)];
         bytes[3] memory configurations = [
@@ -75,9 +69,8 @@ contract PolicyLifecycleTest is Test {
         }
 
         vm.startPrank(WALLET);
-        assertEq(callPolicy.checkUserOpPolicy(ID, op), 0);
-        vm.expectRevert(CallPolicy.CallViolatesParamRule.selector);
-        callPolicy.checkUserOpPolicy(ID, _operation(SELECTOR, TARGET, 11));
+        vm.expectRevert();
+        callPolicy.checkUserOpPolicy(ID, op);
         vm.expectRevert();
         timestampPolicy.checkUserOpPolicy(ID, op);
         vm.expectRevert();
@@ -93,7 +86,7 @@ contract PolicyLifecycleTest is Test {
         _install(address(callPolicy), WALLET, ID, _callRules(SELECTOR, 11));
 
         _check(SELECTOR, TARGET, 10);
-        vm.expectRevert(CallPolicy.CallViolatesParamRule.selector);
+        vm.expectRevert(ScopedCallPolicy.CallViolatesParamRule.selector);
         _check(SELECTOR, TARGET, 11);
     }
 

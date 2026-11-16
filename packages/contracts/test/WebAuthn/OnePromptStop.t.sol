@@ -6,16 +6,12 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {INonceManager} from "account-abstraction/interfaces/INonceManager.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {
-    CallPolicy,
-    ParamRule,
-    Permission
-} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {ScopedCallPolicy, ParamRule, Permission} from "../../src/policies/ScopedCallPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
-import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {GuardianSignatures} from "../WeightedECDSASigner/GuardianSignatures.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
@@ -72,10 +68,10 @@ contract OnePromptStopTest is KernelV4Harness {
         PastItsDelay
     }
 
-    WebAuthnValidator private rootValidator;
+    WeightedValidator private rootValidator;
     SudoPolicy private sudoPolicy;
     WebAuthnSigner private webAuthnSigner;
-    CallPolicy private callPolicy;
+    ScopedCallPolicy private callPolicy;
     TimelockPolicy private timelock;
     WeightedECDSASigner private guardians;
     KernelInstall[] private packages;
@@ -87,17 +83,17 @@ contract OnePromptStopTest is KernelV4Harness {
 
     function setUp() public {
         _deployKernelV4();
-        rootValidator = new WebAuthnValidator();
+        rootValidator = new WeightedValidator();
         sudoPolicy = new SudoPolicy();
         webAuthnSigner = new WebAuthnSigner();
-        callPolicy = new CallPolicy();
+        callPolicy = new ScopedCallPolicy();
         timelock = new TimelockPolicy();
         guardians = new WeightedECDSASigner();
         submitter = relayer;
         vm.deal(relayer, 1 ether);
         vm.fee(BASE_FEE);
 
-        packages.push(_rootInstall(address(rootValidator), _webAuthnInstallData(ROOT_KEY)));
+        packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
         packages.push(_policyInstall(DEVICE_ID, address(sudoPolicy), ""));
         packages.push(_signerInstall(DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(DEVICE_KEY)));
         KernelInstall[] memory method = _recoveryMethod();
@@ -304,7 +300,9 @@ contract OnePromptStopTest is KernelV4Harness {
         installs[0] = _policyInstall(LATER_DEVICE_ID, address(sudoPolicy), "");
         installs[1] = _signerInstall(LATER_DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(LATER_DEVICE_KEY));
         uint256 installNonce = uint256(uint192(0x01) << 184 | uint192(uint32(LATER_DEVICE_ID)) << 152) << 64;
-        bytes memory approval = _webAuthnSignature(ROOT_KEY, _anyChainInstallDigest(account, installNonce, installs));
+        bytes memory approval = _passkeyRootMessageSignature(
+            address(rootValidator), account, _anyChainInstallDigest(account, installNonce, installs), ROOT_KEY
+        );
 
         vm.expectRevert(_notInstalled(LATER_DEVICE_ID));
         _submit(stop);
@@ -587,8 +585,9 @@ contract OnePromptStopTest is KernelV4Harness {
     }
 
     function _sign(PackedUserOperation memory op, bool device) private view {
-        bytes memory assertion = _webAuthnSignature(device ? DEVICE_KEY : ROOT_KEY, _signingHash(op));
-        op.signature = device ? _permissionSignature(1, assertion) : assertion;
+        op.signature = device
+            ? _permissionSignature(1, _webAuthnSignature(DEVICE_KEY, _signingHash(op)))
+            : _passkeyRootSignature(address(rootValidator), op, ROOT_KEY);
     }
 
     /// @dev What an earlier stop of the same request leaves: the account's own two burns.
@@ -606,9 +605,7 @@ contract OnePromptStopTest is KernelV4Harness {
     }
 
     function _rootIs(address owner, uint256 key) private view returns (bool) {
-        (uint256 x, uint256 y) = rootValidator.webAuthnValidatorStorage(owner);
-        (uint256 keyX, uint256 keyY) = _webAuthnKey(key);
-        return x == keyX && y == keyY;
+        return _rootIsPasskey(address(rootValidator), owner, key);
     }
 
     function _anyChainInstallDigest(address owner, uint256 installNonce, KernelInstall[] memory installs)
@@ -639,8 +636,8 @@ contract OnePromptStopTest is KernelV4Harness {
     function _recoveryMethod() private view returns (KernelInstall[] memory installs) {
         Permission[] memory permissions = new Permission[](3);
         permissions[0] = _allow(address(timelock), TimelockPolicy.createProposal.selector);
-        permissions[1] = _allow(address(rootValidator), WebAuthnValidator.onUninstall.selector);
-        permissions[2] = _allow(address(rootValidator), WebAuthnValidator.onInstall.selector);
+        permissions[1] = _allow(address(rootValidator), WeightedValidator.onUninstall.selector);
+        permissions[2] = _allow(address(rootValidator), WeightedValidator.onInstall.selector);
         address[] memory signers = new address[](1);
         signers[0] = vm.addr(GUARDIAN_KEY);
         uint24[] memory weights = new uint24[](1);
@@ -669,8 +666,8 @@ contract OnePromptStopTest is KernelV4Harness {
         targets[0] = address(rootValidator);
         targets[1] = address(rootValidator);
         bytes[] memory data = new bytes[](2);
-        data[0] = abi.encodeCall(WebAuthnValidator.onUninstall, (""));
-        data[1] = abi.encodeCall(WebAuthnValidator.onInstall, (_webAuthnInstallData(NEW_ROOT_KEY)));
+        data[0] = abi.encodeCall(WeightedValidator.onUninstall, (""));
+        data[1] = abi.encodeCall(WeightedValidator.onInstall, (_passkeyRootData(NEW_ROOT_KEY)));
         execute = _op(owner, _requestNonce(start + 1), "", _batch(targets, data));
         propose = _op(
             owner,

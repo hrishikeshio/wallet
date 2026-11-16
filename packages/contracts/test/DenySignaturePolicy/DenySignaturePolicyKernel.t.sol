@@ -6,14 +6,8 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
-import {
-    CallPolicy,
-    ParamCondition,
-    ParamRule,
-    Permission,
-    Status
-} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
+import {ScopedCallPolicy, ParamCondition, ParamRule, Permission, Status} from "../../src/policies/ScopedCallPolicy.sol";
 import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
 import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
@@ -41,7 +35,7 @@ interface IKernelV4Validation {
 
 /// @dev An app grant's key signs no message for the account. Kernel v4 (c960b42) takes an ERC-1271
 ///      signature from any installed permission whose policies and signer let it through, and the
-///      policies of an app grant (CallPolicy, TimestampPolicy, RateLimitPolicy) let every one
+///      policies of an app grant (ScopedCallPolicy, TimestampPolicy, RateLimitPolicy) let every one
 ///      through: without more, a grant's session key would sign a token permit or an off-chain
 ///      order for the account, outside its call rules and its validity window. The wallet SDK
 ///      therefore ends every app grant with Slice's DenySignaturePolicy: it passes every user
@@ -81,8 +75,8 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
     address private constant TOKEN = address(0x70ce4);
     address private constant SPENDER = address(0x5be4de7);
 
-    WebAuthnValidator private rootValidator;
-    CallPolicy private callPolicy;
+    WeightedValidator private rootValidator;
+    ScopedCallPolicy private callPolicy;
     TimestampPolicy private timestampPolicy;
     RateLimitPolicy private rateLimitPolicy;
     DenySignaturePolicy private denySignaturePolicy;
@@ -99,8 +93,8 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
     function setUp() public {
         vm.warp(1_800_000_000);
         _deployKernelV4();
-        rootValidator = new WebAuthnValidator();
-        callPolicy = new CallPolicy();
+        rootValidator = new WeightedValidator();
+        callPolicy = new ScopedCallPolicy();
         timestampPolicy = new TimestampPolicy();
         rateLimitPolicy = new RateLimitPolicy();
         sudoPolicy = new SudoPolicy();
@@ -120,7 +114,7 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
         KernelInstall[] memory grant = _grant(APP_ID, true);
         KernelInstall[] memory unguarded = _grant(UNGUARDED_ID, false);
         KernelInstall[] memory packages = new KernelInstall[](1 + grant.length + unguarded.length + 2);
-        packages[0] = _rootInstall(address(rootValidator), _webAuthnInstallData(ROOT_KEY));
+        packages[0] = _rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY));
         for (uint256 i = 0; i < grant.length; i++) {
             packages[1 + i] = grant[i];
         }
@@ -156,7 +150,7 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
                 IEntryPoint.FailedOpWithRevert.selector,
                 0,
                 "AA23 reverted",
-                abi.encodeWithSelector(CallPolicy.CallViolatesParamRule.selector)
+                abi.encodeWithSelector(ScopedCallPolicy.CallViolatesParamRule.selector)
             )
         );
         _submit(op);
@@ -356,7 +350,7 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
             );
         }
         PackedUserOperation memory removal = _op(account, _rootNonce(0, false), "", _batch(targets, data));
-        removal.signature = _webAuthnSignature(ROOT_KEY, _signingHash(removal));
+        removal.signature = _passkeyRootSignature(address(rootValidator), removal, ROOT_KEY);
         _submit(removal);
 
         IKernelV4Validation.ValidationInfo memory info = _validationInfo(account, APP_ID);
@@ -419,7 +413,7 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
 
     // ==================== Helpers ====================
 
-    /// @dev An app grant as `toWalletPermissionPolicies` orders it: CallPolicy, TimestampPolicy,
+    /// @dev An app grant as `toWalletPermissionPolicies` orders it: ScopedCallPolicy, TimestampPolicy,
     ///      RateLimitPolicy, then DenySignaturePolicy, and the session key's WebAuthnSigner.
     function _grant(bytes4 id, bool refusesSignatures) private view returns (KernelInstall[] memory installs) {
         installs = new KernelInstall[](refusesSignatures ? GRANT_POLICIES + 1 : GRANT_POLICIES);
@@ -479,7 +473,9 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
         op.signature = _enableSignature(
             installNonce,
             installs,
-            _webAuthnSignature(ROOT_KEY, _installDigest(sender, installNonce, approved)),
+            _passkeyRootMessageSignature(
+                address(rootValidator), sender, _installDigest(sender, installNonce, approved), ROOT_KEY
+            ),
             _permissionSignature(installs.length - 1, _webAuthnSignature(SESSION_KEY, _signingHash(op)))
         );
     }
@@ -496,7 +492,7 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
             "",
             _single(sender, 0, abi.encodeCall(IKernelV4Validation.installModule, (installs)))
         );
-        op.signature = _webAuthnSignature(ROOT_KEY, _signingHash(op));
+        op.signature = _passkeyRootSignature(address(rootValidator), op, ROOT_KEY);
     }
 
     /// @dev A message for `owner` in one of Kernel's nested EIP-712 forms (ERC-7739): a personal
@@ -562,8 +558,8 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
         return abi.encodePacked(bytes1(0x02), id, _permissionSignature(policies, _webAuthnSignature(key, digest)));
     }
 
-    function _throughRoot(uint256 key, bytes32 digest) private pure returns (bytes memory) {
-        return abi.encodePacked(bytes1(0x00), _webAuthnSignature(key, digest));
+    function _throughRoot(uint256 key, bytes32 digest) private view returns (bytes memory) {
+        return abi.encodePacked(bytes1(0x00), _passkeyRootMessageSignature(address(rootValidator), digest, key, 1));
     }
 
     /// @dev The key's signature and the message's trailer, inside an ERC-6492 wrapper when

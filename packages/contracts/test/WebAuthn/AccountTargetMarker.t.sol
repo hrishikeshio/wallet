@@ -6,7 +6,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
 interface IKernelV4Target {
@@ -75,7 +75,7 @@ contract AccountTargetMarkerTest is KernelV4Harness {
         bytes signature;
     }
 
-    WebAuthnValidator private rootValidator;
+    WeightedValidator private rootValidator;
     SudoPolicy private sudoPolicy;
     WebAuthnSigner private webAuthnSigner;
     KernelInstall[] private packages;
@@ -83,10 +83,10 @@ contract AccountTargetMarkerTest is KernelV4Harness {
 
     function setUp() public {
         _deployKernelV4();
-        rootValidator = new WebAuthnValidator();
+        rootValidator = new WeightedValidator();
         sudoPolicy = new SudoPolicy();
         webAuthnSigner = new WebAuthnSigner();
-        packages.push(_rootInstall(address(rootValidator), _webAuthnInstallData(ROOT_KEY)));
+        packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
         packages.push(_policyInstall(FIRST_DEVICE_ID, address(sudoPolicy), ""));
         packages.push(_signerInstall(FIRST_DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(FIRST_DEVICE_KEY)));
         account = kernelFactory.deploy(packages, 0);
@@ -455,7 +455,7 @@ contract AccountTargetMarkerTest is KernelV4Harness {
 
     function _rootCall(bytes memory callData) private view returns (PackedUserOperation memory op) {
         op = _op(account, ENTRY_POINT.getNonce(account, 0), "", callData);
-        op.signature = _webAuthnSignature(ROOT_KEY, _signingHash(op));
+        op.signature = _passkeyRootSignature(address(rootValidator), op, ROOT_KEY);
     }
 
     function _deviceCall(bytes4 id, uint256 key, bytes memory callData)
@@ -509,12 +509,14 @@ contract AccountTargetMarkerTest is KernelV4Harness {
                 )
             );
         }
-        approval.signature = _webAuthnSignature(
-            rootKey,
+        approval.signature = _passkeyRootMessageSignature(
+            address(rootValidator),
+            account,
             _typedDataHash(
                 keccak256(abi.encode(ANY_CHAIN_DOMAIN_TYPEHASH, keccak256("Kernel"), keccak256("0.4.0"), account)),
                 keccak256(abi.encode(INSTALL_PACKAGES_TYPEHASH, approval.nonce, keccak256(abi.encodePacked(hashes))))
-            )
+            ),
+            rootKey
         );
     }
 

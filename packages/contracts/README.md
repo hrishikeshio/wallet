@@ -112,14 +112,19 @@ CREATE2 deployer, salt zero). Their sources are vendored here without changes,
 and the tests run them:
 
 - From `zerodevapp/kernel-7579-plugins` PR #61 (the Trail of Bits remediation
-  snapshot), in `src/kernel-7579-plugins/`: `WebAuthnValidator` (the root
-  validator), `WebAuthnSigner`, `SudoPolicy` and `WeightedECDSASigner`.
+  snapshot), in `src/kernel-7579-plugins/`: `WebAuthnSigner`, `SudoPolicy` and
+  `WeightedECDSASigner`.
 - From the kernel-7579-plugins per-module projects, in
-  `src/kernel-7579-plugins-v3/`: `CallPolicy` (v0.0.4), `TimestampPolicy` and
-  `RateLimitPolicy`, which PR #61 drops or redesigns. They build on the Kernel
-  v3.1 SDK base in `src/kernel-v3/`. ZeroDev's later `RateLimitPolicy`
-  (`0xE2663E2f94ef2Dc11CC06A7914A037d78a0652Dc`) is PR #61's redesign, which
-  reads the block timestamp while validating, and is not used.
+  `src/kernel-7579-plugins-v3/`: `TimestampPolicy` and `RateLimitPolicy`, which
+  PR #61 drops or redesigns. They build on the Kernel v3.1 SDK base in
+  `src/kernel-v3/`, as `ScopedCallPolicy` does. ZeroDev's later
+  `RateLimitPolicy` (`0xE2663E2f94ef2Dc11CC06A7914A037d78a0652Dc`) is PR #61's
+  redesign, which reads the block timestamp while validating, and is not used.
+
+`WebAuthnValidator`, the first root, and `CallPolicy` v0.0.4 are no longer
+vendored or tested: `WeightedValidator` and `ScopedCallPolicy` replace them.
+Their ZeroDev deployments stay in the manifests while the wallet SDK still
+installs them, until it moves to the new modules.
 
 `deployments/zerodev-modules.json` holds the exact init code of each of
 ZeroDev's deployments (see [ZeroDev module artifacts](#zerodev-module-artifacts)).
@@ -146,11 +151,11 @@ upstream.
   commit `86fcd84cf7263fe384d61d078ee747b16e69a496`, exactly as selected by that
   Kernel commit.
 - ZeroDev's plugin modules are pinned to `zerodevapp/kernel-7579-plugins`
-  commit `a868ce8b83ec7022bed7e959453a17a12b2d4c4d` (PR #61), and CallPolicy,
+  commit `a868ce8b83ec7022bed7e959453a17a12b2d4c4d` (PR #61), and
   RateLimitPolicy and TimestampPolicy to commit
   `00746ff559ada1c730d0a860287c3f3b0dec31e4`, with the Kernel v3.1 SDK base
   at `zerodevapp/kernel` commit `379417c7d4932537ec0781fe83d97239244bd11a`,
-  which CallPolicy's and RateLimitPolicy's projects pin. TimestampPolicy's
+  which RateLimitPolicy's project pins. TimestampPolicy's
   project pins a later commit of that branch (`49842d56`) and compiles to the
   same bytecode on either. ZeroDev validated PR #61 against Kernel `a836274`;
   the Kernel v4 tests here run every module on `c960b42` through EntryPoint
@@ -183,27 +188,14 @@ Checked against GitHub on 2026-10-11:
 - **PR #61 modules.** `a868ce8b` (2026-10-07) is the head of PR #61, still
   open. `master` (`332deed`, 2026-04-21) is older: fewer modules, in earlier
   versions.
-- **CallPolicy and TimestampPolicy.** The vendored files are the last source
-  ZeroDev published for either: upstream last changed them in 2024, removed
-  the per-module projects in `88a4d4c3` (2026-01-26), and carries neither in
-  `master` or PR #61. ZeroDev's SDK names a CallPolicy v0.0.5
-  (`0x85770b902D1e503D5f5141d9eaC16d0d08eEaDd2`, with a `SLICE_EQUAL`
-  condition, [SDK PR #241](https://github.com/zerodevapp/sdk/pull/241)), and
-  that address holds code, but its source is not public: no public ZeroDev
-  repository has it, and it is unverified on Sourcify, Etherscan and Basescan.
-  A contract without source can be neither vendored nor built here.
+- **TimestampPolicy.** The vendored file is the last source ZeroDev
+  published: upstream last changed it in 2024, removed the per-module projects
+  in `88a4d4c3` (2026-01-26), and carries it in neither `master` nor PR #61.
 
-  Checked on 2026-10-21: ZeroDev's CallPolicy v0.0.4 deployment
-  (`0x9a52283276A0ec8740DF50bF01B28A80D880eaf2`) is verified (an exact match
-  on Etherscan, and on Sourcify on Ethereum and Base), and the vendored
-  CallPolicy and the eight Kernel v3 files it imports match its verified
-  sources line for line, apart from the provenance headers. ZeroDev's
-  RateLimitPolicy deployment (`0xf63d4139B25c836334edD76641356c6b74C86873`) is
-  verified on Sourcify and identical to the vendored copy; its TimestampPolicy
-  deployment (`0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F`) is not verified.
-  v0.0.5 was still unverified then. Slice keeps v0.0.4, built from the
-  vendored source under Slice's salt: v0.0.5 adds only `SLICE_EQUAL`, which no
-  Slice policy needs. Revisit if v0.0.5's source is published.
+  Checked on 2026-10-21: ZeroDev's RateLimitPolicy deployment
+  (`0xf63d4139B25c836334edD76641356c6b74C86873`) is verified on Sourcify and
+  identical to the vendored copy; its TimestampPolicy deployment
+  (`0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F`) is not verified.
 - **RateLimitPolicy.** PR #61 has two successors, and both read
   `block.timestamp` while they validate an operation: `ThrottlePolicy` (the
   same spaced, finite budget, anchored to the clock) and a new
@@ -216,9 +208,9 @@ Checked against GitHub on 2026-10-11:
 
 ### A permission id is installed once
 
-`CallPolicy`, `TimestampPolicy`, `RateLimitPolicy`, `ScopedCallPolicy` and
-`GasPolicy` take an install only for an id the account has never installed, and
-mark an id removed for good. Two
+`ScopedCallPolicy`, `TimestampPolicy`, `RateLimitPolicy` and `GasPolicy` take an
+install only for an id the account has never installed, and mark an id removed
+for good. Two
 things follow that the wallet relies on:
 
 - A revoked grant stays revoked. The root approves a grant's modules off chain
@@ -239,7 +231,7 @@ configuration behind in PR #61's `WebAuthnSigner`, `WeightedECDSASigner` and
 `TimelockPolicy`, which refuse an install over it. That configuration belongs
 to the removed id alone, and a new id never meets it.
 
-`test/CallPolicy/AppPermissionRevocation.t.sol` and
+`test/AppGrant/AppPermissionRevocation.t.sol` and
 `test/TimelockPolicy/TimelockPolicyKernel.t.sol` run both through Kernel v4
 and EntryPoint v0.9.
 
@@ -279,10 +271,11 @@ bash ../scripts/build-zerodev-modules.sh --check  # verify it reproduces
   0.8.30 emits the same code for `osaka` as for `prague`; only the metadata
   records it. The metadata hashes upstream's source tree, so only that tree
   reproduces them.
-- `CallPolicy`, `RateLimitPolicy` and `TimestampPolicy` are built from the
-  vendored copies with the settings ZeroDev deployed them with (solc 0.8.24,
-  via-IR, 200 optimizer runs, Paris, no CBOR metadata). Their bytecode carries
-  no metadata, so where the source sits doesn't change it.
+- `CallPolicy`, `RateLimitPolicy` and `TimestampPolicy` are built with the
+  settings ZeroDev deployed them with (solc 0.8.24, via-IR, 200 optimizer runs,
+  Paris, no CBOR metadata): the last two from the vendored copies, `CallPolicy`
+  from upstream's tree at `00746ff5`, since it is no longer vendored. Their
+  bytecode carries no metadata, so where the source sits doesn't change it.
 
 The script refuses any init code that doesn't land on ZeroDev's address. Local
 seeding deploys exactly that init code, so local chains and the end-to-end
@@ -298,7 +291,7 @@ a missing one by sending its init code to the CREATE2 deployer with salt zero.
 Accounts are created by `KernelFactory`, but a UserOperation names Slice's
 Staker as its factory, with `deployWithFactory(KernelFactory, deploy(...))` as
 its factory data. ERC-7562 (STO-021) lets a first UserOperation touch storage
-associated with the new account in other contracts, such as the WebAuthn root
+associated with the new account in other contracts, such as the root
 validator's, only when its factory is staked, and `KernelFactory` cannot stake.
 The Staker forwards to factories its owner approved and holds the EntryPoint
 v0.9 stake. `KernelFactory` derives the account's address the same way
@@ -397,7 +390,7 @@ queries no event log, and chains need not share a history or nonces.
 Kernel answers ERC-1271 for any installed permission: it asks each of the
 permission's policies (`checkSignaturePolicy`), then its signer, and the
 signature is valid when all of them agree (Trail of Bits' kernel-7579-plugins
-finding 8). `CallPolicy`, `TimestampPolicy` and `RateLimitPolicy` agree to
+finding 8). The call-rule policy, `TimestampPolicy` and `RateLimitPolicy` agree to
 every signature, so on those alone the session key of an app grant would sign
 any message for the account, a token permit or an off-chain order, outside the
 grant's call rules and its validity window, until the grant is revoked.
@@ -516,12 +509,12 @@ tests check the rules themselves instead, on the opcodes a validation executes
 (`test/utils/Erc7562Trace.sol`): every storage slot a module reads or writes
 must be associated with the account, and no module may read the environment.
 
-- `test/CallPolicy/AppPermissionErc7562.t.sol` holds an app grant to that for
+- `test/AppGrant/AppPermissionErc7562.t.sol` holds an app grant to that for
   its install by the grant's first operation (Kernel's enable mode), its
   install at account creation, and a later operation.
 - `test/TimelockPolicy/TimelockPolicyKernel.t.sol` does the same for the
   recovery method's install, both ways.
-- `CallPolicy` stores a call rule in consecutive slots from one associated
+- `ScopedCallPolicy` stores a call rule in consecutive slots from one associated
   slot and does not bound its size. A rule stays associated while it fits 127
   words, which `@slicekit/wallet` enforces (`normalizeWalletPolicyDescriptor`):
   the tests show the largest rule it admits inside the range and the next size

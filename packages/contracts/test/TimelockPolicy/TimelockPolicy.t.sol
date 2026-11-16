@@ -144,7 +144,7 @@ contract TimelockPolicyTest is Test {
     }
 
     /// @dev The account's calldata is `execute(single, policy.createProposal(...))`, the form
-    ///      Slice's recovery CallPolicy admits, not the executeUserOp wrapper.
+    ///      TimelockPolicy takes, not the executeUserOp wrapper.
     function testCreationCallDataIsThePlainExecuteOfCreateProposal() public view {
         bytes memory inner = abi.encodeCall(policy.createProposal, (POLICY_ID, PROPOSED_CALL_DATA, PROPOSED_NONCE));
         bytes memory expected = abi.encodeWithSelector(

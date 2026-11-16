@@ -7,7 +7,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {Staker} from "../../src/Staker.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {CallRecorder, IKernelV4Account, IKernelV4Factory, KernelV4Harness} from "../utils/KernelV4Harness.sol";
@@ -89,7 +89,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         DeployingSelfInstall
     }
 
-    WebAuthnValidator private rootValidator;
+    WeightedValidator private rootValidator;
     SudoPolicy private sudoPolicy;
     WebAuthnSigner private webAuthnSigner;
     CallRecorder private recorder;
@@ -101,7 +101,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
 
     function setUp() public {
         _deployKernelV4();
-        rootValidator = new WebAuthnValidator();
+        rootValidator = new WeightedValidator();
         sudoPolicy = new SudoPolicy();
         webAuthnSigner = new WebAuthnSigner();
         recorder = new CallRecorder();
@@ -110,7 +110,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         staker.approveFactory(address(kernelFactory), true);
         staker.stake{value: 1 ether}(ENTRY_POINT, 1 days);
 
-        packages.push(_rootInstall(address(rootValidator), _webAuthnInstallData(ROOT_KEY)));
+        packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
         packages.push(_policyInstall(FIRST_DEVICE_ID, address(sudoPolicy), ""));
         packages.push(_signerInstall(FIRST_DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(FIRST_DEVICE_KEY)));
         account = kernelFactory.deploy(packages, 0);
@@ -303,7 +303,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     /// @dev Kernel takes an install nonce once on a chain. With the device removed, the approval
     ///      that installed it is refused by the device's next enabling operation and by the
     ///      account's open entry alike. The nonce is all that holds a removed device back: unlike
-    ///      CallPolicy, SudoPolicy and WebAuthnSigner keep no record of a removed id, and an
+    ///      ScopedCallPolicy, SudoPolicy and WebAuthnSigner keep no record of a removed id, and an
     ///      approval of the same device on its next key (approval index 1) installs it again.
     function testADevicesApprovalInstallsItOnce() public {
         Approval memory approval = _approve(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
@@ -836,13 +836,14 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         (uint256 laterVerification, uint256 laterCall) = _measure("later operation", Measured.LaterOperation);
         (uint256 verification, uint256 call) = _measure("self-install", Measured.SelfInstall);
         assertLt(verification, 320_000);
-        assertLt(verification - laterVerification, 230_000);
+        // The root's approval is a WeightedValidator message approval: about 231,600 in all.
+        assertLt(verification - laterVerification, 240_000);
         assertEq(call, laterCall);
 
         (laterVerification, laterCall) = _measure("deployment", Measured.Deployment);
         (verification, call) = _measure("deploying self-install", Measured.DeployingSelfInstall);
-        assertLt(verification, 720_000);
-        assertLt(verification - laterVerification, 230_000);
+        assertLt(verification, 740_000);
+        assertLt(verification - laterVerification, 240_000);
         assertEq(call, laterCall);
     }
 
@@ -1024,11 +1025,13 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     ) private view returns (Approval memory approval) {
         approval.nonce = installNonce;
         approval.installs = _device(id, deviceKey);
-        approval.signature = _webAuthnSignature(
-            rootKey,
+        approval.signature = _passkeyRootMessageSignature(
+            address(rootValidator),
+            owner,
             chainBound
                 ? _installDigest(owner, installNonce, approval.installs)
-                : _anyChainInstallDigest(owner, installNonce, approval.installs)
+                : _anyChainInstallDigest(owner, installNonce, approval.installs),
+            rootKey
         );
     }
 
@@ -1116,7 +1119,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         returns (PackedUserOperation memory op)
     {
         op = _op(sender, ENTRY_POINT.getNonce(sender, 0), "", callData);
-        op.signature = _webAuthnSignature(rootKey, _signingHash(op));
+        op.signature = _passkeyRootSignature(address(rootValidator), op, rootKey);
     }
 
     function _recordCall() private view returns (bytes memory) {
@@ -1133,8 +1136,8 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         address[] memory targets = new address[](2);
         bytes[] memory data = new bytes[](2);
         (targets[0], targets[1]) = (address(rootValidator), address(rootValidator));
-        data[0] = abi.encodeCall(WebAuthnValidator.onUninstall, (""));
-        data[1] = abi.encodeCall(WebAuthnValidator.onInstall, (_webAuthnInstallData(key)));
+        data[0] = abi.encodeCall(WeightedValidator.onUninstall, (""));
+        data[1] = abi.encodeCall(WeightedValidator.onInstall, (_passkeyRootData(key)));
         return _batch(targets, data);
     }
 
@@ -1217,10 +1220,8 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     }
 
     function _rootIs(address owner, uint256 key) private view returns (bool) {
-        (uint256 x, uint256 y) = rootValidator.webAuthnValidatorStorage(owner);
-        (uint256 keyX, uint256 keyY) = _webAuthnKey(key);
-        return _kernel(owner).root() == bytes21(abi.encodePacked(bytes1(0x01), address(rootValidator))) && x == keyX
-            && y == keyY;
+        return _kernel(owner).root() == bytes21(abi.encodePacked(bytes1(0x01), address(rootValidator)))
+            && _rootIsPasskey(address(rootValidator), owner, key);
     }
 
     // ==================== Traces ====================

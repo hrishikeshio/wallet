@@ -26,7 +26,7 @@ interface IERC5267 {
         returns (bytes1, string memory, string memory, uint256, address, bytes32, uint256[] memory);
 }
 
-/// @dev Stands in for the WebAuthn root validator: the account's root key is whatever it last
+/// @dev Stands in for the root validator: the account's root key is whatever it last
 /// installed, so a recovery's rotation is visible.
 contract RootValidatorDouble {
     mapping(address account => bytes rootKey) public rootKey;
@@ -62,7 +62,7 @@ contract ContractSubmitter {
 /// @dev Slice ID recovery on Kernel v4 (zerodevapp/kernel c960b42, built from the release
 /// manifest): a permission of TimelockPolicy and the vendored WeightedECDSASigner (PR #61),
 /// proposed and then executed through EntryPoint v0.9 `handleOps`, submitted by an EOA that is
-/// not a guardian. The permission's CallPolicy is ZeroDev's deployed contract, not built here.
+/// not a guardian. The permission's call rules are left out: test/TimelockPolicy runs them.
 contract WeightedECDSASignerKernelTest is Test {
     bytes4 private constant PERMISSION_ID = 0x5ec0e7ed;
     bytes32 private constant ID = bytes32(PERMISSION_ID);

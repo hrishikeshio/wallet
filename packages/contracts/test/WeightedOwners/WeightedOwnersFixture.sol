@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {Base64} from "solady/utils/Base64.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
@@ -61,44 +60,6 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
         return abi.encodePacked(kind, _compressedKey(key), p256R, p256S);
     }
 
-    /// @dev A passkey approval: the client data after the challenge rides along, and the
-    ///      validator rebuilds the JSON's start from the hash it checks.
-    function _passkeyApproval(uint256 key, bytes32 digest, bytes memory authenticatorData, bytes memory tail)
-        internal
-        pure
-        returns (bytes memory)
-    {
-        bytes memory clientDataJSON = bytes.concat(
-            '{"type":"webauthn.get","challenge":"', bytes(Base64.encode(abi.encodePacked(digest), true, true)), tail
-        );
-        bytes32 message = sha256(abi.encodePacked(authenticatorData, sha256(clientDataJSON)));
-        (bytes32 r, bytes32 s) = vm.signP256(key, message);
-        if (uint256(s) > P256_N / 2) s = bytes32(P256_N - uint256(s));
-        return abi.encodePacked(
-            uint8(1),
-            _compressedKey(key),
-            r,
-            s,
-            uint16(authenticatorData.length),
-            authenticatorData,
-            uint16(tail.length),
-            tail
-        );
-    }
-
-    function _authenticatorData() internal pure returns (bytes memory) {
-        return abi.encodePacked(sha256("id.slice.so"), bytes1(0x05), bytes4(0));
-    }
-
-    function _clientDataTail() internal pure returns (bytes memory) {
-        return bytes('","origin":"https://id.slice.so","crossOrigin":false}');
-    }
-
-    function _compressedKey(uint256 key) internal pure returns (bytes memory) {
-        (uint256 x, uint256 y) = vm.publicKeyP256(key);
-        return abi.encodePacked(uint8(2 + (y & 1)), x);
-    }
-
     function _one(uint256 key, uint8 kind, bytes32 digest) internal pure returns (bytes memory) {
         return _approval(key, kind, digest);
     }
@@ -111,27 +72,13 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
         return bytes.concat(_approval(first, firstKind, proposal), _approval(last, lastKind, finalHash));
     }
 
-    function _domain(address module, bool permission, bool replayable) internal view returns (bytes32) {
-        bytes32 name = permission ? keccak256("WeightedSigner") : keccak256("WeightedValidator");
-        return replayable
-            ? keccak256(
-                abi.encode(
-                    keccak256("EIP712Domain(string name,string version,address verifyingContract)"),
-                    name,
-                    keccak256("0.0.1"),
-                    module
-                )
-            )
-            : keccak256(abi.encode(DOMAIN_TYPEHASH, name, keccak256("0.0.1"), block.chainid, module));
-    }
-
     function _finalDigest(address module, bool permission, bytes32 hash, uint256 nonce, uint256 epoch)
         internal
         view
         returns (bytes32)
     {
         return _typedDataHash(
-            _domain(module, permission, nonce >> 248 & 0x40 != 0),
+            _weightedDomain(module, permission, nonce >> 248 & 0x40 != 0),
             keccak256(
                 abi.encode(
                     keccak256("WeightedUserOperation(bytes32 userOpHash,uint256 configurationEpoch)"), hash, epoch
@@ -146,7 +93,7 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
         returns (bytes32)
     {
         return _typedDataHash(
-            _domain(module, permission, op.nonce >> 248 & 0x40 != 0),
+            _weightedDomain(module, permission, op.nonce >> 248 & 0x40 != 0),
             keccak256(
                 abi.encode(
                     keccak256(
@@ -166,7 +113,7 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
     ///      configuration epoch, in the validator's chain-agnostic domain.
     function _rootMessage(bytes32 hash, uint256 epoch) internal view returns (bytes32) {
         return _typedDataHash(
-            _domain(address(validator), false, true),
+            _weightedDomain(address(validator), false, true),
             keccak256(abi.encode(keccak256("WeightedMessage(bytes32 hash,uint256 configurationEpoch)"), hash, epoch))
         );
     }
@@ -175,7 +122,7 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
     ///      configuration epoch, in the signer's chain-agnostic domain.
     function _permissionMessage(bytes32 id, bytes32 hash, uint256 epoch) internal view returns (bytes32) {
         return _typedDataHash(
-            _domain(address(signer), true, true),
+            _weightedDomain(address(signer), true, true),
             keccak256(
                 abi.encode(
                     keccak256("WeightedMessage(bytes32 id,bytes32 hash,uint256 configurationEpoch)"), id, hash, epoch

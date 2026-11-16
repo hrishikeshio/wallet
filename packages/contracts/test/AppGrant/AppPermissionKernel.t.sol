@@ -4,22 +4,17 @@ pragma solidity ^0.8.30;
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {
-    CallPolicy,
-    ParamCondition,
-    ParamRule,
-    Permission
-} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {ScopedCallPolicy, ParamCondition, ParamRule, Permission} from "../../src/policies/ScopedCallPolicy.sol";
 import {RateLimitPolicy} from "../../src/kernel-7579-plugins-v3/policies/ratelimit/src/RateLimitPolicy.sol";
 import {TimestampPolicy} from "../../src/kernel-7579-plugins-v3/policies/timestamp/src/TimestampPolicy.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
 /// @dev An app permission as `@slicekit/wallet` installs it (`toWalletPermissionPolicies`), on
-///      Kernel v4 (c960b42) through EntryPoint v0.9 `handleOps`: CallPolicy v0.0.4 with the
+///      Kernel v4 (c960b42) through EntryPoint v0.9 `handleOps`: ScopedCallPolicy with the
 ///      wallet's parameter conditions (equal 0, greater_than 1, less_than_or_equal 4, not_equal 5),
 ///      TimestampPolicy's validity window and RateLimitPolicy's spaced, finite budget
 ///      (kernel-7579-plugins 00746ff5), then Slice's DenySignaturePolicy, signed by a session key
@@ -34,8 +29,8 @@ contract AppPermissionKernelTest is KernelV4Harness {
     uint48 private constant COUNT = 2;
     address private constant RECIPIENT = address(0xbeef);
 
-    WebAuthnValidator private rootValidator;
-    CallPolicy private callPolicy;
+    WeightedValidator private rootValidator;
+    ScopedCallPolicy private callPolicy;
     TimestampPolicy private timestampPolicy;
     RateLimitPolicy private rateLimitPolicy;
     DenySignaturePolicy private denySignaturePolicy;
@@ -50,8 +45,8 @@ contract AppPermissionKernelTest is KernelV4Harness {
     function setUp() public {
         vm.warp(1_800_000_000);
         _deployKernelV4();
-        rootValidator = new WebAuthnValidator();
-        callPolicy = new CallPolicy();
+        rootValidator = new WeightedValidator();
+        callPolicy = new ScopedCallPolicy();
         timestampPolicy = new TimestampPolicy();
         rateLimitPolicy = new RateLimitPolicy();
         denySignaturePolicy = new DenySignaturePolicy();
@@ -60,7 +55,7 @@ contract AppPermissionKernelTest is KernelV4Harness {
         validAfter = uint48(block.timestamp);
         validUntil = uint48(block.timestamp + 1 days);
 
-        packages.push(_rootInstall(address(rootValidator), _webAuthnInstallData(ROOT_KEY)));
+        packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
         packages.push(_policyInstall(APP_ID, address(callPolicy), _callRules()));
         packages.push(_policyInstall(APP_ID, address(timestampPolicy), abi.encode(validAfter, validUntil)));
         packages.push(_policyInstall(APP_ID, address(rateLimitPolicy), abi.encodePacked(INTERVAL, COUNT, validAfter)));
@@ -73,7 +68,7 @@ contract AppPermissionKernelTest is KernelV4Harness {
         vm.warp(block.timestamp + 1);
     }
 
-    // ==================== CallPolicy ====================
+    // ==================== ScopedCallPolicy ====================
 
     function testACallWithinItsRulesRuns() public {
         _submit(_appOp(_record(50, RECIPIENT, 0)));
@@ -99,7 +94,7 @@ contract AppPermissionKernelTest is KernelV4Harness {
                 IEntryPoint.FailedOpWithRevert.selector,
                 0,
                 "AA23 reverted",
-                abi.encodeWithSelector(CallPolicy.CallViolatesValueRule.selector)
+                abi.encodeWithSelector(ScopedCallPolicy.CallViolatesValueRule.selector)
             )
         );
         _submit(op);
@@ -107,13 +102,13 @@ contract AppPermissionKernelTest is KernelV4Harness {
 
     function testAnUnlistedCallIsRejected() public {
         PackedUserOperation memory op =
-            _appOp(_single(address(rootValidator), 0, abi.encodeCall(WebAuthnValidator.onUninstall, (""))));
+            _appOp(_single(address(rootValidator), 0, abi.encodeCall(WeightedValidator.onUninstall, (""))));
         vm.expectRevert(
             abi.encodeWithSelector(
                 IEntryPoint.FailedOpWithRevert.selector,
                 0,
                 "AA23 reverted",
-                abi.encodeWithSelector(CallPolicy.InvalidCallData.selector)
+                abi.encodeWithSelector(ScopedCallPolicy.InvalidCallData.selector)
             )
         );
         _submit(op);
@@ -241,7 +236,7 @@ contract AppPermissionKernelTest is KernelV4Harness {
                 IEntryPoint.FailedOpWithRevert.selector,
                 0,
                 "AA23 reverted",
-                abi.encodeWithSelector(CallPolicy.CallViolatesParamRule.selector)
+                abi.encodeWithSelector(ScopedCallPolicy.CallViolatesParamRule.selector)
             )
         );
         _submit(op);

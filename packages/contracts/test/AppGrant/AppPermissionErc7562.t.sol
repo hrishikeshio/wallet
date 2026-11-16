@@ -15,7 +15,7 @@ import {AppGrantFixture, IKernelV4Modules} from "./AppGrantFixture.sol";
 ///      operation here first runs through EntryPoint v0.9 `handleOps`, then is validated again
 ///      from the same state with its opcodes recorded.
 ///
-///      CallPolicy v0.0.4 keeps each call rule in consecutive slots from one associated slot, so
+///      ScopedCallPolicy keeps each call rule in consecutive slots from one associated slot, so
 ///      a rule stays associated only while it fits the 128 slots ERC-7562 counts from there. The
 ///      policy does not bound a rule's size: the wallet SDK does (`normalizeWalletPolicyDescriptor`).
 contract AppPermissionErc7562Test is AppGrantFixture {
@@ -67,7 +67,7 @@ contract AppPermissionErc7562Test is AppGrantFixture {
         _assertStateless(steps, granted);
     }
 
-    /// @dev The largest call rule the SDK admits, to its last slot, as CallPolicy stores it.
+    /// @dev The largest call rule the SDK admits, to its last slot, as ScopedCallPolicy stores it.
     function testTheLargestCallRuleIsStoredInAssociatedStorage() public {
         Vm.DebugStep[] memory steps = _traceInstall(fresh, _grant(APP_ID, _callRules(1, MAXIMUM_PARAMETER_RULES)));
 
@@ -76,7 +76,7 @@ contract AppPermissionErc7562Test is AppGrantFixture {
         assertEq(report.writes, 124 + 2);
     }
 
-    /// @dev And as CallPolicy reads it back for each of the grant's operations.
+    /// @dev And as ScopedCallPolicy reads it back for each of the grant's operations.
     function testTheLargestCallRuleIsReadFromAssociatedStorage() public {
         vm.prank(fresh);
         IKernelV4Modules(fresh).installModule(_grant(APP_ID, _callRules(1, MAXIMUM_PARAMETER_RULES)));
@@ -84,10 +84,11 @@ contract AppPermissionErc7562Test is AppGrantFixture {
         Vm.DebugStep[] memory steps = _validation(_grantOp(fresh, APP_ID, _record(50)), fresh);
 
         Erc7562Trace.Report memory report = _assertFollowsTheRules(steps, fresh, address(callPolicy), false);
-        assertEq(report.reads, 124);
+        // The rule's length and its 123 words, and the id's status, which the policy checks first.
+        assertEq(report.reads, 124 + 1);
     }
 
-    /// @dev One parameter rule more, which the SDK refuses: CallPolicy installs it all the same,
+    /// @dev One parameter rule more, which the SDK refuses: ScopedCallPolicy installs it all the same,
     ///      and stores the rule's last words outside the account's associated storage. A bundler
     ///      drops an operation that installs such a rule, and every operation that reads it.
     function testALargerCallRuleLeavesAssociatedStorage() public {

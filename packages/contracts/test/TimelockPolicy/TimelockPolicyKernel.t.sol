@@ -5,15 +5,10 @@ import {Vm} from "forge-std/Vm.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {
-    CallPolicy,
-    ParamRule,
-    Permission,
-    Status
-} from "../../src/kernel-7579-plugins-v3/policies/call-policy/src/CallPolicy.sol";
+import {ScopedCallPolicy, ParamRule, Permission, Status} from "../../src/policies/ScopedCallPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
-import {WebAuthnValidator} from "../../src/kernel-7579-plugins/src/validators/WebAuthnValidator.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {GuardianSignatures} from "../WeightedECDSASigner/GuardianSignatures.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
@@ -29,8 +24,8 @@ interface IRecoveryModuleLifecycle {
     function uninstallModule(uint256 moduleType, address module, bytes calldata data) external payable;
 }
 
-/// @dev Slice ID recovery through Kernel v4 (c960b42) and EntryPoint v0.9 `handleOps`: a WebAuthn
-///      root (kernel-7579-plugins PR #61) and a recovery permission of CallPolicy (v0.0.4) admitting
+/// @dev Slice ID recovery through Kernel v4 (c960b42) and EntryPoint v0.9 `handleOps`: a
+///      one-passkey WeightedValidator root and a recovery permission of ScopedCallPolicy admitting
 ///      only `createProposal` and the root's rotation, TimelockPolicy, and a 1-of-1
 ///      WeightedECDSASigner. Every operation is zero-fee and sent by an EOA that pays for it.
 contract TimelockPolicyKernelTest is KernelV4Harness {
@@ -45,8 +40,8 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
     uint256 private constant RECOVERY_KEY = 0xC0FFEE;
     uint256 private constant POLICIES = 2;
 
-    WebAuthnValidator private rootValidator;
-    CallPolicy private callPolicy;
+    WeightedValidator private rootValidator;
+    ScopedCallPolicy private callPolicy;
     TimelockPolicy private timelock;
     WeightedECDSASigner private signer;
     CallRecorder private recorder;
@@ -55,13 +50,13 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
 
     function setUp() public {
         _deployKernelV4();
-        rootValidator = new WebAuthnValidator();
-        callPolicy = new CallPolicy();
+        rootValidator = new WeightedValidator();
+        callPolicy = new ScopedCallPolicy();
         timelock = new TimelockPolicy();
         signer = new WeightedECDSASigner();
         recorder = new CallRecorder();
 
-        packages.push(_rootInstall(address(rootValidator), _webAuthnInstallData(ROOT_KEY)));
+        packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
         KernelInstall[] memory method = _method(PERMISSION_ID);
         for (uint256 i = 0; i < method.length; i++) {
             packages.push(method[i]);
@@ -71,8 +66,8 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
 
     // ==================== Recovery ====================
 
-    /// @dev Removing a recovery method ends its permission id for good: CallPolicy v0.0.4 serves a
-    ///      removed id never again, like the other policies of its commit. Returning to the same
+    /// @dev Removing a recovery method ends its permission id for good: ScopedCallPolicy serves a
+    ///      removed id never again. Returning to the same
     ///      guardians and delay installs the same modules under the id of the method's next
     ///      generation, which the wallet SDK derives, where every module starts from fresh state.
     function testAReturningRecoveryMethodInstallsUnderItsNextId() public {
@@ -158,7 +153,9 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         propose.signature = _enableSignature(
             installNonce,
             method,
-            _webAuthnSignature(ROOT_KEY, _installDigest(account, installNonce, method)),
+            _passkeyRootMessageSignature(
+                address(rootValidator), account, _installDigest(account, installNonce, method), ROOT_KEY
+            ),
             propose.signature
         );
 
@@ -179,10 +176,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
 
         (status,,) = timelock.getProposal(account, execute.callData, execute.nonce, ID, account);
         assertEq(uint256(status), uint256(TimelockPolicy.ProposalStatus.Executed));
-        (uint256 x, uint256 y) = rootValidator.webAuthnValidatorStorage(account);
-        (uint256 newX, uint256 newY) = _webAuthnKey(NEW_ROOT_KEY);
-        assertEq(x, newX);
-        assertEq(y, newY);
+        assertTrue(_rootIsPasskey(address(rootValidator), account, NEW_ROOT_KEY));
 
         // The new passkey now signs for the root, and the old one no longer does.
         _submit(_rootCall(NEW_ROOT_KEY, 0));
@@ -226,9 +220,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
             _submit(propose);
             vm.warp(block.timestamp + DELAY + 1);
             _submit(execute);
-            (uint256 x,) = rootValidator.webAuthnValidatorStorage(account);
-            (uint256 newX,) = _webAuthnKey(NEW_ROOT_KEY);
-            assertEq(x, newX);
+            assertTrue(_rootIsPasskey(address(rootValidator), account, NEW_ROOT_KEY));
         }
     }
 
@@ -274,7 +266,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         _submit(propose);
     }
 
-    /// @dev The recovery key may propose anything, but CallPolicy admits only the root's rotation,
+    /// @dev The recovery key may propose anything, but ScopedCallPolicy admits only the root's rotation,
     ///      so a proposal of any other call can never execute.
     function testAProposalOutsideTheCallPolicyCannotExecute() public {
         uint256 executionNonce = _permissionNonce(PERMISSION_ID, 1, false);
@@ -295,7 +287,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
                 IEntryPoint.FailedOpWithRevert.selector,
                 0,
                 "AA23 reverted",
-                abi.encodeWithSelector(CallPolicy.InvalidCallData.selector)
+                abi.encodeWithSelector(ScopedCallPolicy.InvalidCallData.selector)
             )
         );
         _submit(execute);
@@ -334,9 +326,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         _submit(propose);
         vm.warp(block.timestamp + DELAY + 1);
         _submit(execute);
-        (uint256 x,) = rootValidator.webAuthnValidatorStorage(account);
-        (uint256 newX,) = _webAuthnKey(NEW_ROOT_KEY);
-        assertEq(x, newX);
+        assertTrue(_rootIsPasskey(address(rootValidator), account, NEW_ROOT_KEY));
     }
 
     /// @dev `propose` installs the method and creates its proposal through `handleOps`; then, from
@@ -362,13 +352,13 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         }
     }
 
-    /// @dev CallPolicy rules of Slice's recovery permission: createProposal on the timelock, and
+    /// @dev ScopedCallPolicy rules of Slice's recovery permission: createProposal on the timelock, and
     ///      the root validator's onUninstall and onInstall.
     function _recoveryCallPolicy() private view returns (bytes memory) {
         Permission[] memory permissions = new Permission[](3);
         permissions[0] = _allow(address(timelock), TimelockPolicy.createProposal.selector);
-        permissions[1] = _allow(address(rootValidator), WebAuthnValidator.onUninstall.selector);
-        permissions[2] = _allow(address(rootValidator), WebAuthnValidator.onInstall.selector);
+        permissions[1] = _allow(address(rootValidator), WeightedValidator.onUninstall.selector);
+        permissions[2] = _allow(address(rootValidator), WeightedValidator.onInstall.selector);
         return abi.encode(permissions);
     }
 
@@ -383,8 +373,8 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         targets[0] = address(rootValidator);
         targets[1] = address(rootValidator);
         bytes[] memory data = new bytes[](2);
-        data[0] = abi.encodeCall(WebAuthnValidator.onUninstall, (""));
-        data[1] = abi.encodeCall(WebAuthnValidator.onInstall, (_webAuthnInstallData(NEW_ROOT_KEY)));
+        data[0] = abi.encodeCall(WeightedValidator.onUninstall, (""));
+        data[1] = abi.encodeCall(WeightedValidator.onInstall, (_passkeyRootData(NEW_ROOT_KEY)));
         return _batch(targets, data);
     }
 
@@ -426,7 +416,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
 
     function _rootCall(uint256 key, uint64 sequence) private view returns (PackedUserOperation memory op) {
         op = _op(account, _rootNonce(sequence, false), "", _recordCall());
-        op.signature = _webAuthnSignature(key, _signingHash(op));
+        op.signature = _passkeyRootSignature(address(rootValidator), op, key);
     }
 
     function _deployAccount() private {
