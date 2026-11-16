@@ -6,6 +6,7 @@ import {
   isHex,
   stringToBytes
 } from "viem"
+import { getSliceWalletGrantRevocationProofMessage } from "../appAccountCalls"
 import {
   checkoutBridgeRequestId,
   isSliceWalletBridgeCheckoutLimitsRequest,
@@ -488,6 +489,38 @@ export const attachSliceWalletSignerFrame = ({
     if (request.method === "commitSession") {
       await sessionStore.commitPending(parentOrigin, request.params)
       return null
+    }
+
+    if (request.method === "signGrantRevocationProof") {
+      // Only this app's own sessions, and only a message the frame builds:
+      // the proof can serve nothing but that grant's revocation in that
+      // operation.
+      const { callData, permissionId, session: key } = request.params
+      const candidates = [
+        await sessionStore.get(parentOrigin, key),
+        await sessionStore.getPending(parentOrigin, key)
+      ]
+      const stored = candidates.find(
+        (candidate) =>
+          candidate !== null &&
+          candidate.session.permissionId.toLowerCase() ===
+            permissionId.toLowerCase()
+      )
+      if (stored === undefined || stored === null)
+        throw new Error("This app holds no such wallet permission.")
+      const signature = await signSliceWalletP256({
+        cryptoImpl,
+        key: stored.privateKey,
+        message: hexToBytes(
+          getSliceWalletGrantRevocationProofMessage({
+            account: stored.session.account,
+            callData,
+            chainId: stored.session.chainId,
+            permissionId: stored.session.permissionId
+          })
+        )
+      })
+      return { permissionId: stored.session.permissionId, signature }
     }
 
     if (request.method === "signGrantProof") {

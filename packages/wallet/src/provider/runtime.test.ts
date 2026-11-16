@@ -7,21 +7,15 @@ import {
   encodeAbiParameters,
   encodeFunctionResult,
   type Hex,
-  keccak256,
   multicall3Abi,
-  numberToHex,
-  RpcRequestError
+  numberToHex
 } from "viem"
-import {
-  entryPoint09Address,
-  getUserOperationHash
-} from "viem/account-abstraction"
+import { entryPoint09Address } from "viem/account-abstraction"
 import { base, optimism } from "viem/chains"
 import { readSliceWalletDeviceState } from "../deviceApproval"
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,
-  deserializeWalletPolicyDescriptor,
   getSliceWalletChainPolicy,
   getSliceWalletP256SignerId,
   getWalletPermissionId,
@@ -35,15 +29,12 @@ import {
 import { createDeviceChain } from "../test/deviceChain"
 import type {
   SliceWalletCeremonyBroker,
-  SliceWalletGenericPermission,
   SliceWalletRegistryCredential,
   SliceWalletRootSurfaceCache
 } from "../types"
 import type {
   SliceWalletProviderConfig,
   StoredGenericGrant,
-  StoredGenericGrantInstallation,
-  StoredGenericGrantInstallationUserOperation,
   StoredGenericGrantRotation
 } from "../types/providerInternal"
 import {
@@ -51,22 +42,13 @@ import {
   assertSliceWalletRegistryAccountIdentity,
   deriveSliceWalletRegistryAccountAddress
 } from "./accountIdentity"
+import { parseSliceWalletGrantPermissions } from "./protocol"
 import {
-  parseSliceWalletGrantPermissions,
-  toSliceWalletGenericPermissions
-} from "./protocol"
-import {
-  broadcastSliceWalletGenericGrantInstallation,
   createSliceWalletProviderRuntime,
   executeSliceWalletGenericGrantReplacement,
-  getSliceWalletGenericGrantInstallationAction,
-  getSliceWalletPendingGrantPermissions,
-  isSliceWalletDefiniteBundlerRejection,
-  resumeSliceWalletGenericGrantReplacement,
-  submitSliceWalletGenericGrantInstallation
+  resumeSliceWalletGenericGrantReplacement
 } from "./runtime"
 import {
-  deserializeStoredGenericGrantInstallationUserOperation,
   readStoredSliceWalletAccount,
   readStoredSliceWalletGrant,
   readStoredSliceWalletGrantRotation,
@@ -85,30 +67,7 @@ type ChainRuntime = ReturnType<ChainRuntimeFactory>
 
 const account = "0x0000000000000000000000000000000000000001" as const
 const secondAccount = "0x0000000000000000000000000000000000000002" as const
-const installationEntryPoint = entryPoint09Address.toLowerCase() as Address
-const installationUserOperation = {
-  callData: "0x1234",
-  callGasLimit: "0x1",
-  maxFeePerGas: "0x2",
-  maxPriorityFeePerGas: "0x1",
-  nonce: "0x1",
-  paymaster: secondAccount,
-  paymasterData: "0xabcd",
-  paymasterPostOpGasLimit: "0x1",
-  paymasterVerificationGasLimit: "0x1",
-  preVerificationGas: "0x1",
-  sender: account,
-  signature: "0x5678",
-  verificationGasLimit: "0x1"
-} satisfies StoredGenericGrantInstallationUserOperation
-const userOperationHash = getUserOperationHash({
-  chainId: base.id,
-  entryPointAddress: installationEntryPoint,
-  entryPointVersion: "0.9",
-  userOperation: deserializeStoredGenericGrantInstallationUserOperation(
-    installationUserOperation
-  )
-})
+const userOperationHash = `0x${"ab".repeat(32)}` as Hex
 const credentialIdHash = `0x${"22".repeat(32)}` as const
 const rootPublicKey = `0x04${"33".repeat(64)}` as const
 const storedAccount = (
@@ -267,80 +226,13 @@ const createRotationGrant = (publicKey: Hex): StoredGenericGrant => {
 }
 
 const createRotation = (
-  phase: Exclude<
-    StoredGenericGrantRotation["phase"],
-    "submitted" | "transport-pending"
-  > = "prepared"
+  phase: StoredGenericGrantRotation["phase"] = "prepared"
 ): StoredGenericGrantRotation => ({
   phase,
   predecessor: createRotationGrant(`0x04${"55".repeat(64)}`),
-  rebroadcastAttempts: 0,
   replacement: createRotationGrant(`0x04${"66".repeat(64)}`),
   version: 1
 })
-
-const createInstallation = (
-  userOperation: StoredGenericGrantInstallationUserOperation
-): StoredGenericGrantInstallation => ({
-  callDataHash: keccak256(userOperation.callData),
-  entryPoint: installationEntryPoint,
-  nonce: userOperation.nonce,
-  sender: account,
-  userOperation,
-  userOperationHash: getUserOperationHash({
-    chainId: base.id,
-    entryPointAddress: installationEntryPoint,
-    entryPointVersion: "0.9",
-    userOperation:
-      deserializeStoredGenericGrantInstallationUserOperation(userOperation)
-  })
-})
-
-const installation = createInstallation(installationUserOperation)
-
-type SubmittedRotation = Extract<
-  StoredGenericGrantRotation,
-  { phase: "submitted" | "transport-pending" }
->
-
-const createSubmittedRotation = (
-  phase: "submitted" | "transport-pending" = "submitted"
-): SubmittedRotation => ({
-  ...createRotation(),
-  phase,
-  installation
-})
-
-const updateRotationPhase = (
-  rotation: StoredGenericGrantRotation,
-  phase: StoredGenericGrantRotation["phase"],
-  nextInstallation:
-    | StoredGenericGrantRotation["installation"]
-    | null
-    | undefined = rotation.installation
-): StoredGenericGrantRotation => {
-  const { installation: _installation, ...rest } = rotation
-  const base = {
-    predecessor: rest.predecessor,
-    rebroadcastAttempts: phase === "prepared" ? 0 : rest.rebroadcastAttempts,
-    replacement: rest.replacement,
-    version: 1 as const
-  }
-  if (phase === "prepared") return { ...base, phase }
-  if (phase === "submitted" || phase === "transport-pending") {
-    if (nextInstallation === null || nextInstallation === undefined) {
-      throw new Error("Test transport phase requires installation identity.")
-    }
-    return { ...base, installation: nextInstallation, phase }
-  }
-  return {
-    ...base,
-    ...(nextInstallation === null || nextInstallation === undefined
-      ? {}
-      : { installation: nextInstallation }),
-    phase
-  }
-}
 
 const persistRotation = (rotation: StoredGenericGrantRotation) => {
   if (!writeStoredSliceWalletGrantRotation(storage, rotation)) {
@@ -358,968 +250,72 @@ const persistRotation = (rotation: StoredGenericGrantRotation) => {
   return persisted
 }
 
-const createTerminalBundlerRejection = (message: string) =>
-  new RpcRequestError({
-    body: {
-      id: 1,
-      jsonrpc: "2.0",
-      method: "eth_sendUserOperation",
-      params: []
-    },
-    error: { code: -32500, message },
-    url: "https://bundler.example/base"
-  })
-
-const createBundlerRpcError = (
-  code: number,
-  message: string,
-  url = "https://bundler.example/base"
+const replace = (
+  events: string[],
+  failures: { disable?: Error; persist?: Error } = {}
 ) =>
-  new RpcRequestError({
-    body: {
-      id: 1,
-      jsonrpc: "2.0",
-      method: "eth_sendUserOperation",
-      params: []
+  executeSliceWalletGenericGrantReplacement({
+    abandonPrepared: async () => {
+      events.push("abandon")
     },
-    error: { code, message },
-    url
-  })
-
-const recoverFromDefiniteReplayRejection = async (
-  freshInstallation: StoredGenericGrantInstallation
-) => {
-  let journal = persistRotation(createSubmittedRotation())
-  if (journal.installation === undefined) {
-    throw new Error("Missing persisted replay fixture.")
-  }
-  const originalInstallation = journal.installation
-  const rejection = createTerminalBundlerRejection(
-    "persisted operation is no longer valid"
-  )
-  await expect(
-    broadcastSliceWalletGenericGrantInstallation({
-      installation: originalInstallation,
-      isDefiniteTransportRejection: isSliceWalletDefiniteBundlerRejection,
-      resetRejected: () => {
-        journal = persistRotation(
-          updateRotationPhase(journal, "prepared", null)
-        )
-        return journal
-      },
-      transport: async () => {
-        throw rejection
-      }
-    })
-  ).rejects.toBe(rejection)
-  const resetJournal = readStoredSliceWalletGrantRotation(
-    storage,
-    base.id,
-    account,
-    1_800_000_001
-  )
-  if (resetJournal === null) {
-    throw new Error("Rejected replay reset was not persisted.")
-  }
-  journal = resetJournal
-  expect(resetJournal.phase).toBe("prepared")
-  expect(resetJournal.installation).toBeUndefined()
-
-  let prepareCount = 0
-  let transportCount = 0
-  const submitted = await submitSliceWalletGenericGrantInstallation({
-    initialRotation: journal,
-    isDefiniteTransportRejection: isSliceWalletDefiniteBundlerRejection,
-    prepare: async () => {
-      prepareCount += 1
-      return "prepared"
+    authorize: async () => {
+      events.push("authorize")
+      return "authorization"
     },
-    setPhase: async (rotation, phase, nextInstallation) => {
-      journal = persistRotation(
-        updateRotationPhase(rotation, phase, nextInstallation)
-      )
-      return journal
+    commit: async (authorization) => {
+      events.push(`commit:${authorization}`)
+      return "complete"
     },
-    sign: async () => freshInstallation,
-    transport: async (candidate) => {
-      transportCount += 1
-      expect(candidate).toEqual(freshInstallation)
-      return candidate.userOperationHash
+    disablePredecessor: async () => {
+      events.push("disable")
+      if (failures.disable !== undefined) throw failures.disable
+    },
+    discardPending: async () => {
+      events.push("discard")
+    },
+    persistPrepared: async (authorization) => {
+      events.push(`persist:${authorization}`)
+      if (failures.persist !== undefined) throw failures.persist
     }
   })
-  return {
-    journal,
-    originalInstallation,
-    prepareCount,
-    submitted: submitted.rotation,
-    transportCount
-  }
-}
 
 describe("generic grant replacement ordering", () => {
-  test("keeps ambiguous JSON-RPC submission failures reconcilable", () => {
-    expect(
-      isSliceWalletDefiniteBundlerRejection(
-        createBundlerRpcError(-32603, "Internal error")
-      )
-    ).toBe(false)
-    expect(
-      isSliceWalletDefiniteBundlerRejection(
-        createBundlerRpcError(-32500, "User operation is already known")
-      )
-    ).toBe(false)
-    expect(
-      isSliceWalletDefiniteBundlerRejection(
-        createBundlerRpcError(-32500, "AA24 signature error")
-      )
-    ).toBe(true)
-    expect(
-      isSliceWalletDefiniteBundlerRejection(
-        createBundlerRpcError(
-          -32500,
-          "AA24 signature error",
-          "https://mempool.example/rpc"
-        )
-      )
-    ).toBe(true)
-  })
-
-  test("installs and verifies before disabling, then commits last", async () => {
+  test("authorizes the new grant, revokes the previous one, then commits last", async () => {
+    // The new grant installs itself on first use: no operation installs it,
+    // so a replacement asks for at most two passkey prompts.
     const events: string[] = []
-
-    const result = await executeSliceWalletGenericGrantReplacement({
-      authorize: async () => {
-        events.push("authorize")
-        return "authorization"
-      },
-      commit: async (authorization) => {
-        events.push(`commit:${authorization}`)
-        return "complete"
-      },
-      disablePredecessor: async () => {
-        events.push("disable")
-      },
-      discardPending: async () => {
-        events.push("discard")
-      },
-      installReplacement: async () => {
-        events.push("install")
-      },
-      persistPrepared: async (authorization) => {
-        events.push(`persist:${authorization}`)
-      },
-      verifyReplacement: async () => {
-        events.push("verify")
-      }
-    })
-
-    expect(result).toBe("complete")
+    await expect(replace(events)).resolves.toBe("complete")
     expect(events).toEqual([
       "authorize",
       "persist:authorization",
-      "install",
-      "verify",
       "disable",
       "commit:authorization"
     ])
   })
 
-  test("keeps both validations and the replacement key retryable when predecessor disablement fails", async () => {
+  test("a declined revocation abandons the replacement and keeps the previous grant", async () => {
     const events: string[] = []
-    const failure = new Error("predecessor disablement failed")
-
-    await expect(
-      executeSliceWalletGenericGrantReplacement({
-        authorize: async () => {
-          events.push("authorize")
-          return "authorization"
-        },
-        commit: async () => {
-          events.push("commit")
-        },
-        disablePredecessor: async () => {
-          events.push("disable")
-          throw failure
-        },
-        discardPending: async () => {
-          events.push("discard")
-        },
-        installReplacement: async () => {
-          events.push("install")
-        },
-        persistPrepared: async () => {
-          events.push("persist")
-        },
-        verifyReplacement: async () => {
-          events.push("verify")
-        }
-      })
-    ).rejects.toBe(failure)
+    const declined = new Error("the person declined the passkey prompt")
+    await expect(replace(events, { disable: declined })).rejects.toBe(declined)
     expect(events).toEqual([
       "authorize",
-      "persist",
-      "install",
-      "verify",
-      "disable"
+      "persist:authorization",
+      "disable",
+      "abandon"
     ])
   })
 
-  test("discards a replacement when its journal is rejected before submission", async () => {
+  test("discards the new key when its journal is rejected", async () => {
     const events: string[] = []
     const failure = new Error("rotation storage rejected")
-
-    await expect(
-      executeSliceWalletGenericGrantReplacement({
-        authorize: async () => {
-          events.push("authorize")
-          return "authorization"
-        },
-        commit: async () => {
-          events.push("commit")
-        },
-        disablePredecessor: async () => {
-          events.push("disable")
-        },
-        discardPending: async () => {
-          events.push("discard")
-        },
-        installReplacement: async () => {
-          events.push("install")
-        },
-        persistPrepared: async () => {
-          events.push("persist")
-          throw failure
-        },
-        verifyReplacement: async () => {
-          events.push("verify")
-        }
-      })
-    ).rejects.toBe(failure)
-    expect(events).toEqual(["authorize", "persist", "discard"])
-  })
-
-  test("retries once after root passkey signing is cancelled before transport", async () => {
-    const cancellation = new Error("passkey cancelled")
-    let journal = createRotation()
-    let prepareCount = 0
-    let signCount = 0
-    let transportCount = 0
-    const submit = () =>
-      submitSliceWalletGenericGrantInstallation({
-        initialRotation: journal,
-        isDefiniteTransportRejection: () => false,
-        prepare: async () => {
-          prepareCount += 1
-          return "prepared"
-        },
-        setPhase: async (rotation, phase, nextInstallation) => {
-          journal = updateRotationPhase(rotation, phase, nextInstallation)
-          return journal
-        },
-        sign: async () => {
-          signCount += 1
-          if (signCount === 1) throw cancellation
-          return installation
-        },
-        transport: async () => {
-          transportCount += 1
-          return userOperationHash
-        }
-      })
-
-    await expect(submit()).rejects.toBe(cancellation)
-    expect(journal.phase).toBe("prepared")
-    expect({ prepareCount, signCount, transportCount }).toEqual({
-      prepareCount: 1,
-      signCount: 1,
-      transportCount: 0
-    })
-
-    await expect(submit()).resolves.toMatchObject({
-      rotation: { phase: "submitted" }
-    })
-    expect({ prepareCount, signCount, transportCount }).toEqual({
-      prepareCount: 2,
-      signCount: 2,
-      transportCount: 1
-    })
-  })
-
-  test("retries once after preparation or estimation fails before signing", async () => {
-    const estimationFailure = new Error("gas estimation failed")
-    let journal = createRotation()
-    let prepareCount = 0
-    let signCount = 0
-    let transportCount = 0
-    const submit = () =>
-      submitSliceWalletGenericGrantInstallation({
-        initialRotation: journal,
-        isDefiniteTransportRejection: () => false,
-        prepare: async () => {
-          prepareCount += 1
-          if (prepareCount === 1) throw estimationFailure
-          return "prepared"
-        },
-        setPhase: async (rotation, phase, nextInstallation) => {
-          journal = updateRotationPhase(rotation, phase, nextInstallation)
-          return journal
-        },
-        sign: async () => {
-          signCount += 1
-          return installation
-        },
-        transport: async () => {
-          transportCount += 1
-          return userOperationHash
-        }
-      })
-
-    await expect(submit()).rejects.toBe(estimationFailure)
-    expect(journal.phase).toBe("prepared")
-    expect({ prepareCount, signCount, transportCount }).toEqual({
-      prepareCount: 1,
-      signCount: 0,
-      transportCount: 0
-    })
-
-    await expect(submit()).resolves.toMatchObject({
-      rotation: { phase: "submitted" }
-    })
-    expect({ prepareCount, signCount, transportCount }).toEqual({
-      prepareCount: 2,
-      signCount: 1,
-      transportCount: 1
-    })
-  })
-
-  test("retries once after the pre-transport journal write is rejected", async () => {
-    const persistenceRejection = new Error("journal write rejected")
-    let journal = createRotation()
-    let journalWriteCount = 0
-    let transportCount = 0
-    const submit = () =>
-      submitSliceWalletGenericGrantInstallation({
-        initialRotation: journal,
-        isDefiniteTransportRejection: () => false,
-        prepare: async () => "prepared",
-        setPhase: async (rotation, phase, nextInstallation) => {
-          journalWriteCount += 1
-          if (journalWriteCount === 1) throw persistenceRejection
-          journal = updateRotationPhase(rotation, phase, nextInstallation)
-          return journal
-        },
-        sign: async () => installation,
-        transport: async () => {
-          transportCount += 1
-          return userOperationHash
-        }
-      })
-
-    await expect(submit()).rejects.toBe(persistenceRejection)
-    expect(journal.phase).toBe("prepared")
-    expect(transportCount).toBe(0)
-
-    await expect(submit()).resolves.toMatchObject({
-      rotation: { phase: "submitted" }
-    })
-    expect(journalWriteCount).toBe(4)
-    expect(transportCount).toBe(1)
-  })
-
-  test("restores prepared state after a definite bundler rejection", async () => {
-    const rejection = new Error("bundler rejected operation")
-    let journal = createRotation()
-    let transportCount = 0
-    const submit = () =>
-      submitSliceWalletGenericGrantInstallation({
-        initialRotation: journal,
-        isDefiniteTransportRejection: (error) => error === rejection,
-        prepare: async () => "prepared",
-        setPhase: async (rotation, phase, nextInstallation) => {
-          journal = updateRotationPhase(rotation, phase, nextInstallation)
-          return journal
-        },
-        sign: async () => installation,
-        transport: async () => {
-          transportCount += 1
-          if (transportCount === 1) throw rejection
-          return userOperationHash
-        }
-      })
-
-    await expect(submit()).rejects.toBe(rejection)
-    expect(journal).toMatchObject({ phase: "prepared" })
-    expect(journal.installation).toBeUndefined()
-    expect(transportCount).toBe(1)
-
-    await expect(submit()).resolves.toMatchObject({
-      rotation: { phase: "submitted" }
-    })
-    expect(transportCount).toBe(2)
-  })
-
-  test("records the hash before transport and never duplicates an ambiguous submission", async () => {
-    const events: string[] = []
-    const responseLoss = new Error("response lost")
-    let journal = createRotation()
-    let transportCount = 0
-
-    await expect(
-      submitSliceWalletGenericGrantInstallation({
-        initialRotation: journal,
-        isDefiniteTransportRejection: () => false,
-        prepare: async () => {
-          events.push("prepare")
-          return "prepared"
-        },
-        setPhase: async (rotation, phase, nextInstallation) => {
-          journal = updateRotationPhase(rotation, phase, nextInstallation)
-          events.push(`phase:${phase}`)
-          return journal
-        },
-        sign: async () => {
-          events.push("sign")
-          return installation
-        },
-        transport: async () => {
-          transportCount += 1
-          events.push("transport")
-          throw responseLoss
-        }
-      })
-    ).rejects.toBe(responseLoss)
-
-    expect(events).toEqual([
-      "prepare",
-      "sign",
-      "phase:transport-pending",
-      "transport"
-    ])
-    expect(journal).toMatchObject({
-      installation: { userOperationHash },
-      phase: "transport-pending"
-    })
-    expect(
-      getSliceWalletGenericGrantInstallationAction({
-        currentNonce: null,
-        installed: false,
-        receipt: null,
-        rotation: journal
-      })
-    ).toBe("wait")
-    expect(transportCount).toBe(1)
-
-    const finalized = await resumeSliceWalletGenericGrantReplacement({
-      clearJournal: async () => {
-        events.push("clear")
-      },
-      disablePredecessor: async () => {
-        events.push("disable")
-      },
-      ensureFrameCommitted: async () => {
-        events.push("frame")
-      },
-      ensureInstalled: async (rotation) => {
-        expect(
-          getSliceWalletGenericGrantInstallationAction({
-            currentNonce: null,
-            installed: true,
-            receipt: null,
-            rotation
-          })
-        ).toBe("installed")
-        return updateRotationPhase(rotation, "installed")
-      },
-      initialRotation: journal,
-      persistActiveGrant: async () => {
-        events.push("active")
-      },
-      setPhase: async (rotation, phase) => {
-        journal = updateRotationPhase(rotation, phase)
-        events.push(`phase:${phase}`)
-        return journal
-      },
-      verifyFinalized: async () => {
-        events.push("verify")
-      }
-    })
-    expect(finalized.phase).toBe("active-grant-committed")
-    expect(transportCount).toBe(1)
-    expect(events.slice(4)).toEqual([
-      "disable",
-      "phase:predecessor-disabled",
-      "frame",
-      "phase:frame-committed",
-      "active",
-      "phase:active-grant-committed",
-      "verify",
-      "clear"
-    ])
-  })
-
-  test("reloads a transport-pending journal and broadcasts its exact stored operation", async () => {
-    const crashed = createSubmittedRotation("transport-pending")
-    expect(writeStoredSliceWalletGrantRotation(storage, crashed)).toBe(true)
-
-    const reloaded = readStoredSliceWalletGrantRotation(
-      storage,
-      base.id,
-      account,
-      1_800_000_001
-    )
-    if (reloaded?.installation === undefined) {
-      throw new Error("Missing replayable installation fixture.")
-    }
-    expect(
-      getSliceWalletGenericGrantInstallationAction({
-        currentNonce: 1n,
-        installed: false,
-        receipt: null,
-        rotation: reloaded
-      })
-    ).toBe("rebroadcast")
-
-    let transported: StoredGenericGrantRotation["installation"] | undefined
-    await broadcastSliceWalletGenericGrantInstallation({
-      installation: reloaded.installation,
-      isDefiniteTransportRejection: () => false,
-      resetRejected: () => reloaded,
-      transport: async (candidate) => {
-        transported = candidate
-        return candidate.userOperationHash
-      }
-    })
-    expect(transported).toEqual(reloaded.installation)
-    expect(
-      getUserOperationHash({
-        chainId: base.id,
-        entryPointAddress: reloaded.installation.entryPoint,
-        entryPointVersion: "0.9",
-        userOperation: deserializeStoredGenericGrantInstallationUserOperation(
-          reloaded.installation.userOperation
-        )
-      })
-    ).toBe(reloaded.installation.userOperationHash)
-
-    const submitted = updateRotationPhase(reloaded, "submitted")
-    expect(writeStoredSliceWalletGrantRotation(storage, submitted)).toBe(true)
-    expect(
-      readStoredSliceWalletGrantRotation(
-        storage,
-        base.id,
-        account,
-        1_800_000_001
-      )
-    ).toMatchObject({
-      installation: { userOperationHash },
-      phase: "submitted"
-    })
-  })
-
-  test("re-broadcasts an accepted-then-dropped operation without preparing a variant", async () => {
-    let dropped = createRotation()
-    let prepareCount = 0
-    const transportedOperations: string[] = []
-    await submitSliceWalletGenericGrantInstallation({
-      initialRotation: dropped,
-      isDefiniteTransportRejection: () => false,
-      prepare: async () => {
-        prepareCount += 1
-        return "prepared"
-      },
-      setPhase: async (rotation, phase, nextInstallation) => {
-        dropped = updateRotationPhase(rotation, phase, nextInstallation)
-        return dropped
-      },
-      sign: async () => installation,
-      transport: async (candidate) => {
-        transportedOperations.push(JSON.stringify(candidate.userOperation))
-        return candidate.userOperationHash
-      }
-    })
-    expect(
-      getSliceWalletGenericGrantInstallationAction({
-        currentNonce: 1n,
-        installed: false,
-        receipt: null,
-        rotation: dropped
-      })
-    ).toBe("rebroadcast")
-    if (dropped.installation === undefined) {
-      throw new Error("Missing dropped installation fixture.")
-    }
-    await broadcastSliceWalletGenericGrantInstallation({
-      installation: dropped.installation,
-      isDefiniteTransportRejection: () => false,
-      resetRejected: () => dropped,
-      transport: async (candidate) => {
-        transportedOperations.push(JSON.stringify(candidate.userOperation))
-        return candidate.userOperationHash
-      }
-    })
-
-    expect(prepareCount).toBe(1)
-    expect(transportedOperations).toHaveLength(2)
-    expect(new Set(transportedOperations).size).toBe(1)
-    expect(dropped.installation.userOperationHash).toBe(userOperationHash)
-  })
-
-  test("replaces a terminally rejected persisted paymaster envelope", async () => {
-    const freshInstallation = createInstallation({
-      ...installationUserOperation,
-      paymasterData: "0xdcba"
-    })
-    const result = await recoverFromDefiniteReplayRejection(freshInstallation)
-
-    expect(result.originalInstallation.userOperation.paymasterData).toBe(
-      "0xabcd"
-    )
-    expect(result.journal).toMatchObject({
-      installation: {
-        userOperation: { paymasterData: "0xdcba" },
-        userOperationHash: freshInstallation.userOperationHash
-      },
-      phase: "submitted"
-    })
-    expect(result.submitted).toEqual(result.journal)
-    expect(result.prepareCount).toBe(1)
-    expect(result.transportCount).toBe(1)
-  })
-
-  test("replaces a terminally rejected stale gas envelope", async () => {
-    const freshInstallation = createInstallation({
-      ...installationUserOperation,
-      callGasLimit: "0x2",
-      maxFeePerGas: "0x3"
-    })
-    const result = await recoverFromDefiniteReplayRejection(freshInstallation)
-
-    expect(result.originalInstallation.userOperation).toMatchObject({
-      callGasLimit: "0x1",
-      maxFeePerGas: "0x2"
-    })
-    expect(result.journal).toMatchObject({
-      installation: {
-        userOperation: {
-          callGasLimit: "0x2",
-          maxFeePerGas: "0x3"
-        },
-        userOperationHash: freshInstallation.userOperationHash
-      },
-      phase: "submitted"
-    })
-    expect(result.prepareCount).toBe(1)
-    expect(result.transportCount).toBe(1)
-  })
-
-  test("retains and replays the exact envelope after an ambiguous transport failure", async () => {
-    const ambiguousFailure = new Error("response timed out")
-    const journal = persistRotation(createSubmittedRotation())
-    if (journal.installation === undefined) {
-      throw new Error("Missing ambiguous replay fixture.")
-    }
-    let resetCount = 0
-    await expect(
-      broadcastSliceWalletGenericGrantInstallation({
-        installation: journal.installation,
-        isDefiniteTransportRejection: isSliceWalletDefiniteBundlerRejection,
-        resetRejected: () => {
-          resetCount += 1
-          return updateRotationPhase(journal, "prepared", null)
-        },
-        transport: async () => {
-          throw ambiguousFailure
-        }
-      })
-    ).rejects.toBe(ambiguousFailure)
-
-    const retained = readStoredSliceWalletGrantRotation(
-      storage,
-      base.id,
-      account,
-      1_800_000_001
-    )
-    expect(resetCount).toBe(0)
-    expect(retained).toEqual(journal)
-    if (retained?.installation === undefined) {
-      throw new Error("Ambiguous replay envelope was not retained.")
-    }
-    let replayedHash: Hex | undefined
-    await broadcastSliceWalletGenericGrantInstallation({
-      installation: retained.installation,
-      isDefiniteTransportRejection: isSliceWalletDefiniteBundlerRejection,
-      resetRejected: () => updateRotationPhase(retained, "prepared", null),
-      transport: async (candidate) => {
-        replayedHash = candidate.userOperationHash
-        return candidate.userOperationHash
-      }
-    })
-    expect(replayedHash).toBe(journal.installation.userOperationHash)
-  })
-
-  test("eventually resets repeated ambiguous rebroadcast rejections", async () => {
-    const rejection = createBundlerRpcError(
-      -32602,
-      "invalid user operation signature"
-    )
-    let journal = persistRotation(createSubmittedRotation("transport-pending"))
-    let resetCount = 0
-
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
-      expect(
-        getSliceWalletGenericGrantInstallationAction({
-          currentNonce: 1n,
-          installed: false,
-          receipt: null,
-          rotation: journal
-        })
-      ).toBe("rebroadcast")
-      journal = persistRotation({
-        ...journal,
-        rebroadcastAttempts: attempt
-      })
-      const replayInstallation = journal.installation
-      if (replayInstallation === undefined) {
-        throw new Error("Missing bounded replay fixture.")
-      }
-      await expect(
-        broadcastSliceWalletGenericGrantInstallation({
-          installation: replayInstallation,
-          isDefiniteTransportRejection: isSliceWalletDefiniteBundlerRejection,
-          ...(attempt === 3
-            ? {
-                resetAmbiguous: () => {
-                  resetCount += 1
-                  journal = persistRotation(
-                    updateRotationPhase(journal, "prepared", null)
-                  )
-                  return journal
-                }
-              }
-            : {}),
-          resetRejected: () => {
-            return updateRotationPhase(journal, "prepared", null)
-          },
-          transport: async () => {
-            throw rejection
-          }
-        })
-      ).rejects.toBe(rejection)
-    }
-
-    expect(resetCount).toBe(1)
-    expect(journal).toMatchObject({
-      phase: "prepared",
-      rebroadcastAttempts: 0
-    })
-    expect(journal.installation).toBeUndefined()
-  })
-
-  test("reports a pending replacement in the dapp's original permission order", () => {
-    const rotation = createRotation()
-    const requestedOrder = [
-      {
-        data: {
-          maximumAmount: "0x2" as const,
-          recipient: account,
-          template: "erc20-transfer" as const,
-          token: secondAccount
-        },
-        policies: rotation.replacement.permissions[0]?.policies ?? [],
-        type: "slice-call" as const
-      },
-      ...rotation.replacement.permissions
-    ] satisfies readonly SliceWalletGenericPermission[]
-    const parsed = parseSliceWalletGrantPermissions({
-      account: rotation.replacement.account,
-      chainId: rotation.replacement.chainId,
-      now: rotation.replacement.createdAt,
-      params: [
-        {
-          expiry: rotation.replacement.expiresAt,
-          permissions: requestedOrder
-        }
-      ]
-    })
-    const withRequestedPolicy = (grant: StoredGenericGrant) => ({
-      ...grant,
-      permissionId: getWalletPermissionId(parsed.policy, grant.signerId),
-      permissions: parsed.permissions,
-      policy: serializeWalletPolicyDescriptor(parsed.policy)
-    })
-    const requestedRotation = {
-      ...rotation,
-      predecessor: withRequestedPolicy(rotation.predecessor),
-      replacement: withRequestedPolicy(rotation.replacement)
-    }
-    const persistedRotation = persistRotation(requestedRotation)
-    const replacement = persistedRotation.replacement
-    const pending = {
-      account: replacement.account,
-      chainId: replacement.chainId,
-      expiresAt: replacement.expiresAt,
-      grantKind: "generic" as const,
-      permissionId: replacement.permissionId,
-      policy: deserializeWalletPolicyDescriptor(replacement.policy),
-      publicKey: replacement.publicKey,
-      signerId: replacement.signerId
-    }
-
-    expect(toSliceWalletGenericPermissions(pending.policy)).not.toEqual(
-      requestedOrder
-    )
-    expect(
-      getSliceWalletPendingGrantPermissions({
-        pending,
-        rotation: persistedRotation
-      })
-    ).toEqual(requestedOrder)
-  })
-
-  test("preserves the replay envelope when a definite-rejection reset cannot persist", async () => {
-    const rejection = createTerminalBundlerRejection("paymaster expired")
-    const persistenceFailure = new Error("journal storage unavailable")
-    const journal = persistRotation(createSubmittedRotation())
-    if (journal.installation === undefined) {
-      throw new Error("Missing reset-failure replay fixture.")
-    }
-
-    try {
-      await broadcastSliceWalletGenericGrantInstallation({
-        installation: journal.installation,
-        isDefiniteTransportRejection: isSliceWalletDefiniteBundlerRejection,
-        resetRejected: () => {
-          throw persistenceFailure
-        },
-        transport: async () => {
-          throw rejection
-        }
-      })
-      throw new Error("Expected replay reset to fail.")
-    } catch (error) {
-      expect(error).toBeInstanceOf(AggregateError)
-      expect((error as AggregateError).errors).toEqual([
-        rejection,
-        persistenceFailure
-      ])
-    }
-    expect(
-      readStoredSliceWalletGrantRotation(
-        storage,
-        base.id,
-        account,
-        1_800_000_001
-      )
-    ).toEqual(journal)
-  })
-
-  test("resets to prepared only after the recorded full nonce advances", () => {
-    const pending = createSubmittedRotation("transport-pending")
-    expect(
-      getSliceWalletGenericGrantInstallationAction({
-        currentNonce: 0n,
-        installed: false,
-        receipt: null,
-        rotation: pending
-      })
-    ).toBe("wait")
-    expect(
-      getSliceWalletGenericGrantInstallationAction({
-        currentNonce: 2n,
-        installed: false,
-        receipt: null,
-        rotation: pending
-      })
-    ).toBe("retry")
-
-    const prepared = updateRotationPhase(pending, "prepared", null)
-    expect(prepared).toEqual({
-      phase: "prepared",
-      predecessor: pending.predecessor,
-      rebroadcastAttempts: 0,
-      replacement: pending.replacement,
-      version: 1
-    })
-  })
-
-  test("retries only after a reverted installation is definitive", async () => {
-    const events: string[] = []
-    const receiptFailure = new Error("installation reverted")
-    const submitted = createSubmittedRotation()
-    let attempt = 0
-    expect(
-      getSliceWalletGenericGrantInstallationAction({
-        currentNonce: null,
-        installed: false,
-        receipt: { blockNumber: 10n, success: false },
-        rotation: submitted
-      })
-    ).toBe("retry")
-    const run = () =>
-      resumeSliceWalletGenericGrantReplacement({
-        clearJournal: async () => {
-          events.push("clear")
-        },
-        disablePredecessor: async () => {
-          events.push("disable")
-        },
-        ensureFrameCommitted: async () => {
-          events.push("frame")
-        },
-        ensureInstalled: async (rotation) => {
-          attempt += 1
-          events.push(`install:${attempt}`)
-          if (attempt === 1) throw receiptFailure
-          return updateRotationPhase(rotation, "installed")
-        },
-        initialRotation: submitted,
-        persistActiveGrant: async () => {
-          events.push("active")
-        },
-        setPhase: async (rotation, phase) => {
-          events.push(`phase:${phase}`)
-          return updateRotationPhase(rotation, phase)
-        },
-        verifyFinalized: async () => {
-          events.push("verify")
-        }
-      })
-
-    await expect(run()).rejects.toBe(receiptFailure)
-    expect(events).toEqual(["install:1"])
-    await expect(run()).resolves.toMatchObject({
-      phase: "active-grant-committed"
-    })
-    expect(events).toEqual([
-      "install:1",
-      "install:2",
-      "disable",
-      "phase:predecessor-disabled",
-      "frame",
-      "phase:frame-committed",
-      "active",
-      "phase:active-grant-committed",
-      "verify",
-      "clear"
-    ])
-  })
-
-  test("retries a mined successful installation that is no longer enabled", () => {
-    const submitted = createSubmittedRotation()
-    expect(
-      getSliceWalletGenericGrantInstallationAction({
-        currentNonce: null,
-        installed: false,
-        receipt: { blockNumber: 10n, success: true },
-        rotation: submitted
-      })
-    ).toBe("retry")
+    await expect(replace(events, { persist: failure })).rejects.toBe(failure)
+    expect(events).toEqual(["authorize", "persist:authorization", "discard"])
   })
 
   test("resumes finalization after active storage fails post-disablement", async () => {
     const events: string[] = []
     const storageFailure = new Error("active storage unavailable")
-    let journal = createRotation("installed")
+    let journal = createRotation("prepared")
     let activeAttempts = 0
     const run = () =>
       resumeSliceWalletGenericGrantReplacement({
@@ -1332,7 +328,6 @@ describe("generic grant replacement ordering", () => {
         ensureFrameCommitted: async () => {
           events.push("frame")
         },
-        ensureInstalled: async (rotation) => rotation,
         initialRotation: journal,
         persistActiveGrant: async () => {
           activeAttempts += 1
@@ -1340,7 +335,7 @@ describe("generic grant replacement ordering", () => {
           if (activeAttempts === 1) throw storageFailure
         },
         setPhase: async (rotation, phase) => {
-          journal = updateRotationPhase(rotation, phase)
+          journal = persistRotation({ ...rotation, phase })
           events.push(`phase:${phase}`)
           return journal
         },
@@ -1359,6 +354,7 @@ describe("generic grant replacement ordering", () => {
       "active:1"
     ])
 
+    // Past the revocation, a resume never asks for it again.
     await expect(run()).resolves.toMatchObject({
       phase: "active-grant-committed"
     })

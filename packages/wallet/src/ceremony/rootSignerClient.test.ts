@@ -1,6 +1,12 @@
 import { describe, expect, it, mock } from "bun:test"
 import type { Address, Hex } from "viem"
-import type { SliceWalletProtocolValue } from "../protocol/index"
+import { encodeKernelCalls } from "../kernel/execution"
+import {
+  type SliceWalletProtocolValue,
+  sliceWalletKernelAddresses
+} from "../protocol/index"
+import { encodeKernelPermissionUninstallCalls } from "../protocol/kernel"
+import type { SliceKernelPermissionData } from "../protocol/types/kernel"
 import type { SliceWalletRootSignatureRequest } from "../types"
 import { createSliceWalletCeremonyBroker } from "./broker"
 import type { openSliceWalletCeremonyChannel } from "./popup"
@@ -736,6 +742,123 @@ describe("root signer with a warm dialog", () => {
       warm.ports.port1.close()
       warm.ports.port2.close()
     }
+  })
+
+  /** A root operation that uninstalls one app grant, whole. */
+  const revokingRequest = (() => {
+    const permission: SliceKernelPermissionData = {
+      id: "0xa1000001",
+      policies: [
+        {
+          address: sliceWalletKernelAddresses.scopedCallPolicy,
+          data: "0x01",
+          kind: "call"
+        }
+      ],
+      signer: {
+        address: sliceWalletKernelAddresses.webAuthnSigner,
+        data: "0x1234"
+      }
+    }
+    return {
+      permissionId: permission.id,
+      request: {
+        ...userOperationRequest,
+        userOperation: {
+          ...userOperationRequest.userOperation,
+          callData: encodeKernelCalls(
+            encodeKernelPermissionUninstallCalls(account, permission)
+          )
+        }
+      } satisfies SliceWalletRootSignatureRequest
+    }
+  })()
+
+  it("carries a revoking operation's proofs, signed before its dialog opens", async () => {
+    const host = createHost()
+    const warm = createWarmDialog(host, answerRequest)
+    try {
+      warm.cache.warm(warm.input)
+      const proof = {
+        permissionId: revokingRequest.permissionId,
+        signature: `0x${"33".repeat(64)}`
+      } as const
+      const signGrantRevocationProofs = mock(async () => [proof])
+      const rootSigner = createSliceWalletCeremonyRootSigner({
+        account,
+        ceremonyBroker: createSliceWalletCeremonyBroker(),
+        ceremonyMode: "iframe",
+        chainId: 8453,
+        document: host.document,
+        signGrantRevocationProofs,
+        surfaceCache: warm.cache,
+        window: host.window
+      })
+      await expect(
+        rootSigner(expectedHash, "user_operation", revokingRequest.request)
+      ).resolves.toBe(signature)
+      expect(signGrantRevocationProofs).toHaveBeenCalledWith({
+        callData: revokingRequest.request.userOperation.callData,
+        permissionIds: [revokingRequest.permissionId]
+      })
+      expect(
+        parseSliceWalletCeremonyRootSignRequest(
+          warm.received[1] as SliceWalletProtocolValue
+        ).grantRevocationProofs
+      ).toEqual([proof])
+    } finally {
+      warm.cache.destroy()
+      warm.ports.port1.close()
+      warm.ports.port2.close()
+    }
+  })
+
+  it("asks no proof of an operation that revokes nothing", async () => {
+    const host = createHost()
+    const warm = createWarmDialog(host, answerRequest)
+    try {
+      warm.cache.warm(warm.input)
+      const signGrantRevocationProofs = mock(async () => [])
+      const rootSigner = createSliceWalletCeremonyRootSigner({
+        account,
+        ceremonyBroker: createSliceWalletCeremonyBroker(),
+        ceremonyMode: "iframe",
+        chainId: 8453,
+        document: host.document,
+        signGrantRevocationProofs,
+        surfaceCache: warm.cache,
+        window: host.window
+      })
+      await expect(
+        rootSigner(expectedHash, "user_operation", userOperationRequest)
+      ).resolves.toBe(signature)
+      expect(signGrantRevocationProofs).not.toHaveBeenCalled()
+      expect(
+        parseSliceWalletCeremonyRootSignRequest(
+          warm.received[1] as SliceWalletProtocolValue
+        ).grantRevocationProofs
+      ).toBeUndefined()
+    } finally {
+      warm.cache.destroy()
+      warm.ports.port1.close()
+      warm.ports.port2.close()
+    }
+  })
+
+  it("refuses a revoking operation it can't prove before any dialog opens", async () => {
+    const host = createHost()
+    const rootSigner = createSliceWalletCeremonyRootSigner({
+      account,
+      ceremonyMode: "iframe",
+      chainId: 8453,
+      document: host.document,
+      window: host.window
+    })
+    await expect(
+      rootSigner(expectedHash, "user_operation", revokingRequest.request)
+    ).rejects.toThrow("Revoking a wallet permission needs its key")
+    expect(host.createElement).not.toHaveBeenCalled()
+    expect(host.window.open).not.toHaveBeenCalled()
   })
 
   it("opens a fresh dialog, under a fresh nonce, when the warm one does not match", async () => {

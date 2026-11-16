@@ -648,11 +648,28 @@ export const parseSliceWalletCeremonyRootSignRequest = (
   assertKeys(
     input,
     ["account", "chainId", "nonce", "request", "type", "version"],
-    ["extensionRoute", "surface"]
+    ["extensionRoute", "grantRevocationProofs", "surface"]
   )
   if (input.type !== "slice-wallet:root-sign-request" || input.version !== 1) {
     throw new Error("Root signature request is invalid.")
   }
+  const grantRevocationProofs = (() => {
+    if (input.grantRevocationProofs === undefined) return undefined
+    if (
+      !Array.isArray(input.grantRevocationProofs) ||
+      input.grantRevocationProofs.length === 0 ||
+      input.grantRevocationProofs.length > 16
+    )
+      throw new Error("Root grant revocation proofs are invalid.")
+    return input.grantRevocationProofs.map((value) => {
+      const proof = record(value, "Root grant revocation proof")
+      assertKeys(proof, ["permissionId", "signature"])
+      return {
+        permissionId: hexValue(proof.permissionId, "Revoked permission id", 4),
+        signature: hexValue(proof.signature, "Grant revocation proof", 64)
+      }
+    })
+  })()
   const extensionRoute = (() => {
     if (input.extensionRoute === undefined) return undefined
     return parseSliceWalletExtensionRoute(
@@ -668,6 +685,11 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     return input.surface
   })()
   const request = record(input.request, "Root signature payload")
+  if (
+    request.purpose !== "user_operation" &&
+    grantRevocationProofs !== undefined
+  )
+    throw new Error("Only an operation carries grant revocation proofs.")
   if (request.purpose === "typed_data") {
     assertKeys(request, ["purpose", "source", "typedData"])
     const source = record(request.source, "Root typed-data source")
@@ -802,6 +824,7 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     account: addressValue(input.account, "Root account"),
     chainId: integerValue(input.chainId, "Root chain id"),
     ...(extensionRoute === undefined ? {} : { extensionRoute }),
+    ...(grantRevocationProofs === undefined ? {} : { grantRevocationProofs }),
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     request: {
       purpose: "user_operation",

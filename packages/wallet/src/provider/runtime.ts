@@ -1,23 +1,15 @@
 import {
   type Address,
-  BaseError,
   bytesToHex,
   createPublicClient,
   type Hex,
-  hexToBigInt,
   http,
   isAddressEqual,
-  keccak256,
-  RpcRequestError,
-  type SignableMessage,
-  toHex
+  type SignableMessage
 } from "viem"
 import {
   createBundlerClient,
-  formatUserOperationRequest,
-  getUserOperationHash,
-  type SmartAccount,
-  type UserOperation
+  type SmartAccount
 } from "viem/account-abstraction"
 import { createSliceWalletRegistryClient } from "../browserRegistry"
 import {
@@ -34,10 +26,10 @@ import { createRootSurfaceCache } from "../ceremony/rootSurface"
 import { readSliceWalletDeviceState } from "../deviceApproval"
 import { isSliceWalletExecutionKeyRemovedError } from "../execution/utils/slicePermissionErrors"
 import { acquireSignerFrame } from "../frame/client"
+import { signSliceWalletGrantRevocationProofs } from "../frame/grantRevocationProofs"
 import { createSliceWalletPermissionAccount } from "../permissionAccount"
 import {
   assertSliceWalletAuthorityDeployment,
-  buildSliceWalletPermissionInstallCalls,
   buildSliceWalletPermissionRevocationCalls,
   getSliceWalletChainManifest,
   getSliceWalletP256SignerId,
@@ -76,7 +68,6 @@ import type {
   SliceWalletProviderChainConfig,
   SliceWalletProviderConfig,
   StoredGenericGrant,
-  StoredGenericGrantInstallation,
   StoredGenericGrantRotation
 } from "../types/providerInternal"
 import { createSliceWalletAccountBundler } from "./accountBundler"
@@ -91,18 +82,15 @@ import {
   unauthorizedProviderRequest
 } from "./errors"
 import { revokeSliceWalletGrantState } from "./grantRevocation"
-import { toSliceWalletGenericPermissions } from "./protocol"
 import { forwardSliceWalletRpc, forwardSliceWalletRpcThrough } from "./rpc"
 import {
   clearStoredSliceWalletAccount,
   clearStoredSliceWalletGrant,
   clearStoredSliceWalletGrantRotation,
-  deserializeStoredGenericGrantInstallationUserOperation,
   readStoredSliceWalletAccount,
   readStoredSliceWalletCall,
   readStoredSliceWalletGrant,
   readStoredSliceWalletGrantRotation,
-  serializeStoredGenericGrantInstallationUserOperation,
   storedSliceWalletGrantsMatch,
   writeStoredSliceWalletAccount,
   writeStoredSliceWalletGrant,
@@ -118,52 +106,53 @@ type ActiveWallet = {
   rootAccount: RootAccount
 }
 
+/**
+ * Replaces this browser's grant: authorizes the new one (it installs itself
+ * on first use), journals it, revokes the previous one, then commits the new
+ * one. Declining any step before the commit abandons the replacement and
+ * leaves the previous grant as it was.
+ */
 export const executeSliceWalletGenericGrantReplacement = async <
   Authorization,
   Result
 >({
+  abandonPrepared,
   authorize,
   commit,
   disablePredecessor,
   discardPending,
-  installReplacement,
-  persistPrepared,
-  verifyReplacement
+  persistPrepared
 }: {
+  abandonPrepared: () => Promise<void>
   authorize: () => Promise<Authorization>
   commit: (authorization: Authorization) => Promise<Result>
   disablePredecessor: () => Promise<void>
   discardPending: () => Promise<void>
-  installReplacement: () => Promise<void>
   persistPrepared: (authorization: Authorization) => Promise<void>
-  verifyReplacement: () => Promise<void>
 }) => {
   let prepared = false
   try {
     const authorization = await authorize()
     await persistPrepared(authorization)
     prepared = true
-    await installReplacement()
-    await verifyReplacement()
     await disablePredecessor()
     return await commit(authorization)
   } catch (error) {
-    if (!prepared) {
-      try {
-        await discardPending()
-      } catch (discardError) {
-        throw new AggregateError(
-          [
-            error instanceof Error
-              ? error
-              : new Error("Wallet permission replacement failed."),
-            discardError instanceof Error
-              ? discardError
-              : new Error("Pending wallet permission cleanup failed.")
-          ],
-          "Wallet permission replacement and pending-key cleanup both failed."
-        )
-      }
+    const cleanup = prepared ? abandonPrepared : discardPending
+    try {
+      await cleanup()
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [
+          error instanceof Error
+            ? error
+            : new Error("Wallet permission replacement failed."),
+          cleanupError instanceof Error
+            ? cleanupError
+            : new Error("Pending wallet permission cleanup failed.")
+        ],
+        "Wallet permission replacement and pending-key cleanup both failed."
+      )
     }
     throw error
   }
@@ -174,206 +163,15 @@ const genericGrantRotationPhaseOrder: Record<
   number
 > = {
   prepared: 0,
-  "transport-pending": 1,
-  submitted: 2,
-  installed: 3,
-  "predecessor-disabled": 4,
-  "frame-committed": 5,
-  "active-grant-committed": 6
-}
-
-const definiteBundlerRejectionCodes = new Set([
-  -32500, -32501, -32502, -32503, -32504, -32505, -32506, -32507
-])
-const maximumGenericGrantRebroadcastAttempts = 3
-
-export const isSliceWalletDefiniteBundlerRejection = (error: Error) => {
-  if (!(error instanceof BaseError)) return false
-  const rpcError = error.walk(
-    (cause) => cause instanceof RpcRequestError
-  ) as RpcRequestError | null
-  return (
-    rpcError !== null &&
-    definiteBundlerRejectionCodes.has(rpcError.code) &&
-    !/(already known|already present|mempool|replacement underpriced|underpriced)/i.test(
-      rpcError.details
-    )
-  )
-}
-
-export const getSliceWalletGenericGrantInstallationAction = ({
-  currentNonce,
-  installed,
-  receipt,
-  rotation
-}: {
-  currentNonce: bigint | null
-  installed: boolean
-  receipt: { blockNumber: bigint; success: boolean } | null
-  rotation: StoredGenericGrantRotation
-}): "installed" | "rebroadcast" | "retry" | "submit" | "wait" => {
-  if (installed) return "installed"
-  if (rotation.installation === undefined) {
-    return rotation.phase === "prepared" ? "submit" : "retry"
-  }
-  if (receipt === null) {
-    if (currentNonce === null) return "wait"
-    const recordedNonce = hexToBigInt(rotation.installation.nonce)
-    if (currentNonce === recordedNonce) {
-      return rotation.rebroadcastAttempts >=
-        maximumGenericGrantRebroadcastAttempts
-        ? "retry"
-        : "rebroadcast"
-    }
-    return currentNonce > recordedNonce ? "retry" : "wait"
-  }
-  return "retry"
-}
-
-export const broadcastSliceWalletGenericGrantInstallation = async ({
-  installation,
-  isDefiniteTransportRejection,
-  resetAmbiguous,
-  resetRejected,
-  transport
-}: {
-  installation: StoredGenericGrantInstallation
-  isDefiniteTransportRejection: (error: Error) => boolean
-  resetAmbiguous?: () =>
-    | Promise<StoredGenericGrantRotation>
-    | StoredGenericGrantRotation
-  resetRejected: () =>
-    | Promise<StoredGenericGrantRotation>
-    | StoredGenericGrantRotation
-  transport: (installation: StoredGenericGrantInstallation) => Promise<Hex>
-}) => {
-  try {
-    const transportedHash = await transport(installation)
-    if (
-      transportedHash.toLowerCase() !==
-      installation.userOperationHash.toLowerCase()
-    ) {
-      throw new Error(
-        "Bundler returned a mismatched wallet permission installation hash."
-      )
-    }
-    return transportedHash
-  } catch (error) {
-    if (!(error instanceof Error)) throw error
-    const definite = isDefiniteTransportRejection(error)
-    const reset = definite ? resetRejected : resetAmbiguous
-    if (reset === undefined) throw error
-    try {
-      await reset()
-    } catch (persistenceError) {
-      throw new AggregateError(
-        [error, persistenceError],
-        definite
-          ? "Rejected wallet permission submission could not be reset."
-          : "Ambiguous wallet permission rebroadcast could not be reset."
-      )
-    }
-    throw error
-  }
-}
-
-export const submitSliceWalletGenericGrantInstallation = async <Prepared>({
-  initialRotation,
-  isDefiniteTransportRejection,
-  prepare,
-  setPhase,
-  sign,
-  transport
-}: {
-  initialRotation: StoredGenericGrantRotation
-  isDefiniteTransportRejection: (error: Error) => boolean
-  prepare: () => Promise<Prepared>
-  sign: (prepared: Prepared) => Promise<StoredGenericGrantInstallation>
-  setPhase: (
-    rotation: StoredGenericGrantRotation,
-    phase: StoredGenericGrantRotation["phase"],
-    installation?: StoredGenericGrantInstallation | null
-  ) => Promise<StoredGenericGrantRotation> | StoredGenericGrantRotation
-  transport: (installation: StoredGenericGrantInstallation) => Promise<Hex>
-}) => {
-  const installation = await sign(await prepare())
-  let transportPending: StoredGenericGrantRotation
-  try {
-    transportPending = await setPhase(
-      initialRotation,
-      "transport-pending",
-      installation
-    )
-  } catch (error) {
-    try {
-      await setPhase(initialRotation, "prepared", null)
-    } catch (resetError) {
-      throw new AggregateError(
-        [error, resetError],
-        "Wallet permission pre-transport state could not be reset."
-      )
-    }
-    throw error
-  }
-  await broadcastSliceWalletGenericGrantInstallation({
-    installation,
-    isDefiniteTransportRejection,
-    resetRejected: () => setPhase(transportPending, "prepared", null),
-    transport
-  })
-  return {
-    rotation: await setPhase(transportPending, "submitted", installation)
-  }
-}
-
-const normalizePreparedGenericGrantInstallation = (
-  userOperation: UserOperation<"0.9">
-): UserOperation<"0.9"> => {
-  const {
-    authorization,
-    factory,
-    factoryData,
-    paymaster,
-    paymasterData,
-    paymasterPostOpGasLimit,
-    paymasterVerificationGasLimit,
-    ...base
-  } = userOperation
-  if (authorization !== undefined) {
-    throw new Error(
-      "Generic permission installation does not support EIP-7702 authorization."
-    )
-  }
-  if (
-    paymaster !== undefined &&
-    (paymasterPostOpGasLimit === undefined ||
-      paymasterVerificationGasLimit === undefined)
-  ) {
-    throw new Error(
-      "Prepared wallet permission installation paymaster fields are incomplete."
-    )
-  }
-  return {
-    ...base,
-    ...(factory === undefined
-      ? {}
-      : { factory, factoryData: factoryData ?? "0x" }),
-    ...(paymaster === undefined
-      ? {}
-      : {
-          paymaster,
-          paymasterData: paymasterData ?? "0x",
-          paymasterPostOpGasLimit,
-          paymasterVerificationGasLimit
-        })
-  }
+  "predecessor-disabled": 1,
+  "frame-committed": 2,
+  "active-grant-committed": 3
 }
 
 export const resumeSliceWalletGenericGrantReplacement = async ({
   clearJournal,
   disablePredecessor,
   ensureFrameCommitted,
-  ensureInstalled,
   initialRotation,
   persistActiveGrant,
   setPhase,
@@ -382,9 +180,6 @@ export const resumeSliceWalletGenericGrantReplacement = async ({
   clearJournal: (rotation: StoredGenericGrantRotation) => Promise<void>
   disablePredecessor: (rotation: StoredGenericGrantRotation) => Promise<void>
   ensureFrameCommitted: (rotation: StoredGenericGrantRotation) => Promise<void>
-  ensureInstalled: (
-    rotation: StoredGenericGrantRotation
-  ) => Promise<StoredGenericGrantRotation>
   initialRotation: StoredGenericGrantRotation
   persistActiveGrant: (rotation: StoredGenericGrantRotation) => Promise<void>
   setPhase: (
@@ -393,7 +188,7 @@ export const resumeSliceWalletGenericGrantReplacement = async ({
   ) => Promise<StoredGenericGrantRotation>
   verifyFinalized: (rotation: StoredGenericGrantRotation) => Promise<void>
 }) => {
-  let rotation = await ensureInstalled(initialRotation)
+  let rotation = initialRotation
   if (
     genericGrantRotationPhaseOrder[rotation.phase] <
     genericGrantRotationPhaseOrder["predecessor-disabled"]
@@ -517,17 +312,6 @@ const sessionMatchesGrant = (
   getWalletPolicyHash(session.policy) ===
     getWalletPolicyHash(deserializeWalletPolicyDescriptor(grant.policy))
 
-export const getSliceWalletPendingGrantPermissions = ({
-  pending,
-  rotation
-}: {
-  pending: SliceWalletFrameSession
-  rotation: StoredGenericGrantRotation | null
-}): readonly SliceWalletGenericPermission[] =>
-  rotation !== null && sessionMatchesGrant(pending, rotation.replacement)
-    ? rotation.replacement.permissions
-    : toSliceWalletGenericPermissions(pending.policy)
-
 const createSliceWalletChainRuntime = (
   config: SliceWalletChainRuntimeConfig,
   dependencies: {
@@ -631,6 +415,17 @@ const createSliceWalletChainRuntime = (
       ...(config.prepareRootRequest === undefined
         ? {}
         : { prepareRootRequest: config.prepareRootRequest }),
+      // A revocation of this app's grants carries each one's proof, signed
+      // by its key in the signer frame: no prompt, no request.
+      signGrantRevocationProofs: async ({ callData, permissionIds }) =>
+        signSliceWalletGrantRevocationProofs({
+          account: address,
+          callData,
+          chainId: config.chain.id,
+          frame: await getFrame(),
+          grantKinds: ["generic"],
+          permissionIds
+        }),
       surfaceCache: rootSurface,
       window: browserWindow
     })
@@ -825,25 +620,6 @@ const createSliceWalletChainRuntime = (
         : { defaultPaymasterUrl: config.paymasterUrl }),
       ...(paymasterService === undefined ? {} : { paymasterService })
     })
-
-  const transportGenericGrantInstallation = (
-    bundler: ReturnType<typeof createAccountBundler>,
-    installation: StoredGenericGrantInstallation
-  ) =>
-    bundler.request(
-      {
-        method: "eth_sendUserOperation",
-        params: [
-          formatUserOperationRequest(
-            deserializeStoredGenericGrantInstallationUserOperation(
-              installation.userOperation
-            )
-          ),
-          installation.entryPoint
-        ]
-      },
-      { retryCount: 0 }
-    )
 
   const waitForSuccessfulUserOperation = async (hash: Hex) => {
     const receipt = await receiptClient.waitForUserOperationReceipt({ hash })
@@ -1153,19 +929,22 @@ const createSliceWalletChainRuntime = (
     storage
   })
 
+  /**
+   * Uninstalls a grant where the account holds it, through the root window,
+   * which takes an app's revocation of its own grants only. A grant never
+   * used is not on the chain: deleting its key ends it, so it needs no
+   * operation (a burn of the shared install-nonce key is Slice ID's alone).
+   */
   const uninstallGrant = async (stored: StoredGenericGrant) => {
     const wallet = await requireActiveWallet()
-    const session = toFrameSession(stored)
-    const { calls, revoked } = await buildSliceWalletPermissionRevocationCalls({
-      account: wallet.rootAccount.address,
-      client: publicClient,
-      enableNonce: BigInt(stored.enableNonce),
-      session
-    })
-    if (revoked) return
-    if (calls.length === 0) {
-      throw new Error("Wallet permission revocation produced no calls.")
-    }
+    const { calls, installed } =
+      await buildSliceWalletPermissionRevocationCalls({
+        account: wallet.rootAccount.address,
+        client: publicClient,
+        enableNonce: BigInt(stored.enableNonce),
+        session: toFrameSession(stored)
+      })
+    if (!installed) return
     const hash = await withRootAuthority(wallet, () =>
       createAccountBundler(wallet.rootAccount).sendUserOperation({ calls })
     )
@@ -1216,43 +995,12 @@ const createSliceWalletChainRuntime = (
     return session
   }
 
-  const getPermissionInstallCalls = (session: SliceWalletFrameSession) =>
-    buildSliceWalletPermissionInstallCalls({
-      account: session.account,
-      client: publicClient,
-      session
-    })
-
-  const assertPermissionInstalled = async (
-    session: SliceWalletFrameSession
-  ) => {
-    const verification = await getPermissionInstallCalls(session)
-    if (verification.calls.length !== 0) {
-      throw new Error(
-        "Replacement wallet permission was not installed onchain."
-      )
-    }
-  }
-
   const rotationsMatch = (
     left: StoredGenericGrantRotation,
     right: StoredGenericGrantRotation
   ) =>
     left.version === right.version &&
     left.phase === right.phase &&
-    left.rebroadcastAttempts === right.rebroadcastAttempts &&
-    left.installation?.callDataHash.toLowerCase() ===
-      right.installation?.callDataHash.toLowerCase() &&
-    left.installation?.entryPoint.toLowerCase() ===
-      right.installation?.entryPoint.toLowerCase() &&
-    left.installation?.nonce.toLowerCase() ===
-      right.installation?.nonce.toLowerCase() &&
-    left.installation?.sender.toLowerCase() ===
-      right.installation?.sender.toLowerCase() &&
-    JSON.stringify(left.installation?.userOperation) ===
-      JSON.stringify(right.installation?.userOperation) &&
-    left.installation?.userOperationHash.toLowerCase() ===
-      right.installation?.userOperationHash.toLowerCase() &&
     storedSliceWalletGrantsMatch(left.predecessor, right.predecessor) &&
     storedSliceWalletGrantsMatch(left.replacement, right.replacement)
 
@@ -1275,121 +1023,8 @@ const createSliceWalletChainRuntime = (
 
   const setRotationPhase = (
     rotation: StoredGenericGrantRotation,
-    phase: StoredGenericGrantRotation["phase"],
-    installation:
-      | StoredGenericGrantInstallation
-      | null
-      | undefined = rotation.installation
-  ) => {
-    const base = {
-      predecessor: rotation.predecessor,
-      rebroadcastAttempts:
-        phase === "prepared" ? 0 : rotation.rebroadcastAttempts,
-      replacement: rotation.replacement,
-      version: 1 as const
-    }
-    if (phase === "prepared") {
-      return persistRotation({ ...base, phase })
-    }
-    if (phase === "submitted" || phase === "transport-pending") {
-      if (installation === null || installation === undefined) {
-        throw new Error(
-          "Transport-pending wallet permission state requires installation identity."
-        )
-      }
-      return persistRotation({ ...base, installation, phase })
-    }
-    return persistRotation({
-      ...base,
-      ...(installation === null || installation === undefined
-        ? {}
-        : { installation }),
-      phase
-    })
-  }
-
-  const installPermission = async (
-    session: SliceWalletFrameSession,
-    rotation: StoredGenericGrantRotation
-  ) => {
-    const installation = await getPermissionInstallCalls(session)
-    if (installation.calls.length === 0) {
-      return setRotationPhase(rotation, "installed")
-    }
-    const wallet = await requireActiveWallet()
-    if (wallet.rootAccount.entryPoint.version !== "0.9") {
-      throw new Error(
-        "Generic permission installation requires EntryPoint 0.9."
-      )
-    }
-    const bundler = createAccountBundler(wallet.rootAccount)
-    warmRootSurface(wallet)
-    const submitted = await submitSliceWalletGenericGrantInstallation({
-      initialRotation: rotation,
-      isDefiniteTransportRejection: isSliceWalletDefiniteBundlerRejection,
-      prepare: () =>
-        bundler.prepareUserOperation({
-          calls: installation.calls
-        }) as Promise<UserOperation<"0.9">>,
-      setPhase: setRotationPhase,
-      sign: async (prepared) => {
-        const canonicalPrepared =
-          normalizePreparedGenericGrantInstallation(prepared)
-        const expectedCallData = await wallet.rootAccount.encodeCalls(
-          installation.calls
-        )
-        if (
-          !isAddressEqual(
-            canonicalPrepared.sender,
-            wallet.rootAccount.address
-          ) ||
-          canonicalPrepared.callData.toLowerCase() !==
-            expectedCallData.toLowerCase()
-        ) {
-          throw new Error(
-            "Prepared wallet permission installation identity is invalid."
-          )
-        }
-        const request: UserOperation<"0.9"> = {
-          ...canonicalPrepared,
-          signature:
-            await wallet.rootAccount.signUserOperation(canonicalPrepared)
-        }
-        const userOperation =
-          serializeStoredGenericGrantInstallationUserOperation(request)
-        const replay =
-          deserializeStoredGenericGrantInstallationUserOperation(userOperation)
-        const userOperationHash = getUserOperationHash({
-          chainId: config.chain.id,
-          entryPointAddress: wallet.rootAccount.entryPoint.address,
-          entryPointVersion: "0.9",
-          userOperation: replay
-        })
-        return {
-          callDataHash: keccak256(userOperation.callData),
-          entryPoint:
-            wallet.rootAccount.entryPoint.address.toLowerCase() as Address,
-          nonce: userOperation.nonce,
-          sender: userOperation.sender,
-          userOperation,
-          userOperationHash
-        }
-      },
-      transport: (storedInstallation) =>
-        transportGenericGrantInstallation(bundler, storedInstallation)
-    }).finally(keepRootSurface)
-    const submittedInstallation = submitted.rotation.installation
-    if (submittedInstallation === undefined) {
-      throw new Error(
-        "Submitted wallet permission installation identity is missing."
-      )
-    }
-    await waitForSuccessfulUserOperation(
-      submittedInstallation.userOperationHash
-    )
-    await assertPermissionInstalled(session)
-    return setRotationPhase(submitted.rotation, "installed")
-  }
+    phase: StoredGenericGrantRotation["phase"]
+  ) => persistRotation({ ...rotation, phase })
 
   const toStoredGrant = ({
     enableNonce,
@@ -1453,11 +1088,11 @@ const createSliceWalletChainRuntime = (
     }
   }
 
-  const assertRotationMatchesRequest = (
+  /** Whether a pending replacement grants exactly what is requested now. */
+  const rotationMatchesRequest = (
     rotation: StoredGenericGrantRotation,
     permissions: readonly SliceWalletGenericPermission[],
-    policy: WalletPolicyDescriptor,
-    activeGrant: StoredGenericGrant | null
+    policy: WalletPolicyDescriptor
   ) => {
     const replacementPolicy = deserializeWalletPolicyDescriptor(
       rotation.replacement.policy
@@ -1466,17 +1101,19 @@ const createSliceWalletChainRuntime = (
       ...policy,
       validAfter: replacementPolicy.validAfter
     }
-    if (
-      replacementPolicy.validUntil !== policy.validUntil ||
-      getWalletPolicyHash(replacementPolicy) !==
-        getWalletPolicyHash(requestedWithPinnedActivation) ||
-      JSON.stringify(rotation.replacement.permissions) !==
+    return (
+      replacementPolicy.validUntil === policy.validUntil &&
+      getWalletPolicyHash(replacementPolicy) ===
+        getWalletPolicyHash(requestedWithPinnedActivation) &&
+      JSON.stringify(rotation.replacement.permissions) ===
         JSON.stringify(permissions)
-    ) {
-      throw new Error(
-        "A different generic permission rotation is already pending."
-      )
-    }
+    )
+  }
+
+  const assertRotationMatchesGrant = (
+    rotation: StoredGenericGrantRotation,
+    activeGrant: StoredGenericGrant | null
+  ) => {
     if (
       activeGrant !== null &&
       !storedSliceWalletGrantsMatch(activeGrant, rotation.predecessor) &&
@@ -1488,56 +1125,18 @@ const createSliceWalletChainRuntime = (
     }
   }
 
+  /**
+   * Drops a replacement whose new key the signer frame no longer holds. A
+   * new grant that could have been used (committed in the frame) is revoked
+   * too; before that it never installed, and no one holds its key.
+   */
   const abandonUnavailableRotation = async (
     rotation: StoredGenericGrantRotation
   ) => {
-    let terminal =
-      rotation.phase === "prepared" ||
+    if (
       genericGrantRotationPhaseOrder[rotation.phase] >=
-        genericGrantRotationPhaseOrder.installed
-    if (!terminal && rotation.installation !== undefined) {
-      const installation = rotation.installation
-      let receipt: Awaited<
-        ReturnType<typeof receiptClient.getUserOperationReceipt>
-      > | null = null
-      try {
-        receipt = await receiptClient.getUserOperationReceipt({
-          hash: installation.userOperationHash
-        })
-      } catch {
-        // A transport error cannot prove the recorded operation is terminal.
-      }
-      if (receipt !== null) {
-        if (
-          receipt.userOpHash.toLowerCase() !==
-            installation.userOperationHash.toLowerCase() ||
-          !isAddressEqual(receipt.sender, installation.sender) ||
-          toHex(receipt.nonce).toLowerCase() !==
-            installation.nonce.toLowerCase()
-        ) {
-          throw new Error(
-            "Wallet permission installation receipt identity is invalid."
-          )
-        }
-        terminal = true
-      } else {
-        try {
-          const wallet = await requireActiveWallet()
-          terminal =
-            (await wallet.rootAccount.getNonce()) >
-            hexToBigInt(installation.nonce)
-        } catch {
-          // Without the current nonce, an absent receipt is inconclusive.
-        }
-      }
-    }
-    if (!terminal) {
-      throw new Error(
-        "Submitted wallet permission key is unavailable; installation is still pending."
-      )
-    }
-
-    if (rotation.phase !== "prepared") {
+      genericGrantRotationPhaseOrder["frame-committed"]
+    ) {
       await uninstallGrant(rotation.replacement)
     }
     if (
@@ -1571,6 +1170,35 @@ const createSliceWalletChainRuntime = (
     }
   }
 
+  /**
+   * Drops a replacement that hasn't revoked its predecessor yet: its new key
+   * leaves the frame and the journal is cleared, so the previous grant stays
+   * active and the next request starts anew.
+   */
+  const abandonPreparedRotation = async (
+    rotation: StoredGenericGrantRotation
+  ) => {
+    await (await getFrame()).request({
+      method: "discardSession",
+      params: {
+        account: rotation.replacement.account,
+        chainId: rotation.replacement.chainId,
+        grantKind: "generic"
+      }
+    })
+    if (
+      !clearStoredSliceWalletGrantRotation(
+        storage,
+        rotation.replacement.chainId,
+        rotation.replacement.account
+      )
+    ) {
+      throw new Error(
+        "Wallet permission rotation journal could not be cleared."
+      )
+    }
+  }
+
   const getRotationSession = async (rotation: StoredGenericGrantRotation) => {
     const pending = await getPendingGenericSession()
     if (pending !== null) {
@@ -1590,144 +1218,6 @@ const createSliceWalletChainRuntime = (
     }
     await abandonUnavailableRotation(rotation)
     return null
-  }
-
-  const reconcileRotationInstallation = async (
-    rotation: StoredGenericGrantRotation,
-    session: SliceWalletFrameSession
-  ) => {
-    const installation = await getPermissionInstallCalls(session)
-    let receipt: { blockNumber: bigint; success: boolean } | null = null
-    let currentNonce: bigint | null = null
-    if (rotation.installation !== undefined) {
-      const wallet = await requireActiveWallet()
-      if (
-        !isAddressEqual(
-          rotation.installation.sender,
-          wallet.rootAccount.address
-        ) ||
-        !isAddressEqual(
-          rotation.installation.entryPoint,
-          wallet.rootAccount.entryPoint.address
-        )
-      ) {
-        throw new Error(
-          "Wallet permission installation identity does not match the root account."
-        )
-      }
-      if (installation.calls.length > 0) {
-        const callData = await wallet.rootAccount.encodeCalls(
-          installation.calls
-        )
-        if (
-          keccak256(callData).toLowerCase() !==
-          rotation.installation.callDataHash.toLowerCase()
-        ) {
-          throw new Error(
-            "Wallet permission installation calldata does not match its journal."
-          )
-        }
-      }
-      let result: Awaited<
-        ReturnType<typeof receiptClient.getUserOperationReceipt>
-      > | null = null
-      try {
-        result = await receiptClient.getUserOperationReceipt({
-          hash: rotation.installation.userOperationHash
-        })
-      } catch {
-        // A missing or unavailable receipt cannot prove that submission failed.
-      }
-      if (result !== null) {
-        if (
-          result.userOpHash.toLowerCase() !==
-            rotation.installation.userOperationHash.toLowerCase() ||
-          !isAddressEqual(result.sender, rotation.installation.sender) ||
-          toHex(result.nonce).toLowerCase() !==
-            rotation.installation.nonce.toLowerCase()
-        ) {
-          throw new Error(
-            "Wallet permission installation receipt identity is invalid."
-          )
-        }
-        receipt = {
-          blockNumber: result.receipt.blockNumber,
-          success: result.success
-        }
-      } else if (installation.calls.length > 0) {
-        try {
-          currentNonce = await wallet.rootAccount.getNonce()
-        } catch {
-          // Without the canonical nonce, a recorded operation cannot be
-          // safely replayed or replaced.
-        }
-      }
-    }
-    const action = getSliceWalletGenericGrantInstallationAction({
-      currentNonce,
-      installed: installation.calls.length === 0,
-      receipt,
-      rotation
-    })
-    if (action === "installed") {
-      return genericGrantRotationPhaseOrder[rotation.phase] <
-        genericGrantRotationPhaseOrder.installed
-        ? setRotationPhase(rotation, "installed")
-        : rotation
-    }
-    if (action === "rebroadcast") {
-      const storedInstallation = rotation.installation
-      if (storedInstallation === undefined) {
-        throw new Error(
-          "Replayable wallet permission installation identity is missing."
-        )
-      }
-      const wallet = await requireActiveWallet()
-      const bundler = createAccountBundler(wallet.rootAccount)
-      const replaying = persistRotation({
-        ...rotation,
-        rebroadcastAttempts: rotation.rebroadcastAttempts + 1
-      })
-      const resetAmbiguous =
-        replaying.rebroadcastAttempts >= maximumGenericGrantRebroadcastAttempts
-          ? () => setRotationPhase(replaying, "prepared", null)
-          : null
-      await broadcastSliceWalletGenericGrantInstallation({
-        installation: storedInstallation,
-        isDefiniteTransportRejection: isSliceWalletDefiniteBundlerRejection,
-        ...(resetAmbiguous === null ? {} : { resetAmbiguous }),
-        resetRejected: () => setRotationPhase(replaying, "prepared", null),
-        transport: (candidate) =>
-          transportGenericGrantInstallation(bundler, candidate)
-      })
-      const submitted = setRotationPhase(
-        replaying,
-        "submitted",
-        storedInstallation
-      )
-      await waitForSuccessfulUserOperation(storedInstallation.userOperationHash)
-      await assertPermissionInstalled(session)
-      return setRotationPhase(submitted, "installed")
-    }
-    if (action === "wait") {
-      if (receipt?.success) {
-        throw new Error(
-          "Wallet permission installation succeeded but is not yet observable onchain."
-        )
-      }
-      if (receipt !== null) {
-        throw new Error(
-          "Wallet permission installation failure is not yet finalized."
-        )
-      }
-      throw new Error(
-        "Wallet permission installation is pending; a duplicate was not submitted."
-      )
-    }
-    if (action === "retry") {
-      rotation = setRotationPhase(rotation, "prepared", null)
-    }
-    return installPermission(session, rotation)
   }
 
   const ensureRotationFrameCommitted = async (
@@ -1792,13 +1282,25 @@ const createSliceWalletChainRuntime = (
   ) => {
     const session = await getRotationSession(initialRotation)
     if (session === null) return null
+    let rotation = initialRotation
+    if (rotation.phase === "prepared") {
+      // Nothing is irreversible yet: a declined revocation drops the
+      // replacement and leaves the previous grant as it was.
+      try {
+        await uninstallGrant(rotation.predecessor)
+      } catch (error) {
+        await abandonPreparedRotation(rotation)
+        throw error
+      }
+      rotation = setRotationPhase(rotation, "predecessor-disabled")
+    }
     const finalized = await resumeSliceWalletGenericGrantReplacement({
-      clearJournal: async (rotation) => {
+      clearJournal: async (pending) => {
         if (
           !clearStoredSliceWalletGrantRotation(
             storage,
-            rotation.replacement.chainId,
-            rotation.replacement.account
+            pending.replacement.chainId,
+            pending.replacement.account
           )
         ) {
           throw new Error(
@@ -1806,31 +1308,26 @@ const createSliceWalletChainRuntime = (
           )
         }
       },
-      disablePredecessor: (rotation) => uninstallGrant(rotation.predecessor),
-      ensureFrameCommitted: (rotation) =>
-        ensureRotationFrameCommitted(frame, rotation),
-      ensureInstalled: async (rotation) => {
-        const installed = await reconcileRotationInstallation(rotation, session)
-        await assertPermissionInstalled(session)
-        return installed
+      disablePredecessor: (pending) => uninstallGrant(pending.predecessor),
+      ensureFrameCommitted: (pending) =>
+        ensureRotationFrameCommitted(frame, pending),
+      initialRotation: rotation,
+      persistActiveGrant: async (pending) => {
+        persistAndVerifyActiveGrant(pending.replacement)
       },
-      initialRotation,
-      persistActiveGrant: async (rotation) => {
-        persistAndVerifyActiveGrant(rotation.replacement)
-      },
-      setPhase: async (rotation, phase) => setRotationPhase(rotation, phase),
-      verifyFinalized: async (rotation) => {
+      setPhase: async (pending, phase) => setRotationPhase(pending, phase),
+      verifyFinalized: async (pending) => {
         const committed = await getCurrentGenericSession()
         const activeGrant = readStoredSliceWalletGrant(
           storage,
-          rotation.replacement.chainId,
-          rotation.replacement.account
+          pending.replacement.chainId,
+          pending.replacement.account
         )
         if (
           committed === null ||
-          !sessionMatchesGrant(committed, rotation.replacement) ||
+          !sessionMatchesGrant(committed, pending.replacement) ||
           activeGrant === null ||
-          !storedSliceWalletGrantsMatch(activeGrant, rotation.replacement)
+          !storedSliceWalletGrantsMatch(activeGrant, pending.replacement)
         ) {
           throw new Error(
             "Wallet permission rotation finalization is incomplete."
@@ -1955,20 +1452,23 @@ const createSliceWalletChainRuntime = (
       wallet.rootAccount.address
     )
     if (existingRotation !== null) {
-      assertRotationMatchesRequest(
-        existingRotation,
-        permissions,
-        policy,
-        previous
-      )
-      return finishRotation(await getFrame(), existingRotation).then(
-        (grant) =>
-          grant ??
-          createGrant(
-            { permissions, policy },
-            { ...options, reuseMatching: false }
-          )
-      )
+      assertRotationMatchesGrant(existingRotation, previous)
+      if (rotationMatchesRequest(existingRotation, permissions, policy))
+        return finishRotation(await getFrame(), existingRotation).then(
+          (grant) =>
+            grant ??
+            createGrant(
+              { permissions, policy },
+              { ...options, reuseMatching: false }
+            )
+        )
+      // Another replacement is pending. One that hasn't revoked its
+      // predecessor yet is dropped; one past that is finished first. This
+      // request then starts from what remains.
+      if (existingRotation.phase === "prepared")
+        await abandonPreparedRotation(existingRotation)
+      else await finishRotation(await getFrame(), existingRotation)
+      return createGrant({ permissions, policy }, options)
     }
     if (options.reuseMatching === true && previous !== null) {
       const previousPolicy = deserializeWalletPolicyDescriptor(previous.policy)
@@ -2049,6 +1549,10 @@ const createSliceWalletChainRuntime = (
     ) {
       let rotation: StoredGenericGrantRotation | null = null
       return executeSliceWalletGenericGrantReplacement({
+        abandonPrepared: async () => {
+          if (rotation === null) return discardPending()
+          await abandonPreparedRotation(rotation)
+        },
         authorize,
         commit: async () => {
           if (rotation === null) {
@@ -2070,17 +1574,10 @@ const createSliceWalletChainRuntime = (
           rotation = setRotationPhase(rotation, "predecessor-disabled")
         },
         discardPending,
-        installReplacement: async () => {
-          if (rotation === null) {
-            throw new Error("Wallet permission rotation was not prepared.")
-          }
-          rotation = await reconcileRotationInstallation(rotation, session)
-        },
         persistPrepared: async (authorization) => {
           const prepared = {
             phase: "prepared",
             predecessor: previous,
-            rebroadcastAttempts: 0,
             replacement: toStoredGrant({
               enableNonce: authorization.enableNonce,
               enableSignature: authorization.enableSignature,
@@ -2099,8 +1596,7 @@ const createSliceWalletChainRuntime = (
             )
             throw error
           }
-        },
-        verifyReplacement: () => assertPermissionInstalled(session)
+        }
       })
     }
     try {
@@ -2115,30 +1611,10 @@ const createSliceWalletChainRuntime = (
   const getGrants = async (): Promise<
     readonly SliceWalletPermissionGrant[]
   > => {
+    // A pending replacement installs only on its first use, after it
+    // commits: until then the stored grant is the only one.
     const grant = await hydrateGrant()
-    if (grant === null) return []
-    const pending = await getPendingGenericSession()
-    if (pending === null) return [toPublicGrant(grant.stored)]
-    try {
-      await assertPermissionInstalled(pending)
-    } catch {
-      return [toPublicGrant(grant.stored)]
-    }
-    const rotation = readStoredSliceWalletGrantRotation(
-      storage,
-      config.chain.id,
-      grant.stored.account
-    )
-    const replacement = toStoredGrant({
-      enableNonce: rotation?.replacement.enableNonce ?? "0",
-      enableSignature: "0x",
-      permissions: getSliceWalletPendingGrantPermissions({
-        pending,
-        rotation
-      }),
-      session: pending
-    })
-    return [toPublicGrant(grant.stored), toPublicGrant(replacement)]
+    return grant === null ? [] : [toPublicGrant(grant.stored)]
   }
 
   const rotateGrant = async (permissionId: Hex) => {

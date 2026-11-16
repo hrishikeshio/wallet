@@ -9,6 +9,7 @@ import type {
   WalletGrantKind
 } from "../protocol/index"
 import type { WalletCall, WalletPolicyDescriptor } from "../protocol/policy"
+import type { SliceWalletGrantRevocationProof } from "./ceremony"
 
 /** Frame-internal record. It must never cross the parent protocol. */
 export type SliceWalletStoredSession = {
@@ -251,6 +252,22 @@ export type SliceWalletFrameRequest =
       }
       version: 1
     }
+  | {
+      id: string
+      /**
+       * The proof that this app holds the grant an operation revokes: the
+       * session key, committed or pending under `session`, signs the message
+       * the frame builds from that session and `callData`. Answers
+       * `{ permissionId, signature }`.
+       */
+      method: "signGrantRevocationProof"
+      params: {
+        callData: Hex
+        permissionId: Hex
+        session: SliceWalletFrameSessionKey
+      }
+      version: 1
+    }
 
 export type SliceWalletUnsignedUserOperation = {
   callData: Hex
@@ -296,6 +313,7 @@ export type SliceWalletFrameResponse =
             signature: Hex
             userOperationHash: Hex
           }
+        | SliceWalletGrantRevocationProof
         | null
       version: 1
     }

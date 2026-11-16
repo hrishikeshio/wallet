@@ -305,10 +305,24 @@ export type SliceWalletExtensionRoute = {
   version: 1
 }
 
+/**
+ * A grant's own session key vouching for its revocation in the operation it
+ * comes with (`getSliceWalletGrantRevocationProofMessage`): 64 bytes, `r ‖ s`.
+ */
+export type SliceWalletGrantRevocationProof = {
+  permissionId: Hex
+  signature: Hex
+}
+
 export type SliceWalletCeremonyRootSignRequest = {
   account: Address
   chainId: number
   extensionRoute?: SliceWalletExtensionRoute
+  /**
+   * For an operation that revokes app grants: each grant's proof that the
+   * app holds its key. The root window refuses a revocation without one.
+   */
+  grantRevocationProofs?: readonly SliceWalletGrantRevocationProof[]
   nonce: Hex
   request: SliceWalletRootSignatureRequest
   surface?: "checkout_frame"
@@ -411,6 +425,16 @@ export type CreateSliceWalletCeremonyRootSignerParameters = {
     purpose: SliceWalletRootSignatureRequest["purpose"]
     request: SliceWalletRootSignatureRequest
   }) => Promise<SliceWalletExtensionRoute | null>
+  /**
+   * Signs, with each grant's own session key, the proof the root window
+   * takes for an operation that revokes app grants
+   * (`signGrantRevocationProof` of the signer frame). Called only for such an
+   * operation, before its window opens.
+   */
+  signGrantRevocationProofs?: (input: {
+    callData: Hex
+    permissionIds: readonly Hex[]
+  }) => Promise<readonly SliceWalletGrantRevocationProof[]>
   /** Supplies a warm hosted dialog; popups and inline frames never use it. */
   surfaceCache?: SliceWalletRootSurfaceCache
   timeoutMs?: number
@@ -425,6 +449,7 @@ export type CreateSliceWalletCeremonyKernelAccountParameters = Omit<
   ceremonyMode?: SliceWalletCeremonyMode
   document?: Document
   prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]
+  signGrantRevocationProofs?: CreateSliceWalletCeremonyRootSignerParameters["signGrantRevocationProofs"]
   surfaceCache?: SliceWalletRootSurfaceCache
   window: Window
 }

@@ -463,6 +463,19 @@ export const parseSliceWalletFrameRequest = (
       version: 1
     }
   }
+  if (method === "signGrantRevocationProof") {
+    assertKeys(params, ["callData", "permissionId", "session"])
+    return {
+      id,
+      method,
+      params: {
+        callData: hexValue(params.callData, "Revoking call data"),
+        permissionId: hexValue(params.permissionId, "Revoked permission id"),
+        session: parseSessionKey(params.session)
+      },
+      version: 1
+    }
+  }
   if (method === "signScopedUserOperation") {
     assertKeys(params, ["session", "userOperation"])
     return {

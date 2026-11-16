@@ -1,0 +1,307 @@
+import { describe, expect, test } from "bun:test"
+import {
+  type Address,
+  bytesToBigInt,
+  bytesToHex,
+  encodeFunctionData,
+  type Hex,
+  hexToBytes
+} from "viem"
+import {
+  assertSliceWalletAppAccountCalls,
+  getSliceWalletGrantRevocationProofMessage,
+  readSliceWalletGrantRevocation,
+  SliceWalletAppAccountCallError
+} from "./appAccountCalls"
+import { sliceWalletKernelAddresses } from "./protocol/index"
+import {
+  encodeKernelPermissionUninstallCalls,
+  getKernelPermissionInstalls,
+  kernelValidationManagementAbi
+} from "./protocol/kernel"
+import { normalizeSliceWalletP256Signature } from "./protocol/p256Server"
+import type { SliceKernelPermissionData } from "./protocol/types/kernel"
+
+type Call = { data: Hex; to: Address; value: bigint }
+
+const account = "0x00000000000000000000000000000000000000aa" as Address
+const recipient = "0x00000000000000000000000000000000000000bb" as Address
+const chainId = 8453
+/** Stands for an operation's call data, which the proofs bind. */
+const callDataOf = (calls: readonly Call[]) =>
+  bytesToHex(
+    new TextEncoder().encode(
+      JSON.stringify(calls, (_, v) =>
+        typeof v === "bigint" ? v.toString() : v
+      )
+    )
+  )
+
+/** A grant's session key, as the app's signer frame holds it. */
+const sessionKey = async () => {
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"]
+  )
+  const raw = new Uint8Array(
+    await crypto.subtle.exportKey("raw", pair.publicKey)
+  )
+  return {
+    coordinates: [
+      bytesToBigInt(raw.slice(1, 33)),
+      bytesToBigInt(raw.slice(33))
+    ] as const,
+    sign: async (message: Hex) => {
+      const bytes = hexToBytes(message)
+      const copy = new Uint8Array(new ArrayBuffer(bytes.length))
+      copy.set(bytes)
+      return normalizeSliceWalletP256Signature(
+        await crypto.subtle.sign(
+          { hash: "SHA-256", name: "ECDSA" },
+          pair.privateKey,
+          copy
+        )
+      )
+    }
+  }
+}
+
+const permission = (
+  id: Hex,
+  policies: readonly Address[],
+  signer: Address = sliceWalletKernelAddresses.webAuthnSigner
+) =>
+  ({
+    id,
+    policies: policies.map((address, index) => ({
+      address,
+      data: `0x0${index + 1}` as Hex
+    })),
+    signer: { address: signer, data: "0x1234" }
+  }) as unknown as SliceKernelPermissionData
+
+const grant = permission("0xa1000001", [
+  sliceWalletKernelAddresses.scopedCallPolicy,
+  sliceWalletKernelAddresses.rateLimitPolicy
+])
+const checkoutGrant = permission(
+  "0xa1000002",
+  [sliceWalletKernelAddresses.scopedCallPolicy],
+  sliceWalletKernelAddresses.cosignedCheckoutSigner
+)
+const device = permission("0xd1000001", [sliceWalletKernelAddresses.sudoPolicy])
+const recovery = permission(
+  "0xc1000001",
+  [sliceWalletKernelAddresses.timelockPolicy],
+  sliceWalletKernelAddresses.weightedEcdsaSigner
+)
+
+/** A chain holding `installed`, each permission's signer keeping `keys`. */
+const chain = (
+  installed: readonly SliceKernelPermissionData[],
+  keys: Record<string, readonly [bigint, bigint]>
+) => {
+  const state = { reads: 0 }
+  const client = {
+    multicall: async ({
+      contracts
+    }: {
+      contracts: readonly {
+        address: Address
+        args: readonly unknown[]
+        functionName: string
+      }[]
+    }) => {
+      state.reads += 1
+      return contracts.map(({ address, args, functionName }) => {
+        if (functionName === "validationInfo") {
+          const id = `0x${(args[0] as Hex).slice(4, 12)}`
+          const held = installed.find(
+            (candidate) => candidate.id.toLowerCase() === id.toLowerCase()
+          )
+          return {
+            result: {
+              installed: held !== undefined,
+              nonce: 0,
+              policies: held?.policies.map((policy) => policy.address) ?? [],
+              scopedExecutionHook: account,
+              signer:
+                held?.signer.address ??
+                "0x0000000000000000000000000000000000000000"
+            },
+            status: "success"
+          }
+        }
+        const id = (args[0] as Hex).slice(0, 10).toLowerCase()
+        const held = installed.find(
+          (candidate) =>
+            candidate.id.toLowerCase() === id &&
+            candidate.signer.address.toLowerCase() === address.toLowerCase()
+        )
+        const key = keys[id]
+        return held === undefined || key === undefined
+          ? { result: [0n, 0n, account, false], status: "success" }
+          : { result: [...key, account, true], status: "success" }
+      })
+    }
+  }
+  return { client: client as never, state }
+}
+
+/** An operation of `calls`, with each grant's proof from `signers`. */
+const operation = async (
+  calls: readonly Call[],
+  signers: Record<string, { sign: (message: Hex) => Promise<Hex> }> = {}
+) => {
+  const callData = callDataOf(calls)
+  const proofs = await Promise.all(
+    Object.entries(signers).map(async ([permissionId, signer]) => ({
+      permissionId: permissionId as Hex,
+      signature: await signer.sign(
+        getSliceWalletGrantRevocationProofMessage({
+          account,
+          callData,
+          chainId,
+          permissionId: permissionId as Hex
+        })
+      )
+    }))
+  )
+  return { callData, calls, proofs }
+}
+
+const check = (
+  op: Awaited<ReturnType<typeof operation>>,
+  setup: ReturnType<typeof chain>
+) =>
+  assertSliceWalletAppAccountCalls({
+    account,
+    callData: op.callData,
+    calls: op.calls,
+    chainId,
+    client: setup.client,
+    proofs: op.proofs
+  })
+
+const refused = (promise: Promise<unknown>) =>
+  expect(promise).rejects.toBeInstanceOf(SliceWalletAppAccountCallError)
+
+const uninstallsOf = (target: SliceKernelPermissionData) =>
+  encodeKernelPermissionUninstallCalls(account, target) as readonly Call[]
+
+describe("an app's calls on the account", () => {
+  test("calls to anything else are not the rule's, and read nothing", async () => {
+    const setup = chain([], {})
+    await check(
+      await operation([{ data: "0x", to: recipient, value: 1n }]),
+      setup
+    )
+    expect(setup.state.reads).toBe(0)
+  })
+
+  test("an app revokes the grants whose keys it holds, in one read", async () => {
+    const [webAuthn, checkout] = await Promise.all([sessionKey(), sessionKey()])
+    const setup = chain([grant, checkoutGrant], {
+      [checkoutGrant.id]: checkout.coordinates,
+      [grant.id]: webAuthn.coordinates
+    })
+    const calls = [
+      { data: "0x" as Hex, to: recipient, value: 0n },
+      ...uninstallsOf(grant),
+      ...uninstallsOf(checkoutGrant)
+    ]
+    expect(
+      readSliceWalletGrantRevocation({ account, calls })?.map(({ id }) => id)
+    ).toEqual([grant.id, checkoutGrant.id])
+    await check(
+      await operation(calls, {
+        [checkoutGrant.id]: checkout,
+        [grant.id]: webAuthn
+      }),
+      setup
+    )
+    expect(setup.state.reads).toBe(1)
+  })
+
+  test("no proof, another key's, or a proof of other calls is refused", async () => {
+    const [held, stranger] = await Promise.all([sessionKey(), sessionKey()])
+    const setup = chain([grant], { [grant.id]: held.coordinates })
+    const calls = uninstallsOf(grant)
+    await refused(check(await operation(calls), setup))
+    await refused(
+      check(await operation(calls, { [grant.id]: stranger }), setup)
+    )
+    const proven = await operation(calls, { [grant.id]: held })
+    const other = await operation([
+      ...calls,
+      { data: "0x", to: recipient, value: 1n }
+    ])
+    await refused(check({ ...other, proofs: proven.proofs }, setup))
+  })
+
+  test("never leave a grant with fewer policies, nor touch another kind of permission", async () => {
+    const key = await sessionKey()
+    const keys = {
+      [device.id]: key.coordinates,
+      [grant.id]: key.coordinates,
+      [recovery.id]: key.coordinates
+    }
+    const setup = chain([grant, device, recovery], keys)
+    const [firstPolicy, , signer] = uninstallsOf(grant)
+    if (firstPolicy === undefined || signer === undefined)
+      throw new Error("Expected the grant's uninstalls.")
+    const signers = { [grant.id]: key }
+    await refused(check(await operation([firstPolicy], signers), setup))
+    await refused(check(await operation([firstPolicy, signer], signers), setup))
+    await refused(
+      check(await operation(uninstallsOf(device), { [device.id]: key }), setup)
+    )
+    await refused(
+      check(
+        await operation(uninstallsOf(recovery), { [recovery.id]: key }),
+        setup
+      )
+    )
+    // A grant the chain doesn't hold: an unused grant ends with its key.
+    await refused(
+      check(await operation(uninstallsOf(grant), signers), chain([], keys))
+    )
+  })
+
+  test("refuse installs, burns of the shared key, and calls on the root or modules", async () => {
+    const setup = chain([grant], {})
+    const calls: readonly Call[] = [
+      {
+        data: encodeFunctionData({
+          abi: kernelValidationManagementAbi,
+          args: [getKernelPermissionInstalls(grant)],
+          functionName: "installModule"
+        } as never),
+        to: account,
+        value: 0n
+      },
+      {
+        data: encodeFunctionData({
+          abi: kernelValidationManagementAbi,
+          args: [0n, 5n],
+          functionName: "setNonce"
+        }),
+        to: account,
+        value: 0n
+      },
+      {
+        data: "0x8a91b0e3",
+        to: sliceWalletKernelAddresses.weightedValidator,
+        value: 0n
+      },
+      { data: "0x", to: sliceWalletKernelAddresses.timelockPolicy, value: 0n }
+    ]
+    for (const call of calls) {
+      expect(
+        readSliceWalletGrantRevocation({ account, calls: [call] })
+      ).toBeNull()
+      await refused(check(await operation([call]), setup))
+    }
+  })
+})

@@ -35,6 +35,7 @@ export const createSliceWalletCeremonyKernelAccount = async ({
   index,
   initConfig,
   prepareRootRequest,
+  signGrantRevocationProofs,
   surfaceCache,
   window
 }: CreateSliceWalletCeremonyKernelAccountParameters) => {
@@ -56,6 +57,9 @@ export const createSliceWalletCeremonyKernelAccount = async ({
     chainId,
     document,
     prepareRequest: prepareRootRequest,
+    ...(signGrantRevocationProofs === undefined
+      ? {}
+      : { signGrantRevocationProofs }),
     ...(surfaceCache === undefined ? {} : { surfaceCache }),
     window
   })

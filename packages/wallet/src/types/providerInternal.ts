@@ -47,81 +47,23 @@ export type StoredGenericGrant = Omit<SliceWalletPermissionGrant, "version"> & {
   signerId: Address
 }
 
+/**
+ * Where a replacement of this browser's grant stands: the new grant is
+ * authorized (it installs itself on first use), the previous one revoked,
+ * the signer frame committed to the new key, and the new grant active.
+ */
 export type StoredGenericGrantRotationPhase =
   | "prepared"
-  | "transport-pending"
-  | "submitted"
-  | "installed"
   | "predecessor-disabled"
   | "frame-committed"
   | "active-grant-committed"
 
-type StoredGenericGrantInstallationUserOperationBase = {
-  callData: Hex
-  callGasLimit: Hex
-  maxFeePerGas: Hex
-  maxPriorityFeePerGas: Hex
-  nonce: Hex
-  preVerificationGas: Hex
-  sender: Address
-  signature: Hex
-  verificationGasLimit: Hex
-}
-
-export type StoredGenericGrantInstallationUserOperation =
-  StoredGenericGrantInstallationUserOperationBase &
-    (
-      | { factory?: never; factoryData?: never }
-      | { factory: Address; factoryData: Hex }
-    ) &
-    (
-      | {
-          paymaster?: never
-          paymasterData?: never
-          paymasterPostOpGasLimit?: never
-          paymasterVerificationGasLimit?: never
-        }
-      | {
-          paymaster: Address
-          paymasterData: Hex
-          paymasterPostOpGasLimit: Hex
-          paymasterVerificationGasLimit: Hex
-        }
-    )
-
-export type StoredGenericGrantInstallation = {
-  callDataHash: Hex
-  entryPoint: Address
-  nonce: Hex
-  sender: Address
-  userOperation: StoredGenericGrantInstallationUserOperation
-  userOperationHash: Hex
-}
-
-type StoredGenericGrantRotationBase = {
+export type StoredGenericGrantRotation = {
+  phase: StoredGenericGrantRotationPhase
   predecessor: StoredGenericGrant
-  rebroadcastAttempts: number
   replacement: StoredGenericGrant
   version: 1
 }
-
-export type StoredGenericGrantRotation =
-  | (StoredGenericGrantRotationBase & {
-      installation?: never
-      phase: "prepared"
-    })
-  | (StoredGenericGrantRotationBase & {
-      installation: StoredGenericGrantInstallation
-      phase: "submitted" | "transport-pending"
-    })
-  | (StoredGenericGrantRotationBase & {
-      installation?: StoredGenericGrantInstallation
-      phase:
-        | "active-grant-committed"
-        | "frame-committed"
-        | "installed"
-        | "predecessor-disabled"
-    })
 
 export type StoredWalletCall = {
   chainId: number

@@ -1,6 +1,7 @@
 export * from "./account"
 export * from "./accountActivity"
 export * from "./accountTarget"
+export * from "./appAccountCalls"
 export * from "./assetReads"
 export { createSliceWalletRegistryClient } from "./browserRegistry"
 export * from "./ceremony/accountClient"
@@ -32,6 +33,7 @@ export {
   SliceWalletFrameRequestError
 } from "./frame/client"
 export * from "./frame/controller"
+export * from "./frame/grantRevocationProofs"
 export * from "./frame/protocol"
 export * from "./frame/sessionStore"
 export * from "./p256"

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { type Address, type Hex, hexToBytes, stringToBytes } from "viem"
+import { getSliceWalletGrantRevocationProofMessage } from "../appAccountCalls"
 import { parseSliceWalletBridgeGrantProofResponse } from "../ceremony/protocol"
 import {
   createSliceCheckoutPolicyDescriptor,
@@ -1383,6 +1384,104 @@ describe("isolated signer-frame controller", () => {
     expect(await revoked).toMatchObject({
       id: "revoke",
       result: expect.stringMatching(/^0x[0-9a-f]{128}$/)
+    })
+    detach()
+  })
+
+  test("signs a revocation proof only for this app's own session, over a message it builds", async () => {
+    const parent = new MessageChannel()
+    const window = new MockMessageWindow(parent.port1)
+    const store = new MemorySessionStore()
+    const detach = attachSliceWalletSignerFrame({
+      decodeScopedCalls: () => [],
+      now: () => 100,
+      selfOrigin: "https://id.slice.so",
+      sessionStore: store,
+      validateCheckoutCalls: () => {},
+      window
+    })
+    const connection = new MessageChannel()
+    const connected = receive(connection.port1)
+    window.dispatch({
+      data: { id: "connect", method: "connect", version: 1 },
+      origin: "https://app.example",
+      ports: [connection.port2],
+      source: parent.port1
+    })
+    await connected
+    const created = receive(connection.port1)
+    connection.port1.postMessage({
+      id: "create",
+      method: "createSession",
+      params: {
+        policy: createSliceStoreManagementPolicyDescriptor({
+          account,
+          chainId: 8453,
+          expiresAt: 1_000,
+          startsAt: 90
+        })
+      },
+      version: 1
+    } satisfies SliceWalletProtocolValue)
+    await created
+    const session = [...store.pending.values()][0]?.session
+    if (session === undefined) throw new Error("Missing pending session.")
+    const callData = `0x${"ab".repeat(68)}` as Hex
+    const request = (id: string, permissionId: Hex) => {
+      const answer = receive(connection.port1)
+      connection.port1.postMessage({
+        id,
+        method: "signGrantRevocationProof",
+        params: {
+          callData,
+          permissionId,
+          session: { account, chainId: 8453, grantKind: "management" }
+        },
+        version: 1
+      } satisfies SliceWalletProtocolValue)
+      return answer
+    }
+
+    // A pending session, and the same one committed, without a passkey.
+    for (const step of ["pending", "committed"]) {
+      if (step === "committed") {
+        const committed = receive(connection.port1)
+        connection.port1.postMessage({
+          id: "commit",
+          method: "commitSession",
+          params: { account, chainId: 8453, grantKind: "management" },
+          version: 1
+        } satisfies SliceWalletProtocolValue)
+        await committed
+      }
+      const answer = await request(step, session.permissionId)
+      const proof = answer !== null && "result" in answer ? answer.result : null
+      if (
+        proof === null ||
+        typeof proof !== "object" ||
+        !("signature" in proof)
+      )
+        throw new Error("Missing revocation proof.")
+      expect(proof).toMatchObject({ permissionId: session.permissionId })
+      expect(
+        await verifySliceWalletP256({
+          message: hexToBytes(
+            getSliceWalletGrantRevocationProofMessage({
+              account,
+              callData,
+              chainId: 8453,
+              permissionId: session.permissionId
+            })
+          ),
+          publicKey: session.publicKey,
+          signature: proof.signature
+        })
+      ).toBe(true)
+    }
+
+    // A permission this app doesn't hold gets no proof.
+    expect(await request("other", "0xdeadbeef")).toMatchObject({
+      error: { message: "This app holds no such wallet permission." }
     })
     detach()
   })

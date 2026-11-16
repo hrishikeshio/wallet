@@ -1,4 +1,29 @@
 import { describe, expect, mock, test } from "bun:test"
+import {
+  type Address,
+  bytesToHex,
+  decodeFunctionData,
+  hexToBigInt,
+  hexToBytes,
+  keccak256,
+  slice,
+  toHex,
+  zeroAddress
+} from "viem"
+import {
+  assertSliceWalletAppAccountCalls,
+  getSliceWalletGrantRevocationProofMessage,
+  readSliceWalletGrantRevocation
+} from "../appAccountCalls"
+import { signSliceWalletP256 } from "../p256"
+import {
+  buildSliceWalletPermissionRevocationCalls,
+  encodeSliceWalletPermissionInstallCall,
+  getSliceWalletP256SignerId,
+  getWalletPermissionId,
+  type SliceWalletFrameSession
+} from "../protocol/index"
+import { kernelValidationManagementAbi } from "../protocol/kernel"
 import { revokeSliceWalletGrantState } from "./grantRevocation"
 
 describe("wallet grant revocation state", () => {
@@ -53,5 +78,149 @@ describe("wallet grant revocation state", () => {
       })
     ).resolves.toBeUndefined()
     expect(clearStored).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("the revocation the provider sends", () => {
+  const account = "0x00000000000000000000000000000000000000aa" as const
+  const recipient = "0x00000000000000000000000000000000000000bb" as const
+  const chainId = 8453
+  const policy = {
+    account,
+    calls: [
+      {
+        parameterRules: [],
+        selector: "0x00000000",
+        target: recipient,
+        valueLimit: 1n
+      }
+    ],
+    chainId,
+    grantKind: "generic",
+    rateLimit: { count: 1, intervalSec: 3600 },
+    validAfter: 1_800_000_000,
+    validUntil: 1_800_003_600,
+    version: 1
+  } as const
+
+  /** A grant whose session key this test holds, as the signer frame does. */
+  const grantKey = async () => {
+    const keys = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      true,
+      ["sign", "verify"]
+    )
+    const publicKey = bytesToHex(
+      new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey))
+    )
+    const signerId = getSliceWalletP256SignerId(publicKey)
+    const session: SliceWalletFrameSession = {
+      account,
+      chainId,
+      expiresAt: policy.validUntil,
+      grantKind: "generic",
+      permissionId: getWalletPermissionId(policy, signerId),
+      policy,
+      publicKey,
+      signerId
+    }
+    return { privateKey: keys.privateKey, publicKey, session }
+  }
+
+  /** A chain holding the grant (or not), its key where its signer keeps it. */
+  const chain = (session: SliceWalletFrameSession, installed: boolean) => {
+    // The modules the grant installs, in install order, read from its install.
+    const { args } = decodeFunctionData({
+      abi: kernelValidationManagementAbi,
+      data: encodeSliceWalletPermissionInstallCall(session).data
+    })
+    const installs = args[0] as readonly {
+      module: Address
+      moduleType: bigint
+    }[]
+    const policies = installs
+      .filter(({ moduleType }) => moduleType === 5n)
+      .map(({ module }) => module)
+    const signer = installs.find(({ moduleType }) => moduleType === 6n)?.module
+    const x = hexToBigInt(slice(session.publicKey, 1, 33))
+    const y = hexToBigInt(slice(session.publicKey, 33))
+    return {
+      getCode: async () => "0x1234",
+      multicall: async ({
+        allowFailure,
+        contracts
+      }: {
+        allowFailure: boolean
+        contracts: readonly { functionName: string }[]
+      }) =>
+        contracts.map(({ functionName }) => {
+          const result =
+            functionName === "nonce"
+              ? 4n
+              : functionName === "isModuleInstalled"
+                ? installed
+                : functionName === "webAuthnSignerStorage"
+                  ? [x, y]
+                  : functionName === "configuration"
+                    ? [0n, 0n, zeroAddress, false]
+                    : {
+                        installed,
+                        nonce: 0,
+                        policies: installed ? policies : [],
+                        scopedExecutionHook: account,
+                        signer: installed ? signer : zeroAddress
+                      }
+          return allowFailure ? { result, status: "success" } : result
+        })
+    } as never
+  }
+
+  test("uninstalls an installed grant whole, with its key's proof", async () => {
+    const { privateKey, session } = await grantKey()
+    const client = chain(session, true)
+    const { calls, installed } =
+      await buildSliceWalletPermissionRevocationCalls({
+        account,
+        client,
+        enableNonce: 4n,
+        session
+      })
+    expect(installed).toBe(true)
+    expect(readSliceWalletGrantRevocation({ account, calls })).toEqual([
+      expect.objectContaining({ id: session.permissionId })
+    ])
+    const callData = keccak256(toHex("the operation's call data"))
+    const signature = await signSliceWalletP256({
+      key: privateKey,
+      message: hexToBytes(
+        getSliceWalletGrantRevocationProofMessage({
+          account,
+          callData,
+          chainId,
+          permissionId: session.permissionId
+        })
+      )
+    })
+    await assertSliceWalletAppAccountCalls({
+      account,
+      callData,
+      calls,
+      chainId,
+      client,
+      proofs: [{ permissionId: session.permissionId, signature }]
+    })
+  })
+
+  test("sends nothing for a grant never used: deleting its key ends it", async () => {
+    const { session } = await grantKey()
+    const { installed } = await buildSliceWalletPermissionRevocationCalls({
+      account,
+      client: chain(session, false),
+      enableNonce: 4n,
+      session
+    })
+    // The provider's revocation sends an operation only for an installed
+    // grant; a burn of the shared install-nonce key is Slice ID's alone.
+    expect(installed).toBe(false)
   })
 })

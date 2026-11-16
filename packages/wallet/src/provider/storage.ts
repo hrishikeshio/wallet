@@ -1,20 +1,12 @@
 import {
   type Address,
   type Hex,
-  hexToBigInt,
   hexToBytes,
   isAddress,
   isHex,
   keccak256,
-  stringToHex,
-  toHex,
-  zeroAddress
+  stringToHex
 } from "viem"
-import {
-  entryPoint09Address,
-  getUserOperationHash,
-  type UserOperation
-} from "viem/account-abstraction"
 import { accountNameValue } from "../ceremony/validation"
 import {
   assertSliceWalletAccountIndex,
@@ -38,8 +30,6 @@ import type {
 } from "../types"
 import type {
   StoredGenericGrant,
-  StoredGenericGrantInstallation,
-  StoredGenericGrantInstallationUserOperation,
   StoredGenericGrantRotation,
   StoredGenericGrantRotationPhase,
   StoredWalletCall
@@ -355,318 +345,10 @@ export const clearStoredSliceWalletGrant = (
 
 const grantRotationPhases = new Set<StoredGenericGrantRotationPhase>([
   "prepared",
-  "transport-pending",
-  "submitted",
-  "installed",
   "predecessor-disabled",
   "frame-committed",
   "active-grant-committed"
 ])
-
-const parseCanonicalAddress = (
-  value: SliceWalletProviderValue | undefined
-): Address | null =>
-  typeof value === "string" &&
-  value === value.toLowerCase() &&
-  isAddress(value) &&
-  value !== zeroAddress
-    ? value
-    : null
-
-const parseCanonicalData = (
-  value: SliceWalletProviderValue | undefined
-): Hex | null =>
-  typeof value === "string" &&
-  value === value.toLowerCase() &&
-  value.length % 2 === 0 &&
-  isHex(value, { strict: true })
-    ? value
-    : null
-
-const parseCanonicalQuantity = (
-  value: SliceWalletProviderValue | undefined
-): Hex | null => {
-  if (
-    typeof value !== "string" ||
-    value !== value.toLowerCase() ||
-    !isHex(value, { strict: true })
-  ) {
-    return null
-  }
-  try {
-    return toHex(hexToBigInt(value)) === value ? value : null
-  } catch {
-    return null
-  }
-}
-
-const parseStoredGrantInstallationUserOperation = (
-  input: SliceWalletProviderValue | undefined
-): StoredGenericGrantInstallationUserOperation | null => {
-  const value = input === undefined ? null : record(input)
-  if (
-    value === null ||
-    !hasOnlyKeys(value, [
-      "callData",
-      "callGasLimit",
-      "factory",
-      "factoryData",
-      "maxFeePerGas",
-      "maxPriorityFeePerGas",
-      "nonce",
-      "paymaster",
-      "paymasterData",
-      "paymasterPostOpGasLimit",
-      "paymasterVerificationGasLimit",
-      "preVerificationGas",
-      "sender",
-      "signature",
-      "verificationGasLimit"
-    ])
-  ) {
-    return null
-  }
-  const callData = parseCanonicalData(value.callData)
-  const callGasLimit = parseCanonicalQuantity(value.callGasLimit)
-  const factory =
-    value.factory === undefined
-      ? undefined
-      : parseCanonicalAddress(value.factory)
-  const factoryData =
-    value.factoryData === undefined
-      ? undefined
-      : parseCanonicalData(value.factoryData)
-  const maxFeePerGas = parseCanonicalQuantity(value.maxFeePerGas)
-  const maxPriorityFeePerGas = parseCanonicalQuantity(
-    value.maxPriorityFeePerGas
-  )
-  const nonce = parseCanonicalQuantity(value.nonce)
-  const paymaster =
-    value.paymaster === undefined
-      ? undefined
-      : parseCanonicalAddress(value.paymaster)
-  const paymasterData =
-    value.paymasterData === undefined
-      ? undefined
-      : parseCanonicalData(value.paymasterData)
-  const paymasterPostOpGasLimit =
-    value.paymasterPostOpGasLimit === undefined
-      ? undefined
-      : parseCanonicalQuantity(value.paymasterPostOpGasLimit)
-  const paymasterVerificationGasLimit =
-    value.paymasterVerificationGasLimit === undefined
-      ? undefined
-      : parseCanonicalQuantity(value.paymasterVerificationGasLimit)
-  const preVerificationGas = parseCanonicalQuantity(value.preVerificationGas)
-  const sender = parseCanonicalAddress(value.sender)
-  const signature = parseCanonicalData(value.signature)
-  const verificationGasLimit = parseCanonicalQuantity(
-    value.verificationGasLimit
-  )
-  const hasFactory = factory !== undefined
-  const hasPaymaster = paymaster !== undefined
-  if (
-    callData === null ||
-    callData === "0x" ||
-    callGasLimit === null ||
-    maxFeePerGas === null ||
-    maxPriorityFeePerGas === null ||
-    nonce === null ||
-    preVerificationGas === null ||
-    sender === null ||
-    signature === null ||
-    signature === "0x" ||
-    verificationGasLimit === null ||
-    (value.factory !== undefined && factory === null) ||
-    (value.factoryData !== undefined && factoryData === null) ||
-    hasFactory !== (factoryData !== undefined) ||
-    (value.paymaster !== undefined && paymaster === null) ||
-    (value.paymasterData !== undefined && paymasterData === null) ||
-    (value.paymasterPostOpGasLimit !== undefined &&
-      paymasterPostOpGasLimit === null) ||
-    (value.paymasterVerificationGasLimit !== undefined &&
-      paymasterVerificationGasLimit === null) ||
-    hasPaymaster !== (paymasterData !== undefined) ||
-    hasPaymaster !== (paymasterPostOpGasLimit !== undefined) ||
-    hasPaymaster !== (paymasterVerificationGasLimit !== undefined)
-  ) {
-    return null
-  }
-  const factoryFields =
-    factory === undefined ? {} : { factory, factoryData: factoryData as Hex }
-  const paymasterFields =
-    paymaster === undefined
-      ? {}
-      : {
-          paymaster,
-          paymasterData: paymasterData as Hex,
-          paymasterPostOpGasLimit: paymasterPostOpGasLimit as Hex,
-          paymasterVerificationGasLimit: paymasterVerificationGasLimit as Hex
-        }
-  return {
-    callData,
-    callGasLimit,
-    ...factoryFields,
-    maxFeePerGas,
-    maxPriorityFeePerGas,
-    nonce,
-    ...paymasterFields,
-    preVerificationGas,
-    sender,
-    signature,
-    verificationGasLimit
-  } as StoredGenericGrantInstallationUserOperation
-}
-
-export const deserializeStoredGenericGrantInstallationUserOperation = (
-  value: StoredGenericGrantInstallationUserOperation
-): UserOperation<"0.9"> => ({
-  callData: value.callData,
-  callGasLimit: hexToBigInt(value.callGasLimit),
-  ...(value.factory === undefined
-    ? {}
-    : { factory: value.factory, factoryData: value.factoryData }),
-  maxFeePerGas: hexToBigInt(value.maxFeePerGas),
-  maxPriorityFeePerGas: hexToBigInt(value.maxPriorityFeePerGas),
-  nonce: hexToBigInt(value.nonce),
-  ...(value.paymaster === undefined
-    ? {}
-    : {
-        paymaster: value.paymaster,
-        paymasterData: value.paymasterData,
-        paymasterPostOpGasLimit: hexToBigInt(value.paymasterPostOpGasLimit),
-        paymasterVerificationGasLimit: hexToBigInt(
-          value.paymasterVerificationGasLimit
-        )
-      }),
-  preVerificationGas: hexToBigInt(value.preVerificationGas),
-  sender: value.sender,
-  signature: value.signature,
-  verificationGasLimit: hexToBigInt(value.verificationGasLimit)
-})
-
-export const serializeStoredGenericGrantInstallationUserOperation = (
-  userOperation: UserOperation<"0.9">
-): StoredGenericGrantInstallationUserOperation => {
-  if (userOperation.authorization !== undefined) {
-    throw new Error(
-      "Generic permission installation cannot persist EIP-7702 authorization."
-    )
-  }
-  if (
-    userOperation.paymaster !== undefined &&
-    (userOperation.paymasterPostOpGasLimit === undefined ||
-      userOperation.paymasterVerificationGasLimit === undefined)
-  ) {
-    throw new Error(
-      "Generic permission installation paymaster fields are incomplete."
-    )
-  }
-  const factoryFields =
-    userOperation.factory === undefined
-      ? {}
-      : {
-          factory: userOperation.factory.toLowerCase() as Address,
-          factoryData: (userOperation.factoryData ?? "0x").toLowerCase() as Hex
-        }
-  const paymasterFields =
-    userOperation.paymaster === undefined
-      ? {}
-      : {
-          paymaster: userOperation.paymaster.toLowerCase() as Address,
-          paymasterData: (
-            userOperation.paymasterData ?? "0x"
-          ).toLowerCase() as Hex,
-          paymasterPostOpGasLimit: toHex(
-            userOperation.paymasterPostOpGasLimit as bigint
-          ),
-          paymasterVerificationGasLimit: toHex(
-            userOperation.paymasterVerificationGasLimit as bigint
-          )
-        }
-  const serialized = {
-    callData: userOperation.callData.toLowerCase() as Hex,
-    callGasLimit: toHex(userOperation.callGasLimit),
-    ...factoryFields,
-    maxFeePerGas: toHex(userOperation.maxFeePerGas),
-    maxPriorityFeePerGas: toHex(userOperation.maxPriorityFeePerGas),
-    nonce: toHex(userOperation.nonce),
-    ...paymasterFields,
-    preVerificationGas: toHex(userOperation.preVerificationGas),
-    sender: userOperation.sender.toLowerCase() as Address,
-    signature: userOperation.signature.toLowerCase() as Hex,
-    verificationGasLimit: toHex(userOperation.verificationGasLimit)
-  } as StoredGenericGrantInstallationUserOperation
-  const parsed = parseStoredGrantInstallationUserOperation(serialized)
-  if (parsed === null) {
-    throw new Error(
-      "Generic permission installation UserOperation is not canonical."
-    )
-  }
-  return parsed
-}
-
-const parseStoredGrantInstallation = (
-  input: SliceWalletProviderValue | undefined,
-  chainId: number
-): StoredGenericGrantInstallation | null => {
-  const value = input === undefined ? null : record(input)
-  const callDataHash = parseCanonicalData(value?.callDataHash)
-  const entryPoint = parseCanonicalAddress(value?.entryPoint)
-  const nonce = parseCanonicalQuantity(value?.nonce)
-  const sender = parseCanonicalAddress(value?.sender)
-  const userOperation = parseStoredGrantInstallationUserOperation(
-    value?.userOperation
-  )
-  const userOperationHash = parseCanonicalData(value?.userOperationHash)
-  if (
-    value === null ||
-    !hasOnlyKeys(value, [
-      "callDataHash",
-      "entryPoint",
-      "nonce",
-      "sender",
-      "userOperation",
-      "userOperationHash"
-    ]) ||
-    callDataHash === null ||
-    hexToBytes(callDataHash).length !== 32 ||
-    entryPoint === null ||
-    entryPoint !== entryPoint09Address.toLowerCase() ||
-    nonce === null ||
-    sender === null ||
-    userOperation === null ||
-    userOperationHash === null ||
-    hexToBytes(userOperationHash).length !== 32 ||
-    userOperation.sender !== sender ||
-    userOperation.nonce !== nonce ||
-    keccak256(userOperation.callData) !== callDataHash
-  ) {
-    return null
-  }
-  try {
-    const recomputedHash = getUserOperationHash({
-      chainId,
-      entryPointAddress: entryPoint,
-      entryPointVersion: "0.9",
-      userOperation:
-        deserializeStoredGenericGrantInstallationUserOperation(userOperation)
-    })
-    if (recomputedHash.toLowerCase() !== userOperationHash) {
-      return null
-    }
-  } catch {
-    return null
-  }
-  return {
-    callDataHash,
-    entryPoint,
-    nonce,
-    sender,
-    userOperation,
-    userOperationHash
-  }
-}
 
 const grantsMatch = (left: StoredGenericGrant, right: StoredGenericGrant) =>
   left.account.toLowerCase() === right.account.toLowerCase() &&
@@ -698,41 +380,23 @@ export const readStoredSliceWalletGrantRotation = (
   const currentJournal =
     value !== null &&
     value.version === 1 &&
-    hasOnlyKeys(value, [
-      "installation",
-      "phase",
-      "predecessor",
-      "rebroadcastAttempts",
-      "replacement",
-      "version"
-    ])
+    hasOnlyKeys(value, ["phase", "predecessor", "replacement", "version"])
   if (
     value === null ||
     !currentJournal ||
     typeof value.phase !== "string" ||
     !grantRotationPhases.has(value.phase as StoredGenericGrantRotationPhase) ||
-    typeof value.rebroadcastAttempts !== "number" ||
-    !Number.isSafeInteger(value.rebroadcastAttempts) ||
-    value.rebroadcastAttempts < 0 ||
     typeof value.predecessor !== "object" ||
     value.predecessor === null ||
     Array.isArray(value.predecessor) ||
     typeof value.replacement !== "object" ||
     value.replacement === null ||
-    Array.isArray(value.replacement) ||
-    (value.installation !== undefined &&
-      (typeof value.installation !== "object" ||
-        value.installation === null ||
-        Array.isArray(value.installation)))
+    Array.isArray(value.replacement)
   ) {
     return invalid()
   }
   const predecessor = parseStoredSliceWalletGrant(value.predecessor, now)
   const replacement = parseStoredSliceWalletGrant(value.replacement, now)
-  const installation =
-    value.installation === undefined
-      ? null
-      : parseStoredGrantInstallation(value.installation, chainId)
   if (
     predecessor === null ||
     replacement === null ||
@@ -741,35 +405,15 @@ export const readStoredSliceWalletGrantRotation = (
     predecessor.chainId !== chainId ||
     replacement.chainId !== chainId ||
     predecessor.permissionId.toLowerCase() ===
-      replacement.permissionId.toLowerCase() ||
-    (value.installation !== undefined && installation === null) ||
-    (installation !== null &&
-      installation.sender.toLowerCase() !==
-        replacement.account.toLowerCase()) ||
-    ((value.phase === "transport-pending" || value.phase === "submitted") &&
-      installation === null) ||
-    (value.phase === "prepared" && installation !== null)
+      replacement.permissionId.toLowerCase()
   ) {
     return invalid()
   }
-  const base = {
-    predecessor,
-    rebroadcastAttempts: value.rebroadcastAttempts,
-    replacement,
-    version: 1 as const
-  }
-  if (value.phase === "prepared") return { ...base, phase: value.phase }
-  if (value.phase === "transport-pending" || value.phase === "submitted") {
-    if (installation === null) return invalid()
-    return { ...base, installation, phase: value.phase }
-  }
   return {
-    ...base,
-    ...(installation === null ? {} : { installation }),
-    phase: value.phase as Exclude<
-      StoredGenericGrantRotationPhase,
-      "prepared" | "submitted" | "transport-pending"
-    >
+    phase: value.phase as StoredGenericGrantRotationPhase,
+    predecessor,
+    replacement,
+    version: 1
   }
 }
 

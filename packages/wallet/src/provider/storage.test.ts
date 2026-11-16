@@ -1,23 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { type Address, type Hex, keccak256 } from "viem"
-import {
-  entryPoint09Address,
-  getUserOperationHash
-} from "viem/account-abstraction"
+import type { Address, Hex } from "viem"
 import {
   getSliceWalletP256SignerId,
   getWalletPermissionId,
   serializeWalletPolicyDescriptor
 } from "../protocol/index"
-import type { StoredGenericGrantInstallationUserOperation } from "../types/providerInternal"
 import { parseSliceWalletGrantPermissions } from "./protocol"
 import {
-  deserializeStoredGenericGrantInstallationUserOperation,
   readStoredSliceWalletAccount,
   readStoredSliceWalletCall,
   readStoredSliceWalletGrant,
   readStoredSliceWalletGrantRotation,
-  serializeStoredGenericGrantInstallationUserOperation,
   writeStoredSliceWalletAccount,
   writeStoredSliceWalletCall,
   writeStoredSliceWalletGrant,
@@ -56,31 +49,6 @@ const account = "0x0000000000000000000000000000000000000001" as Address
 const target = "0x0000000000000000000000000000000000000002" as Address
 const publicKey = `0x04${"11".repeat(64)}` as Hex
 const replacementPublicKey = `0x04${"22".repeat(64)}` as Hex
-const installationEntryPoint = entryPoint09Address.toLowerCase() as Address
-const installationUserOperation = {
-  callData: "0x1234",
-  callGasLimit: "0x1",
-  maxFeePerGas: "0x2",
-  maxPriorityFeePerGas: "0x1",
-  nonce: "0x1",
-  paymaster: target,
-  paymasterData: "0xabcd",
-  paymasterPostOpGasLimit: "0x1",
-  paymasterVerificationGasLimit: "0x1",
-  preVerificationGas: "0x1",
-  sender: account,
-  signature: "0x5678",
-  verificationGasLimit: "0x1"
-} satisfies StoredGenericGrantInstallationUserOperation
-const installationUserOperationHash = getUserOperationHash({
-  chainId: 8453,
-  entryPointAddress: installationEntryPoint,
-  entryPointVersion: "0.9",
-  userOperation: deserializeStoredGenericGrantInstallationUserOperation(
-    installationUserOperation
-  )
-})
-
 const createGrant = (sessionPublicKey = publicKey) => {
   const policy = {
     account,
@@ -131,17 +99,8 @@ const createGrant = (sessionPublicKey = publicKey) => {
 }
 
 const createRotation = () => ({
-  installation: {
-    callDataHash: keccak256(installationUserOperation.callData),
-    entryPoint: installationEntryPoint,
-    nonce: "0x1" as Hex,
-    sender: account,
-    userOperation: installationUserOperation,
-    userOperationHash: installationUserOperationHash
-  },
-  phase: "submitted" as const,
+  phase: "predecessor-disabled" as const,
   predecessor: createGrant(),
-  rebroadcastAttempts: 0,
   replacement: createGrant(replacementPublicKey),
   version: 1 as const
 })
@@ -241,13 +200,6 @@ describe("portable wallet provider storage", () => {
     const storage = new MemoryStorage()
     const rotation = createRotation()
 
-    expect(
-      serializeStoredGenericGrantInstallationUserOperation(
-        deserializeStoredGenericGrantInstallationUserOperation(
-          installationUserOperation
-        )
-      )
-    ).toEqual(installationUserOperation)
     expect(writeStoredSliceWalletGrantRotation(storage, rotation)).toBe(true)
     expect(
       readStoredSliceWalletGrantRotation(
@@ -276,14 +228,32 @@ describe("portable wallet provider storage", () => {
     ).toBeNull()
     expect(storage.values.size).toBe(0)
 
+    // A journal of the app-side install this provider no longer makes is
+    // dropped: an install phase, or the operation it recorded.
     expect(writeStoredSliceWalletGrantRotation(storage, rotation)).toBe(true)
     const current = storage.getItem(key)
     if (current === null) throw new Error("Missing current rotation fixture.")
-    const hashless = JSON.parse(current)
-    delete hashless.installation
     storage.setItem(
       key,
-      JSON.stringify({ ...hashless, phase: "transport-pending" })
+      JSON.stringify({ ...JSON.parse(current), phase: "submitted" })
+    )
+    expect(
+      readStoredSliceWalletGrantRotation(
+        storage,
+        rotation.replacement.chainId,
+        rotation.replacement.account,
+        1_800_000_001
+      )
+    ).toBeNull()
+    expect(storage.getItem(key)).toBeNull()
+    expect(writeStoredSliceWalletGrantRotation(storage, rotation)).toBe(true)
+    storage.setItem(
+      key,
+      JSON.stringify({
+        ...JSON.parse(current),
+        installation: { userOperationHash: `0x${"44".repeat(32)}` },
+        rebroadcastAttempts: 0
+      })
     )
     expect(
       readStoredSliceWalletGrantRotation(
@@ -370,60 +340,6 @@ describe("portable wallet provider storage", () => {
     ).toEqual(changedRotation)
   })
 
-  test("rejects non-canonical or identity-mismatched replay envelopes", () => {
-    const rotation = createRotation()
-    const invalidInstallations = [
-      {
-        ...rotation.installation,
-        userOperation: {
-          ...rotation.installation.userOperation,
-          untrustedField: true
-        }
-      },
-      {
-        ...rotation.installation,
-        userOperation: {
-          ...rotation.installation.userOperation,
-          callData: "0x1235"
-        }
-      },
-      {
-        ...rotation.installation,
-        userOperation: {
-          ...rotation.installation.userOperation,
-          nonce: "0x01"
-        }
-      },
-      {
-        ...rotation.installation,
-        entryPoint: entryPoint09Address
-      },
-      {
-        ...rotation.installation,
-        userOperationHash: `0x${"44".repeat(32)}`
-      }
-    ]
-
-    for (const installation of invalidInstallations) {
-      const storage = new MemoryStorage()
-      expect(
-        writeStoredSliceWalletGrantRotation(storage, {
-          ...rotation,
-          installation
-        } as typeof rotation)
-      ).toBe(true)
-      expect(
-        readStoredSliceWalletGrantRotation(
-          storage,
-          rotation.replacement.chainId,
-          rotation.replacement.account,
-          1_800_000_001
-        )
-      ).toBeNull()
-      expect(storage.values.size).toBe(0)
-    }
-  })
-
   test("reports rejected active-grant and journal writes", () => {
     const storage = new MemoryStorage()
     storage.setItem = () => {
@@ -435,7 +351,6 @@ describe("portable wallet provider storage", () => {
       writeStoredSliceWalletGrantRotation(storage, {
         phase: "prepared",
         predecessor,
-        rebroadcastAttempts: 0,
         replacement: createGrant(replacementPublicKey),
         version: 1
       })

@@ -773,13 +773,16 @@ export const createSliceWalletProviderInternal = (
     }
     if (method === "wallet_grantPermissions") {
       const account = await getConnectedAccount(runtime)
+      // An identical grant this browser holds is reused: reconnecting asks
+      // for it again, and neither a window nor an operation is needed.
       return runtime.createGrant(
         parseSliceWalletGrantPermissions({
           account,
           chainId: runtime.chainId,
           now: Math.floor(Date.now() / 1000),
           params
-        })
+        }),
+        { reuseMatching: true }
       )
     }
     if (method === "wallet_getSessionPermissions") {

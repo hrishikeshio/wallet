@@ -1,8 +1,12 @@
-import { type Hex, isAddressEqual } from "viem"
+import { type Address, type Hex, isAddressEqual } from "viem"
+import { readSliceWalletGrantRevocation } from "../appAccountCalls"
+import { decodeSliceWalletRootUserOperationCalls } from "../protocol/calls"
 import type {
   CreateSliceWalletCeremonyRootSignerParameters,
   SliceWalletCeremonyRootSignRequest,
   SliceWalletExtensionRoute,
+  SliceWalletGrantRevocationProof,
+  SliceWalletRootSignatureRequest,
   SliceWalletRootSigner
 } from "../types"
 import { toSliceWalletCeremonyError } from "../userRejectedRequest"
@@ -22,6 +26,34 @@ import {
   parseSliceWalletCeremonyRootResponse
 } from "./protocol"
 
+/**
+ * The app grants a root user operation revokes, with the call data their
+ * proofs bind, or null when it revokes none. Read from the call data alone:
+ * calls Kernel can't decode revoke nothing, and the window refuses them.
+ */
+const readRootGrantRevocation = ({
+  account,
+  request
+}: {
+  account: Address
+  request: SliceWalletRootSignatureRequest
+}) => {
+  if (request.purpose !== "user_operation") return null
+  const { callData } = request.userOperation
+  let permissions: ReturnType<typeof readSliceWalletGrantRevocation>
+  try {
+    permissions = readSliceWalletGrantRevocation({
+      account,
+      calls: decodeSliceWalletRootUserOperationCalls({ account, callData })
+    })
+  } catch {
+    return null
+  }
+  return permissions === null || permissions.length === 0
+    ? null
+    : { callData, permissionIds: permissions.map(({ id }) => id) }
+}
+
 export const createSliceWalletCeremonyRootSigner =
   ({
     account,
@@ -31,6 +63,7 @@ export const createSliceWalletCeremonyRootSigner =
     document,
     inlineMount,
     prepareRequest,
+    signGrantRevocationProofs,
     surfaceCache,
     timeoutMs = 5 * 60_000,
     window
@@ -59,6 +92,21 @@ export const createSliceWalletCeremonyRootSigner =
       })
     } catch {
       extensionRoute = null
+    }
+    // An operation that revokes app grants carries each one's proof, signed
+    // locally by the grant's own session key: no prompt and no request, and
+    // a missing key fails here, before any window opens. Any other request
+    // reaches the window without waiting on anything.
+    const revocation = readRootGrantRevocation({ account, request })
+    let grantRevocationProofs:
+      | readonly SliceWalletGrantRevocationProof[]
+      | undefined
+    if (revocation !== null) {
+      if (signGrantRevocationProofs === undefined)
+        throw new Error(
+          "Revoking a wallet permission needs its key, which this app doesn't hold."
+        )
+      grantRevocationProofs = await signGrantRevocationProofs(revocation)
     }
     // The first attempt's nonce, which a popup continuation or a restart
     // keeps unless it takes a warm document bound to its own.
@@ -104,6 +152,9 @@ export const createSliceWalletCeremonyRootSigner =
         account,
         chainId,
         ...(extensionRoute == null ? {} : { extensionRoute }),
+        ...(grantRevocationProofs === undefined
+          ? {}
+          : { grantRevocationProofs }),
         nonce,
         request,
         type: "slice-wallet:root-sign-request",
