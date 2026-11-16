@@ -17,8 +17,11 @@ The currently integrated Slice-owned contracts are:
 - `TimelockPolicy`: delayed, guardian-cancellable recovery proposals and
   execution windows. It is kernel-7579-plugins PR #61's TimelockPolicy, adapted
   as its header lists.
-- `WeightedP256Signer`: fixed-role 2-of-2 checkout authority combining an
-  origin-bound P-256 session key with Slice's ECDSA policy co-signer.
+- `FasterCheckoutSigner`: Faster checkout's fixed 2-of-2 signer, combining an
+  origin-bound P-256 session key with Slice's ECDSA policy co-signer, whose
+  approval of each operation carries a deadline returned as `validUntil`. It was
+  deployed as `WeightedP256Signer`: its EIP-712 domain name, its storage getter,
+  its CREATE2 salt and its `addresses.json` key keep that name.
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification, alone or
   followed by one call to the account (`deployAndCall`: a device passkey's
@@ -186,7 +189,7 @@ upstream.
   same bytecode on either. ZeroDev validated PR #61 against Kernel `a836274`;
   the Kernel v4 tests here run every module on `c960b42` through EntryPoint
   v0.9 `handleOps`.
-- `SlicerRegistryPolicy` and `WeightedP256Signer` build on the policy and
+- `SlicerRegistryPolicy` and `FasterCheckoutSigner` build on the policy and
   signer bases of kernel-7579-plugins commit
   `332deed6eeef3d6279cde50aa1d51eff53728bd4`, adapted in `src/base/`. PR #61
   leaves those two bases as they are at that commit.
@@ -450,7 +453,7 @@ build an app grant without it (`assertWalletPermissionSignsNoMessages`).
   logins use a root/device approval. The root passkey and device passkeys
   (`SudoPolicy`, root-equivalent by design) retain that authority. Recovery
   (`TimelockPolicy`), store management (`SlicerRegistryPolicy`) and checkout
-  (`WeightedP256Signer`) already refuse ERC-1271 themselves.
+  (`FasterCheckoutSigner`) already refuse ERC-1271 themselves.
 - **Request authentication.** An ERC-8128 session still signs delegated HTTP
   requests with its own key; it does not need to sign arbitrary messages as the
   account through ERC-1271.

@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {DeployAuthorizationRevocationRegistryScript} from "../../script/DeployAuthorizationRevocationRegistry.s.sol";
 import {DeploySlicerRegistryPolicyScript} from "../../script/DeploySlicerRegistryPolicy.s.sol";
 import {DeployTimelockPolicyScript} from "../../script/DeployTimelockPolicy.s.sol";
-import {DeployWeightedP256SignerScript} from "../../script/DeployWeightedP256Signer.s.sol";
+import {DeployFasterCheckoutSignerScript} from "../../script/DeployFasterCheckoutSigner.s.sol";
 import {DeployWeightedValidatorScript} from "../../script/DeployWeightedValidator.s.sol";
 import {DeployWeightedSignerScript} from "../../script/DeployWeightedSigner.s.sol";
 import {DeployDomainSignaturePolicyScript} from "../../script/DeployDomainSignaturePolicy.s.sol";
@@ -16,7 +16,7 @@ import {DeployParentExecutorScript} from "../../script/DeployParentExecutor.s.so
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
 import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
-import {WeightedP256Signer} from "../../src/signers/WeightedP256Signer.sol";
+import {FasterCheckoutSigner} from "../../src/signers/FasterCheckoutSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
@@ -49,9 +49,9 @@ contract CanonicalCreate2ScriptsTest is Test {
             type(TimelockPolicy).creationCode
         );
         _assertDeployment(
-            address(new DeployWeightedP256SignerScript()),
+            address(new DeployFasterCheckoutSignerScript()),
             keccak256("slice.kernel.weighted-p256-signer.v1"),
-            type(WeightedP256Signer).creationCode
+            type(FasterCheckoutSigner).creationCode
         );
         _assertDeployment(
             address(new DeployWeightedValidatorScript()),

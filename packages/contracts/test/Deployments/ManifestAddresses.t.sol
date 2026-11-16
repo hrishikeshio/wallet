@@ -7,7 +7,7 @@ import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
-import {WeightedP256Signer} from "../../src/signers/WeightedP256Signer.sol";
+import {FasterCheckoutSigner} from "../../src/signers/FasterCheckoutSigner.sol";
 
 /// @dev Every contract Slice builds from this project's source sits in `deployments/addresses.json`
 ///      at the CREATE2 address its compiled init code and salt give under the canonical deployer,
@@ -35,7 +35,7 @@ contract ManifestAddressesTest is Test {
         );
         _assertManifest("timelockPolicy", "slice.kernel.timelock-policy.v1", type(TimelockPolicy).creationCode);
         _assertManifest(
-            "weightedP256Signer", "slice.kernel.weighted-p256-signer.v1", type(WeightedP256Signer).creationCode
+            "weightedP256Signer", "slice.kernel.weighted-p256-signer.v1", type(FasterCheckoutSigner).creationCode
         );
         _assertManifest(
             "erc6492BootstrapFactory",

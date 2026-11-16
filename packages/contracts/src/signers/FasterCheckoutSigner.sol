@@ -18,19 +18,22 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {SignerBase} from "src/base/SignerBase.sol";
 import {ERC1271_INVALID, SIG_VALIDATION_FAILED_UINT} from "src/types/Constants.sol";
 
-struct WeightedP256SignerStorage {
+struct FasterCheckoutSignerStorage {
     uint256 sessionX;
     uint256 sessionY;
     address coSigner;
     bool initialized;
 }
 
-/// @title WeightedP256Signer
+/// @title FasterCheckoutSigner
 /// @author jacopo.eth
-/// @notice Fixed-role 2-of-2 signer for a P-256 session key and an ECDSA policy co-signer.
+/// @notice Faster checkout's signer: a fixed 2-of-2 of the shop's P-256 session key and Slice's
+///         ECDSA co-signer, whose approval of each operation expires with a deadline.
 /// @dev P256 verification can revert if the configured fallback verifier call itself fails.
 ///      Base provides the RIP-7212 precompile, so ordinary invalid signatures soft-fail there.
-contract WeightedP256Signer is EIP712, SignerBase {
+///      Deployed before this name: its EIP-712 domain name and the `weightedP256Storage` getter
+///      keep the deployed contract's names.
+contract FasterCheckoutSigner is EIP712, SignerBase {
     // Gas is deliberately excluded so a rejected operation can be repriced.
     // The P-256 half binds account, permission, calls, nonce, and deadline; the required
     // ECDSA co-signature below binds the finalized full userOpHash.
@@ -48,7 +51,7 @@ contract WeightedP256Signer is EIP712, SignerBase {
     error InvalidSessionPublicKey();
     error InvalidCoSigner();
 
-    mapping(bytes32 id => mapping(address kernel => WeightedP256SignerStorage)) public weightedP256Storage;
+    mapping(bytes32 id => mapping(address kernel => FasterCheckoutSignerStorage)) public weightedP256Storage;
 
     function _domainNameAndVersion() internal pure override returns (string memory, string memory) {
         return ("WeightedP256Signer", "0.0.1");
@@ -62,8 +65,9 @@ contract WeightedP256Signer is EIP712, SignerBase {
         if (!_isValidPublicKey(sessionX, sessionY)) revert InvalidSessionPublicKey();
         if (coSigner == address(0)) revert InvalidCoSigner();
 
-        weightedP256Storage[id][msg.sender] =
-            WeightedP256SignerStorage({sessionX: sessionX, sessionY: sessionY, coSigner: coSigner, initialized: true});
+        weightedP256Storage[id][msg.sender] = FasterCheckoutSignerStorage({
+            sessionX: sessionX, sessionY: sessionY, coSigner: coSigner, initialized: true
+        });
     }
 
     function _signerOnUninstall(bytes32 id, bytes calldata) internal override {
@@ -77,7 +81,7 @@ contract WeightedP256Signer is EIP712, SignerBase {
         override
         returns (uint256)
     {
-        WeightedP256SignerStorage storage config = weightedP256Storage[id][msg.sender];
+        FasterCheckoutSignerStorage storage config = weightedP256Storage[id][msg.sender];
         if (!config.initialized || userOp.signature.length != SIGNATURE_LENGTH) {
             return SIG_VALIDATION_FAILED_UINT;
         }
@@ -110,7 +114,7 @@ contract WeightedP256Signer is EIP712, SignerBase {
         return weightedP256Storage[id][smartAccount].initialized;
     }
 
-    function _verifyP256(bytes32 digest, bytes calldata signature, WeightedP256SignerStorage storage config)
+    function _verifyP256(bytes32 digest, bytes calldata signature, FasterCheckoutSignerStorage storage config)
         private
         view
         returns (bool)

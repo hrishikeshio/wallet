@@ -3,12 +3,12 @@ pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
-import {DeployWeightedP256SignerScript} from "../../script/DeployWeightedP256Signer.s.sol";
+import {DeployFasterCheckoutSignerScript} from "../../script/DeployFasterCheckoutSigner.s.sol";
 import {PackedUserOperation} from "../../src/account-abstraction/interfaces/PackedUserOperation.sol";
-import {WeightedP256Signer} from "../../src/signers/WeightedP256Signer.sol";
+import {FasterCheckoutSigner} from "../../src/signers/FasterCheckoutSigner.sol";
 import {P256VerifierEtcher} from "../utils/P256VerifierEtcher.sol";
 
-contract WeightedP256SignerHarness is WeightedP256Signer {
+contract FasterCheckoutSignerHarness is FasterCheckoutSigner {
     bytes32 private constant TEST_PROPOSAL_TYPEHASH =
         keccak256("Proposal(address account,bytes32 id,bytes callData,uint256 nonce,uint48 validUntil)");
     bytes32 private constant TEST_COSIGN_TYPEHASH = keccak256("CoSign(bytes32 userOperationHash,uint48 validUntil)");
@@ -28,7 +28,7 @@ contract WeightedP256SignerHarness is WeightedP256Signer {
     }
 }
 
-contract WeightedP256SignerTest is Test {
+contract FasterCheckoutSignerTest is Test {
     using P256VerifierEtcher for Vm;
 
     uint256 private constant P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551;
@@ -48,17 +48,25 @@ contract WeightedP256SignerTest is Test {
     bytes4 private constant ERC1271_INVALID = 0xffffffff;
     address private constant PINNED_CREATE2_ADDRESS = 0x963B1377e87701a94357b924c9C1cF2d9263FB06;
 
-    WeightedP256SignerHarness private signer;
+    FasterCheckoutSignerHarness private signer;
     uint256 private sessionX;
     uint256 private sessionY;
     address private coSigner;
 
     function setUp() public {
         vm.etch();
-        signer = new WeightedP256SignerHarness();
+        signer = new FasterCheckoutSignerHarness();
         (sessionX, sessionY) = vm.publicKeyP256(SESSION_PRIVATE_KEY);
         coSigner = vm.addr(COSIGNER_PRIVATE_KEY);
         install(PERMISSION_ID, sessionX, sessionY, coSigner);
+    }
+
+    /// @dev The signer was deployed as WeightedP256Signer: the session key and the co-signer sign
+    ///      in that EIP-712 domain, so the rename must not change it.
+    function testSigningDomainKeepsTheDeployedName() public view {
+        (, string memory name, string memory version,,,,) = signer.eip712Domain();
+        assertEq(name, "WeightedP256Signer");
+        assertEq(version, "0.0.1");
     }
 
     function testValidSplitSignature() public {
@@ -200,11 +208,11 @@ contract WeightedP256SignerTest is Test {
     }
 
     function testRejectsMalformedInstallLength() public {
-        vm.expectRevert(WeightedP256Signer.InvalidInstallDataLength.selector);
+        vm.expectRevert(FasterCheckoutSigner.InvalidInstallDataLength.selector);
         vm.prank(KERNEL);
         signer.onInstall(abi.encodePacked(OTHER_PERMISSION_ID, new bytes(95)));
 
-        vm.expectRevert(WeightedP256Signer.InvalidInstallDataLength.selector);
+        vm.expectRevert(FasterCheckoutSigner.InvalidInstallDataLength.selector);
         vm.prank(KERNEL);
         signer.onInstall(abi.encodePacked(OTHER_PERMISSION_ID, new bytes(97)));
     }
@@ -215,7 +223,7 @@ contract WeightedP256SignerTest is Test {
         expectInvalidPublicKey(P256_FIELD, sessionY);
         expectInvalidPublicKey(1, 1);
 
-        vm.expectRevert(WeightedP256Signer.InvalidCoSigner.selector);
+        vm.expectRevert(FasterCheckoutSigner.InvalidCoSigner.selector);
         install(OTHER_PERMISSION_ID, sessionX, sessionY, address(0));
     }
 
@@ -253,7 +261,7 @@ contract WeightedP256SignerTest is Test {
     }
 
     function testCreate2AddressIsPinned() public {
-        DeployWeightedP256SignerScript deployer = new DeployWeightedP256SignerScript();
+        DeployFasterCheckoutSignerScript deployer = new DeployFasterCheckoutSignerScript();
         assertEq(deployer.computeAddress(), PINNED_CREATE2_ADDRESS);
     }
 
@@ -264,7 +272,7 @@ contract WeightedP256SignerTest is Test {
     }
 
     function expectInvalidPublicKey(uint256 x, uint256 y) private {
-        vm.expectRevert(WeightedP256Signer.InvalidSessionPublicKey.selector);
+        vm.expectRevert(FasterCheckoutSigner.InvalidSessionPublicKey.selector);
         install(OTHER_PERMISSION_ID, x, y, coSigner);
     }
 
@@ -354,7 +362,7 @@ contract WeightedP256SignerTest is Test {
 /// @notice End-to-end signature check against Base's real RIP-7212 P-256 verifier (no test double).
 /// @dev Exercises the sha256-wrap -> P256.verifySignature path with real EC math. Gated on
 ///      SLICEGLOBAL_INTERNAL_ALCHEMY_ID so local tests without credentials skip.
-contract WeightedP256SignerForkTest is Test {
+contract FasterCheckoutSignerForkTest is Test {
     using P256VerifierEtcher for Vm;
 
     uint256 private constant P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551;
@@ -367,7 +375,7 @@ contract WeightedP256SignerForkTest is Test {
     bytes32 private constant USER_OP_HASH = keccak256("slice-user-op");
     uint48 private constant VALID_UNTIL = 2_000_000_000;
 
-    WeightedP256SignerHarness private signer;
+    FasterCheckoutSignerHarness private signer;
     uint256 private sessionX;
     uint256 private sessionY;
     address private coSigner;
@@ -377,7 +385,7 @@ contract WeightedP256SignerForkTest is Test {
         if (bytes(alchemyId).length == 0) return;
         vm.createSelectFork(vm.rpcUrl("base"));
         vm.etchBaseVerifier();
-        signer = new WeightedP256SignerHarness();
+        signer = new FasterCheckoutSignerHarness();
         (sessionX, sessionY) = vm.publicKeyP256(SESSION_PRIVATE_KEY);
         coSigner = vm.addr(COSIGNER_PRIVATE_KEY);
         vm.prank(KERNEL);
