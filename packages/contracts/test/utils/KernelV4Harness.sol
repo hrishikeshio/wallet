@@ -25,7 +25,7 @@ interface IKernelV4Account {
 }
 
 interface IWeightedRoot {
-    function configurationEpoch(address account) external view returns (uint256);
+    function configurationHash(address account) external view returns (bytes32);
     function guardian(address owner, address account) external view returns (uint24 weight, address next);
     function weightedStorage(address account)
         external
@@ -340,13 +340,13 @@ abstract contract KernelV4Harness is Test {
     // ==================== Weighted root ====================
 
     /// @dev WeightedValidator's install data for the root Slice ID creates: one passkey owner,
-    ///      weight 1, threshold 1.
+    ///      weight 1, threshold 1, salt zero.
     function _passkeyRootData(uint256 privateKey) internal pure returns (bytes memory) {
         address[] memory owners = new address[](1);
         uint24[] memory weights = new uint24[](1);
         owners[0] = _passkeyOwner(privateKey);
         weights[0] = 1;
-        return abi.encode(owners, weights, uint24(1));
+        return abi.encode(owners, weights, uint24(1), bytes32(0));
     }
 
     /// @dev A P-256 owner's address in the weighted modules: the low 20 bytes of keccak(x, y).
@@ -370,11 +370,15 @@ abstract contract KernelV4Harness is Test {
             : keccak256(abi.encode(DOMAIN_TYPEHASH, name, keccak256("0.0.1"), block.chainid, module));
     }
 
-    /// @dev The epoch an approval for `account` signs at: the root's current configuration, or the
-    ///      first one for an account that its operation's `initCode` creates.
-    function _rootEpoch(address root, address account) internal view returns (uint256 epoch) {
-        epoch = IWeightedRoot(root).configurationEpoch(account);
-        if (epoch == 0) epoch = 1;
+    /// @dev The configuration hash an approval for `account` signs: the root's installed one, or,
+    ///      for an account its operation's `initCode` creates, that of `key`'s one-passkey root.
+    function _rootConfiguration(address root, address account, uint256 key)
+        internal
+        view
+        returns (bytes32 configuration)
+    {
+        configuration = IWeightedRoot(root).configurationHash(account);
+        if (configuration == bytes32(0)) configuration = keccak256(_passkeyRootData(key));
     }
 
     /// @dev Whether `key`'s passkey is the root's only owner.
@@ -389,7 +393,7 @@ abstract contract KernelV4Harness is Test {
         view
         returns (bytes memory)
     {
-        return _passkeyRootSignature(root, op, privateKey, _rootEpoch(root, op.sender));
+        return _passkeyRootSignature(root, op, privateKey, _rootConfiguration(root, op.sender, privateKey));
     }
 
     function _passkeyRootMessageSignature(address root, address account, bytes32 hash, uint256 privateKey)
@@ -397,22 +401,23 @@ abstract contract KernelV4Harness is Test {
         view
         returns (bytes memory)
     {
-        return _passkeyRootMessageSignature(root, hash, privateKey, _rootEpoch(root, account));
+        return _passkeyRootMessageSignature(root, hash, privateKey, _rootConfiguration(root, account, privateKey));
     }
 
-    /// @dev A one-passkey root's approval of `op`: `WeightedUserOperation(userOpHash, epoch)`.
-    function _passkeyRootSignature(address root, PackedUserOperation memory op, uint256 privateKey, uint256 epoch)
-        internal
-        view
-        returns (bytes memory)
-    {
+    /// @dev A one-passkey root's approval of `op`: `WeightedUserOperation(userOpHash, configurationHash)`.
+    function _passkeyRootSignature(
+        address root,
+        PackedUserOperation memory op,
+        uint256 privateKey,
+        bytes32 configuration
+    ) internal view returns (bytes memory) {
         bytes32 digest = _typedDataHash(
             _weightedDomain(root, false, op.nonce >> 248 & REPLAYABLE_MODE != 0),
             keccak256(
                 abi.encode(
-                    keccak256("WeightedUserOperation(bytes32 userOpHash,uint256 configurationEpoch)"),
+                    keccak256("WeightedUserOperation(bytes32 userOpHash,bytes32 configurationHash)"),
                     _signingHash(op),
-                    epoch
+                    configuration
                 )
             )
         );
@@ -420,15 +425,17 @@ abstract contract KernelV4Harness is Test {
     }
 
     /// @dev A one-passkey root's approval of a Kernel hash, an ERC-1271 message or an install
-    ///      digest: `WeightedMessage(hash, epoch)` in the validator's chain-agnostic domain.
-    function _passkeyRootMessageSignature(address root, bytes32 hash, uint256 privateKey, uint256 epoch)
+    ///      digest: `WeightedMessage(hash, configurationHash)` in the validator's chain-agnostic domain.
+    function _passkeyRootMessageSignature(address root, bytes32 hash, uint256 privateKey, bytes32 configuration)
         internal
         view
         returns (bytes memory)
     {
         bytes32 digest = _typedDataHash(
             _weightedDomain(root, false, true),
-            keccak256(abi.encode(keccak256("WeightedMessage(bytes32 hash,uint256 configurationEpoch)"), hash, epoch))
+            keccak256(
+                abi.encode(keccak256("WeightedMessage(bytes32 hash,bytes32 configurationHash)"), hash, configuration)
+            )
         );
         return _passkeyApproval(privateKey, digest, _authenticatorData(), _clientDataTail());
     }

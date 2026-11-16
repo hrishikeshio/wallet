@@ -19,13 +19,14 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
             validator.onInstall(config);
             signer.onInstall(bytes.concat(ID, config));
             PackedUserOperation memory op = _op(address(this), 0, "", hex"12345678");
-            op.signature = _one(ALICE, kind, _finalDigest(address(validator), false, HASH, 0, 1));
+            bytes32 configuration = keccak256(config);
+            op.signature = _one(ALICE, kind, _finalDigest(address(validator), false, HASH, 0, configuration));
             assertEq(validator.validateUserOp(op, HASH), 0);
-            op.signature = _one(ALICE, kind, _finalDigest(address(signer), true, HASH, 0, 1));
+            op.signature = _one(ALICE, kind, _finalDigest(address(signer), true, HASH, 0, configuration));
             assertEq(signer.checkUserOpSignature(ID, op, HASH), 0);
-            bytes memory rootMessage = _one(ALICE, kind, _rootMessage(HASH, 1));
+            bytes memory rootMessage = _one(ALICE, kind, _rootMessage(HASH, configuration));
             assertEq(validator.isValidSignatureWithSender(address(0), HASH, rootMessage), MAGIC);
-            bytes memory permissionMessage = _one(ALICE, kind, _permissionMessage(ID, HASH, 1));
+            bytes memory permissionMessage = _one(ALICE, kind, _permissionMessage(ID, HASH, configuration));
             assertEq(signer.checkSignature(ID, address(0), HASH, permissionMessage), MAGIC);
             // The stateless paths prove the bare hash against the configuration the caller supplies.
             bytes memory signature = _one(ALICE, kind, HASH);
@@ -33,7 +34,6 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
             assertTrue(signer.validateSignatureWithDataWithSender(address(0), HASH, signature, config));
             validator.onUninstall("");
             signer.onUninstall(bytes.concat(ID));
-            // Fresh modules keep the first-install epoch assertion above independent of the loop.
             _owners();
         }
     }
@@ -41,10 +41,11 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
     function testAllMixedPairsReachThresholdOnlyTogether() public {
         validator.onInstall(_mixedConfig(2));
         signer.onInstall(bytes.concat(ID, _mixedConfig(2)));
+        bytes32 configuration = keccak256(_mixedConfig(2));
         uint256[3] memory keys = [ALICE, BOB, CAROL];
         PackedUserOperation memory op = _op(address(this), 0, "", hex"12345678");
         for (uint8 a; a < 3; a++) {
-            op.signature = _one(keys[a], a, _finalDigest(address(validator), false, HASH, 0, 1));
+            op.signature = _one(keys[a], a, _finalDigest(address(validator), false, HASH, 0, configuration));
             assertEq(validator.validateUserOp(op, HASH), 1);
             for (uint8 b; b < 3; b++) {
                 op.signature = _two(
@@ -52,8 +53,8 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
                     a,
                     keys[b],
                     b,
-                    _proposal(address(validator), false, op, 0, 1),
-                    _finalDigest(address(validator), false, HASH, 0, 1)
+                    _proposal(address(validator), false, op, 0, configuration),
+                    _finalDigest(address(validator), false, HASH, 0, configuration)
                 );
                 assertEq(validator.validateUserOp(op, HASH), a == b ? 1 : 0);
                 op.signature = _two(
@@ -61,8 +62,8 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
                     a,
                     keys[b],
                     b,
-                    _proposal(address(signer), true, op, ID, 1),
-                    _finalDigest(address(signer), true, HASH, 0, 1)
+                    _proposal(address(signer), true, op, ID, configuration),
+                    _finalDigest(address(signer), true, HASH, 0, configuration)
                 );
                 assertEq(signer.checkUserOpSignature(ID, op, HASH), a == b ? 1 : 0);
             }
@@ -77,8 +78,8 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
             1,
             BOB,
             2,
-            _proposal(address(validator), false, op, 0, 1),
-            _finalDigest(address(validator), false, HASH, 0, 1)
+            _proposal(address(validator), false, op, 0, keccak256(_mixedConfig(2))),
+            _finalDigest(address(validator), false, HASH, 0, keccak256(_mixedConfig(2)))
         );
         assertEq(validator.validateUserOp(op, HASH), 1);
     }
@@ -86,13 +87,14 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
     function testFinalApprovalIsRequiredEvenWhenProposalsReachThreshold() public {
         validator.onInstall(_mixedConfig(1));
         PackedUserOperation memory op = _op(address(this), 0, "", "");
-        op.signature = _two(ALICE, 0, BOB, 1, _proposal(address(validator), false, op, 0, 1), bytes32(0));
+        op.signature =
+            _two(ALICE, 0, BOB, 1, _proposal(address(validator), false, op, 0, keccak256(_mixedConfig(1))), bytes32(0));
         assertEq(validator.validateUserOp(op, HASH), 1);
     }
 
     function testDuplicateAndUnsortedMessageApprovalsNeverAddWeight() public {
         validator.onInstall(_mixedConfig(2));
-        bytes32 message = _rootMessage(HASH, 1);
+        bytes32 message = _rootMessage(HASH, keccak256(_mixedConfig(2)));
         bytes memory duplicate = _two(ALICE, 0, ALICE, 0, message, message);
         assertEq(validator.isValidSignatureWithSender(address(0), HASH, duplicate), INVALID);
         bytes memory sorted = _owner(ALICE, 0) < _owner(BOB, 1)
@@ -105,20 +107,67 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         assertEq(validator.isValidSignatureWithSender(address(0), HASH, reversed), INVALID);
     }
 
-    function testRotationClearsOwnersAndInvalidatesOldOperationEpoch() public {
-        validator.onInstall(_config(ALICE, 0));
-        PackedUserOperation memory op = _op(address(this), 0, "", "");
-        op.signature = _one(ALICE, 0, _finalDigest(address(validator), false, HASH, 0, 1));
+    /// @dev Reinstalling the same owner under a new salt clears the owners and voids every approval
+    ///      of the earlier configuration, on both adapters, as upstream's epoch did.
+    function testNewSaltVoidsApprovalsOfTheSameOwners() public {
+        bytes memory first = _config(ALICE, 0);
+        bytes memory second = _config(ALICE, 0, bytes32(uint256(1)));
+        validator.onInstall(first);
+        signer.onInstall(bytes.concat(ID, first));
+        bytes[4] memory stale = _approvalsUnder(keccak256(first));
+        _assertApprovals(stale, true);
         validator.onUninstall("");
+        signer.onUninstall(bytes.concat(ID));
         assertFalse(validator.isInitialized(address(this)));
+        assertEq(validator.configurationHash(address(this)), bytes32(0));
+        assertEq(signer.configurationHash(ID, address(this)), bytes32(0));
         (uint24 weight, address next) = validator.guardian(_owner(ALICE, 0), address(this));
         assertEq(weight, 0);
         assertEq(next, address(0));
-        validator.onInstall(_config(ALICE, 0));
-        assertEq(validator.configurationEpoch(address(this)), 2);
-        assertEq(validator.validateUserOp(op, HASH), 1);
-        op.signature = _one(ALICE, 0, _finalDigest(address(validator), false, HASH, 0, 2));
-        assertEq(validator.validateUserOp(op, HASH), 0);
+
+        validator.onInstall(second);
+        signer.onInstall(bytes.concat(ID, second));
+        assertEq(validator.configurationHash(address(this)), keccak256(second));
+        assertEq(signer.configurationHash(ID, address(this)), keccak256(second));
+        _assertApprovals(stale, false);
+        _assertApprovals(_approvalsUnder(keccak256(second)), true);
+    }
+
+    /// @dev ALICE's operation and message approvals for both adapters under `configuration`.
+    function _approvalsUnder(bytes32 configuration) private view returns (bytes[4] memory approvals) {
+        approvals[0] = _one(ALICE, 0, _finalDigest(address(validator), false, HASH, 0, configuration));
+        approvals[1] = _one(ALICE, 0, _finalDigest(address(signer), true, HASH, 0, configuration));
+        approvals[2] = _one(ALICE, 0, _rootMessage(HASH, configuration));
+        approvals[3] = _one(ALICE, 0, _permissionMessage(ID, HASH, configuration));
+    }
+
+    function _assertApprovals(bytes[4] memory approvals, bool valid) private {
+        PackedUserOperation memory op = _op(address(this), 0, "", "");
+        op.signature = approvals[0];
+        assertEq(validator.validateUserOp(op, HASH), valid ? 0 : 1);
+        op.signature = approvals[1];
+        assertEq(signer.checkUserOpSignature(ID, op, HASH), valid ? 0 : 1);
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, approvals[2]), valid ? MAGIC : INVALID);
+        assertEq(signer.checkSignature(ID, address(0), HASH, approvals[3]), valid ? MAGIC : INVALID);
+    }
+
+    /// @dev The configuration hash is the install data's: byte-identical data, here on another
+    ///      account as on another chain, accepts the same approvals, and reinstalling it after an
+    ///      uninstall brings earlier approvals back. Callers pick a new salt for each change.
+    function testIdenticalInstallDataSharesApprovals() public {
+        bytes memory config = _config(ALICE, 0);
+        validator.onInstall(config);
+        bytes memory message = _one(ALICE, 0, _rootMessage(HASH, keccak256(config)));
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, message), MAGIC);
+        validator.onUninstall("");
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, message), INVALID);
+        validator.onInstall(config);
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, message), MAGIC);
+        vm.startPrank(address(0xBEEF));
+        validator.onInstall(config);
+        assertEq(validator.configurationHash(address(0xBEEF)), validator.configurationHash(address(this)));
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, message), MAGIC);
+        vm.stopPrank();
     }
 
     function testNonGuardianMessageApprovalSoftFailsForBothAdaptersAndStatelessPaths() public {
@@ -126,8 +175,8 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         validator.onInstall(config);
         signer.onInstall(bytes.concat(ID, config));
         // An unknown first signer must fail even when a valid last signer alone meets threshold.
-        bytes32 rootMessage = _rootMessage(HASH, 1);
-        bytes32 permissionMessage = _permissionMessage(ID, HASH, 1);
+        bytes32 rootMessage = _rootMessage(HASH, keccak256(config));
+        bytes32 permissionMessage = _permissionMessage(ID, HASH, keccak256(config));
         assertEq(
             validator.isValidSignatureWithSender(address(0), HASH, _two(BOB, 0, ALICE, 0, rootMessage, rootMessage)),
             INVALID
@@ -150,8 +199,8 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
             0,
             ALICE,
             0,
-            _proposal(address(validator), false, op, 0, 1),
-            _finalDigest(address(validator), false, HASH, 0, 1)
+            _proposal(address(validator), false, op, 0, _configHash(ALICE, 0)),
+            _finalDigest(address(validator), false, HASH, 0, _configHash(ALICE, 0))
         );
         vm.expectRevert(WeightedValidator.ZeroWeightSigner.selector);
         validator.validateUserOp(op, HASH);
@@ -160,8 +209,8 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
             0,
             ALICE,
             0,
-            _proposal(address(signer), true, op, ID, 1),
-            _finalDigest(address(signer), true, HASH, 0, 1)
+            _proposal(address(signer), true, op, ID, _configHash(ALICE, 0)),
+            _finalDigest(address(signer), true, HASH, 0, _configHash(ALICE, 0))
         );
         vm.expectRevert(WeightedSigner.ZeroWeightSigner.selector);
         signer.checkUserOpSignature(ID, op, HASH);
@@ -169,7 +218,7 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
 
     function testPermissionAndAccountStorageAreIsolated() public {
         signer.onInstall(bytes.concat(ID, _config(ALICE, 0)));
-        bytes memory signature = _one(ALICE, 0, _permissionMessage(ID, HASH, 1));
+        bytes memory signature = _one(ALICE, 0, _permissionMessage(ID, HASH, _configHash(ALICE, 0)));
         assertEq(signer.checkSignature(ID, address(0), HASH, signature), MAGIC);
         assertEq(signer.checkSignature(bytes32(uint256(2)), address(0), HASH, signature), INVALID);
         vm.prank(address(0xBEEF));
@@ -186,15 +235,15 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         weights[0] = 1;
         weights[1] = 1;
         vm.expectRevert(WeightedValidator.GuardianAlreadyEnabled.selector);
-        validator.onInstall(abi.encode(owners, weights, uint24(2)));
-        assertEq(validator.configurationEpoch(address(this)), 0);
+        validator.onInstall(abi.encode(owners, weights, uint24(2), bytes32(0)));
+        assertEq(validator.configurationHash(address(this)), bytes32(0));
         vm.expectRevert(WeightedSigner.GuardianAlreadyEnabled.selector);
-        signer.onInstall(bytes.concat(ID, abi.encode(owners, weights, uint24(2))));
+        signer.onInstall(bytes.concat(ID, abi.encode(owners, weights, uint24(2), bytes32(0))));
         owners[1] = _owner(ALICE, 0);
         vm.expectRevert(WeightedValidator.ZeroThreshold.selector);
-        validator.onInstall(abi.encode(owners, weights, uint24(0)));
+        validator.onInstall(abi.encode(owners, weights, uint24(0), bytes32(0)));
         vm.expectRevert(WeightedValidator.ThresholdExceedsTotalWeight.selector);
-        validator.onInstall(abi.encode(owners, weights, uint24(3)));
+        validator.onInstall(abi.encode(owners, weights, uint24(3), bytes32(0)));
     }
 
     function testDummyLastApprovalSoftFailsForEveryKeyType() public {
@@ -229,30 +278,30 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         signer.onUninstall(bytes.concat(ID));
 
         PackedUserOperation memory op = _op(address(this), 0, "", "");
-        op.signature = _one(ALICE, 0, _finalDigest(address(validator), false, HASH, 0, 1));
+        op.signature = _one(ALICE, 0, _finalDigest(address(validator), false, HASH, 0, _configHash(ALICE, 0)));
         assertEq(validator.validateUserOp(op, HASH), 1);
-        op.signature = _one(ALICE, 0, _finalDigest(address(signer), true, HASH, 0, 1));
+        op.signature = _one(ALICE, 0, _finalDigest(address(signer), true, HASH, 0, _configHash(ALICE, 0)));
         assertEq(signer.checkUserOpSignature(ID, op, HASH), 1);
 
         validator.onInstall(_config(BOB, 1));
         signer.onInstall(bytes.concat(ID, _config(BOB, 1)));
-        assertEq(validator.configurationEpoch(address(this)), 2);
-        assertEq(signer.configurationEpoch(ID, address(this)), 2);
-        op.signature = _one(BOB, 1, _finalDigest(address(validator), false, HASH, 0, 2));
+        assertEq(validator.configurationHash(address(this)), _configHash(BOB, 1));
+        assertEq(signer.configurationHash(ID, address(this)), _configHash(BOB, 1));
+        op.signature = _one(BOB, 1, _finalDigest(address(validator), false, HASH, 0, _configHash(BOB, 1)));
         assertEq(validator.validateUserOp(op, HASH), 0);
     }
 
-    /// @dev Each install reports its epoch, threshold and total weight; the signer's events carry
+    /// @dev Each install reports its hash, threshold and total weight; the signer's events carry
     ///      the permission id.
     function testInstallsReportTheirConfiguration() public {
         vm.expectEmit(address(validator));
-        emit WeightedValidator.ConfigurationInstalled(address(this), 1, 2, 3);
+        emit WeightedValidator.ConfigurationInstalled(address(this), keccak256(_mixedConfig(2)), 2, 3);
         validator.onInstall(_mixedConfig(2));
 
         vm.expectEmit(address(signer));
         emit WeightedSigner.GuardianAdded(ID, _owner(ALICE, 0), address(this), 1);
         vm.expectEmit(address(signer));
-        emit WeightedSigner.ConfigurationInstalled(ID, address(this), 1, 2, 3);
+        emit WeightedSigner.ConfigurationInstalled(ID, address(this), keccak256(_mixedConfig(2)), 2, 3);
         signer.onInstall(bytes.concat(ID, _mixedConfig(2)));
 
         vm.expectEmit(address(signer));
@@ -267,7 +316,9 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         PackedUserOperation memory op = _op(address(this), 0, "", "");
         op.signature = nobody;
         assertEq(validator.validateUserOp(op, HASH), 1);
-        op.signature = bytes.concat(_one(ALICE, 0, _proposal(address(validator), false, op, bytes32(0), 1)), nobody);
+        op.signature = bytes.concat(
+            _one(ALICE, 0, _proposal(address(validator), false, op, bytes32(0), keccak256(_mixedConfig(2)))), nobody
+        );
         assertEq(validator.validateUserOp(op, HASH), 1);
     }
 
@@ -280,15 +331,16 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         owners[1] = _owner(BOB, 1);
         weights[0] = weight;
         weights[1] = extra;
-        validator.onInstall(abi.encode(owners, weights, weight + extra));
+        bytes memory config = abi.encode(owners, weights, weight + extra, bytes32(0));
+        validator.onInstall(config);
         PackedUserOperation memory op = _op(address(this), 0, "", "");
         op.signature = _two(
             ALICE,
             0,
             ALICE,
             0,
-            _proposal(address(validator), false, op, 0, 1),
-            _finalDigest(address(validator), false, HASH, 0, 1)
+            _proposal(address(validator), false, op, 0, keccak256(config)),
+            _finalDigest(address(validator), false, HASH, 0, keccak256(config))
         );
         assertEq(validator.validateUserOp(op, HASH), 1);
     }
@@ -307,7 +359,7 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
 
     function testMalformedPackedApprovalsSoftFail() public {
         validator.onInstall(_config(BOB, 1));
-        bytes memory good = _one(BOB, 1, _rootMessage(HASH, 1));
+        bytes memory good = _one(BOB, 1, _rootMessage(HASH, _configHash(BOB, 1)));
         assertEq(validator.isValidSignatureWithSender(address(0), HASH, good), MAGIC);
         bytes[] memory bad = new bytes[](6);
         bad[0] = bytes.concat(good, hex"00");
@@ -326,29 +378,31 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
     function testOwnerChangeVoidsRootMessageApprovals() public {
         (uint256 low, uint8 lowKind, uint256 high, uint8 highKind) =
             _owner(ALICE, 0) < _owner(BOB, 1) ? (ALICE, 0, BOB, 1) : (BOB, 1, ALICE, 0);
-        address[] memory owners = new address[](2);
-        uint24[] memory weights = new uint24[](2);
-        owners[0] = _owner(ALICE, 0);
-        owners[1] = _owner(BOB, 1);
-        weights[0] = 1;
-        weights[1] = 1;
-        validator.onInstall(abi.encode(owners, weights, uint24(2)));
-        bytes memory stale = _one(ALICE, 0, _rootMessage(HASH, 1));
-        assertEq(validator.isValidSignatureWithSender(address(0), HASH, stale), INVALID);
-        validator.onUninstall("");
-        validator.onInstall(abi.encode(owners, weights, uint24(1)));
-        assertEq(validator.isValidSignatureWithSender(address(0), HASH, stale), INVALID);
-        assertEq(validator.isValidSignatureWithSender(address(0), HASH, _one(ALICE, 0, _rootMessage(HASH, 2))), MAGIC);
+        {
+            bytes memory twoOfTwo = _aliceAndBob(2, bytes32(0));
+            bytes memory oneOfTwo = _aliceAndBob(1, bytes32(uint256(1)));
+            validator.onInstall(twoOfTwo);
+            bytes memory stale = _one(ALICE, 0, _rootMessage(HASH, keccak256(twoOfTwo)));
+            assertEq(validator.isValidSignatureWithSender(address(0), HASH, stale), INVALID);
+            validator.onUninstall("");
+            validator.onInstall(oneOfTwo);
+            assertEq(validator.isValidSignatureWithSender(address(0), HASH, stale), INVALID);
+            bytes memory fresh = _one(ALICE, 0, _rootMessage(HASH, keccak256(oneOfTwo)));
+            assertEq(validator.isValidSignatureWithSender(address(0), HASH, fresh), MAGIC);
+        }
 
-        // Threshold raised: an approval from the threshold-1 epoch plus the new owner's falls short.
+        // Threshold raised: an approval from the threshold-1 configuration plus the new owner's falls short.
+        bytes memory alone = _config(low, lowKind, bytes32(uint256(2)));
+        bytes memory twoFactor = _aliceAndBob(2, bytes32(uint256(3)));
         validator.onUninstall("");
-        validator.onInstall(_config(low, lowKind));
-        bytes memory before = _approval(low, lowKind, _rootMessage(HASH, 3));
+        validator.onInstall(alone);
+        bytes memory before = _approval(low, lowKind, _rootMessage(HASH, keccak256(alone)));
         validator.onUninstall("");
-        validator.onInstall(abi.encode(owners, weights, uint24(2)));
-        bytes memory completed = bytes.concat(before, _approval(high, highKind, _rootMessage(HASH, 4)));
+        validator.onInstall(twoFactor);
+        bytes memory completed =
+            bytes.concat(before, _approval(high, highKind, _rootMessage(HASH, keccak256(twoFactor))));
         assertEq(validator.isValidSignatureWithSender(address(0), HASH, completed), INVALID);
-        bytes32 current = _rootMessage(HASH, 4);
+        bytes32 current = _rootMessage(HASH, keccak256(twoFactor));
         assertEq(
             validator.isValidSignatureWithSender(
                 address(0), HASH, _two(low, lowKind, high, highKind, current, current)
@@ -357,7 +411,19 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         );
     }
 
-    /// @dev A permission's message approvals die with a same-id reinstall and never serve another id.
+    /// @dev ALICE (ECDSA) and BOB (passkey) at weight 1 each, under `threshold` and `salt`.
+    function _aliceAndBob(uint24 threshold, bytes32 salt) private pure returns (bytes memory) {
+        address[] memory owners = new address[](2);
+        uint24[] memory weights = new uint24[](2);
+        owners[0] = _owner(ALICE, 0);
+        owners[1] = _owner(BOB, 1);
+        weights[0] = 1;
+        weights[1] = 1;
+        return abi.encode(owners, weights, threshold, salt);
+    }
+
+    /// @dev A permission's message approvals die when the same id gets other data, and never serve
+    ///      another id holding the same data.
     function testReinstallVoidsPermissionMessageApprovals() public {
         address[] memory owners = new address[](2);
         uint24[] memory weights = new uint24[](2);
@@ -365,13 +431,14 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         owners[1] = _owner(CAROL, 2);
         weights[0] = 1;
         weights[1] = 1;
-        signer.onInstall(bytes.concat(ID, abi.encode(owners, weights, uint24(2))));
-        bytes memory stale = _one(ALICE, 0, _permissionMessage(ID, HASH, 1));
+        bytes memory twoOfTwo = abi.encode(owners, weights, uint24(2), bytes32(0));
+        signer.onInstall(bytes.concat(ID, twoOfTwo));
+        bytes memory stale = _one(ALICE, 0, _permissionMessage(ID, HASH, keccak256(twoOfTwo)));
         assertEq(signer.checkSignature(ID, address(0), HASH, stale), INVALID);
         signer.onUninstall(bytes.concat(ID));
         signer.onInstall(bytes.concat(ID, _config(ALICE, 0)));
         assertEq(signer.checkSignature(ID, address(0), HASH, stale), INVALID);
-        bytes memory fresh = _one(ALICE, 0, _permissionMessage(ID, HASH, 2));
+        bytes memory fresh = _one(ALICE, 0, _permissionMessage(ID, HASH, _configHash(ALICE, 0)));
         assertEq(signer.checkSignature(ID, address(0), HASH, fresh), MAGIC);
         bytes32 other = bytes32(bytes4(0x00000002));
         signer.onInstall(bytes.concat(other, _config(ALICE, 0)));
@@ -388,19 +455,21 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         signer.onInstall(bytes.concat(unreachable, _config(ALICE, 0)));
     }
 
-    function testUninstallEmitsConfigurationRemovedWithTheEpoch() public {
+    function testUninstallEmitsConfigurationRemovedWithTheHashAndClearsIt() public {
         validator.onInstall(_config(ALICE, 0));
         signer.onInstall(bytes.concat(ID, _config(ALICE, 0)));
         vm.expectEmit(address(validator));
         emit WeightedValidator.GuardianRemoved(_owner(ALICE, 0), address(this));
         vm.expectEmit(address(validator));
-        emit WeightedValidator.ConfigurationRemoved(address(this), 1);
+        emit WeightedValidator.ConfigurationRemoved(address(this), _configHash(ALICE, 0));
         validator.onUninstall("");
         vm.expectEmit(address(signer));
         emit WeightedSigner.GuardianRemoved(ID, _owner(ALICE, 0), address(this));
         vm.expectEmit(address(signer));
-        emit WeightedSigner.ConfigurationRemoved(ID, address(this), 1);
+        emit WeightedSigner.ConfigurationRemoved(ID, address(this), _configHash(ALICE, 0));
         signer.onUninstall(bytes.concat(ID));
+        assertEq(validator.configurationHash(address(this)), bytes32(0));
+        assertEq(signer.configurationHash(ID, address(this)), bytes32(0));
         vm.recordLogs();
         validator.onUninstall("");
         signer.onUninstall(bytes.concat(ID));

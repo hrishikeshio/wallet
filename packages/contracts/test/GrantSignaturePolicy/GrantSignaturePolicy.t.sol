@@ -209,7 +209,7 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
         packages[2] = _signerInstall(PERMISSION, address(signer), _config(CAROL, 2));
         address fresh = _accountAddress(packages, 9);
         PackedUserOperation memory op = _op(fresh, 0, _initCode(packages, 9), _single(address(0xBEEF), 0, ""));
-        op.signature = _rootSignature(op, BOB, 1, 1);
+        op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
         Vm.DebugStep[] memory steps = _traceValidation(op);
         Erc7562Trace.Report memory report = Erc7562Trace.inspect(steps, fresh, address(policy));
         assertFalse(report.touchedUnassociatedStorage, vm.toString(report.unassociatedSlot));

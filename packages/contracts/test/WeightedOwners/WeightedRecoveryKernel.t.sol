@@ -33,7 +33,7 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
         packages.push(
             _policyInstall(PERMISSION, address(timelock), abi.encode(uint48(3 days), uint48(30 days), address(0)))
         );
-        packages.push(_signerInstall(PERMISSION, address(guardians), _config(ALICE, 0)));
+        packages.push(_signerInstall(PERMISSION, address(guardians), _guardianConfig(ALICE, 0)));
         account = _accountAddress(packages, 0);
     }
 
@@ -65,16 +65,16 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
             _submit(execute);
             vm.warp(afterTime + 1);
             _submit(execute);
-            assertEq(validator.configurationEpoch(account), 2);
+            assertEq(validator.configurationHash(account), _configHash(CAROL, 1));
             (uint24 oldWeight,) = validator.guardian(_owner(BOB, 1), account);
             (uint24 newWeight,) = validator.guardian(_owner(CAROL, 1), account);
             assertEq(oldWeight, 0);
             assertEq(newWeight, 1);
             PackedUserOperation memory op = _op(account, 0, "", _single(address(0xBEEF), 0, ""));
-            op.signature = _rootSignature(op, BOB, 1, 2);
+            op.signature = _rootSignature(op, BOB, 1, _configHash(CAROL, 1));
             vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
             _submit(op);
-            op.signature = _rootSignature(op, CAROL, 1, 2);
+            op.signature = _rootSignature(op, CAROL, 1, _configHash(CAROL, 1));
             _submit(op);
         }
     }
@@ -85,7 +85,7 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
         kernelFactory.deploy(packages, 0);
         PackedUserOperation memory empty =
             _op(account, 0, "", _single(address(validator), 0, abi.encodeCall(WeightedValidator.onUninstall, (""))));
-        empty.signature = _rootSignature(empty, BOB, 1, 1);
+        empty.signature = _rootSignature(empty, BOB, 1, _configHash(BOB, 1));
         _submit(empty);
         assertFalse(validator.isInitialized(account));
 
@@ -106,11 +106,11 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
         vm.warp(block.timestamp + 3 days + 1);
         _submit(execute);
 
-        assertEq(validator.configurationEpoch(account), 2);
+        assertEq(validator.configurationHash(account), _configHash(CAROL, 1));
         (uint24 weight,) = validator.guardian(_owner(CAROL, 1), account);
         assertEq(weight, 1);
         PackedUserOperation memory op = _op(account, _rootNonce(1, false), "", _single(address(0xBEEF), 0, ""));
-        op.signature = _rootSignature(op, CAROL, 1, 2);
+        op.signature = _rootSignature(op, CAROL, 1, _configHash(CAROL, 1));
         _submit(op);
     }
 

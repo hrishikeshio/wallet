@@ -38,21 +38,27 @@ The currently integrated Slice-owned contracts are:
 The weighted-owner modules are implemented beside the vendored sources and
 remain subject to the plan’s review and deployment gates; they are not yet in the wallet manifests:
 
-- `WeightedValidator` and `WeightedSigner`: upstream weighted aggregation,
-  storage and configuration epochs, with a shared decoder for packed ECDSA,
+- `WeightedValidator` and `WeightedSigner`: upstream weighted aggregation and
+  storage, with a shared decoder for packed ECDSA,
   passkey and raw P-256 approvals. P-256 keys arrive compressed and a passkey
   approval carries only the client data after its challenge, which keeps
   counterfactual sign-in proofs small. The wire format is documented in
-  [`WeightedThresholdBase.sol`](./src/base/WeightedThresholdBase.sol). Message and
-  install approvals sign Kernel's hash wrapped with the configuration epoch (and, for
-  `WeightedSigner`, the permission id), so an owner change or a reinstall voids them
-  as it voids operation approvals. Operation proposals don't cover gas or paymaster
+  [`WeightedThresholdBase.sol`](./src/base/WeightedThresholdBase.sol). Install data is
+  `abi.encode(address[] owners, uint24[] weights, uint24 threshold, bytes32 salt)`, and
+  every approval (operation, message and Kernel install) signs the configuration hash,
+  the keccak of that data, in place of upstream's configuration epoch (message approvals
+  wrap Kernel's hash, and for `WeightedSigner` the permission id). Installing other
+  data, even the same owners under a new salt, voids every earlier approval, while
+  every chain that installed the same data accepts the same approvals however it got
+  there, so a chain synced straight to an account's latest configuration shares its
+  approvals. Reinstalling byte-identical data keeps them: whoever installs picks a new
+  salt for each change. Operation proposals don't cover gas or paymaster
   fields: the owner who gives the final approval chooses them, as in ZeroDev's
   weighted validator, so a fee change never sends the other owners back to approve.
   Uninstalling an empty configuration is a no-op, so recovery's fixed
   `[onUninstall, onInstall]` batch also restores a root left empty. Each install
-  emits `ConfigurationInstalled` with its epoch, threshold and total weight, each
-  removal `ConfigurationRemoved`, and `WeightedSigner`'s owner events carry the
+  emits `ConfigurationInstalled` with its hash, threshold and total weight, each
+  removal `ConfigurationRemoved` (which clears the hash), and `WeightedSigner`'s owner events carry the
   permission id. `WeightedSigner` refuses an id Kernel can't reach: Kernel passes
   `bytes32(bytes4 permissionId)`, so an id with any of its low 28 bytes set is refused.
 - `DomainSignaturePolicy`: expiring ERC-1271 authority for selected EIP-712
@@ -156,10 +162,10 @@ whether it is the account's root or which other modules the account holds. Read
 those from the account itself when a decision depends on them.
 
 Message verification soft-fails for an unknown signer, allowing Kernel’s ordinary
-then replayable ERC-7739 attempts; malformed encodings can still revert. Configuration
-epochs are local installation counters, so cross-chain signing must group actual
-owner configurations rather than assuming equal epoch numbers mean equal owners. A
-chain whose epoch differs needs its own message and install approvals.
+then replayable ERC-7739 attempts; malformed encodings can still revert. Equal
+configuration hashes mean byte-identical install data, so a replayable approval counts
+exactly where the same configuration is installed. A chain holding another
+configuration needs its own approvals.
 See the [weighted-owner plan](../../../plans/slice-id/plan_P1_slice-id-weighted-owners.md)
 for the remaining validation and approval gates.
 

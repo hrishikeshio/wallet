@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Adapted from zerodevapp/kernel-7579-plugins at
 // a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61).
-// Changes: mixed-key approvals via the shared WeightedThresholdBase; message and install
-// approvals bound to the configuration epoch like operation approvals; Slice module
-// name/domain; uninstalling an empty configuration is a no-op; ConfigurationInstalled and
-// ConfigurationRemoved events. Storage, epochs, weights and upstream's events stay upstream's.
+// Changes: mixed-key approvals via the shared WeightedThresholdBase; every approval (operation,
+// message and install) bound to the configuration hash, a salted hash of the install data, in
+// place of upstream's configuration epoch; Slice module name/domain; uninstalling an empty
+// configuration is a no-op; ConfigurationInstalled and ConfigurationRemoved events. Storage
+// layout, weights and upstream's events stay upstream's.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/validators/WeightedECDSAValidator.sol
 // EntryPoint v0.9 only: the final approval uses the raw userOpHash.
 pragma solidity ^0.8.0;
@@ -35,13 +36,18 @@ struct GuardianStorage {
 /// @title WeightedValidator
 /// @author jacopo.eth
 /// @notice Weighted key owners for Kernel v4 / EntryPoint v0.9.
+/// @dev Install data is `abi.encode(address[] owners, uint24[] weights, uint24 threshold, bytes32 salt)`.
+///      Every approval signs the configuration hash, the keccak of that data. Installing other
+///      data, even the same owners under a new salt, voids every earlier approval, and every chain
+///      that installed the same data accepts the same approvals, however it got there. Reinstalling
+///      byte-identical data keeps them, so whoever installs picks a new salt for each change.
 contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     /// @dev EIP712 typehash for the Proposal struct (id fixed to bytes32(0): one config per account).
     bytes32 private constant PROPOSAL_TYPEHASH =
-        keccak256("Proposal(address account,bytes32 id,bytes callData,uint256 nonce,uint256 configurationEpoch)");
+        keccak256("Proposal(address account,bytes32 id,bytes callData,uint256 nonce,bytes32 configurationHash)");
     bytes32 private constant USER_OP_TYPEHASH =
-        keccak256("WeightedUserOperation(bytes32 userOpHash,uint256 configurationEpoch)");
-    bytes32 private constant MESSAGE_TYPEHASH = keccak256("WeightedMessage(bytes32 hash,uint256 configurationEpoch)");
+        keccak256("WeightedUserOperation(bytes32 userOpHash,bytes32 configurationHash)");
+    bytes32 private constant MESSAGE_TYPEHASH = keccak256("WeightedMessage(bytes32 hash,bytes32 configurationHash)");
     uint256 private constant REPLAYABLE_MODE_MASK = uint256(0x40) << 248;
 
     error ZeroWeightSigner();
@@ -57,18 +63,18 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
 
     mapping(address kernel => WeightedValidatorStorage) public weightedStorage;
     mapping(address guardian => mapping(address kernel => GuardianStorage)) public guardian;
-    /// @notice Monotonically increasing configuration version. It intentionally survives uninstall.
-    mapping(address kernel => uint256) public configurationEpoch;
+    /// @notice The installed configuration's hash: the keccak of its install data. Zero when none is.
+    mapping(address kernel => bytes32) public configurationHash;
 
     event GuardianAdded(address indexed guardian, address indexed kernel, uint24 weight);
     event GuardianRemoved(address indexed guardian, address indexed kernel);
-    /// @notice A configuration installed: after its owners' `GuardianAdded`, its epoch,
+    /// @notice A configuration installed: after its owners' `GuardianAdded`, its hash,
     ///         threshold and total weight.
     event ConfigurationInstalled(
-        address indexed kernel, uint256 indexed configurationEpoch, uint24 threshold, uint24 totalWeight
+        address indexed kernel, bytes32 indexed configurationHash, uint24 threshold, uint24 totalWeight
     );
     /// @notice A configuration removed, after its owners' `GuardianRemoved`.
-    event ConfigurationRemoved(address indexed kernel, uint256 indexed configurationEpoch);
+    event ConfigurationRemoved(address indexed kernel, bytes32 indexed configurationHash);
 
     function _domainNameAndVersion() internal pure override returns (string memory, string memory) {
         return ("WeightedValidator", "0.0.1");
@@ -92,10 +98,10 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     function onInstall(bytes calldata _data) external payable override {
         if (_isInitialized(msg.sender)) revert AlreadyInitialized(msg.sender);
 
-        configurationEpoch[msg.sender]++;
-
-        (address[] memory _guardians, uint24[] memory _weights, uint24 _threshold) =
-            abi.decode(_data, (address[], uint24[], uint24));
+        // The salt is read only through the hash.
+        (address[] memory _guardians, uint24[] memory _weights, uint24 _threshold,) =
+            abi.decode(_data, (address[], uint24[], uint24, bytes32));
+        configurationHash[msg.sender] = keccak256(_data);
         require(_guardians.length == _weights.length, LengthMismatch());
         require(_guardians.length > 0, EmptyGuardians());
         require(_threshold > 0, ZeroThreshold());
@@ -117,7 +123,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         require(_threshold <= weightedStorage[msg.sender].totalWeight, ThresholdExceedsTotalWeight());
         weightedStorage[msg.sender].threshold = _threshold;
         emit ConfigurationInstalled(
-            msg.sender, configurationEpoch[msg.sender], _threshold, weightedStorage[msg.sender].totalWeight
+            msg.sender, configurationHash[msg.sender], _threshold, weightedStorage[msg.sender].totalWeight
         );
     }
 
@@ -134,7 +140,8 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
             currentGuardian = nextGuardian;
         }
         delete weightedStorage[msg.sender];
-        emit ConfigurationRemoved(msg.sender, configurationEpoch[msg.sender]);
+        emit ConfigurationRemoved(msg.sender, configurationHash[msg.sender]);
+        delete configurationHash[msg.sender];
     }
 
     function isModuleType(uint256 moduleTypeId) external pure override returns (bool) {
@@ -159,14 +166,16 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     {
         uint256 threshold = weightedStorage[msg.sender].threshold;
         // Split signature scheme: first N-1 sigs over the EIP712 proposalHash (id = 0), last sig
-        // over the full userOp hash and configuration epoch. See WeightedThresholdBase._verifyUserOp.
-        uint256 epoch = configurationEpoch[msg.sender];
+        // over the full userOp hash and configuration hash. See WeightedThresholdBase._verifyUserOp.
+        bytes32 configuration = configurationHash[msg.sender];
         bool replayable = userOp.nonce & REPLAYABLE_MODE_MASK != 0;
         bytes32 proposalStructHash = keccak256(
-            abi.encode(PROPOSAL_TYPEHASH, userOp.sender, bytes32(0), keccak256(userOp.callData), userOp.nonce, epoch)
+            abi.encode(
+                PROPOSAL_TYPEHASH, userOp.sender, bytes32(0), keccak256(userOp.callData), userOp.nonce, configuration
+            )
         );
         bytes32 proposalHash = _hashForMode(proposalStructHash, replayable);
-        bytes32 finalHash = _hashForMode(keccak256(abi.encode(USER_OP_TYPEHASH, userOpHash, epoch)), replayable);
+        bytes32 finalHash = _hashForMode(keccak256(abi.encode(USER_OP_TYPEHASH, userOpHash, configuration)), replayable);
         return _verifyUserOp(bytes32(0), msg.sender, proposalHash, finalHash, userOp.signature, threshold)
             ? SIG_VALIDATION_SUCCESS_UINT
             : SIG_VALIDATION_FAILED_UINT;
@@ -177,14 +186,14 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     }
 
     /// @notice ERC-1271 validation, also used for Kernel's install approvals. Owners sign Kernel's
-    ///         hash wrapped with the configuration epoch, so an owner change voids message and
-    ///         install approvals as it voids operation approvals. The wrapper leaves out the chain:
+    ///         hash wrapped with the configuration hash, so a configuration change voids message
+    ///         and install approvals as it voids operation approvals. The wrapper leaves out the chain:
     ///         Kernel's hash already binds the account and, unless replayable, the chain.
     ///         Strictly ascending signers, ordering checked before weight is counted.
     function isValidSignatureWithSender(address, bytes32 hash, bytes calldata data) external view returns (bytes4) {
         uint256 threshold = weightedStorage[msg.sender].threshold;
         bytes32 bound =
-            _hashTypedDataSansChainId(keccak256(abi.encode(MESSAGE_TYPEHASH, hash, configurationEpoch[msg.sender])));
+            _hashTypedDataSansChainId(keccak256(abi.encode(MESSAGE_TYPEHASH, hash, configurationHash[msg.sender])));
         return _verifySorted(bytes32(0), msg.sender, bound, data, threshold) ? ERC1271_MAGICVALUE : ERC1271_INVALID;
     }
 }

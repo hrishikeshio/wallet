@@ -43,18 +43,18 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
                 address(executor), 0, abi.encodeCall(ParentExecutor.execute, (child, BATCH_MODE, abi.encode(calls)))
             )
         );
-        op.signature = _rootSignature(op, ALICE, 0, 1);
+        op.signature = _rootSignature(op, ALICE, 0, _configHash(ALICE, 0));
         _submit(op);
-        assertEq(validator.configurationEpoch(child), 2);
+        assertEq(validator.configurationHash(child), _configHash(ALICE, 0));
         (uint24 oldWeight,) = validator.guardian(_owner(BOB, 1), child);
         (uint24 newWeight,) = validator.guardian(_owner(ALICE, 0), child);
         assertEq(oldWeight, 0);
         assertEq(newWeight, 1);
         op = _op(child, 0, "", _single(address(recorder), 0, abi.encodeCall(CallRecorder.record, (5, parent))));
-        op.signature = _rootSignature(op, BOB, 1, 2);
+        op.signature = _rootSignature(op, BOB, 1, _configHash(ALICE, 0));
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(op);
-        op.signature = _rootSignature(op, ALICE, 0, 2);
+        op.signature = _rootSignature(op, ALICE, 0, _configHash(ALICE, 0));
         _submit(op);
         assertEq(recorder.lastCaller(), child);
         assertEq(recorder.callCount(), 1);
@@ -184,7 +184,7 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
             _initCode(packages, 1),
             abi.encodeCall(IKernelV4Modules.uninstallModule, (2, address(executor), abi.encode(bytes(""), bytes(""))))
         );
-        op.signature = _rootSignature(op, BOB, 1, 1);
+        op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
         _submit(op);
         assertEq(executor.parent(sibling), address(0));
         vm.expectRevert(ParentExecutor.Unauthorized.selector);
@@ -206,7 +206,6 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
     }
 
     function _linkApproval(uint256 installNonce, KernelInstall[] memory link) private view returns (bytes memory) {
-        return
-            _one(BOB, 1, _rootMessage(_installDigest(child, installNonce, link), validator.configurationEpoch(child)));
+        return _one(BOB, 1, _rootMessage(_installDigest(child, installNonce, link), validator.configurationHash(child)));
     }
 }

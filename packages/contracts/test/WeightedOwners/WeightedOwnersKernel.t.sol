@@ -38,7 +38,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
 
     function testMainPasskeyCreatesAccountAndDeviceStillExecutes() public {
         PackedUserOperation memory op = _op(account, 0, _initCode(packages, 0), _record());
-        op.signature = _rootSignature(op, BOB, 1, 1);
+        op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
         _submit(op);
         assertEq(recorder.callCount(), 1);
         assertEq(recorder.lastCaller(), account);
@@ -55,20 +55,20 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
     function testRootRotationIsAtomicAndCanBeReplayedOnTwoChains() public {
         kernelFactory.deploy(packages, 0);
         PackedUserOperation memory op = _op(account, _rootNonce(0, true), "", _rotation(_config(ALICE, 0)));
-        op.signature = _rootSignature(op, BOB, 1, 1);
+        op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
         uint256 snapshot = vm.snapshotState();
         uint256[2] memory chains = [uint256(1), uint256(8453)];
         for (uint256 i; i < chains.length; i++) {
             vm.revertToState(snapshot);
             vm.chainId(chains[i]);
             _submit(op);
-            assertEq(validator.configurationEpoch(account), 2);
+            assertEq(validator.configurationHash(account), _configHash(ALICE, 0));
             (uint24 oldWeight,) = validator.guardian(_owner(BOB, 1), account);
             (uint24 newWeight,) = validator.guardian(_owner(ALICE, 0), account);
             assertEq(oldWeight, 0);
             assertEq(newWeight, 1);
             PackedUserOperation memory next = _op(account, _rootNonce(0, false), "", _record());
-            next.signature = _rootSignature(next, ALICE, 0, 2);
+            next.signature = _rootSignature(next, ALICE, 0, _configHash(ALICE, 0));
             _submit(next);
             assertEq(recorder.callCount(), 1);
         }
@@ -93,7 +93,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
             (6, address(device), abi.encode(bytes.concat(ID), abi.encodePacked(PERMISSION)))
         );
         PackedUserOperation memory op = _op(account, 0, "", _batch(targets, calls));
-        op.signature = _rootSignature(op, BOB, 1, 1);
+        op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
         _submit(op);
         assertFalse(
             IKernelV4Modules(account).validationInfo(bytes21(abi.encodePacked(bytes1(0x02), PERMISSION))).installed
@@ -104,7 +104,8 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         _submit(op);
 
         op = _op(account, 1, "", _record());
-        op.signature = _rootSignature(op, BOB, 1, 2);
+        bytes32 twoFactor = keccak256(_mixedConfig(2));
+        op.signature = _rootSignature(op, BOB, 1, twoFactor);
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(op);
         op.signature = _two(
@@ -112,8 +113,8 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
             1,
             CAROL,
             2,
-            _proposal(address(validator), false, op, 0, 2),
-            _finalDigest(address(validator), false, _signingHash(op), op.nonce, 2)
+            _proposal(address(validator), false, op, 0, twoFactor),
+            _finalDigest(address(validator), false, _signingHash(op), op.nonce, twoFactor)
         );
         _submit(op);
         assertEq(recorder.callCount(), 1);
@@ -129,7 +130,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         installs[1] = _signerInstall(second, address(signer), _config(CAROL, 2));
         uint256 installNonce = uint256(0xD3) << 64;
         bytes32 digest = _installDigest(account, installNonce, installs);
-        bytes memory beforeTwoFactor = _approval(BOB, 1, _rootMessage(digest, 1));
+        bytes memory beforeTwoFactor = _approval(BOB, 1, _rootMessage(digest, _configHash(BOB, 1)));
 
         address[] memory owners = new address[](2);
         uint24[] memory weights = new uint24[](2);
@@ -137,12 +138,13 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         owners[1] = _owner(CAROL, 2);
         weights[0] = 1;
         weights[1] = 1;
-        PackedUserOperation memory op = _op(account, 0, "", _rotation(abi.encode(owners, weights, uint24(2))));
-        op.signature = _rootSignature(op, BOB, 1, 1);
+        bytes memory twoFactor = abi.encode(owners, weights, uint24(2), bytes32(uint256(1)));
+        PackedUserOperation memory op = _op(account, 0, "", _rotation(twoFactor));
+        op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
         _submit(op);
-        assertEq(validator.configurationEpoch(account), 2);
+        assertEq(validator.configurationHash(account), keccak256(twoFactor));
 
-        bytes memory deviceNow = _approval(CAROL, 2, _rootMessage(digest, 2));
+        bytes memory deviceNow = _approval(CAROL, 2, _rootMessage(digest, keccak256(twoFactor)));
         bool bobFirst = _owner(BOB, 1) < _owner(CAROL, 2);
         assertFalse(
             _handIn(
@@ -151,7 +153,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
                 bobFirst ? bytes.concat(beforeTwoFactor, deviceNow) : bytes.concat(deviceNow, beforeTwoFactor)
             )
         );
-        bytes memory bobNow = _approval(BOB, 1, _rootMessage(digest, 2));
+        bytes memory bobNow = _approval(BOB, 1, _rootMessage(digest, keccak256(twoFactor)));
         assertTrue(
             _handIn(
                 installNonce, installs, bobFirst ? bytes.concat(bobNow, deviceNow) : bytes.concat(deviceNow, bobNow)
@@ -182,12 +184,14 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         installs[0] = _signerInstall(second, address(signer), _config(ALICE, 0));
         PackedUserOperation memory op =
             _op(account, ENABLE_MODE << 248 | _permissionNonce(second, 0, false), "", _record());
-        bytes memory rootApproval = _one(BOB, 1, _rootMessage(_installDigest(account, 0, installs), 1));
-        bytes memory opApproval = _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1));
+        bytes memory rootApproval =
+            _one(BOB, 1, _rootMessage(_installDigest(account, 0, installs), _configHash(BOB, 1)));
+        bytes memory opApproval =
+            _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, _configHash(ALICE, 0)));
         op.signature = _enableSignature(0, installs, rootApproval, _permissionSignature(0, opApproval));
         _submit(op);
         assertEq(recorder.callCount(), 1);
-        assertEq(signer.configurationEpoch(bytes32(second), account), 1);
+        assertEq(signer.configurationHash(bytes32(second), account), _configHash(ALICE, 0));
     }
 
     function testRootSignsERC1271AndWrappedERC6492WithoutSharingOtherAccountsAuthority() public {
@@ -196,7 +200,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         bytes32 digest = _typedDataHash(
             _domainSeparator(account), keccak256(abi.encode(keccak256("PersonalSign(bytes prefixed)"), hash))
         );
-        bytes memory signature = bytes.concat(hex"00", _one(BOB, 1, _rootMessage(digest, 1)));
+        bytes memory signature = bytes.concat(hex"00", _one(BOB, 1, _rootMessage(digest, _configHash(BOB, 1))));
         assertEq(IWeightedMessageAccount(account).isValidSignature(hash, signature), MAGIC);
         bytes memory wrapped = bytes.concat(
             abi.encode(address(kernelFactory), abi.encodeCall(kernelFactory.deploy, (packages, 0)), signature),
@@ -209,7 +213,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
 
     function testCreationAndValidationUseOnlyAccountAssociatedStorage() public {
         PackedUserOperation memory op = _op(account, 0, _initCode(packages, 0), _record());
-        op.signature = _rootSignature(op, BOB, 1, 1);
+        op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
         Vm.DebugStep[] memory steps = _traceValidation(op);
         Erc7562Trace.Report memory report = Erc7562Trace.inspect(steps, account, address(validator));
         assertGt(report.reads, 0);
@@ -228,7 +232,8 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         for (uint256 i; i < 2; i++) {
             assertEq(account.code.length, 0);
             uint256 before = vm.snapshotState();
-            bytes memory signature = bytes.concat(hex"00", _one(i == 0 ? BOB : CAROL, 1, _rootMessage(digest, 1)));
+            bytes memory signature =
+                bytes.concat(hex"00", _one(i == 0 ? BOB : CAROL, 1, _rootMessage(digest, _configHash(BOB, 1))));
             bytes memory wrapped = bytes.concat(
                 abi.encode(address(bootstrap), preparation, signature),
                 hex"6492649264926492649264926492649264926492649264926492649264926492"
@@ -252,7 +257,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
             installs[0] = _rootInstall(address(validator), _config(ALICE, kind));
             address owner = kernelFactory.deploy(installs, kind + 10);
             PackedUserOperation memory op = _op(owner, 0, "", _record());
-            op.signature = _rootSignature(op, ALICE, kind, 1);
+            op.signature = _rootSignature(op, ALICE, kind, _configHash(ALICE, kind));
             uint256 gasBefore = gasleft();
             _submit(op);
             emit log_named_uint(string.concat("handleOps gas for key type ", vm.toString(kind)), gasBefore - gasleft());

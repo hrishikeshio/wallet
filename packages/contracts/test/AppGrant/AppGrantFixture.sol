@@ -174,7 +174,10 @@ abstract contract AppGrantFixture is KernelV4Harness {
         returns (bytes memory)
     {
         return _passkeyRootMessageSignature(
-            address(rootValidator), _installDigest(sender, installNonce, installs), ROOT_KEY, 1
+            address(rootValidator),
+            _installDigest(sender, installNonce, installs),
+            ROOT_KEY,
+            _rootConfiguration(address(rootValidator), sender, ROOT_KEY)
         );
     }
 
@@ -215,6 +218,6 @@ abstract contract AppGrantFixture is KernelV4Harness {
             );
         }
         op = _roomy(_op(sender, ENTRY_POINT.getNonce(sender, 0), "", _batch(targets, data)));
-        op.signature = _passkeyRootSignature(address(rootValidator), op, ROOT_KEY, 1);
+        op.signature = _passkeyRootSignature(address(rootValidator), op, ROOT_KEY);
     }
 }

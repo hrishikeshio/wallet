@@ -41,7 +41,7 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
         packages.push(
             _policyInstall(PERMISSION, address(timelock), abi.encode(uint48(3 days), uint48(30 days), address(0)))
         );
-        packages.push(_signerInstall(PERMISSION, address(new WeightedECDSASigner()), _config(ALICE, 0)));
+        packages.push(_signerInstall(PERMISSION, address(new WeightedECDSASigner()), _guardianConfig(ALICE, 0)));
         account = _accountAddress(packages, 0);
     }
 
@@ -86,8 +86,9 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
     /// @dev The ERC-6492 wrapper a verifier receives, after checking it validates.
     function _proof(bytes memory authenticatorData, bytes memory tail) private returns (bytes memory wrapped) {
         (bytes32 hash, bytes32 digest, bytes memory trailer) = _grant();
-        bytes memory signature =
-            bytes.concat(hex"00", _passkeyApproval(BOB, _rootMessage(digest, 1), authenticatorData, tail), trailer);
+        bytes memory signature = bytes.concat(
+            hex"00", _passkeyApproval(BOB, _rootMessage(digest, _configHash(BOB, 1)), authenticatorData, tail), trailer
+        );
         wrapped = bytes.concat(
             abi.encode(
                 address(bootstrap), LibZip.cdCompress(abi.encodeCall(bootstrap.deploy, (packages, 0))), signature

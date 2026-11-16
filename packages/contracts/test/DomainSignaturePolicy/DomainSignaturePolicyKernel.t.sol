@@ -63,31 +63,19 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         uint256 key = 1;
         while (key < 256 && _owner(key, 0) >= _owner(BOB, 1)) key++;
         assertLt(key, 256);
-        address[] memory owners = new address[](2);
-        uint24[] memory weights = new uint24[](2);
-        owners[0] = _owner(key, 0);
-        owners[1] = _owner(BOB, 1);
-        weights[0] = 1;
-        weights[1] = 1;
-        bytes memory config = abi.encode(owners, weights, uint24(2));
-        vm.startPrank(account);
-        signer.onUninstall(bytes.concat(ID));
-        signer.onInstall(bytes.concat(ID, config));
-        validator.onUninstall("");
-        validator.onInstall(config);
-        vm.stopPrank();
+        bytes32 configuration = _reinstallBoth(key);
 
         Message memory ordinary = _grant(false);
         Message memory replayable = _grant(true);
-        // Both modules were reinstalled above, so permission and root approvals sign at epoch 2.
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, _permissionMessage(ID, replayable.digest, 2));
-        address wrongSigner = ecrecover(_permissionMessage(ID, ordinary.digest, 2), v, r, s);
-        assertTrue(wrongSigner != address(0) && wrongSigner != owners[0] && wrongSigner != owners[1]);
+        // Both modules were reinstalled above, so permission and root approvals sign its hash.
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, _permissionMessage(ID, replayable.digest, configuration));
+        address wrongSigner = ecrecover(_permissionMessage(ID, ordinary.digest, configuration), v, r, s);
+        assertTrue(wrongSigner != address(0) && wrongSigner != _owner(key, 0) && wrongSigner != _owner(BOB, 1));
 
         for (uint256 i; i < 2; i++) {
             Message memory message = i == 0 ? ordinary : replayable;
-            bytes32 permissionDigest = _permissionMessage(ID, message.digest, 2);
-            bytes32 rootDigest = _rootMessage(message.digest, 2);
+            bytes32 permissionDigest = _permissionMessage(ID, message.digest, configuration);
+            bytes32 rootDigest = _rootMessage(message.digest, configuration);
             bytes memory approvals = _two(key, 0, BOB, 1, permissionDigest, permissionDigest);
             assertEq(
                 IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message, approvals)), MAGIC
@@ -109,6 +97,25 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
                 INVALID
             );
         }
+    }
+
+    /// @dev Reinstalls the root and the permission as `key` (ECDSA) and BOB at 2-of-2 under a new
+    ///      salt, and returns the configuration's hash.
+    function _reinstallBoth(uint256 key) private returns (bytes32) {
+        address[] memory owners = new address[](2);
+        uint24[] memory weights = new uint24[](2);
+        owners[0] = _owner(key, 0);
+        owners[1] = _owner(BOB, 1);
+        weights[0] = 1;
+        weights[1] = 1;
+        bytes memory config = abi.encode(owners, weights, uint24(2), bytes32(uint256(1)));
+        vm.startPrank(account);
+        signer.onUninstall(bytes.concat(ID));
+        signer.onInstall(bytes.concat(ID, config));
+        validator.onUninstall("");
+        validator.onInstall(config);
+        vm.stopPrank();
+        return keccak256(config);
     }
 
     function testRejectsPermitEvenWhenRememberedOwnerSignsIt() public {
@@ -152,7 +159,7 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         Message memory message = _grant(false);
         bytes[] memory signatures = new bytes[](2);
         signatures[0] = message.preimage;
-        signatures[1] = _one(BOB, 1, _permissionMessage(ID, digest, 1));
+        signatures[1] = _one(BOB, 1, _permissionMessage(ID, digest, _configHash(BOB, 1)));
         assertEq(
             IWeightedMessageAccount(account)
                 .isValidSignature(hash, abi.encodePacked(bytes1(0x02), PERMISSION, abi.encode(signatures))),
@@ -161,7 +168,8 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
 
         PackedUserOperation memory op =
             _op(account, _permissionNonce(PERMISSION, 0, false), "", _single(address(0xBEEF), 0, ""));
-        signatures[1] = _one(BOB, 1, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1));
+        signatures[1] =
+            _one(BOB, 1, _finalDigest(address(signer), true, _signingHash(op), op.nonce, _configHash(BOB, 1)));
         op.signature = abi.encode(signatures);
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(op);
@@ -206,8 +214,8 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
             1,
             CAROL,
             2,
-            _proposal(address(validator), false, op, 0, 1),
-            _finalDigest(address(validator), false, _signingHash(op), 0, 1)
+            _proposal(address(validator), false, op, 0, keccak256(_mixedConfig(2))),
+            _finalDigest(address(validator), false, _signingHash(op), 0, keccak256(_mixedConfig(2)))
         );
         _submit(op);
         bytes21 validationId = bytes21(abi.encodePacked(bytes1(0x02), PERMISSION));
@@ -291,8 +299,8 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
             1,
             CAROL,
             2,
-            _proposal(address(validator), false, op, 0, 1),
-            _finalDigest(address(validator), false, _signingHash(op), 0, 1)
+            _proposal(address(validator), false, op, 0, keccak256(_mixedConfig(2))),
+            _finalDigest(address(validator), false, _signingHash(op), 0, keccak256(_mixedConfig(2)))
         );
         _submit(op);
         assertFalse(IKernelV4Modules(account).validationInfo(validationId).installed);
@@ -671,14 +679,14 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
     }
 
     function _grantApproval(uint256 installNonce, KernelInstall[] memory grant) private view returns (bytes memory) {
-        bytes32 message = _rootMessage(_installDigest(account, installNonce, grant), 1);
+        bytes32 message = _rootMessage(_installDigest(account, installNonce, grant), keccak256(_mixedConfig(2)));
         bytes memory alice = _approval(ALICE, 0, message);
         bytes memory bob = _approval(BOB, 1, message);
         return _owner(ALICE, 0) < _owner(BOB, 1) ? bytes.concat(alice, bob) : bytes.concat(bob, alice);
     }
 
     function _signature(Message memory message) private view returns (bytes memory) {
-        return _signature(message, _one(BOB, 1, _permissionMessage(ID, message.digest, 1)));
+        return _signature(message, _one(BOB, 1, _permissionMessage(ID, message.digest, _configHash(BOB, 1))));
     }
 
     function _signature(Message memory message, bytes memory approvals) private pure returns (bytes memory) {

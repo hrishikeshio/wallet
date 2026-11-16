@@ -139,7 +139,8 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
             bytes.concat(IAccountExecute.executeUserOp.selector, _transfer(70))
         );
         op.signature = _permissionSignature(
-            POLICIES, _one(CAROL, 2, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1))
+            POLICIES,
+            _one(CAROL, 2, _finalDigest(address(signer), true, _signingHash(op), op.nonce, _configHash(CAROL, 2)))
         );
         _submit(op);
         assertEq(_spent(PERMISSION), 100);
@@ -373,7 +374,7 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         _send(_single(receiver, 0.4 ether, ""));
         assertEq(receiver.balance, 0.7 ether);
         PackedUserOperation memory op = _op(account, 0, "", _transfer(200));
-        op.signature = _rootSignature(op, BOB, 1, 1);
+        op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
         _submit(op);
         assertEq(token.balanceOf(receiver), 200);
         assertEq(_spent(PERMISSION), 0);
@@ -382,7 +383,8 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
     function testHookCannotBeBypassedByOmittingExecutionWrapper() public {
         PackedUserOperation memory op = _op(account, _permissionNonce(PERMISSION, sequence, false), "", _transfer(1));
         op.signature = _permissionSignature(
-            POLICIES, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1))
+            POLICIES,
+            _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, _configHash(ALICE, 0)))
         );
         vm.expectRevert();
         _submit(op);
@@ -400,7 +402,8 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
             )
         );
         op.signature = _permissionSignature(
-            POLICIES, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1))
+            POLICIES,
+            _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, _configHash(ALICE, 0)))
         );
         vm.expectRevert();
         _submit(op);
@@ -480,7 +483,8 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
             )
         );
         op.signature = _permissionSignature(
-            POLICIES, _one(CAROL, 2, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1))
+            POLICIES,
+            _one(CAROL, 2, _finalDigest(address(signer), true, _signingHash(op), op.nonce, _configHash(CAROL, 2)))
         );
         uint256 before = _accountValue();
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
@@ -606,7 +610,8 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
     /// @dev The owner allowance's own approval of the whole operation, fees included.
     function _signed(PackedUserOperation memory op) private view returns (PackedUserOperation memory) {
         op.signature = _permissionSignature(
-            POLICIES, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1))
+            POLICIES,
+            _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, _configHash(ALICE, 0)))
         );
         return op;
     }

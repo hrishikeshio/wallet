@@ -30,11 +30,31 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
     }
 
     function _config(uint256 key, uint8 kind) internal pure returns (bytes memory) {
+        return _config(key, kind, bytes32(0));
+    }
+
+    /// @dev ZeroDev's WeightedECDSASigner's install data, which carries no salt: one owner at
+    ///      weight 1 and threshold 1.
+    function _guardianConfig(uint256 key, uint8 kind) internal pure returns (bytes memory) {
         address[] memory owners = new address[](1);
         uint24[] memory weights = new uint24[](1);
         owners[0] = _owner(key, kind);
         weights[0] = 1;
         return abi.encode(owners, weights, uint24(1));
+    }
+
+    /// @dev The configuration hash of `_config(key, kind)`, which every approval under it signs.
+    function _configHash(uint256 key, uint8 kind) internal pure returns (bytes32) {
+        return keccak256(_config(key, kind));
+    }
+
+    /// @dev One owner at weight 1 and threshold 1, under `salt`.
+    function _config(uint256 key, uint8 kind, bytes32 salt) internal pure returns (bytes memory) {
+        address[] memory owners = new address[](1);
+        uint24[] memory weights = new uint24[](1);
+        owners[0] = _owner(key, kind);
+        weights[0] = 1;
+        return abi.encode(owners, weights, uint24(1), salt);
     }
 
     function _mixedConfig(uint24 threshold) internal pure returns (bytes memory) {
@@ -46,7 +66,7 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
         weights[0] = 1;
         weights[1] = 1;
         weights[2] = 1;
-        return abi.encode(owners, weights, threshold);
+        return abi.encode(owners, weights, threshold, bytes32(0));
     }
 
     function _approval(uint256 key, uint8 kind, bytes32 digest) internal pure returns (bytes memory) {
@@ -72,7 +92,7 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
         return bytes.concat(_approval(first, firstKind, proposal), _approval(last, lastKind, finalHash));
     }
 
-    function _finalDigest(address module, bool permission, bytes32 hash, uint256 nonce, uint256 epoch)
+    function _finalDigest(address module, bool permission, bytes32 hash, uint256 nonce, bytes32 configuration)
         internal
         view
         returns (bytes32)
@@ -81,61 +101,70 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
             _weightedDomain(module, permission, nonce >> 248 & 0x40 != 0),
             keccak256(
                 abi.encode(
-                    keccak256("WeightedUserOperation(bytes32 userOpHash,uint256 configurationEpoch)"), hash, epoch
+                    keccak256("WeightedUserOperation(bytes32 userOpHash,bytes32 configurationHash)"),
+                    hash,
+                    configuration
                 )
             )
         );
     }
 
-    function _proposal(address module, bool permission, PackedUserOperation memory op, bytes32 id, uint256 epoch)
-        internal
-        view
-        returns (bytes32)
-    {
+    function _proposal(
+        address module,
+        bool permission,
+        PackedUserOperation memory op,
+        bytes32 id,
+        bytes32 configuration
+    ) internal view returns (bytes32) {
         return _typedDataHash(
             _weightedDomain(module, permission, op.nonce >> 248 & 0x40 != 0),
             keccak256(
                 abi.encode(
                     keccak256(
-                        "Proposal(address account,bytes32 id,bytes callData,uint256 nonce,uint256 configurationEpoch)"
+                        "Proposal(address account,bytes32 id,bytes callData,uint256 nonce,bytes32 configurationHash)"
                     ),
                     op.sender,
                     id,
                     keccak256(op.callData),
                     op.nonce,
-                    epoch
+                    configuration
                 )
             )
         );
     }
 
     /// @dev What root owners sign for a message or Kernel install approval: Kernel's hash and the
-    ///      configuration epoch, in the validator's chain-agnostic domain.
-    function _rootMessage(bytes32 hash, uint256 epoch) internal view returns (bytes32) {
+    ///      configuration hash, in the validator's chain-agnostic domain.
+    function _rootMessage(bytes32 hash, bytes32 configuration) internal view returns (bytes32) {
         return _typedDataHash(
             _weightedDomain(address(validator), false, true),
-            keccak256(abi.encode(keccak256("WeightedMessage(bytes32 hash,uint256 configurationEpoch)"), hash, epoch))
+            keccak256(
+                abi.encode(keccak256("WeightedMessage(bytes32 hash,bytes32 configurationHash)"), hash, configuration)
+            )
         );
     }
 
     /// @dev What a permission's owners sign for a message: Kernel's hash, the permission id and its
-    ///      configuration epoch, in the signer's chain-agnostic domain.
-    function _permissionMessage(bytes32 id, bytes32 hash, uint256 epoch) internal view returns (bytes32) {
+    ///      configuration hash, in the signer's chain-agnostic domain.
+    function _permissionMessage(bytes32 id, bytes32 hash, bytes32 configuration) internal view returns (bytes32) {
         return _typedDataHash(
             _weightedDomain(address(signer), true, true),
             keccak256(
                 abi.encode(
-                    keccak256("WeightedMessage(bytes32 id,bytes32 hash,uint256 configurationEpoch)"), id, hash, epoch
+                    keccak256("WeightedMessage(bytes32 id,bytes32 hash,bytes32 configurationHash)"),
+                    id,
+                    hash,
+                    configuration
                 )
             )
         );
     }
 
-    function _rootSignature(PackedUserOperation memory op, uint256 key, uint8 kind, uint256 epoch)
+    function _rootSignature(PackedUserOperation memory op, uint256 key, uint8 kind, bytes32 configuration)
         internal
         view
         returns (bytes memory)
     {
-        return _one(key, kind, _finalDigest(address(validator), false, _signingHash(op), op.nonce, epoch));
+        return _one(key, kind, _finalDigest(address(validator), false, _signingHash(op), op.nonce, configuration));
     }
 }
