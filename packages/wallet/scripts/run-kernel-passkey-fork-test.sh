@@ -29,7 +29,7 @@ start_run
 (
   cd "${contracts_wallet_dir}"
   exec forge build \
-    src/signers/FasterCheckoutSigner.sol \
+    src/signers/CosignedCheckoutSigner.sol \
     src/policies/TimelockPolicy.sol \
     src/policies/SlicerRegistryPolicy.sol \
     test/KernelPolicyProbe.sol

@@ -7,13 +7,14 @@ import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
-import {FasterCheckoutSigner} from "../../src/signers/FasterCheckoutSigner.sol";
 
 /// @dev Every contract Slice builds from this project's source sits in `deployments/addresses.json`
 ///      at the CREATE2 address its compiled init code and salt give under the canonical deployer,
 ///      the address DeploySliceWalletContracts and the local seed deploy it to. Each ZeroDev module
 ///      sits at the address ZeroDev deployed it to: its pinned init code
-///      (`deployments/zerodev-modules.json`) under the canonical deployer with salt zero.
+///      (`deployments/zerodev-modules.json`) under the canonical deployer with salt zero. Faster
+///      checkout's live signer sits where its pinned init code (`deployments/weighted-p256-signer.json`)
+///      lands, until the SDK moves to CosignedCheckoutSigner.
 contract ManifestAddressesTest is Test {
     string private deployments;
 
@@ -35,7 +36,9 @@ contract ManifestAddressesTest is Test {
         );
         _assertManifest("timelockPolicy", "slice.kernel.timelock-policy.v1", type(TimelockPolicy).creationCode);
         _assertManifest(
-            "weightedP256Signer", "slice.kernel.weighted-p256-signer.v1", type(FasterCheckoutSigner).creationCode
+            "weightedP256Signer",
+            "slice.kernel.weighted-p256-signer.v1",
+            vm.parseJsonBytes(vm.readFile("deployments/weighted-p256-signer.json"), ".initCode")
         );
         _assertManifest(
             "erc6492BootstrapFactory",

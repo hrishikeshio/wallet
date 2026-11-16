@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {DeployAuthorizationRevocationRegistryScript} from "../../script/DeployAuthorizationRevocationRegistry.s.sol";
 import {DeploySlicerRegistryPolicyScript} from "../../script/DeploySlicerRegistryPolicy.s.sol";
 import {DeployTimelockPolicyScript} from "../../script/DeployTimelockPolicy.s.sol";
-import {DeployFasterCheckoutSignerScript} from "../../script/DeployFasterCheckoutSigner.s.sol";
+import {DeployCosignedCheckoutSignerScript} from "../../script/DeployCosignedCheckoutSigner.s.sol";
 import {DeployWeightedValidatorScript} from "../../script/DeployWeightedValidator.s.sol";
 import {DeployWeightedSignerScript} from "../../script/DeployWeightedSigner.s.sol";
 import {DeployDomainSignaturePolicyScript} from "../../script/DeployDomainSignaturePolicy.s.sol";
@@ -16,7 +16,7 @@ import {DeployParentExecutorScript} from "../../script/DeployParentExecutor.s.so
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
 import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
-import {FasterCheckoutSigner} from "../../src/signers/FasterCheckoutSigner.sol";
+import {CosignedCheckoutSigner} from "../../src/signers/CosignedCheckoutSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
@@ -49,9 +49,9 @@ contract CanonicalCreate2ScriptsTest is Test {
             type(TimelockPolicy).creationCode
         );
         _assertDeployment(
-            address(new DeployFasterCheckoutSignerScript()),
-            keccak256("slice.kernel.weighted-p256-signer.v1"),
-            type(FasterCheckoutSigner).creationCode
+            address(new DeployCosignedCheckoutSignerScript()),
+            keccak256("slice.kernel.cosigned-checkout-signer.v1"),
+            type(CosignedCheckoutSigner).creationCode
         );
         _assertDeployment(
             address(new DeployWeightedValidatorScript()),
