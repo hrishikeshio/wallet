@@ -34,37 +34,37 @@ const expectedPermissionVectors = {
   checkout: {
     permissionId: "0xacf0ba22",
     installHashes: [
-      "0x6e1968f2f9151382922a632e1fcd50e50f859364a86edbd1226b4ab33785a336",
+      "0xf8f99afde920328fcf01077380227feb07a25c6d8d72f11ff397fe79fd94d52a",
       "0xcd6e4188c5ec35569f943924cadf7a2745388f2395213d8071e6162bcb309bcc",
       "0x77b0a59c1db5b3e51309552817380414cc56c0a7c6c54e56d64545104a55a690",
       "0x8e8c6aff71e94ffb75253ad4733b72b87beb231e9f11da4043f27f69a7bdafe0"
     ],
     typedDataHash:
-      "0x7a516c1b4d52527493956912c5e4b6852cc0cf56681613219e94dbb03405e1ac"
+      "0x621e667694a87b78585599b70f6cad7f8fa9ec6c4b6bec0c1c9e9278b0baae35"
   },
   generic: {
     permissionId: "0xc10a5a5d",
     installHashes: [
-      "0x57229392ca5d320d46cd361e98fbaf72cb18b55b185e453e608331213baa8c0f",
+      "0x0b76ada7cc5a327467940d4d9dd89903d1649b6386f6e29e94a8ac267c966c67",
       "0x51f40a1a78854770130d1dc6b29c507a492977659c169cfd8b8b027c6b3f53be",
       "0xc5eb4713cdc0b1864ed77bfff3db02202457b6bad389b6b983da3ff2a6d2ef0f",
       "0xf1cdc664bc685b8e79a050c0322839385864a07c87f31b59f1f2f24a8bf2f87c",
       "0x272df41318da369c2e7669c921f4cbced0783833e31b3ac23ffa2752fb9800e9"
     ],
     typedDataHash:
-      "0x2a2026f68d9555ee03ab187f00f1920124a90df3b522011c8338babe2406eeb5"
+      "0x097ed93fa933b7d33b17788f989c5a123bd5354dfb38eb45965e16ec167b6300"
   },
   management: {
     permissionId: "0x42979a97",
     installHashes: [
-      "0xb00729dc89f3f91992bd49555ca32ba277d819d68c809faf1abfb70d0d92452e",
+      "0xd79e5c18cb3159d56f6076dfab14dad6d8cf3078a62638f9f9e7c98e24fd2797",
       "0xed574e323532a1fd3575b8eb7ced781a0346bdb3bbba84c1bd2ddae75e51c62d",
       "0x9281e5701224cf497a36cab49c967c40fb2cf542ef3dd7ba8041f3a7d455a390",
       "0x6115366d7102858c9979619c82f35e30109d96292051bea090a45f65cd7efe7e",
       "0xa2cb81d084eede3a1b1b11f0570192fd07f50a23bf04a96742cadb8aec401f8e"
     ],
     typedDataHash:
-      "0xda7bdcfee1e6368cc24191c5beed84c62526afb25dcc63f657d823cb56196554"
+      "0xe33f863993553df962dee4701bf2b7f7943bcb4ddce6ceabeb66a6f6986d05fe"
   }
 } as const satisfies Record<
   WalletGrantKind,
@@ -146,11 +146,11 @@ describe("Kernel v4 protocol primitive vectors", () => {
     const recovery = await buildRecoveryPermissionInitConfig({
       recoveryGuardians: createSliceWalletRecoveryKeyGuardians(recoverySigner)
     })
-    expect(recovery.permissionId).toBe("0x2f6aa114")
+    expect(recovery.permissionId).toBe("0x608d8179")
     expect(hashInstalls(recovery.initConfig)).toEqual([
-      "0xc168c0ad886d01a4d9faeb318d54196635304c65accb674a2b2e1075b4fb5fa3",
-      "0x429440c444f7d0b7544f5ea7c9817e8995054f8323daffa36e451ce9c5a2e102",
-      "0x25757766997625b5a5f86d6143789a2c602c3af1bd143c1e21770d76f65a985c"
+      "0xe5ad452eeb0f44871acf48500b69897f2839de58e8fcc16203860cf106c97038",
+      "0x95d9159fc20f501ba217cef27b10495b3afd9ec239893af7ba12019a93e418c2",
+      "0xcb9f7b6aa40ebe1b14fff0d29830942cdc5c0d9e576145fe9f57b3704d663096"
     ])
   })
 
@@ -182,7 +182,7 @@ describe("Kernel v4 protocol primitive vectors", () => {
         credential,
         initConfig: recovery.initConfig
       })
-    ).toBe("0xC159f49AF0e0f5a5cC20191A048cC3C9f9c8A8Ca")
+    ).toBe("0x7bD905DBFeD668b97089e1509f706934aCaFCB16")
     expect(
       predictSliceWalletKernelAccountAddressFromInitConfig({
         chainId: base.id,
@@ -190,6 +190,6 @@ describe("Kernel v4 protocol primitive vectors", () => {
         index: 3n,
         initConfig: recovery.initConfig
       })
-    ).toBe("0xcA8f0a1F01f89F04c48Bc344380077b9B5aebccb")
+    ).toBe("0xa697Cff951350f29232b50796AF7fE10F6c819D6")
   })
 })

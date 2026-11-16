@@ -439,7 +439,7 @@ describe("a request's chain state", () => {
             policies: [
               authority === "foreignPolicy"
                 ? mallory.address
-                : contracts.callPolicy.address,
+                : contracts.scopedCallPolicy.address,
               contracts.timelockPolicy.address
             ],
             scopedExecutionHook: request.account,

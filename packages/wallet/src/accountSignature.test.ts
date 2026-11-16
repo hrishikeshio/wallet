@@ -416,7 +416,10 @@ describe("a signature it cannot classify", () => {
         { ...signer, internalData: `${signInDevicePermissionId}deadbeef` }
       ],
       // Another policy than SudoPolicy.
-      [{ ...policy, module: sliceWalletKernelAddresses.callPolicy }, signer]
+      [
+        { ...policy, module: sliceWalletKernelAddresses.scopedCallPolicy },
+        signer
+      ]
     ] as SliceKernelInstall[][]) {
       expect(parse(throughHelper(handIn({ packages })))).toBeNull()
       expect(parse(toTheAccount(handIn({ packages })))).toBeNull()

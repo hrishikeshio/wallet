@@ -50,11 +50,10 @@ type SerializedWalletPolicyParameterRule =
 
 const walletPermissionActivationSkewSeconds = 300
 /**
- * CallPolicy v0.0.4 stores a call rule as its byte length and then its words,
+ * ScopedCallPolicy stores a call rule as its byte length and then its words,
  * in consecutive slots from one `keccak(account ‖ x)`. ERC-7562 counts 128
- * slots from there as the account's, so a rule may take 127 words. The policy
- * does not check that: a longer rule installs, and bundlers then refuse the
- * operation that installs it and every operation that reads it.
+ * slots from there as the account's, so a rule may take 127 words: the policy
+ * refuses a longer one at install, and the SDK refuses it before asking.
  */
 const maximumKernelCallRuleBytes = 127 * 32
 
@@ -472,7 +471,7 @@ export const normalizeWalletPolicyDescriptor = (
     }))
     .sort(compareCallRules)
 
-  // What CallPolicy stores for a call rule is the ABI encoding of
+  // What ScopedCallPolicy stores for a call rule is the ABI encoding of
   // (valueLimit, rules[]): three words, and six for each parameter rule, which
   // holds one bytes32 value.
   for (const call of calls) {
@@ -582,7 +581,7 @@ const noConfiguration = "0x"
  * Whether these policies keep their permission's key from signing messages
  * for the account. Kernel takes an ERC-1271 signature from any installed
  * permission whose policies and signer let it through (ToB
- * kernel-7579-plugins finding 8), and CallPolicy, TimestampPolicy and
+ * kernel-7579-plugins finding 8), and ScopedCallPolicy, TimestampPolicy and
  * RateLimitPolicy let every one through: on those alone a grant's key would
  * sign a token permit or an off-chain order for the account, outside its
  * call rules and its validity window. One policy that refuses is enough:
@@ -632,7 +631,7 @@ export const toWalletPermissionPolicies = (
   const normalized = normalizeWalletPolicyDescriptor(descriptor)
   const policies: SliceKernelPolicy[] = [
     {
-      address: sliceWalletKernelAddresses.callPolicy,
+      address: sliceWalletKernelAddresses.scopedCallPolicy,
       data: encodeAbiParameters(
         [kernelCallPolicyPermissionsAbiParameter],
         [

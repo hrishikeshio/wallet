@@ -57,7 +57,7 @@ import {
 /**
  * The views one state read calls: Kernel v4's (c960b42) on the account, and
  * each module's own record of it (WebAuthnValidator and WebAuthnSigner,
- * WeightedECDSASigner, TimelockPolicy and CallPolicy as Slice deploys them).
+ * WeightedECDSASigner, TimelockPolicy and ScopedCallPolicy as Slice deploys them).
  */
 const stateAbi = parseAbi([
   "function getNonce(address sender, uint192 key) view returns (uint256)",
@@ -392,7 +392,7 @@ const planStateRead = (
   scope: SliceWalletAccountChangeScope
 ): StateRead[] => {
   const {
-    callPolicy,
+    scopedCallPolicy,
     timelockPolicy,
     webAuthnRootValidator,
     webAuthnSigner,
@@ -491,7 +491,7 @@ const planStateRead = (
                 type: "timelockEpoch"
               }),
               module(timelockPolicy, "configuredEntryPoint"),
-              module(callPolicy, "status")
+              module(scopedCallPolicy, "status")
             ])
       ]
     }),

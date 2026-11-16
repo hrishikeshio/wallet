@@ -200,7 +200,7 @@ describe("a device passkey's enabling operation, as a relay reads it", () => {
       {
         signature: envelope({
           packages: [
-            { ...policy, module: sliceWalletKernelAddresses.callPolicy },
+            { ...policy, module: sliceWalletKernelAddresses.scopedCallPolicy },
             signer
           ]
         })

@@ -9,7 +9,7 @@ export const kernelInstallAbiParameter = {
   type: "tuple[]"
 } as const
 
-/** The permissions a CallPolicy install configures, after the permission id. */
+/** The permissions a ScopedCallPolicy install configures, after the permission id. */
 export const kernelCallPolicyPermissionsAbiParameter = {
   components: [
     { name: "callType", type: "bytes1" },

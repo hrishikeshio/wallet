@@ -82,7 +82,7 @@ const acceptedKernelValidationManagementFunctions = [
 ] as const
 
 const acceptedKernelPolicyModules = [
-  sliceWalletKernelAddresses.callPolicy,
+  sliceWalletKernelAddresses.scopedCallPolicy,
   sliceWalletKernelAddresses.rateLimitPolicy,
   sliceWalletKernelAddresses.denySignaturePolicy,
   sliceWalletKernelAddresses.slicerRegistryPolicy,
@@ -381,7 +381,7 @@ const isAcceptedRecoveryTimelockCancelCall = ({
 const rotationPermissionShapes = [
   {
     policies: [
-      sliceWalletKernelAddresses.callPolicy,
+      sliceWalletKernelAddresses.scopedCallPolicy,
       sliceWalletKernelAddresses.timelockPolicy
     ],
     signer: sliceWalletKernelAddresses.weightedEcdsaSigner
@@ -450,7 +450,10 @@ const isAcceptedRotationPermissionCall = ({
       return false
     // A recovery's call policy is the rotation-only one, nothing broader.
     const callPolicy = packages.find((install) =>
-      isAddressEqual(install.module, sliceWalletKernelAddresses.callPolicy)
+      isAddressEqual(
+        install.module,
+        sliceWalletKernelAddresses.scopedCallPolicy
+      )
     )
     return (
       callPolicy === undefined ||

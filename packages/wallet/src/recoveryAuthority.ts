@@ -10,7 +10,7 @@ import {
 
 /**
  * What a recovery permission is, for everything that reads one: Kernel
- * holds it with the guardians' signer and exactly CallPolicy then
+ * holds it with the guardians' signer and exactly ScopedCallPolicy then
  * TimelockPolicy as its policies. Module storage can survive removal, so
  * only Kernel's own record says the permission is live.
  */
@@ -34,7 +34,7 @@ export const isSliceWalletRecoveryAuthorityActive = ({
     factoryVersion
   }).manifest
   const policies = [
-    contracts.callPolicy.address,
+    contracts.scopedCallPolicy.address,
     contracts.timelockPolicy.address
   ]
   return (

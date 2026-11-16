@@ -82,7 +82,7 @@ const preparedEnableSimulationSignature = encodeKernelEnableSignature({
   packages: [
     {
       internalData: simulationPermissionId,
-      module: sliceWalletKernelAddresses.callPolicy,
+      module: sliceWalletKernelAddresses.scopedCallPolicy,
       moduleData: simulationPermissionModuleData,
       moduleType: kernelModuleType.policy
     },
@@ -113,7 +113,7 @@ const preparedExecutionEnableSignature = encodeKernelEnableSignature({
   packages: [
     {
       internalData: simulationPermissionId,
-      module: sliceWalletKernelAddresses.callPolicy,
+      module: sliceWalletKernelAddresses.scopedCallPolicy,
       moduleData: simulationPermissionModuleData,
       moduleType: kernelModuleType.policy
     },

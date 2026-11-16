@@ -458,14 +458,14 @@ describe("a device passkey's state on a chain", () => {
       await held({
         policies: [
           sliceWalletKernelAddresses.sudoPolicy,
-          sliceWalletKernelAddresses.callPolicy
+          sliceWalletKernelAddresses.scopedCallPolicy
         ],
         publicKey: credential.publicKey
       })
     ).toBe(false)
     expect(
       await held({
-        policies: [sliceWalletKernelAddresses.callPolicy],
+        policies: [sliceWalletKernelAddresses.scopedCallPolicy],
         publicKey: credential.publicKey
       })
     ).toBe(false)

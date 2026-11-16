@@ -17,7 +17,7 @@ import type {
   SliceWalletRecoveryGuardians
 } from "./types/recovery"
 
-/** CallPolicy's `Status`: 0 is an id it never installed. */
+/** ScopedCallPolicy's `Status`: 0 is an id it never installed. */
 const callPolicyUnused = 0
 
 /** What one generation reads: Kernel's record, then each module's. */
@@ -30,10 +30,10 @@ const readsPerGeneration = 4
  *
  * - `installed`: Kernel holds the permission.
  * - `fresh`: no module ever held that id for the account, so it can be
- *   installed: CallPolicy's status is unused, the timelock has no
+ *   installed: ScopedCallPolicy's status is unused, the timelock has no
  *   configuration and the guardians' signer no guardian.
  * - `retired`: installed once and removed, or left behind by a removal
- *   whose cleanup failed. CallPolicy refuses a removed id for good, and the
+ *   whose cleanup failed. ScopedCallPolicy refuses a removed id for good, and the
  *   timelock and the signer refuse one they still hold.
  *
  * An account without code there has installed nothing: every generation
@@ -81,7 +81,7 @@ export const readSliceWalletRecoveryGenerations = async ({
         },
         {
           abi: sliceWalletCallPolicyStatusAbi,
-          address: contracts.callPolicy.address,
+          address: contracts.scopedCallPolicy.address,
           args: [moduleId, account],
           functionName: "status"
         },

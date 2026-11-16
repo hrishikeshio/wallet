@@ -216,7 +216,7 @@ const parseSliceWalletEnableSimulationSignature = (
     const policyPackages = packages.slice(0, -1)
     const signerPackage = packages.at(-1)
     const expectedPolicyModules = [
-      sliceWalletKernelAddresses.callPolicy,
+      sliceWalletKernelAddresses.scopedCallPolicy,
       sliceWalletKernelAddresses.timestampPolicy,
       ...(policyPackages.length === 3
         ? [sliceWalletKernelAddresses.rateLimitPolicy]

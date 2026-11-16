@@ -109,7 +109,7 @@ const createClient = (chain: Chain, calls: { count: number }) =>
               success: true
             }
           }
-          if (isAddressEqual(target, contracts.callPolicy.address)) {
+          if (isAddressEqual(target, contracts.scopedCallPolicy.address)) {
             const [id] = decodeFunctionData({
               abi: sliceWalletCallPolicyStatusAbi,
               data: callData

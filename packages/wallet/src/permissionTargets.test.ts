@@ -114,7 +114,10 @@ const recoveryExceptions: readonly Rule[] = [
 const callRules = (policies: readonly SliceKernelPolicy[]): Rule[] =>
   policies
     .filter((policy) =>
-      isAddressEqual(policy.address, manifest.contracts.callPolicy.address)
+      isAddressEqual(
+        policy.address,
+        manifest.contracts.scopedCallPolicy.address
+      )
     )
     .flatMap((policy) => {
       const [permissions] = decodeAbiParameters(
@@ -420,7 +423,7 @@ describe("no permission but a device passkey's signs messages for the account", 
   test("app grants explicitly deny account messages", () => {
     const policies = toWalletPermissionPolicies(appPolicy)
     expect(policies.map(({ address, kind }) => [kind, address])).toEqual([
-      ["call", manifest.contracts.callPolicy.address],
+      ["call", manifest.contracts.scopedCallPolicy.address],
       ["timestamp", manifest.contracts.timestampPolicy.address],
       ["rate-limit", manifest.contracts.rateLimitPolicy.address],
       ["deny-signature", manifest.contracts.denySignaturePolicy.address]
@@ -442,7 +445,7 @@ describe("no permission but a device passkey's signs messages for the account", 
       signerId
     })
     expect(modules.map(({ address }) => address)).toEqual([
-      manifest.contracts.callPolicy.address,
+      manifest.contracts.scopedCallPolicy.address,
       manifest.contracts.timestampPolicy.address,
       manifest.contracts.rateLimitPolicy.address,
       manifest.contracts.denySignaturePolicy.address,

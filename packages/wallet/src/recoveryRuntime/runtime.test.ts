@@ -615,7 +615,7 @@ const createChain = ({
           scopedExecutionHook: zeroAddress,
           signer: signerModule,
           policies: [
-            deployment.manifest.contracts.callPolicy.address,
+            deployment.manifest.contracts.scopedCallPolicy.address,
             deployment.manifest.contracts.timelockPolicy.address
           ]
         }

@@ -81,7 +81,7 @@ const recoveryCallPolicyParameter = {
 } as const
 
 /**
- * The recovery permission's CallPolicy: the account may record a proposal
+ * The recovery permission's ScopedCallPolicy: the account may record a proposal
  * with TimelockPolicy's `createProposal`, and its execution may only rotate
  * the root, uninstalling and installing the WebAuthn root validator. The
  * timelock checks the proposal's id against its own and refuses a
@@ -96,7 +96,7 @@ export const createRecoveryCallPolicy = ({
 } = {}): SliceKernelPolicy => {
   const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
   return {
-    address: deployment.manifest.contracts.callPolicy.address,
+    address: deployment.manifest.contracts.scopedCallPolicy.address,
     data: encodeAbiParameters(
       [recoveryCallPolicyParameter],
       [
@@ -319,7 +319,7 @@ const compareAddresses = (left: Address, right: Address) => {
  * guardians, weights, threshold and timelock) over its life: its generations
  * 0 to 7.
  *
- * A removed permission id can never be installed again: ZeroDev's CallPolicy
+ * A removed permission id can never be installed again: ScopedCallPolicy
  * marks it deprecated for the account. So every setup of a configuration
  * takes an id of its own, and a configuration that returns (a wallet removed
  * and added back) installs under its next generation. A new recovery key or

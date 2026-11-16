@@ -136,7 +136,7 @@ const revert = (reason: string): never => {
  * One account's state on a chain, as Kernel v4 and Slice's modules keep it,
  * and what an operation does to it: enough of EntryPoint, Kernel,
  * WebAuthnValidator, WebAuthnSigner, WeightedECDSASigner, TimelockPolicy and
- * CallPolicy to run the calls an account change is made of.
+ * ScopedCallPolicy to run the calls an account change is made of.
  */
 const createAccountModel = (account: Address) => {
   let deployed = false
@@ -247,7 +247,9 @@ const createAccountModel = (account: Address) => {
           )
           timelocks.set(permissionId, { delay, expirationPeriod, guardian })
         }
-        if (isAddressEqual(module, sliceWalletKernelAddresses.callPolicy)) {
+        if (
+          isAddressEqual(module, sliceWalletKernelAddresses.scopedCallPolicy)
+        ) {
           if (callPolicies.get(permissionId) === 1) revert("AlreadyInitialized")
           callPolicies.set(permissionId, 1)
         }
@@ -304,7 +306,7 @@ const createAccountModel = (account: Address) => {
       if (isAddressEqual(module, sliceWalletKernelAddresses.timelockPolicy)) {
         if (!timelocks.delete(permissionId)) revert("NotInitialized")
       }
-      if (isAddressEqual(module, sliceWalletKernelAddresses.callPolicy))
+      if (isAddressEqual(module, sliceWalletKernelAddresses.scopedCallPolicy))
         callPolicies.set(permissionId, 0)
       return
     }

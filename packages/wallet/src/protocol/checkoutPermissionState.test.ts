@@ -126,7 +126,7 @@ describe("installed checkout permission", () => {
       chainId: session.chainId
     })
     const modules = [
-      manifest.contracts.callPolicy.address,
+      manifest.contracts.scopedCallPolicy.address,
       manifest.contracts.timestampPolicy.address,
       manifest.contracts.weightedP256Signer.address
     ]

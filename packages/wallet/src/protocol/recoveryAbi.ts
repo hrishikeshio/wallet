@@ -59,7 +59,7 @@ export const sliceWalletTimelockPolicyConfigAbi = [
   }
 ] as const
 
-/** ZeroDev's CallPolicy: whether it ever installed a permission id. */
+/** ScopedCallPolicy: whether it ever installed a permission id. */
 export const sliceWalletCallPolicyStatusAbi = [
   {
     inputs: [

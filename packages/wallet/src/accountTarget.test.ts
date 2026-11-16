@@ -254,7 +254,7 @@ const deviceBurns = (count = 4) =>
   Array.from({ length: count }, () => "setNonce:deviceApproval")
 const recoveryUninstall = [
   "uninstall:timelockPolicy",
-  "uninstall:callPolicy",
+  "uninstall:scopedCallPolicy",
   "uninstall:weightedEcdsaSigner"
 ]
 const markerNames = ["setNonce:targetVersion", "setNonce:target"]

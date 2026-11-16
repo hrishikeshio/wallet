@@ -1095,7 +1095,7 @@ let keyRecovery: {
   ).join(" ")
   if (standings !== "retired/installed/fresh installed/fresh/fresh")
     fail(`the guardians' generations stand at ${standings}.`)
-  // The removed id is gone for good: CallPolicy refuses it again.
+  // The removed id is gone for good: ScopedCallPolicy refuses it again.
   const [policy] = getKernelPermissionInstalls(first)
   if (
     policy === undefined ||
