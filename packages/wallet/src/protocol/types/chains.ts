@@ -33,6 +33,7 @@ export type SliceWalletContractDeployments = {
     readonly version: "0.4.0"
   }
   readonly gasPolicy: SliceWalletContractDeployment
+  readonly grantAudiencePolicy: SliceWalletContractDeployment
   readonly p256Verifier: SliceWalletContractDeployment
   readonly parentExecutor: SliceWalletContractDeployment
   readonly rateLimitPolicy: SliceWalletContractDeployment

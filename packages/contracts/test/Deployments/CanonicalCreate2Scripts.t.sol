@@ -9,6 +9,7 @@ import {DeployCosignedCheckoutSignerScript} from "../../script/DeployCosignedChe
 import {DeployWeightedValidatorScript} from "../../script/DeployWeightedValidator.s.sol";
 import {DeployWeightedSignerScript} from "../../script/DeployWeightedSigner.s.sol";
 import {DeployDomainSignaturePolicyScript} from "../../script/DeployDomainSignaturePolicy.s.sol";
+import {DeployGrantAudiencePolicyScript} from "../../script/DeployGrantAudiencePolicy.s.sol";
 import {DeployScopedCallPolicyScript} from "../../script/DeployScopedCallPolicy.s.sol";
 import {DeploySpendingLimitHookScript} from "../../script/DeploySpendingLimitHook.s.sol";
 import {DeployGasPolicyScript} from "../../script/DeployGasPolicy.s.sol";
@@ -20,6 +21,7 @@ import {CosignedCheckoutSigner} from "../../src/signers/CosignedCheckoutSigner.s
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
+import {GrantAudiencePolicy} from "../../src/policies/GrantAudiencePolicy.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
 import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
 import {GasPolicy} from "../../src/policies/GasPolicy.sol";
@@ -67,6 +69,11 @@ contract CanonicalCreate2ScriptsTest is Test {
             address(new DeployDomainSignaturePolicyScript()),
             keccak256("slice.kernel.domain-signature-policy.v1"),
             type(DomainSignaturePolicy).creationCode
+        );
+        _assertDeployment(
+            address(new DeployGrantAudiencePolicyScript()),
+            keccak256("slice.kernel.grant-audience-policy.v1"),
+            type(GrantAudiencePolicy).creationCode
         );
         _assertDeployment(
             address(new DeployScopedCallPolicyScript()),

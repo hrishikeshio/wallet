@@ -11,6 +11,7 @@ import {DelegationVerifier} from "../src/verification/DelegationVerifier.sol";
 import {WeightedValidator} from "../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../src/signers/WeightedSigner.sol";
 import {DomainSignaturePolicy} from "../src/policies/DomainSignaturePolicy.sol";
+import {GrantAudiencePolicy} from "../src/policies/GrantAudiencePolicy.sol";
 import {SpendingLimitHook} from "../src/hooks/SpendingLimitHook.sol";
 import {ParentExecutor} from "../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../src/policies/ScopedCallPolicy.sol";
@@ -153,6 +154,7 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         _deployLocalContract("slice.kernel.scoped-call-policy.v1", type(ScopedCallPolicy).creationCode);
         _deployLocalContract("slice.kernel.gas-policy.v1", type(GasPolicy).creationCode);
         _deployLocalContract("slice.kernel.cosigned-checkout-signer.v1", type(CosignedCheckoutSigner).creationCode);
+        _deployLocalContract("slice.kernel.grant-audience-policy.v1", type(GrantAudiencePolicy).creationCode);
 
         string memory manifest = vm.envString("KERNEL_V4_RELEASE_MANIFEST_JSON");
         _deployReleaseContract(manifest, ".contracts[0].init_code", KERNEL_IMPLEMENTATION);

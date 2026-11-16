@@ -42,11 +42,15 @@ contract DomainSignaturePolicy is PolicyBase {
     mapping(bytes32 id => mapping(address account => Configuration)) public configuration;
     mapping(uint256 index => mapping(bytes32 id => mapping(address account => SignatureDomain))) public domains;
 
-    function _policyOninstall(bytes32 id, bytes calldata data) internal override {
+    function _policyOninstall(bytes32 id, bytes calldata data) internal virtual override {
+        (uint48 validUntil, SignatureDomain[] memory allowed) = abi.decode(data, (uint48, SignatureDomain[]));
+        _configure(id, validUntil, allowed);
+    }
+
+    function _configure(bytes32 id, uint48 validUntil, SignatureDomain[] memory allowed) internal {
         Configuration memory config = configuration[id][msg.sender];
         if (config.validUntil != 0) revert AlreadyInitialized(msg.sender);
         if (config.retired) revert RetiredId(id, msg.sender);
-        (uint48 validUntil, SignatureDomain[] memory allowed) = abi.decode(data, (uint48, SignatureDomain[]));
         if (validUntil == 0 || allowed.length == 0 || allowed.length > 8) revert InvalidConfiguration();
         configuration[id][msg.sender] = Configuration(validUntil, uint8(allowed.length), false);
         for (uint256 i; i < allowed.length; i++) {
@@ -55,7 +59,7 @@ contract DomainSignaturePolicy is PolicyBase {
         emit ConfigurationInstalled(id, msg.sender, validUntil, allowed);
     }
 
-    function _policyOnUninstall(bytes32 id, bytes calldata) internal override {
+    function _policyOnUninstall(bytes32 id, bytes calldata) internal virtual override {
         uint256 length = configuration[id][msg.sender].domainCount;
         if (length == 0) revert NotInitialized(msg.sender);
         for (uint256 i; i < length; i++) {
@@ -72,14 +76,28 @@ contract DomainSignaturePolicy is PolicyBase {
     function checkSignaturePolicy(bytes32 id, address, bytes32 hash, bytes calldata sig)
         external
         view
+        virtual
         override
         returns (uint256)
     {
-        Configuration memory config = configuration[id][msg.sender];
-        if (config.validUntil == 0 || sig.length != 128) return SIG_VALIDATION_FAILED_UINT;
+        if (sig.length != 128) return SIG_VALIDATION_FAILED_UINT;
         (uint256 index, bytes32 nestedTypeHash, bytes32 contents, bool replayable) =
             abi.decode(sig, (uint256, bytes32, bytes32, bool));
-        if (index >= config.domainCount) return SIG_VALIDATION_FAILED_UINT;
+        return _checkMessage(id, hash, index, nestedTypeHash, contents, replayable);
+    }
+
+    /// @dev Whether `hash` is the account's ERC-7739 digest of `contents`, of type `nestedTypeHash`, in
+    ///      the allowed domain at `index`: the expiry as validation data if it is, failure otherwise.
+    function _checkMessage(
+        bytes32 id,
+        bytes32 hash,
+        uint256 index,
+        bytes32 nestedTypeHash,
+        bytes32 contents,
+        bool replayable
+    ) internal view returns (uint256) {
+        Configuration memory config = configuration[id][msg.sender];
+        if (config.validUntil == 0 || index >= config.domainCount) return SIG_VALIDATION_FAILED_UINT;
         SignatureDomain memory domain = domains[index][id][msg.sender];
         bytes32 separator = keccak256(
             abi.encode(DOMAIN_TYPEHASH, domain.nameHash, domain.versionHash, block.chainid, domain.verifyingContract)

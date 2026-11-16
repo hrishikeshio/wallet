@@ -140,7 +140,7 @@ const canonicalContracts = {
   },
   domainSignaturePolicy: {
     version: "1",
-    address: "0x69b64D31dfa8F17C7f8F4E001BF94Ec4f699e06F"
+    address: "0xC22AefB801758138BFC7825ea8fEb6265B9f3c01"
   },
   spendingLimitHook: {
     version: "1",
@@ -161,6 +161,10 @@ const canonicalContracts = {
   cosignedCheckoutSigner: {
     version: "1",
     address: "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd"
+  },
+  grantAudiencePolicy: {
+    version: "1",
+    address: "0x231662430a7Ac4c8a16946a1DB7A679177d69e48"
   }
 } as const
 const deployments = [
@@ -266,7 +270,8 @@ const deployments = [
       parentExecutor: null,
       scopedCallPolicy: null,
       gasPolicy: null,
-      cosignedCheckoutSigner: null
+      cosignedCheckoutSigner: null,
+      grantAudiencePolicy: null
     }
   },
   {
@@ -371,7 +376,8 @@ const deployments = [
       parentExecutor: null,
       scopedCallPolicy: null,
       gasPolicy: null,
-      cosignedCheckoutSigner: null
+      cosignedCheckoutSigner: null,
+      grantAudiencePolicy: null
     }
   },
   {
@@ -483,7 +489,8 @@ const deployments = [
       parentExecutor: null,
       scopedCallPolicy: null,
       gasPolicy: null,
-      cosignedCheckoutSigner: null
+      cosignedCheckoutSigner: null,
+      grantAudiencePolicy: null
     }
   },
   {
@@ -589,7 +596,8 @@ const deployments = [
       parentExecutor: null,
       scopedCallPolicy: null,
       gasPolicy: null,
-      cosignedCheckoutSigner: null
+      cosignedCheckoutSigner: null,
+      grantAudiencePolicy: null
     }
   }
 ] as const
@@ -709,6 +717,10 @@ const buildContracts = (
     cosignedCheckoutSigner: {
       ...canonicalContracts.cosignedCheckoutSigner,
       runtimeCodeHash: runtimeCodeHashes.cosignedCheckoutSigner ?? null
+    },
+    grantAudiencePolicy: {
+      ...canonicalContracts.grantAudiencePolicy,
+      runtimeCodeHash: runtimeCodeHashes.grantAudiencePolicy ?? null
     }
   }) satisfies SliceWalletContractDeployments
 

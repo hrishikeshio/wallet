@@ -8,6 +8,7 @@ import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
 import {GasPolicy} from "../../src/policies/GasPolicy.sol";
+import {GrantAudiencePolicy} from "../../src/policies/GrantAudiencePolicy.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
 import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
@@ -22,7 +23,7 @@ import {Staker} from "../../src/Staker.sol";
 ///      contract may use an opcode newer than Cancun. Osaka added CLZ (0x1e); Prague added none.
 contract OpcodesTest is Test {
     function testNoContractUsesAnOpcodeNewerThanCancun() public {
-        address[15] memory deployed = [
+        address[16] memory deployed = [
             address(new AuthorizationRevocationRegistry()),
             address(new SlicerRegistryPolicy()),
             address(new TimelockPolicy()),
@@ -37,6 +38,7 @@ contract OpcodesTest is Test {
             address(new ScopedCallPolicy()),
             address(new GasPolicy()),
             address(new CosignedCheckoutSigner()),
+            address(new GrantAudiencePolicy()),
             address(new Staker(address(this)))
         ];
         for (uint256 i; i < deployed.length; i++) {
@@ -46,7 +48,7 @@ contract OpcodesTest is Test {
 
     /// @dev Constructors run on the chain too.
     function testNoConstructorUsesAnOpcodeNewerThanCancun() public pure {
-        bytes[15] memory creations = [
+        bytes[16] memory creations = [
             type(AuthorizationRevocationRegistry).creationCode,
             type(SlicerRegistryPolicy).creationCode,
             type(TimelockPolicy).creationCode,
@@ -61,6 +63,7 @@ contract OpcodesTest is Test {
             type(ScopedCallPolicy).creationCode,
             type(GasPolicy).creationCode,
             type(CosignedCheckoutSigner).creationCode,
+            type(GrantAudiencePolicy).creationCode,
             type(Staker).creationCode
         ];
         for (uint256 i; i < creations.length; i++) {
