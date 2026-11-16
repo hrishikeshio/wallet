@@ -64,7 +64,7 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   domain (`DelegationVerifier`, at its address on every chain), for a sign-in
   owner that signs grants, and so creates sessions, within limits set at
   install (`GrantLimits`): the audiences (websites) and scopes a grant may name,
-  each up to eight and matched exactly, with an empty list or `"*"` allowing any;
+  as many as needed and matched exactly, with an empty list or `"*"` allowing any;
   the longest session (`validUntil - validAfter`); the longest request window
   (`maxRequestValiditySeconds`); and how far a grant may be passed on
   (`remainingDelegations`). A grant never outlives the permission. The policy

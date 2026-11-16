@@ -491,11 +491,6 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
 
     function testGrantPolicyInstallsItsLimitsOnce() public {
         GrantSignaturePolicy grantPolicy = new GrantSignaturePolicy();
-        vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
-        grantPolicy.onInstall(bytes.concat(ID, abi.encode(expiry, _limits(new bytes32[](9), new bytes32[](0)))));
-        vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
-        grantPolicy.onInstall(bytes.concat(ID, abi.encode(expiry, _limits(new bytes32[](0), new bytes32[](9)))));
-
         GrantLimits memory limits = _limits(_one("https://shop.example"), _two("erc8128:request", "*"));
         vm.expectEmit(address(grantPolicy));
         emit GrantSignaturePolicy.GrantLimitsInstalled(ID, address(this), limits);
@@ -504,17 +499,30 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         assertEq(name, keccak256("ERC-8128 Delegation"));
         assertEq(version, keccak256("1"));
         assertEq(verifying, DELEGATION_VERIFIER);
-        (,,, uint8 audienceCount, uint8 scopeCount) = grantPolicy.limits(ID, address(this));
-        assertEq(audienceCount, 1);
-        assertEq(scopeCount, 0);
-        assertEq(grantPolicy.audiences(0, ID, address(this)), keccak256("https://shop.example"));
+        (,,, bool anyAudience, bool anyScope) = grantPolicy.limits(ID, address(this));
+        assertFalse(anyAudience);
+        assertTrue(anyScope);
+        assertTrue(grantPolicy.allowedAudience(keccak256("https://shop.example"), ID, address(this)));
+        assertFalse(grantPolicy.allowedScope(keccak256("erc8128:request"), ID, address(this)));
 
         grantPolicy.onUninstall(bytes.concat(ID));
-        (,,, audienceCount,) = grantPolicy.limits(ID, address(this));
-        assertEq(audienceCount, 0);
-        assertEq(grantPolicy.audiences(0, ID, address(this)), bytes32(0));
+        (,,, anyAudience, anyScope) = grantPolicy.limits(ID, address(this));
+        assertFalse(anyScope);
         vm.expectRevert(abi.encodeWithSelector(DomainSignaturePolicy.RetiredId.selector, ID, address(this)));
         grantPolicy.onInstall(bytes.concat(ID, abi.encode(expiry, limits)));
+    }
+
+    /// @dev No cap on the allowlists: each check is one lookup, whatever their length.
+    function testGrantPolicyAllowsLongAllowlists() public {
+        bytes32[] memory audiences = new bytes32[](40);
+        for (uint256 i; i < audiences.length; i++) {
+            audiences[i] = keccak256(bytes(string.concat("https://site", vm.toString(i), ".example")));
+        }
+        _grantPolicyAccount(_limits(audiences, _one("erc8128:request")));
+        DelegationVerifier.Delegation memory grant = _audienceGrant("https://site39.example", "https://site0.example");
+        assertEq(_isValidGrant(grant, grant, false), MAGIC);
+        grant = _audienceGrant("https://site40.example", "");
+        assertEq(_isValidGrant(grant, grant, false), INVALID);
     }
 
     function testGrantPolicySignatureSize() public {

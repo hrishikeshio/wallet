@@ -6,8 +6,8 @@ import {DelegationVerifier} from "../verification/DelegationVerifier.sol";
 import {DomainSignaturePolicy, SignatureDomain} from "./DomainSignaturePolicy.sol";
 
 /// @notice The ERC-8395 grants a permission may sign. Audiences and scopes are the keccak256 of their
-///         strings; an empty list, or one holding keccak256("*"), allows any. `maxSessionSeconds` bounds
-///         validUntil - validAfter, zero leaving only the permission's own expiry.
+///         strings, as many as needed; an empty list, or one holding keccak256("*"), allows any.
+///         `maxSessionSeconds` bounds validUntil - validAfter, zero leaving only the permission's own expiry.
 struct GrantLimits {
     bytes32[] audiences;
     bytes32[] scopes;
@@ -39,29 +39,26 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
     );
     bytes32 private constant AUDIENCE_SCOPE_TYPEHASH = keccak256("AudienceScope(string audience,string[] scopes)");
     bytes32 private constant ANY = keccak256("*");
-    uint256 private constant MAX_LISTED = 8;
 
     struct Limits {
         uint64 maxSessionSeconds;
         uint32 maxRequestValiditySeconds;
         uint32 maxRemainingDelegations;
-        uint8 audienceCount;
-        uint8 scopeCount;
+        bool anyAudience;
+        bool anyScope;
     }
 
-    /// @notice Per permission: the limits, and the listed audiences and scopes (a count of zero allows any).
+    /// @notice Per permission: the limits, and the sets of allowed audiences and scopes, by hash. The
+    ///         sets aren't cleared on uninstall: the id is retired and never signs again.
     mapping(bytes32 id => mapping(address account => Limits)) public limits;
-    mapping(uint256 index => mapping(bytes32 id => mapping(address account => bytes32))) public audiences;
-    mapping(uint256 index => mapping(bytes32 id => mapping(address account => bytes32))) public scopes;
+    mapping(bytes32 audience => mapping(bytes32 id => mapping(address account => bool))) public allowedAudience;
+    mapping(bytes32 scope => mapping(bytes32 id => mapping(address account => bool))) public allowedScope;
 
     event GrantLimitsInstalled(bytes32 indexed id, address indexed account, GrantLimits limits);
 
     /// @dev Install data is abi.encode(uint48 validUntil, GrantLimits limits).
     function _policyOninstall(bytes32 id, bytes calldata data) internal override {
         (uint48 validUntil, GrantLimits memory config) = abi.decode(data, (uint48, GrantLimits));
-        if (config.audiences.length > MAX_LISTED || config.scopes.length > MAX_LISTED) {
-            revert InvalidConfiguration();
-        }
         SignatureDomain[] memory grantDomain = new SignatureDomain[](1);
         grantDomain[0] = SignatureDomain(keccak256("ERC-8128 Delegation"), keccak256("1"), address(DELEGATION_VERIFIER));
         _configure(id, validUntil, grantDomain);
@@ -69,21 +66,14 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
             config.maxSessionSeconds,
             config.maxRequestValiditySeconds,
             config.maxRemainingDelegations,
-            _list(audiences, id, config.audiences),
-            _list(scopes, id, config.scopes)
+            _allow(allowedAudience, id, config.audiences),
+            _allow(allowedScope, id, config.scopes)
         );
         emit GrantLimitsInstalled(id, msg.sender, config);
     }
 
     function _policyOnUninstall(bytes32 id, bytes calldata data) internal override {
         super._policyOnUninstall(id, data);
-        Limits memory config = limits[id][msg.sender];
-        for (uint256 i; i < config.audienceCount; i++) {
-            delete audiences[i][id][msg.sender];
-        }
-        for (uint256 i; i < config.scopeCount; i++) {
-            delete scopes[i][id][msg.sender];
-        }
         delete limits[id][msg.sender];
     }
 
@@ -109,33 +99,20 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
         return _checkMessage(id, hash, 0, nestedTypeHash, keccak256(abi.encode(words)), replayable);
     }
 
-    /// @dev Stores `values` as the listed entries, unless they allow any (empty, or holding "*"):
-    ///      returns how many were stored.
-    function _list(
-        mapping(uint256 => mapping(bytes32 => mapping(address => bytes32))) storage listed,
+    /// @dev Adds `values` to the set, unless they allow any (empty, or holding "*"): returns whether
+    ///      they do.
+    function _allow(
+        mapping(bytes32 => mapping(bytes32 => mapping(address => bool))) storage set,
         bytes32 id,
         bytes32[] memory values
-    ) private returns (uint8) {
+    ) private returns (bool any) {
+        if (values.length == 0) return true;
         for (uint256 i; i < values.length; i++) {
-            if (values[i] == ANY) return 0;
+            if (values[i] == ANY) return true;
         }
         for (uint256 i; i < values.length; i++) {
-            listed[i][id][msg.sender] = values[i];
+            set[values[i]][id][msg.sender] = true;
         }
-        return uint8(values.length);
-    }
-
-    function _isListed(
-        mapping(uint256 => mapping(bytes32 => mapping(address => bytes32))) storage listed,
-        bytes32 id,
-        uint256 count,
-        bytes32 value
-    ) private view returns (bool) {
-        if (count == 0) return true;
-        for (uint256 i; i < count; i++) {
-            if (listed[i][id][msg.sender] == value) return true;
-        }
-        return false;
     }
 
     /// @dev The grant's audienceScopes hash, and whether it names at least one audience and only listed
@@ -150,11 +127,11 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
             if (length - i < 2 || uint256(entries[i + 1]) > length - i - 2) return (false, 0);
             bytes32 audience = entries[i];
             uint256 count = uint256(entries[i + 1]);
-            if (!_isListed(audiences, id, config.audienceCount, audience)) return (false, 0);
+            if (!config.anyAudience && !allowedAudience[audience][id][msg.sender]) return (false, 0);
             bytes memory scopeHashes;
             for (uint256 j; j < count; j++) {
                 bytes32 scope = entries[i + 2 + j];
-                if (!_isListed(scopes, id, config.scopeCount, scope)) return (false, 0);
+                if (!config.anyScope && !allowedScope[scope][id][msg.sender]) return (false, 0);
                 scopeHashes = bytes.concat(scopeHashes, scope);
             }
             entryHashes = bytes.concat(
