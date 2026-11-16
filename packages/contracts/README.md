@@ -103,7 +103,11 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   `abi.encode(parent, removals)`: the child's removal count, zero in a creation
   configuration. Every uninstall raises the count, so a root approval of the link
   signed before a removal can't restore it; an approval for a new link names the
-  current count (`removals(child)`).
+  current count (`removals(child)`). A link in a creation configuration is part
+  of the child's address, so it holds on every chain where the child has no
+  code, whatever was removed elsewhere: removing a parent link creates the child
+  and uninstalls the link on every supported chain, as root rotations and device
+  removals do.
 
 The module deployment scripts and the aggregate reuse `CanonicalCreate2Script`,
 which calls the canonical factory explicitly on every chain. Deployment integration

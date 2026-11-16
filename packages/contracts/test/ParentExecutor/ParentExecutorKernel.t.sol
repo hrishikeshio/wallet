@@ -142,6 +142,43 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
         assertEq(executor.parent(child), parent);
     }
 
+    /// @dev A removal holds on the chains it reaches. The creation configuration is part of the
+    ///      child's address, so wherever the child has no code anyone can create it with the link
+    ///      to the removed parent, which then acts as the child. Removing a parent link therefore
+    ///      creates the child and uninstalls the link on every supported chain, as root rotations
+    ///      and device removals do: one operation of the child's root does both.
+    function testARemovalHoldsOnlyOnTheChainsItReaches() public {
+        KernelInstall[] memory packages = new KernelInstall[](2);
+        packages[0] = _rootInstall(address(validator), _config(BOB, 1));
+        packages[1] = KernelInstall(2, address(executor), abi.encode(parent, uint256(0)), "");
+        address sibling = kernelFactory.getAddress(packages, 1);
+        vm.deal(sibling, 1 ether);
+        uint256 initial = vm.snapshotState();
+
+        vm.chainId(8453);
+        PackedUserOperation memory op = _op(
+            sibling,
+            ENTRY_POINT.getNonce(sibling, 0),
+            _initCode(packages, 1),
+            abi.encodeCall(IKernelV4Modules.uninstallModule, (2, address(executor), abi.encode(bytes(""), bytes(""))))
+        );
+        op.signature = _rootSignature(op, BOB, 1, 1);
+        _submit(op);
+        assertEq(executor.parent(sibling), address(0));
+        vm.expectRevert(ParentExecutor.Unauthorized.selector);
+        vm.prank(parent);
+        executor.execute(sibling, SINGLE_MODE, abi.encodePacked(parent, uint256(0.5 ether), hex""));
+
+        vm.revertToState(initial);
+        vm.chainId(10);
+        vm.prank(address(0x51A9));
+        kernelFactory.deploy(packages, 1);
+        assertEq(executor.parent(sibling), parent);
+        vm.prank(parent);
+        executor.execute(sibling, SINGLE_MODE, abi.encodePacked(parent, uint256(1 ether), hex""));
+        assertEq(parent.balance, 1 ether);
+    }
+
     function _linkApproval(uint256 installNonce, KernelInstall[] memory link) private view returns (bytes memory) {
         return
             _one(BOB, 1, _rootMessage(_installDigest(child, installNonce, link), validator.configurationEpoch(child)));
