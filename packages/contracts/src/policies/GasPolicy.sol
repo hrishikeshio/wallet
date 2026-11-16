@@ -26,6 +26,7 @@ struct GasPolicyConfig {
 
 /**
  * @title GasPolicy
+ * @author jacopo.eth
  * @notice Caps the cumulative gas cost a permission may spend, optionally restricted to a paymaster.
  * @dev Per-(id, wallet) budget decremented on each user operation.
  */

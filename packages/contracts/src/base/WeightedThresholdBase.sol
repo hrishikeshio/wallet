@@ -16,6 +16,7 @@ import {WebAuthnValidation} from "../kernel-7579-plugins/src/utils/WebAuthnValid
 
 /// @title WeightedThresholdBase
 /// @author taek <leekt216@gmail.com>
+/// @author jacopo.eth
 /// @notice Weighted-threshold approval counting shared by WeightedSigner and WeightedValidator.
 /// @dev    Weight lookups are indirected through `_guardianWeight` so each adapter can plug in
 ///         its own storage layout (id-keyed for the signer, single-config for the validator)

@@ -40,6 +40,9 @@ struct GuardianStorage {
     address nextGuardian;
 }
 
+/// @title WeightedSigner
+/// @author jacopo.eth
+/// @notice Weighted key owners of one permission for Kernel v4 / EntryPoint v0.9.
 contract WeightedSigner is
     EIP712,
     SignerBase,

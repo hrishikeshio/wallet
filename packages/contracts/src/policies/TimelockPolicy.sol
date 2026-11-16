@@ -41,6 +41,7 @@ import {
 
 /**
  * @title TimelockPolicy
+ * @author jacopo.eth
  * @notice A policy module that enforces time-delayed execution of transactions for enhanced security
  * @dev Users must first create a proposal, wait for the timelock delay, then execute
  *

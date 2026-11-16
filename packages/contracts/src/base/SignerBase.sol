@@ -12,6 +12,8 @@ pragma solidity ^0.8.0;
 import {ISigner} from "src/interfaces/IERC7579Modules.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
+/// @title SignerBase
+/// @author jacopo.eth
 abstract contract SignerBase is ISigner {
     mapping(address smartAccount => uint256 installationCount) private _installations;
 

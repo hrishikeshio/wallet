@@ -32,6 +32,8 @@ struct GuardianStorage {
     address nextGuardian;
 }
 
+/// @title WeightedValidator
+/// @author jacopo.eth
 /// @notice Weighted key owners for Kernel v4 / EntryPoint v0.9.
 contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     /// @dev EIP712 typehash for the Proposal struct (id fixed to bytes32(0): one config per account).

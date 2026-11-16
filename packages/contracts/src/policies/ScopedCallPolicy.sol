@@ -46,6 +46,9 @@ enum Status {
     Deprecated
 }
 
+/// @title ScopedCallPolicy
+/// @author jacopo.eth
+/// @notice Restricts a permission's calls by call type, target, selector, value and parameters.
 contract ScopedCallPolicy is PolicyBase {
     /// @dev A rule's words sit at its base slot + 1..n, after the length at + 0. Keeping n within
     ///      127 keeps every word in the account's associated storage, so bundlers admit validation.

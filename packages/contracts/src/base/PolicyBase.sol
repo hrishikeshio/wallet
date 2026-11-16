@@ -12,6 +12,8 @@ pragma solidity ^0.8.0;
 import {IPolicy} from "src/interfaces/IERC7579Modules.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
+/// @title PolicyBase
+/// @author jacopo.eth
 abstract contract PolicyBase is IPolicy {
     mapping(address smartAccount => uint256 installationCount) private _installations;
 
