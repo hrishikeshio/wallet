@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
+import {Vm} from "forge-std/Vm.sol";
 import {ERC20} from "solady/tokens/ERC20.sol";
+import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {IAccountExecute} from "../../src/interfaces/IAccountExecute.sol";
 import {SpendingLimitHook, SpendingLimit} from "../../src/hooks/SpendingLimitHook.sol";
 import {ScopedCallPolicy, Permission, ParamRule, CallType} from "../../src/policies/ScopedCallPolicy.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
+import {GasPolicy} from "../../src/policies/GasPolicy.sol";
+import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {IWeightedMessageAccount} from "../WeightedOwners/WeightedOwnersKernel.t.sol";
 import {WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
 
@@ -43,8 +47,12 @@ contract BudgetSpender {
 
 contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
     bytes4 private constant APP_PERMISSION = 0xa1100002;
+    /// @dev Each permission's lifetime budget for what its operations may cost the account.
+    uint128 private constant GAS_BUDGET = 0.01 ether;
+    uint256 private constant POLICIES = 3;
     SpendingLimitHook private hook;
     ScopedCallPolicy private calls;
+    GasPolicy private gas;
     DenySignaturePolicy private deny;
     BudgetToken private token;
     BudgetSpender private spender;
@@ -57,13 +65,14 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         vm.warp(10 days + 1);
         hook = new SpendingLimitHook();
         calls = new ScopedCallPolicy();
+        gas = new GasPolicy();
         deny = new DenySignaturePolicy();
         token = new BudgetToken();
         spender = new BudgetSpender();
-        KernelInstall[] memory packages = new KernelInstall[](9);
+        KernelInstall[] memory packages = new KernelInstall[](11);
         packages[0] = _rootInstall(address(validator), _config(BOB, 1));
         _permission(packages, 1, PERMISSION, ALICE, 0);
-        _permission(packages, 5, APP_PERMISSION, CAROL, 2);
+        _permission(packages, 6, APP_PERMISSION, CAROL, 2);
         account = kernelFactory.deploy(packages, 0);
         token.mint(account, 1000);
         vm.deal(account, 10 ether);
@@ -93,8 +102,9 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
             "",
             bytes.concat(IAccountExecute.executeUserOp.selector, _transfer(70))
         );
-        op.signature =
-            _permissionSignature(2, _one(CAROL, 2, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1)));
+        op.signature = _permissionSignature(
+            POLICIES, _one(CAROL, 2, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1))
+        );
         _submit(op);
         assertEq(_spent(PERMISSION), 100);
         assertEq(_spent(APP_PERMISSION), 70);
@@ -104,7 +114,7 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
             _domainSeparator(account), keccak256(abi.encode(keccak256("PersonalSign(bytes prefixed)"), hash))
         );
         bytes memory sig =
-            abi.encodePacked(bytes1(0x02), APP_PERMISSION, _permissionSignature(2, _one(CAROL, 2, digest)));
+            abi.encodePacked(bytes1(0x02), APP_PERMISSION, _permissionSignature(POLICIES, _one(CAROL, 2, digest)));
         assertEq(IWeightedMessageAccount(account).isValidSignature(hash, sig), INVALID);
     }
 
@@ -302,8 +312,9 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
 
     function testHookCannotBeBypassedByOmittingExecutionWrapper() public {
         PackedUserOperation memory op = _op(account, _permissionNonce(PERMISSION, sequence, false), "", _transfer(1));
-        op.signature =
-            _permissionSignature(2, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1)));
+        op.signature = _permissionSignature(
+            POLICIES, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1))
+        );
         vm.expectRevert();
         _submit(op);
         assertEq(token.balanceOf(address(0xBEEF)), 0);
@@ -319,8 +330,9 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
                 _single(address(token), 0, abi.encodeCall(BudgetToken.mint, (account, 100)))
             )
         );
-        op.signature =
-            _permissionSignature(2, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1)));
+        op.signature = _permissionSignature(
+            POLICIES, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1))
+        );
         vm.expectRevert();
         _submit(op);
         assertEq(token.balanceOf(account), 1000);
@@ -373,6 +385,58 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         assertEq(token.balanceOf(address(0xBEEF)), expected);
     }
 
+    /// @dev The holder signs its own operation, fees included, and submits it naming itself
+    ///      beneficiary. Its maximum cost is far above the permission's gas budget, so it never
+    ///      validates and the account pays nothing.
+    function testFeesAboveTheGasBudgetAreRefused() public {
+        PackedUserOperation memory op = _withFees(_ownerOp(_single(address(0xBEEF), 0, "")), 1000 gwei, 1000 gwei);
+        // The audit's reproduction: about 9.2 ETH of the account's 10 ETH, without the policy.
+        op.accountGasLimits = bytes32(uint256(2_000_000) << 128 | 200_000);
+        op.preVerificationGas = 7_000_000;
+        _signed(op);
+        uint256 before = _accountValue();
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(op);
+        assertEq(_accountValue(), before);
+        assertEq(_gasLeft(PERMISSION), GAS_BUDGET);
+    }
+
+    /// @dev Each operation's maximum cost comes off the budget, so what fees take from the account
+    ///      over the permission's life stays within it, however many operations the holder sends.
+    function testGasBudgetBoundsWhatTheAccountPaysInFees() public {
+        uint256 before = _accountValue();
+        PackedUserOperation memory op;
+        for (uint256 i = 0; i < 2; i++) {
+            op = _signed(_withFees(_ownerOp(_transfer(10)), 1 gwei, 1 gwei));
+            _submit(op);
+        }
+        uint256 charged = 2 * _maxCost(op);
+        assertEq(_gasLeft(PERMISSION), GAS_BUDGET - charged);
+        assertEq(token.balanceOf(address(0xBEEF)), 20);
+        uint256 paid = before - _accountValue();
+        assertGt(paid, 0);
+        assertLe(paid, charged);
+
+        op = _signed(_withFees(_ownerOp(_transfer(10)), 1 gwei, 1 gwei));
+        assertGt(_maxCost(op), _gasLeft(PERMISSION));
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(op);
+        assertEq(before - _accountValue(), paid);
+        assertEq(_gasLeft(APP_PERMISSION), GAS_BUDGET);
+    }
+
+    /// @dev The budget is written during validation, in storage associated with the account.
+    function testGasBudgetStaysInAssociatedStorage() public {
+        Vm.DebugStep[] memory steps = _traceValidation(_signed(_withFees(_ownerOp(_transfer(10)), 1 gwei, 1 gwei)));
+        Erc7562Trace.Report memory report = Erc7562Trace.inspect(steps, account, address(gas));
+        assertFalse(report.touchedUnassociatedStorage, vm.toString(report.unassociatedSlot));
+        assertFalse(report.usedBlockedOpcode, vm.toString(uint256(report.blockedOpcode)));
+        assertGt(report.writes, 0);
+        report = Erc7562Trace.inspect(steps, account, address(calls));
+        assertFalse(report.touchedUnassociatedStorage, vm.toString(report.unassociatedSlot));
+        assertFalse(report.usedBlockedOpcode, vm.toString(uint256(report.blockedOpcode)));
+    }
+
     function _permission(KernelInstall[] memory packages, uint256 start, bytes4 id, uint256 key, uint8 kind)
         private
         view
@@ -388,12 +452,13 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         rules[6] =
             Permission(CallType.wrap(0), address(token), BudgetToken.decreaseAllowance.selector, 0, new ParamRule[](0));
         packages[start] = _policyInstall(id, address(calls), abi.encode(rules));
-        packages[start + 1] = _policyInstall(id, address(deny), "");
-        packages[start + 2] = _signerInstall(id, address(signer), _config(key, kind));
+        packages[start + 1] = _policyInstall(id, address(gas), abi.encode(GAS_BUDGET, false, address(0)));
+        packages[start + 2] = _policyInstall(id, address(deny), "");
+        packages[start + 3] = _signerInstall(id, address(signer), _config(key, kind));
         SpendingLimit[] memory limits = new SpendingLimit[](2);
         limits[0] = SpendingLimit(address(token), 100, 1 days);
         limits[1] = SpendingLimit(address(0), 1 ether, 1 days);
-        packages[start + 3] = KernelInstall(
+        packages[start + 4] = KernelInstall(
             11,
             address(hook),
             bytes.concat(_hookId(id), abi.encode(limits)),
@@ -418,14 +483,36 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
     }
 
     function _send(bytes memory data) private {
-        PackedUserOperation memory op = _op(
+        _submit(_signed(_ownerOp(data)));
+    }
+
+    function _ownerOp(bytes memory data) private returns (PackedUserOperation memory) {
+        return _op(
             account,
             _permissionNonce(PERMISSION, sequence++, false),
             "",
             bytes.concat(IAccountExecute.executeUserOp.selector, data)
         );
-        op.signature =
-            _permissionSignature(2, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1)));
-        _submit(op);
+    }
+
+    /// @dev The owner allowance's own approval of the whole operation, fees included.
+    function _signed(PackedUserOperation memory op) private view returns (PackedUserOperation memory) {
+        op.signature = _permissionSignature(
+            POLICIES, _one(ALICE, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, 1))
+        );
+        return op;
+    }
+
+    function _maxCost(PackedUserOperation memory op) private pure returns (uint256) {
+        uint256 limits = uint256(op.accountGasLimits);
+        return (op.preVerificationGas + (limits >> 128) + uint128(limits)) * uint128(uint256(op.gasFees));
+    }
+
+    function _accountValue() private view returns (uint256) {
+        return account.balance + ENTRY_POINT.balanceOf(account);
+    }
+
+    function _gasLeft(bytes4 permission) private view returns (uint128 allowed) {
+        (allowed,,) = gas.gasPolicyConfig(bytes32(permission), account);
     }
 }

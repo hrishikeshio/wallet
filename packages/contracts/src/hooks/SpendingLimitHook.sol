@@ -23,12 +23,13 @@ struct SpendingLimit {
 }
 
 /// @notice Limits native net outflow and standard ERC-20 transfers and allowance grants each period.
-/// @dev Compose with ScopedCallPolicy and DenySignaturePolicy. Spender pulls use authority already
-///      granted and are not charged again, even in later operations. Call rules must exclude
+/// @dev Compose with ScopedCallPolicy, GasPolicy and DenySignaturePolicy. Spender pulls use authority
+///      already granted and are not charged again, even in later operations. Call rules must exclude
 ///      unlisted assets, unintended spender authority and nonstandard token mutation mechanisms.
 ///      Fee-on-transfer, rebasing and callback tokens are unsupported. After an external call,
 ///      later approvals are charged conservatively because it may have consumed the old allowance.
-///      Operation gas, EntryPoint prefund and paymaster fees are outside this execution budget.
+///      Operation gas, EntryPoint prefund and paymaster fees are outside this execution budget:
+///      GasPolicy bounds what the permission's operations may cost.
 contract SpendingLimitHook is IScopedExecutionHook {
     struct LimitState {
         SpendingLimit limit;

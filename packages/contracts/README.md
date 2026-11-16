@@ -42,7 +42,8 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   install approvals sign Kernel's hash wrapped with the configuration epoch (and, for
   `WeightedSigner`, the permission id), so an owner change or a reinstall voids them
   as it voids operation approvals. Operation proposals don't cover gas or paymaster
-  fields: the owner who gives the final approval chooses them.
+  fields: the owner who gives the final approval chooses them, as in ZeroDev's
+  weighted validator, so a fee change never sends the other owners back to approve.
 - `DomainSignaturePolicy`: expiring ERC-1271 authority for selected EIP-712
   domains, checked by reconstructing Kernel's nested ERC-7739 digest. It
   refuses operations and authorizes every message type within an allowed domain.
@@ -53,14 +54,21 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   another wrapped operation. If an external call precedes a renewed approval in one
   batch, the renewed grant is charged conservatively in full: the hook cannot know
   how much the intermediate call consumed. Put approvals before spender calls to
-  avoid that ambiguity. Gas, EntryPoint prefunding and paymaster fees are separate,
-  and nothing in the planned composition bounds them yet: a holder who signs its own
-  operations sets their fees, so these permissions need a fee bound or sponsored
-  operations before they ship.
+  avoid that ambiguity. Gas, EntryPoint prefunding and paymaster fees are separate:
+  a holder who signs its own operations sets their fees, so every permission that
+  carries the hook also carries `GasPolicy`.
   Only standard ERC-20 semantics are supported: exclude fee-on-transfer/rebasing
   tokens, indirect approval mechanisms and arbitrary token mutation. Compose with
-  explicit call rules and `DenySignaturePolicy`; existing allowances remain authority
-  that can be exercised later, including after a permission is revoked.
+  explicit call rules, `GasPolicy` and `DenySignaturePolicy`; existing allowances
+  remain authority that can be exercised later, including after a permission is
+  revoked.
+- `GasPolicy`: PR #61's policy, with one local inlined so it compiles without
+  via-IR. Each operation's maximum cost (every gas limit, the paymaster's
+  included, at its maximum fee: what EntryPoint may take from the account) comes
+  off a budget set at install, and an operation above what is left fails
+  validation. The budget doesn't refill: a permission that needs more comes back
+  under a new id. It can also require a paymaster, optionally a named one, and it
+  refuses every signature.
 - `ScopedCallPolicy`: the vendored call policy adapted to unwrap Kernel v4's
   `executeUserOp` prefix, required for permissions with scoped execution hooks.
   It uses bounded decoding, requires a live policy ID and accepts only supported
@@ -201,8 +209,9 @@ Checked against GitHub on 2026-10-11:
 
 ### A permission id is installed once
 
-`CallPolicy`, `TimestampPolicy` and `RateLimitPolicy` take an install only for
-an id the account has never installed, and mark an id removed for good. Two
+`CallPolicy`, `TimestampPolicy`, `RateLimitPolicy`, `ScopedCallPolicy` and
+`GasPolicy` take an install only for an id the account has never installed, and
+mark an id removed for good. Two
 things follow that the wallet relies on:
 
 - A revoked grant stays revoked. The root approves a grant's modules off chain
@@ -405,8 +414,8 @@ build an app grant without it (`assertWalletPermissionSignsNoMessages`).
     refuses in the operation that installs a grant.
   - PR #61's `ThrottlePolicy`, `RateLimitPolicy` and `GasPolicy` refuse
     signatures because they are budgets. The first two read `block.timestamp`
-    during validation. `GasPolicy` does not compile with this project's
-    settings (it needs via-IR), and it would put a gas budget on every grant.
+    during validation. `GasPolicy` would put a gas budget on every grant; the
+    permissions that carry `SpendingLimitHook` hold it for that budget.
   - The 2024 `SignaturePolicy` accepts an empty list, which upstream removed
     when it became `CallerPolicy`. Its "nobody" is configuration the chain
     cannot show: the list is a mapping with nothing to read back, so a

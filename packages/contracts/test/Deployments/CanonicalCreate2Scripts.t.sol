@@ -11,6 +11,7 @@ import {DeployWeightedSignerScript} from "../../script/DeployWeightedSigner.s.so
 import {DeployDomainSignaturePolicyScript} from "../../script/DeployDomainSignaturePolicy.s.sol";
 import {DeployScopedCallPolicyScript} from "../../script/DeployScopedCallPolicy.s.sol";
 import {DeploySpendingLimitHookScript} from "../../script/DeploySpendingLimitHook.s.sol";
+import {DeployGasPolicyScript} from "../../script/DeployGasPolicy.s.sol";
 import {DeployParentExecutorScript} from "../../script/DeployParentExecutor.s.sol";
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
 import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
@@ -21,6 +22,7 @@ import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
 import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
+import {GasPolicy} from "../../src/policies/GasPolicy.sol";
 import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
 
 interface IModuleDeploymentScript {
@@ -75,6 +77,9 @@ contract CanonicalCreate2ScriptsTest is Test {
             address(new DeploySpendingLimitHookScript()),
             keccak256("slice.kernel.spending-limit-hook.v1"),
             type(SpendingLimitHook).creationCode
+        );
+        _assertDeployment(
+            address(new DeployGasPolicyScript()), keccak256("slice.kernel.gas-policy.v1"), type(GasPolicy).creationCode
         );
         _assertDeployment(
             address(new DeployParentExecutorScript()),
