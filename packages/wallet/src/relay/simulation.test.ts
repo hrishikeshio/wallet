@@ -19,7 +19,6 @@ import {
   splitKernelNonce
 } from "../protocol/kernel"
 import type { SliceWalletAccountTargetRow } from "../protocol/types/accountTarget"
-import { buildRecoveryRotationCalls } from "../recovery"
 import { readSliceWalletAccountState } from "../rotation/state"
 import type { SliceWalletPublicClient } from "../types/account"
 import type { SliceWalletRelayStep } from "../types/relay"
@@ -46,6 +45,7 @@ import {
   markersOf,
   phone,
   readState,
+  rotationTo,
   rowOf,
   spare,
   storedRow,
@@ -424,7 +424,7 @@ describe("simulating a chain's plan", () => {
         (of) => of.execute([installOf(laterMain)]),
         (of) =>
           of.execute([
-            ...buildRecoveryRotationCalls(credentialOf(laterMain)),
+            ...rotationTo(laterMain),
             ...encodeKernelPermissionUninstallCalls(
               account,
               getSliceWalletDevicePermissionData(credentialOf(laterMain))
@@ -650,7 +650,7 @@ describe("a step's effect", () => {
     expect(await shownOn(marked)).toBe(false)
     // The root set and no marker: nothing says the operation's batch ran.
     const rotated = chainWith()
-    rotated.execute(buildRecoveryRotationCalls(credentialOf(laterMain)))
+    rotated.execute(rotationTo(laterMain))
     expect(await shownOn(rotated)).toBe(false)
     rotated.execute(markersOf(promotion))
     expect(await shownOn(rotated)).toBe(true)

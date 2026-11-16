@@ -15,11 +15,17 @@ import {
 } from "viem"
 import {
   compressSliceWalletP256PublicKey,
+  createSliceWalletRootSalt,
+  decodeSliceWalletPasskeyApproval,
   encodeSliceWalletPasskeyApproval,
   encodeSliceWalletRootInstallData,
+  getSliceWalletRootConfigurationHash,
   getSliceWalletRootMessageApprovalHash,
   getSliceWalletRootOperationApprovalHash,
-  toSliceWalletRootEpoch
+  isSliceWalletRootInstallData,
+  sliceWalletRootCreationSalt,
+  toSliceWalletRootConfiguration,
+  verifySliceWalletPasskeyApproval
 } from "./weightedRoot"
 
 const validator = "0x00000000000000000000000000000000000000ab" as const
@@ -76,7 +82,7 @@ const typedHash = (
   separator: Hex,
   typeString: string,
   hash: Hex,
-  epoch: bigint
+  configuration: Hex
 ) =>
   keccak256(
     concat([
@@ -84,8 +90,8 @@ const typedHash = (
       separator,
       keccak256(
         encodeAbiParameters(
-          [{ type: "bytes32" }, { type: "bytes32" }, { type: "uint256" }],
-          [keccak256(toHex(typeString)), hash, epoch]
+          [{ type: "bytes32" }, { type: "bytes32" }, { type: "bytes32" }],
+          [keccak256(toHex(typeString)), hash, configuration]
         )
       )
     ])
@@ -177,15 +183,22 @@ const verifyAsTheValidator = async (approval: Hex, hash: Hex) => {
 }
 
 describe("the weighted root", () => {
-  test("installs the main passkey alone, at weight 1 and threshold 1", () => {
+  test("installs the main passkey alone, at weight 1 and threshold 1, under its salt", () => {
     const publicKey = concat([
       "0x04",
       pad("0x03", { size: 32 }),
       pad("0x04", { size: 32 })
     ])
-    const [owners, weights, threshold] = decodeAbiParameters(
-      [{ type: "address[]" }, { type: "uint24[]" }, { type: "uint24" }],
-      encodeSliceWalletRootInstallData(publicKey)
+    const salt = keccak256(toHex("salt"))
+    const data = encodeSliceWalletRootInstallData({ publicKey, salt })
+    const [owners, weights, threshold, read] = decodeAbiParameters(
+      [
+        { type: "address[]" },
+        { type: "uint24[]" },
+        { type: "uint24" },
+        { type: "bytes32" }
+      ],
+      data
     )
     // The owner is the low 20 bytes of keccak(x ‖ y), as the contracts derive it.
     expect(owners).toHaveLength(1)
@@ -194,14 +207,38 @@ describe("the weighted root", () => {
     )
     expect(weights).toEqual([1])
     expect(threshold).toBe(1)
+    expect(read).toBe(salt)
+    // The configuration hash is the data's keccak, as the modules store it.
+    expect(getSliceWalletRootConfigurationHash({ publicKey, salt })).toBe(
+      keccak256(data)
+    )
+    expect(isSliceWalletRootInstallData(data)).toBe(true)
+    // Unsalted or padded data is no root install, as the modules refuse it.
+    expect(
+      isSliceWalletRootInstallData(
+        encodeAbiParameters(
+          [{ type: "address[]" }, { type: "uint24[]" }, { type: "uint24" }],
+          [owners, weights, threshold]
+        )
+      )
+    ).toBe(false)
+    expect(isSliceWalletRootInstallData(concat([data, "0x00"]))).toBe(false)
   })
 
-  test("approvals sign Kernel's hash with the epoch, as the validator rebuilds it", () => {
+  test("a new root's salt is fresh, and an account's creation uses zero", () => {
+    expect(sliceWalletRootCreationSalt as Hex).toBe(pad("0x00", { size: 32 }))
+    const first = createSliceWalletRootSalt()
+    expect(hexToBytes(first)).toHaveLength(32)
+    expect(createSliceWalletRootSalt()).not.toBe(first)
+  })
+
+  test("approvals sign Kernel's hash with the configuration hash, as the validator rebuilds it", () => {
     const hash = keccak256(toHex("Kernel's hash"))
+    const configuration = keccak256(toHex("configuration"))
     expect(
       getSliceWalletRootOperationApprovalHash({
         chainId: 8453,
-        epoch: 3n,
+        configuration,
         replayable: false,
         userOperationHash: hash,
         validator
@@ -209,15 +246,15 @@ describe("the weighted root", () => {
     ).toBe(
       typedHash(
         domainSeparator(8453),
-        "WeightedUserOperation(bytes32 userOpHash,uint256 configurationEpoch)",
+        "WeightedUserOperation(bytes32 userOpHash,bytes32 configurationHash)",
         hash,
-        3n
+        configuration
       )
     )
     expect(
       getSliceWalletRootOperationApprovalHash({
         chainId: 8453,
-        epoch: 3n,
+        configuration,
         replayable: true,
         userOperationHash: hash,
         validator
@@ -225,26 +262,44 @@ describe("the weighted root", () => {
     ).toBe(
       typedHash(
         domainSeparator(),
-        "WeightedUserOperation(bytes32 userOpHash,uint256 configurationEpoch)",
+        "WeightedUserOperation(bytes32 userOpHash,bytes32 configurationHash)",
         hash,
-        3n
+        configuration
       )
     )
     expect(
-      getSliceWalletRootMessageApprovalHash({ epoch: 1n, hash, validator })
+      getSliceWalletRootMessageApprovalHash({ configuration, hash, validator })
     ).toBe(
       typedHash(
         domainSeparator(),
-        "WeightedMessage(bytes32 hash,uint256 configurationEpoch)",
+        "WeightedMessage(bytes32 hash,bytes32 configurationHash)",
         hash,
-        1n
+        configuration
       )
     )
   })
 
-  test("an account without code signs at the epoch its creation installs", () => {
-    expect(toSliceWalletRootEpoch(0n)).toBe(1n)
-    expect(toSliceWalletRootEpoch(4n)).toBe(4n)
+  test("an account without code signs under the configuration its creation installs", () => {
+    const publicKey = concat([
+      "0x04",
+      pad("0x03", { size: 32 }),
+      pad("0x04", { size: 32 })
+    ])
+    const installed = keccak256(toHex("installed"))
+    expect(
+      toSliceWalletRootConfiguration({
+        publicKey,
+        read: pad("0x00", { size: 32 })
+      })
+    ).toBe(
+      getSliceWalletRootConfigurationHash({
+        publicKey,
+        salt: sliceWalletRootCreationSalt
+      })
+    )
+    expect(toSliceWalletRootConfiguration({ publicKey, read: installed })).toBe(
+      installed
+    )
   })
 
   test("packs a passkey assertion the way the validator verifies it", async () => {
@@ -260,6 +315,40 @@ describe("the weighted root", () => {
       compressSliceWalletP256PublicKey(publicKey)
     )
     expect(await verifyAsTheValidator(approval, challenge)).toBe(true)
+    // Read back, and verified off chain as the registry does, origin included.
+    expect(decodeSliceWalletPasskeyApproval(approval).clientDataTail).toBe(
+      assertion.clientDataJSON.slice(
+        `{"type":"webauthn.get","challenge":"${toBase64Url(hexToBytes(challenge))}`
+          .length
+      )
+    )
+    expect(
+      verifySliceWalletPasskeyApproval({
+        approval,
+        challenge,
+        idOrigin: "https://id.slice.so",
+        publicKey
+      })
+    ).toBe(true)
+    expect(
+      verifySliceWalletPasskeyApproval({
+        approval,
+        challenge: keccak256(toHex("another")),
+        idOrigin: "https://id.slice.so",
+        publicKey
+      })
+    ).toBe(false)
+    expect(
+      verifySliceWalletPasskeyApproval({
+        approval,
+        challenge,
+        idOrigin: "https://evil.example",
+        publicKey
+      })
+    ).toBe(false)
+    expect(() =>
+      decodeSliceWalletPasskeyApproval(concat([approval, "0x00"]))
+    ).toThrow()
     // Another hash rebuilds other client data: the signature no longer holds.
     expect(
       await verifyAsTheValidator(approval, keccak256(toHex("another")))

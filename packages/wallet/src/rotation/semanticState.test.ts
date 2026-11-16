@@ -1,10 +1,15 @@
 import { describe, expect, test } from "bun:test"
 import { encodeKernelCalls } from "../kernel/execution"
+import { encodeSliceWalletRootValidatorData } from "../protocol/accountPrediction"
 import {
   encodeKernelInstallPackagesCall,
   encodeKernelPermissionUninstallCalls
 } from "../protocol/kernel"
 import { createRecoveryPermission } from "../protocol/recovery"
+import {
+  encodeSliceWalletRootInstallData,
+  sliceWalletRootCreationSalt
+} from "../protocol/weightedRoot"
 import { getSliceWalletRotationNonceKey } from "./operation"
 import {
   encodeSliceWalletAccountStateRead,
@@ -16,6 +21,7 @@ import {
   createChains,
   creation,
   first,
+  passkey,
   recovery,
   recoveryAuthority,
   recoveryGuardians
@@ -125,11 +131,29 @@ describe("current security configuration", () => {
         chainId: chain.chainId,
         returnData: chain.model.read(read.data)
       }).digest
-    restored.model.mutate(({ setRootKey }) =>
-      setRootKey({ x: first.x + 1n, y: first.y })
+    // Another owner, then the creation's passkey under another salt: either
+    // is another configuration.
+    restored.model.mutate(({ setRootData }) =>
+      setRootData(
+        encodeSliceWalletRootInstallData({
+          publicKey: passkey(0x12).publicKey,
+          salt: sliceWalletRootCreationSalt
+        })
+      )
     )
     expect(digest(restored)).not.toBe(digest(original))
-    restored.model.mutate(({ setRootKey }) => setRootKey(first))
+    restored.model.mutate(({ setRootData }) =>
+      setRootData(
+        encodeSliceWalletRootInstallData({
+          publicKey: first.publicKey,
+          salt: `0x${"5a".repeat(32)}`
+        })
+      )
+    )
+    expect(digest(restored)).not.toBe(digest(original))
+    restored.model.mutate(({ setRootData }) =>
+      setRootData(encodeSliceWalletRootValidatorData(first))
+    )
     expect(digest(restored)).toBe(digest(original))
     expect(
       restored.execute(

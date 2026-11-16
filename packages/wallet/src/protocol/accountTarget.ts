@@ -20,6 +20,7 @@ import {
   readSliceWalletAccountTargetMarkers
 } from "./accountTargetMarkers"
 import { verifySliceWalletRootAssertion } from "./authorization"
+import { sliceWalletKernelAddresses } from "./constants"
 import { getSliceWalletDevicePermissionId } from "./devicePermission"
 import { parseSliceWalletDeviceEnablingUserOperation } from "./execution/utils/sliceDeviceEnablingOperation"
 import {
@@ -48,6 +49,10 @@ import type {
   SliceWalletAccountTargetSigner,
   SliceWalletAccountTargetUserOperation
 } from "./types/accountTarget"
+import {
+  getSliceWalletRootOperationApprovalHash,
+  verifySliceWalletPasskeyApproval
+} from "./weightedRoot"
 
 /** The most removed device passkeys a target lists. */
 export const sliceWalletAccountTargetRemovedLimit = 16
@@ -184,7 +189,7 @@ export const parseSliceWalletAccountTarget = (
 ): SliceWalletAccountTarget => {
   const record = readRecord(
     value,
-    ["account", "recovery", "removed", "root", "version"],
+    ["account", "recovery", "removed", "root", "rootSalt", "version"],
     "A target"
   )
   const { version } = record
@@ -248,6 +253,7 @@ export const parseSliceWalletAccountTarget = (
       rootRecord.publicKey,
       "A target's root"
     ),
+    rootSalt: readHex(record.rootSalt, 32, "A target's root salt"),
     version
   }
 }
@@ -275,6 +281,7 @@ const hashOf = (
  *     uint64  version,
  *     bytes32 root.credentialIdHash,
  *     bytes   root.publicKey,
+ *     bytes32 rootSalt,
  *     bytes32 recoveryHash,
  *     bytes32 removedHash))
  *
@@ -288,7 +295,7 @@ const hashOf = (
 export const hashSliceWalletAccountTarget = (
   target: SliceWalletAccountTarget
 ) => {
-  const { account, recovery, removed, root, version } =
+  const { account, recovery, removed, root, rootSalt, version } =
     parseSliceWalletAccountTarget(target)
   const recoveryHash =
     recovery === null
@@ -327,6 +334,7 @@ export const hashSliceWalletAccountTarget = (
       { type: "bytes32" },
       { type: "bytes" },
       { type: "bytes32" },
+      { type: "bytes32" },
       { type: "bytes32" }
     ],
     [
@@ -335,6 +343,7 @@ export const hashSliceWalletAccountTarget = (
       BigInt(version),
       root.credentialIdHash,
       root.publicKey,
+      rootSalt,
       recoveryHash,
       removedHash
     ]
@@ -375,13 +384,38 @@ const readData = (value: unknown, maximum: number, name: string) => {
   return data
 }
 
+/** A signer as a proof's JSON carries it: a root's with its configuration. */
+const wireSigner = (
+  signer: SliceWalletAccountTargetSigner
+):
+  | {
+      configuration: Hex
+      credentialIdHash: Hex
+      kind: "root"
+      publicKey: Hex
+    }
+  | { credentialIdHash: Hex; kind: "device"; publicKey: Hex } =>
+  signer.kind === "root"
+    ? {
+        configuration: signer.configuration,
+        credentialIdHash: signer.credentialIdHash,
+        kind: signer.kind,
+        publicKey: signer.publicKey
+      }
+    : {
+        credentialIdHash: signer.credentialIdHash,
+        kind: signer.kind,
+        publicKey: signer.publicKey
+      }
+
 /**
  * A target's proof read from JSON, its fields and bounds checked. It is
  * exactly `{ chainId, signer, userOperation }`:
  *
  * - `chainId`: a chain's id, or null for a replayable operation;
  * - `signer`: `{ credentialIdHash, publicKey, kind }`, `kind` being `root`
- *   or `device`;
+ *   or `device`, and a root's `configuration`, the configuration hash its
+ *   approval was signed under;
  * - `userOperation`: `sender`, `callData`, `signature` and, as hex
  *   quantities, `nonce`, `callGasLimit`, `verificationGasLimit`,
  *   `preVerificationGas`, `maxFeePerGas` and `maxPriorityFeePerGas`. A
@@ -410,22 +444,35 @@ export const parseSliceWalletAccountTargetProof = (
       chainId < 1)
   )
     throw new Error("A target proof's chain is a chain id or null.")
-  const signerRecord = readRecord(
-    record.signer,
-    ["credentialIdHash", "kind", "publicKey"],
-    "A target proof's signer"
-  )
-  const { kind } = signerRecord
+  const kind = isRecord(record.signer) ? record.signer.kind : undefined
   if (kind !== "device" && kind !== "root")
     throw new Error("A target proof's signer is a root or a device.")
-  const signer: SliceWalletAccountTargetSigner = {
-    ...readPasskey(
-      signerRecord.credentialIdHash,
-      signerRecord.publicKey,
-      "A target proof's signer"
-    ),
-    kind
-  }
+  // A root's approval signs under the configuration it names; a device's
+  // names none.
+  const signerRecord = readRecord(
+    record.signer,
+    kind === "root"
+      ? ["configuration", "credentialIdHash", "kind", "publicKey"]
+      : ["credentialIdHash", "kind", "publicKey"],
+    "A target proof's signer"
+  )
+  const passkey = readPasskey(
+    signerRecord.credentialIdHash,
+    signerRecord.publicKey,
+    "A target proof's signer"
+  )
+  const signer: SliceWalletAccountTargetSigner =
+    kind === "root"
+      ? {
+          ...passkey,
+          configuration: readHex(
+            signerRecord.configuration,
+            32,
+            "A target proof's configuration"
+          ),
+          kind
+        }
+      : { ...passkey, kind }
 
   if (!isRecord(record.userOperation))
     throw new Error("A target proof's operation is not an object.")
@@ -515,16 +562,12 @@ export const serializeSliceWalletAccountTargetProof = (
   // Read back: what is written is what a reader takes.
   const parsed = parseSliceWalletAccountTargetProof({
     chainId,
-    signer: {
-      credentialIdHash: signer.credentialIdHash,
-      kind: signer.kind,
-      publicKey: signer.publicKey
-    },
+    signer: wireSigner(signer),
     userOperation: quantities
   })
   return {
     chainId: parsed.chainId,
-    signer: parsed.signer,
+    signer: wireSigner(parsed.signer),
     userOperation: Object.fromEntries(
       Object.entries(parsed.userOperation).map(([field, value]) => [
         field,
@@ -591,11 +634,7 @@ export const buildSliceWalletAccountTargetProof = ({
   }
   return parseSliceWalletAccountTargetProof({
     chainId,
-    signer: {
-      credentialIdHash: signer.credentialIdHash,
-      kind: signer.kind,
-      publicKey: signer.publicKey
-    },
+    signer: wireSigner(signer),
     userOperation: Object.fromEntries(
       Object.entries(hashed).map(([field, value]) => [
         field,
@@ -671,11 +710,13 @@ const readProofAssertion = ({
 
 /**
  * Whether a signed operation's signature holds its signer's passkey
- * assertion, made at Slice ID's origin, over the operation's hash: Kernel's
+ * signature, made at Slice ID's origin, over the operation's hash: Kernel's
  * chain-agnostic hash for a replayable operation, EntryPoint's for
  * `chainId` otherwise, under the validation the operation's nonce names
  * (the root's, the signer's own device permission's, or that device's
- * enabling operation), on any nonce key of it. No chain is read.
+ * enabling operation), on any nonce key of it. A root signs a packed
+ * approval of that hash under the proof's configuration hash; a device, a
+ * WebAuthn assertion of the hash itself. No chain is read.
  *
  * It answers false for anything else. It says nothing of what the
  * operation does: that is its reader's to check, before this.
@@ -692,20 +733,35 @@ export const verifySliceWalletSignedOperation = ({
     const assertion = readProofAssertion(operation)
     if (assertion === null) return false
     const { chainId, signer, userOperation } = operation
+    const hash =
+      chainId === null
+        ? getKernelChainAgnosticUserOperationHash({
+            entryPointAddress: kernelEntryPoint.address,
+            userOperation: { ...userOperation, signature: "0x" }
+          })
+        : getUserOperationHash({
+            chainId,
+            entryPointAddress: kernelEntryPoint.address,
+            entryPointVersion: "0.9",
+            userOperation
+          })
+    if (signer.kind === "root")
+      return verifySliceWalletPasskeyApproval({
+        approval: assertion,
+        challenge: getSliceWalletRootOperationApprovalHash({
+          // A replayable approval's domain names no chain.
+          chainId: chainId ?? 0,
+          configuration: signer.configuration,
+          replayable: chainId === null,
+          userOperationHash: hash,
+          validator: sliceWalletKernelAddresses.weightedValidator
+        }),
+        idOrigin,
+        publicKey: signer.publicKey
+      })
     return verifySliceWalletRootAssertion({
       authorizationSignature: assertion,
-      challenge:
-        chainId === null
-          ? getKernelChainAgnosticUserOperationHash({
-              entryPointAddress: kernelEntryPoint.address,
-              userOperation: { ...userOperation, signature: "0x" }
-            })
-          : getUserOperationHash({
-              chainId,
-              entryPointAddress: kernelEntryPoint.address,
-              entryPointVersion: "0.9",
-              userOperation
-            }),
+      challenge: hash,
       idOrigin,
       rootCredential: signer
     })

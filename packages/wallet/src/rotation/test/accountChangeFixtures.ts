@@ -27,8 +27,8 @@ import {
 } from "../operation"
 import {
   createAccountChain,
-  signAccountChange,
-  signDeviceAccountChange
+  signDeviceAccountChange,
+  signRootAccountChange
 } from "./accountChain"
 
 /** A passkey: its registry row's fields and its key. */
@@ -125,7 +125,7 @@ export const signChange = async ({
   /** Scales its fees: the same change signed again is another operation. */
   fees?: bigint
   sequence: bigint
-  signer: { x: bigint }
+  signer: { x: bigint; y: bigint }
 }): Promise<SliceWalletRotationEntry> => {
   const groups = await prepareSliceWalletAccountChange({
     account,
@@ -140,7 +140,7 @@ export const signChange = async ({
       groups.map(({ group, hash }) => [
         group,
         authority.kind === "root"
-          ? signAccountChange(hash, signer)
+          ? signRootAccountChange(hash, signer)
           : signDeviceAccountChange(hash, signer)
       ])
     )

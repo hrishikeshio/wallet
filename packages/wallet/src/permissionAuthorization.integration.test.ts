@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test"
 import {
   type Address,
-  bytesToBigInt,
   createPublicClient,
   custom,
   encodeAbiParameters,
   encodeErrorResult,
+  encodeFunctionResult,
   type Hex,
-  hexToBytes,
-  RpcRequestError
+  RpcRequestError,
+  zeroAddress
 } from "viem"
 import { base } from "viem/chains"
 import {
@@ -19,12 +19,14 @@ import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians
 } from "./protocol/index"
+import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import {
   decodeSliceWalletWebAuthnAssertion,
   predictSliceWalletKernelAccountAddress,
   sliceWalletKernelAddresses,
   verifySliceWalletRootAuthorization
 } from "./protocol/server"
+import { sliceWalletWeightedValidatorAbi } from "./protocol/weightedRoot"
 import { createSliceWalletRegisteredKernelAccount } from "./rootValidator"
 
 const account = "0x7100000000000000000000000000000000000001" as Address
@@ -33,11 +35,9 @@ const challenge = `0x${"22".repeat(32)}` as Hex
 const p256Order =
   0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
 
-const createInstalledRootClient = (publicKey: Hex) => {
-  const bytes = hexToBytes(publicKey)
-  const x = bytesToBigInt(bytes.slice(1, 33))
-  const y = bytesToBigInt(bytes.slice(33, 65))
-  return createPublicClient({
+/** A chain whose WeightedValidator root, for `account` alone, is `publicKey`'s passkey. */
+const createInstalledRootClient = (publicKey: Hex) =>
+  createPublicClient({
     chain: base,
     transport: custom({
       request: async ({ method, params }) => {
@@ -47,16 +47,18 @@ const createInstalledRootClient = (publicKey: Hex) => {
           const controlsRequestedAccount = call.data
             ?.toLowerCase()
             .endsWith(account.slice(2).toLowerCase())
-          return encodeAbiParameters(
-            [{ type: "uint256" }, { type: "uint256" }],
-            controlsRequestedAccount ? [x, y] : [0n, 0n]
-          )
+          return encodeFunctionResult({
+            abi: sliceWalletWeightedValidatorAbi,
+            functionName: "weightedStorage",
+            result: controlsRequestedAccount
+              ? [1, 1, getSliceWalletP256SignerId(publicKey)]
+              : [0, 0, zeroAddress]
+          })
         }
         throw new Error(`Unexpected RPC method: ${method}`)
       }
     })
   })
-}
 
 describe("Slice Wallet root authorization", () => {
   it("accepts the installed WebAuthn root and rejects substituted bindings", async () => {
@@ -250,6 +252,6 @@ describe("Slice Wallet root authorization", () => {
         }
       })
     ).resolves.toBe(false)
-    expect(sliceWalletKernelAddresses.webAuthnRootValidator).toMatch(/^0x/)
+    expect(sliceWalletKernelAddresses.weightedValidator).toMatch(/^0x/)
   })
 })

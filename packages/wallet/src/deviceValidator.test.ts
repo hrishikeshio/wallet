@@ -83,7 +83,11 @@ describe("root-equivalent device validator", () => {
           }
         ]
       ]),
-      root: { publicKey: null, validationId: null }
+      root: {
+        configuration: zeroHash,
+        owner: null,
+        validationId: null
+      }
     }
     const client = {
       request: async () => {

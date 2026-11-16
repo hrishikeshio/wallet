@@ -30,9 +30,9 @@ import {
   type SliceSenderAccountSnapshot,
   type SliceUserOperation,
   sliceKernelAddresses,
+  sliceKernelRootValidatorAddress,
   sliceKernelSenderCode,
   sliceKernelTimelockPolicyAddress,
-  sliceKernelWebAuthnValidatorAddress,
   sliceWalletKernelAddresses
 } from "../../protocol/index"
 import {
@@ -96,7 +96,7 @@ const canonicalKernelFactoryData = encodeFunctionData({
     [
       {
         internalData: "0x",
-        module: sliceKernelWebAuthnValidatorAddress,
+        module: sliceKernelRootValidatorAddress,
         moduleData: "0x1234",
         moduleType: 1n
       }

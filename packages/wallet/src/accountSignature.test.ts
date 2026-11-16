@@ -219,7 +219,7 @@ describe("a Slice account's signature, read alone", () => {
       true
     )
     expect(creationPackages[0]?.module).toBe(
-      sliceWalletKernelAddresses.webAuthnRootValidator
+      sliceWalletKernelAddresses.weightedValidator
     )
   })
 
@@ -314,11 +314,7 @@ describe("a signature it cannot classify", () => {
       // Half a byte.
       `${signInRootSignature}0`,
       // A validator named in the signature, which is not the root.
-      concat([
-        "0x01",
-        sliceWalletKernelAddresses.webAuthnRootValidator,
-        "0x1234"
-      ]),
+      concat(["0x01", sliceWalletKernelAddresses.weightedValidator, "0x1234"]),
       "0x03",
       // A permission's type with no room for its id.
       "0x02f2fd70"

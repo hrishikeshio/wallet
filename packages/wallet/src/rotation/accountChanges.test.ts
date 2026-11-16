@@ -3,13 +3,17 @@ import {
   createPublicClient,
   custom,
   encodeFunctionData,
+  getAddress,
   type Hex,
+  keccak256,
   pad,
   parseAbi,
-  zeroAddress
+  zeroAddress,
+  zeroHash
 } from "viem"
 import { base } from "viem/chains"
 import { encodeKernelCalls } from "../kernel/execution"
+import { encodeSliceWalletRootValidatorData } from "../protocol/accountPrediction"
 import {
   sliceWalletCurrentDeploymentProfileId,
   sliceWalletKernelAddresses
@@ -18,6 +22,7 @@ import {
   getKernelPermissionValidationId,
   splitKernelNonce
 } from "../protocol/kernel"
+import { getSliceWalletP256SignerId } from "../protocol/p256Server"
 import {
   buildRecoveryCancelCall,
   buildRecoveryRequestBurnCalls,
@@ -85,7 +90,12 @@ const recoveryOf = (
 ) => {
   const nonce = getSliceWalletRecoveryNonceKey(request) << 64n
   const proposal = {
-    callData: encodeKernelCalls(buildRecoveryRotationCalls(next)),
+    callData: encodeKernelCalls(
+      buildRecoveryRotationCalls({
+        credential: next,
+        salt: `0x${"5a".repeat(32)}`
+      })
+    ),
     nonce: nonce + 1n,
     permissionId: recovery.permissionId
   }
@@ -150,8 +160,18 @@ describe("an account's state, in one read", () => {
     // The same creation, the same state: the digest tells nothing apart.
     expect(ethereum?.digest).toBe(optimism?.digest as Hex)
     expect(base?.digest).not.toBe(ethereum?.digest as Hex)
-    expect(ethereum?.root.publicKey).toEqual({ x: first.x, y: first.y })
-    expect(base?.root).toEqual({ publicKey: null, validationId: null })
+    // The creation's root: its passkey alone, under the creation salt.
+    expect(ethereum?.root.owner).toBe(
+      getAddress(getSliceWalletP256SignerId(first.publicKey))
+    )
+    expect(ethereum?.root.configuration).toBe(
+      keccak256(encodeSliceWalletRootValidatorData(first))
+    )
+    expect(base?.root).toEqual({
+      configuration: zeroHash,
+      owner: null,
+      validationId: null
+    })
     // The root's key, the creation's validator key and its recovery's.
     expect(ethereum?.nonces.size).toBe(3)
     expect([...(ethereum?.nonces.values() ?? [])]).toEqual([0n, 0n, 0n])

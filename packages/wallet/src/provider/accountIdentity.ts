@@ -1,6 +1,7 @@
 import { isAddressEqual } from "viem"
 import { readSliceWalletDeviceState } from "../deviceApproval"
 import { predictSliceWalletKernelAccountAddressFromInitConfig } from "../protocol/index"
+import { isSliceWalletRootOwner } from "../protocol/weightedRoot"
 import { getSliceWalletRegistryRecoveryInitConfig } from "../recovery"
 import type {
   SliceWalletDeviceState,
@@ -46,7 +47,10 @@ export const assertSliceWalletDeployedCredentialIdentity = ({
     throw new Error("A Slice Wallet account must be deployed.")
   if (
     !state.installed &&
-    state.rootPublicKey?.toLowerCase() !== credential.publicKey.toLowerCase()
+    !isSliceWalletRootOwner({
+      owner: state.rootOwner,
+      publicKey: credential.publicKey
+    })
   )
     throw new Error(
       "Deployed Slice Wallet passkey does not match local metadata."

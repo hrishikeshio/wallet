@@ -1,34 +1,26 @@
 import {
   type Address,
-  concat,
-  decodeAbiParameters,
   decodeFunctionData,
   type Hex,
-  isAddressEqual,
-  toHex
+  isAddressEqual
 } from "viem"
 import { kernelFactoryAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
 import { getKernelStakerFactoryArgs } from "./kernel/factory"
 import { assertRecoveryPermissionInitConfig } from "./recovery"
 import type { BuildSliceWalletPermissionEnableTypedDataParameters } from "./types/permission"
-
-const rootValidatorDataParameters = [
-  {
-    components: [
-      { name: "x", type: "uint256" },
-      { name: "y", type: "uint256" }
-    ],
-    name: "webAuthnData",
-    type: "tuple"
-  },
-  { name: "authenticatorIdHash", type: "bytes32" }
-] as const
+import {
+  readSliceWalletRootInstallData,
+  sliceWalletRootCreationSalt
+} from "./weightedRoot"
 
 /**
  * Reads a counterfactual account's deployment as proofs and ERC-6492
  * signatures carry it: the KernelFactory call itself, never the Staker that
  * UserOperations deploy through, so it verifies on any chain with Kernel.
+ * Its root is one passkey under the creation salt; `rootOwner` is that
+ * passkey's owner id (`getSliceWalletP256SignerId`), the only part of the key
+ * the creation names.
  */
 export const assertSliceWalletFactoryArgs = async ({
   client,
@@ -53,8 +45,12 @@ export const assertSliceWalletFactoryArgs = async ({
   })
   const [packages, nonce] = deployment.args
   const root = packages[0]
+  const rootInstall =
+    root === undefined ? null : readSliceWalletRootInstallData(root.moduleData)
   if (
     root === undefined ||
+    rootInstall === null ||
+    rootInstall.salt.toLowerCase() !== sliceWalletRootCreationSalt ||
     root.moduleType !== 1n ||
     !isAddressEqual(root.module, walletDeployment.rootValidator) ||
     root.internalData !== "0x"
@@ -63,10 +59,6 @@ export const assertSliceWalletFactoryArgs = async ({
       "Wallet factory data is not a canonical Slice root account."
     )
   }
-  const [webAuthnData, credentialIdHash] = decodeAbiParameters(
-    rootValidatorDataParameters,
-    root.moduleData
-  )
   const initConfig = packages.slice(1).map((install) => ({ ...install }))
   // Recovery is optional at creation (enrollment can skip it and the registry
   // records a null recovery), so a root-only account is canonical too. Any
@@ -85,16 +77,11 @@ export const assertSliceWalletFactoryArgs = async ({
   }
   return {
     accountIndex: Number(nonce),
-    credentialIdHash,
     factoryVersion: walletDeployment.profile.id,
     initConfig,
-    publicKey: concat([
-      "0x04",
-      toHex(webAuthnData.x, { size: 32 }),
-      toHex(webAuthnData.y, { size: 32 })
-    ]),
     recoveryGuardians: recovery.recoveryGuardians,
-    recoveryPermissionId: recovery.permissionId
+    recoveryPermissionId: recovery.permissionId,
+    rootOwner: rootInstall.owner
   }
 }
 

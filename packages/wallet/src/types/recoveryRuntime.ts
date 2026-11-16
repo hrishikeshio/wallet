@@ -26,6 +26,7 @@ import type {
   SliceWalletRecoveryCall,
   SliceWalletRecoveryProposal
 } from "./recovery"
+import type { SliceWalletRecoveryReplacement } from "./recoveryRequest"
 import type {
   SliceWalletReplayableOperationGroup,
   SliceWalletReplayableUserOperation,
@@ -85,6 +86,10 @@ export type SliceWalletRecoverySessionCredential = {
   credentialPublicKey: Hex
 }
 
+/** The passkey a recovery installs, and the salt it installs its root under. */
+export type SliceWalletRecoveryTemporaryCredential =
+  SliceWalletRecoverySessionCredential & { rootSalt: Hex }
+
 /**
  * The recovery checkpoint a browser keeps between visits. It holds no secret:
  * the recovery key is entered again whenever a step needs it.
@@ -98,7 +103,7 @@ export type SliceWalletRecoverySession = {
     /** The recovery's request; none once verified. */
     requests?: readonly SliceWalletRecoverySessionRequest[]
     /** The replacement passkey this account's recovery installs. */
-    temporaryCredential: SliceWalletRecoverySessionCredential
+    temporaryCredential: SliceWalletRecoveryTemporaryCredential
     /**
      * The chains a verified recovery ran on, and the root it installed
      * there; both set exactly when verified.
@@ -140,6 +145,8 @@ export type SliceWalletPendingRecovery = {
   account: Address
   credentialId: string
   credentialPublicKey: Hex
+  /** The salt the recovery installs the passkey's root under. */
+  rootSalt: Hex
   proposals: readonly (SliceWalletRecoveryProposalRecord & {
     chainIds: readonly number[]
   })[]
@@ -161,12 +168,18 @@ export type SliceWalletPendingIdHandoff = {
   /** `rotated` once the Slice ID passkey is the root on every chain. */
   phase: "registered" | "rotated"
   /**
+   * The salt the handover installs the Slice ID passkey's root under, the
+   * same on every chain.
+   */
+  rootSalt: Hex
+  /**
    * The recovered root's signed handover to the Slice ID passkey: one
-   * replayable operation for each group of chains whose root key stands at
-   * the same nonce, kept until every chain ran it.
+   * replayable operation for each group of chains whose root stands at the
+   * same nonce and configuration hash, kept until every chain ran it.
    */
   rotations?: readonly {
     chainIds: readonly number[]
+    configuration: Hex
     userOperation: Record<string, string>
   }[]
 }
@@ -220,8 +233,8 @@ export type SliceWalletRecoveryChain = {
   payer: SliceWalletRotationPayer
   publicClient: PublicClient<Transport, Chain>
   readDeployed: () => Promise<boolean>
-  /** The root passkey's key; none before the account is deployed here. */
-  readRootPublicKey: () => Promise<{ x: bigint; y: bigint } | null>
+  /** The root (`getSliceWalletRoot`); none before the account is deployed here. */
+  readRoot: () => Promise<{ configuration: Hex; owner: Address | null } | null>
   /** The guardian signer module, the same address on every chain. */
   signerModule: Address
   /** Sends one chain-bound operation from the payer's address. */
@@ -480,7 +493,7 @@ export type SliceWalletRecoveryApprovalRequest = {
   permissionId: Hex
   recoveryGuardians: SliceWalletRecoveryGuardians
   /** The passkey the recovery installs as the account's root. */
-  replacement: { credentialIdHash: Hex; publicKey: Hex }
+  replacement: SliceWalletRecoveryReplacement
 }
 
 /**

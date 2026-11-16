@@ -14,7 +14,7 @@ import {
   sliceWalletRecoveryOperationGas,
   submitRecoveryHandleOps
 } from "../recovery"
-import { getSliceWalletRootValidatorPublicKey } from "../rootValidator"
+import { getSliceWalletRoot } from "../rootValidator"
 import { createSliceWalletEoaRotationPayer } from "../rotation/payers"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
@@ -84,10 +84,10 @@ export const connectSliceWalletRecoveryChain = ({
     const code = await publicClient.getCode({ address: account })
     return code !== undefined && code !== "0x"
   }
-  /** The root passkey's key; none before the account is deployed here. */
-  const readRootPublicKey = async () =>
+  /** The root; none before the account is deployed here. */
+  const readRoot = async () =>
     (await readDeployed())
-      ? getSliceWalletRootValidatorPublicKey({
+      ? getSliceWalletRoot({
           account,
           chainId,
           client: publicClient,
@@ -179,7 +179,7 @@ export const connectSliceWalletRecoveryChain = ({
     }),
     publicClient,
     readDeployed,
-    readRootPublicKey,
+    readRoot,
     signerModule,
     submit,
     verify

@@ -146,11 +146,11 @@ describe("Kernel v4 protocol primitive vectors", () => {
     const recovery = await buildRecoveryPermissionInitConfig({
       recoveryGuardians: createSliceWalletRecoveryKeyGuardians(recoverySigner)
     })
-    expect(recovery.permissionId).toBe("0x608d8179")
+    expect(recovery.permissionId).toBe("0x3aab70f9")
     expect(hashInstalls(recovery.initConfig)).toEqual([
-      "0xe5ad452eeb0f44871acf48500b69897f2839de58e8fcc16203860cf106c97038",
-      "0x95d9159fc20f501ba217cef27b10495b3afd9ec239893af7ba12019a93e418c2",
-      "0xcb9f7b6aa40ebe1b14fff0d29830942cdc5c0d9e576145fe9f57b3704d663096"
+      "0x509d0a4a2ce1b71710e8a5e5560c2c27e7d8f31b9c171606d4a97d6f1161d9e5",
+      "0xdcb9aa08ed2220d8e2c7e31a9eb52e1278ccbac4ac2d9c44311ce1c4e8b64680",
+      "0x65c52b268a2b992d5e6dbefccf45e3e2b185089fc77ec256f7f1629a6c5adc6b"
     ])
   })
 
@@ -168,21 +168,21 @@ describe("Kernel v4 protocol primitive vectors", () => {
         chainId: base.id,
         credential
       })
-    ).toBe("0xE36caEd8a9EA90Bcd6282F6499358b14A3Ff27Ec")
+    ).toBe("0x687C6800299483881d636c75B460B9F8c0e4908e")
     expect(
       predictSliceWalletKernelAccountAddressFromInitConfig({
         chainId: base.id,
         credential,
         index: 3n
       })
-    ).toBe("0x0AEfF10383c59b79eaDE9D153D0EBe3D61E8A162")
+    ).toBe("0xE2E0E8EBB71Be5FD2C8aC0d896bA0B03C91Ea833")
     expect(
       predictSliceWalletKernelAccountAddressFromInitConfig({
         chainId: base.id,
         credential,
         initConfig: recovery.initConfig
       })
-    ).toBe("0x7bD905DBFeD668b97089e1509f706934aCaFCB16")
+    ).toBe("0x2E1b15f42DA174d19E949BF6cfEBC2e9902686A0")
     expect(
       predictSliceWalletKernelAccountAddressFromInitConfig({
         chainId: base.id,
@@ -190,6 +190,6 @@ describe("Kernel v4 protocol primitive vectors", () => {
         index: 3n,
         initConfig: recovery.initConfig
       })
-    ).toBe("0xa697Cff951350f29232b50796AF7fE10F6c819D6")
+    ).toBe("0x491a76b7498F54081B334cA49c445C8CACB13961")
   })
 })

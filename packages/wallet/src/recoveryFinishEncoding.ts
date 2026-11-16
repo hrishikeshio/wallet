@@ -41,7 +41,8 @@ const finishSchema = z.strictObject({
   factoryVersion: z.string().check(z.minLength(1), z.maxLength(64)),
   replacement: z.strictObject({
     credentialIdHash: z.string().check(z.regex(/^0x[0-9a-fA-F]{64}$/)),
-    publicKey: z.string().check(z.regex(/^0x04[0-9a-fA-F]{128}$/i))
+    publicKey: z.string().check(z.regex(/^0x04[0-9a-fA-F]{128}$/i)),
+    salt: z.string().check(z.regex(/^0x[0-9a-fA-F]{64}$/))
   }),
   nonce: z.bigint(),
   permissionId: z.string().check(z.regex(/^0x[0-9a-fA-F]{8}$/)),
@@ -125,6 +126,7 @@ export const encodeSliceWalletRecoveryFinish = (
     uint(requestKey, 2),
     finish.replacement.credentialIdHash,
     slice(finish.replacement.publicKey, 1),
+    finish.replacement.salt,
     uint(compressed ? 1 : 0, 1),
     uint(signature.length, 2),
     uint(payload.length, 2),
@@ -166,7 +168,8 @@ export const readSliceWalletRecoveryFinish = (
     1n
   const replacement = {
     credentialIdHash: read.hex(32),
-    publicKey: concat(["0x04", read.hex(64)])
+    publicKey: concat(["0x04", read.hex(64)]),
+    salt: read.hex(32)
   }
   const mode = read.uint(1)
   const length = Number(read.uint(2))

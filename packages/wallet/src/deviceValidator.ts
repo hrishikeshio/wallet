@@ -18,13 +18,11 @@ import {
   kernelAccountAbi,
   kernelModuleType
 } from "./protocol/kernel"
-import { buildRecoveryRotationCalls } from "./recovery"
 import type {
   BuildSliceWalletDeviceCallsParameters,
   CreateSliceWalletDeviceSignerParameters,
   CreateSliceWalletDeviceValidatorParameters,
-  SliceWalletDeviceCall,
-  SliceWalletDeviceCredential
+  SliceWalletDeviceCall
 } from "./types/device"
 
 const assertCredentialIdHash = (credentialIdHash: Hex) => {
@@ -192,28 +190,6 @@ export const buildDeviceUninstallCalls = async (
     calls: installed
       ? encodeKernelPermissionUninstallCalls(parameters.account, permission)
       : [],
-    permissionId: permission.id
-  }
-}
-
-export const buildDevicePromotionCalls = async ({
-  newRootCredential,
-  ...parameters
-}: BuildSliceWalletDeviceCallsParameters & {
-  newRootCredential: SliceWalletDeviceCredential
-}) => {
-  const { installed, permission } = await getDeviceInstallation(parameters)
-  if (!installed) {
-    throw new Error("The promoted device permission is not installed.")
-  }
-  return {
-    calls: [
-      ...buildRecoveryRotationCalls(newRootCredential, {
-        chainId: parameters.chainId,
-        factoryVersion: parameters.factoryVersion
-      }),
-      ...encodeKernelPermissionUninstallCalls(parameters.account, permission)
-    ],
     permissionId: permission.id
   }
 }

@@ -223,7 +223,7 @@ export const kernelValidationInfoAbi = [
   }
 ] as const
 
-export const kernelWebAuthnValidatorLifecycleAbi = [
+export const kernelValidatorLifecycleAbi = [
   {
     inputs: [{ name: "data", type: "bytes" }],
     name: "onInstall",

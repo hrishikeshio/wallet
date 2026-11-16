@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test"
 import {
   type Address,
   decodeFunctionData,
+  getAddress,
   type Hex,
-  hashTypedData,
   isAddressEqual,
   pad,
   toHex,
@@ -25,7 +25,7 @@ import {
   resolveSliceWalletAccountTargetAction,
   selectSliceWalletAccountTargetRemoved
 } from "./accountTarget"
-import { buildSliceWalletDeviceApprovalTypedData } from "./deviceApproval"
+import { getSliceWalletDeviceApprovalChallenge } from "./deviceApproval"
 import { encodeKernelCalls } from "./kernel/execution"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
@@ -58,8 +58,9 @@ import {
   getKernelPermissionInstalls,
   getKernelReplayableRootNonceKey,
   kernelValidationManagementAbi,
-  kernelWebAuthnValidatorLifecycleAbi
+  kernelValidatorLifecycleAbi
 } from "./protocol/kernel"
+import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission
@@ -72,6 +73,11 @@ import type {
   SliceWalletAccountTargetRow
 } from "./protocol/types/accountTarget"
 import {
+  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootOperationApprovalHash,
+  sliceWalletRootCreationSalt
+} from "./protocol/weightedRoot"
+import {
   buildRecoveryCancelCall,
   buildRecoveryRotationCalls,
   getSliceWalletRecoveryNonceKey
@@ -83,6 +89,7 @@ import {
 } from "./rotation/operation"
 import { readSliceWalletAccountState } from "./rotation/state"
 import { createAccountChain } from "./rotation/test/accountChain"
+import { signTestPasskeyApproval } from "./test/passkeyApproval"
 import type { SliceWalletAccountTargetPasskey } from "./types/accountTarget"
 import type { SliceWalletDeviceApproval } from "./types/device"
 import type {
@@ -144,6 +151,10 @@ const creation = getSliceWalletAccountCreation({
 const { account } = creation
 const created = { recovery: firstRecovery, root: credentialOf(main) }
 
+/**
+ * A passkey's WebAuthn assertion of `challenge`, as a target's proof carries
+ * a signed operation's.
+ */
 const assert = (passkey: Passkey, challenge: Hex) =>
   encodeSliceWalletSyntheticWebAuthnSignature({
     chainId,
@@ -153,24 +164,53 @@ const assert = (passkey: Passkey, challenge: Hex) =>
     rpId: new URL(idOrigin).hostname
   })
 
-/** `by`'s approval of `device`, as the device's registry row keeps it. */
+/**
+ * The salt a main passkey's root is installed under in these tests: the
+ * creation's for the passkey the account is created with, one fixed salt for
+ * any later main passkey.
+ */
+const promotionSalt = `0x${"5a".repeat(32)}` as const
+const rootSaltOf = (passkey: { publicKey: Hex }) =>
+  passkey.publicKey === main.publicKey
+    ? sliceWalletRootCreationSalt
+    : promotionSalt
+/** The configuration hash of `passkey`'s root, under its salt. */
+const configurationOf = (passkey: { publicKey: Hex }) =>
+  getSliceWalletRootConfigurationHash({
+    publicKey: passkey.publicKey,
+    salt: rootSaltOf(passkey)
+  })
+/** The calls that make `passkey` the root under its salt. */
+const rotationTo = (passkey: Passkey) =>
+  buildRecoveryRotationCalls(
+    { credential: credentialOf(passkey), salt: rootSaltOf(passkey) },
+    { chainId }
+  )
+
+/**
+ * `by`'s approval of `device`, as the device's registry row keeps it: signed
+ * under `by`'s root configuration unless another is given.
+ */
 const approve = async (
   by: Passkey,
   device: Passkey,
-  index = 0
+  index = 0,
+  configuration: Hex = configurationOf(by)
 ): Promise<SliceWalletDeviceApproval> => ({
+  configuration,
   index,
   root: credentialOf(by),
-  signature: await assert(
-    by,
-    hashTypedData(
-      buildSliceWalletDeviceApprovalTypedData({
-        account,
-        approvalIndex: index,
-        credential: credentialOf(device)
-      })
-    )
-  )
+  signature: await signTestPasskeyApproval({
+    challenge: getSliceWalletDeviceApprovalChallenge({
+      account,
+      approvalIndex: index,
+      configuration,
+      credential: credentialOf(device)
+    }),
+    key: by.key,
+    origin: idOrigin,
+    publicKey: by.publicKey
+  })
 })
 
 const installOf = (device: Passkey): SliceWalletAccountTargetCall => ({
@@ -207,6 +247,7 @@ const target = (
   recovery: firstRecovery,
   removed: [],
   root: credentialOf(main),
+  rootSalt: rootSaltOf(overrides.root ?? main),
   version: 1,
   ...overrides
 })
@@ -237,9 +278,9 @@ const nameOf = (call: SliceWalletAccountTargetCall) => {
     }
     return decoded.functionName
   }
-  if (isAddressEqual(call.to, sliceWalletKernelAddresses.webAuthnRootValidator))
+  if (isAddressEqual(call.to, sliceWalletKernelAddresses.weightedValidator))
     return decodeFunctionData({
-      abi: kernelWebAuthnValidatorLifecycleAbi,
+      abi: kernelValidatorLifecycleAbi,
       data: call.data
     }).functionName
   if (isAddressEqual(call.to, entryPoint09Address))
@@ -564,9 +605,7 @@ describe("bringing a chain to the target", () => {
       ...deviceUninstall,
       ...markerNames
     ])
-    expect(built.calls.slice(0, 2)).toEqual(
-      buildRecoveryRotationCalls(credentialOf(phone), { chainId })
-    )
+    expect(built.calls.slice(0, 2)).toEqual(rotationTo(phone))
     const authority = async () => {
       const { state } = await stateFor(
         chain,
@@ -589,21 +628,13 @@ describe("bringing a chain to the target", () => {
     expect(await authority()).toBe("root")
     // Guardians change only the root. The replaced main passkey has no
     // device permission to fall back to, and its old approval is spent.
-    expect(
-      chain.execute(
-        buildRecoveryRotationCalls(credentialOf(laterMain), { chainId })
-      )
-    ).toBe(true)
+    expect(chain.execute(rotationTo(laterMain))).toBe(true)
     expect(await authority()).toBe(null)
   })
 
   test("uninstalls a root's redundant device permission even when its root is already set", async () => {
     const chain = chainWith([phone])
-    expect(
-      chain.execute(
-        buildRecoveryRotationCalls(credentialOf(phone), { chainId })
-      )
-    ).toBe(true)
+    expect(chain.execute(rotationTo(phone))).toBe(true)
     const promoted = target({ root: credentialOf(phone), version: 2 })
     expect(await inLine(chain, promoted)).toBe(false)
     const built = await apply(chain, promoted)
@@ -1275,7 +1306,8 @@ describe("bringing a chain to the target", () => {
         acting: credentialOf(acting),
         creationRoot: created.root,
         state: (await stateFor(chain, promoted)).state,
-        targetRoot: promoted.root
+        targetRoot: promoted.root,
+        targetRootSalt: promoted.rootSalt
       })
     expect(await standing(tablet)).toBe("left")
     expect(await standing(phone)).toBe("set")
@@ -1298,7 +1330,8 @@ describe("bringing a chain to the target", () => {
         acting: credentialOf(tablet),
         creationRoot: created.root,
         state: (await stateFor(chain, promoted)).state,
-        targetRoot: promoted.root
+        targetRoot: promoted.root,
+        targetRootSalt: promoted.rootSalt
       })
     ).toBe(false)
     expect(await build(tablet)).toMatchObject({
@@ -1314,9 +1347,7 @@ describe("bringing a chain to the target", () => {
     expect(byRoot.operations.map((operation) => operation.map(nameOf))).toEqual(
       [["onUninstall", "onInstall", ...deviceUninstall]]
     )
-    expect(byRoot.calls.slice(0, 2)).toEqual(
-      buildRecoveryRotationCalls(credentialOf(phone), { chainId })
-    )
+    expect(byRoot.calls.slice(0, 2)).toEqual(rotationTo(phone))
     expect(chain.execute(byRoot.operations[0] ?? [])).toBe(true)
     expect(await inLine(chain, promoted)).toBe(true)
     expect(await standing(tablet)).toBe("same")
@@ -1325,11 +1356,7 @@ describe("bringing a chain to the target", () => {
     // passkey the target does not name. Nobody but the target's root
     // applies anything there.
     const recovered = chainWith([phone, tablet])
-    expect(
-      recovered.execute(
-        buildRecoveryRotationCalls(credentialOf(laterMain), { chainId })
-      )
-    ).toBe(true)
+    expect(recovered.execute(rotationTo(laterMain))).toBe(true)
     const stale = target({ version: 2 })
     const state = (await stateFor(recovered, stale)).state
     expect(
@@ -1337,7 +1364,8 @@ describe("bringing a chain to the target", () => {
         acting: credentialOf(tablet),
         creationRoot: created.root,
         state,
-        targetRoot: stale.root
+        targetRoot: stale.root,
+        targetRootSalt: stale.rootSalt
       })
     ).toBe("replaced")
     for (const acting of [credentialOf(tablet), undefined])
@@ -1509,7 +1537,10 @@ describe("bringing a chain to the target", () => {
         recoveryMethods: [nextRecovery, firstRecovery],
         state
       })
-    ).toEqual({ recovery: [firstRecovery], rootPublicKey: main.publicKey })
+    ).toEqual({
+      recovery: [firstRecovery],
+      rootOwner: getAddress(getSliceWalletP256SignerId(main.publicKey))
+    })
     // Without code, the account stands as it is created.
     const absent = (await stateFor(chainWith([], false), target())).state
     expect(
@@ -1518,13 +1549,16 @@ describe("bringing a chain to the target", () => {
         recoveryMethods: [nextRecovery],
         state: absent
       })
-    ).toEqual({ recovery: [firstRecovery], rootPublicKey: main.publicKey })
+    ).toEqual({
+      recovery: [firstRecovery],
+      rootOwner: getSliceWalletP256SignerId(main.publicKey)
+    })
     expect(
       getSliceWalletAccountTargetSettings({
         recoveryMethods: [],
         state: absent
       })
-    ).toEqual({ recovery: [], rootPublicKey: null })
+    ).toEqual({ recovery: [], rootOwner: null })
   })
 
   test("builds nothing for a chain in line, and is refused for a stale row, a raised floor or a state that does not cover it", async () => {
@@ -1628,22 +1662,34 @@ describe("whether a passkey applies a target to a chain", async () => {
       signature: "0x" as Hex,
       verificationGasLimit: 3_000_000n
     }
-    const assertion = await assert(
-      by,
-      getSliceWalletReplayableOperationHash(unsigned)
-    )
+    const hash = getSliceWalletReplayableOperationHash(unsigned)
+    const configuration = configurationOf(by)
     return {
       proof: buildSliceWalletAccountTargetProof({
         chainId: null,
-        signer: { ...credentialOf(by), kind },
+        signer:
+          kind === "root"
+            ? { ...credentialOf(by), configuration, kind }
+            : { ...credentialOf(by), kind },
         userOperation: {
           ...unsigned,
           signature:
             kind === "root"
-              ? assertion
+              ? await signTestPasskeyApproval({
+                  challenge: getSliceWalletRootOperationApprovalHash({
+                    chainId,
+                    configuration,
+                    replayable: true,
+                    userOperationHash: hash,
+                    validator: sliceWalletKernelAddresses.weightedValidator
+                  }),
+                  key: by.key,
+                  origin: idOrigin,
+                  publicKey: by.publicKey
+                })
               : encodeKernelPermissionSignature({
                   policySignatures: ["0x"],
-                  signerSignature: assertion
+                  signerSignature: await assert(by, hash)
                 })
         }
       }),
@@ -1723,7 +1769,11 @@ describe("whether a passkey applies a target to a chain", async () => {
           ...byMain,
           proof: {
             ...byMain.proof,
-            signer: { ...credentialOf(phone), kind: "root" }
+            signer: {
+              ...credentialOf(phone),
+              configuration: configurationOf(phone),
+              kind: "root"
+            }
           }
         },
         asPhone
@@ -1804,11 +1854,7 @@ describe("whether a passkey applies a target to a chain", async () => {
     })
     // A main passkey this chain no longer answers to.
     const rotated = chainWith([phone])
-    expect(
-      rotated.execute(
-        buildRecoveryRotationCalls(credentialOf(laterMain), { chainId })
-      )
-    ).toBe(true)
+    expect(rotated.execute(rotationTo(laterMain))).toBe(true)
     expect(await decide(rotated, byMain, asPhone)).toEqual({
       apply: false,
       reason: "signer_without_authority"
@@ -1836,11 +1882,7 @@ describe("whether a passkey applies a target to a chain", async () => {
     await apply(recovered, target())
     // The guardians recover the account here: a new root, no marker, and
     // every device still installed.
-    expect(
-      recovered.execute(
-        buildRecoveryRotationCalls(credentialOf(laterMain), { chainId })
-      )
-    ).toBe(true)
+    expect(recovered.execute(rotationTo(laterMain))).toBe(true)
     // The version, the signer and the acting passkey all pass: the root
     // alone holds the row back, for the phone and for the signer itself.
     expect(await decide(recovered, byTablet, asPhone)).toEqual({
@@ -1930,6 +1972,13 @@ describe("whether a passkey applies a target to a chain", async () => {
         apply: false,
         reason: "signer_without_authority"
       })
+    // The chain's root passkey, but under another configuration than the
+    // chain's: Kernel would refuse it, so it gives no say.
+    expect(
+      await decide(fresh, byTablet, asPhone, [
+        await approve(main, tablet, 0, configurationOf(laterMain))
+      ])
+    ).toEqual({ apply: false, reason: "signer_without_authority" })
     // Of a row's approvals, the one the chain's root signed is taken.
     expect(
       await decide(fresh, byTablet, asPhone, [
@@ -2076,7 +2125,7 @@ describe("the removed passkeys the next target lists", () => {
             }
       ])
     ),
-    root: { publicKey: null, validationId: null }
+    root: { configuration: zeroHash, owner: null, validationId: null }
   })
 
   test("drop an entry once no chain's state still needs it", () => {

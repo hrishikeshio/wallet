@@ -1,13 +1,16 @@
 import {
   type Address,
   bytesToBigInt,
+  concat,
   encodeAbiParameters,
   type Hex,
   hexToBytes,
+  numberToHex,
+  size,
   toHex
 } from "viem"
 import type { UserOperation } from "viem/account-abstraction"
-import { readContract } from "viem/actions"
+import { multicall } from "viem/actions"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import { createKernelV4Account } from "./kernel/account"
 import { encodeSliceWalletRootValidatorData } from "./protocol/accountPrediction"
@@ -19,8 +22,16 @@ import type {
   SliceWalletRegisteredRootCredential
 } from "./protocol/index"
 import { resolveSliceWalletDeployment } from "./protocol/kernel"
+import {
+  encodeSliceWalletPasskeyApproval,
+  getSliceWalletRootApprovalHash,
+  getSliceWalletRootStateReads,
+  parseSliceWalletRootState,
+  toSliceWalletRootConfiguration
+} from "./protocol/weightedRoot"
 import type {
   CreateSliceWalletRegisteredKernelAccountParameters,
+  SliceWalletPasskeyAssertion,
   SliceWalletPublicClient,
   SliceWalletRootSigner
 } from "./types/account"
@@ -28,19 +39,6 @@ import type {
 const missingRootSigner: SliceWalletRootSigner = async () => {
   throw new Error("A visible Slice ID root ceremony is required.")
 }
-
-export const sliceWalletRootValidatorStorageAbi = [
-  {
-    inputs: [{ name: "kernel", type: "address" }],
-    name: "webAuthnValidatorStorage",
-    outputs: [
-      { name: "pubKeyX", type: "uint256" },
-      { name: "pubKeyY", type: "uint256" }
-    ],
-    stateMutability: "view",
-    type: "function"
-  }
-] as const
 
 export const parseSliceWalletUncompressedPublicKey = (publicKey: Hex) => {
   const bytes = hexToBytes(publicKey)
@@ -53,7 +51,13 @@ export const parseSliceWalletUncompressedPublicKey = (publicKey: Hex) => {
   }
 }
 
-export const getSliceWalletRootValidatorPublicKey = async ({
+/**
+ * The account's root on a chain, in one call: the owner that holds it alone
+ * (null where it has none or several) and the configuration hash approvals
+ * sign (zero where none is installed, as for an account without code:
+ * `toSliceWalletRootConfiguration` gives its creation's).
+ */
+export const getSliceWalletRoot = async ({
   account,
   chainId,
   factoryVersion,
@@ -65,13 +69,14 @@ export const getSliceWalletRootValidatorPublicKey = async ({
   client: SliceWalletPublicClient
 }) => {
   const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
-  const [x, y] = await readContract(client, {
-    abi: sliceWalletRootValidatorStorageAbi,
-    address: deployment.rootValidator,
-    args: [account],
-    functionName: "webAuthnValidatorStorage"
+  const [storage, configuration] = await multicall(client, {
+    allowFailure: false,
+    contracts: getSliceWalletRootStateReads({
+      account,
+      validator: deployment.rootValidator
+    })
   })
-  return x === 0n && y === 0n ? null : { x, y }
+  return parseSliceWalletRootState([storage, configuration])
 }
 
 // The fixed coordinates are deliberately invalid for authorization but
@@ -123,6 +128,50 @@ export const getSliceWalletWebAuthnDummySignature = (chainId: number) =>
   )
     ? sliceWalletDevelopmentWebAuthnDummySignature
     : sliceWalletWebAuthnDummySignature
+
+/**
+ * A root approval for estimation: a passkey approval in the packed form, at
+ * the size a real assertion has, from a valid key whose signature fails, so
+ * the validator spends what a real approval costs and soft-fails.
+ */
+const encodeSliceWalletRootDummySignature = (origin: string, rpIdHash: Hex) =>
+  concat([
+    "0x01",
+    "0x036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+    numberToHex(
+      44941127272049826721201904734628716258498742255959991581049806490182030242267n,
+      { size: 32 }
+    ),
+    numberToHex(
+      9910254599581058084911561569808925251374718953855182016200087235935345969636n,
+      { size: 32 }
+    ),
+    numberToHex(37, { size: 2 }),
+    `${rpIdHash}1d00000000`,
+    numberToHex(size(toHex(`","origin":"${origin}","crossOrigin":false}`)), {
+      size: 2
+    }),
+    toHex(`","origin":"${origin}","crossOrigin":false}`)
+  ])
+
+const sliceWalletRootDummySignature = encodeSliceWalletRootDummySignature(
+  "https://id.slice.so",
+  "0x13085a59125258551c2c6c1a9a2dfe55b47f15da2771433e9280f0083916e2a4"
+)
+
+const sliceWalletDevelopmentRootDummySignature =
+  encodeSliceWalletRootDummySignature(
+    "http://localhost",
+    "0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763"
+  )
+
+/** The root's estimation approval on `chainId`. */
+export const getSliceWalletRootDummySignature = (chainId: number) =>
+  sliceWalletDevelopmentChainIds.includes(
+    chainId as (typeof sliceWalletDevelopmentChainIds)[number]
+  )
+    ? sliceWalletDevelopmentRootDummySignature
+    : sliceWalletRootDummySignature
 
 export const toSliceWalletUnsignedUserOperation = (
   prepared: UserOperation<"0.9">
@@ -199,7 +248,7 @@ export const createSliceWalletRootValidator = ({
   return {
     address: deployment.rootValidator,
     getEnableData: async () => encodeSliceWalletRootValidatorData(credential),
-    getStubSignature: async () => getSliceWalletWebAuthnDummySignature(chainId),
+    getStubSignature: async () => getSliceWalletRootDummySignature(chainId),
     signHash: async (hash, context) => {
       if (context.purpose === "user_operation") {
         const userOperation = toSliceWalletUnsignedUserOperation(
@@ -229,6 +278,66 @@ export const createSliceWalletRootValidator = ({
     }
   }
 }
+
+/**
+ * A root signer for a passkey this code holds (a recovery's, a script's): it
+ * reads the root's configuration hash on the chain, signs the approval the
+ * validator checks and packs it. The account is the request's (the
+ * operation's sender, or Kernel's domain for typed data). A Slice ID
+ * ceremony needs none: it reads the configuration and wraps Kernel's hash
+ * itself.
+ */
+export const createSliceWalletLocalRootSigner =
+  ({
+    chainId,
+    client,
+    factoryVersion,
+    publicKey,
+    sign
+  }: {
+    chainId: number
+    client: SliceWalletPublicClient
+    factoryVersion?: string
+    publicKey: Hex
+    /** The passkey's WebAuthn assertion of `challenge`. */
+    sign: (challenge: Hex) => Promise<SliceWalletPasskeyAssertion>
+  }): SliceWalletRootSigner =>
+  async (hash, purpose, request) => {
+    if (request === undefined || request.purpose !== purpose) {
+      throw new Error("A root approval needs its request.")
+    }
+    const account =
+      request.purpose === "user_operation"
+        ? request.userOperation.sender
+        : request.typedData.domain?.verifyingContract
+    if (account === undefined) {
+      throw new Error("The root request does not name its account.")
+    }
+    const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
+    const { configuration } = await getSliceWalletRoot({
+      account,
+      chainId,
+      client,
+      factoryVersion
+    })
+    const challenge = getSliceWalletRootApprovalHash({
+      chainId,
+      configuration: toSliceWalletRootConfiguration({
+        publicKey,
+        read: configuration
+      }),
+      hash,
+      ...(request.purpose === "user_operation"
+        ? { nonce: request.userOperation.nonce }
+        : {}),
+      validator: deployment.rootValidator
+    })
+    return encodeSliceWalletPasskeyApproval({
+      ...(await sign(challenge)),
+      challenge,
+      publicKey
+    })
+  }
 
 export const createSliceWalletRegisteredKernelAccount = async ({
   address,

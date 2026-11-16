@@ -21,7 +21,6 @@ import { getCode, multicall, readContract } from "viem/actions"
 import { getAction } from "viem/utils"
 import { createKernelV4Account } from "./kernel/account"
 import { encodeKernelCalls } from "./kernel/execution"
-import { encodeSliceWalletRootValidatorData } from "./protocol/accountPrediction"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission,
@@ -47,7 +46,7 @@ import {
   getKernelPermissionNonceKey,
   kernelAccountAbi,
   kernelDummyEcdsaSignature,
-  kernelWebAuthnValidatorLifecycleAbi,
+  kernelValidatorLifecycleAbi,
   parseKernelReplayablePermissionNonce,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
@@ -56,6 +55,7 @@ import {
   sliceWalletTimelockPolicyAbi,
   sliceWalletTimelockPolicyConfigAbi
 } from "./protocol/recoveryAbi"
+import { encodeSliceWalletRootInstallData } from "./protocol/weightedRoot"
 import { createSliceWalletRootValidator } from "./rootValidator"
 import { prepareSliceWalletReplayableOperationGroups } from "./rotation/operation"
 import type {
@@ -502,8 +502,17 @@ export const buildRecoveryEnableTypedData = async (
   })
 }
 
+/**
+ * The calls that make `credential` the account's root under `salt`: the root
+ * validator's uninstall and install. The same root and salt give the same
+ * calls, and the same configuration hash, on every chain; each change picks
+ * a new salt (`createSliceWalletRootSalt`) and carries it.
+ */
 export const buildRecoveryRotationCalls = (
-  newCredential: SliceWalletRegisteredRootCredential,
+  {
+    credential,
+    salt
+  }: { credential: SliceWalletRegisteredRootCredential; salt: Hex },
   deploymentSelector: { chainId?: number; factoryVersion?: string } = {}
 ): SliceWalletRecoveryCall[] => {
   const deployment = resolveSliceWalletDeployment({
@@ -513,7 +522,7 @@ export const buildRecoveryRotationCalls = (
   return [
     {
       data: encodeFunctionData({
-        abi: kernelWebAuthnValidatorLifecycleAbi,
+        abi: kernelValidatorLifecycleAbi,
         args: ["0x"],
         functionName: "onUninstall"
       }),
@@ -522,8 +531,13 @@ export const buildRecoveryRotationCalls = (
     },
     {
       data: encodeFunctionData({
-        abi: kernelWebAuthnValidatorLifecycleAbi,
-        args: [encodeSliceWalletRootValidatorData(newCredential)],
+        abi: kernelValidatorLifecycleAbi,
+        args: [
+          encodeSliceWalletRootInstallData({
+            publicKey: credential.publicKey,
+            salt
+          })
+        ],
         functionName: "onInstall"
       }),
       to: deployment.rootValidator,

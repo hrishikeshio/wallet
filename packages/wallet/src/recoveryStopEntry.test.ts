@@ -29,7 +29,6 @@ import { sliceWalletRelayLimits } from "./relay/limits"
 import {
   account,
   chainId,
-  credentialOf,
   idOrigin,
   installOf,
   laterMain,
@@ -41,6 +40,7 @@ import {
   recovery,
   requestKeyOf,
   requestOf,
+  signerOf,
   signOperation,
   signStop,
   stopKeyOf,
@@ -81,7 +81,7 @@ const signEvidence = async ({
   kind?: "device" | "root"
   sequence?: bigint
 } = {}) => ({
-  signer: { ...credentialOf(by), kind },
+  signer: signerOf(by, kind),
   userOperation: await signOperation({
     by,
     calls: calls.map((call) => ({

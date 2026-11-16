@@ -23,7 +23,6 @@ import {
   buildRecoveryProposalUserOperation,
   buildRecoveryRotationCalls,
   buildRecoveryUserOperation,
-  buildSliceWalletDeviceApprovalTypedData,
   createDeployedRecoveryPermissionAccount,
   createSliceWalletCeremonyKernelAccount,
   createSliceWalletDeviceKernelAccount,
@@ -34,9 +33,9 @@ import {
   getRecoveryConfig,
   getRecoveryState,
   getSliceWalletCredentialIdHash,
-  getSliceWalletRootValidatorPublicKey,
+  getSliceWalletDeviceApprovalChallenge,
+  getSliceWalletRoot,
   parseSliceWalletCeremonyRootSignRequest,
-  parseSliceWalletUncompressedPublicKey,
   readSliceWalletDeviceState,
   type SliceWalletSignerFrameClient,
   signSliceWalletP256,
@@ -142,6 +141,13 @@ import {
 } from "../../src/protocol/server"
 import type { SliceWalletProtocolValue } from "../../src/protocol/types/frame"
 import type { SliceKernelPermission } from "../../src/protocol/types/kernel"
+import {
+  createSliceWalletRootSalt,
+  getSliceWalletRootConfigurationHash,
+  isSliceWalletRootOwner,
+  sliceWalletRootCreationSalt
+} from "../../src/protocol/weightedRoot"
+import { signTestPasskeyApproval } from "../../src/test/passkeyApproval"
 
 const forkRpcUrl = process.env.KERNEL_PASSKEY_FORK_RPC_URL
 const forkSubmitterPrivateKey =
@@ -396,7 +402,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       sliceWalletKernelAddresses.factory,
       sliceWalletKernelAddresses.implementation,
       localStaker,
-      sliceWalletKernelAddresses.webAuthnRootValidator
+      sliceWalletKernelAddresses.weightedValidator
     ]) {
       expect(await client.getCode({ address })).not.toBe("0x")
     }
@@ -596,21 +602,23 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     })
     // The root approves the device once, for every chain; the device's first
     // operation carries the approval, deploys the account and installs it.
+    const configuration = getSliceWalletRootConfigurationHash({
+      publicKey: rootCredential.publicKey,
+      salt: sliceWalletRootCreationSalt
+    })
     const approval = {
+      configuration,
       index: 0,
       root: rootCredential,
-      signature: await encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: forkChain.id,
-        challenge: hashTypedData(
-          buildSliceWalletDeviceApprovalTypedData({
-            account: rootAccount.address,
-            credential: deviceCredential
-          })
-        ),
+      signature: await signTestPasskeyApproval({
+        challenge: getSliceWalletDeviceApprovalChallenge({
+          account: rootAccount.address,
+          approvalIndex: 0,
+          configuration,
+          credential: deviceCredential
+        }),
         key: keyPair.privateKey,
-        origin: "https://id.slice.so",
-        rpId: "id.slice.so",
-        usePrecompiled: false
+        publicKey: keyPair.publicKeyHex
       })
     }
     const deviceAccount = await createSliceWalletDeviceKernelAccount({
@@ -772,7 +780,10 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         ),
         publicKey: newRootKey.publicKeyHex
       }
-      const calls = buildRecoveryRotationCalls(newCredential)
+      const calls = buildRecoveryRotationCalls({
+        credential: newCredential,
+        salt: createSliceWalletRootSalt()
+      })
       const callData = await recoveryAccount.encodeCalls(calls)
       const firstNonce = (await recoveryAccount.getNonce()) + 1n
       expect(
@@ -870,12 +881,17 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         })
       ).resolves.toMatchObject({ status: "executed" })
       expect(
-        await getSliceWalletRootValidatorPublicKey({
-          account: rootAccount.address,
-          chainId: forkChain.id,
-          client: publicClient
+        isSliceWalletRootOwner({
+          owner: (
+            await getSliceWalletRoot({
+              account: rootAccount.address,
+              chainId: forkChain.id,
+              client: publicClient
+            })
+          ).owner,
+          publicKey: newCredential.publicKey
         })
-      ).toEqual(parseSliceWalletUncompressedPublicKey(newCredential.publicKey))
+      ).toBe(true)
     },
     300_000
   )
@@ -1928,21 +1944,23 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     })
     // The approval's digest is right and it names the root, but another
     // passkey signed it.
+    const forgedConfiguration = getSliceWalletRootConfigurationHash({
+      publicKey: rootCredential.publicKey,
+      salt: sliceWalletRootCreationSalt
+    })
     const forgedApproval = {
+      configuration: forgedConfiguration,
       index: 0,
       root: rootCredential,
-      signature: await encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: forkChain.id,
-        challenge: hashTypedData(
-          buildSliceWalletDeviceApprovalTypedData({
-            account: rootAccount.address,
-            credential: deviceCredential
-          })
-        ),
+      signature: await signTestPasskeyApproval({
+        challenge: getSliceWalletDeviceApprovalChallenge({
+          account: rootAccount.address,
+          approvalIndex: 0,
+          configuration: forgedConfiguration,
+          credential: deviceCredential
+        }),
         key: forgedRootKey.privateKey,
-        origin: "https://id.slice.so",
-        rpId: "id.slice.so",
-        usePrecompiled: false
+        publicKey: forgedRootKey.publicKeyHex
       })
     }
     const deviceAccount = await createSliceWalletDeviceKernelAccount({
@@ -2125,15 +2143,12 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
   it("refuses to uninstall the root validator through another module type", async () => {
     const publicClient = createForkPublicClient()
     const { account: rootAccount, credential } = await deployForkAccount()
-    const rootPublicKey = parseSliceWalletUncompressedPublicKey(
-      credential.publicKey
-    )
     const uninstallAs = (moduleType: bigint) => ({
       data: encodeFunctionData({
         abi: kernelAccountAbi,
         args: [
           moduleType,
-          sliceWalletKernelAddresses.webAuthnRootValidator,
+          sliceWalletKernelAddresses.weightedValidator,
           encodeAbiParameters(
             [{ type: "bytes" }, { type: "bytes" }],
             ["0x", "0x"]
@@ -2161,13 +2176,18 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
         )
       ).toBe(false)
     }
-    await expect(
-      getSliceWalletRootValidatorPublicKey({
-        account: rootAccount.address,
-        chainId: forkChain.id,
-        client: publicClient
+    expect(
+      isSliceWalletRootOwner({
+        owner: (
+          await getSliceWalletRoot({
+            account: rootAccount.address,
+            chainId: forkChain.id,
+            client: publicClient
+          })
+        ).owner,
+        publicKey: credential.publicKey
       })
-    ).resolves.toEqual(rootPublicKey)
+    ).toBe(true)
     expect(
       await submitUserOperation(
         await buildUserOperation({

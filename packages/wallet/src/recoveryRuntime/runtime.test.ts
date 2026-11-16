@@ -24,7 +24,8 @@ import {
   recoverTypedDataAddress,
   slice,
   toHex,
-  zeroAddress
+  zeroAddress,
+  zeroHash
 } from "viem"
 import {
   entryPoint09Abi,
@@ -35,6 +36,7 @@ import { privateKeyToAccount } from "viem/accounts"
 import { base, mainnet } from "viem/chains"
 import { SliceWalletUserGestureRequiredError } from "../ceremony/broker"
 import { decodeKernelCalls } from "../kernel/execution"
+import { encodeSliceWalletRootValidatorData } from "../protocol/accountPrediction"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryCallPolicy,
@@ -56,11 +58,13 @@ import {
   getKernelReplayableRootNonceKey,
   kernelEntryPointNonceAbi,
   kernelValidationInfoAbi,
-  kernelWebAuthnValidatorLifecycleAbi,
+  kernelValidatorLifecycleAbi,
   resolveSliceWalletDeployment,
   sliceWalletKernelV4Ep09R1DeploymentProfileId,
   splitKernelNonce
 } from "../protocol/kernel"
+import { getSliceWalletP256SignerId } from "../protocol/p256Server"
+import { sliceWalletWeightedValidatorAbi } from "../protocol/weightedRoot"
 import {
   attachSliceWalletRecoverySignature,
   buildRecoveryRequestBurnCalls,
@@ -71,10 +75,6 @@ import {
 } from "../recovery"
 import { encodeSliceWalletRecoveryCode } from "../recoveryCode"
 import { getSliceWalletCredentialIdHash } from "../registry"
-import {
-  parseSliceWalletUncompressedPublicKey,
-  sliceWalletRootValidatorStorageAbi
-} from "../rootValidator"
 import {
   encodeSliceWalletChangeCallData,
   getSliceWalletReplayableEntryPointHash,
@@ -158,9 +158,20 @@ const replacement = {
 const replacementCredential = {
   credentialId: replacement.id,
   credentialIdHash: getSliceWalletCredentialIdHash(replacement.id),
-  credentialPublicKey: replacement.publicKey
+  credentialPublicKey: replacement.publicKey,
+  rootSalt: `0x${"5a".repeat(32)}` as const
 }
+/** The root's owner a chain holds when `publicKey`'s passkey holds it alone. */
+const ownerOf = (publicKey: Hex) => getSliceWalletP256SignerId(publicKey)
 const deployment = resolveSliceWalletDeployment({ chainId: base.id })
+/** The single owner of a root's install data, lowercased as signer ids are. */
+const rootOwnerOf = (data: Hex) => {
+  const [owners] = decodeAbiParameters(
+    [{ type: "address[]" }, { type: "uint24[]" }, { type: "uint24" }],
+    data
+  )
+  return owners.length === 1 ? (owners[0]?.toLowerCase() as Hex) : null
+}
 const signerModule = deployment.manifest.contracts.weightedEcdsaSigner.address
 const timelockAbi = parseAbi([
   "function timelockConfig(bytes32 id, address wallet) view returns (uint48 delay, uint48 expirationPeriod, address guardian, bool initialized)",
@@ -257,7 +268,8 @@ const createChain = ({
   let now = start
   let blockNumber = 1n
   let deployed = false
-  let root: { x: bigint; y: bigint } | null = null
+  /** The root's install data as WeightedValidator took it, or null. */
+  let root: Hex | null = null
   let guardians: SliceWalletRecoveryGuardians | null = null
   let epoch = 0n
   let authorizationEpoch = 1
@@ -295,7 +307,7 @@ const createChain = ({
   const deploy = (transactionHash: Hex) => {
     if (deployed) return []
     deployed = true
-    root = parseSliceWalletUncompressedPublicKey(credential.publicKey)
+    root = encodeSliceWalletRootValidatorData(credential)
     if (creationGuardians !== null) {
       guardians = normalizeSliceWalletRecoveryGuardians(creationGuardians)
       epoch = 1n
@@ -462,26 +474,11 @@ const createChain = ({
       for (const call of calls) {
         if (isAddressEqual(call.to, deployment.rootValidator)) {
           const { args, functionName } = decodeFunctionData({
-            abi: kernelWebAuthnValidatorLifecycleAbi,
+            abi: kernelValidatorLifecycleAbi,
             data: call.data ?? "0x"
           })
           if (functionName === "onUninstall") root = null
-          else {
-            const [key] = decodeAbiParameters(
-              [
-                {
-                  components: [
-                    { name: "x", type: "uint256" },
-                    { name: "y", type: "uint256" }
-                  ],
-                  type: "tuple"
-                },
-                { type: "bytes32" }
-              ],
-              args[0]
-            )
-            root = key
-          }
+          else root = args[0]
         } else if (isAddressEqual(call.to, entryPoint09Address)) {
           const { args } = decodeFunctionData({
             abi: entryPoint09Abi,
@@ -717,12 +714,27 @@ const createChain = ({
         result: [list[index]?.weight ?? 0, list[index + 1]?.address ?? account]
       })
     }
-    if (isAddressEqual(to, deployment.rootValidator))
-      return encodeFunctionResult({
-        abi: sliceWalletRootValidatorStorageAbi,
-        functionName: "webAuthnValidatorStorage",
-        result: [root?.x ?? 0n, root?.y ?? 0n]
+    if (isAddressEqual(to, deployment.rootValidator)) {
+      const decoded = decodeFunctionData({
+        abi: sliceWalletWeightedValidatorAbi,
+        data
       })
+      if (decoded.functionName === "configurationHash")
+        return encodeFunctionResult({
+          abi: sliceWalletWeightedValidatorAbi,
+          functionName: "configurationHash",
+          result: root === null ? zeroHash : keccak256(root)
+        })
+      if (decoded.functionName === "weightedStorage")
+        return encodeFunctionResult({
+          abi: sliceWalletWeightedValidatorAbi,
+          functionName: "weightedStorage",
+          result:
+            root === null
+              ? [0, 0, zeroAddress]
+              : [1, 1, rootOwnerOf(root) ?? zeroAddress]
+        })
+    }
     throw new Error(`Unexpected call to ${to}.`)
   }
 
@@ -934,7 +946,12 @@ const createChain = ({
       epoch += 1n
     },
     refused,
+    /** The owner holding the root alone, as a passkey's signer id, or null. */
     get root() {
+      return root === null ? null : rootOwnerOf(root)
+    },
+    /** The root's install data, as the account took it. */
+    get rootData() {
       return root
     },
     sent,
@@ -1104,7 +1121,10 @@ describe("recovery helpers", () => {
       credentialIdHash: `0x${"44".repeat(32)}` as const,
       publicKey: `0x04${"55".repeat(64)}` as const
     }
-    const calls = buildRecoveryRotationCalls(replacementKey)
+    const calls = buildRecoveryRotationCalls({
+      credential: replacementKey,
+      salt: `0x${"5a".repeat(32)}`
+    })
     await assertSliceWalletRecoveryProposalCallData({
       encodeCalls: async () => "0x1234",
       proposedCallData: "0x1234",
@@ -1154,8 +1174,11 @@ describe("recovery helpers", () => {
         encodeCalls: async () => "0x1234",
         proposedCallData: "0x5678",
         rotationCalls: buildRecoveryRotationCalls({
-          credentialIdHash: `0x${"44".repeat(32)}`,
-          publicKey: `0x04${"55".repeat(64)}`
+          credential: {
+            credentialIdHash: `0x${"44".repeat(32)}`,
+            publicKey: `0x04${"55".repeat(64)}`
+          },
+          salt: `0x${"5a".repeat(32)}`
         })
       })
     ).rejects.toThrow("does not match the proposal")
@@ -1428,9 +1451,7 @@ describe("recovery runtime", () => {
     await runtime.execute()
     expect(ethereum.operations[1]).toEqual(execution as never)
     expect(baseChain.operations[1]).toEqual(execution as never)
-    const recoveredKey = parseSliceWalletUncompressedPublicKey(
-      replacement.publicKey
-    )
+    const recoveredKey = ownerOf(replacement.publicKey)
     expect(ethereum.root).toEqual(recoveredKey)
     expect(baseChain.root).toEqual(recoveredKey)
     const done = await runtime.getStatus()
@@ -1482,9 +1503,7 @@ describe("recovery runtime", () => {
     advanceAll(chains, delay + 10n)
     await runtime.execute()
     expect(ethereum.root).toEqual(baseChain.root)
-    expect(ethereum.root).toEqual(
-      parseSliceWalletUncompressedPublicKey(replacement.publicKey)
-    )
+    expect(ethereum.root).toEqual(ownerOf(replacement.publicKey))
   })
 
   it("recovers with a replacement key using original creation after root rotation", async () => {
@@ -1525,8 +1544,11 @@ describe("recovery runtime", () => {
       chain.include(
         createRootChanges(account)({
           calls: buildRecoveryRotationCalls({
-            credentialIdHash: `0x${"66".repeat(32)}`,
-            publicKey: `0x04${"77".repeat(64)}`
+            credential: {
+              credentialIdHash: `0x${"66".repeat(32)}`,
+              publicKey: `0x04${"77".repeat(64)}`
+            },
+            salt: `0x${"6b".repeat(32)}`
           }),
           fee: false
         })
@@ -1541,9 +1563,7 @@ describe("recovery runtime", () => {
     await runtime.execute()
     expect((await runtime.getStatus()).recoveredRoot?.account).toBe(account)
     for (const chain of chains)
-      expect(chain.root).toEqual(
-        parseSliceWalletUncompressedPublicKey(replacement.publicKey)
-      )
+      expect(chain.root).toEqual(ownerOf(replacement.publicKey))
     expect(
       chains.every(({ methods }) => !methods.includes("eth_getLogs"))
     ).toBe(true)
@@ -1635,9 +1655,7 @@ describe("recovery runtime", () => {
       executions[0]?.userOperation as never
     )
     expect(ethereum.root).toEqual(baseChain.root)
-    expect(ethereum.root).toEqual(
-      parseSliceWalletUncompressedPublicKey(replacement.publicKey)
-    )
+    expect(ethereum.root).toEqual(ownerOf(replacement.publicKey))
     expect(
       chains.every(({ methods }) => !methods.includes("eth_getLogs"))
     ).toBe(true)
@@ -1671,9 +1689,7 @@ describe("recovery runtime", () => {
       expect(methods).not.toContain("eth_getLogs")
     advanceAll(chains, delay + 10n)
     await runtime.execute()
-    const recoveredKey = parseSliceWalletUncompressedPublicKey(
-      replacement.publicKey
-    )
+    const recoveredKey = ownerOf(replacement.publicKey)
     for (const chain of chains) expect(chain.root).toEqual(recoveredKey)
   })
 
@@ -1726,9 +1742,7 @@ describe("recovery runtime", () => {
     ).toEqual([[mainnet.id], [base.id]])
     advanceAll(chains, delay + 10n)
     await runtime.execute()
-    const recoveredKey = parseSliceWalletUncompressedPublicKey(
-      replacement.publicKey
-    )
+    const recoveredKey = ownerOf(replacement.publicKey)
     expect(ethereum.root).toEqual(recoveredKey)
     expect(baseChain.root).toEqual(recoveredKey)
     expect(
@@ -1815,9 +1829,7 @@ describe("recovery runtime", () => {
     expect(readSession(storage)?.accounts[0]?.verifiedChainIds).toEqual([
       mainnet.id
     ])
-    expect(baseChain.root).toEqual(
-      parseSliceWalletUncompressedPublicKey(credential.publicKey)
-    )
+    expect(baseChain.root).toEqual(ownerOf(credential.publicKey))
   })
 
   it("creates no passkey when every key it drew is used somewhere", async () => {
@@ -1938,9 +1950,7 @@ describe("recovery runtime", () => {
     ).rejects.toThrow("AA24")
     await runtime.execute()
     expect(ethereum.root).toEqual(baseChain.root)
-    expect(ethereum.root).toEqual(
-      parseSliceWalletUncompressedPublicKey(replacement.publicKey)
-    )
+    expect(ethereum.root).toEqual(ownerOf(replacement.publicKey))
     // One stop covers both: the request has one key, whatever the epochs.
     expect(
       new Set(executions.map(({ userOperation }) => userOperation.nonce >> 64n))
@@ -2313,9 +2323,7 @@ describe("recovery runtime", () => {
     await expect(runtime.execute()).rejects.toBeInstanceOf(
       SliceWalletRecoveryCancelledError
     )
-    expect(ethereum.root).toEqual(
-      parseSliceWalletUncompressedPublicKey(credential.publicKey)
-    )
+    expect(ethereum.root).toEqual(ownerOf(credential.publicKey))
   })
 
   it("reverts a stop whole where its cancel finds no pending proposal, burns included", async () => {
@@ -2420,9 +2428,7 @@ describe("recovery runtime", () => {
     for (const chain of chains)
       await expect(chain.replay(first.execution)).rejects.toThrow("AA25")
     await second.runtime.execute()
-    expect(ethereum.root).toEqual(
-      parseSliceWalletUncompressedPublicKey(replacement.publicKey)
-    )
+    expect(ethereum.root).toEqual(ownerOf(replacement.publicKey))
     expect(baseChain.root).toEqual(ethereum.root)
   })
 
@@ -2571,6 +2577,7 @@ describe("recovery runtime", () => {
       publicKey: `0x04${"77".repeat(64)}`
     } as const
     const journal = sliceWalletRecoveryStorageKeys.pendingIdHandoff(keyAccount)
+    const handoverSalt = `0x${"7c".repeat(32)}` as const
     storage.setItem(
       journal,
       JSON.stringify({
@@ -2578,7 +2585,8 @@ describe("recovery runtime", () => {
         credentialId: "ERITFBUWFxgZGhscHR4fIA",
         credentialIdHash: idCredential.credentialIdHash,
         credentialPublicKey: idCredential.publicKey,
-        phase: "registered"
+        phase: "registered",
+        rootSalt: handoverSalt
       })
     )
     // The recovered passkey signs the handover; the step after it, Slice
@@ -2602,12 +2610,15 @@ describe("recovery runtime", () => {
         key: getKernelReplayableRootNonceKey(),
         sequence: 0n
       })
+      // Every chain installs the Slice ID passkey under the hand-over's one
+      // salt, so each ends on the same configuration hash.
       expect(decodeKernelCalls(handover.callData)).toEqual([
-        ...buildRecoveryRotationCalls(idCredential, { chainId: chain.chainId })
+        ...buildRecoveryRotationCalls(
+          { credential: idCredential, salt: handoverSalt },
+          { chainId: chain.chainId }
+        )
       ])
-      expect(chain.root).toEqual(
-        parseSliceWalletUncompressedPublicKey(idCredential.publicKey)
-      )
+      expect(chain.root).toEqual(ownerOf(idCredential.publicKey))
     }
   })
 
@@ -2653,7 +2664,8 @@ describe("recovery runtime", () => {
           nonce: "2",
           permissionId: "0x12"
         }
-      ]
+      ],
+      rootSalt: replacementCredential.rootSalt
     })
   })
 })
@@ -2835,9 +2847,7 @@ describe("recovery by a wallet, from the account's address alone", () => {
     expect(baseChain.sent).toEqual([])
     advanceAll(chains, delay + 10n)
     await runtime.execute()
-    expect(ethereum.root).toEqual(
-      parseSliceWalletUncompressedPublicKey(replacement.publicKey)
-    )
+    expect(ethereum.root).toEqual(ownerOf(replacement.publicKey))
     // The account's own number isn't known from its address: Slice ID's
     // registration is told so, and resolves it.
     const register = mock<SliceWalletRecoveryRegistration>(async () => {})
@@ -3333,9 +3343,7 @@ describe("recovery by several guardians", () => {
     expect(last?.groups.execution.userOperation.nonce).toBe(
       BigInt(savedRequest.proposal.nonce)
     )
-    expect(chains[0].root).toEqual(
-      parseSliceWalletUncompressedPublicKey(replacement.publicKey)
-    )
+    expect(chains[0].root).toEqual(ownerOf(replacement.publicKey))
     expect(chains[1].root).toEqual(chains[0].root)
   })
 })
@@ -3351,12 +3359,22 @@ const withPasskeyAssertions = async <Result>(run: () => Promise<Result>) => {
     value: {
       navigator: {
         credentials: {
-          get: async () => ({
+          get: async ({
+            publicKey
+          }: {
+            publicKey: { challenge: ArrayBuffer | Uint8Array }
+          }) => ({
             id: replacement.id,
             response: {
               authenticatorData: Uint8Array.from([1, 2]).buffer,
+              // The challenge asked for, as a browser writes it back.
               clientDataJSON: new TextEncoder().encode(
-                '{"type":"webauthn.get","challenge":"AA"}'
+                `{"type":"webauthn.get","challenge":"${btoa(
+                  String.fromCharCode(...new Uint8Array(publicKey.challenge))
+                )
+                  .replaceAll("+", "-")
+                  .replaceAll("/", "_")
+                  .replace(/=+$/, "")}"}`
               ).buffer,
               // DER for r = 1, s = 2.
               signature: Uint8Array.from([0x30, 6, 2, 1, 1, 2, 1, 2]).buffer

@@ -22,7 +22,8 @@ const pending = {
   credentialPublicKey: key,
   proposals: [
     { chainIds: [1, 8453], callData: key, nonce: "1", permissionId: key }
-  ]
+  ],
+  rootSalt: `0x${"5a".repeat(32)}`
 } satisfies SliceWalletPendingRecovery
 const root = {
   account,

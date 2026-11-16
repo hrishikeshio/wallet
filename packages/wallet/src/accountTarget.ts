@@ -46,6 +46,12 @@ import {
   kernelValidationType,
   splitKernelNonce
 } from "./protocol/kernel"
+import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import {
+  getSliceWalletRootConfigurationHash,
+  isSliceWalletRootOwner,
+  sliceWalletRootCreationSalt
+} from "./protocol/weightedRoot"
 import {
   buildRecoveryCancelCall,
   buildRecoveryRequestBurnCalls,
@@ -78,7 +84,7 @@ export const sliceWalletAccountTargetRecoveryMethodLimit = 8
 
 const rootValidatorValidationId = concat([
   toHex(kernelValidationType.validator, { size: 1 }),
-  sliceWalletKernelAddresses.webAuthnRootValidator
+  sliceWalletKernelAddresses.weightedValidator
 ]).toLowerCase()
 
 const sameHex = (left: Hex, right: Hex) =>
@@ -266,21 +272,48 @@ export const isSliceWalletAccountTargetBehindChain = ({
   return version > stored || (version === stored && holdsTarget === false)
 }
 
-/** The passkey the chain's root validator keeps, as an uncompressed key. */
-const rootKeyOf = (
+/**
+ * The owner that holds the chain's root alone, as WeightedValidator names
+ * it (a passkey's `getSliceWalletP256SignerId`), or null.
+ */
+const rootOwnerOf = (
+  state: SliceWalletAccountState,
+  creationRoot: SliceWalletRegisteredRootCredential | undefined
+): Address | null => {
+  // Where the account has no code, its root is the one it is created with.
+  if (!state.deployed)
+    return creationRoot === undefined
+      ? null
+      : getSliceWalletP256SignerId(creationRoot.publicKey)
+  const { owner, validationId } = state.root
+  return validationId?.toLowerCase() === rootValidatorValidationId
+    ? owner
+    : null
+}
+
+/** Whether `owner` is `passkey`'s. */
+const isOwner = (owner: Address | null, passkey: { publicKey: Hex }) =>
+  isSliceWalletRootOwner({ owner, publicKey: passkey.publicKey })
+
+/**
+ * The configuration hash of the chain's root: as installed, or, where the
+ * account has no code, its creation's (that passkey under the creation
+ * salt). Null where Kernel's root is not WeightedValidator, or where nothing
+ * tells how the account was created.
+ */
+const rootConfigurationOf = (
   state: SliceWalletAccountState,
   creationRoot: SliceWalletRegisteredRootCredential | undefined
 ): Hex | null => {
-  // Where the account has no code, its root is the one it is created with.
-  if (!state.deployed) return creationRoot?.publicKey ?? null
-  const { publicKey, validationId } = state.root
-  return validationId?.toLowerCase() === rootValidatorValidationId &&
-    publicKey !== null
-    ? concat([
-        "0x04",
-        numberToHex(publicKey.x, { size: 32 }),
-        numberToHex(publicKey.y, { size: 32 })
-      ])
+  if (!state.deployed)
+    return creationRoot === undefined
+      ? null
+      : getSliceWalletRootConfigurationHash({
+          publicKey: creationRoot.publicKey,
+          salt: sliceWalletRootCreationSalt
+        })
+  return state.root.validationId?.toLowerCase() === rootValidatorValidationId
+    ? state.root.configuration
     : null
 }
 
@@ -336,8 +369,8 @@ const installSequenceOf = (state: SliceWalletAccountState, key: bigint) =>
  *   the account has no code, the root it is created with (`creationRoot`);
  * - `device` when the chain holds it as a device;
  * - `approved` when one of `approvals` is that chain's root's signature of
- *   this passkey for this account (`verifySliceWalletDeviceApproval`) and
- *   its key is unused there;
+ *   this passkey for this account (`verifySliceWalletDeviceApproval`), under
+ *   the root configuration the chain holds, and its key is unused there;
  * - null otherwise.
  *
  * Nothing a registry says counts beyond the approvals' own signatures. The
@@ -358,16 +391,18 @@ export const getSliceWalletAccountTargetAuthority = ({
   idOrigin: string
   state: SliceWalletAccountState
 }): SliceWalletAccountTargetAuthority => {
-  const rootKey = rootKeyOf(state, creationRoot)
-  if (rootKey !== null && sameHex(rootKey, credential.publicKey)) return "root"
+  const rootOwner = rootOwnerOf(state, creationRoot)
+  if (isOwner(rootOwner, credential)) return "root"
   const held = heldDeviceOf(state, credential.credentialIdHash)
   if (held !== null && sameHex(held.publicKey, credential.publicKey))
     return "device"
   const permissionId = devicePermissionIdOf(credential)
+  const configuration = rootConfigurationOf(state, creationRoot)
   return approvals.some(
     (approval) =>
-      rootKey !== null &&
-      sameHex(approval.root.publicKey, rootKey) &&
+      isOwner(rootOwner, approval.root) &&
+      configuration !== null &&
+      sameHex(approval.configuration, configuration) &&
       verifySliceWalletDeviceApproval({
         account,
         approval,
@@ -395,13 +430,16 @@ export const getSliceWalletAccountTargetAuthority = ({
  * Where a chain's root stands against a target's, for the passkey about to
  * act there (`SliceWalletAccountTargetRootStanding`):
  *
- * - `same`: the chain's root is the target's. Nothing to replace.
+ * - `same`: the chain's root is the target's: its passkey under its salt,
+ *   so the same configuration hash. Nothing to replace.
  * - `set`: it differs, and `acting` is the target's own root. Only that
- *   passkey ever builds and signs a batch that holds the root step.
- * - `left`: it differs, the chain's root is the one the account was created
- *   with, and `acting` is another passkey. It applies the target's other
- *   steps and leaves the root: the chain stays behind on the main passkey
- *   until that passkey acts there.
+ *   passkey ever builds and signs a batch that holds the root step, which
+ *   also moves a root of that passkey under another salt to the target's.
+ * - `left`: it differs, the chain's root is the passkey the account was
+ *   created with, or the target's own under another salt, and `acting` is
+ *   another passkey. It applies the target's other steps and leaves the
+ *   root: the chain stays behind on the main passkey until that passkey
+ *   acts there.
  * - `replaced`: it differs and is not the creation's either: a recovery by
  *   the account's guardians, or an earlier change of main passkey, put it
  *   there. Nobody but the target's root applies anything: a device never
@@ -414,23 +452,37 @@ export const getSliceWalletAccountTargetRootStanding = ({
   acting,
   creationRoot,
   state,
-  targetRoot
+  targetRoot,
+  targetRootSalt
 }: {
   acting: SliceWalletRegisteredRootCredential | undefined
   creationRoot: SliceWalletRegisteredRootCredential | undefined
   state: SliceWalletAccountState
   targetRoot: SliceWalletRegisteredRootCredential
+  targetRootSalt: Hex
 }): SliceWalletAccountTargetRootStanding => {
-  const rootKey = rootKeyOf(state, creationRoot)
-  if (rootKey === null) return "replaced"
-  if (sameHex(rootKey, targetRoot.publicKey)) return "same"
+  const rootOwner = rootOwnerOf(state, creationRoot)
+  if (rootOwner === null) return "replaced"
+  const configuration = rootConfigurationOf(state, creationRoot)
+  if (
+    configuration !== null &&
+    sameHex(
+      configuration,
+      getSliceWalletRootConfigurationHash({
+        publicKey: targetRoot.publicKey,
+        salt: targetRootSalt
+      })
+    )
+  )
+    return "same"
   if (
     acting !== undefined &&
     sameHex(acting.publicKey, targetRoot.publicKey) &&
     sameHex(acting.credentialIdHash, targetRoot.credentialIdHash)
   )
     return "set"
-  return creationRoot !== undefined && sameHex(rootKey, creationRoot.publicKey)
+  return (creationRoot !== undefined && isOwner(rootOwner, creationRoot)) ||
+    isOwner(rootOwner, targetRoot)
     ? "left"
     : "replaced"
 }
@@ -621,7 +673,8 @@ const stepsOf = ({
     acting,
     creationRoot: creation?.root,
     state,
-    targetRoot: target.root
+    targetRoot: target.root,
+    targetRootSalt: target.rootSalt
   })
   if (standing === "replaced")
     throw new Error(
@@ -655,10 +708,13 @@ const stepsOf = ({
   }
   if (standing === "set")
     add([
-      ...buildRecoveryRotationCalls(target.root, {
-        chainId,
-        ...(factoryVersion === undefined ? {} : { factoryVersion })
-      }),
+      ...buildRecoveryRotationCalls(
+        { credential: target.root, salt: target.rootSalt },
+        {
+          chainId,
+          ...(factoryVersion === undefined ? {} : { factoryVersion })
+        }
+      ),
       ...ownDevice()
     ])
   if (standing === "same") add(ownDevice())
@@ -744,7 +800,8 @@ export const holdsSliceWalletAccountTarget = ({
       acting: parsed.root,
       creationRoot: creation?.root,
       state,
-      targetRoot: parsed.root
+      targetRoot: parsed.root,
+      targetRootSalt: parsed.rootSalt
     }) === "same" &&
     stepsOf({
       account: parsed.account,
@@ -856,7 +913,8 @@ export const resolveSliceWalletAccountTargetOnChain = ({
       acting: acting.credential,
       creationRoot,
       state,
-      targetRoot: target.root
+      targetRoot: target.root,
+      targetRootSalt: target.rootSalt
     }) === "replaced"
   )
     return { apply: false, reason: "root_replaced" }
@@ -944,7 +1002,8 @@ export const getSliceWalletAccountTargetSettings = ({
   state: SliceWalletAccountState
 }): {
   recovery: readonly SliceWalletAccountTargetRecovery[]
-  rootPublicKey: Hex | null
+  /** The owner holding the chain's root alone (`getSliceWalletP256SignerId`). */
+  rootOwner: Address | null
 } => {
   const named = [
     ...new Map(
@@ -962,7 +1021,7 @@ export const getSliceWalletAccountTargetSettings = ({
       : creation?.recovery == null
         ? []
         : [creation.recovery],
-    rootPublicKey: rootKeyOf(state, creation?.root)
+    rootOwner: rootOwnerOf(state, creation?.root)
   }
 }
 

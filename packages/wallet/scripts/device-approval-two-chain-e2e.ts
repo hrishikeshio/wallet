@@ -129,6 +129,7 @@ import {
 import {
   buildSliceWalletDeviceApprovalBurnCalls,
   buildSliceWalletDeviceApprovalTypedData,
+  getSliceWalletDeviceApprovalChallenge,
   isSliceWalletDeviceApprovalSpentRejection,
   parseSliceWalletDeviceApproval,
   readSliceWalletDeviceState,
@@ -200,7 +201,20 @@ import type {
   SliceWalletAccountTargetCall,
   SliceWalletAccountTargetRow
 } from "../src/protocol/types/accountTarget"
-import { createSliceWalletRegisteredKernelAccount } from "../src/rootValidator"
+import {
+  createSliceWalletRootSalt,
+  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootMessageApprovalHash,
+  getSliceWalletRootOperationApprovalHash,
+  isSliceWalletRootOwner,
+  sliceWalletRootCreationSalt,
+  toSliceWalletRootConfiguration
+} from "../src/protocol/weightedRoot"
+import {
+  createSliceWalletLocalRootSigner,
+  createSliceWalletRegisteredKernelAccount,
+  getSliceWalletRoot
+} from "../src/rootValidator"
 import { prepareSliceWalletAccountChange } from "../src/rotation/change"
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
 import {
@@ -211,6 +225,10 @@ import {
 } from "../src/rotation/operation"
 import { createSliceWalletEoaRotationPayer } from "../src/rotation/payers"
 import { readSliceWalletAccountState } from "../src/rotation/state"
+import {
+  assertTestPasskey,
+  signTestPasskeyApproval
+} from "../src/test/passkeyApproval"
 import type { SliceWalletDeviceApproval } from "../src/types/device"
 import type { SliceWalletReplayableUserOperation } from "../src/types/rotation"
 
@@ -366,12 +384,26 @@ const assertionOf = (key: Passkey, challenge: Hex) =>
     usePrecompiled: false
   })
 
+/** A passkey's packed root approval of `challenge`, as the weighted modules take it. */
+const rootApprovalOf = (key: Passkey, challenge: Hex) =>
+  signTestPasskeyApproval({
+    challenge,
+    key: key.privateKey,
+    origin: idOrigin,
+    publicKey: key.publicKeyHex
+  })
+
 // The account: created with a main passkey and a recovery key.
 const rootKey = await generateSliceWalletP256KeyPair()
 const rootCredential = {
   credentialIdHash: `0x${"a5".repeat(32)}`,
   publicKey: rootKey.publicKeyHex
 } as const
+/** The root its creation installs: the main passkey under the creation salt. */
+const creationConfiguration = getSliceWalletRootConfigurationHash({
+  publicKey: rootKey.publicKeyHex,
+  salt: sliceWalletRootCreationSalt
+})
 const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
   broadcaster.address
 )
@@ -445,10 +477,21 @@ const addDevice = async (id: number) => {
   })
   if (typedData.domain.chainId !== undefined)
     fail("the approval's typed data names a chain.")
+  // The main passkey signs it under the root its creation installs, the one
+  // every chain holds while it stays the main passkey.
   const signed: SliceWalletDeviceApproval = {
+    configuration: creationConfiguration,
     index: 0,
     root: rootCredential,
-    signature: await assertionOf(rootKey, hashTypedData(typedData))
+    signature: await rootApprovalOf(
+      rootKey,
+      getSliceWalletDeviceApprovalChallenge({
+        account,
+        approvalIndex: 0,
+        configuration: creationConfiguration,
+        credential
+      })
+    )
   }
   const approval = parseSliceWalletDeviceApproval(
     JSON.parse(JSON.stringify(serializeSliceWalletDeviceApproval(signed)))
@@ -714,7 +757,17 @@ if (
       client: target.client,
       credential: rootCredential,
       initConfig,
-      rootSigner: (signed) => assertionOf(rootKey, signed)
+      rootSigner: createSliceWalletLocalRootSigner({
+        chainId: target.chainId,
+        client: target.client,
+        publicKey: rootKey.publicKeyHex,
+        sign: (challenge) =>
+          assertTestPasskey({
+            challenge,
+            key: rootKey.privateKey,
+            origin: idOrigin
+          })
+      })
     })
     const signature = await rootAccount.signTypedData(grant)
     // The chain's word, as the Slice API asks it: through the ERC-6492
@@ -752,6 +805,11 @@ if (
       verifySliceWalletRootSignature({
         account,
         chainId: target.chainId,
+        // The root the account was created with.
+        configuration: getSliceWalletRootConfigurationHash({
+          publicKey: rootCredential.publicKey,
+          salt: sliceWalletRootCreationSalt
+        }),
         hash,
         idOrigin,
         publicKey: rootCredential.publicKey,
@@ -1218,15 +1276,19 @@ const watch = await addDevice(0x14)
       signature: await deviceAccount.signUserOperation(prepared)
     })
     if (own === null) fail("the watch's own enabling operation isn't one.")
-    const approvalOfMore = await assertionOf(
+    const approvalOfMore = await rootApprovalOf(
       rootKey,
-      hashTypedData(
-        buildKernelInstallTypedData({
-          account,
-          nonce: payload.installNonce,
-          packages: payload.packages
-        })
-      )
+      getSliceWalletRootMessageApprovalHash({
+        configuration: creationConfiguration,
+        hash: hashTypedData(
+          buildKernelInstallTypedData({
+            account,
+            nonce: payload.installNonce,
+            packages: payload.packages
+          })
+        ),
+        validator: sliceWalletKernelAddresses.weightedValidator
+      })
     )
     const before = relayed.length
     const rejection = await bundler
@@ -1335,6 +1397,7 @@ let stored: SliceWalletAccountTargetRow | undefined
       version: 1
     })),
     root: rootCredential,
+    rootSalt: sliceWalletRootCreationSalt,
     version: 1
   })
   const targetHash = hashSliceWalletAccountTarget(target)
@@ -1802,7 +1865,10 @@ let stored: SliceWalletAccountTargetRow | undefined
     return parseSliceWalletAccountTarget({
       ...listed,
       ...(change.recovery === null ? { recovery: null } : {}),
-      ...(change.root === undefined ? {} : { root: change.root }),
+      // A new main passkey takes a new salt; the same one keeps its own.
+      ...(change.root === undefined
+        ? {}
+        : { root: change.root, rootSalt: createSliceWalletRootSalt() }),
       removed: kept.removed
     })
   }
@@ -1857,16 +1923,43 @@ let stored: SliceWalletAccountTargetRow | undefined
     calls.at(-1)?.data === built.markers[1].data
 
   let prompts = 0
-  /** A passkey's one signature of an operation's hash, as Kernel reads it. */
-  const signatureOf = async (signer: Signer, hash: Hex) => {
+  /** The configuration each root signature was made under, for its proof. */
+  const rootConfigurationOfSignature = new Map<Hex, Hex>()
+  /**
+   * A passkey's one signature of a replayable operation's hash, as Kernel
+   * reads it: a device's assertion, or the root's packed approval under the
+   * root configuration `chain` holds.
+   */
+  const signatureOf = async (signer: Signer, hash: Hex, chain?: Target) => {
     prompts += 1
-    const assertion = await assertionOf(signer.key, hash)
-    return signer.kind === "root"
-      ? assertion
-      : encodeKernelPermissionSignature({
-          policySignatures: ["0x"],
-          signerSignature: assertion
+    if (signer.kind === "root") {
+      if (chain === undefined) return fail("a root signature needs its chain.")
+      const { configuration } = await getSliceWalletRoot({
+        account,
+        chainId: chain.chainId,
+        client: chain.client
+      })
+      const signedUnder = toSliceWalletRootConfiguration({
+        publicKey: signer.credential.publicKey,
+        read: configuration
+      })
+      const signature = await rootApprovalOf(
+        signer.key,
+        getSliceWalletRootOperationApprovalHash({
+          chainId: chain.chainId,
+          configuration: signedUnder,
+          replayable: true,
+          userOperationHash: hash,
+          validator: sliceWalletKernelAddresses.weightedValidator
         })
+      )
+      rootConfigurationOfSignature.set(signature, signedUnder)
+      return signature
+    }
+    return encodeKernelPermissionSignature({
+      policySignatures: ["0x"],
+      signerSignature: await assertionOf(signer.key, hash)
+    })
   }
   /**
    * A chain's operation as the app prepares and signs one: the SDK's
@@ -1887,7 +1980,7 @@ let stored: SliceWalletAccountTargetRow | undefined
       return fail("one chain is one gas group.")
     return {
       ...group.userOperation,
-      signature: await signatureOf(signer, group.hash)
+      signature: await signatureOf(signer, group.hash, plan.chain)
     }
   }
   /**
@@ -1983,7 +2076,17 @@ let stored: SliceWalletAccountTargetRow | undefined
           serializeSliceWalletAccountTargetProof(
             buildSliceWalletAccountTargetProof({
               chainId,
-              signer: { ...signer.credential, kind: signer.kind },
+              signer:
+                signer.kind === "root"
+                  ? {
+                      ...signer.credential,
+                      configuration:
+                        rootConfigurationOfSignature.get(
+                          userOperation.signature
+                        ) ?? fail("a root row's signature wasn't made here."),
+                      kind: "root"
+                    }
+                  : { ...signer.credential, kind: "device" },
               userOperation
             })
           )
@@ -2562,9 +2665,10 @@ let stored: SliceWalletAccountTargetRow | undefined
     await expectDecision("in line", chain, ninthRow, asPhone)
     const { root } = await stateOn(chain, ninth)
     if (
-      root.publicKey === null ||
-      `0x04${root.publicKey.x.toString(16).padStart(64, "0")}${root.publicKey.y.toString(16).padStart(64, "0")}` !==
-        scooter.credential.publicKey.toLowerCase()
+      !isSliceWalletRootOwner({
+        owner: root.owner,
+        publicKey: scooter.credential.publicKey
+      })
     )
       fail(`chain ${chain.chainId}'s root is not the scooter's passkey.`)
     // A later guardian recovery must leave the replaced main passkey

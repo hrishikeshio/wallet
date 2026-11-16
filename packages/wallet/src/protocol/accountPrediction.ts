@@ -1,10 +1,4 @@
-import {
-  type Address,
-  bytesToBigInt,
-  encodeAbiParameters,
-  hexToBytes,
-  isAddressEqual
-} from "viem"
+import { type Address, isAddressEqual } from "viem"
 import { assertSliceWalletAccountIndex } from "./accountIndex"
 import { kernelModuleType } from "./kernel/constants"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
@@ -19,38 +13,22 @@ import type {
   PredictSliceWalletKernelAccountAddressParameters,
   SliceWalletRecoveryGuardians
 } from "./types/recovery"
+import {
+  encodeSliceWalletRootInstallData,
+  sliceWalletRootCreationSalt
+} from "./weightedRoot"
 
+/**
+ * The root's install data an account is created with: the main passkey under
+ * the creation salt.
+ */
 export const encodeSliceWalletRootValidatorData = (
   credential: SliceWalletRegisteredRootCredential
-) => {
-  const bytes = hexToBytes(credential.publicKey)
-  if (bytes.length !== 65 || bytes[0] !== 4) {
-    throw new Error("Expected an uncompressed P-256 root public key.")
-  }
-  if (hexToBytes(credential.credentialIdHash).length !== 32) {
-    throw new Error("Root credential id hash must be 32 bytes.")
-  }
-  return encodeAbiParameters(
-    [
-      {
-        components: [
-          { name: "x", type: "uint256" },
-          { name: "y", type: "uint256" }
-        ],
-        name: "webAuthnData",
-        type: "tuple"
-      },
-      { name: "authenticatorIdHash", type: "bytes32" }
-    ],
-    [
-      {
-        x: bytesToBigInt(bytes.slice(1, 33)),
-        y: bytesToBigInt(bytes.slice(33, 65))
-      },
-      credential.credentialIdHash
-    ]
-  )
-}
+) =>
+  encodeSliceWalletRootInstallData({
+    publicKey: credential.publicKey,
+    salt: sliceWalletRootCreationSalt
+  })
 
 export const sliceWalletKernelProxyInitCodeHash = getKernelProxyInitCodeHash(
   resolveSliceWalletDeployment({ chainId: 8453 }).implementation

@@ -2,7 +2,10 @@ import { describe, expect, test } from "bun:test"
 import { createClient, custom } from "viem"
 import { base } from "viem/chains"
 import { classifySliceWalletCredentialRows } from "./credentialClassification"
-import { sliceWalletCurrentDeploymentProfileId } from "./protocol/index"
+import {
+  getSliceWalletP256SignerId,
+  sliceWalletCurrentDeploymentProfileId
+} from "./protocol/index"
 import type { SliceWalletRegistryCredential } from "./types/registry"
 
 const credential = (
@@ -19,12 +22,25 @@ const credential = (
   registrationKind
 })
 
+/** WeightedValidator's storage of a root another passkey holds alone. */
+const otherRoot = [
+  1,
+  1,
+  getSliceWalletP256SignerId(`0x04${"00".repeat(31)}03${"00".repeat(31)}04`)
+] as const
+/** The same, held by the classified passkey. */
+const ownRoot = [
+  1,
+  1,
+  getSliceWalletP256SignerId(credential("initial").publicKey)
+] as const
+
 const fixture = ({
   device = false,
-  root = [3n, 4n]
+  root = otherRoot
 }: {
   device?: boolean | "unavailable"
-  root?: readonly [bigint, bigint] | "unavailable"
+  root?: typeof otherRoot | typeof ownRoot | "unavailable"
 } = {}) => {
   const batches: string[][] = []
   const client = createClient({
@@ -44,8 +60,7 @@ const fixture = ({
     }) => {
       batches.push(contracts.map(({ functionName }) => functionName))
       return contracts.map(({ functionName }) => {
-        const result =
-          functionName === "webAuthnValidatorStorage" ? root : device
+        const result = functionName === "weightedStorage" ? root : device
         return result === "unavailable"
           ? { error: new Error("RPC unavailable"), status: "failure" as const }
           : { result, status: "success" as const }
@@ -68,16 +83,14 @@ describe("passkey classification follows the roles a chain holds", () => {
           rows: [row]
         })
       ).toEqual([{ credential: row, status: "active" }])
-      expect(batches).toEqual([
-        ["webAuthnValidatorStorage", "isModuleInstalled"]
-      ])
+      expect(batches).toEqual([["weightedStorage", "isModuleInstalled"]])
     }
   )
 
   test.each(["initial", "device", "sub_account", "existing_account"] as const)(
     "classifies the current root as active regardless of its %s registration",
     async (kind) => {
-      const { client } = fixture({ root: [1n, 2n] })
+      const { client } = fixture({ root: ownRoot })
       const row = credential(kind)
       expect(
         await classifySliceWalletCredentialRows({
@@ -116,9 +129,9 @@ describe("passkey classification follows the roles a chain holds", () => {
     ).toEqual(rows.map((credential) => ({ credential, status: "active" })))
     expect(batches).toEqual([
       [
-        "webAuthnValidatorStorage",
+        "weightedStorage",
         "isModuleInstalled",
-        "webAuthnValidatorStorage",
+        "weightedStorage",
         "isModuleInstalled"
       ]
     ])
@@ -132,7 +145,7 @@ describe("passkey classification follows the roles a chain holds", () => {
     ],
     [
       "the current root with an unreadable device",
-      { root: [1n, 2n], device: "unavailable" },
+      { root: ownRoot, device: "unavailable" },
       "active"
     ],
     [
@@ -142,7 +155,7 @@ describe("passkey classification follows the roles a chain holds", () => {
     ],
     [
       "a replaced root and unreadable device",
-      { root: [3n, 4n], device: "unavailable" },
+      { root: otherRoot, device: "unavailable" },
       "unavailable"
     ]
   ] as const)(

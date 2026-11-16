@@ -38,18 +38,24 @@ export type SliceWalletAccountTarget = {
   removed: readonly SliceWalletAccountTargetRemoved[]
   /** The main passkey. */
   root: SliceWalletRegisteredRootCredential
+  /**
+   * The salt the main passkey's root is installed under, the same on every
+   * chain: the creation's (zero) while the account keeps the passkey it was
+   * created with, a new random one from the target that names another.
+   */
+  rootSalt: Hex
   version: number
 }
 
-/** The passkey that signed a target's change, and how it signed. */
+/**
+ * The passkey that signed a target's change, and how it signed. `root`:
+ * Kernel's root validation checked the signature, a packed approval under
+ * the root `configuration` hash the chain held. `device`: the passkey's own
+ * device permission did.
+ */
 export type SliceWalletAccountTargetSigner =
-  SliceWalletRegisteredRootCredential & {
-    /**
-     * `root`: Kernel's root validation checked the signature. `device`: the
-     * passkey's own device permission did.
-     */
-    kind: "device" | "root"
-  }
+  SliceWalletRegisteredRootCredential &
+    ({ kind: "device" } | { configuration: Hex; kind: "root" })
 
 /**
  * The signed operation a target's proof keeps: the fields its hash covers,

@@ -1,17 +1,20 @@
+import { hexToBigInt, slice } from "viem"
 import { toWebAuthnAccount } from "viem/account-abstraction"
+import { getSliceWalletCredentialIdHash } from "./registry"
 import {
-  encodeWebAuthnRootValidatorData,
-  encodeWebAuthnValidatorSignature
-} from "./execution/kernelPasskey/webAuthn"
-import { createKernelV4Account } from "./kernel/account"
-import type { SliceKernelValidator } from "./protocol/index"
-import { resolveSliceWalletDeployment } from "./protocol/kernel"
-import { getSliceWalletWebAuthnDummySignature } from "./rootValidator"
+  createSliceWalletLocalRootSigner,
+  createSliceWalletRegisteredKernelAccount
+} from "./rootValidator"
 import type {
   CreateSliceWalletKernelAccountParameters,
   SliceWalletKernelAccount
 } from "./types/account"
 
+/**
+ * An account whose root is a passkey this code holds, through WebAuthn: the
+ * recovery runtime's and the scripts'. It signs the root's approvals itself
+ * (`createSliceWalletLocalRootSigner`).
+ */
 export const createSliceWalletKernelAccount = async ({
   address,
   chainId,
@@ -27,32 +30,30 @@ export const createSliceWalletKernelAccount = async ({
     ...(getFn === undefined ? {} : { getFn }),
     ...(rpId === undefined ? {} : { rpId })
   })
-  const deployment = resolveSliceWalletDeployment({
-    chainId: effectiveChainId,
-    factoryVersion
-  })
-  const rootValidator = {
-    address: deployment.rootValidator,
-    getEnableData: async () => encodeWebAuthnRootValidatorData(credential),
-    getStubSignature: async () =>
-      getSliceWalletWebAuthnDummySignature(effectiveChainId),
-    signHash: async (hash) =>
-      encodeWebAuthnValidatorSignature(await owner.sign({ hash }))
-  } satisfies SliceKernelValidator
-
-  return createKernelV4Account({
+  return createSliceWalletRegisteredKernelAccount({
     ...(address === undefined ? {} : { address }),
+    chainId: effectiveChainId,
     client,
-    entryPoint: deployment.entryPoint,
-    ...(deployment.erc6492BootstrapFactory === undefined
-      ? {}
-      : {
-          erc6492BootstrapFactory: deployment.erc6492BootstrapFactory
-        }),
-    factory: deployment.factory,
-    implementation: deployment.implementation,
-    staker: deployment.staker,
-    rootValidator
+    credential: {
+      credentialIdHash: getSliceWalletCredentialIdHash(credential.id),
+      publicKey: credential.publicKey
+    },
+    ...(factoryVersion === undefined ? {} : { factoryVersion }),
+    rootSigner: createSliceWalletLocalRootSigner({
+      chainId: effectiveChainId,
+      client,
+      ...(factoryVersion === undefined ? {} : { factoryVersion }),
+      publicKey: credential.publicKey,
+      sign: async (challenge) => {
+        const { signature, webauthn } = await owner.sign({ hash: challenge })
+        return {
+          authenticatorData: webauthn.authenticatorData,
+          clientDataJSON: webauthn.clientDataJSON,
+          r: hexToBigInt(slice(signature, 0, 32)),
+          s: hexToBigInt(slice(signature, 32, 64))
+        }
+      }
+    })
   })
 }
 

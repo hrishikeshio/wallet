@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import {
-  type Address,
   concat,
   decodeAbiParameters,
   decodeFunctionData,
@@ -12,14 +11,8 @@ import {
   toFunctionSelector,
   zeroAddress
 } from "viem"
-import { privateKeyToAccount } from "viem/accounts"
-import {
-  buildDevicePromotionCalls,
-  toSliceWalletDeviceSigner
-} from "./deviceValidator"
 import { encodeKernelCalls } from "./kernel/execution"
 import { encodeSliceWalletRootValidatorData } from "./protocol/accountPrediction"
-import { getSliceWalletDevicePermissionData } from "./protocol/devicePermission"
 import {
   assertRecoveryPermissionInitConfig,
   buildRecoveryPermissionInitConfig,
@@ -31,11 +24,8 @@ import {
   sliceWalletKernelAddresses,
   toSliceTimelockPolicy
 } from "./protocol/index"
-import {
-  encodeKernelPermissionUninstallCalls,
-  kernelWebAuthnValidatorLifecycleAbi,
-  resolveSliceWalletDeployment
-} from "./protocol/kernel"
+import { kernelValidatorLifecycleAbi } from "./protocol/kernel"
+import { encodeSliceWalletRootInstallData } from "./protocol/weightedRoot"
 import {
   buildRecoveryCancelCall,
   buildRecoveryNoOpCallData,
@@ -216,15 +206,15 @@ describe("Kernel v4 recovery permission", () => {
       {
         callType: "0x00",
         rules: [],
-        selector: toFunctionSelector(kernelWebAuthnValidatorLifecycleAbi[1]),
-        target: sliceWalletKernelAddresses.webAuthnRootValidator,
+        selector: toFunctionSelector(kernelValidatorLifecycleAbi[1]),
+        target: sliceWalletKernelAddresses.weightedValidator,
         valueLimit: 0n
       },
       {
         callType: "0x00",
         rules: [],
-        selector: toFunctionSelector(kernelWebAuthnValidatorLifecycleAbi[0]),
-        target: sliceWalletKernelAddresses.webAuthnRootValidator,
+        selector: toFunctionSelector(kernelValidatorLifecycleAbi[0]),
+        target: sliceWalletKernelAddresses.weightedValidator,
         valueLimit: 0n
       }
     ])
@@ -233,11 +223,12 @@ describe("Kernel v4 recovery permission", () => {
 })
 
 describe("Kernel v4 recovery calldata", () => {
-  test("rotates the WebAuthn root validator", () => {
-    const calls = buildRecoveryRotationCalls(credential)
+  test("rotates the weighted root to the passkey under its salt", () => {
+    const salt = `0x${"5a".repeat(32)}` as const
+    const calls = buildRecoveryRotationCalls({ credential, salt })
     expect(calls.map((call) => call.to)).toEqual([
-      sliceWalletKernelAddresses.webAuthnRootValidator,
-      sliceWalletKernelAddresses.webAuthnRootValidator
+      sliceWalletKernelAddresses.weightedValidator,
+      sliceWalletKernelAddresses.weightedValidator
     ])
     const uninstall = decodeFunctionData({
       abi: lifecycleAbi,
@@ -249,41 +240,15 @@ describe("Kernel v4 recovery calldata", () => {
     })
     expect(uninstall.functionName).toBe("onUninstall")
     expect(install.functionName).toBe("onInstall")
-    expect(install.args[0]).toBe(encodeSliceWalletRootValidatorData(credential))
-  })
-
-  test("device promotion targets the selected profile's root validator, then uninstalls its device permission", async () => {
-    const deployment = resolveSliceWalletDeployment({
-      chainId: 8453,
-      factoryVersion: "slice-kernel-v4-ep09-r1"
-    })
-    const calls = await buildDevicePromotionCalls({
-      account: account as Address,
-      chainId: 8453,
-      client: {
-        getCode: async () => "0x1234",
-        multicall: async () => [true, true]
-      } as never,
-      credential,
-      factoryVersion: "slice-kernel-v4-ep09-r1",
-      newRootCredential: credential,
-      signer: toSliceWalletDeviceSigner({
-        account: privateKeyToAccount(`0x${"11".repeat(32)}`),
-        credential
+    expect(install.args[0]).toBe(
+      encodeSliceWalletRootInstallData({
+        publicKey: credential.publicKey,
+        salt
       })
-    })
-
-    expect(calls.calls.map((call) => call.to)).toEqual([
-      deployment.rootValidator,
-      deployment.rootValidator,
-      account,
-      account
-    ])
-    expect(calls.calls.slice(2)).toEqual(
-      encodeKernelPermissionUninstallCalls(
-        account,
-        getSliceWalletDevicePermissionData(credential)
-      )
+    )
+    // The creation's data is the same passkey under the zero salt.
+    expect(install.args[0]).not.toBe(
+      encodeSliceWalletRootValidatorData(credential)
     )
   })
 

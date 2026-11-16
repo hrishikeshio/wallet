@@ -57,9 +57,9 @@ const kernelFactories = new Set(
 )
 const rootValidators = new Set(
   [
-    sliceWalletKernelAddresses.webAuthnRootValidator,
+    sliceWalletKernelAddresses.weightedValidator,
     ...Object.values(sliceWalletChainManifests).map(
-      (manifest) => manifest.contracts.webAuthnRootValidator?.address
+      (manifest) => manifest.contracts.weightedValidator?.address
     )
   ]
     .filter((address): address is `0x${string}` => address !== undefined)
@@ -67,8 +67,8 @@ const rootValidators = new Set(
 )
 
 /**
- * KernelFactory's `deploy` of a Slice account (its root the WebAuthn root
- * validator), exactly encoded: a payer deploys an account with its creation
+ * KernelFactory's `deploy` of a Slice account (its root WeightedValidator),
+ * exactly encoded: a payer deploys an account with its creation
  * before applying signed changes there.
  */
 export const isSliceWalletAccountDeployCall = (data: Hex) => {

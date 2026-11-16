@@ -61,9 +61,9 @@ export const sliceWalletKernelAddresses = {
   sudoPolicy: baseManifest.contracts.sudoPolicy.address,
   timelockPolicy: baseManifest.contracts.timelockPolicy.address,
   timestampPolicy: baseManifest.contracts.timestampPolicy.address,
-  webAuthnRootValidator: baseManifest.contracts.webAuthnRootValidator.address,
   webAuthnSigner: baseManifest.contracts.webAuthnSigner.address,
-  weightedEcdsaSigner: baseManifest.contracts.weightedEcdsaSigner.address
+  weightedEcdsaSigner: baseManifest.contracts.weightedEcdsaSigner.address,
+  weightedValidator: baseManifest.contracts.weightedValidator.address
 } as const
 
 export const sliceWalletDefaultRpId = "id.slice.so"

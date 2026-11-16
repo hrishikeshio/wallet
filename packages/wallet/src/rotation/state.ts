@@ -17,7 +17,8 @@ import {
   parseAbi,
   size,
   slice,
-  toHex
+  toHex,
+  zeroHash
 } from "viem"
 import { decodeKernelCalls } from "../kernel/execution"
 import {
@@ -56,7 +57,7 @@ import {
 
 /**
  * The views one state read calls: Kernel v4's (c960b42) on the account, and
- * each module's own record of it (WebAuthnValidator and WebAuthnSigner,
+ * each module's own record of it (WeightedValidator and WebAuthnSigner,
  * WeightedECDSASigner, TimelockPolicy and ScopedCallPolicy as Slice deploys them).
  */
 const stateAbi = parseAbi([
@@ -65,7 +66,8 @@ const stateAbi = parseAbi([
   "function root() view returns (bytes21)",
   "function validNonceFrom() view returns (uint64)",
   "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
-  "function webAuthnValidatorStorage(address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
+  "function weightedStorage(address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
+  "function configurationHash(address kernel) view returns (bytes32)",
   "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
   "function weightedStorage(bytes32 id, address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
   "function guardian(address guardian, bytes32 id, address kernel) view returns (uint24 weight, address nextGuardian)",
@@ -117,7 +119,7 @@ const policyId = (permissionId: Hex) =>
 
 const rootValidatorValidationId = concat([
   toHex(kernelValidationType.validator, { size: 1 }),
-  sliceWalletKernelAddresses.webAuthnRootValidator
+  sliceWalletKernelAddresses.weightedValidator
 ]).toLowerCase() as Hex
 
 type InstallPackage = {
@@ -369,7 +371,8 @@ type StateRead = {
     | { type: "installNonceFloor" }
     | { type: "root" }
     | { type: "rootValidation" }
-    | { type: "rootKey" }
+    | { type: "rootOwners" }
+    | { type: "rootConfiguration" }
     | { type: "validation"; permissionId: Hex }
     | { type: "deviceKey"; permissionId: Hex }
     | { type: "timelock"; permissionId: Hex }
@@ -394,9 +397,9 @@ const planStateRead = (
   const {
     scopedCallPolicy,
     timelockPolicy,
-    webAuthnRootValidator,
     webAuthnSigner,
-    weightedEcdsaSigner
+    weightedEcdsaSigner,
+    weightedValidator
   } = sliceWalletKernelAddresses
   const ids = (permissionIds: readonly Hex[]) =>
     new Set(permissionIds.map((permissionId) => permissionId.toLowerCase()))
@@ -415,13 +418,14 @@ const planStateRead = (
       }
     ),
     read(
-      webAuthnRootValidator,
-      { type: "rootKey" },
-      {
-        abi: stateAbi,
-        args: [account],
-        functionName: "webAuthnValidatorStorage"
-      }
+      weightedValidator,
+      { type: "rootOwners" },
+      { abi: stateAbi, args: [account], functionName: "weightedStorage" }
+    ),
+    read(
+      weightedValidator,
+      { type: "rootConfiguration" },
+      { abi: stateAbi, args: [account], functionName: "configurationHash" }
     ),
     ...scope.keys.map((key) =>
       read(
@@ -632,7 +636,8 @@ export const encodeSliceWalletAccountStateRead = ({
         }
       >()
       const root: SliceWalletAccountState["root"] = {
-        publicKey: null,
+        configuration: zeroHash,
+        owner: null,
         validationId: null
       }
       /** Each permission's timelock, as read: installed, and its epoch. */
@@ -712,8 +717,26 @@ export const encodeSliceWalletAccountStateRead = ({
             case "root":
               if (deployed) root.validationId = slice(data, 0, 21)
               break
-            case "rootKey":
-              root.publicKey = toKey(data)
+            case "rootOwners": {
+              // The owner holding all the weight holds the root alone.
+              const [totalWeight, , firstGuardian] = decodeFunctionResult({
+                abi: stateAbi,
+                args: [account],
+                data,
+                functionName: "weightedStorage"
+              })
+              root.owner = totalWeight === 1 ? firstGuardian : null
+              break
+            }
+            case "rootConfiguration":
+              // Configuration, not authorization context: chains holding
+              // one hash share root approvals, and the digest says so.
+              root.configuration = decodeFunctionResult({
+                abi: stateAbi,
+                args: [account],
+                data,
+                functionName: "configurationHash"
+              })
               break
             case "validation": {
               const info = deployed

@@ -13,6 +13,7 @@ import {
 import {
   type Address,
   concat,
+  encodeAbiParameters,
   encodeFunctionData,
   erc20Abi,
   type Hex,
@@ -35,7 +36,7 @@ import {
 import {
   kernelAccountAbi,
   kernelValidationManagementAbi,
-  kernelWebAuthnValidatorLifecycleAbi
+  kernelValidatorLifecycleAbi
 } from "../../kernel/abi"
 import { getKernelPermissionNonceKey } from "../../kernel/nonce"
 import {
@@ -53,6 +54,7 @@ import type {
   SliceCallsBatchClassified,
   SliceSmartAccountCall
 } from "../../types/commerce"
+import { encodeSliceWalletRootInstallData } from "../../weightedRoot"
 import {
   classifySliceSmartAccountCall,
   classifySliceSmartAccountCallsBatch,
@@ -305,12 +307,12 @@ describe("classifySliceSmartAccountCall", () => {
 
   it("rejects privileged self, upgrade, root lifecycle, and module calls from ordinary authority", () => {
     const rootInstall = encodeFunctionData({
-      abi: kernelWebAuthnValidatorLifecycleAbi,
+      abi: kernelValidatorLifecycleAbi,
       args: [`0x${"11".repeat(96)}`],
       functionName: "onInstall"
     })
     const rootUninstall = encodeFunctionData({
-      abi: kernelWebAuthnValidatorLifecycleAbi,
+      abi: kernelValidatorLifecycleAbi,
       args: ["0x"],
       functionName: "onUninstall"
     })
@@ -339,11 +341,11 @@ describe("classifySliceSmartAccountCall", () => {
       { data: upgrade, target: sender },
       {
         data: rootInstall,
-        target: sliceWalletKernelAddresses.webAuthnRootValidator as Address
+        target: sliceWalletKernelAddresses.weightedValidator as Address
       },
       {
         data: rootUninstall,
-        target: sliceWalletKernelAddresses.webAuthnRootValidator as Address
+        target: sliceWalletKernelAddresses.weightedValidator as Address
       },
       { data: arbitraryValidatorInstall, target: sender }
     ] satisfies readonly { data: Hex; target: Address }[]) {
@@ -352,12 +354,17 @@ describe("classifySliceSmartAccountCall", () => {
   })
 
   it("admits only the existing root lifecycle targets and restrictions", () => {
+    // A root install is one passkey owner alone, under any salt.
+    const rootData = encodeSliceWalletRootInstallData({
+      publicKey: `0x04${"22".repeat(64)}`,
+      salt: `0x${"5a".repeat(32)}`
+    })
     for (const [functionName, data] of [
       ["onUninstall", "0x"],
-      ["onInstall", `0x${"11".repeat(96)}`]
+      ["onInstall", rootData]
     ] as const) {
       const lifecycle = encodeFunctionData({
-        abi: kernelWebAuthnValidatorLifecycleAbi,
+        abi: kernelValidatorLifecycleAbi,
         args: [data],
         functionName
       })
@@ -365,7 +372,7 @@ describe("classifySliceSmartAccountCall", () => {
         classify({
           data: lifecycle,
           root: true,
-          target: sliceWalletKernelAddresses.webAuthnRootValidator
+          target: sliceWalletKernelAddresses.weightedValidator
         })
       ).toBe("account")
       expect(
@@ -375,7 +382,7 @@ describe("classifySliceSmartAccountCall", () => {
         classify({
           data: lifecycle,
           root: true,
-          target: sliceWalletKernelAddresses.webAuthnRootValidator,
+          target: sliceWalletKernelAddresses.weightedValidator,
           value: 1n
         })
       ).toBe("unknown")
@@ -383,17 +390,26 @@ describe("classifySliceSmartAccountCall", () => {
 
     for (const [functionName, data] of [
       ["onUninstall", "0x01"],
-      ["onInstall", `0x${"11".repeat(95)}`]
+      ["onInstall", `0x${"11".repeat(95)}`],
+      // Unsalted or padded root data is no root install.
+      [
+        "onInstall",
+        encodeAbiParameters(
+          [{ type: "address[]" }, { type: "uint24[]" }, { type: "uint24" }],
+          [[`0x${"33".repeat(20)}`], [1], 1]
+        )
+      ],
+      ["onInstall", concat([rootData, "0x00"])]
     ] as const) {
       expect(
         classify({
           data: encodeFunctionData({
-            abi: kernelWebAuthnValidatorLifecycleAbi,
+            abi: kernelValidatorLifecycleAbi,
             args: [data],
             functionName
           }),
           root: true,
-          target: sliceWalletKernelAddresses.webAuthnRootValidator
+          target: sliceWalletKernelAddresses.weightedValidator
         })
       ).toBe("unknown")
     }

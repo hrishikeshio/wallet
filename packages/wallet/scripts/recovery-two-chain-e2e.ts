@@ -49,7 +49,6 @@ import {
   type EIP1193Provider,
   encodeFunctionData,
   type Hex,
-  hashTypedData,
   http,
   numberToHex,
   type Transport,
@@ -66,15 +65,12 @@ import {
   getSliceWalletAccountTargetScope
 } from "../src/accountTarget"
 import {
-  buildSliceWalletDeviceApprovalTypedData,
+  getSliceWalletDeviceApprovalChallenge,
   readSliceWalletDeviceState,
   resolveSliceWalletDeviceAction
 } from "../src/deviceApproval"
 import { encodeKernelCalls } from "../src/kernel/execution"
-import {
-  encodeSliceWalletSyntheticWebAuthnSignature,
-  generateSliceWalletP256KeyPair
-} from "../src/p256"
+import { generateSliceWalletP256KeyPair } from "../src/p256"
 import { encodeSliceWalletDeviceApprovalHandIn } from "../src/protocol/accountSignature"
 import { getSliceWalletDevicePermissionId } from "../src/protocol/devicePermission"
 import {
@@ -87,7 +83,8 @@ import {
   normalizeSliceWalletRecoveryGuardians,
   readSliceWalletRecoveryGenerations,
   type SliceWalletRecoveryGuardians,
-  sliceRecoveryTimelockDelaySec
+  sliceRecoveryTimelockDelaySec,
+  sliceWalletKernelAddresses
 } from "../src/protocol/index"
 import {
   encodeKernelInstallPackagesCall,
@@ -95,11 +92,18 @@ import {
   getKernelEntryPointNonce,
   getKernelPermissionInstalls,
   getKernelReplayableRootNonceKey,
-  kernelWebAuthnValidatorLifecycleAbi,
+  kernelValidatorLifecycleAbi,
   resolveSliceWalletDeployment,
   sliceWalletKernelV4Ep09R1DeploymentProfileId,
   splitKernelNonce
 } from "../src/protocol/kernel"
+import {
+  createSliceWalletRootSalt,
+  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootOperationApprovalHash,
+  isSliceWalletRootOwner,
+  toSliceWalletRootConfiguration
+} from "../src/protocol/weightedRoot"
 import {
   buildRecoveryCancelCall,
   buildRecoveryProposalCall,
@@ -131,10 +135,7 @@ import {
   getSliceWalletRecoveryWalletCandidates,
   unlockSliceWalletRecoveryWallet
 } from "../src/recoveryRuntime/unlock"
-import {
-  getSliceWalletRootValidatorPublicKey,
-  parseSliceWalletUncompressedPublicKey
-} from "../src/rootValidator"
+import { getSliceWalletRoot } from "../src/rootValidator"
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
 import {
   encodeSliceWalletChangeCallData,
@@ -148,6 +149,7 @@ import {
   isSameSliceWalletAccountState,
   readSliceWalletAccountState
 } from "../src/rotation/state"
+import { signTestPasskeyApproval } from "../src/test/passkeyApproval"
 import type { SliceWalletDeviceApproval } from "../src/types/device"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
@@ -228,14 +230,9 @@ const deployOn = async (
 }
 
 const expectRootEverywhere = async (account: Address, publicKey: Hex) => {
-  const expected = parseSliceWalletUncompressedPublicKey(publicKey)
   for (const { chainId, client } of chains) {
-    const root = await getSliceWalletRootValidatorPublicKey({
-      account,
-      chainId,
-      client
-    })
-    if (root === null || root.x !== expected.x || root.y !== expected.y)
+    const { owner } = await getSliceWalletRoot({ account, chainId, client })
+    if (!isSliceWalletRootOwner({ owner, publicKey }))
       fail(`chain ${chainId}'s root is not the expected passkey.`)
   }
 }
@@ -358,7 +355,10 @@ const expectRefused = async (
 
 type Passkey = Awaited<ReturnType<typeof generateSliceWalletP256KeyPair>>
 
-/** Root changes use live nonces, sharing a signature only when those match. */
+/**
+ * Root changes use each chain's live nonce and root configuration, sharing a
+ * signature only where both match.
+ */
 const changeRoot = async ({
   account,
   calls,
@@ -375,16 +375,27 @@ const changeRoot = async ({
     ({ chainId }) =>
       onlyChainIds === undefined || onlyChainIds.includes(chainId)
   )
-  const contexts = new Map<bigint, number[]>()
+  const contexts = new Map<
+    string,
+    { chainIds: number[]; configuration: Hex; nonce: bigint }
+  >()
   for (const { chainId, client } of selected) {
     const nonce = await getKernelEntryPointNonce({
       account,
       client,
       key: getKernelReplayableRootNonceKey()
     })
-    contexts.set(nonce, [...(contexts.get(nonce) ?? []), chainId])
+    const configuration = toSliceWalletRootConfiguration({
+      publicKey: signer.publicKeyHex,
+      read: (await getSliceWalletRoot({ account, chainId, client }))
+        .configuration
+    })
+    const key = `${nonce}:${configuration}`
+    const context = contexts.get(key) ?? { chainIds: [], configuration, nonce }
+    context.chainIds.push(chainId)
+    contexts.set(key, context)
   }
-  for (const [nonce, chainIds] of contexts) {
+  for (const { chainIds, configuration, nonce } of contexts.values()) {
     const [group] = prepareSliceWalletReplayableOperationGroups({
       account,
       callData: encodeSliceWalletChangeCallData({ calls, nonce }),
@@ -401,15 +412,20 @@ const changeRoot = async ({
         }
       }))
     })
-    if (group === undefined) fail("a root change needs an operation.")
+    if (group === undefined) return fail("a root change needs an operation.")
     const signed = {
-      ...group?.userOperation,
-      signature: await encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: 10,
-        challenge: group?.hash,
+      ...group.userOperation,
+      signature: await signTestPasskeyApproval({
+        challenge: getSliceWalletRootOperationApprovalHash({
+          chainId: 10,
+          configuration,
+          replayable: true,
+          userOperationHash: group.hash,
+          validator: sliceWalletKernelAddresses.weightedValidator
+        }),
         key: signer.privateKey,
         origin: "http://localhost",
-        rpId: "localhost"
+        publicKey: signer.publicKeyHex
       })
     }
     for (const { chain, chainId, client, rpcUrl } of selected) {
@@ -840,7 +856,10 @@ let keyRecovery: {
   const next = await generateSliceWalletP256KeyPair()
   await changeRoot({
     account,
-    calls: buildRecoveryRotationCalls(credentialOf(next, 12), { chainId: 10 }),
+    calls: buildRecoveryRotationCalls(
+      { credential: credentialOf(next, 12), salt: createSliceWalletRootSalt() },
+      { chainId: 10 }
+    ),
     creation,
     signer: recovered as Passkey
   })
@@ -1103,7 +1122,7 @@ let keyRecovery: {
       .call({
         account,
         data: encodeFunctionData({
-          abi: kernelWebAuthnValidatorLifecycleAbi,
+          abi: kernelValidatorLifecycleAbi,
           args: [policy.moduleData],
           functionName: "onInstall"
         }),
@@ -1120,20 +1139,27 @@ let keyRecovery: {
   // approval key 0 on both chains, before becoming the main passkey.
   const lost = await generateSliceWalletP256KeyPair()
   const lostCredential = credentialOf(lost, 13)
+  // Signed under the root configuration both chains hold since the
+  // recovered passkey's change set one salt on both.
+  const { configuration: rootConfiguration } = await getSliceWalletRoot({
+    account,
+    chainId: ten.chainId,
+    client: ten.client
+  })
   const approval: SliceWalletDeviceApproval = {
+    configuration: rootConfiguration,
     index: 0,
     root: credentialOf(root, 12),
-    signature: await encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId: 10,
-      challenge: hashTypedData(
-        buildSliceWalletDeviceApprovalTypedData({
-          account,
-          credential: lostCredential
-        })
-      ),
+    signature: await signTestPasskeyApproval({
+      challenge: getSliceWalletDeviceApprovalChallenge({
+        account,
+        approvalIndex: 0,
+        configuration: rootConfiguration,
+        credential: lostCredential
+      }),
       key: root.privateKey,
       origin: "http://localhost",
-      rpId: "localhost"
+      publicKey: root.publicKeyHex
     })
   }
   await changeRoot({
@@ -1152,6 +1178,9 @@ let keyRecovery: {
     creation,
     signer: root
   })
+  // The target names the lost passkey as the main one, under one new salt
+  // every chain installs.
+  const lostRootSalt = createSliceWalletRootSalt()
   for (const { chainId, client } of chains) {
     const target = {
       account,
@@ -1161,6 +1190,7 @@ let keyRecovery: {
       },
       removed: [],
       root: lostCredential,
+      rootSalt: lostRootSalt,
       version: 1
     }
     const state = await readSliceWalletAccountState({
@@ -1392,12 +1422,22 @@ let keyRecovery: {
       chainId,
       {
         ...group.userOperation,
-        signature: await encodeSliceWalletSyntheticWebAuthnSignature({
-          chainId: 10,
-          challenge: group.hash,
+        // Well formed, under the configuration it held: refused only
+        // because the guardians took the root from it.
+        signature: await signTestPasskeyApproval({
+          challenge: getSliceWalletRootOperationApprovalHash({
+            chainId: 10,
+            configuration: getSliceWalletRootConfigurationHash({
+              publicKey: lost.publicKeyHex,
+              salt: lostRootSalt
+            }),
+            replayable: true,
+            userOperationHash: group.hash,
+            validator: sliceWalletKernelAddresses.weightedValidator
+          }),
           key: lost.privateKey,
           origin: "http://localhost",
-          rpId: "localhost"
+          publicKey: lost.publicKeyHex
         })
       },
       "AA24",

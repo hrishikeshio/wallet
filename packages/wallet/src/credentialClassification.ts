@@ -1,4 +1,4 @@
-import { type Address, bytesToBigInt, hexToBytes, isAddressEqual } from "viem"
+import { type Address, isAddressEqual } from "viem"
 import { getChainId, getCode, multicall } from "viem/actions"
 import { getAction } from "viem/utils"
 import { getSliceWalletDevicePermissionId } from "./protocol/devicePermission"
@@ -11,24 +11,15 @@ import {
   kernelModuleType,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
+import {
+  isSliceWalletRootOwner,
+  sliceWalletWeightedValidatorAbi
+} from "./protocol/weightedRoot"
 import type { SliceWalletPublicClient } from "./types/account"
 import type {
   SliceWalletCredentialRowClassification,
   SliceWalletRegistryCredential
 } from "./types/registry"
-
-const rootValidatorStorageAbi = [
-  {
-    inputs: [{ name: "kernel", type: "address" }],
-    name: "webAuthnValidatorStorage",
-    outputs: [
-      { name: "pubKeyX", type: "uint256" },
-      { name: "pubKeyY", type: "uint256" }
-    ],
-    stateMutability: "view",
-    type: "function"
-  }
-] as const
 
 /** Kernel reports the device permission's signer as installed only while it is the WebAuthn signer. */
 const getDevicePermissionSignerRead = ({
@@ -50,15 +41,6 @@ const getDevicePermissionSignerRead = ({
     ],
     functionName: "isModuleInstalled"
   }) as const
-
-const publicKeyCoordinates = (publicKey: `0x${string}`) => {
-  const bytes = hexToBytes(publicKey)
-  if (bytes.length !== 65 || bytes[0] !== 4) return null
-  return {
-    x: bytesToBigInt(bytes.slice(1, 33)),
-    y: bytesToBigInt(bytes.slice(33, 65))
-  }
-}
 
 export const isSliceWalletDevicePermissionActive = async ({
   account,
@@ -187,10 +169,10 @@ export const classifySliceWalletCredentialRows = async ({
           // now: a former root may be a device, and a device may be root.
           return [
             {
-              abi: rootValidatorStorageAbi,
+              abi: sliceWalletWeightedValidatorAbi,
               address: deployments[index]?.rootValidator,
               args: [row.accountAddress],
-              functionName: "webAuthnValidatorStorage"
+              functionName: "weightedStorage"
             },
             getDevicePermissionSignerRead({
               account: row.accountAddress,
@@ -205,13 +187,15 @@ export const classifySliceWalletCredentialRows = async ({
         const root = results[index * 2]
         const device = results[index * 2 + 1]
         if (credential === undefined) return
-        const expected = publicKeyCoordinates(credential.publicKey)
-        const rootMatches =
-          root?.status === "success" &&
-          Array.isArray(root.result) &&
-          expected !== null &&
-          root.result[0] === expected.x &&
-          root.result[1] === expected.y
+        // The passkey holds the root alone: all of its weight.
+        const [totalWeight, , firstOwner] =
+          root?.status === "success"
+            ? (root.result as readonly [number, number, Address])
+            : [0, 0, null]
+        const rootMatches = isSliceWalletRootOwner({
+          owner: totalWeight === 1 ? firstOwner : null,
+          publicKey: credential.publicKey
+        })
         if (
           rootMatches ||
           (device?.status === "success" && device.result === true)

@@ -34,7 +34,7 @@ import { readSliceWalletInstallNonceKey } from "../../accountTargetMarkers"
 import { sliceWalletKernelAddresses } from "../../constants"
 import {
   kernelValidationManagementAbi,
-  kernelWebAuthnValidatorLifecycleAbi
+  kernelValidatorLifecycleAbi
 } from "../../kernel/abi"
 import {
   decodeKernelNonce,
@@ -48,6 +48,7 @@ import type {
   SliceCheckoutSpendIntent,
   SliceSmartAccountCall
 } from "../../types/commerce"
+import { isSliceWalletRootInstallData } from "../../weightedRoot"
 import { getSliceCheckoutPermissionInstall } from "../commerce/checkoutInstall"
 import { sliceKernelTimelockPolicyAddress } from "./sliceKernelAddresses"
 import {
@@ -315,28 +316,25 @@ const isAcceptedAccountValidationManagementCall = ({
   }
 }
 
-const isAcceptedWebAuthnRootLifecycleCall = ({
+const isAcceptedRootLifecycleCall = ({
   call
 }: {
   call: SliceSmartAccountCall
 }) => {
   if (
     call.value !== 0n ||
-    !isAddressEqual(
-      call.target,
-      sliceWalletKernelAddresses.webAuthnRootValidator
-    )
+    !isAddressEqual(call.target, sliceWalletKernelAddresses.weightedValidator)
   ) {
     return false
   }
   try {
     const decoded = decodeFunctionData({
-      abi: kernelWebAuthnValidatorLifecycleAbi,
+      abi: kernelValidatorLifecycleAbi,
       data: call.data
     })
     const [data] = decoded.args
     return decoded.functionName === "onInstall"
-      ? size(data) === 96
+      ? isSliceWalletRootInstallData(data)
       : decoded.functionName === "onUninstall" && data === "0x"
   } catch {
     return false
@@ -476,7 +474,7 @@ export const isAcceptedSliceRecoveryExecutionCalls = (
 ) =>
   calls.length > 0 &&
   calls.length <= maxAcceptedSliceCallsPerBatch &&
-  calls.every((call) => isAcceptedWebAuthnRootLifecycleCall({ call }))
+  calls.every((call) => isAcceptedRootLifecycleCall({ call }))
 
 /**
  * A recovery proposal, signed once for every chain: the account's own
@@ -526,7 +524,7 @@ export const isAcceptedSliceRotationCall = (
   call: SliceSmartAccountCall,
   { chainId, sender }: { chainId: number; sender: Address }
 ) =>
-  isAcceptedWebAuthnRootLifecycleCall({ call }) ||
+  isAcceptedRootLifecycleCall({ call }) ||
   isAcceptedRecoveryTimelockCancelCall({ call, sender }) ||
   isAcceptedRecoveryRequestBurnCall(call) ||
   isAcceptedRotationPermissionCall({ call, chainId, sender })
@@ -552,7 +550,7 @@ export const classifySliceSmartAccountCall = (
   if (
     allowAccountAdministration &&
     (isAcceptedAccountValidationManagementCall({ call, sender }) ||
-      isAcceptedWebAuthnRootLifecycleCall({ call }) ||
+      isAcceptedRootLifecycleCall({ call }) ||
       isAcceptedRecoveryTimelockCancelCall({ call, sender }) ||
       isAcceptedRecoveryRequestBurnCall(call))
   ) {

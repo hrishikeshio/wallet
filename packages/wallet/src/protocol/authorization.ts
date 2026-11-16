@@ -1,9 +1,8 @@
 import { PublicKey, WebAuthnP256 } from "ox"
 import {
   type Address,
-  bytesToBigInt,
+  bytesToHex,
   concat,
-  encodeAbiParameters,
   type Hex,
   hashTypedData,
   hexToBytes,
@@ -12,8 +11,10 @@ import {
   isHex,
   keccak256,
   numberToHex,
+  sha256,
   size,
-  slice
+  slice,
+  stringToHex
 } from "viem"
 import { getCode, readContract } from "viem/actions"
 import { assertSliceWalletAccountIndex } from "./accountIndex"
@@ -30,24 +31,18 @@ import { buildSliceWalletPermissionEnableTypedData } from "./permission"
 import type { SliceWalletRegisteredRootCredential } from "./types/account"
 import type { SliceWalletFrameSession } from "./types/frame"
 import type { BuildSliceWalletPermissionEnableTypedDataParameters } from "./types/permission"
-
-const rootValidatorStorageAbi = [
-  {
-    inputs: [{ name: "kernel", type: "address" }],
-    name: "webAuthnValidatorStorage",
-    outputs: [
-      { name: "pubKeyX", type: "uint256" },
-      { name: "pubKeyY", type: "uint256" }
-    ],
-    stateMutability: "view",
-    type: "function"
-  }
-] as const
+import {
+  decodeSliceWalletPasskeyApproval,
+  getSliceWalletRootMessageApprovalHash,
+  isSliceWalletRootOwner,
+  sliceWalletWeightedValidatorAbi,
+  verifySliceWalletPasskeyApproval
+} from "./weightedRoot"
 
 const p256Order =
   0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
 
-const getRootPublicKeyCoordinates = (
+const assertRootCredentialShape = (
   credential: SliceWalletRegisteredRootCredential
 ) => {
   const bytes = hexToBytes(credential.publicKey)
@@ -56,10 +51,6 @@ const getRootPublicKeyCoordinates = (
   }
   if (hexToBytes(credential.credentialIdHash).length !== 32) {
     throw new Error("Root credential id hash must be 32 bytes.")
-  }
-  return {
-    x: bytesToBigInt(bytes.slice(1, 33)),
-    y: bytesToBigInt(bytes.slice(33, 65))
   }
 }
 
@@ -96,10 +87,10 @@ export const assertSliceWalletRootCredentialControlsAccount = async ({
     if (
       factoryCredential.accountIndex !==
         assertSliceWalletAccountIndex(accountIndex) ||
-      factoryCredential.credentialIdHash.toLowerCase() !==
-        credential.credentialIdHash.toLowerCase() ||
-      factoryCredential.publicKey.toLowerCase() !==
-        credential.publicKey.toLowerCase()
+      !isSliceWalletRootOwner({
+        owner: factoryCredential.rootOwner,
+        publicKey: credential.publicKey
+      })
     ) {
       throw new Error("Wallet factory data does not contain the claimed root.")
     }
@@ -118,14 +109,19 @@ export const assertSliceWalletRootCredentialControlsAccount = async ({
     return
   }
 
-  const [x, y] = await readContract(client, {
-    abi: rootValidatorStorageAbi,
-    address: sliceWalletKernelAddresses.webAuthnRootValidator,
+  assertRootCredentialShape(credential)
+  const [totalWeight, , firstGuardian] = await readContract(client, {
+    abi: sliceWalletWeightedValidatorAbi,
+    address: sliceWalletKernelAddresses.weightedValidator,
     args: [account],
-    functionName: "webAuthnValidatorStorage"
+    functionName: "weightedStorage"
   })
-  const expected = getRootPublicKeyCoordinates(credential)
-  if (x !== expected.x || y !== expected.y) {
+  if (
+    !isSliceWalletRootOwner({
+      owner: totalWeight === 1 ? firstGuardian : null,
+      publicKey: credential.publicKey
+    })
+  ) {
     throw new Error("The claimed credential is not the wallet's current root.")
   }
 }
@@ -182,16 +178,6 @@ export const verifySliceWalletRootAssertion = ({
 /** The first byte of a Kernel ERC-1271 signature the account's root checks. */
 const rootSignatureType = numberToHex(kernelValidationType.root, { size: 1 })
 
-/** The WebAuthn modules' signature: an assertion's parts, ABI-encoded. */
-const webAuthnAssertionParameters = [
-  { name: "authenticatorData", type: "bytes" },
-  { name: "clientDataJSON", type: "string" },
-  { name: "responseTypeLocation", type: "uint256" },
-  { name: "r", type: "uint256" },
-  { name: "s", type: "uint256" },
-  { name: "usePrecompiled", type: "bool" }
-] as const
-
 /** Whole bytes in hex, `length` of them when it is given. */
 const isHexBytes = (value: unknown, length?: number): value is Hex =>
   typeof value === "string" &&
@@ -202,26 +188,31 @@ const isHexBytes = (value: unknown, length?: number): value is Hex =>
 /**
  * Whether `signature` is `account`'s root signature, on `chainId`, of the
  * typed data whose EIP-712 hash is `hash`, made by the passkey `publicKey`
- * at Slice ID's origin. It answers true for one layout only, the one the
- * root signs typed data in (`signKernelTypedData`):
+ * at Slice ID's origin under the root configuration `configuration`. It
+ * answers true for one layout only, the one the root signs typed data in
+ * (`signKernelTypedData`):
  *
- * `0x00 ‖ assertion ‖ APP_DOMAIN_SEPARATOR ‖ contents ‖ contentsDescription ‖
+ * `0x00 ‖ approval ‖ APP_DOMAIN_SEPARATOR ‖ contents ‖ contentsDescription ‖
  * uint16(contentsDescription.length)`
  *
  * 1. the tail is in its one encoding (`readKernelTypedDataSignTail`), and
  *    its domain separator and contents hash to `hash`;
- * 2. the assertion is in the WebAuthn modules' one ABI encoding, with
- *    nothing after it (its verifier flag, which no key signs, is either);
- * 3. the assertion is that passkey's (`verifySliceWalletRootAssertion`) over
- *    Kernel's `TypedDataSign` hash of the tail for this account and chain
- *    (`getKernelTypedDataSignHash`, which the signer signs).
+ * 2. the approval is a packed passkey approval in its one encoding;
+ * 3. it is that passkey's (`verifySliceWalletPasskeyApproval`) of
+ *    WeightedValidator's message challenge: Kernel's `TypedDataSign` hash of
+ *    the tail for this account and chain (`getKernelTypedDataSignHash`)
+ *    under `configuration`.
+ *
+ * The signature does not carry the configuration it was signed under: the
+ * caller names the one it checks, from what it knows of the account (the
+ * passkey's creation, a target's salt).
  *
  * It answers false for anything else, malformed input included: a device's
  * or any other permission's signature, a message's (Kernel's `PersonalSign`,
  * which has no tail), a `TypedDataSign` signed without the chain id, a
  * signature still inside an ERC-6492 wrapper
  * (`parseSliceWalletAccountSignature` takes it out), and another account,
- * chain, hash, origin or key.
+ * chain, hash, origin, key or configuration.
  *
  * It reads no chain: whether that passkey is the account's root there is
  * the caller's to establish.
@@ -229,6 +220,7 @@ const isHexBytes = (value: unknown, length?: number): value is Hex =>
 export const verifySliceWalletRootSignature = ({
   account,
   chainId,
+  configuration,
   hash,
   idOrigin,
   publicKey,
@@ -236,6 +228,8 @@ export const verifySliceWalletRootSignature = ({
 }: {
   account: Address
   chainId: number
+  /** The root configuration hash the approval was signed under. */
+  configuration: Hex
   /** What the account is asked about: `isValidSignature`'s first argument. */
   hash: Hex
   idOrigin: string
@@ -249,6 +243,7 @@ export const verifySliceWalletRootSignature = ({
       !isAddress(account) ||
       !Number.isSafeInteger(chainId) ||
       chainId <= 0 ||
+      !isHexBytes(configuration, 32) ||
       !isHexBytes(hash, 32) ||
       !isHexBytes(publicKey, 65) ||
       !publicKey.startsWith("0x04") ||
@@ -265,29 +260,90 @@ export const verifySliceWalletRootSignature = ({
         hash.toLowerCase()
     )
       return false
-    const assertion = slice(rootSignature, 1)
-    const decoded = decodeSliceWalletWebAuthnAssertion(assertion)
-    if (
-      encodeAbiParameters(webAuthnAssertionParameters, [
-        decoded.authenticatorData,
-        decoded.clientDataJSON,
-        decoded.responseTypeLocation,
-        decoded.r,
-        decoded.s,
-        decoded.usePrecompiled
-      ]) !== assertion
-    )
-      return false
-    return verifySliceWalletRootAssertion({
-      authorizationSignature: assertion,
-      challenge: getKernelTypedDataSignHash({ account, chainId, ...tail }),
+    return verifySliceWalletPasskeyApproval({
+      approval: slice(rootSignature, 1),
+      challenge: getSliceWalletRootMessageApprovalHash({
+        configuration,
+        hash: getKernelTypedDataSignHash({ account, chainId, ...tail }),
+        validator: sliceWalletKernelAddresses.weightedValidator
+      }),
       idOrigin,
-      rootCredential: { publicKey }
+      publicKey
     })
   } catch {
-    // Bytes that decode as no assertion, or an origin that is none, verify
+    // Bytes that decode as no approval, or an origin that is none, verify
     // nothing.
     return false
+  }
+}
+
+/**
+ * The passkey a root's typed-data signature names, as its compressed P-256
+ * key, or null: the signature is in the root's one typed-data layout (as
+ * `verifySliceWalletRootSignature` reads it) over `hash`, and its approval
+ * was made at `idOrigin` (a `webauthn.get` of that origin, not cross-origin,
+ * its authenticator data naming that origin's host, with user presence and
+ * verification) with a low `s`.
+ *
+ * It does not check the approval's P-256 signature: that signs a challenge
+ * bound to the root's configuration hash, which the signature does not
+ * carry. Read it only from a signature a chain took (`isValidSignature`
+ * under the root it held, which checks the signature and that the key is an
+ * owner): only then does it tell which passkey signed. With the
+ * configuration in hand, `verifySliceWalletRootSignature` checks it all.
+ */
+export const readSliceWalletRootSignatureKey = ({
+  hash,
+  idOrigin,
+  signature
+}: {
+  /** What the account was asked about: `isValidSignature`'s first argument. */
+  hash: Hex
+  idOrigin: string
+  /** The account's own signature, out of any ERC-6492 wrapper. */
+  signature: Hex
+}): Hex | null => {
+  try {
+    if (!isHexBytes(hash, 32) || !isHexBytes(signature)) return null
+    const read = readKernelTypedDataSignTail(signature)
+    if (read === null) return null
+    const { signature: rootSignature, ...tail } = read
+    if (
+      size(rootSignature) < 2 ||
+      slice(rootSignature, 0, 1) !== rootSignatureType ||
+      keccak256(concat(["0x1901", tail.appDomainSeparator, tail.contents])) !==
+        hash.toLowerCase()
+    )
+      return null
+    const approval = decodeSliceWalletPasskeyApproval(slice(rootSignature, 1))
+    if (
+      approval.r <= 0n ||
+      approval.r >= p256Order ||
+      approval.s <= 0n ||
+      approval.s > p256Order / 2n
+    )
+      return null
+    // The client data around a challenge: every field after it is signed.
+    const clientData = JSON.parse(
+      `{"type":"webauthn.get","challenge":"${"A".repeat(43)}${approval.clientDataTail}`
+    ) as { crossOrigin?: unknown; origin?: unknown; type?: unknown }
+    const origin = new URL(idOrigin).origin
+    const authenticatorData = hexToBytes(approval.authenticatorData)
+    const flags = authenticatorData[32] ?? 0
+    return clientData.type === "webauthn.get" &&
+      clientData.origin === origin &&
+      clientData.crossOrigin !== true &&
+      authenticatorData.length >= 37 &&
+      bytesToHex(authenticatorData.slice(0, 32)) ===
+        sha256(stringToHex(new URL(origin).hostname)) &&
+      (flags & 0x01) !== 0 &&
+      (flags & 0x04) !== 0
+      ? (approval.publicKey.toLowerCase() as Hex)
+      : null
+  } catch {
+    // Bytes that decode as no approval, or an origin that is none, name no
+    // passkey.
+    return null
   }
 }
 

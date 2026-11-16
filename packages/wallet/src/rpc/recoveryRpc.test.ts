@@ -85,7 +85,7 @@ describe("recovery transactions through Slice's RPC", () => {
     const packages = [
       {
         internalData: "0x",
-        module: sliceWalletKernelAddresses.webAuthnRootValidator,
+        module: sliceWalletKernelAddresses.weightedValidator,
         moduleData: "0x1234",
         moduleType: 1n
       }
@@ -175,7 +175,7 @@ describe("recovery transactions through Slice's RPC", () => {
     // A deploy with more packages than a Slice account's creation.
     const install = {
       internalData: "0x" as const,
-      module: sliceWalletKernelAddresses.webAuthnRootValidator,
+      module: sliceWalletKernelAddresses.weightedValidator,
       moduleData: "0x1234" as const,
       moduleType: 1n
     }

@@ -171,7 +171,7 @@ export const getSliceWalletSimulationBlockGasLimit = (
 
 export const getSliceWalletSimulationValidatorAddresses = (nonce: bigint) => {
   if (isKernelRootValidationNonce(nonce)) {
-    return [sliceWalletKernelAddresses.webAuthnRootValidator] as const
+    return [sliceWalletKernelAddresses.weightedValidator] as const
   }
   const { validationMode, validationType } = getKernelNonceValidation(nonce)
   // A permission's own operation, an app grant's enabling one (0x08), or a

@@ -47,12 +47,19 @@ export type SliceWalletDeviceApproval = {
    */
   index: number
   /**
-   * The main passkey that signed it. The approval installs the device where
-   * that passkey is the account's root, which includes every chain where the
-   * account has no code if it was created with it.
+   * The root configuration hash it was signed under. The approval installs
+   * the device on every chain whose root holds that configuration, which
+   * includes every chain where the account has no code if it was signed
+   * under the creation's.
    */
+  configuration: Hex
+  /** The main passkey that signed it. */
   root: SliceWalletRegisteredRootCredential
-  /** The root's WebAuthn assertion over the approval's typed data. */
+  /**
+   * The main passkey's packed approval of the install digest under
+   * `configuration` (`getSliceWalletDeviceApprovalChallenge`), as the root
+   * validator checks it.
+   */
   signature: Hex
 }
 
@@ -90,11 +97,17 @@ export type SliceWalletDeviceState = {
   installed: boolean
   permissionId: Hex
   /**
-   * The passkey the chain's root validator keeps for the account, as an
-   * uncompressed P-256 key. Null where the account has no code (its root is
-   * then the one it is created with) or its root is not a passkey.
+   * The configuration hash of the account's root on the chain. Null where
+   * the account has no code (its root is then the one it is created with)
+   * or Kernel's root is not WeightedValidator.
    */
-  rootPublicKey: Hex | null
+  rootConfiguration: Hex | null
+  /**
+   * The owner holding the account's root alone on the chain (a passkey's
+   * `getSliceWalletP256SignerId`), or null where it has no code, several
+   * owners or another root.
+   */
+  rootOwner: Address | null
 }
 
 /**

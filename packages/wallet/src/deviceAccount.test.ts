@@ -22,7 +22,7 @@ import {
   createSliceWalletDeviceKernelAccount,
   SliceWalletDeviceUnavailableError
 } from "./deviceAccount"
-import { buildSliceWalletDeviceApprovalTypedData } from "./deviceApproval"
+import { getSliceWalletDeviceApprovalChallenge } from "./deviceApproval"
 import { buildSliceWalletDeviceSignInProof } from "./deviceSignInProof"
 import { toSliceWalletDeviceSigner } from "./deviceValidator"
 import {
@@ -48,8 +48,13 @@ import {
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import { withUndeployedSliceFactories } from "./protocol/test/undeployedSliceFactories"
+import {
+  getSliceWalletRootConfigurationHash,
+  sliceWalletRootCreationSalt
+} from "./protocol/weightedRoot"
 import { getSliceWalletRegisteredKernelAccountAddress } from "./rootValidator"
 import { createDeviceChain, type DeviceChainState } from "./test/deviceChain"
+import { signTestPasskeyApproval } from "./test/passkeyApproval"
 import type { SliceWalletDeviceApproval } from "./types/device"
 
 /**
@@ -112,17 +117,25 @@ const createFixture = async (chain: Chain = localChain) => {
     }),
     credential
   })
+  // The creation's root: the root passkey under the creation salt.
+  const configuration = getSliceWalletRootConfigurationHash({
+    publicKey: rootCredential.publicKey,
+    salt: sliceWalletRootCreationSalt
+  })
   const approval: SliceWalletDeviceApproval = {
+    configuration,
     index: 0,
     root: rootCredential,
-    signature: await encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId,
-      challenge: hashTypedData(
-        buildSliceWalletDeviceApprovalTypedData({ account, credential })
-      ),
+    signature: await signTestPasskeyApproval({
+      challenge: getSliceWalletDeviceApprovalChallenge({
+        account,
+        approvalIndex: 0,
+        configuration,
+        credential
+      }),
       key: rootKey.privateKey,
       origin: idOrigin,
-      rpId: "id.slice.so"
+      publicKey: rootKey.publicKeyHex
     })
   }
   const permission = getSliceWalletDevicePermissionData(credential)
@@ -347,7 +360,7 @@ describe("a device passkey's account", () => {
     // The account's creation state: its root passkey, at its index.
     expect(creation.args).toEqual([deviceAccount.initialPackages as never, 0n])
     expect(creation.args?.[0]?.[0]?.module).toBe(
-      sliceWalletKernelAddresses.webAuthnRootValidator
+      sliceWalletKernelAddresses.weightedValidator
     )
   })
 
@@ -763,7 +776,7 @@ describe("a device passkey's signature for the account", () => {
         "No Slice bootstrap factory is provisioned on chain 8453, so this passkey cannot sign for an account that has no code there."
       )
     )
-    // An approval whose signature is no passkey assertion.
+    // An approval whose signature is no passkey approval.
     await expectThrown(
       (
         await local.create(
@@ -771,7 +784,7 @@ describe("a device passkey's signature for the account", () => {
           { approval: { ...local.approval, signature: "0x1234" } }
         )
       ).deviceAccount,
-      "not a passkey assertion"
+      "not a passkey approval"
     )
     expect(local.signed).toEqual([])
     expect(onBase.signed).toEqual([])
@@ -815,19 +828,24 @@ describe("a device passkey's signature for the account", () => {
       { deployed: true, root: `0x04${"07".repeat(64)}` },
       "approval_of_another_root"
     )
-    // No code: the approval must be the creation root's.
+    // No code: the approval must be signed under the creation's root.
     await expectUnavailable(
       { deployed: false, root },
       "approval_of_another_root",
       {
         approval: {
           ...fixture.approval,
-          root: {
-            credentialIdHash: `0x${"bb".repeat(32)}`,
-            publicKey: `0x04${"07".repeat(64)}`
-          }
+          configuration: getSliceWalletRootConfigurationHash({
+            publicKey: `0x04${"07".repeat(64)}`,
+            salt: sliceWalletRootCreationSalt
+          })
         }
       }
+    )
+    // The same passkey's root, under another salt than the chain's.
+    await expectUnavailable(
+      { deployed: true, root, rootSalt: `0x${"5a".repeat(32)}` },
+      "approval_of_another_root"
     )
     expect(fixture.signed).toEqual([])
   })

@@ -27,7 +27,8 @@ const request: SliceWalletRecoveryRequest = {
   permissionId,
   replacement: {
     credentialIdHash: `0x${"11".repeat(32)}`,
-    publicKey: `0x04${"22".repeat(64)}`
+    publicKey: `0x04${"22".repeat(64)}`,
+    salt: `0x${"5a".repeat(32)}`
   }
 }
 const approve = (signer: typeof bob) =>

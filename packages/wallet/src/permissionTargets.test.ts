@@ -30,7 +30,7 @@ import {
 import {
   kernelCallPolicyPermissionsAbiParameter,
   kernelValidationManagementAbi,
-  kernelWebAuthnValidatorLifecycleAbi
+  kernelValidatorLifecycleAbi
 } from "./protocol/kernel/abi"
 import { encodeSliceWalletPermissionInstallCall } from "./protocol/permission"
 import {
@@ -105,9 +105,9 @@ const recoveryExceptions: readonly Rule[] = [
     selector: toFunctionSelector("createProposal(bytes32,bytes,uint256)"),
     target: manifest.contracts.timelockPolicy.address
   },
-  ...kernelWebAuthnValidatorLifecycleAbi.map((item) => ({
+  ...kernelValidatorLifecycleAbi.map((item) => ({
     selector: toFunctionSelector(item),
-    target: manifest.contracts.webAuthnRootValidator.address
+    target: manifest.contracts.weightedValidator.address
   }))
 ]
 

@@ -1,5 +1,5 @@
 import type { Address, Hex } from "viem"
-import { parseSliceWalletUncompressedPublicKey } from "../rootValidator"
+import { isSliceWalletRootOwner } from "../protocol/weightedRoot"
 import type {
   SliceWalletRecoverySession,
   SliceWalletRecoverySessionCredential
@@ -18,24 +18,23 @@ const selectedAccount = (
   )
 
 /**
- * Whether the account's onchain root is the given passkey public key on every
- * chain `readRootPublicKeys` reads.
+ * Whether the given passkey holds the account's root alone on every chain
+ * `readRoots` reads.
  */
 export const verifySliceWalletRecoveredRoot = async ({
   publicKey,
-  readRootPublicKeys
+  readRoots
 }: {
   publicKey: Hex
-  readRootPublicKeys: () => Promise<
-    readonly ({ x: bigint; y: bigint } | null)[]
-  >
+  readRoots: () => Promise<readonly ({ owner: Address | null } | null)[]>
 }) => {
-  const expected = parseSliceWalletUncompressedPublicKey(publicKey)
-  const roots = await readRootPublicKeys()
+  const roots = await readRoots()
   return (
     roots.length > 0 &&
     roots.every(
-      (root) => root !== null && root.x === expected.x && root.y === expected.y
+      (root) =>
+        root !== null &&
+        isSliceWalletRootOwner({ owner: root.owner, publicKey })
     )
   )
 }
@@ -87,16 +86,14 @@ export const readSliceWalletRecoveryCompletion = async ({
   accountIndex,
   invalidatedEpoch,
   readAuthorizationEpoch,
-  readRootPublicKeys,
+  readRoots,
   session
 }: {
   account: Address
   accountIndex: number
   invalidatedEpoch?: number
   readAuthorizationEpoch: () => Promise<number>
-  readRootPublicKeys: () => Promise<
-    readonly ({ x: bigint; y: bigint } | null)[]
-  >
+  readRoots: () => Promise<readonly ({ owner: Address | null } | null)[]>
   session: SliceWalletRecoverySession | null
 }) => {
   const checkpoint = selectedAccount(session, account, accountIndex)
@@ -113,7 +110,7 @@ export const readSliceWalletRecoveryCompletion = async ({
       ? false
       : verifySliceWalletRecoveredRoot({
           publicKey: verifiedKey,
-          readRootPublicKeys
+          readRoots
         }),
     savedEpoch === undefined ? null : readAuthorizationEpoch()
   ])

@@ -691,7 +691,7 @@ describe("exact wallet call simulation", () => {
       },
       calls: replayCalls,
       stateOverrides: {
-        [sliceWalletKernelAddresses.webAuthnRootValidator]: {
+        [sliceWalletKernelAddresses.weightedValidator]: {
           code: sliceWalletSimulationValidatorCode
         },
         [sliceWalletSimulationStaticCallProxy]: {
@@ -701,7 +701,7 @@ describe("exact wallet call simulation", () => {
     })
     const discoveryBlock = discoveryRequest.params[0].blockStateCalls[0]
     expect(discoveryBlock?.stateOverrides).toEqual({
-      [sliceWalletKernelAddresses.webAuthnRootValidator]: {
+      [sliceWalletKernelAddresses.weightedValidator]: {
         code: sliceWalletSimulationValidatorCode
       },
       [sliceWalletSimulationStaticCallProxy]: {

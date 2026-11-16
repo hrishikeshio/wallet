@@ -33,9 +33,16 @@ const nonce =
 const chainIds = [1, 10, 8453, 42_161]
 const replacement = {
   credentialIdHash: pad("0x01", { size: 32 }),
-  publicKey: `0x04${"11".repeat(64)}`
+  publicKey: `0x04${"11".repeat(64)}`,
+  salt: `0x${"5a".repeat(32)}`
 } as const
-const calls = buildRecoveryRotationCalls(replacement)
+const calls = buildRecoveryRotationCalls({
+  credential: {
+    credentialIdHash: replacement.credentialIdHash,
+    publicKey: replacement.publicKey
+  },
+  salt: replacement.salt
+})
 /** A request's two operations, built as the recovery runtime builds them. */
 const operationsOf = (
   request: { chainIds?: readonly number[]; nonce?: bigint } = {}

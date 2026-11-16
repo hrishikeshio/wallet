@@ -3,7 +3,7 @@ import { P256, PublicKey, WebAuthnP256 } from "ox"
 import {
   createPublicClient,
   custom,
-  encodeAbiParameters,
+  encodeFunctionResult,
   type Hex,
   hashTypedData
 } from "viem"
@@ -12,15 +12,15 @@ import { encodeSliceWalletWebAuthnAssertion } from "./p256"
 import { verifySliceWalletPermissionAuthorization } from "./protocol/authorization"
 import { createSliceCheckoutPolicyDescriptor } from "./protocol/execution/commerce/policies"
 import { prepareSliceWalletExecutionGrant } from "./protocol/execution/grant"
+import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import { buildSliceWalletPermissionEnableTypedData } from "./protocol/permission"
-import { parseSliceWalletUncompressedPublicKey } from "./rootValidator"
+import { sliceWalletWeightedValidatorAbi } from "./protocol/weightedRoot"
 
 describe("checkout limit enable authorization", () => {
   it("binds both complete limit values while the permission id stays unchanged", async () => {
     const account = "0x1111111111111111111111111111111111111111" as const
     const privateKey = P256.randomPrivateKey()
     const rootPublicKey = PublicKey.toHex(P256.getPublicKey({ privateKey }))
-    const root = parseSliceWalletUncompressedPublicKey(rootPublicKey)
     const rootCredential = {
       credentialIdHash: `0x${"22".repeat(32)}` as Hex,
       publicKey: rootPublicKey
@@ -30,11 +30,13 @@ describe("checkout limit enable authorization", () => {
       transport: custom({
         request: async ({ method }) => {
           if (method === "eth_getCode") return "0x6080604052"
+          // WeightedValidator's root: the root passkey alone.
           if (method === "eth_call")
-            return encodeAbiParameters(
-              [{ type: "uint256" }, { type: "uint256" }],
-              [root.x, root.y]
-            )
+            return encodeFunctionResult({
+              abi: sliceWalletWeightedValidatorAbi,
+              functionName: "weightedStorage",
+              result: [1, 1, getSliceWalletP256SignerId(rootPublicKey)]
+            })
           throw new Error(`Unexpected method ${method}`)
         }
       })

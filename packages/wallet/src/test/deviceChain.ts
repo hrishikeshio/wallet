@@ -17,11 +17,17 @@ import {
 import { base } from "viem/chains"
 import { sliceWalletKernelAddresses } from "../protocol/constants"
 import { kernelEntryPoint } from "../protocol/kernel"
+import { getSliceWalletP256SignerId } from "../protocol/p256Server"
+import {
+  getSliceWalletRootConfigurationHash,
+  sliceWalletRootCreationSalt
+} from "../protocol/weightedRoot"
 import type { SliceWalletPublicClient } from "../types/account"
 
 /**
  * The views a device state read calls, as the contracts declare them
- * (Kernel v4 c960b42, ZeroDev's WebAuthn modules, EntryPoint v0.9): written
+ * (Kernel v4 c960b42, WeightedValidator, the WebAuthn signer, EntryPoint
+ * v0.9): written
  * apart from the reader's own, so a test checks the reader against them.
  */
 const viewAbi = parseAbi([
@@ -31,7 +37,8 @@ const viewAbi = parseAbi([
   "function validNonceFrom() view returns (uint64)",
   "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
   "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
-  "function webAuthnValidatorStorage(address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)"
+  "function configurationHash(address kernel) view returns (bytes32)",
+  "function weightedStorage(address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)"
 ])
 
 const toCoordinates = (publicKey: Hex | null) => {
@@ -65,10 +72,12 @@ export type DeviceChainState = {
     signer?: Address
   } | null
   /**
-   * The key the WebAuthn root validator keeps for the account, or `other`
-   * for an account whose root is another validation.
+   * The passkey holding the account's root alone in WeightedValidator, or
+   * `other` for an account whose root is another validation.
    */
   root: Hex | "other"
+  /** The salt the root is installed under: the creation's unless given. */
+  rootSalt?: Hex
 }
 
 /**
@@ -113,10 +122,7 @@ export const createDeviceChain = ({
             "root",
             state.root === "other"
               ? `0x02${"ab".repeat(4)}${"00".repeat(16)}`
-              : concat([
-                  "0x01",
-                  sliceWalletKernelAddresses.webAuthnRootValidator
-                ])
+              : concat(["0x01", sliceWalletKernelAddresses.weightedValidator])
           )
         case "validationInfo":
           return result("validationInfo", {
@@ -150,19 +156,25 @@ export const createDeviceChain = ({
           throw new Error(`Unexpected account view: ${call.functionName}`)
       }
     }
-    if (
-      isAddressEqual(
-        target,
-        sliceWalletKernelAddresses.webAuthnRootValidator
-      ) &&
-      call.functionName === "webAuthnValidatorStorage"
-    ) {
-      return result(
-        "webAuthnValidatorStorage",
-        toCoordinates(
-          state.deployed && state.root !== "other" ? state.root : null
+    if (isAddressEqual(target, sliceWalletKernelAddresses.weightedValidator)) {
+      const root = state.deployed && state.root !== "other" ? state.root : null
+      if (call.functionName === "configurationHash")
+        return result(
+          "configurationHash",
+          root === null
+            ? `0x${"00".repeat(32)}`
+            : getSliceWalletRootConfigurationHash({
+                publicKey: root,
+                salt: state.rootSalt ?? sliceWalletRootCreationSalt
+              })
         )
-      )
+      if (call.functionName === "weightedStorage")
+        return result(
+          "weightedStorage",
+          root === null
+            ? [0, 0, zeroAddress]
+            : [1, 1, getSliceWalletP256SignerId(root)]
+        )
     }
     if (
       isAddressEqual(target, sliceWalletKernelAddresses.webAuthnSigner) &&

@@ -56,14 +56,20 @@ const createStorage = (initial?: string) => {
 const temporaryCredential = {
   credentialId: "temporary-recovery-credential",
   credentialIdHash: `0x${"44".repeat(32)}`,
-  credentialPublicKey: `0x04${"55".repeat(64)}`
+  credentialPublicKey: `0x04${"55".repeat(64)}`,
+  rootSalt: `0x${"5a".repeat(32)}`
 } as const
 
 /** A request as the runtime journals it: both operations, unsigned. */
 const createRequest = (
-  replacement: { credentialIdHash: `0x${string}`; publicKey: `0x${string}` } = {
+  replacement: {
+    credentialIdHash: `0x${string}`
+    publicKey: `0x${string}`
+    salt: `0x${string}`
+  } = {
     credentialIdHash: temporaryCredential.credentialIdHash,
-    publicKey: temporaryCredential.credentialPublicKey
+    publicKey: temporaryCredential.credentialPublicKey,
+    salt: temporaryCredential.rootSalt
   },
   {
     chainIds = [1, 8453],
@@ -284,7 +290,8 @@ describe("recovery session checkpoints", () => {
         createRequest(
           {
             credentialIdHash: `0x${"66".repeat(32)}`,
-            publicKey: `0x04${"77".repeat(64)}`
+            publicKey: `0x04${"77".repeat(64)}`,
+            salt: temporaryCredential.rootSalt
           },
           { chainIds: [8453] }
         )
@@ -454,7 +461,8 @@ describe("recovery session checkpoints", () => {
     })
     const replacement = {
       credentialIdHash: `0x${"77".repeat(32)}`,
-      publicKey: `0x04${"88".repeat(64)}`
+      publicKey: `0x04${"88".repeat(64)}`,
+      salt: `0x${"6b".repeat(32)}`
     } as const
     const replaced = checkpointSliceWalletRecoveryRequest({
       account,
@@ -462,7 +470,8 @@ describe("recovery session checkpoints", () => {
       credential: {
         credentialId: "another-passkey",
         credentialIdHash: replacement.credentialIdHash,
-        credentialPublicKey: replacement.publicKey
+        credentialPublicKey: replacement.publicKey,
+        rootSalt: replacement.salt
       },
       requests: [createRequest(replacement)],
       session: sibling,

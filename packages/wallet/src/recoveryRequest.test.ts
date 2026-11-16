@@ -74,7 +74,8 @@ const request: SliceWalletRecoveryRequest = {
   permissionId,
   replacement: {
     credentialIdHash: `0x${"11".repeat(32)}`,
-    publicKey: `0x04${"22".repeat(64)}`
+    publicKey: `0x04${"22".repeat(64)}`,
+    salt: `0x${"5a".repeat(32)}`
   }
 }
 const createProposalAbi = parseAbi([
@@ -97,8 +98,9 @@ describe("recovery request link", () => {
     expect(url.origin + url.pathname).toBe(
       "https://id.slice.so/recover/approve"
     )
-    // Short enough for a message or a QR code.
-    expect(url.hash.length).toBeLessThan(340)
+    // Short enough for a message or a QR code, the replacement's 32-byte
+    // root salt included.
+    expect(url.hash.length).toBeLessThan(360)
     expect(decodeSliceWalletRecoveryRequest(url.hash)).toEqual(request)
   })
 
@@ -153,7 +155,16 @@ describe("recovery request operations", () => {
     expect(
       decodeKernelCalls(operations.execution.userOperation.callData)
     ).toEqual(
-      buildRecoveryRotationCalls(request.replacement, { chainId: 8453 })
+      buildRecoveryRotationCalls(
+        {
+          credential: {
+            credentialIdHash: request.replacement.credentialIdHash,
+            publicKey: request.replacement.publicKey
+          },
+          salt: request.replacement.salt
+        },
+        { chainId: 8453 }
+      )
     )
     const [create] = decodeKernelCalls(
       operations.creation.userOperation.callData
@@ -779,11 +790,13 @@ describe("a recovery's finish", () => {
           nonce: signed.nonce.toString(),
           permissionId: request.permissionId
         }
-      ]
+      ],
+      rootSalt: `0x${"6b".repeat(32)}` as const
     }
     const replacement = {
       credentialIdHash: getSliceWalletCredentialIdHash(pending.credentialId),
-      publicKey: pending.credentialPublicKey
+      publicKey: pending.credentialPublicKey,
+      salt: pending.rootSalt
     }
     const { execution: forPending } = getSliceWalletRecoveryRequestOperations({
       ...request,

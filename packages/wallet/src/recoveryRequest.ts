@@ -152,7 +152,8 @@ const assertRequest = (request: SliceWalletRecoveryRequest) => {
   if (
     size(request.replacement.credentialIdHash) !== 32 ||
     size(request.replacement.publicKey) !== 65 ||
-    !request.replacement.publicKey.toLowerCase().startsWith("0x04")
+    !request.replacement.publicKey.toLowerCase().startsWith("0x04") ||
+    size(request.replacement.salt) !== 32
   )
     throw new Error("The recovery request's passkey is invalid.")
   const factoryVersion = stringToBytes(request.factoryVersion)
@@ -179,6 +180,7 @@ export const encodeSliceWalletRecoveryRequest = (
     uint(request.nonce, 32),
     request.replacement.credentialIdHash,
     request.replacement.publicKey,
+    request.replacement.salt,
     getAddress(request.finalizer),
     uint(request.chainIds.length, 1),
     ...request.chainIds.map((chainId) => uint(chainId, 8)),
@@ -214,6 +216,7 @@ export const decodeSliceWalletRecoveryRequest = (
     const nonce = read.uint(32)
     const credentialIdHash = read.hex(32)
     const publicKey = read.hex(65)
+    const salt = read.hex(32)
     const finalizer = getAddress(read.hex(20))
     const chainCount = Number(read.uint(1))
     const chainIds = Array.from({ length: chainCount }, () =>
@@ -234,7 +237,7 @@ export const decodeSliceWalletRecoveryRequest = (
       finalizer,
       nonce,
       permissionId,
-      replacement: { credentialIdHash, publicKey },
+      replacement: { credentialIdHash, publicKey, salt },
       ...(scopeCount === 0 ? {} : { scopeChainIds })
     }
   } catch {
@@ -261,8 +264,8 @@ export const getSliceWalletRecoveryRequestLink = ({
 }
 
 /**
- * The root rotation to `replacement`, the same calls on every chain, and the
- * guardian signer module they share.
+ * The root rotation to `replacement` under its salt, the same calls on every
+ * chain, and the guardian signer module they share.
  */
 const rebuildRotation = ({
   chainIds,
@@ -283,7 +286,16 @@ const rebuildRotation = ({
   const rotations = new Set(
     chainIds.map((chainId) =>
       encodeKernelCalls(
-        buildRecoveryRotationCalls(replacement, { chainId, factoryVersion })
+        buildRecoveryRotationCalls(
+          {
+            credential: {
+              credentialIdHash: replacement.credentialIdHash,
+              publicKey: replacement.publicKey
+            },
+            salt: replacement.salt
+          },
+          { chainId, factoryVersion }
+        )
       ).toLowerCase()
     )
   )
@@ -976,7 +988,8 @@ export const getSliceWalletPendingRecoveryFinish = ({
       },
       replacement: {
         credentialIdHash: getSliceWalletCredentialIdHash(pending.credentialId),
-        publicKey: pending.credentialPublicKey
+        publicKey: pending.credentialPublicKey,
+        salt: pending.rootSalt
       },
       userOperation
     })

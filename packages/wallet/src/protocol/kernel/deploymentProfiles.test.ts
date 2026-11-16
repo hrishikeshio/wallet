@@ -59,7 +59,7 @@ describe("Slice Wallet deployment profiles", () => {
       deployment.manifest.contracts.kernelImplementation.address
     )
     expect(deployment.rootValidator).toBe(
-      deployment.manifest.contracts.webAuthnRootValidator.address
+      deployment.manifest.contracts.weightedValidator.address
     )
     expect(deployment.entryPoint.address).toBe(
       deployment.manifest.contracts.entryPoint.address

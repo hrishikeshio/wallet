@@ -15,7 +15,6 @@ import type {
   SliceWalletAccountTargetCall,
   SliceWalletAccountTargetRow
 } from "../protocol/types/accountTarget"
-import { buildRecoveryRotationCalls } from "../recovery"
 import { getSliceWalletRotationNonceKey } from "../rotation/operation"
 import type {
   SliceWalletRelayChainRefusal,
@@ -51,6 +50,7 @@ import {
   phone,
   readState,
   recovery,
+  rotationTo,
   rowOf,
   spare,
   storedRow,
@@ -708,7 +708,7 @@ describe("an approved passkey", () => {
     ).toEqual(["install"])
     // After the main passkey changed there, the later one's approval counts.
     const rotated = chainWith()
-    if (!rotated.execute(buildRecoveryRotationCalls(credentialOf(laterMain))))
+    if (!rotated.execute(rotationTo(laterMain)))
       throw new Error("The root was not replaced.")
     expect(await planOn(rotated, { install, passkeys })).toMatchObject({
       steps: [{ approval: phoneByLater }]
@@ -766,7 +766,7 @@ describe("a chain after the main passkey changed", () => {
       target: promotion
     })
   const whole = [
-    ...buildRecoveryRotationCalls(credentialOf(laterMain)).map((call) => ({
+    ...rotationTo(laterMain).map((call) => ({
       ...call,
       value: 0n
     })),
@@ -887,7 +887,7 @@ describe("a chain after the main passkey changed", () => {
     // recovered the account there): nobody but the target's main passkey
     // applies anything.
     const recovered = chainWith([phone])
-    if (!recovered.execute(buildRecoveryRotationCalls(credentialOf(tablet))))
+    if (!recovered.execute(rotationTo(tablet)))
       throw new Error("The root was not replaced.")
     expect(await planOn(recovered, given)).toEqual(
       refusedWith("not_this_chains_change")
@@ -895,13 +895,13 @@ describe("a chain after the main passkey changed", () => {
     // Where the chain's root is the target's already, the phone's
     // operation is all the chain needs.
     const rotated = chainWith([phone])
-    if (!rotated.execute(buildRecoveryRotationCalls(credentialOf(laterMain))))
+    if (!rotated.execute(rotationTo(laterMain)))
       throw new Error("The root was not replaced.")
     expect(kinds(await planOn(rotated, given))).toEqual(["operation"])
     // And the target's main passkey itself sets the root on a recovered
     // chain that holds it as a device.
     const held = chainWith([laterMain])
-    if (!held.execute(buildRecoveryRotationCalls(credentialOf(tablet))))
+    if (!held.execute(rotationTo(tablet)))
       throw new Error("The root was not replaced.")
     expect(
       kinds(

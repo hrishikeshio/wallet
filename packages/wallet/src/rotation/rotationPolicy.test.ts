@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { type Address, encodeFunctionData, type Hex, numberToHex } from "viem"
+import {
+  type Address,
+  encodeAbiParameters,
+  encodeFunctionData,
+  type Hex,
+  numberToHex
+} from "viem"
 import { encodeKernelCalls } from "../kernel/execution"
 import {
   buildSliceWalletAccountTargetMarkerCalls,
@@ -31,13 +37,14 @@ import {
 } from "../protocol/kernel"
 import {
   kernelValidationManagementAbi,
-  kernelWebAuthnValidatorLifecycleAbi
+  kernelValidatorLifecycleAbi
 } from "../protocol/kernel/abi"
 import {
   createRecoveryPermission,
   createSliceWalletRecoveryKeyGuardians
 } from "../protocol/recovery"
 import type { SliceKernelPermissionData } from "../protocol/types/kernel"
+import { encodeSliceWalletRootInstallData } from "../protocol/weightedRoot"
 import {
   buildRecoveryProposalCall,
   getSliceWalletRecoveryNonceKey
@@ -81,20 +88,27 @@ const session: SliceKernelPermissionData = {
 const rootRotation = [
   {
     data: encodeFunctionData({
-      abi: kernelWebAuthnValidatorLifecycleAbi,
+      abi: kernelValidatorLifecycleAbi,
       args: ["0x"],
       functionName: "onUninstall"
     }),
-    to: sliceWalletKernelAddresses.webAuthnRootValidator,
+    to: sliceWalletKernelAddresses.weightedValidator,
     value: 0n
   },
   {
     data: encodeFunctionData({
-      abi: kernelWebAuthnValidatorLifecycleAbi,
-      args: [`0x${"11".repeat(96)}`],
+      abi: kernelValidatorLifecycleAbi,
+      // The new main passkey alone, under its salt: the only install data
+      // the rule takes.
+      args: [
+        encodeSliceWalletRootInstallData({
+          publicKey: `0x04${"22".repeat(64)}`,
+          salt: `0x${"5a".repeat(32)}`
+        })
+      ],
       functionName: "onInstall"
     }),
-    to: sliceWalletKernelAddresses.webAuthnRootValidator,
+    to: sliceWalletKernelAddresses.weightedValidator,
     value: 0n
   }
 ]
@@ -204,6 +218,30 @@ describe("replayable rotation nonces", () => {
 describe("replayable rotation admission", () => {
   test("accepts root rotation, recovery and device changes, and cancellation", () => {
     expect(accepts(rootRotation)).toBe(true)
+    // A root install that isn't one passkey alone under a salt is refused.
+    const [uninstall] = rootRotation
+    if (uninstall === undefined) throw new Error("Expected the uninstall.")
+    for (const data of [
+      `0x${"11".repeat(96)}`,
+      encodeAbiParameters(
+        [{ type: "address[]" }, { type: "uint24[]" }, { type: "uint24" }],
+        [[`0x${"33".repeat(20)}`], [1], 1]
+      )
+    ] as const)
+      expect(
+        accepts([
+          uninstall,
+          {
+            data: encodeFunctionData({
+              abi: kernelValidatorLifecycleAbi,
+              args: [data],
+              functionName: "onInstall"
+            }),
+            to: sliceWalletKernelAddresses.weightedValidator,
+            value: 0n
+          }
+        ])
+      ).toBe(false)
     expect(accepts([install(recovery)])).toBe(true)
     expect(
       accepts([

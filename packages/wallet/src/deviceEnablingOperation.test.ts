@@ -31,7 +31,7 @@ import {
 } from "./protocol/execution"
 import {
   getSliceWalletChainPolicy,
-  sliceKernelWebAuthnValidatorAddress,
+  sliceKernelRootValidatorAddress,
   sliceWalletKernelAddresses
 } from "./protocol/index"
 import {
@@ -155,7 +155,7 @@ const deployment = getKernelStakerFactoryArgs({
       [
         {
           internalData: "0x",
-          module: sliceKernelWebAuthnValidatorAddress,
+          module: sliceKernelRootValidatorAddress,
           moduleData: "0x1234",
           moduleType: 1n
         }
@@ -257,7 +257,7 @@ describe("a device passkey's enabling operation, as a relay reads it", () => {
             ...packages,
             {
               internalData: "0x",
-              module: sliceKernelWebAuthnValidatorAddress,
+              module: sliceKernelRootValidatorAddress,
               moduleData: "0x1234",
               moduleType: 1n
             }
@@ -272,7 +272,7 @@ describe("a device passkey's enabling operation, as a relay reads it", () => {
           packages: [
             {
               internalData: "0x",
-              module: sliceKernelWebAuthnValidatorAddress,
+              module: sliceKernelRootValidatorAddress,
               moduleData: "0x1234",
               moduleType: 1n
             }
@@ -354,7 +354,7 @@ describe("a device passkey's enabling operation, as a relay reads it", () => {
         nonce: numberToHex(
           (0x0cn << 248n) |
             (0x01n << 240n) |
-            (BigInt(sliceKernelWebAuthnValidatorAddress) << 80n)
+            (BigInt(sliceKernelRootValidatorAddress) << 80n)
         )
       }
     ]

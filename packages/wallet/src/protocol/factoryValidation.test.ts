@@ -3,6 +3,7 @@ import {
   type Address,
   createPublicClient,
   encodeFunctionData,
+  getAddress,
   type Hex,
   http
 } from "viem"
@@ -14,12 +15,14 @@ import {
   getSliceWalletUserOperationFactoryArgs
 } from "./factoryValidation"
 import { decodeKernelStakerFactoryArgs } from "./kernel/factory"
+import { getSliceWalletP256SignerId } from "./p256Server"
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians
 } from "./recovery"
 import { withUndeployedSliceFactories } from "./test/undeployedSliceFactories"
 import type { SliceWalletRegisteredRootCredential } from "./types/account"
+import { encodeSliceWalletRootInstallData } from "./weightedRoot"
 
 const kernelFactoryAbi = [
   {
@@ -57,7 +60,7 @@ const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(recoverySigner)
 const recovery = await buildRecoveryPermissionInitConfig({ recoveryGuardians })
 const rootInstall = {
   internalData: "0x" as Hex,
-  module: sliceWalletKernelAddresses.webAuthnRootValidator,
+  module: sliceWalletKernelAddresses.weightedValidator,
   moduleData: encodeSliceWalletRootValidatorData(credential),
   moduleType: 1n
 }
@@ -65,17 +68,19 @@ const rootInstall = {
 const createFactoryData = ({
   accountIndex = 0,
   recoveryInstalls = recovery.initConfig.length,
-  rootModule = sliceWalletKernelAddresses.webAuthnRootValidator
+  rootData = rootInstall.moduleData,
+  rootModule = sliceWalletKernelAddresses.weightedValidator
 }: {
   accountIndex?: number
   recoveryInstalls?: number
+  rootData?: Hex
   rootModule?: Address
 } = {}) =>
   encodeFunctionData({
     abi: kernelFactoryAbi,
     args: [
       [
-        { ...rootInstall, module: rootModule },
+        { ...rootInstall, module: rootModule, moduleData: rootData },
         ...recovery.initConfig.slice(0, recoveryInstalls)
       ],
       BigInt(accountIndex)
@@ -91,12 +96,12 @@ describe("Slice Wallet counterfactual factory validation", () => {
         factory: sliceWalletKernelAddresses.factory,
         factoryData: createFactoryData({ accountIndex })
       })
+      // The creation names its passkey by owner id only.
       expect(result).toMatchObject({
         accountIndex,
-        credentialIdHash: credential.credentialIdHash,
-        publicKey: credential.publicKey,
         recoveryGuardians,
-        recoveryPermissionId: recovery.permissionId
+        recoveryPermissionId: recovery.permissionId,
+        rootOwner: getAddress(getSliceWalletP256SignerId(credential.publicKey))
       })
       expect(result.initConfig).toEqual([...recovery.initConfig])
     }
@@ -110,11 +115,10 @@ describe("Slice Wallet counterfactual factory validation", () => {
     })
     expect(result).toMatchObject({
       accountIndex: 3,
-      credentialIdHash: credential.credentialIdHash,
       initConfig: [],
-      publicKey: credential.publicKey,
       recoveryGuardians: null,
-      recoveryPermissionId: null
+      recoveryPermissionId: null,
+      rootOwner: getAddress(getSliceWalletP256SignerId(credential.publicKey))
     })
   })
 
@@ -134,6 +138,19 @@ describe("Slice Wallet counterfactual factory validation", () => {
         client,
         factory: sliceWalletKernelAddresses.factory,
         factoryData: createFactoryData({ rootModule: foreign })
+      })
+    ).rejects.toThrow("canonical Slice root")
+    // A root under any salt but the creation's is no account's creation.
+    await expect(
+      assertSliceWalletFactoryArgs({
+        client,
+        factory: sliceWalletKernelAddresses.factory,
+        factoryData: createFactoryData({
+          rootData: encodeSliceWalletRootInstallData({
+            publicKey: credential.publicKey,
+            salt: `0x${"01".repeat(32)}`
+          })
+        })
       })
     ).rejects.toThrow("canonical Slice root")
     for (const recoveryInstalls of [1, 2]) {

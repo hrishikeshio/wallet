@@ -37,7 +37,8 @@ const finish: SliceWalletRecoveryFinish = {
     1n,
   replacement: {
     credentialIdHash: `0x${"11".repeat(32)}`,
-    publicKey: `0x04${"22".repeat(64)}`
+    publicKey: `0x04${"22".repeat(64)}`,
+    salt: `0x${"5a".repeat(32)}`
   },
   signature: encodeKernelPermissionSignature({
     policySignatures: ["0x", "0x"],
@@ -200,7 +201,7 @@ describe("compact recovery finishes", () => {
   it("removes ABI padding overhead without changing the exact signed operation", () => {
     const fragment = encodeSliceWalletRecoveryFinish(finish)
     expect(fragment.startsWith("SLF3-")).toBe(true)
-    expect(fragment.length).toBe(336)
+    expect(fragment.length).toBe(379)
     expect(decodeSliceWalletRecoveryFinish(`#${fragment}`)).toEqual(finish)
     expect(
       getSliceWalletRecoveryFinishOperation(

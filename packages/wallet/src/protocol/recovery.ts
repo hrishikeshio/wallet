@@ -15,7 +15,7 @@ import {
   zeroAddress
 } from "viem"
 import { sliceWalletKernelAddresses } from "./constants"
-import { kernelWebAuthnValidatorLifecycleAbi } from "./kernel/abi"
+import { kernelValidatorLifecycleAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
 import { getKernelPermissionInstalls } from "./kernel/permission"
 import type {
@@ -113,18 +113,14 @@ export const createRecoveryCallPolicy = ({
           {
             callType: "0x00",
             rules: [],
-            selector: toFunctionSelector(
-              kernelWebAuthnValidatorLifecycleAbi[1]
-            ),
+            selector: toFunctionSelector(kernelValidatorLifecycleAbi[1]),
             target: deployment.rootValidator,
             valueLimit: 0n
           },
           {
             callType: "0x00",
             rules: [],
-            selector: toFunctionSelector(
-              kernelWebAuthnValidatorLifecycleAbi[0]
-            ),
+            selector: toFunctionSelector(kernelValidatorLifecycleAbi[0]),
             target: deployment.rootValidator,
             valueLimit: 0n
           }

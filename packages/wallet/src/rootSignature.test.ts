@@ -23,10 +23,8 @@ import {
   signKernelPermissionTypedData,
   signKernelTypedData
 } from "./kernel/signatures"
-import {
-  encodeSliceWalletSyntheticWebAuthnSignature,
-  generateSliceWalletP256KeyPair
-} from "./p256"
+import { generateSliceWalletP256KeyPair } from "./p256"
+import { sliceWalletKernelAddresses } from "./protocol/constants"
 import { getKernelDomain } from "./protocol/kernel"
 import {
   encodeKernelTypedDataSignTail,
@@ -34,12 +32,20 @@ import {
   readKernelTypedDataSignTail
 } from "./protocol/kernel/typedDataSign"
 import type { SliceKernelValidator } from "./protocol/types/kernel"
+import {
+  compressSliceWalletP256PublicKey,
+  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootMessageApprovalHash,
+  sliceWalletRootCreationSalt
+} from "./protocol/weightedRoot"
 import { createSliceWalletRegisteredKernelAccount } from "./rootValidator"
 import {
   parseSliceWalletAccountSignature,
+  readSliceWalletRootSignatureKey,
   verifySliceWalletRootSignature
 } from "./server"
 import { createDeviceChain } from "./test/deviceChain"
+import { signTestPasskeyApproval } from "./test/passkeyApproval"
 
 /** Local development's chain, where the manifest names the bootstrap factory. */
 const localChain = {
@@ -143,22 +149,32 @@ const createFixture = async () => {
     credentialIdHash: `0x${"aa".repeat(32)}`,
     publicKey: rootKey.publicKeyHex
   } as const
-  /** The passkey's assertion over `challenge`, as the WebAuthn modules take it. */
-  const assertOver = (
-    challenge: Hex,
+  /** The root's configuration: the passkey the account was created with. */
+  const configuration = getSliceWalletRootConfigurationHash({
+    publicKey: credential.publicKey,
+    salt: sliceWalletRootCreationSalt
+  })
+  /**
+   * The passkey's packed approval of Kernel's `hash` as a message, under
+   * the root's configuration, as WeightedValidator takes it.
+   */
+  const approveOver = (
+    hash: Hex,
     {
       key = rootKey.privateKey,
       origin = idOrigin,
-      usePrecompiled = false
-    }: { key?: CryptoKey; origin?: string; usePrecompiled?: boolean } = {}
+      under = configuration
+    }: { key?: CryptoKey; origin?: string; under?: Hex } = {}
   ) =>
-    encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId,
-      challenge,
+    signTestPasskeyApproval({
+      challenge: getSliceWalletRootMessageApprovalHash({
+        configuration: under,
+        hash,
+        validator: sliceWalletKernelAddresses.weightedValidator
+      }),
       key,
       origin,
-      rpId: new URL(origin).hostname,
-      usePrecompiled
+      publicKey: credential.publicKey
     })
   const createAccount = ({
     chain = localChain,
@@ -180,7 +196,7 @@ const createFixture = async () => {
       }).client,
       credential,
       rootSigner: (hash) =>
-        assertOver(hash, {
+        approveOver(hash, {
           ...(key === undefined ? {} : { key }),
           ...(origin === undefined ? {} : { origin })
         })
@@ -199,6 +215,7 @@ const createFixture = async () => {
     verifySliceWalletRootSignature({
       account,
       chainId,
+      configuration,
       hash,
       idOrigin,
       publicKey: credential.publicKey,
@@ -207,7 +224,8 @@ const createFixture = async () => {
     })
   return {
     account,
-    assertOver,
+    approveOver,
+    configuration,
     contents,
     createAccount,
     hash,
@@ -224,7 +242,7 @@ const createFixture = async () => {
 
 describe("a root's typed-data signature, checked with no chain", () => {
   test("verifies for the passkey that signed, in both contents modes", async () => {
-    const { account, publicKey, root, signature, verify } =
+    const { account, configuration, publicKey, root, signature, verify } =
       await createFixture()
     expect(verify()).toBe(true)
     expect(readKernelTypedDataSignTail(signature)).toMatchObject({
@@ -238,6 +256,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
       verifySliceWalletRootSignature({
         account,
         chainId,
+        configuration,
         hash: hashTypedData(grant),
         idOrigin,
         publicKey,
@@ -366,6 +385,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
       verifySliceWalletRootSignature({
         account: "0x1111111111111111111111111111111111111111",
         chainId: base.id,
+        configuration: zeroHash,
         hash: keccak256(
           concat([
             "0x1901",
@@ -381,7 +401,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
   })
 
   test("an undeployed account's signature is the same, inside an ERC-6492 wrapper the caller takes off", async () => {
-    const { createAccount, publicKey } = await createFixture()
+    const { configuration, createAccount, publicKey } = await createFixture()
     for (const chain of [localChain, base]) {
       const undeployed = await createAccount({ chain, deployed: false })
       const account = undeployed.address
@@ -389,6 +409,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
       const given = {
         account,
         chainId: chain.id,
+        configuration,
         hash: hashTypedData(permit),
         idOrigin,
         publicKey
@@ -427,10 +448,19 @@ describe("a root's typed-data signature, checked with no chain", () => {
     }
   })
 
-  test("refuses another key, account, chain, digest or origin", async () => {
+  test("refuses another key, account, chain, digest, origin or configuration", async () => {
     const { account, createAccount, otherKey, permit, verify } =
       await createFixture()
     expect(verify({ publicKey: otherKey.publicKeyHex })).toBe(false)
+    // The same passkey under another salt is another root.
+    expect(
+      verify({
+        configuration: getSliceWalletRootConfigurationHash({
+          publicKey: otherKey.publicKeyHex,
+          salt: sliceWalletRootCreationSalt
+        })
+      })
+    ).toBe(false)
     expect(
       verify({ account: "0x1111111111111111111111111111111111111111" })
     ).toBe(false)
@@ -451,10 +481,10 @@ describe("a root's typed-data signature, checked with no chain", () => {
   })
 
   test("refuses a device's, a validator's and a message's signature", async () => {
-    const { account, assertOver, contents, hash, permit, signed, verify } =
+    const { account, approveOver, contents, hash, permit, signed, verify } =
       await createFixture()
     const tail = encodeKernelTypedDataSignTail(contents)
-    const assertion = await assertOver(signed)
+    const assertion = await approveOver(signed)
     expect(verify({ signature: concat(["0x00", assertion, tail]) })).toBe(true)
 
     // The same passkey as a permission's signer: only the kind differs.
@@ -475,7 +505,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
               )
                 throw new Error("Expected a raw hash.")
               expect(message.raw).toBe(signed)
-              return assertOver(message.raw)
+              return approveOver(message.raw)
             }
           },
           address: key.address,
@@ -509,7 +539,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
       message: { raw: hash },
       validator: validatorOf(async (challenge) => {
         expect(challenge).toBe(personalSign)
-        return assertOver(challenge)
+        return approveOver(challenge)
       })
     })
     expect(verify({ signature: message })).toBe(false)
@@ -517,7 +547,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
   })
 
   test("refuses a TypedDataSign signed for every chain", async () => {
-    const { account, assertOver, contents, permit, verify } =
+    const { account, approveOver, contents, permit, verify } =
       await createFixture()
     // Kernel also takes, in this layout, a `TypedDataSign` without the chain
     // id (`DenySignaturePolicyKernel.t.sol`, `ReplayableTypedDataSign`). The
@@ -547,7 +577,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
       verify({
         signature: concat([
           "0x00",
-          await assertOver(replayable),
+          await approveOver(replayable),
           encodeKernelTypedDataSignTail(contents)
         ])
       })
@@ -555,9 +585,9 @@ describe("a root's typed-data signature, checked with no chain", () => {
   })
 
   test("refuses every other spelling of the tail and of the assertion", async () => {
-    const { assertOver, contents, signature, signed, verify } =
+    const { approveOver, contents, signature, signed, verify } =
       await createFixture()
-    const assertion = await assertOver(signed)
+    const assertion = await approveOver(signed)
     const tailOf = (description: string, length = description.length) =>
       concat([
         contents.appDomainSeparator,
@@ -602,17 +632,6 @@ describe("a root's typed-data signature, checked with no chain", () => {
       false
     )
     expect(verify({ signature: tailOf(permitType) })).toBe(false)
-
-    // The verifier flag is the one part of the assertion no key signs: the
-    // WebAuthn modules take either, and so does this.
-    expect(
-      verify({
-        signature: withTail(tailOf(permitType)).replace(
-          assertion.slice(2),
-          (await assertOver(signed, { usePrecompiled: true })).slice(2)
-        ) as Hex
-      })
-    ).toBe(true)
   })
 
   test("refuses the signature with any one byte inverted", async () => {
@@ -625,7 +644,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
   })
 
   test("refuses a contents name Kernel refuses, and a tail with no type", async () => {
-    const { account, assertOver, contents, root, signed, verify } =
+    const { account, approveOver, contents, root, signed, verify } =
       await createFixture()
     // Kernel takes no name that starts with a lowercase letter.
     const lowercase = {
@@ -654,7 +673,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
       ])
       expect(readKernelTypedDataSignTail(tail)).toBeNull()
       expect(
-        verify({ signature: concat(["0x00", await assertOver(signed), tail]) })
+        verify({ signature: concat(["0x00", await approveOver(signed), tail]) })
       ).toBe(false)
     }
   })
@@ -680,7 +699,9 @@ describe("a root's typed-data signature, checked with no chain", () => {
       { chainId: 1.5 },
       { chainId: Number.NaN },
       { idOrigin: "not an origin" },
-      { idOrigin: "" }
+      { idOrigin: "" },
+      { configuration: "0x1234" },
+      { configuration: undefined }
     ] as unknown as Parameters<typeof verify>[0][]
     for (const given of malformed) expect(verify(given)).toBe(false)
     expect(verify()).toBe(true)
@@ -729,5 +750,39 @@ describe("a root's typed-data signature, checked with no chain", () => {
         "Kernel cannot check a signature of this typed data."
       )
     expect(asked).toBe(1)
+  })
+})
+
+describe("the passkey a root's typed-data signature names", () => {
+  test("is the key of its approval, at Slice ID's origin, over the hash asked", async () => {
+    const {
+      account,
+      createAccount,
+      hash,
+      otherKey,
+      permit,
+      publicKey,
+      signature
+    } = await createFixture()
+    const read = (
+      given: Partial<Parameters<typeof readSliceWalletRootSignatureKey>[0]> = {}
+    ) =>
+      readSliceWalletRootSignatureKey({ hash, idOrigin, signature, ...given })
+    expect(read()).toBe(compressSliceWalletP256PublicKey(publicKey))
+    // Another hash, origin, or layout names none.
+    expect(read({ hash: hashTypedData(grantOf(account)) })).toBeNull()
+    expect(read({ idOrigin: "https://id.example" })).toBeNull()
+    expect(read({ signature: slice(signature, 1) })).toBeNull()
+    expect(read({ signature: "0x" })).toBeNull()
+    // Made at another origin, it names none.
+    const elsewhere = await createAccount({ origin: "https://id.example" })
+    expect(
+      read({ signature: await elsewhere.signTypedData(permit) })
+    ).toBeNull()
+    // It names the key the approval carries; only a chain that took the
+    // signature says that key signed it.
+    expect(read()).not.toBe(
+      compressSliceWalletP256PublicKey(otherKey.publicKeyHex)
+    )
   })
 })

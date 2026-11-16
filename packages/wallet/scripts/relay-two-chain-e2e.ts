@@ -77,7 +77,6 @@ import {
   defineChain,
   encodeFunctionData,
   type Hex,
-  hashTypedData,
   http,
   isAddressEqual
 } from "viem"
@@ -94,7 +93,7 @@ import {
   selectSliceWalletAccountTargetRemoved
 } from "../src/accountTarget"
 import {
-  buildSliceWalletDeviceApprovalTypedData,
+  getSliceWalletDeviceApprovalChallenge,
   readSliceWalletDeviceState
 } from "../src/deviceApproval"
 import { encodeKernelCalls } from "../src/kernel/execution"
@@ -133,8 +132,15 @@ import {
 } from "../src/protocol/recoveryGuardians"
 import type {
   SliceWalletAccountTarget,
-  SliceWalletAccountTargetRow
+  SliceWalletAccountTargetRow,
+  SliceWalletAccountTargetSigner
 } from "../src/protocol/types/accountTarget"
+import {
+  createSliceWalletRootSalt,
+  getSliceWalletRootOperationApprovalHash,
+  sliceWalletRootCreationSalt,
+  toSliceWalletRootConfiguration
+} from "../src/protocol/weightedRoot"
 import {
   attachSliceWalletRecoverySignature,
   buildRecoveryCancelCall,
@@ -166,6 +172,7 @@ import {
   buildSliceWalletRelayTransactions,
   getSliceWalletRelayGasLimit
 } from "../src/relay/transactions"
+import { getSliceWalletRoot } from "../src/rootValidator"
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
 import {
   adaptSliceWalletReplayableSignature,
@@ -174,6 +181,7 @@ import {
   toSliceWalletReplayableViemUserOperation
 } from "../src/rotation/operation"
 import { readSliceWalletAccountState } from "../src/rotation/state"
+import { signTestPasskeyApproval } from "../src/test/passkeyApproval"
 import type { SliceWalletDeviceApproval } from "../src/types/device"
 import type {
   SliceWalletRecoveryStop,
@@ -267,6 +275,61 @@ const assertionOf = ({ key }: Passkey, challenge: Hex) =>
     usePrecompiled: false
   })
 
+/**
+ * The root configuration `by`'s approvals sign under: the one every chain
+ * holds, read from each (a chain without the account holds its creation's).
+ */
+const rootConfigurationOf = async (by: Passkey) => {
+  const configurations = new Set(
+    await Promise.all(
+      chains.map(async ({ chainId, client }) =>
+        toSliceWalletRootConfiguration({
+          publicKey: by.credential.publicKey,
+          read: (await getSliceWalletRoot({ account, chainId, client }))
+            .configuration
+        })
+      )
+    )
+  )
+  const [configuration, ...others] = configurations
+  if (configuration === undefined || others.length > 0)
+    return fail("the chains hold different root configurations.")
+  return configuration
+}
+/** `by`'s packed root approval of `challenge`, as the weighted modules take it. */
+const rootApprovalOf = ({ credential, key }: Passkey, challenge: Hex) =>
+  signTestPasskeyApproval({
+    challenge,
+    key,
+    origin: idOrigin,
+    publicKey: credential.publicKey
+  })
+/**
+ * `by`'s signature of a replayable operation's `hash`: a device's
+ * assertion, or the root's packed approval under every chain's root
+ * configuration.
+ */
+const replayableSignatureOf = async (
+  by: Passkey,
+  kind: "device" | "root",
+  hash: Hex
+) =>
+  kind === "root"
+    ? rootApprovalOf(
+        by,
+        getSliceWalletRootOperationApprovalHash({
+          chainId: chainA.chainId,
+          configuration: await rootConfigurationOf(by),
+          replayable: true,
+          userOperationHash: hash,
+          validator: sliceWalletKernelAddresses.weightedValidator
+        })
+      )
+    : encodeKernelPermissionSignature({
+        policySignatures: ["0x"],
+        signerSignature: await assertionOf(by, hash)
+      })
+
 // 1. The account: a main passkey and one guardian, on chain A only.
 const main = await newPasskey(0xa5)
 const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
@@ -345,17 +408,19 @@ let row: SliceWalletAccountTargetRow | null = null
 /** A device passkey a main passkey approves: one signature, no chain. */
 const addDevice = async (id: number, by = main) => {
   const device = await newPasskey(id)
+  const configuration = await rootConfigurationOf(by)
   const approval: SliceWalletDeviceApproval = {
+    configuration,
     index: 0,
     root: by.credential,
-    signature: await assertionOf(
+    signature: await rootApprovalOf(
       by,
-      hashTypedData(
-        buildSliceWalletDeviceApprovalTypedData({
-          account,
-          credential: device.credential
-        })
-      )
+      getSliceWalletDeviceApprovalChallenge({
+        account,
+        approvalIndex: 0,
+        configuration,
+        credential: device.credential
+      })
     )
   }
   rows.push({
@@ -684,22 +749,23 @@ const signChange = async ({
     signature: "0x",
     ...fields
   }
-  const assertion = await assertionOf(
-    by,
-    getSliceWalletReplayableOperationHash(unsigned)
-  )
   return {
     chainIds: chains.map(({ chainId }) => chainId),
-    signer: { ...by.credential, kind },
+    signer:
+      kind === "root"
+        ? {
+            ...by.credential,
+            configuration: await rootConfigurationOf(by),
+            kind: "root"
+          }
+        : { ...by.credential, kind: "device" },
     userOperation: {
       ...unsigned,
-      signature:
-        kind === "root"
-          ? assertion
-          : encodeKernelPermissionSignature({
-              policySignatures: ["0x"],
-              signerSignature: assertion
-            })
+      signature: await replayableSignatureOf(
+        by,
+        kind,
+        getSliceWalletReplayableOperationHash(unsigned)
+      )
     }
   }
 }
@@ -769,6 +835,7 @@ const first = parseSliceWalletAccountTarget({
     }
   ],
   root: main.credential,
+  rootSalt: sliceWalletRootCreationSalt,
   version: 1
 })
 const removal = await signChange({ by: main, kind: "root", target: first })
@@ -840,9 +907,13 @@ await expectNothingSent(async () => {
             callData: encodeKernelCalls([
               buildRecoveryProposalCall({
                 callData: encodeKernelCalls(
-                  buildRecoveryRotationCalls(spare.credential, {
-                    chainId: chainB.chainId
-                  })
+                  buildRecoveryRotationCalls(
+                    {
+                      credential: spare.credential,
+                      salt: createSliceWalletRootSalt()
+                    },
+                    { chainId: chainB.chainId }
+                  )
                 ),
                 nonce: (requestKey << 64n) | 1n,
                 permissionId: recoveryMethod.permissionId
@@ -1046,19 +1117,13 @@ const signedBy = async (
   kind: "device" | "root",
   unsigned: SliceWalletReplayableUserOperation
 ): Promise<SliceWalletReplayableUserOperation> => {
-  const assertion = await assertionOf(
-    by,
-    getSliceWalletReplayableOperationHash(unsigned)
-  )
   return {
     ...unsigned,
-    signature:
-      kind === "root"
-        ? assertion
-        : encodeKernelPermissionSignature({
-            policySignatures: ["0x"],
-            signerSignature: assertion
-          })
+    signature: await replayableSignatureOf(
+      by,
+      kind,
+      getSliceWalletReplayableOperationHash(unsigned)
+    )
   }
 }
 /** The one-prompt stop of a request: one passkey prompt, for every chain. */
@@ -1073,7 +1138,14 @@ const signStop = async ({
   request: SliceWalletRecoveryStopRequest
   sequence?: bigint
 }): Promise<SliceWalletRecoveryStop> => {
-  const signer = { ...by.credential, kind }
+  const signer: SliceWalletAccountTargetSigner =
+    kind === "root"
+      ? {
+          ...by.credential,
+          configuration: await rootConfigurationOf(by),
+          kind: "root"
+        }
+      : { ...by.credential, kind: "device" }
   const { userOperation } = buildSliceWalletRecoveryStop({
     account,
     gas: sliceWalletRelayLimits.signedGas,
@@ -1165,7 +1237,10 @@ const guardianRequest = async (
   }
   const execution = {
     callData: encodeKernelCalls(
-      buildRecoveryRotationCalls(main.credential, { chainId: chainA.chainId })
+      buildRecoveryRotationCalls(
+        { credential: main.credential, salt: createSliceWalletRootSalt() },
+        { chainId: chainA.chainId }
+      )
     ),
     nonce: (key << 64n) | (start + 1n)
   }
@@ -1388,17 +1463,22 @@ console.log(
 
 // 11. What is refused, with nothing sent.
 const thirdRequest = { permissionId, requestKey: 0x51d0n }
+const ownerSigner: SliceWalletAccountTargetSigner = {
+  ...owner.credential,
+  configuration: await rootConfigurationOf(owner),
+  kind: "root"
+}
 const burn = buildRecoveryRequestBurnCalls(thirdRequest)[0] ?? fail("no burn.")
 const thirdStop = buildSliceWalletRecoveryStop({
   account,
   gas: sliceWalletRelayLimits.signedGas,
   request: thirdRequest,
   sequence: 0n,
-  signer: { ...owner.credential, kind: "root" }
+  signer: ownerSigner
 }).userOperation
 const widened = async (fields: Partial<SliceWalletReplayableUserOperation>) =>
   asOperation({
-    signer: { ...owner.credential, kind: "root" },
+    signer: ownerSigner,
     userOperation: await signedBy(owner, "root", { ...thirdStop, ...fields })
   })
 const lost = await addDevice(0x22, owner)

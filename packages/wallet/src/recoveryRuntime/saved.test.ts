@@ -26,7 +26,8 @@ const account = "0x1111111111111111111111111111111111111111" as const
 const temporaryCredential = {
   credentialId: "replacement-passkey",
   credentialIdHash: `0x${"44".repeat(32)}`,
-  credentialPublicKey: `0x04${"55".repeat(64)}`
+  credentialPublicKey: `0x04${"55".repeat(64)}`,
+  rootSalt: `0x${"5a".repeat(32)}`
 } as const
 /** The request the runtime journaled: one proposal for both chains. */
 const request = ((): SliceWalletRecoverySessionRequest => {
@@ -47,7 +48,8 @@ const request = ((): SliceWalletRecoverySessionRequest => {
       permissionId: "0x12345678",
       replacement: {
         credentialIdHash: temporaryCredential.credentialIdHash,
-        publicKey: temporaryCredential.credentialPublicKey
+        publicKey: temporaryCredential.credentialPublicKey,
+        salt: temporaryCredential.rootSalt
       }
     })
   return {

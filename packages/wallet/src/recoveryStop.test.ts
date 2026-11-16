@@ -39,6 +39,7 @@ import {
   recovery,
   requestKeyOf,
   requestOf,
+  signerOf,
   signOperation,
   signStop,
   stopEntryOf,
@@ -111,7 +112,7 @@ describe("a stop's own key", () => {
   test("is the signer's replayable key under the request's nonce key, as the contract test pins it", () => {
     const root = getSliceWalletRecoveryStopNonceKey({
       requestKey: foundry.requestKey,
-      signer: { ...credentialOf(main), kind: "root" }
+      signer: signerOf(main, "root")
     })
     expect(root).toBe((0x40n << 184n) | foundry.requestKey)
     // A device's: its permission id after the mode and the type.
@@ -124,7 +125,7 @@ describe("a stop's own key", () => {
     ).toBe((0x4002n << 176n) | (0xde71ce01n << 144n) | foundry.requestKey)
     const device = getSliceWalletRecoveryStopNonceKey({
       requestKey: foundry.requestKey,
-      signer: { ...credentialOf(phone), kind: "device" }
+      signer: signerOf(phone, "device")
     })
     expect(device).toBe(
       (0x4002n << 176n) |
@@ -144,7 +145,7 @@ describe("a stop's own key", () => {
   })
 
   test("is no key for nonce key 0, past 65,535, or another kind of signer", () => {
-    const signer = { ...credentialOf(main), kind: "root" as const }
+    const signer = signerOf(main, "root")
     for (const requestKey of [0n, 65_536n])
       expect(() =>
         getSliceWalletRecoveryStopNonceKey({ requestKey, signer })
@@ -168,7 +169,7 @@ describe("building a stop", () => {
       gas,
       request: foundryRequest,
       sequence: 0n,
-      signer: { ...credentialOf(main), kind: "root" }
+      signer: signerOf(main, "root")
     })
     expect(size(userOperation.callData)).toBe(612)
     expect(userOperation.callData).toBe(foundryCallData)
@@ -195,14 +196,14 @@ describe("building a stop", () => {
         gas,
         request,
         sequence: 0n,
-        signer: { ...credentialOf(main), kind: "root" },
+        signer: signerOf(main, "root"),
         ...given
       })
     const hashes = [
       build(),
       build({ sequence: 1n }),
       build({ request: requestOf(7n) }),
-      build({ signer: { ...credentialOf(phone), kind: "device" } }),
+      build({ signer: signerOf(phone, "device") }),
       build({ account: "0x00000000000000000000000000000000000000b2" })
     ].map(({ hash }) => hash)
     expect(new Set(hashes).size).toBe(5)
@@ -224,7 +225,7 @@ describe("building a stop", () => {
           ),
           requestKey: 7n
         },
-        signer: { ...credentialOf(phone), kind: "device" }
+        signer: signerOf(phone, "device")
       })
     ).toThrow()
   })

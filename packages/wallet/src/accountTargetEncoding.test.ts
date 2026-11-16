@@ -29,6 +29,7 @@ import {
   readSliceWalletInstallNonceKey,
   sliceWalletAccountTargetVersionKey
 } from "./protocol/accountTargetMarkers"
+import { sliceWalletKernelAddresses } from "./protocol/constants"
 import {
   getSliceWalletDeviceInstallNonceKey,
   getSliceWalletDevicePermissionData
@@ -50,6 +51,8 @@ import type {
   SliceWalletAccountTargetProof,
   SliceWalletAccountTargetUserOperation
 } from "./protocol/types/accountTarget"
+import { getSliceWalletRootOperationApprovalHash } from "./protocol/weightedRoot"
+import { signTestPasskeyApproval } from "./test/passkeyApproval"
 
 const idOrigin = "https://id.slice.so"
 /** The account, root and lists of the vectors shared with the contract tests. */
@@ -74,6 +77,7 @@ const bare: SliceWalletAccountTarget = {
   recovery: null,
   removed: [],
   root,
+  rootSalt: `0x${"00".repeat(32)}`,
   version: 1
 }
 /** As a writer may list it: no list in its canonical order. */
@@ -86,18 +90,30 @@ const full: SliceWalletAccountTarget = {
     { credentialIdHash: `0x${"0f".repeat(32)}`, version: 5 }
   ],
   root,
+  rootSalt: `0x${"5a".repeat(32)}`,
   version: 7
 }
 const bareHash =
-  "0x5019bbdf6acf7ffc755415eda470494db3011e8fd19b9a6fc1b6a3b4629206e9"
+  "0xc6f052c0b7635f0463b53c78f195d90ff4b412860a62406d475e797656ae7eff"
 const fullHash =
-  "0x32fc068c056df4a84b0c423e809c34b0d9f2f90b28271ea38b19672dae0296a2"
+  "0xb67f0783b5463e1cb109e3d88037c96442b9f2aa0a0b9a38a703c30c7795cc6e"
 
 describe("an account's target", () => {
   test("hashes as the contract tests hash it", () => {
-    expect(recovery.permissionId).toBe("0x0af1f34f")
+    expect(recovery.permissionId).toBe("0x594cbada")
     expect(hashSliceWalletAccountTarget(bare)).toBe(bareHash)
     expect(hashSliceWalletAccountTarget(full)).toBe(fullHash)
+    // The root's salt is part of what a target names.
+    expect(
+      hashSliceWalletAccountTarget({ ...bare, rootSalt: full.rootSalt })
+    ).not.toBe(bareHash)
+  })
+
+  test("refuses a root salt that isn't 32 bytes", () => {
+    for (const rootSalt of ["0x1234", undefined])
+      expect(() =>
+        parseSliceWalletAccountTarget({ ...bare, rootSalt })
+      ).toThrow("root salt")
   })
 
   test("refuses a nullable approval index", () => {
@@ -120,7 +136,7 @@ describe("an account's target", () => {
     expect(canonical).toEqual({
       account,
       recovery: {
-        permissionId: "0x0af1f34f",
+        permissionId: "0x594cbada",
         recoveryGuardians: {
           guardians: [
             {
@@ -150,6 +166,7 @@ describe("an account's target", () => {
         }
       ],
       root,
+      rootSalt: `0x${"5a".repeat(32)}`,
       version: 7
     })
     // Plain JSON, and the same target after a round trip or in upper case.
@@ -295,10 +312,10 @@ describe("a target's markers", () => {
       "0x020000000000000000000000000000000000000000000000"
     )
     expect(toHex(getSliceWalletAccountTargetKey(bareHash), { size: 24 })).toBe(
-      "0x035019bbdf6acf7ffc755415eda470494db3011e8fd19b9a"
+      "0x03c6f052c0b7635f0463b53c78f195d90ff4b412860a6240"
     )
     expect(toHex(getSliceWalletAccountTargetKey(fullHash), { size: 24 })).toBe(
-      "0x0332fc068c056df4a84b0c423e809c34b0d9f2f90b28271e"
+      "0x03b67f0783b5463e1cb109e3d88037c96442b9f2aa0a0b9a"
     )
     expect(
       buildSliceWalletAccountTargetMarkerCalls({
@@ -313,7 +330,7 @@ describe("a target's markers", () => {
         value: 0n
       },
       {
-        data: "0x7adc576e0000000000000000035019bbdf6acf7ffc755415eda470494db3011e8fd19b9a0000000000000000000000000000000000000000000000000000000000000001",
+        data: "0x7adc576e000000000000000003c6f052c0b7635f0463b53c78f195d90ff4b412860a62400000000000000000000000000000000000000000000000000000000000000001",
         to: account,
         value: 0n
       }
@@ -326,7 +343,7 @@ describe("a target's markers", () => {
       }).map(({ data }) => data)
     ).toEqual([
       "0x7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
-      "0x7adc576e00000000000000000332fc068c056df4a84b0c423e809c34b0d9f2f90b28271e0000000000000000000000000000000000000000000000000000000000000001"
+      "0x7adc576e000000000000000003b67f0783b5463e1cb109e3d88037c96442b9f2aa0a0b9a0000000000000000000000000000000000000000000000000000000000000001"
     ])
     expect(() => getSliceWalletAccountTargetKey("0x1234")).toThrow("32 bytes")
     expect(() =>
@@ -500,6 +517,7 @@ describe("a target's proof", async () => {
   const rootKey = await generateSliceWalletP256KeyPair()
   const deviceKey = await generateSliceWalletP256KeyPair()
   const signerRoot = {
+    configuration: `0x${"c0".repeat(32)}`,
     credentialIdHash: `0x${"a1".repeat(32)}`,
     kind: "root",
     publicKey: rootKey.publicKeyHex
@@ -571,6 +589,25 @@ describe("a target's proof", async () => {
           entryPointVersion: "0.9",
           userOperation
         })
+  /** The root's packed approval of an operation under its configuration. */
+  const rootApproval = (
+    unsigned: SliceWalletAccountTargetUserOperation,
+    chainId: number | null,
+    origin = idOrigin,
+    configuration: Hex = signerRoot.configuration
+  ) =>
+    signTestPasskeyApproval({
+      challenge: getSliceWalletRootOperationApprovalHash({
+        chainId: chainId ?? 0,
+        configuration,
+        replayable: chainId === null,
+        userOperationHash: hashOf(unsigned, chainId),
+        validator: sliceWalletKernelAddresses.weightedValidator
+      }),
+      key: rootKey.privateKey,
+      origin,
+      publicKey: rootKey.publicKeyHex
+    })
   const asDevice = (signerSignature: Hex) =>
     encodeKernelPermissionSignature({
       policySignatures: ["0x"],
@@ -594,7 +631,10 @@ describe("a target's proof", async () => {
       signer,
       userOperation: {
         ...unsigned,
-        signature: wrap(await assert(key, hashOf(unsigned, chainId)))
+        signature:
+          signer.kind === "root"
+            ? await rootApproval(unsigned, chainId)
+            : wrap(await assert(key, hashOf(unsigned, chainId)))
       }
     })
   const verifies = (
@@ -814,7 +854,21 @@ describe("a target's proof", async () => {
       verifies({ ...rootBound, signer: { ...signerRoot, kind: "device" } })
     ).toBe(false)
     expect(
-      verifies({ ...deviceBound, signer: { ...signerDevice, kind: "root" } })
+      verifies({
+        ...deviceBound,
+        signer: {
+          ...signerDevice,
+          configuration: signerRoot.configuration,
+          kind: "root"
+        }
+      })
+    ).toBe(false)
+    // The root's approval named under another configuration.
+    expect(
+      verifies({
+        ...rootReplayable,
+        signer: { ...signerRoot, configuration: `0x${"c1".repeat(32)}` }
+      })
     ).toBe(false)
     // The right passkey at another origin.
     const unsigned = operation(getKernelReplayableRootNonceKey() << 64n)
@@ -825,9 +879,9 @@ describe("a target's proof", async () => {
           signer: signerRoot,
           userOperation: {
             ...unsigned,
-            signature: await assert(
-              rootKey.privateKey,
-              hashOf(unsigned, null),
+            signature: await rootApproval(
+              unsigned,
+              null,
               "https://evil.example"
             )
           }
@@ -863,7 +917,10 @@ describe("a target's proof", async () => {
                 signer,
                 userOperation: {
                   ...other,
-                  signature: asDevice(await assert(key, hashOf(other, chainId)))
+                  signature:
+                    signer.kind === "root"
+                      ? await rootApproval(other, chainId)
+                      : asDevice(await assert(key, hashOf(other, chainId)))
                 }
               })
             )

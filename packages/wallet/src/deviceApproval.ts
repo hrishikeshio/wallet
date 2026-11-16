@@ -17,7 +17,6 @@ import {
   getSliceWalletAccountTargetKey,
   sliceWalletAccountTargetVersionKey
 } from "./protocol/accountTargetMarkers"
-import { verifySliceWalletRootAssertion } from "./protocol/authorization"
 import {
   assertSliceWalletDeviceApprovalIndex,
   encodeSliceWalletDeviceApprovalBurnCall,
@@ -36,7 +35,13 @@ import {
   kernelEntryPoint,
   kernelValidationType
 } from "./protocol/kernel"
-import { decodeSliceWalletWebAuthnAssertion } from "./protocol/p256Server"
+import {
+  decodeSliceWalletPasskeyApproval,
+  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootMessageApprovalHash,
+  sliceWalletRootCreationSalt,
+  verifySliceWalletPasskeyApproval
+} from "./protocol/weightedRoot"
 import type { SliceWalletPublicClient } from "./types/account"
 import type {
   SliceWalletDeviceAction,
@@ -46,8 +51,37 @@ import type {
   SliceWalletDeviceState
 } from "./types/device"
 
-/** A passkey's assertion is a few hundred bytes; nothing near this is one. */
+/** A passkey's approval is a few hundred bytes; nothing near this is one. */
 const maximumApprovalSignatureSize = 4_096
+
+/**
+ * What the main passkey signs to approve a device passkey: the install
+ * digest of `buildSliceWalletDeviceApprovalTypedData`, under the root's
+ * `configuration` hash, as WeightedValidator checks a Kernel install
+ * approval. Every chain holding that configuration accepts it.
+ */
+export const getSliceWalletDeviceApprovalChallenge = ({
+  account,
+  approvalIndex,
+  configuration,
+  credential
+}: {
+  account: Address
+  approvalIndex: number
+  configuration: Hex
+  credential: SliceWalletDeviceCredential
+}) =>
+  getSliceWalletRootMessageApprovalHash({
+    configuration,
+    hash: hashTypedData(
+      buildSliceWalletDeviceApprovalTypedData({
+        account,
+        approvalIndex,
+        credential
+      })
+    ),
+    validator: sliceWalletKernelAddresses.weightedValidator
+  })
 
 /**
  * What the main passkey signs to approve a device passkey on every chain:
@@ -92,7 +126,8 @@ const readHex = (value: unknown, field: string) => {
 /**
  * A device approval read back from what was stored, its fields checked:
  * the index, the signing root's credential id hash (32 bytes) and
- * uncompressed P-256 key, and a signature in the WebAuthn modules' encoding.
+ * uncompressed P-256 key, the configuration it was signed under (32 bytes),
+ * and a signature in the packed passkey approval's encoding.
  * It throws on anything else. Whether the signature is that root's, for a
  * given account and device, is `verifySliceWalletDeviceApproval`'s to say.
  */
@@ -109,7 +144,10 @@ export const parseSliceWalletDeviceApproval = (
     "root.credentialIdHash"
   )
   const publicKey = readHex(value.root.publicKey, "root.publicKey")
+  const configuration = readHex(value.configuration, "configuration")
   const signature = readHex(value.signature, "signature")
+  if (size(configuration) !== 32)
+    throw new Error("A device approval's configuration is 32 bytes.")
   const publicKeyBytes = hexToBytes(publicKey)
   if (size(credentialIdHash) !== 32)
     throw new Error("A device approval's root credential id hash is 32 bytes.")
@@ -120,11 +158,12 @@ export const parseSliceWalletDeviceApproval = (
   if (size(signature) > maximumApprovalSignatureSize)
     throw new Error("A device approval's signature is too long.")
   try {
-    decodeSliceWalletWebAuthnAssertion(signature)
+    decodeSliceWalletPasskeyApproval(signature)
   } catch {
-    throw new Error("A device approval's signature is not a passkey assertion.")
+    throw new Error("A device approval's signature is not a passkey approval.")
   }
   return {
+    configuration,
     index: value.index,
     root: { credentialIdHash, publicKey },
     signature
@@ -138,8 +177,10 @@ export const parseSliceWalletDeviceApproval = (
 export const serializeSliceWalletDeviceApproval = (
   approval: SliceWalletDeviceApproval
 ) => {
-  const { index, root, signature } = parseSliceWalletDeviceApproval(approval)
+  const { configuration, index, root, signature } =
+    parseSliceWalletDeviceApproval(approval)
   return {
+    configuration,
     index,
     root: {
       credentialIdHash: root.credentialIdHash,
@@ -181,17 +222,16 @@ export const verifySliceWalletDeviceApproval = ({
 }) => {
   try {
     if (!isSameRoot(approval.root, rootCredential)) return false
-    return verifySliceWalletRootAssertion({
-      authorizationSignature: approval.signature,
-      challenge: hashTypedData(
-        buildSliceWalletDeviceApprovalTypedData({
-          account,
-          approvalIndex: approval.index,
-          credential
-        })
-      ),
+    return verifySliceWalletPasskeyApproval({
+      approval: approval.signature,
+      challenge: getSliceWalletDeviceApprovalChallenge({
+        account,
+        approvalIndex: approval.index,
+        configuration: approval.configuration,
+        credential
+      }),
       idOrigin,
-      rootCredential
+      publicKey: rootCredential.publicKey
     })
   } catch {
     // An index, key or signature that isn't one verifies nothing.
@@ -210,12 +250,13 @@ const deviceStateAbi = parseAbi([
   "function validNonceFrom() view returns (uint64)",
   "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
   "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
-  "function webAuthnValidatorStorage(address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)"
+  "function configurationHash(address kernel) view returns (bytes32)",
+  "function weightedStorage(address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)"
 ])
 
 const rootValidatorValidationId = concat([
   numberToHex(kernelValidationType.validator, { size: 1 }),
-  sliceWalletKernelAddresses.webAuthnRootValidator
+  sliceWalletKernelAddresses.weightedValidator
 ]).toLowerCase()
 
 const toPublicKey = ([x, y]: readonly [bigint, bigint]) =>
@@ -229,10 +270,10 @@ const toPublicKey = ([x, y]: readonly [bigint, bigint]) =>
 
 /**
  * A device passkey on one chain, from one request: a single Multicall3 call
- * of eight views, whatever the account's age or history. It tells whether
+ * of nine views, whatever the account's age or history. It tells whether
  * the account has code, whether it holds the device, where the install-nonce
  * key of the device's approval at `approvalIndex` and Kernel's floor stand,
- * the chain's root passkey, and EntryPoint's next nonce for the device's
+ * the chain's root configuration and sole owner, and EntryPoint's next nonce for the device's
  * plain and enabling operations.
  *
  * With `accountTarget`, the same request also reads the account's target as
@@ -284,7 +325,7 @@ export const readSliceWalletDeviceState = async ({
     }) as const
   const installNonceOf = (key: bigint) =>
     ({ abi, address: account, args: [key], functionName: "nonce" }) as const
-  // The target's markers, after the eight views every read makes.
+  // The target's markers, after the nine views every read makes.
   const markerKeys =
     accountTarget === undefined
       ? []
@@ -313,9 +354,15 @@ export const readSliceWalletDeviceState = async ({
       { abi, address: account, functionName: "validNonceFrom" },
       {
         abi,
-        address: sliceWalletKernelAddresses.webAuthnRootValidator,
+        address: sliceWalletKernelAddresses.weightedValidator,
         args: [account],
-        functionName: "webAuthnValidatorStorage"
+        functionName: "configurationHash"
+      },
+      {
+        abi,
+        address: sliceWalletKernelAddresses.weightedValidator,
+        args: [account],
+        functionName: "weightedStorage"
       },
       {
         abi,
@@ -325,7 +372,7 @@ export const readSliceWalletDeviceState = async ({
       },
       entryPointNonce(false),
       entryPointNonce(true),
-      // Typed as the eight views alone: the markers are read back below.
+      // Typed as the nine views alone: the markers are read back below.
       ...(markerKeys.map(installNonceOf) as [])
     ]
   })
@@ -334,12 +381,13 @@ export const readSliceWalletDeviceState = async ({
     validation,
     installNonce,
     installNonceFloor,
-    rootKey,
+    rootConfiguration,
+    rootStorage,
     deviceKey,
     plainNonce,
     enablingNonce
   ] = results
-  const markers = (results as readonly unknown[]).slice(8) as readonly (
+  const markers = (results as readonly unknown[]).slice(9) as readonly (
     | { result: bigint; status: "success" }
     | { status: "failure" }
   )[]
@@ -399,11 +447,18 @@ export const readSliceWalletDeviceState = async ({
       isAddressEqual(policy, sliceWalletKernelAddresses.sudoPolicy) &&
       installedKey?.toLowerCase() === credential.publicKey.toLowerCase(),
     permissionId: permission.id,
-    rootPublicKey:
+    rootConfiguration:
       root.status === "success" &&
       root.result.toLowerCase() === rootValidatorValidationId &&
-      rootKey.status === "success"
-        ? toPublicKey(rootKey.result)
+      rootConfiguration.status === "success"
+        ? rootConfiguration.result
+        : null,
+    rootOwner:
+      root.status === "success" &&
+      root.result.toLowerCase() === rootValidatorValidationId &&
+      rootStorage.status === "success" &&
+      rootStorage.result[0] === 1
+        ? rootStorage.result[2]
         : null
   }
 }
@@ -441,10 +496,15 @@ export const resolveSliceWalletDeviceAction = ({
     }) << 64n
   if (state.installNonce !== installNonce)
     return { mode: "unavailable", reason: "approval_spent" }
-  const rootPublicKey = state.deployed
-    ? state.rootPublicKey
-    : creationRoot.publicKey
-  if (rootPublicKey?.toLowerCase() !== approval.root.publicKey.toLowerCase())
+  // Where the account has no code, its root is the creation's passkey under
+  // the creation salt.
+  const rootConfiguration = state.deployed
+    ? state.rootConfiguration
+    : getSliceWalletRootConfigurationHash({
+        publicKey: creationRoot.publicKey,
+        salt: sliceWalletRootCreationSalt
+      })
+  if (rootConfiguration?.toLowerCase() !== approval.configuration.toLowerCase())
     return { mode: "unavailable", reason: "approval_of_another_root" }
   return { approval, installNonce, mode: "enable" }
 }

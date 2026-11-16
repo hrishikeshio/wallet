@@ -7,6 +7,17 @@ import type { SliceRecoveryProposalStatus } from "./recovery"
 import type { SliceWalletReplayableOperationGroup } from "./rotation"
 
 /**
+ * The passkey a recovery makes the account's root, and the salt of that
+ * root's configuration: chosen once for the recovery, so every chain installs
+ * the same data and shares one configuration hash.
+ */
+export type SliceWalletRecoveryReplacement = {
+  credentialIdHash: Hex
+  publicKey: Hex
+  salt: Hex
+}
+
+/**
  * A guardian recovery waiting for approvals: everything an approving
  * guardian needs to rebuild exactly what it signs. It travels in a link's
  * fragment; nothing in it is trusted, since both operations are rebuilt from
@@ -35,7 +46,7 @@ export type SliceWalletRecoveryRequest = {
   nonce: bigint
   permissionId: Hex
   /** The passkey the recovery installs as the account's root. */
-  replacement: { credentialIdHash: Hex; publicKey: Hex }
+  replacement: SliceWalletRecoveryReplacement
 }
 
 /** The two operations a request stands for, rebuilt from it. */
@@ -192,7 +203,7 @@ export type SliceWalletRecoveryFinish = {
   /** The execution's nonce, the proposal's: sequence 1 of the request's key. */
   nonce: bigint
   permissionId: Hex
-  replacement: { credentialIdHash: Hex; publicKey: Hex }
+  replacement: SliceWalletRecoveryReplacement
   /** The operation's full signature, as Kernel reads it. */
   signature: Hex
 }

@@ -2,13 +2,12 @@ import {
   type Address,
   decodeFunctionData,
   type Hex,
-  hashTypedData,
   isAddressEqual,
   pad,
   toHex
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { buildSliceWalletDeviceApprovalTypedData } from "../../deviceApproval"
+import { getSliceWalletDeviceApprovalChallenge } from "../../deviceApproval"
 import { encodeKernelCalls } from "../../kernel/execution"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
@@ -22,6 +21,7 @@ import {
 import { buildSliceWalletAccountTargetMarkerCalls } from "../../protocol/accountTargetMarkers"
 import {
   sliceWalletCurrentDeploymentProfileId,
+  sliceWalletKernelAddresses,
   sliceWalletSimulationMulticall
 } from "../../protocol/constants"
 import {
@@ -46,9 +46,18 @@ import type {
   SliceWalletAccountTarget,
   SliceWalletAccountTargetCall,
   SliceWalletAccountTargetRecovery,
-  SliceWalletAccountTargetRow
+  SliceWalletAccountTargetRow,
+  SliceWalletAccountTargetSigner
 } from "../../protocol/types/accountTarget"
-import { getSliceWalletRecoveryNonceKey } from "../../recovery"
+import {
+  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootOperationApprovalHash,
+  sliceWalletRootCreationSalt
+} from "../../protocol/weightedRoot"
+import {
+  buildRecoveryRotationCalls,
+  getSliceWalletRecoveryNonceKey
+} from "../../recovery"
 import {
   buildSliceWalletRecoveryStop,
   getSliceWalletRecoveryStopNonceKey,
@@ -61,6 +70,7 @@ import {
 } from "../../rotation/operation"
 import { readSliceWalletAccountState } from "../../rotation/state"
 import { createAccountChain } from "../../rotation/test/accountChain"
+import { signTestPasskeyApproval } from "../../test/passkeyApproval"
 import type { SliceWalletDeviceApproval } from "../../types/device"
 import type {
   SliceWalletRecoveryStop,
@@ -163,25 +173,71 @@ export const assert = (passkey: Passkey, challenge: Hex, origin = idOrigin) =>
     rpId: new URL(origin).hostname
   })
 
-/** `by`'s approval of `device`, as the device's registry row keeps it. */
+/**
+ * The salt a main passkey's root is installed under in these tests: the
+ * creation's for the passkey the account is created with, one fixed salt for
+ * any later main passkey.
+ */
+export const promotionSalt = `0x${"5a".repeat(32)}` as const
+export const rootSaltOf = (passkey: { publicKey: Hex }) =>
+  passkey.publicKey === main.publicKey
+    ? sliceWalletRootCreationSalt
+    : promotionSalt
+/** The configuration hash of `passkey`'s root, under its salt. */
+export const configurationOf = (passkey: { publicKey: Hex }) =>
+  getSliceWalletRootConfigurationHash({
+    publicKey: passkey.publicKey,
+    salt: rootSaltOf(passkey)
+  })
+/**
+ * `passkey` as the signer of a change of `kind`: a root names the
+ * configuration its approval signs under.
+ */
+export const signerOf = (
+  passkey: Passkey,
+  kind: "device" | "root"
+): SliceWalletAccountTargetSigner =>
+  kind === "root"
+    ? {
+        ...credentialOf(passkey),
+        configuration: configurationOf(passkey),
+        kind
+      }
+    : { ...credentialOf(passkey), kind }
+/** The calls that make `passkey` the root under its salt. */
+export const rotationTo = (passkey: Passkey) =>
+  buildRecoveryRotationCalls(
+    { credential: credentialOf(passkey), salt: rootSaltOf(passkey) },
+    { chainId }
+  )
+
+/**
+ * `by`'s approval of `device`, as the device's registry row keeps it: signed
+ * under `by`'s root configuration.
+ */
 export const approve = async (
   by: Passkey,
   device: Passkey,
   index = 0
-): Promise<SliceWalletDeviceApproval> => ({
-  index,
-  root: credentialOf(by),
-  signature: await assert(
-    by,
-    hashTypedData(
-      buildSliceWalletDeviceApprovalTypedData({
+): Promise<SliceWalletDeviceApproval> => {
+  const configuration = configurationOf(by)
+  return {
+    configuration,
+    index,
+    root: credentialOf(by),
+    signature: await signTestPasskeyApproval({
+      challenge: getSliceWalletDeviceApprovalChallenge({
         account,
         approvalIndex: index,
+        configuration,
         credential: credentialOf(device)
-      })
-    )
-  )
-})
+      }),
+      key: by.key,
+      origin: idOrigin,
+      publicKey: by.publicKey
+    })
+  }
+}
 
 /** A passkey's registry row, as the relayer reads it. */
 export const rowOf = (
@@ -223,6 +279,7 @@ export const targetOf = (
   recovery,
   removed: [],
   root: credentialOf(main),
+  rootSalt: rootSaltOf(overrides.root ?? main),
   version: 1,
   ...overrides
 })
@@ -301,7 +358,7 @@ export const targetOperation = async ({
   target: SliceWalletAccountTarget
 }): Promise<SliceWalletRelayOperationRequest> => ({
   chainIds,
-  signer: { ...credentialOf(by), kind },
+  signer: signerOf(by, kind),
   userOperation: await signOperation({
     by,
     calls: [...calls, ...markersOf(target)],
@@ -331,24 +388,36 @@ export const stopKeyOf = (
 ) =>
   getSliceWalletRecoveryStopNonceKey({
     requestKey: request.requestKey,
-    signer: { ...credentialOf(by), kind }
+    signer: signerOf(by, kind)
   })
 
-/** A passkey's signature of a replayable operation, as its kind sends it. */
+/**
+ * A passkey's signature of a replayable operation, as its kind sends it: a
+ * root's packed approval under its configuration, a device's assertion.
+ */
 const signatureOf = async (
   by: Passkey,
   kind: "device" | "root",
   hash: Hex,
   origin = idOrigin
-) => {
-  const assertion = await assert(by, hash, origin)
-  return kind === "root"
-    ? assertion
+) =>
+  kind === "root"
+    ? signTestPasskeyApproval({
+        challenge: getSliceWalletRootOperationApprovalHash({
+          chainId,
+          configuration: configurationOf(by),
+          replayable: true,
+          userOperationHash: hash,
+          validator: sliceWalletKernelAddresses.weightedValidator
+        }),
+        key: by.key,
+        origin,
+        publicKey: by.publicKey
+      })
     : encodeKernelPermissionSignature({
         policySignatures: ["0x"],
-        signerSignature: assertion
+        signerSignature: await assert(by, hash, origin)
       })
-}
 
 /**
  * The one-prompt stop of `request` that `by` signs once for every chain,
@@ -367,7 +436,7 @@ export const signStop = async ({
   request?: SliceWalletRecoveryStopRequest
   sequence?: bigint
 }): Promise<SliceWalletRecoveryStop> => {
-  const signer = { ...credentialOf(by), kind }
+  const signer = signerOf(by, kind)
   const { hash, userOperation } = buildSliceWalletRecoveryStop({
     account,
     gas: sliceWalletRelayLimits.signedGas,

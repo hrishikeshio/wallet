@@ -19,12 +19,11 @@ const kernelV4Ep09R1ContractKeys = Object.freeze({
   entryPoint: "entryPoint",
   factory: "kernelFactory",
   implementation: "kernelImplementation",
-  rootValidator: "webAuthnRootValidator",
+  rootValidator: "weightedValidator",
   staker: "sliceStaker"
 } as const)
 
 const kernelV4Ep09R1Profile = Object.freeze({
-  accountRecipe: "kernel-v4-erc1967-webauthn-root-r1",
   contractKeys: kernelV4Ep09R1ContractKeys,
   entryPointVersion: "0.9",
   id: sliceWalletKernelV4Ep09R1DeploymentProfileId,

@@ -97,6 +97,14 @@ export type SliceWalletRootSignatureRequest =
       userOperation: SliceWalletUnsignedUserOperation
     }
 
+/** A passkey's WebAuthn assertion, with its signature's scalars. */
+export type SliceWalletPasskeyAssertion = {
+  authenticatorData: Hex
+  clientDataJSON: string
+  r: bigint
+  s: bigint
+}
+
 export type SliceWalletRootSigner = (
   hash: Hex,
   purpose: SliceWalletRootSignaturePurpose,

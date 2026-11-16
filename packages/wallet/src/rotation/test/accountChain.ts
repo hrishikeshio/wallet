@@ -17,7 +17,8 @@ import {
   size,
   slice,
   toHex,
-  zeroAddress
+  zeroAddress,
+  zeroHash
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { decodeKernelCalls, encodeKernelCalls } from "../../kernel/execution"
@@ -33,9 +34,10 @@ import {
   kernelModuleType,
   kernelValidationManagementAbi,
   kernelValidationType,
-  kernelWebAuthnValidatorLifecycleAbi,
+  kernelValidatorLifecycleAbi,
   splitKernelNonce
 } from "../../protocol/kernel"
+import { getSliceWalletP256SignerId } from "../../protocol/p256Server"
 import { parseJsonRpcPayload } from "../../rpc/readPayload"
 import type { SliceWalletPublicClient } from "../../types/account"
 import type {
@@ -62,7 +64,8 @@ const viewAbi = parseAbi([
   "function root() view returns (bytes21)",
   "function validNonceFrom() view returns (uint64)",
   "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
-  "function webAuthnValidatorStorage(address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
+  "function weightedStorage(address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
+  "function configurationHash(address kernel) view returns (bytes32)",
   "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
   "function weightedStorage(bytes32 id, address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
   "function guardian(address guardian, bytes32 id, address kernel) view returns (uint24 weight, address nextGuardian)",
@@ -96,6 +99,17 @@ type Install = {
 export const signAccountChange = (hash: Hex, key: Pick<Key, "x">) =>
   keccak256(concat([hash, toHex(key.x, { size: 32 })]))
 
+/**
+ * A root owner's approval in these tests: the passkey's signature and its
+ * key, which the model checks is the owner WeightedValidator holds.
+ */
+export const signRootAccountChange = (hash: Hex, key: Key) =>
+  concat([
+    signAccountChange(hash, key),
+    toHex(key.x, { size: 32 }),
+    toHex(key.y, { size: 32 })
+  ])
+
 /** A device passkey's signature, as Kernel reads a permission's. */
 export const signDeviceAccountChange = (hash: Hex, key: Pick<Key, "x">) =>
   encodeKernelPermissionSignature({
@@ -119,6 +133,15 @@ const keyOf = (data: Hex): Key => {
   )
   return { x, y }
 }
+/** The owner holding a root's install data alone, lowercased, or null. */
+const rootOwnerOf = (data: Hex | null) => {
+  if (data === null) return null
+  const [owners] = decodeAbiParameters(
+    [{ type: "address[]" }, { type: "uint24[]" }, { type: "uint24" }],
+    data
+  )
+  return owners.length === 1 ? (owners[0]?.toLowerCase() ?? null) : null
+}
 const proposalKey = (account: Address, callData: Hex, nonce: bigint, id: Hex) =>
   `${keccak256(
     encodeAbiParameters(
@@ -135,13 +158,14 @@ const revert = (reason: string): never => {
 /**
  * One account's state on a chain, as Kernel v4 and Slice's modules keep it,
  * and what an operation does to it: enough of EntryPoint, Kernel,
- * WebAuthnValidator, WebAuthnSigner, WeightedECDSASigner, TimelockPolicy and
+ * WeightedValidator, WebAuthnSigner, WeightedECDSASigner, TimelockPolicy and
  * ScopedCallPolicy to run the calls an account change is made of.
  */
 const createAccountModel = (account: Address) => {
   let deployed = false
   let root: Hex | null = null
-  let rootKey: Key | null = null
+  /** WeightedValidator's install data for the account's root, or null. */
+  let rootData: Hex | null = null
   let nonces = new Map<bigint, bigint>()
   /** Kernel's install nonces, by key, and the floor under all of them. */
   let installNonces = new Map<bigint, bigint>()
@@ -175,7 +199,7 @@ const createAccountModel = (account: Address) => {
       [...proposals].map(([key, value]) => [key, { ...value }])
     ),
     root,
-    rootKey,
+    rootData,
     timelockEpochs: new Map(timelockEpochs),
     timelocks: new Map(timelocks),
     validations: new Map(
@@ -197,7 +221,7 @@ const createAccountModel = (account: Address) => {
     nonces = saved.nonces
     proposals = saved.proposals
     root = saved.root
-    rootKey = saved.rootKey
+    rootData = saved.rootData
     timelockEpochs = saved.timelockEpochs
     timelocks = saved.timelocks
     validations = saved.validations
@@ -226,8 +250,8 @@ const createAccountModel = (account: Address) => {
         if (info.installed) revert("OccupiedValidationId")
         info.installed = true
         info.nonce += 1
-        if (rootKey !== null) revert("AlreadyInitialized")
-        rootKey = keyOf(moduleData)
+        if (rootData !== null) revert("AlreadyInitialized")
+        rootData = moduleData
         continue
       }
       const permissionId = slice(internalData, 0, 4).toLowerCase() as Hex
@@ -348,19 +372,16 @@ const createAccountModel = (account: Address) => {
         continue
       }
       if (
-        isAddressEqual(
-          call.to,
-          sliceWalletKernelAddresses.webAuthnRootValidator
-        )
+        isAddressEqual(call.to, sliceWalletKernelAddresses.weightedValidator)
       ) {
         const decoded = decodeFunctionData({
-          abi: kernelWebAuthnValidatorLifecycleAbi,
+          abi: kernelValidatorLifecycleAbi,
           data
         })
-        if (decoded.functionName === "onUninstall") rootKey = null
+        if (decoded.functionName === "onUninstall") rootData = null
         else {
-          if (rootKey !== null) revert("AlreadyInitialized")
-          rootKey = keyOf(decoded.args[0])
+          if (rootData !== null) revert("AlreadyInitialized")
+          rootData = decoded.args[0]
         }
         continue
       }
@@ -411,10 +432,21 @@ const createAccountModel = (account: Address) => {
     const { permissionId, validationType } = decodeKernelNonce(operation.nonce)
     if (!deployed) revert("AA20 account not deployed")
     if (validationType === kernelValidationType.root) {
-      if (root === null || rootKey === null) revert("InvalidVid")
+      if (root === null || rootData === null) revert("InvalidVid")
+      const signature = operation.signature
+      const key =
+        size(signature) === 96
+          ? {
+              x: BigInt(slice(signature, 32, 64)),
+              y: BigInt(slice(signature, 64, 96))
+            }
+          : null
       if (
-        rootKey === null ||
-        operation.signature !== signAccountChange(hash, rootKey)
+        key === null ||
+        getSliceWalletP256SignerId(
+          concat(["0x04", slice(signature, 32, 64), slice(signature, 64, 96)])
+        ).toLowerCase() !== rootOwnerOf(rootData) ||
+        signature !== signRootAccountChange(hash, key)
       )
         revert("AA24 signature error")
       return
@@ -512,11 +544,11 @@ const createAccountModel = (account: Address) => {
           }
         })
       }
-      case "webAuthnValidatorStorage":
+      case "configurationHash":
         return encodeFunctionResult({
           abi: viewAbi,
-          functionName: "webAuthnValidatorStorage",
-          result: [rootKey?.x ?? 0n, rootKey?.y ?? 0n]
+          functionName: "configurationHash",
+          result: rootData === null ? zeroHash : keccak256(rootData)
         })
       case "webAuthnSignerStorage": {
         const key = deviceKeys.get(id(decoded.args[0]))
@@ -527,7 +559,17 @@ const createAccountModel = (account: Address) => {
         })
       }
       case "weightedStorage": {
-        const stored = weighted.get(id(decoded.args[0]))
+        // The root's, by the account alone; a permission's, by its id too.
+        if (decoded.args.length === 1) {
+          const owner = rootOwnerOf(rootData)
+          return encodeFunctionResult({
+            abi: viewAbi,
+            functionName: "weightedStorage",
+            result:
+              owner === null ? [0, 0, zeroAddress] : [1, 1, owner as Address]
+          })
+        }
+        const stored = weighted.get(id(decoded.args[0] as Hex))
         return encodeFunctionResult({
           abi: viewAbi,
           functionName: "weightedStorage",
@@ -652,7 +694,7 @@ const createAccountModel = (account: Address) => {
           proposal: { callData: Hex; nonce: bigint; permissionId: Hex },
           record: { epoch: bigint; status: number } | null
         ) => void
-        setRootKey: (key: Key | null) => void
+        setRootData: (data: Hex | null) => void
       }) => void
     ) =>
       change({
@@ -666,8 +708,8 @@ const createAccountModel = (account: Address) => {
           if (record === null) proposals.delete(key)
           else proposals.set(key, record)
         },
-        setRootKey: (key) => {
-          rootKey = key
+        setRootData: (data) => {
+          rootData = data
         }
       }),
     /**

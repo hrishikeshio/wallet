@@ -2,17 +2,18 @@ import { describe, expect, it } from "bun:test"
 import { Base64, P256, PublicKey, WebAuthnP256 } from "ox"
 import {
   type Address,
+  concat,
   createPublicClient,
   custom,
   decodeFunctionData,
-  encodeAbiParameters,
   encodeFunctionResult,
   type Hex,
   hashTypedData,
   isAddressEqual,
   multicall3Abi,
   stringToBytes,
-  toHex
+  toHex,
+  zeroAddress
 } from "viem"
 import { getCode } from "viem/actions"
 import {
@@ -46,10 +47,12 @@ import { walletExecutionPermissionExecutionScope } from "./protocol/executionPer
 import { formatSliceWalletExecutionGrantMessage } from "./protocol/frame/messages"
 import { kernelAccountAbi } from "./protocol/kernel/abi"
 import { sliceWalletCurrentDeploymentProfileId } from "./protocol/kernel/deploymentProfiles"
+import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import { buildSliceWalletPermissionEnableTypedData } from "./protocol/permission"
 import { getWalletPermissionId } from "./protocol/policy"
 import { createSliceWalletRecoveryKeyGuardians } from "./protocol/recovery"
 import type { SliceWalletPermissionAuthorization } from "./protocol/types/frame"
+import { sliceWalletWeightedValidatorAbi } from "./protocol/weightedRoot"
 import { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 import { getSliceWalletCredentialIdHash } from "./registry"
 import { createSliceWalletRegisteredKernelAccount } from "./rootValidator"
@@ -75,24 +78,33 @@ type ChainState = {
 
 /** Answers the reads the Slice ID ceremony and the API make against a chain. */
 const answerCall = (state: ChainState, to: Address, data: Hex): Hex => {
-  if (isAddressEqual(to, sliceWalletKernelAddresses.webAuthnRootValidator)) {
-    const [kernel] = decodeFunctionData({
-      abi: [
-        {
-          inputs: [{ name: "kernel", type: "address" }],
-          name: "webAuthnValidatorStorage",
-          outputs: [],
-          stateMutability: "view",
-          type: "function"
-        }
-      ] as const,
+  if (isAddressEqual(to, sliceWalletKernelAddresses.weightedValidator)) {
+    const view = decodeFunctionData({
+      abi: sliceWalletWeightedValidatorAbi,
       data
-    }).args
+    })
+    if (view.functionName !== "weightedStorage")
+      throw new Error(`Unexpected root view: ${view.functionName}.`)
+    const [kernel] = view.args
+    // The root passkey holds WeightedValidator alone where it is installed.
     const installed = state.deployed && isAddressEqual(kernel, state.account)
-    return encodeAbiParameters(
-      [{ type: "uint256" }, { type: "uint256" }],
-      installed ? [state.root.x, state.root.y] : [0n, 0n]
-    )
+    return encodeFunctionResult({
+      abi: sliceWalletWeightedValidatorAbi,
+      functionName: "weightedStorage",
+      result: installed
+        ? [
+            1,
+            1,
+            getSliceWalletP256SignerId(
+              concat([
+                "0x04",
+                toHex(state.root.x, { size: 32 }),
+                toHex(state.root.y, { size: 32 })
+              ])
+            )
+          ]
+        : [0, 0, zeroAddress]
+    })
   }
   if (state.deployed && isAddressEqual(to, state.account)) {
     const call = decodeFunctionData({ abi: kernelAccountAbi, data })

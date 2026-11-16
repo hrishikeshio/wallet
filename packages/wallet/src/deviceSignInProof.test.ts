@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test"
 import {
   decodeFunctionData,
   type Hex,
-  hashTypedData,
   keccak256,
   parseErc6492Signature,
   size,
@@ -10,7 +9,7 @@ import {
   zeroAddress
 } from "viem"
 import { toAccount } from "viem/accounts"
-import { buildSliceWalletDeviceApprovalTypedData } from "./deviceApproval"
+import { getSliceWalletDeviceApprovalChallenge } from "./deviceApproval"
 import { buildSliceWalletDeviceSignInProof } from "./deviceSignInProof"
 import { toSliceWalletDeviceSigner } from "./deviceValidator"
 import { serializeKernelErc6492Signature } from "./kernel/erc6492Bootstrap"
@@ -34,6 +33,11 @@ import {
   createSliceWalletRecoveryKeyGuardians
 } from "./protocol/recovery"
 import { withUndeployedSliceFactories } from "./protocol/test/undeployedSliceFactories"
+import {
+  encodeSliceWalletPasskeyApproval,
+  getSliceWalletRootConfigurationHash,
+  sliceWalletRootCreationSalt
+} from "./protocol/weightedRoot"
 import {
   getSliceWalletAccountCreation,
   SliceWalletAccountCreationError
@@ -78,19 +82,19 @@ describe("a device passkey's sign-in proof", () => {
   // helpers build what viem's validator and DelegationVerifier take in that
   // suite, with Solady's own compressor.
   test("is the bytes the contract tests build, in both layouts", () => {
-    expect(signInAccount).toBe("0xC02126271C0e63CbC71A909186f7332F85b6e452")
+    expect(signInAccount).toBe("0x9f3EdA73b00664783C251a757D24eCB770B2b75a")
     const throughHelper = buildSliceWalletDeviceSignInProof({
       ...given,
       creation: signInCreation
     })
-    expect(size(throughHelper)).toBe(1280)
+    expect(size(throughHelper)).toBe(1216)
     expect(keccak256(throughHelper)).toBe(
-      "0x325dcc5e8d965acc5493ee9fe375a335570c02700e45ed9fb8ef21f4b457000c"
+      "0x0d20a15a511ea536efdce3468ce70f3384f7144914587b29c0fd5f7352f85cf4"
     )
     const toTheAccount = buildSliceWalletDeviceSignInProof(given)
-    expect(size(toTheAccount)).toBe(2176)
+    expect(size(toTheAccount)).toBe(1920)
     expect(keccak256(toTheAccount)).toBe(
-      "0xa924f663c9f3d16a38d988a6a8feebef1ac4836fb0e421085de548df88a3fa07"
+      "0xc10ce0d0a7ee8f8502abbe33ab038018f047a1707c8a31f6c36859b41881a153"
     )
   })
 
@@ -286,7 +290,7 @@ describe("a device passkey's sign-in proof", () => {
       "integer from 0 to 3"
     )
     expect(build({ ...signInApproval, signature: "0x1234" })).toThrow(
-      "not a passkey assertion"
+      "not a passkey approval"
     )
     expect(build({ ...signInApproval, root: undefined })).toThrow(
       "not an object naming its root"
@@ -352,38 +356,34 @@ describe("a sign-in proof's size", () => {
   } as const
   const challengeOf = (hash: Hex) =>
     Buffer.from(hash.slice(2), "hex").toString("base64url")
-  const typical = (challenge: Hex) =>
-    encodeSliceWalletWebAuthnAssertion({
-      authenticatorData: `0x${"cd".repeat(32)}0500000000`,
-      clientDataJSON: JSON.stringify({
-        type: "webauthn.get",
-        challenge: challengeOf(challenge),
-        origin,
-        crossOrigin: false
-      }),
-      r: BigInt(`0x${"1b".repeat(32)}`),
-      responseTypeLocation: 1n,
-      s: BigInt(`0x${"2c".repeat(32)}`),
-      usePrecompiled: false
-    })
-  const widest = (challenge: Hex) =>
-    encodeSliceWalletWebAuthnAssertion({
-      authenticatorData: `0x${"ab".repeat(175)}`,
-      clientDataJSON: JSON.stringify({
-        type: "webauthn.get",
-        challenge: challengeOf(challenge),
-        origin,
-        crossOrigin: true,
-        topOrigin: `https://${"a".repeat(267 - 8)}`,
-        other_keys_can_be_added_here:
-          "do not compare clientDataJSON against a template. See https://goo.gl/yabPex",
-        unknownClientMember: "an-unknown-member-a-client-may-add"
-      }),
-      r: (1n << 255n) - 19n,
-      responseTypeLocation: 1n,
-      s: (1n << 254n) - 3n,
-      usePrecompiled: false
-    })
+  /** A typical assertion's parts: what a browser's passkey returns. */
+  const typicalParts = (challenge: Hex) => ({
+    authenticatorData: `0x${"cd".repeat(32)}0500000000` as Hex,
+    clientDataJSON: JSON.stringify({
+      type: "webauthn.get",
+      challenge: challengeOf(challenge),
+      origin,
+      crossOrigin: false
+    }),
+    r: BigInt(`0x${"1b".repeat(32)}`),
+    s: BigInt(`0x${"2c".repeat(32)}`)
+  })
+  /** The widest assertion's parts a passkey returns. */
+  const widestParts = (challenge: Hex) => ({
+    authenticatorData: `0x${"ab".repeat(175)}` as Hex,
+    clientDataJSON: JSON.stringify({
+      type: "webauthn.get",
+      challenge: challengeOf(challenge),
+      origin,
+      crossOrigin: true,
+      topOrigin: `https://${"a".repeat(267 - 8)}`,
+      other_keys_can_be_added_here:
+        "do not compare clientDataJSON against a template. See https://goo.gl/yabPex",
+      unknownClientMember: "an-unknown-member-a-client-may-add"
+    }),
+    r: (1n << 255n) - 19n,
+    s: (1n << 254n) - 3n
+  })
   const root = {
     credentialIdHash: `0x${"a1".repeat(32)}`,
     publicKey: `0x04${"1a".repeat(64)}`
@@ -393,8 +393,25 @@ describe("a sign-in proof's size", () => {
     publicKey: `0x04${"2b".repeat(64)}`
   } as const
 
-  /** Both layouts' sizes, for an account created with a recovery method. */
-  const measure = async (assertion: (challenge: Hex) => Hex) => {
+  /**
+   * Both layouts' sizes, for an account created with a recovery method: the
+   * device's assertions in its WebAuthn signer's encoding, the root's
+   * approval of it in the weighted modules' packed form.
+   */
+  const measure = async (
+    parts: (challenge: Hex) => {
+      authenticatorData: Hex
+      clientDataJSON: string
+      r: bigint
+      s: bigint
+    }
+  ) => {
+    const assertion = (challenge: Hex) =>
+      encodeSliceWalletWebAuthnAssertion({
+        ...parts(challenge),
+        responseTypeLocation: 1n,
+        usePrecompiled: false
+      })
     const { initConfig } = await buildRecoveryPermissionInitConfig({
       chainId,
       recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
@@ -426,19 +443,27 @@ describe("a sign-in proof's size", () => {
       },
       source: grant as never
     })
+    const configuration = getSliceWalletRootConfigurationHash({
+      publicKey: root.publicKey,
+      salt: sliceWalletRootCreationSalt
+    })
+    const challenge = getSliceWalletDeviceApprovalChallenge({
+      account,
+      approvalIndex: 0,
+      configuration,
+      credential: device
+    })
     const proof = {
       account,
       approval: {
+        configuration,
         index: 0,
         root,
-        signature: assertion(
-          hashTypedData(
-            buildSliceWalletDeviceApprovalTypedData({
-              account,
-              credential: device
-            })
-          )
-        )
+        signature: encodeSliceWalletPasskeyApproval({
+          ...parts(challenge),
+          challenge,
+          publicKey: root.publicKey
+        })
       },
       chainId,
       credential: device,
@@ -454,13 +479,13 @@ describe("a sign-in proof's size", () => {
 
   // A grant reserves 4,096 bytes for its issuer's signature.
   test("stays under 4,096 bytes with the widest assertions", async () => {
-    expect(await measure(typical)).toEqual({
-      throughHelper: 2_208,
-      toTheAccount: 2_656
+    expect(await measure(typicalParts)).toEqual({
+      throughHelper: 2_112,
+      toTheAccount: 2_368
     })
-    expect(await measure(widest)).toEqual({
-      throughHelper: 3_328,
-      toTheAccount: 3_808
+    expect(await measure(widestParts)).toEqual({
+      throughHelper: 3_200,
+      toTheAccount: 3_552
     })
   })
 })

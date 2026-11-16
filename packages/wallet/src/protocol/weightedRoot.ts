@@ -1,15 +1,23 @@
+import { PublicKey, WebAuthnP256 } from "ox"
 import {
   type Address,
   bytesToHex,
   concat,
+  decodeAbiParameters,
   encodeAbiParameters,
   type Hex,
   hashTypedData,
   hexToBytes,
+  keccak256,
   numberToHex,
   stringToBytes,
-  toHex
+  toHex,
+  zeroHash
 } from "viem"
+import {
+  decodeKernelNonce,
+  isKernelReplayableValidationMode
+} from "./kernel/nonce"
 import {
   getSliceWalletP256SignerId,
   normalizeSliceWalletP256Scalars
@@ -19,6 +27,13 @@ import {
  * WeightedValidator, the account's root: weighted key owners and a
  * threshold. Slice ID installs one owner, the main passkey, at weight 1 and
  * threshold 1. A P-256 owner's id is the low 20 bytes of keccak(x ‖ y).
+ *
+ * Install data carries a salt, and every approval signs the configuration
+ * hash, the keccak of that data: installing other data, even the same owner
+ * under a new salt, voids earlier approvals, and every chain holding the same
+ * data accepts the same approvals. Each change of the root picks a new salt
+ * (`createSliceWalletRootSalt`), carried with the change so that every chain
+ * installs the same bytes; an account's creation uses the zero salt.
  */
 export const sliceWalletWeightedValidatorAbi = [
   {
@@ -47,8 +62,8 @@ export const sliceWalletWeightedValidatorAbi = [
   },
   {
     inputs: [{ name: "kernel", type: "address" }],
-    name: "configurationEpoch",
-    outputs: [{ name: "", type: "uint256" }],
+    name: "configurationHash",
+    outputs: [{ name: "", type: "bytes32" }],
     stateMutability: "view",
     type: "function"
   }
@@ -71,7 +86,7 @@ export const getSliceWalletRootOwnerRead = ({
     functionName: "guardian"
   }) as const
 
-/** The reads of the root's configuration: its owners' totals and its epoch. */
+/** The reads of the root's configuration: its owners' totals and its hash. */
 export const getSliceWalletRootStateReads = ({
   account,
   validator
@@ -90,20 +105,20 @@ export const getSliceWalletRootStateReads = ({
       abi: sliceWalletWeightedValidatorAbi,
       address: validator,
       args: [account],
-      functionName: "configurationEpoch"
+      functionName: "configurationHash"
     }
   ] as const
 
 /**
  * The root as those reads give it: the owner that holds it alone (all of its
  * weight, so the whole threshold), or null where it has none or several, and
- * the configuration epoch as stored (0 before any install).
+ * the configuration hash as stored (zero where none is installed).
  */
-export const parseSliceWalletRootState = ([storage, epoch]: readonly [
+export const parseSliceWalletRootState = ([storage, configuration]: readonly [
   readonly [number, number, Address],
-  bigint
+  Hex
 ]) => ({
-  epoch,
+  configuration,
   owner: storage[0] === 1 ? storage[2] : null
 })
 
@@ -118,24 +133,99 @@ export const isSliceWalletRootOwner = ({
   owner !== null &&
   owner.toLowerCase() === getSliceWalletP256SignerId(publicKey).toLowerCase()
 
-/** The root's install data: the main passkey, alone, at weight 1 and threshold 1. */
-export const encodeSliceWalletRootInstallData = (publicKey: Hex) =>
-  encodeAbiParameters(
-    [
-      { name: "owners", type: "address[]" },
-      { name: "weights", type: "uint24[]" },
-      { name: "threshold", type: "uint24" }
-    ],
-    [[getSliceWalletP256SignerId(publicKey)], [1], 1]
-  )
+const rootInstallParameters = [
+  { name: "owners", type: "address[]" },
+  { name: "weights", type: "uint24[]" },
+  { name: "threshold", type: "uint24" },
+  { name: "salt", type: "bytes32" }
+] as const
+
+/** The salt of the root an account is created with. */
+export const sliceWalletRootCreationSalt = zeroHash
+
+/** A new root's salt: 32 random bytes, so no earlier configuration recurs. */
+export const createSliceWalletRootSalt = (): Hex =>
+  bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
 
 /**
- * The configuration epoch an approval signs at, from what the chain reads:
- * an account without code has none yet, and its creation installs the
- * root at epoch 1.
+ * The owner and salt of `data` when it is exactly a root install Slice ID
+ * makes: one owner at weight 1 and threshold 1, under any salt, canonically
+ * encoded. Null for anything else.
  */
-export const toSliceWalletRootEpoch = (read: bigint) =>
-  read === 0n ? 1n : read
+export const readSliceWalletRootInstallData = (
+  data: Hex
+): { owner: Address; salt: Hex } | null => {
+  try {
+    const [owners, weights, threshold, salt] = decodeAbiParameters(
+      rootInstallParameters,
+      data
+    )
+    const [owner] = owners
+    return owner !== undefined &&
+      owners.length === 1 &&
+      weights.length === 1 &&
+      weights[0] === 1 &&
+      threshold === 1 &&
+      encodeAbiParameters(rootInstallParameters, [
+        owners,
+        weights,
+        threshold,
+        salt
+      ]).toLowerCase() === data.toLowerCase()
+      ? { owner, salt }
+      : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether `data` is exactly a root install Slice ID makes (`readSliceWalletRootInstallData`). */
+export const isSliceWalletRootInstallData = (data: Hex) =>
+  readSliceWalletRootInstallData(data) !== null
+
+/**
+ * The root's install data: the main passkey, alone, at weight 1 and
+ * threshold 1, under `salt`.
+ */
+export const encodeSliceWalletRootInstallData = ({
+  publicKey,
+  salt
+}: {
+  publicKey: Hex
+  salt: Hex
+}) =>
+  encodeAbiParameters(rootInstallParameters, [
+    [getSliceWalletP256SignerId(publicKey)],
+    [1],
+    1,
+    salt
+  ])
+
+/** The configuration hash of the root `encodeSliceWalletRootInstallData` gives. */
+export const getSliceWalletRootConfigurationHash = (root: {
+  publicKey: Hex
+  salt: Hex
+}) => keccak256(encodeSliceWalletRootInstallData(root))
+
+/**
+ * The configuration hash an approval by `publicKey` signs, from what the
+ * chain reads: the installed one, or, where none is (an account without
+ * code), that of the root its creation installs, the passkey under the
+ * creation salt.
+ */
+export const toSliceWalletRootConfiguration = ({
+  publicKey,
+  read
+}: {
+  publicKey: Hex
+  read: Hex
+}) =>
+  read === zeroHash
+    ? getSliceWalletRootConfigurationHash({
+        publicKey,
+        salt: sliceWalletRootCreationSalt
+      })
+    : read
 
 const weightedValidatorName = "WeightedValidator"
 const weightedValidatorVersion = "0.0.1"
@@ -143,18 +233,18 @@ const weightedValidatorVersion = "0.0.1"
 /**
  * What the root's owners sign for an operation: the hash Kernel hands the
  * root (the operation's hash, or its chain-agnostic hash in replayable mode)
- * with the configuration epoch, in WeightedValidator's domain, without the
+ * with the configuration hash, in WeightedValidator's domain, without the
  * chain when replayable.
  */
 export const getSliceWalletRootOperationApprovalHash = ({
   chainId,
-  epoch,
+  configuration,
   replayable,
   userOperationHash,
   validator
 }: {
   chainId: number
-  epoch: bigint
+  configuration: Hex
   replayable: boolean
   userOperationHash: Hex
   validator: Address
@@ -166,28 +256,31 @@ export const getSliceWalletRootOperationApprovalHash = ({
       ...(replayable ? {} : { chainId }),
       verifyingContract: validator
     },
-    message: { configurationEpoch: epoch, userOpHash: userOperationHash },
+    message: {
+      configurationHash: configuration,
+      userOpHash: userOperationHash
+    },
     primaryType: "WeightedUserOperation",
     types: {
       WeightedUserOperation: [
         { name: "userOpHash", type: "bytes32" },
-        { name: "configurationEpoch", type: "uint256" }
+        { name: "configurationHash", type: "bytes32" }
       ]
     }
   })
 
 /**
  * What the root's owners sign for a message, an ERC-1271 check or Kernel's
- * install approval: Kernel's hash with the configuration epoch, in
+ * install approval: Kernel's hash with the configuration hash, in
  * WeightedValidator's domain without the chain (Kernel's hash binds it
  * unless replayable).
  */
 export const getSliceWalletRootMessageApprovalHash = ({
-  epoch,
+  configuration,
   hash,
   validator
 }: {
-  epoch: bigint
+  configuration: Hex
   hash: Hex
   validator: Address
 }) =>
@@ -197,15 +290,45 @@ export const getSliceWalletRootMessageApprovalHash = ({
       version: weightedValidatorVersion,
       verifyingContract: validator
     },
-    message: { configurationEpoch: epoch, hash },
+    message: { configurationHash: configuration, hash },
     primaryType: "WeightedMessage",
     types: {
       WeightedMessage: [
         { name: "hash", type: "bytes32" },
-        { name: "configurationEpoch", type: "uint256" }
+        { name: "configurationHash", type: "bytes32" }
       ]
     }
   })
+
+/**
+ * What the root's owners sign for Kernel's `hash`: an operation's, given its
+ * nonce (bound to the chain unless the nonce is replayable), or a message's,
+ * an ERC-1271 check's or an install approval's.
+ */
+export const getSliceWalletRootApprovalHash = ({
+  chainId,
+  configuration,
+  hash,
+  nonce,
+  validator
+}: {
+  chainId: number
+  configuration: Hex
+  hash: Hex
+  nonce?: bigint
+  validator: Address
+}) =>
+  nonce === undefined
+    ? getSliceWalletRootMessageApprovalHash({ configuration, hash, validator })
+    : getSliceWalletRootOperationApprovalHash({
+        chainId,
+        configuration,
+        replayable: isKernelReplayableValidationMode(
+          decodeKernelNonce(nonce).validationMode
+        ),
+        userOperationHash: hash,
+        validator
+      })
 
 const p256FieldPrime =
   0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn
@@ -278,4 +401,84 @@ export const encodeSliceWalletPasskeyApproval = ({
     uint16(tail.length, "Client data"),
     bytesToHex(tail)
   ])
+}
+
+const p256Order =
+  0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
+
+/**
+ * A packed passkey approval's parts (`encodeSliceWalletPasskeyApproval`):
+ * the compressed key, `r` and `s`, the authenticator data and the client
+ * data after the challenge. It throws on anything else, trailing bytes
+ * included.
+ */
+export const decodeSliceWalletPasskeyApproval = (approval: Hex) => {
+  const bytes = hexToBytes(approval)
+  if (bytes.length < 102 || bytes[0] !== 1)
+    throw new Error("Not a packed passkey approval.")
+  const authenticatorLength = (bytes[98] ?? 0) * 256 + (bytes[99] ?? 0)
+  const tailAt = 100 + authenticatorLength
+  if (bytes.length < tailAt + 2)
+    throw new Error("Not a packed passkey approval.")
+  const tailLength = (bytes[tailAt] ?? 0) * 256 + (bytes[tailAt + 1] ?? 0)
+  if (bytes.length !== tailAt + 2 + tailLength)
+    throw new Error("Not a packed passkey approval.")
+  return {
+    authenticatorData: bytesToHex(bytes.slice(100, tailAt)),
+    clientDataTail: new TextDecoder("utf-8", { fatal: true }).decode(
+      bytes.slice(tailAt + 2)
+    ),
+    publicKey: bytesToHex(bytes.slice(1, 34)),
+    r: BigInt(bytesToHex(bytes.slice(34, 66))),
+    s: BigInt(bytesToHex(bytes.slice(66, 98)))
+  }
+}
+
+/**
+ * Whether `approval` is `publicKey`'s packed approval of `challenge`, made
+ * at `idOrigin` with user verification: what the weighted modules check on
+ * chain, and the origin they can't. It reads no chain and says nothing of
+ * whether the key holds a root anywhere.
+ */
+export const verifySliceWalletPasskeyApproval = ({
+  approval,
+  challenge,
+  idOrigin,
+  publicKey
+}: {
+  approval: Hex
+  challenge: Hex
+  idOrigin: string
+  publicKey: Hex
+}) => {
+  try {
+    const parts = decodeSliceWalletPasskeyApproval(approval)
+    if (
+      parts.publicKey.toLowerCase() !==
+        compressSliceWalletP256PublicKey(publicKey).toLowerCase() ||
+      parts.r <= 0n ||
+      parts.r >= p256Order ||
+      parts.s <= 0n ||
+      parts.s > p256Order / 2n
+    )
+      return false
+    const clientDataJSON = `${clientDataStart}${toBase64Url(hexToBytes(challenge))}${parts.clientDataTail}`
+    const origin = new URL(idOrigin).origin
+    return WebAuthnP256.verify({
+      challenge,
+      metadata: {
+        authenticatorData: parts.authenticatorData,
+        challengeIndex: clientDataJSON.indexOf('"challenge"'),
+        clientDataJSON,
+        typeIndex: clientDataJSON.indexOf('"type":"webauthn.get"'),
+        userVerificationRequired: true
+      },
+      origin,
+      publicKey: PublicKey.fromHex(publicKey),
+      rpId: new URL(origin).hostname,
+      signature: { r: parts.r, s: parts.s }
+    })
+  } catch {
+    return false
+  }
 }

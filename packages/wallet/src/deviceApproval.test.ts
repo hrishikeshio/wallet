@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   decodeFunctionData,
+  getAddress,
   type Hex,
   hashTypedData,
   keccak256,
@@ -10,6 +11,7 @@ import {
 import {
   buildSliceWalletDeviceApprovalBurnCalls,
   buildSliceWalletDeviceApprovalTypedData,
+  getSliceWalletDeviceApprovalChallenge,
   isSliceWalletDeviceApprovalSpentRejection,
   parseSliceWalletDeviceApproval,
   readSliceWalletDeviceState,
@@ -17,10 +19,7 @@ import {
   serializeSliceWalletDeviceApproval,
   verifySliceWalletDeviceApproval
 } from "./deviceApproval"
-import {
-  encodeSliceWalletSyntheticWebAuthnSignature,
-  generateSliceWalletP256KeyPair
-} from "./p256"
+import { generateSliceWalletP256KeyPair } from "./p256"
 import {
   getSliceWalletAccountTargetKey,
   sliceWalletAccountTargetVersionKey
@@ -40,11 +39,19 @@ import {
   kernelAccountAbi,
   kernelEntryPoint
 } from "./protocol/kernel"
+import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import {
+  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootMessageApprovalHash,
+  sliceWalletRootCreationSalt
+} from "./protocol/weightedRoot"
 import { createDeviceChain, type DeviceChainState } from "./test/deviceChain"
+import { signTestPasskeyApproval } from "./test/passkeyApproval"
 import type {
   SliceWalletDeviceApproval,
   SliceWalletDeviceState
 } from "./types/device"
+import type { SliceWalletP256KeyPair } from "./types/p256"
 
 const account = "0x2222222222222222222222222222222222222222" as const
 /** The device of the vectors shared with the contract tests. */
@@ -63,30 +70,35 @@ const otherRoot = {
   publicKey: `0x04${"00".repeat(31)}05${"00".repeat(31)}06`
 } as const
 const idOrigin = "https://id.slice.so"
+/** The configuration of `root` as an account's creation installs it. */
+const rootConfiguration = getSliceWalletRootConfigurationHash({
+  publicKey: root.publicKey,
+  salt: sliceWalletRootCreationSalt
+})
 
 const signApproval = async ({
   approvalIndex = 0,
-  key,
+  configuration = rootConfiguration,
+  keyPair,
   origin = idOrigin,
   signedAccount = account
 }: {
   approvalIndex?: number
-  key: CryptoKey
+  configuration?: Hex
+  keyPair: SliceWalletP256KeyPair
   origin?: string
   signedAccount?: typeof account | "0x3333333333333333333333333333333333333333"
 }) =>
-  encodeSliceWalletSyntheticWebAuthnSignature({
-    chainId: 8453,
-    challenge: hashTypedData(
-      buildSliceWalletDeviceApprovalTypedData({
-        account: signedAccount,
-        approvalIndex,
-        credential
-      })
-    ),
-    key,
+  signTestPasskeyApproval({
+    challenge: getSliceWalletDeviceApprovalChallenge({
+      account: signedAccount,
+      approvalIndex,
+      configuration,
+      credential
+    }),
+    key: keyPair.privateKey,
     origin,
-    rpId: new URL(origin).hostname
+    publicKey: keyPair.publicKeyHex
   })
 
 describe("a device passkey's install-nonce key", () => {
@@ -179,6 +191,37 @@ describe("a device approval's typed data", () => {
     ).toBe("0xad8866dda8ad5a8b13571da60721fa6cf429036853bc8f162fffa42b434588fd")
   })
 
+  test("is signed under the root's configuration hash, as WeightedValidator checks an install approval", () => {
+    const configuration = keccak256(toHex("configuration"))
+    const challenge = getSliceWalletDeviceApprovalChallenge({
+      account,
+      approvalIndex: 1,
+      configuration,
+      credential
+    })
+    expect(challenge).toBe(
+      getSliceWalletRootMessageApprovalHash({
+        configuration,
+        hash: hashTypedData(
+          buildSliceWalletDeviceApprovalTypedData({
+            account,
+            approvalIndex: 1,
+            credential
+          })
+        ),
+        validator: sliceWalletKernelAddresses.weightedValidator
+      })
+    )
+    expect(
+      getSliceWalletDeviceApprovalChallenge({
+        account,
+        approvalIndex: 1,
+        configuration: rootConfiguration,
+        credential
+      })
+    ).not.toBe(challenge)
+  })
+
   test("is not a chain's own approval of the same packages", () => {
     const typedData = buildSliceWalletDeviceApprovalTypedData({
       account,
@@ -201,8 +244,8 @@ describe("a device approval's typed data", () => {
         permission.policies[0]?.address as never
       )
       expect(contracts.webAuthnSigner.address).toBe(permission.signer.address)
-      expect(contracts.webAuthnRootValidator.address).toBe(
-        sliceWalletKernelAddresses.webAuthnRootValidator
+      expect(contracts.weightedValidator.address).toBe(
+        sliceWalletKernelAddresses.weightedValidator
       )
       expect(contracts.entryPoint.address).toBe(kernelEntryPoint.address)
     }
@@ -228,25 +271,27 @@ describe("a device approval's typed data", () => {
 })
 
 describe("a stored device approval", () => {
-  const approval = {
+  const approval: SliceWalletDeviceApproval = {
+    configuration: `0x${"CC".repeat(32)}`,
     index: 2,
     root: {
       credentialIdHash: `0x${"AA".repeat(32)}`,
       publicKey: `0x04${"0B".repeat(64)}`
     },
     signature: "0x"
-  } as SliceWalletDeviceApproval
+  }
 
   test("is plain JSON that reads back the same, its hex in lowercase", async () => {
-    const { privateKey } = await generateSliceWalletP256KeyPair()
+    const keyPair = await generateSliceWalletP256KeyPair()
     const signed = {
       ...approval,
-      signature: await signApproval({ approvalIndex: 2, key: privateKey })
+      signature: await signApproval({ approvalIndex: 2, keyPair })
     }
     const stored = JSON.parse(
       JSON.stringify(serializeSliceWalletDeviceApproval(signed))
     )
     expect(stored).toEqual({
+      configuration: `0x${"cc".repeat(32)}`,
       index: 2,
       root: {
         credentialIdHash: `0x${"aa".repeat(32)}`,
@@ -258,8 +303,8 @@ describe("a stored device approval", () => {
   })
 
   test("is refused unless every field is what it should be", async () => {
-    const { privateKey } = await generateSliceWalletP256KeyPair()
-    const signature = await signApproval({ key: privateKey })
+    const keyPair = await generateSliceWalletP256KeyPair()
+    const signature = await signApproval({ keyPair })
     const valid = { ...approval, signature }
     expect(() => parseSliceWalletDeviceApproval(valid)).not.toThrow()
     const invalid: [unknown, string][] = [
@@ -284,7 +329,9 @@ describe("a stored device approval", () => {
         },
         "uncompressed P-256"
       ],
-      [{ ...valid, signature: "0x1234" }, "not a passkey assertion"],
+      [{ ...valid, configuration: "0x1234" }, "configuration is 32 bytes"],
+      [{ ...valid, configuration: undefined }, "configuration is not hex"],
+      [{ ...valid, signature: "0x1234" }, "not a passkey approval"],
       [{ ...valid, signature: "signature" }, "signature is not hex"],
       [{ ...valid, signature: `0x${"00".repeat(4_097)}` }, "too long"]
     ]
@@ -292,12 +339,12 @@ describe("a stored device approval", () => {
       expect(() => parseSliceWalletDeviceApproval(value)).toThrow(reason)
     expect(() =>
       serializeSliceWalletDeviceApproval({ ...valid, signature: "0x1234" })
-    ).toThrow("not a passkey assertion")
+    ).toThrow("not a passkey approval")
   })
 })
 
 describe("a device approval's verification", () => {
-  test("takes the root passkey's assertion over this account, device and index alone", async () => {
+  test("takes the root passkey's approval over this account, device, index and configuration alone", async () => {
     const rootKey = await generateSliceWalletP256KeyPair()
     const strangerKey = await generateSliceWalletP256KeyPair()
     const rootCredential = {
@@ -305,9 +352,10 @@ describe("a device approval's verification", () => {
       publicKey: rootKey.publicKeyHex
     }
     const approval = {
+      configuration: rootConfiguration,
       index: 0,
       root: rootCredential,
-      signature: await signApproval({ key: rootKey.privateKey })
+      signature: await signApproval({ keyPair: rootKey })
     }
     const verify = (
       overrides: Partial<Parameters<typeof verifySliceWalletDeviceApproval>[0]>
@@ -350,13 +398,31 @@ describe("a device approval's verification", () => {
       })
     ).toBe(false)
     expect(verify({ approval: { ...approval, index: 1 } })).toBe(false)
+    // Named under another configuration than the one it was signed under.
+    expect(
+      verify({
+        approval: { ...approval, configuration: keccak256(toHex("another")) }
+      })
+    ).toBe(false)
     expect(verify({ idOrigin: "https://example.com" })).toBe(false)
+    // Made at another origin than Slice ID's.
+    expect(
+      verify({
+        approval: {
+          ...approval,
+          signature: await signApproval({
+            keyPair: rootKey,
+            origin: "https://example.com"
+          })
+        }
+      })
+    ).toBe(false)
     // Signed by a passkey that is not the root it names.
     expect(
       verify({
         approval: {
           ...approval,
-          signature: await signApproval({ key: strangerKey.privateKey })
+          signature: await signApproval({ keyPair: strangerKey })
         }
       })
     ).toBe(false)
@@ -366,9 +432,10 @@ describe("a device approval's verification", () => {
       publicKey: strangerKey.publicKeyHex
     }
     const strangers = {
+      configuration: rootConfiguration,
       index: 0,
       root: strangerCredential,
-      signature: await signApproval({ key: strangerKey.privateKey })
+      signature: await signApproval({ keyPair: strangerKey })
     }
     expect(verify({ approval: strangers })).toBe(false)
     expect(
@@ -419,7 +486,8 @@ describe("a device passkey's state on a chain", () => {
       installNonceFloor: 0n,
       installed: false,
       permissionId,
-      rootPublicKey: null
+      rootConfiguration: null,
+      rootOwner: null
     })
   })
 
@@ -442,8 +510,24 @@ describe("a device passkey's state on a chain", () => {
       installNonceFloor: 0n,
       installed: false,
       permissionId,
-      rootPublicKey: root.publicKey
+      rootConfiguration,
+      rootOwner: getAddress(getSliceWalletP256SignerId(root.publicKey))
     })
+  })
+
+  test("reads the root's configuration under its salt", async () => {
+    const salt = keccak256(toHex("salt"))
+    expect(
+      (
+        await stateOf({
+          deployed: true,
+          root: root.publicKey,
+          rootSalt: salt
+        })
+      ).rootConfiguration
+    ).toBe(
+      getSliceWalletRootConfigurationHash({ publicKey: root.publicKey, salt })
+    )
   })
 
   test("holds the device only as sudo with its own key", async () => {
@@ -593,10 +677,10 @@ describe("a device passkey's state on a chain", () => {
     ).rejects.toThrow("only some of its views")
   })
 
-  test("names no root passkey where the root is another validation", async () => {
-    expect(
-      (await stateOf({ deployed: true, root: "other" })).rootPublicKey
-    ).toBeNull()
+  test("names no root configuration or owner where the root is another validation", async () => {
+    const state = await stateOf({ deployed: true, root: "other" })
+    expect(state.rootConfiguration).toBeNull()
+    expect(state.rootOwner).toBeNull()
   })
 
   test("is never taken in part", async () => {
@@ -612,6 +696,7 @@ describe("a device passkey's state on a chain", () => {
 
 describe("how a device passkey acts on a chain", () => {
   const approval: SliceWalletDeviceApproval = {
+    configuration: rootConfiguration,
     index: 0,
     root,
     signature: "0x1234"
@@ -722,6 +807,14 @@ describe("how a device passkey acts on a chain", () => {
       another
     )
     expect(await act({ deployed: true, root: "other" })).toEqual(another)
+    // The same passkey, its root reinstalled under another salt.
+    expect(
+      await act({
+        deployed: true,
+        root: root.publicKey,
+        rootSalt: keccak256(toHex("salt"))
+      })
+    ).toEqual(another)
     // An account created with another root than the one that approved.
     expect(
       await act({ deployed: false, root: root.publicKey }, approval, otherRoot)

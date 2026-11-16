@@ -10,7 +10,8 @@ import type {
   SliceWalletRecoverySession,
   SliceWalletRecoverySessionCredential,
   SliceWalletRecoverySessionRequest,
-  SliceWalletRecoverySiblingPhase
+  SliceWalletRecoverySiblingPhase,
+  SliceWalletRecoveryTemporaryCredential
 } from "../types/recoveryRuntime"
 
 export const sliceWalletRecoverySessionStorageKey =
@@ -23,6 +24,13 @@ const isCredential = (value: Partial<SliceWalletRecoverySessionCredential>) =>
   hexToBytes(value.credentialIdHash as Hex).length === 32 &&
   isHex(value.credentialPublicKey ?? "", { strict: true }) &&
   hexToBytes(value.credentialPublicKey as Hex).length === 65
+
+const isReplacementCredential = (
+  value: Partial<SliceWalletRecoveryTemporaryCredential>
+) =>
+  isCredential(value) &&
+  isHex(value.rootSalt ?? "", { strict: true }) &&
+  hexToBytes(value.rootSalt as Hex).length === 32
 
 const isGuardians = (value: unknown) => {
   try {
@@ -172,7 +180,7 @@ export const parseSliceWalletRecoverySession = (
         (account.invalidatedEpoch !== undefined &&
           (!Number.isSafeInteger(account.invalidatedEpoch) ||
             account.invalidatedEpoch < 1)) ||
-        !isCredential(account.temporaryCredential ?? {}) ||
+        !isReplacementCredential(account.temporaryCredential ?? {}) ||
         (account.phase === "verified"
           ? !/^0x04[\da-f]{128}$/i.test(account.verifiedRootPublicKey ?? "") ||
             !Array.isArray(account.verifiedChainIds) ||
@@ -301,7 +309,7 @@ export const checkpointSliceWalletRecoveryRequest = ({
 }: {
   account: Address
   accountIndex: number
-  credential: SliceWalletRecoverySessionCredential
+  credential: SliceWalletRecoveryTemporaryCredential
   phase?: Exclude<SliceWalletRecoverySiblingPhase, "verified">
   requests: readonly SliceWalletRecoverySessionRequest[]
   session: SliceWalletRecoverySession

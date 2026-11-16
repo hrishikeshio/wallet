@@ -13,8 +13,8 @@ export const sliceKernelAddresses = {
   implementation: sliceWalletKernelAddresses.implementation
 } as const satisfies Record<"factory" | "implementation", Address>
 
-export const sliceKernelWebAuthnValidatorAddress =
-  sliceWalletKernelAddresses.webAuthnRootValidator satisfies Address
+export const sliceKernelRootValidatorAddress =
+  sliceWalletKernelAddresses.weightedValidator satisfies Address
 
 export const sliceKernelCosignedCheckoutSignerAddress =
   sliceWalletKernelAddresses.cosignedCheckoutSigner satisfies Address

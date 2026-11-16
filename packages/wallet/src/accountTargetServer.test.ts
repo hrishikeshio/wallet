@@ -6,11 +6,16 @@ import {
   getKernelReplayableRootNonceKey,
   kernelEntryPoint
 } from "./protocol/kernel"
+import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import {
+  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootOperationApprovalHash,
+  sliceWalletRootCreationSalt
+} from "./protocol/weightedRoot"
 // Everything a server needs to bring a chain to the target, from its entry.
 import {
   buildSliceWalletAccountTargetCalls,
   encodeKernelCalls,
-  encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair,
   getSliceWalletAccountTargetAuthority,
   getSliceWalletAccountTargetKey,
@@ -31,6 +36,7 @@ import {
   serializeSliceWalletAccountTargetProof,
   sliceWalletAccountTargetVersionKey
 } from "./server"
+import { signTestPasskeyApproval } from "./test/passkeyApproval"
 
 const idOrigin = "https://id.slice.so"
 const chainId = 8453
@@ -52,6 +58,7 @@ const target = parseSliceWalletAccountTarget({
   recovery: null,
   removed: [{ credentialIdHash: tablet.credentialIdHash, version: 1 }],
   root: main,
+  rootSalt: sliceWalletRootCreationSalt,
   version: 1
 })
 const scope = getSliceWalletAccountTargetScope({
@@ -114,11 +121,12 @@ const stateOf = ({
     })
   ),
   root: {
-    publicKey: parseSliceWalletUncompressedPublicKey(root.publicKey),
-    validationId: concat([
-      "0x01",
-      sliceWalletKernelAddresses.webAuthnRootValidator
-    ])
+    configuration: getSliceWalletRootConfigurationHash({
+      publicKey: root.publicKey,
+      salt: sliceWalletRootCreationSalt
+    }),
+    owner: getSliceWalletP256SignerId(root.publicKey),
+    validationId: concat(["0x01", sliceWalletKernelAddresses.weightedValidator])
   }
 })
 
@@ -142,20 +150,30 @@ const unsigned = {
   signature: "0x" as Hex,
   verificationGasLimit: 2_000_000n
 }
+/** The main passkey's root on every chain: the creation's. */
+const configuration = getSliceWalletRootConfigurationHash({
+  publicKey: main.publicKey,
+  salt: sliceWalletRootCreationSalt
+})
 const signed: SliceWalletAccountTargetProof = {
   chainId: null,
-  signer: { ...main, kind: "root" },
+  signer: { ...main, configuration, kind: "root" },
   userOperation: {
     ...unsigned,
-    signature: await encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId,
-      challenge: getKernelChainAgnosticUserOperationHash({
-        entryPointAddress: kernelEntryPoint.address,
-        userOperation: unsigned
+    signature: await signTestPasskeyApproval({
+      challenge: getSliceWalletRootOperationApprovalHash({
+        chainId,
+        configuration,
+        replayable: true,
+        userOperationHash: getKernelChainAgnosticUserOperationHash({
+          entryPointAddress: kernelEntryPoint.address,
+          userOperation: unsigned
+        }),
+        validator: sliceWalletKernelAddresses.weightedValidator
       }),
       key: mainKey.privateKey,
       origin: idOrigin,
-      rpId: new URL(idOrigin).hostname
+      publicKey: main.publicKey
     })
   }
 }

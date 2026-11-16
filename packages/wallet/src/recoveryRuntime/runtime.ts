@@ -2,11 +2,14 @@ import {
   type Address,
   getAddress,
   type Hex,
+  hexToBigInt,
   isAddress,
   isAddressEqual,
   isHex,
   type LocalAccount,
   nonceManager,
+  size,
+  slice,
   zeroAddress
 } from "viem"
 import { toWebAuthnAccount } from "viem/account-abstraction"
@@ -14,7 +17,6 @@ import { privateKeyToAccount } from "viem/accounts"
 import { createSliceWalletKernelAccount } from "../account"
 import { registerRecoveredSliceWalletCredential } from "../ceremony/recoveryClient"
 import { createSliceWalletCeremonyKernelAccount } from "../ceremony/rootAccountClient"
-import { encodeWebAuthnValidatorSignature } from "../execution/kernelPasskey/webAuthn"
 import { encodeKernelCalls } from "../kernel/execution"
 import { sliceWalletDevelopmentChainIds } from "../protocol/chains"
 import {
@@ -39,6 +41,11 @@ import {
   splitKernelNonce
 } from "../protocol/kernel"
 import {
+  createSliceWalletRootSalt,
+  encodeSliceWalletPasskeyApproval,
+  getSliceWalletRootOperationApprovalHash
+} from "../protocol/weightedRoot"
+import {
   attachSliceWalletRecoverySignature,
   buildRecoveryNoOpCall,
   buildRecoveryRotationCalls,
@@ -56,6 +63,7 @@ import {
   parseSliceWalletReplayableUserOperation,
   serializeSliceWalletReplayableUserOperation
 } from "../rotation/serialization"
+import type { SliceWalletRecoveryReplacement } from "../types/recoveryRequest"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
   SliceWalletPendingIdHandoff,
@@ -70,9 +78,9 @@ import type {
   SliceWalletRecoveryRequestState,
   SliceWalletRecoveryRuntime,
   SliceWalletRecoverySession,
-  SliceWalletRecoverySessionCredential,
   SliceWalletRecoverySessionRequest,
-  SliceWalletRecoveryStanding
+  SliceWalletRecoveryStanding,
+  SliceWalletRecoveryTemporaryCredential
 } from "../types/recoveryRuntime"
 import type {
   SliceWalletReplayableOperationGroup,
@@ -142,6 +150,7 @@ export const restoreSliceWalletPendingRecovery = ({
     account,
     credentialId: sibling.temporaryCredential.credentialId,
     credentialPublicKey: sibling.temporaryCredential.credentialPublicKey,
+    rootSalt: sibling.temporaryCredential.rootSalt,
     proposals: sibling.requests.map(({ chainIds, proposal }) => ({
       ...proposal,
       chainIds
@@ -184,6 +193,8 @@ const parsePendingIdHandoff = (
       parsed.credentialId.length === 0 ||
       !isHex(parsed.credentialIdHash ?? "", { strict: true }) ||
       !isHex(parsed.credentialPublicKey ?? "", { strict: true }) ||
+      !isHex(parsed.rootSalt ?? "", { strict: true }) ||
+      size(parsed.rootSalt as Hex) !== 32 ||
       (parsed.phase !== "registered" && parsed.phase !== "rotated")
     ) {
       return null
@@ -209,6 +220,8 @@ const parsePendingIdHandoff = (
           rotation.userOperation
         )
         if (
+          !isHex(rotation.configuration ?? "", { strict: true }) ||
+          size(rotation.configuration) !== 32 ||
           !isAddressEqual(operation.sender, parsed.account as Address) ||
           operation.signature === "0x"
         )
@@ -521,18 +534,21 @@ export const createSliceWalletRecoveryRuntime = async ({
   const sessionSigner =
     source.kind === "wallet" ? { signer: "wallet" as const } : {}
 
-  const rotationCalls = (credential: {
-    credentialIdHash: Hex
-    publicKey: Hex
-  }) => {
+  /** The calls making `replacement` the root under its salt, the same on every chain. */
+  const rotationCalls = ({
+    credentialIdHash,
+    publicKey,
+    salt
+  }: SliceWalletRecoveryReplacement) => {
+    const root = { credential: { credentialIdHash, publicKey }, salt }
     const callData = chainIds.map((chainId) =>
       encodeKernelCalls(
-        buildRecoveryRotationCalls(credential, { chainId, factoryVersion })
+        buildRecoveryRotationCalls(root, { chainId, factoryVersion })
       )
     )
     if (callData.some((candidate) => candidate !== callData[0]))
       throw new Error("The root's rotation differs between networks.")
-    return buildRecoveryRotationCalls(credential, {
+    return buildRecoveryRotationCalls(root, {
       chainId: authorizationChain.chainId,
       factoryVersion
     })
@@ -640,7 +656,7 @@ export const createSliceWalletRecoveryRuntime = async ({
     chainIds: readonly number[]
     configurationEpoch: bigint
     creation: SliceWalletReplayableUserOperation
-    credential: SliceWalletRecoverySessionCredential
+    credential: SliceWalletRecoveryTemporaryCredential
     execution: SliceWalletReplayableUserOperation
     proposal: SliceWalletRecoverySessionRequest["proposal"]
   }
@@ -942,7 +958,8 @@ export const createSliceWalletRecoveryRuntime = async ({
       permissionId,
       replacement: {
         credentialIdHash: stored.credential.credentialIdHash,
-        publicKey: stored.credential.credentialPublicKey
+        publicKey: stored.credential.credentialPublicKey,
+        salt: stored.credential.rootSalt
       }
     })
     if (
@@ -1027,7 +1044,8 @@ export const createSliceWalletRecoveryRuntime = async ({
           recoveryGuardians: guardians,
           replacement: {
             credentialIdHash: stored.credential.credentialIdHash,
-            publicKey: stored.credential.credentialPublicKey
+            publicKey: stored.credential.credentialPublicKey,
+            salt: stored.credential.rootSalt
           }
         }
       })
@@ -1120,7 +1138,7 @@ export const createSliceWalletRecoveryRuntime = async ({
      * request has its nonce key: none is created for a recovery that can't
      * be prepared.
      */
-    getReplacement: () => Promise<{ credentialIdHash: Hex; publicKey: Hex }>
+    getReplacement: () => Promise<SliceWalletRecoveryReplacement>
     requestKeys: readonly bigint[]
     targets: readonly {
       chain: SliceWalletRecoveryChain
@@ -1322,7 +1340,7 @@ export const createSliceWalletRecoveryRuntime = async ({
     for (const { chain, standing } of targets)
       await chain.assertFunded(standing.deployed ? 1 : 2)
     await deployForWallet(targets)
-    let credential: SliceWalletRecoverySessionCredential | undefined
+    let credential: SliceWalletRecoveryTemporaryCredential | undefined
     const requests = await coverChains({
       existing: [],
       getReplacement: async () => {
@@ -1333,11 +1351,13 @@ export const createSliceWalletRecoveryRuntime = async ({
         credential = {
           credentialId: created.id,
           credentialIdHash: getSliceWalletCredentialIdHash(created.id),
-          credentialPublicKey: created.publicKey
+          credentialPublicKey: created.publicKey,
+          rootSalt: createSliceWalletRootSalt()
         }
         return {
           credentialIdHash: credential.credentialIdHash,
-          publicKey: credential.credentialPublicKey
+          publicKey: credential.credentialPublicKey,
+          salt: credential.rootSalt
         }
       },
       requestKeys,
@@ -1407,7 +1427,8 @@ export const createSliceWalletRecoveryRuntime = async ({
       existing: stored,
       getReplacement: async () => ({
         credentialIdHash: first.credential.credentialIdHash,
-        publicKey: first.credential.credentialPublicKey
+        publicKey: first.credential.credentialPublicKey,
+        salt: first.credential.rootSalt
       }),
       requestKeys,
       targets
@@ -1419,8 +1440,8 @@ export const createSliceWalletRecoveryRuntime = async ({
   const readAuthorizationEpoch = () =>
     authorizations.readEpoch(authorizationChain.publicClient, account)
   /** The root on each chain the recovery ran on: the ones it verifies. */
-  const readRootPublicKeys = () =>
-    Promise.all(recoveryChains().map((chain) => chain.readRootPublicKey()))
+  const readRoots = () =>
+    Promise.all(recoveryChains().map((chain) => chain.readRoot()))
   /**
    * The authorization chain, once the recovery made its passkey the root
    * there: Slice ID checks sign-ins on it, and every app is signed out on
@@ -1439,7 +1460,7 @@ export const createSliceWalletRecoveryRuntime = async ({
       request.chainIds.includes(authorizationChain.chainId)
     )?.proposal.permissionId ?? creationPermissionId
   const verifyRoot = (publicKey: Hex) =>
-    verifySliceWalletRecoveredRoot({ publicKey, readRootPublicKeys })
+    verifySliceWalletRecoveredRoot({ publicKey, readRoots })
   const createRecoveredRootAccount = (
     chain: SliceWalletRecoveryChain,
     recoveredRoot: SliceWalletRecoveredRoot
@@ -1455,20 +1476,41 @@ export const createSliceWalletRecoveryRuntime = async ({
       factoryVersion,
       rpId
     })
-  /** The recovered passkey's signature over a replayable hash. */
+  /**
+   * The recovered passkey's root approval of a replayable operation's hash
+   * under the root's `configuration` hash.
+   */
   const signWithRecoveredRoot = async (
     recoveredRoot: SliceWalletRecoveredRoot,
-    hash: Hex
-  ) =>
-    encodeWebAuthnValidatorSignature(
-      await toWebAuthnAccount({
-        credential: {
-          id: recoveredRoot.credentialId,
-          publicKey: recoveredRoot.credentialPublicKey
-        },
-        rpId
-      }).sign({ hash })
-    )
+    hash: Hex,
+    configuration: Hex
+  ) => {
+    const challenge = getSliceWalletRootOperationApprovalHash({
+      chainId: authorizationChain.chainId,
+      configuration,
+      replayable: true,
+      userOperationHash: hash,
+      validator: resolveSliceWalletDeployment({
+        chainId: authorizationChain.chainId,
+        factoryVersion
+      }).rootValidator
+    })
+    const { signature, webauthn } = await toWebAuthnAccount({
+      credential: {
+        id: recoveredRoot.credentialId,
+        publicKey: recoveredRoot.credentialPublicKey
+      },
+      rpId
+    }).sign({ hash: challenge })
+    return encodeSliceWalletPasskeyApproval({
+      authenticatorData: webauthn.authenticatorData,
+      challenge,
+      clientDataJSON: webauthn.clientDataJSON,
+      publicKey: recoveredRoot.credentialPublicKey,
+      r: hexToBigInt(slice(signature, 0, 32)),
+      s: hexToBigInt(slice(signature, 32, 64))
+    })
+  }
   /** The recovered root, with any requested sign-out confirmed onchain. */
   const requireRecoveredRoot = async (action: string) => {
     const recoveredRoot = loadRecoveredRoot()
@@ -1553,7 +1595,8 @@ export const createSliceWalletRecoveryRuntime = async ({
         throw new Error("No local recovery proposal exists.")
       const replacement = {
         credentialIdHash: getSliceWalletCredentialIdHash(pending.credentialId),
-        publicKey: pending.credentialPublicKey
+        publicKey: pending.credentialPublicKey,
+        salt: pending.rootSalt
       }
       await assertSliceWalletRecoveryProposalCallData({
         encodeCalls: async (calls) => encodeKernelCalls(calls),
@@ -1671,9 +1714,7 @@ export const createSliceWalletRecoveryRuntime = async ({
                   ? false
                   : verifySliceWalletRecoveredRoot({
                       publicKey: replacementKey,
-                      readRootPublicKeys: async () => [
-                        await chain.readRootPublicKey()
-                      ]
+                      readRoots: async () => [await chain.readRoot()]
                     }),
                 request === null
                   ? null
@@ -1722,7 +1763,7 @@ export const createSliceWalletRecoveryRuntime = async ({
         accountIndex,
         invalidatedEpoch: recoveredRoot?.invalidatedEpoch,
         readAuthorizationEpoch,
-        readRootPublicKeys,
+        readRoots,
         session: loadSession()
       })
       const timing = combineSliceWalletRecoveryTiming(chainStatuses)
@@ -1786,14 +1827,16 @@ export const createSliceWalletRecoveryRuntime = async ({
           credentialId: registered.credentialId,
           credentialIdHash: registered.registry.credentialIdHash,
           credentialPublicKey: registered.registry.publicKey,
-          phase: "registered"
+          phase: "registered",
+          rootSalt: createSliceWalletRootSalt()
         })
       }
       if (pendingHandoff === null)
         throw new Error("The Slice ID handoff was not saved.")
       const idCredential = {
         credentialIdHash: pendingHandoff.credentialIdHash,
-        publicKey: pendingHandoff.credentialPublicKey
+        publicKey: pendingHandoff.credentialPublicKey,
+        salt: pendingHandoff.rootSalt
       }
       if (pendingHandoff.phase === "registered") {
         const record = pendingHandoff
@@ -1805,7 +1848,8 @@ export const createSliceWalletRecoveryRuntime = async ({
           recoveredPublicKey: recoveredRoot.credentialPublicKey,
           rotations: record.rotations,
           save: (rotations) => savePendingHandoff({ ...record, rotations }),
-          sign: (hash) => signWithRecoveredRoot(recoveredRoot, hash)
+          sign: (hash, configuration) =>
+            signWithRecoveredRoot(recoveredRoot, hash, configuration)
         })
         if (!(await verifyRoot(idCredential.publicKey)))
           throw new Error("The Slice ID root handoff is not yet confirmed.")

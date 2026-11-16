@@ -19,7 +19,6 @@ import {
   buildRecoveryCancelCall,
   buildRecoveryProposalCall,
   buildRecoveryRequestBurnCalls,
-  buildRecoveryRotationCalls,
   getSliceWalletRecoveryNonceKey
 } from "../recovery"
 import { getSliceWalletRotationNonceKey } from "../rotation/operation"
@@ -44,7 +43,9 @@ import {
   main,
   phone,
   recovery,
+  rotationTo,
   rowOf,
+  signerOf,
   signOperation,
   spare,
   storedRow,
@@ -268,9 +269,7 @@ describe("admitting an operation to the relayer", () => {
       requestKey: 7n
     })
     const execution = {
-      callData: encodeKernelCalls(
-        buildRecoveryRotationCalls(credentialOf(laterMain), { chainId })
-      ),
+      callData: encodeKernelCalls(rotationTo(laterMain)),
       nonce: (request << 64n) | 1n
     }
     const proposal = {
@@ -457,9 +456,9 @@ describe("admitting an operation to the relayer", () => {
   test("refuses a signature by another key", async () => {
     // The phone signs as the root, and as the main passkey's own device.
     const forged = await targetOperation({ by: phone, calls: [burn], target })
-    expect(
-      refusal({ ...forged, signer: { ...credentialOf(main), kind: "root" } })
-    ).toBe("signature_invalid")
+    expect(refusal({ ...forged, signer: signerOf(main, "root") })).toBe(
+      "signature_invalid"
+    )
     const byDevice = await targetOperation({
       by: phone,
       calls: [burn],
@@ -476,9 +475,9 @@ describe("admitting an operation to the relayer", () => {
     expect(
       refusal({ ...admitted, signer: { ...admitted.signer, kind: "device" } })
     ).toBe("signature_invalid")
-    expect(
-      refusal({ ...byDevice, signer: { ...byDevice.signer, kind: "root" } })
-    ).toBe("signature_invalid")
+    expect(refusal({ ...byDevice, signer: signerOf(phone, "root") })).toBe(
+      "signature_invalid"
+    )
     // Signed at another origin than Slice ID's.
     expect(refusal(admitted, { idOrigin: "https://example.com" })).toBe(
       "signature_invalid"
@@ -568,7 +567,7 @@ describe("a target operation", () => {
     expect(
       read({
         ...admitted,
-        signer: { ...credentialOf(phone), kind: "root" }
+        signer: signerOf(phone, "root")
       })
     ).toEqual({ refused: "signature_invalid" })
   })

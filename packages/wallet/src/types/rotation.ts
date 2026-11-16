@@ -213,9 +213,14 @@ export type SliceWalletAccountState = {
       signer: Address
     }
   >
-  /** Kernel's root validation and the key WebAuthnValidator keeps for it. */
+  /**
+   * Kernel's root validation and WeightedValidator's configuration: the
+   * owner holding all the weight (null with none or several) and the
+   * configuration hash as stored (zero where nothing is installed).
+   */
   root: {
-    publicKey: SliceWalletAccountStateKey | null
+    configuration: Hex
+    owner: Address | null
     validationId: Hex | null
   }
 }

@@ -144,7 +144,9 @@ describe("the relayer's transactions", () => {
       }) << 64n
     )
     expect(packages).toEqual([...getKernelPermissionInstalls(permission)])
-    expect(usesPrecompile(signature)).toBe(false)
+    // The root's packed approval, handed in as signed: the weighted
+    // modules choose their P-256 verifier themselves.
+    expect(signature).toBe(approval.signature)
     // The preparation a device's sign-in proof carries is the same call.
     expect(
       encodeSliceWalletDeviceSignInProof({
@@ -212,9 +214,11 @@ describe("the relayer's transactions", () => {
       if (packed === undefined) throw new Error("No operation.")
       return packed.signature
     }
-    // A root's signature is the assertion.
-    expect(usesPrecompile(signatureOf(plain, byRoot))).toBe(false)
-    expect(usesPrecompile(signatureOf(precompiled, byRoot))).toBe(true)
+    // A root's packed approval names no verifier: it goes as signed.
+    expect(signatureOf(plain, byRoot)).toBe(byRoot.userOperation.signature)
+    expect(signatureOf(precompiled, byRoot)).toBe(
+      byRoot.userOperation.signature
+    )
     // A device's is a policy's empty slot, then the assertion.
     const assertionOf = (signature: Hex) => {
       const [[policy, assertion, ...others]] = decodeAbiParameters(
@@ -239,14 +243,9 @@ describe("the relayer's transactions", () => {
       return decodeFunctionData({ abi: kernelAbi, data: transaction.data })
         .args[3]
     }
-    expect(usesPrecompile(approvalOn(plain))).toBe(false)
-    expect(usesPrecompile(approvalOn(precompiled))).toBe(true)
-    // Nothing else of the signature moves.
-    expect(
-      decodeAbiParameters(assertionParameters, approvalOn(plain)).slice(0, 5)
-    ).toEqual(
-      decodeAbiParameters(assertionParameters, approval.signature).slice(0, 5)
-    )
+    // A root's packed approval names no verifier: the same on every chain.
+    expect(approvalOn(plain)).toBe(approval.signature)
+    expect(approvalOn(precompiled)).toBe(approval.signature)
   })
 
   test("have one fingerprint for a step on a chain", () => {

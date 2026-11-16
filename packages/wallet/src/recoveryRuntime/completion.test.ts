@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test"
 import type { Address, Hex } from "viem"
 import { sliceWalletKernelV4Ep09R1DeploymentProfileId } from "../protocol/kernel"
+import { getSliceWalletP256SignerId } from "../protocol/p256Server"
 import { getSliceWalletRecoveryNonceKey } from "../recovery"
 import { getSliceWalletRecoveryRequestOperations } from "../recoveryRequest"
-import { parseSliceWalletUncompressedPublicKey } from "../rootValidator"
 import { serializeSliceWalletReplayableUserOperation } from "../rotation/serialization"
 import type {
   SliceWalletRecoverySession,
@@ -32,17 +32,27 @@ const idCredential = {
 const localCredential = {
   credentialId: "local-root-passkey",
   credentialIdHash: `0x${"44".repeat(32)}`,
-  credentialPublicKey: `0x04${"55".repeat(64)}`
+  credentialPublicKey: `0x04${"55".repeat(64)}`,
+  rootSalt: `0x${"5a".repeat(32)}`
 } as const
 const siblingCredential = {
   credentialId: "sibling-root-passkey",
   credentialIdHash: `0x${"bb".repeat(32)}`,
-  credentialPublicKey: `0x04${"cc".repeat(64)}`
+  credentialPublicKey: `0x04${"cc".repeat(64)}`,
+  rootSalt: `0x${"6b".repeat(32)}`
 } as const
+/** The root as a chain reads it, held alone by `publicKey`'s passkey. */
+const rootOf = (publicKey: Hex) => ({
+  owner: getSliceWalletP256SignerId(publicKey)
+})
 /** A request as the runtime journals it, for `owner`'s replacement. */
 const createRequest = (
   owner: Address,
-  replacement: { credentialIdHash: Hex; credentialPublicKey: Hex }
+  replacement: {
+    credentialIdHash: Hex
+    credentialPublicKey: Hex
+    rootSalt: Hex
+  }
 ): SliceWalletRecoverySessionRequest => {
   // Built as the runtime builds them, from the request alone.
   const { creation, execution, proposal } =
@@ -61,7 +71,8 @@ const createRequest = (
       permissionId: "0x12345678",
       replacement: {
         credentialIdHash: replacement.credentialIdHash,
-        publicKey: replacement.credentialPublicKey
+        publicKey: replacement.credentialPublicKey,
+        salt: replacement.rootSalt
       }
     })
   return {
@@ -151,10 +162,8 @@ const status = (restored: SliceWalletRecoverySession) =>
     account,
     accountIndex: 0,
     readAuthorizationEpoch: async () => 3,
-    readRootPublicKeys: async () =>
-      session.chainIds.map(() =>
-        parseSliceWalletUncompressedPublicKey(idCredential.credentialPublicKey)
-      ),
+    readRoots: async () =>
+      session.chainIds.map(() => rootOf(idCredential.credentialPublicKey)),
     session: restored
   })
 
@@ -164,7 +173,8 @@ describe("verified recovery completion", () => {
     const credential = {
       credentialId: "new-local-root-passkey",
       credentialIdHash: `0x${"99".repeat(32)}` as const,
-      credentialPublicKey: `0x04${"aa".repeat(64)}` as const
+      credentialPublicKey: `0x04${"aa".repeat(64)}` as const,
+      rootSalt: `0x${"7c".repeat(32)}` as const
     }
     const request = createRequest(account, credential)
     const next = checkpointSliceWalletRecoveryRequest({
@@ -207,7 +217,7 @@ describe("verified recovery completion", () => {
         account,
         accountIndex: 0,
         session: next,
-        readRootPublicKeys: async () => {
+        readRoots: async () => {
           throw new Error("Unexpected root read")
         },
         readAuthorizationEpoch: async () => {
@@ -256,11 +266,9 @@ describe("verified recovery completion", () => {
         accountIndex: 0,
         readAuthorizationEpoch: async () => 3,
         // Base rotated; Ethereum, where sign-ins verify, still has the old root.
-        readRootPublicKeys: async () => [
-          parseSliceWalletUncompressedPublicKey(originalKey),
-          parseSliceWalletUncompressedPublicKey(
-            idCredential.credentialPublicKey
-          )
+        readRoots: async () => [
+          rootOf(originalKey),
+          rootOf(idCredential.credentialPublicKey)
         ],
         session: restored
       })
@@ -277,10 +285,7 @@ describe("verified recovery completion", () => {
         account,
         accountIndex: 0,
         readAuthorizationEpoch: async () => 2,
-        readRootPublicKeys: async () => [
-          parseSliceWalletUncompressedPublicKey(originalKey),
-          parseSliceWalletUncompressedPublicKey(originalKey)
-        ],
+        readRoots: async () => [rootOf(originalKey), rootOf(originalKey)],
         session: restored
       })
     ).toEqual({
@@ -291,7 +296,7 @@ describe("verified recovery completion", () => {
 
   it("does not borrow another account checkpoint", async () => {
     const { restored } = savedCompletion()
-    const readRootPublicKeys = async () => {
+    const readRoots = async () => {
       throw new Error("Unexpected root read")
     }
     const readAuthorizationEpoch = async () => {
@@ -301,7 +306,7 @@ describe("verified recovery completion", () => {
       await readSliceWalletRecoveryCompletion({
         account: sibling,
         accountIndex: 0,
-        readRootPublicKeys,
+        readRoots,
         readAuthorizationEpoch,
         session: restored
       })
@@ -325,7 +330,7 @@ describe("verified recovery completion", () => {
         account,
         accountIndex: 0,
         readAuthorizationEpoch: async () => 3,
-        readRootPublicKeys: async () => {
+        readRoots: async () => {
           throw new Error("RPC unavailable")
         },
         session: restored

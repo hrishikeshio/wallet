@@ -117,7 +117,7 @@ const sliceStakerDeployments = Object.values(sliceWalletChainManifests).flatMap(
           {
             factory: contracts.kernelFactory.address,
             implementation: contracts.kernelImplementation.address,
-            rootValidator: contracts.webAuthnRootValidator.address,
+            rootValidator: contracts.weightedValidator.address,
             staker: contracts.sliceStaker.address
           }
         ]
