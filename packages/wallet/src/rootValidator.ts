@@ -293,12 +293,15 @@ export const createSliceWalletLocalRootSigner =
     client,
     factoryVersion,
     publicKey,
+    rootConfiguration,
     sign
   }: {
     chainId: number
     client: SliceWalletPublicClient
     factoryVersion?: string
     publicKey: Hex
+    /** The root's configuration hash, when known: no read then. */
+    rootConfiguration?: Hex
     /** The passkey's WebAuthn assertion of `challenge`. */
     sign: (challenge: Hex) => Promise<SliceWalletPasskeyAssertion>
   }): SliceWalletRootSigner =>
@@ -314,18 +317,22 @@ export const createSliceWalletLocalRootSigner =
       throw new Error("The root request does not name its account.")
     }
     const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
-    const { configuration } = await getSliceWalletRoot({
-      account,
-      chainId,
-      client,
-      factoryVersion
-    })
+    const configuration =
+      rootConfiguration ??
+      toSliceWalletRootConfiguration({
+        publicKey,
+        read: (
+          await getSliceWalletRoot({
+            account,
+            chainId,
+            client,
+            factoryVersion
+          })
+        ).configuration
+      })
     const challenge = getSliceWalletRootApprovalHash({
       chainId,
-      configuration: toSliceWalletRootConfiguration({
-        publicKey,
-        read: configuration
-      }),
+      configuration,
       hash,
       ...(request.purpose === "user_operation"
         ? { nonce: request.userOperation.nonce }

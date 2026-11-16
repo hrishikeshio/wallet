@@ -158,6 +158,11 @@ export type SliceWalletRecoveredRoot = {
   account: Address
   credentialId: string
   credentialPublicKey: Hex
+  /**
+   * The salt the recovery installed the passkey's root under: with the key,
+   * it gives the root's configuration hash without a chain read.
+   */
+  rootSalt: Hex
 }
 
 export type SliceWalletPendingIdHandoff = {

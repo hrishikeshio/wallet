@@ -28,7 +28,8 @@ const pending = {
 const root = {
   account,
   credentialId: "replacement-passkey",
-  credentialPublicKey: key
+  credentialPublicKey: key,
+  rootSalt: pending.rootSalt
 } as const
 /** Ethereum, where sign-ins are recorded, and Base for the wallet. */
 const chain = (

@@ -22,6 +22,7 @@ export const createSliceWalletKernelAccount = async ({
   credential,
   factoryVersion,
   getFn,
+  rootConfiguration,
   rpId
 }: CreateSliceWalletKernelAccountParameters): Promise<SliceWalletKernelAccount> => {
   const effectiveChainId = chainId ?? client.chain?.id ?? 8453
@@ -44,6 +45,7 @@ export const createSliceWalletKernelAccount = async ({
       client,
       ...(factoryVersion === undefined ? {} : { factoryVersion }),
       publicKey: credential.publicKey,
+      ...(rootConfiguration === undefined ? {} : { rootConfiguration }),
       sign: async (challenge) => {
         const { signature, webauthn } = await owner.sign({ hash: challenge })
         return {

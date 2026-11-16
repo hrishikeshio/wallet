@@ -43,6 +43,7 @@ import {
 import {
   createSliceWalletRootSalt,
   encodeSliceWalletPasskeyApproval,
+  getSliceWalletRootConfigurationHash,
   getSliceWalletRootOperationApprovalHash
 } from "../protocol/weightedRoot"
 import {
@@ -171,7 +172,9 @@ export const parseSliceWalletRecoveredRoot = (
       !isAddress(parsed.account ?? "") ||
       typeof parsed.credentialId !== "string" ||
       parsed.credentialId.length === 0 ||
-      !isHex(parsed.credentialPublicKey ?? "", { strict: true })
+      !isHex(parsed.credentialPublicKey ?? "", { strict: true }) ||
+      !isHex(parsed.rootSalt ?? "", { strict: true }) ||
+      size(parsed.rootSalt as Hex) !== 32
     ) {
       return null
     }
@@ -1461,6 +1464,11 @@ export const createSliceWalletRecoveryRuntime = async ({
     )?.proposal.permissionId ?? creationPermissionId
   const verifyRoot = (publicKey: Hex) =>
     verifySliceWalletRecoveredRoot({ publicKey, readRoots })
+  /**
+   * The recovered passkey's account on `chain`. Its root's configuration is
+   * the one the recovery installed, known from its salt: signing reads
+   * nothing before the passkey's prompt.
+   */
   const createRecoveredRootAccount = (
     chain: SliceWalletRecoveryChain,
     recoveredRoot: SliceWalletRecoveredRoot
@@ -1474,6 +1482,10 @@ export const createSliceWalletRecoveryRuntime = async ({
         publicKey: recoveredRoot.credentialPublicKey
       },
       factoryVersion,
+      rootConfiguration: getSliceWalletRootConfigurationHash({
+        publicKey: recoveredRoot.credentialPublicKey,
+        salt: recoveredRoot.rootSalt
+      }),
       rpId
     })
   /**
@@ -1641,7 +1653,8 @@ export const createSliceWalletRecoveryRuntime = async ({
         JSON.stringify({
           account,
           credentialId: pending.credentialId,
-          credentialPublicKey: pending.credentialPublicKey
+          credentialPublicKey: pending.credentialPublicKey,
+          rootSalt: pending.rootSalt
         } satisfies SliceWalletRecoveredRoot)
       )
       updateCheckpoint({ phase: "rotation_executed" })
