@@ -5,7 +5,8 @@
 // Changes: packed, typed approvals instead of fixed 65-byte ECDSA slices; P-256 owners
 // verified with the vendored helpers from compressed keys, and a passkey's client data
 // carried from its challenge on; unknown message signers soft-fail so Kernel can try its
-// replayable digest. Counting is unchanged.
+// replayable digest; a final approval that recovers no owner address soft-fails before
+// any weight is read. Counting is unchanged.
 pragma solidity ^0.8.0;
 
 import {Base64} from "solady/utils/Base64.sol";
@@ -172,6 +173,9 @@ abstract contract WeightedThresholdBase {
 
         // Last signature MUST verify finalHash to bind the full userOp
         signer = _recoverSigner(finalHash, _approval(sig, ends, ends.length - 1));
+        if (signer == address(0)) {
+            return false;
+        }
 
         uint256 lastWeight = _guardianWeight(cfg, account, signer);
         // If last signer has zero weight, return false (don't revert)

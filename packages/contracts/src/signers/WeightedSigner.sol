@@ -4,7 +4,9 @@
 // Changes: mixed-key approvals via the shared WeightedThresholdBase; message approvals
 // bound to the permission id and configuration epoch like operation approvals;
 // Slice module name/domain; soft-fail unknown stateless message signers, matching
-// the shared message verifier. Storage, epochs, weights and events stay upstream's.
+// the shared message verifier; uninstalling an empty configuration is a no-op; the
+// permission id in GuardianAdded/GuardianRemoved, and a ConfigurationInstalled event with
+// each installed threshold. Storage, epochs and weights stay upstream's.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/signers/WeightedECDSASigner.sol
 pragma solidity ^0.8.0;
 
@@ -78,8 +80,13 @@ contract WeightedSigner is
     /// @notice Monotonically increasing configuration version. It intentionally survives uninstall.
     mapping(bytes32 id => mapping(address kernel => uint256)) public configurationEpoch;
 
-    event GuardianAdded(address indexed guardian, address indexed kernel, uint24 weight);
-    event GuardianRemoved(address indexed guardian, address indexed kernel);
+    event GuardianAdded(bytes32 indexed id, address indexed guardian, address indexed kernel, uint24 weight);
+    event GuardianRemoved(bytes32 indexed id, address indexed guardian, address indexed kernel);
+    /// @notice A permission's configuration installed: after its owners' `GuardianAdded`, its
+    ///         epoch, threshold and total weight.
+    event ConfigurationInstalled(
+        bytes32 indexed id, address indexed kernel, uint256 configurationEpoch, uint24 threshold, uint24 totalWeight
+    );
 
     function _domainNameAndVersion() internal pure override returns (string memory, string memory) {
         return ("WeightedSigner", "0.0.1");
@@ -107,18 +114,22 @@ contract WeightedSigner is
                 GuardianStorage({weight: _weights[i], nextGuardian: weightedStorage[id][msg.sender].firstGuardian});
             weightedStorage[id][msg.sender].firstGuardian = _guardians[i];
             weightedStorage[id][msg.sender].totalWeight += _weights[i];
-            emit GuardianAdded(_guardians[i], msg.sender, _weights[i]);
+            emit GuardianAdded(id, _guardians[i], msg.sender, _weights[i]);
         }
         require(_threshold <= weightedStorage[id][msg.sender].totalWeight, ThresholdExceedsTotalWeight());
         weightedStorage[id][msg.sender].threshold = _threshold;
+        emit ConfigurationInstalled(
+            id, msg.sender, configurationEpoch[id][msg.sender], _threshold, weightedStorage[id][msg.sender].totalWeight
+        );
     }
 
+    /// @dev An empty configuration uninstalls as a no-op, like the root's.
     function _signerOnUninstall(bytes32 id, bytes calldata) internal override {
-        if (!_isInitialized(id, msg.sender)) revert NotInitialized(msg.sender);
+        if (!_isInitialized(id, msg.sender)) return;
         address currentGuardian = weightedStorage[id][msg.sender].firstGuardian;
         while (currentGuardian != msg.sender) {
             address nextGuardian = guardian[currentGuardian][id][msg.sender].nextGuardian;
-            emit GuardianRemoved(currentGuardian, msg.sender);
+            emit GuardianRemoved(id, currentGuardian, msg.sender);
             delete guardian[currentGuardian][id][msg.sender];
             currentGuardian = nextGuardian;
         }

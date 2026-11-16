@@ -79,6 +79,41 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
         }
     }
 
+    /// @dev A root left empty (here by a lone `onUninstall` of its own) still recovers with one
+    ///      proposal: the rotation's `onUninstall` of the empty configuration is a no-op.
+    function testRecoveryRestoresARootLeftEmpty() public {
+        kernelFactory.deploy(packages, 0);
+        PackedUserOperation memory empty =
+            _op(account, 0, "", _single(address(validator), 0, abi.encodeCall(WeightedValidator.onUninstall, (""))));
+        empty.signature = _rootSignature(empty, BOB, 1, 1);
+        _submit(empty);
+        assertFalse(validator.isInitialized(account));
+
+        PackedUserOperation memory execute = _op(account, _permissionNonce(PERMISSION, 1, true), "", _rotation());
+        PackedUserOperation memory propose = _op(
+            account,
+            _permissionNonce(PERMISSION, 0, true),
+            "",
+            _single(
+                address(timelock),
+                0,
+                abi.encodeCall(TimelockPolicy.createProposal, (ID, execute.callData, execute.nonce))
+            )
+        );
+        _sign(execute);
+        _sign(propose);
+        _submit(propose);
+        vm.warp(block.timestamp + 3 days + 1);
+        _submit(execute);
+
+        assertEq(validator.configurationEpoch(account), 2);
+        (uint24 weight,) = validator.guardian(_owner(CAROL, 1), account);
+        assertEq(weight, 1);
+        PackedUserOperation memory op = _op(account, _rootNonce(1, false), "", _single(address(0xBEEF), 0, ""));
+        op.signature = _rootSignature(op, CAROL, 1, 2);
+        _submit(op);
+    }
+
     function _allow(address target, bytes4 selector) private pure returns (Permission memory) {
         return Permission(CallType.wrap(0), target, selector, 0, new ParamRule[](0));
     }

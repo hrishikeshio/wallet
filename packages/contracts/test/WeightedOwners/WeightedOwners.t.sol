@@ -216,6 +216,61 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         assertEq(validator.validateUserOp(op, HASH), 1);
     }
 
+    /// @dev An empty configuration uninstalls as a no-op on both adapters, and an empty one
+    ///      still refuses every approval.
+    function testEmptyConfigurationUninstallsAsANoOp() public {
+        validator.onUninstall("");
+        signer.onUninstall(bytes.concat(ID));
+        validator.onInstall(_config(ALICE, 0));
+        signer.onInstall(bytes.concat(ID, _config(ALICE, 0)));
+        validator.onUninstall("");
+        validator.onUninstall("");
+        signer.onUninstall(bytes.concat(ID));
+        signer.onUninstall(bytes.concat(ID));
+
+        PackedUserOperation memory op = _op(address(this), 0, "", "");
+        op.signature = _one(ALICE, 0, _finalDigest(address(validator), false, HASH, 0, 1));
+        assertEq(validator.validateUserOp(op, HASH), 1);
+        op.signature = _one(ALICE, 0, _finalDigest(address(signer), true, HASH, 0, 1));
+        assertEq(signer.checkUserOpSignature(ID, op, HASH), 1);
+
+        validator.onInstall(_config(BOB, 1));
+        signer.onInstall(bytes.concat(ID, _config(BOB, 1)));
+        assertEq(validator.configurationEpoch(address(this)), 2);
+        assertEq(signer.configurationEpoch(ID, address(this)), 2);
+        op.signature = _one(BOB, 1, _finalDigest(address(validator), false, HASH, 0, 2));
+        assertEq(validator.validateUserOp(op, HASH), 0);
+    }
+
+    /// @dev Each install reports its epoch, threshold and total weight; the signer's events carry
+    ///      the permission id.
+    function testInstallsReportTheirConfiguration() public {
+        vm.expectEmit(address(validator));
+        emit WeightedValidator.ConfigurationInstalled(address(this), 1, 2, 3);
+        validator.onInstall(_mixedConfig(2));
+
+        vm.expectEmit(address(signer));
+        emit WeightedSigner.GuardianAdded(ID, _owner(ALICE, 0), address(this), 1);
+        vm.expectEmit(address(signer));
+        emit WeightedSigner.ConfigurationInstalled(ID, address(this), 1, 2, 3);
+        signer.onInstall(bytes.concat(ID, _mixedConfig(2)));
+
+        vm.expectEmit(address(signer));
+        emit WeightedSigner.GuardianRemoved(ID, _owner(CAROL, 2), address(this));
+        signer.onUninstall(bytes.concat(ID));
+    }
+
+    /// @dev A final approval that recovers no owner address soft-fails, alone or after proposals.
+    function testAFinalApprovalOfNoAddressSoftFails() public {
+        validator.onInstall(_mixedConfig(2));
+        bytes memory nobody = abi.encodePacked(uint8(0), bytes32(0), bytes32(0), uint8(27));
+        PackedUserOperation memory op = _op(address(this), 0, "", "");
+        op.signature = nobody;
+        assertEq(validator.validateUserOp(op, HASH), 1);
+        op.signature = bytes.concat(_one(ALICE, 0, _proposal(address(validator), false, op, bytes32(0), 1)), nobody);
+        assertEq(validator.validateUserOp(op, HASH), 1);
+    }
+
     function testFuzzOneSignerCannotSatisfyMoreThanItsWeight(uint24 weight, uint24 extra) public {
         weight = uint24(bound(weight, 1, type(uint24).max - 1));
         extra = uint24(bound(extra, 1, type(uint24).max - weight));

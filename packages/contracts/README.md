@@ -44,6 +44,10 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   as it voids operation approvals. Operation proposals don't cover gas or paymaster
   fields: the owner who gives the final approval chooses them, as in ZeroDev's
   weighted validator, so a fee change never sends the other owners back to approve.
+  Uninstalling an empty configuration is a no-op, so recovery's fixed
+  `[onUninstall, onInstall]` batch also restores a root left empty. Each install
+  emits `ConfigurationInstalled` with its epoch, threshold and total weight, and
+  `WeightedSigner`'s owner events carry the permission id, for the indexer.
 - `DomainSignaturePolicy`: expiring ERC-1271 authority for selected EIP-712
   domains, checked by reconstructing Kernel's nested ERC-7739 digest. It
   refuses operations and authorizes every message type within an allowed domain.
@@ -54,7 +58,9 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   another wrapped operation. If an external call precedes a renewed approval in one
   batch, the renewed grant is charged conservatively in full: the hook cannot know
   how much the intermediate call consumed. Put approvals before spender calls to
-  avoid that ambiguity. Gas, EntryPoint prefunding and paymaster fees are separate:
+  avoid that ambiguity. The check in progress between `preCheck` and `postCheck`
+  lives in transient storage, so one that is never closed ends with its
+  transaction. Gas, EntryPoint prefunding and paymaster fees are separate:
   a holder who signs its own operations sets their fees, so every permission that
   carries the hook also carries `GasPolicy`.
   Only standard ERC-20 semantics are supported: exclude fee-on-transfer/rebasing

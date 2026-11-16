@@ -45,6 +45,42 @@ contract BudgetSpender {
     }
 }
 
+/// @dev Calls the hook as an account does. `overlapping` makes several calls in one, so they share
+///      a transaction's transient storage, and reports each one's error selector (zero on success).
+contract HookDriver {
+    SpendingLimitHook private immutable hook;
+
+    constructor(SpendingLimitHook hook_) {
+        hook = hook_;
+    }
+
+    function install(bytes calldata data) external {
+        hook.onInstall(data);
+    }
+
+    function uninstall(bytes calldata data) external {
+        hook.onUninstall(data);
+    }
+
+    function preCheck(bytes32 id, bytes calldata data) external returns (bytes memory) {
+        return hook.preCheck(id, address(0), 0, data);
+    }
+
+    function overlapping(bytes32 id, bytes32 otherId, bytes calldata data) external returns (bytes4[5] memory errors) {
+        bytes memory context = hook.preCheck(id, address(0), 0, data);
+        errors[0] = _error(abi.encodeCall(hook.preCheck, (otherId, address(0), 0, data)));
+        errors[1] = _error(abi.encodeCall(hook.postCheck, (id, bytes.concat(context, hex"00"))));
+        errors[2] = _error(abi.encodeCall(hook.onUninstall, (bytes.concat(id))));
+        errors[3] = _error(abi.encodeCall(hook.postCheck, (id, context)));
+        errors[4] = _error(abi.encodeCall(hook.postCheck, (id, context)));
+    }
+
+    function _error(bytes memory call) private returns (bytes4) {
+        (bool success, bytes memory result) = address(hook).call(call);
+        return success ? bytes4(0) : bytes4(result);
+    }
+}
+
 contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
     bytes4 private constant APP_PERMISSION = 0xa1100002;
     /// @dev Each permission's lifetime budget for what its operations may cost the account.
@@ -338,24 +374,27 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         assertEq(token.balanceOf(account), 1000);
     }
 
+    /// @dev Within one transaction, a check in progress refuses a second check, a changed context
+    ///      and an uninstall, and its own context closes it once.
     function testContextCannotBeReusedOrChangedAndNestedChecksFail() public {
-        bytes32 id = _hookId(PERMISSION);
-        vm.prank(account);
-        bytes memory context = hook.preCheck(id, address(0), 0, _transfer(1));
-        vm.expectRevert(SpendingLimitHook.ActiveExecution.selector);
-        vm.prank(account);
-        hook.preCheck(_hookId(APP_PERMISSION), address(0), 0, _transfer(1));
-        vm.expectRevert(SpendingLimitHook.InvalidContext.selector);
-        vm.prank(account);
-        hook.postCheck(id, bytes.concat(context, hex"00"));
-        vm.expectRevert(SpendingLimitHook.ActiveExecution.selector);
-        vm.prank(account);
-        hook.onUninstall(bytes.concat(id));
-        vm.prank(account);
-        hook.postCheck(id, context);
-        vm.expectRevert(SpendingLimitHook.InvalidContext.selector);
-        vm.prank(account);
-        hook.postCheck(id, context);
+        HookDriver driver = _driver();
+        bytes4[5] memory errors = driver.overlapping(_hookId(PERMISSION), _hookId(APP_PERMISSION), _transfer(1));
+        assertEq(errors[0], SpendingLimitHook.ActiveExecution.selector);
+        assertEq(errors[1], SpendingLimitHook.InvalidContext.selector);
+        assertEq(errors[2], SpendingLimitHook.ActiveExecution.selector);
+        assertEq(errors[3], bytes4(0));
+        assertEq(errors[4], SpendingLimitHook.InvalidContext.selector);
+    }
+
+    /// @dev A check opened and never closed ends with its transaction, so the account's next one
+    ///      checks and uninstalls as before. Forge runs each of a test's calls as its own
+    ///      transaction for transient storage.
+    function testAnIncompleteCheckEndsWithItsTransaction() public {
+        HookDriver driver = _driver();
+        driver.preCheck(_hookId(PERMISSION), _transfer(1));
+        driver.preCheck(_hookId(PERMISSION), _transfer(1));
+        driver.uninstall(bytes.concat(_hookId(PERMISSION)));
+        assertFalse(hook.isInitialized(address(driver)));
     }
 
     function testSelfCallsAndDelegateCallsAreRefusedByHookItself() public {
@@ -491,6 +530,15 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
             bytes.concat(_hookId(id), abi.encode(limits)),
             abi.encodePacked(hex"0102", id, bytes16(0))
         );
+    }
+
+    /// @dev An account of its own for the hook, holding the owner allowance's limits.
+    function _driver() private returns (HookDriver driver) {
+        driver = new HookDriver(hook);
+        SpendingLimit[] memory limits = new SpendingLimit[](2);
+        limits[0] = SpendingLimit(address(token), 100, 1 days);
+        limits[1] = SpendingLimit(address(0), 1 ether, 1 days);
+        driver.install(bytes.concat(_hookId(PERMISSION), abi.encode(limits)));
     }
 
     function _hookId(bytes4 id) private pure returns (bytes32) {

@@ -7,6 +7,8 @@
 // value is still charged as net balance outflow; ERC-20 transfers and allowance increases are
 // charged from the calls, so a spender's later pull isn't charged again. Overlapping checks
 // and self/delegate calls are rejected so execution cannot replace the configuration being checked.
+// The check in progress lives in transient storage, so one that never completes ends with its
+// transaction.
 pragma solidity ^0.8.30;
 
 import {ERC20} from "solady/tokens/ERC20.sol";
@@ -54,10 +56,13 @@ contract SpendingLimitHook is IScopedExecutionHook {
     mapping(bytes32 id => mapping(address account => uint256)) public listLength;
     mapping(uint256 index => mapping(bytes32 id => mapping(address account => LimitState))) public spendingLimit;
     mapping(address account => uint256) private installations;
-    mapping(address account => bytes32) private activeContext;
+
+    /// @dev Seed of each account's transient slot for the check in progress: the hash of the
+    ///      permission id and the context `preCheck` returned, zero between checks.
+    bytes32 private constant ACTIVE_CONTEXT_SEED = keccak256("slice.kernel.spending-limit-hook.active-context");
 
     function onInstall(bytes calldata data) external payable override {
-        if (activeContext[msg.sender] != 0) revert ActiveExecution();
+        if (_activeContext(msg.sender) != 0) revert ActiveExecution();
         bytes32 id = bytes32(data[:32]);
         if (listLength[id][msg.sender] != 0) revert AlreadyInitialized(msg.sender);
         SpendingLimit[] memory limits = abi.decode(data[32:], (SpendingLimit[]));
@@ -74,7 +79,7 @@ contract SpendingLimitHook is IScopedExecutionHook {
     }
 
     function onUninstall(bytes calldata data) external payable override {
-        if (activeContext[msg.sender] != 0) revert ActiveExecution();
+        if (_activeContext(msg.sender) != 0) revert ActiveExecution();
         bytes32 id = bytes32(data[:32]);
         uint256 length = listLength[id][msg.sender];
         if (length == 0) revert NotInitialized(msg.sender);
@@ -99,7 +104,7 @@ contract SpendingLimitHook is IScopedExecutionHook {
         override
         returns (bytes memory context)
     {
-        if (activeContext[msg.sender] != 0) revert ActiveExecution();
+        if (_activeContext(msg.sender) != 0) revert ActiveExecution();
         uint256 length = listLength[id][msg.sender];
         if (length == 0) revert NotInitialized(msg.sender);
         Execution[] memory calls = _calls(data);
@@ -108,13 +113,12 @@ contract SpendingLimitHook is IScopedExecutionHook {
             if (spendingLimit[i][id][msg.sender].limit.token == address(0)) spending[i] = msg.sender.balance;
         }
         context = abi.encode(spending);
-        activeContext[msg.sender] = keccak256(abi.encode(id, context));
+        _setActiveContext(msg.sender, keccak256(abi.encode(id, context)));
     }
 
     function postCheck(bytes32 id, bytes calldata context) external payable override {
-        if (activeContext[msg.sender] == 0 || activeContext[msg.sender] != keccak256(abi.encode(id, context))) {
-            revert InvalidContext();
-        }
+        bytes32 active = _activeContext(msg.sender);
+        if (active == 0 || active != keccak256(abi.encode(id, context))) revert InvalidContext();
         uint256[] memory spending = abi.decode(context, (uint256[]));
         uint256 length = listLength[id][msg.sender];
         for (uint256 i; i < length; i++) {
@@ -129,7 +133,25 @@ contract SpendingLimitHook is IScopedExecutionHook {
             if (used > state.limit.allowance - state.spent) revert ExceedsAllowance();
             state.spent += used;
         }
-        delete activeContext[msg.sender];
+        _setActiveContext(msg.sender, 0);
+    }
+
+    function _activeContext(address account) private view returns (bytes32 context) {
+        bytes32 slot = _activeContextSlot(account);
+        assembly ("memory-safe") {
+            context := tload(slot)
+        }
+    }
+
+    function _setActiveContext(address account, bytes32 context) private {
+        bytes32 slot = _activeContextSlot(account);
+        assembly ("memory-safe") {
+            tstore(slot, context)
+        }
+    }
+
+    function _activeContextSlot(address account) private pure returns (bytes32) {
+        return keccak256(abi.encode(account, ACTIVE_CONTEXT_SEED));
     }
 
     function _calls(bytes calldata data) private view returns (Execution[] memory calls) {
