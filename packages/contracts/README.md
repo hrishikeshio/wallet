@@ -495,12 +495,27 @@ In this order, on every supported chain:
    its `minimumUnstakeDelaySec` (never under a day). Rerun the command, or
    `verify:chains`, to record the observed owner, approval and stake.
 4. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
-   missing and records their runtime hashes, and those of ZeroDev's modules.
-   Before sending anything on a chain it checks that the deployer can cover
-   each transaction's gas limit times its maximum fee, and stops otherwise.
-   Once every chain is recorded, it verifies every contract it owns, the
-   Staker included, on each chain's explorer (Etherscan and Sourcify),
-   confirming the ones already verified, and fails while any isn't.
+   missing on each chain (the weighted-owner modules and the cosigned checkout
+   signer included; store management and both checkout signers on Base only)
+   and records their runtime hashes, and those of ZeroDev's modules. A contract
+   that doesn't belong on a chain records none there, whatever is deployed at
+   its address.
+   - **Before anything:** it reinstalls the dependencies from `soldeer.lock`,
+     and refuses to go on while the wallet package, its scripts or the chain
+     policy have uncommitted changes, or while any address the build gives
+     differs from `deployments/addresses.json` (rerun with `--generate-only`
+     and commit the result). `--dry-run` runs the same checks and prints the
+     plan.
+   - **Secrets stay off the command line:** the deployer signs from a Foundry
+     keystore named by `DEPLOYER_ACCOUNT` (create it with
+     `cast wallet import <name> --interactive`; `ETH_PASSWORD` or a prompt
+     unlocks it), and the RPC URL and `ETHERSCAN_API_KEY` reach Foundry through
+     its environment.
+   - Before sending anything on a chain it checks that the deployer can cover
+     each transaction's gas limit times its maximum fee, and stops otherwise.
+   - Once every chain is recorded, it verifies every contract it owns, the
+     Staker included, on each chain's explorer and on Sourcify, confirming the
+     ones already verified, and fails while any isn't.
 
 A chain is admitted only with all of it recorded: `chainAdmission.ts` in
 `@slicekit/wallet` requires the Staker's runtime code, its recorded owner,
@@ -560,6 +575,11 @@ must be associated with the account, and no module may read the environment.
   larger one at install, as `@slicekit/wallet` does before it
   (`normalizeWalletPolicyDescriptor`): the tests show a rule at that bound and the
   largest the SDK admits inside the range, and the next sizes refused.
+
+`foundry.toml` pins the EVM version to `osaka`, so builds don't follow the
+compiler's default and the tests have its P-256 precompile, which every
+supported chain provides at `0x100`. `test/Deployments/Opcodes.t.sol` keeps every
+contract Slice deploys to Cancun's opcodes, which all of them run.
 
 Forge records opcodes only when it traces, so `foundry.toml` sets verbosity 3.
 Run at a lower one (`forge test -vv`), those tests skip themselves.

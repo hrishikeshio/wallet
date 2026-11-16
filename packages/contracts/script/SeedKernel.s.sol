@@ -8,6 +8,14 @@ import {TimelockPolicy} from "../src/policies/TimelockPolicy.sol";
 import {DenySignaturePolicy} from "../src/policies/DenySignaturePolicy.sol";
 import {AuthorizationRevocationRegistry} from "../src/registries/AuthorizationRevocationRegistry.sol";
 import {DelegationVerifier} from "../src/verification/DelegationVerifier.sol";
+import {WeightedValidator} from "../src/validators/WeightedValidator.sol";
+import {WeightedSigner} from "../src/signers/WeightedSigner.sol";
+import {DomainSignaturePolicy} from "../src/policies/DomainSignaturePolicy.sol";
+import {SpendingLimitHook} from "../src/hooks/SpendingLimitHook.sol";
+import {ParentExecutor} from "../src/executors/ParentExecutor.sol";
+import {ScopedCallPolicy} from "../src/policies/ScopedCallPolicy.sol";
+import {GasPolicy} from "../src/policies/GasPolicy.sol";
+import {CosignedCheckoutSigner} from "../src/signers/CosignedCheckoutSigner.sol";
 import {Staker} from "../src/Staker.sol";
 import {SliceStakerDeployment} from "./DeploySliceStaker.s.sol";
 
@@ -135,6 +143,16 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         // As DeployDelegationVerifier does, refuse a verifier at its pinned address that isn't this build
         address verifier = _deployLocalContract("erc8395.delegation-verifier", type(DelegationVerifier).creationCode);
         require(verifier.codehash == keccak256(type(DelegationVerifier).runtimeCode), "Unexpected verifier code");
+
+        // The weighted-owner modules, at the addresses the deployment command gives them.
+        _deployLocalContract("slice.kernel.weighted-validator.v1", type(WeightedValidator).creationCode);
+        _deployLocalContract("slice.kernel.weighted-signer.v1", type(WeightedSigner).creationCode);
+        _deployLocalContract("slice.kernel.domain-signature-policy.v1", type(DomainSignaturePolicy).creationCode);
+        _deployLocalContract("slice.kernel.spending-limit-hook.v1", type(SpendingLimitHook).creationCode);
+        _deployLocalContract("slice.kernel.parent-executor.v1", type(ParentExecutor).creationCode);
+        _deployLocalContract("slice.kernel.scoped-call-policy.v1", type(ScopedCallPolicy).creationCode);
+        _deployLocalContract("slice.kernel.gas-policy.v1", type(GasPolicy).creationCode);
+        _deployLocalContract("slice.kernel.cosigned-checkout-signer.v1", type(CosignedCheckoutSigner).creationCode);
 
         string memory manifest = vm.envString("KERNEL_V4_RELEASE_MANIFEST_JSON");
         _deployReleaseContract(manifest, ".contracts[0].init_code", KERNEL_IMPLEMENTATION);

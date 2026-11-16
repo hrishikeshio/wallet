@@ -80,6 +80,38 @@
     },
     "delegationVerifier": {
       "address": "0x1414dC8A04a403aa24794e515d9b5F25ed83b44e"
+    },
+    "weightedValidator": {
+      "version": "1",
+      "address": "0x9E28a778aE96e95a3B9d3cEE8FF9947a06B3cb23"
+    },
+    "weightedSigner": {
+      "version": "1",
+      "address": "0x449402aB1c2A94361a009798228889b424eF2bD4"
+    },
+    "domainSignaturePolicy": {
+      "version": "1",
+      "address": "0x69b64D31dfa8F17C7f8F4E001BF94Ec4f699e06F"
+    },
+    "spendingLimitHook": {
+      "version": "1",
+      "address": "0xEb205F30Ca4C1A785e67182459B9475372409feD"
+    },
+    "parentExecutor": {
+      "version": "1",
+      "address": "0x345b2861779311737366322842a51cF9A4b23a28"
+    },
+    "scopedCallPolicy": {
+      "version": "1",
+      "address": "0x263Fb57C073FE3528C959Fa59cc3b7E48faC2312"
+    },
+    "gasPolicy": {
+      "version": "1",
+      "address": "0xa5960906e4A3c0aBBf9225a3ec3d8cc7B5Bf4d28"
+    },
+    "cosignedCheckoutSigner": {
+      "version": "1",
+      "address": "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd"
     }
   },
   "chains": {
@@ -107,7 +139,15 @@
         "timelockPolicy": "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
         "slicerRegistryPolicy": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
-        "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e"
+        "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e",
+        "weightedValidator": null,
+        "weightedSigner": null,
+        "domainSignaturePolicy": null,
+        "spendingLimitHook": null,
+        "parentExecutor": null,
+        "scopedCallPolicy": null,
+        "gasPolicy": null,
+        "cosignedCheckoutSigner": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 26399180
@@ -149,7 +189,15 @@
         "timelockPolicy": "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
         "slicerRegistryPolicy": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
-        "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e"
+        "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e",
+        "weightedValidator": null,
+        "weightedSigner": null,
+        "domainSignaturePolicy": null,
+        "spendingLimitHook": null,
+        "parentExecutor": null,
+        "scopedCallPolicy": null,
+        "gasPolicy": null,
+        "cosignedCheckoutSigner": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 159446214
@@ -191,7 +239,15 @@
         "timelockPolicy": "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
         "slicerRegistryPolicy": "0xcb9d0b4a2aa33c0c8dfd6159472b34ab06c6dc34cf1bd666bf2f51406256061e",
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
-        "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e"
+        "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e",
+        "weightedValidator": null,
+        "weightedSigner": null,
+        "domainSignaturePolicy": null,
+        "spendingLimitHook": null,
+        "parentExecutor": null,
+        "scopedCallPolicy": null,
+        "gasPolicy": null,
+        "cosignedCheckoutSigner": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 56509728
@@ -233,7 +289,15 @@
         "timelockPolicy": "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
         "slicerRegistryPolicy": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
-        "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e"
+        "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e",
+        "weightedValidator": null,
+        "weightedSigner": null,
+        "domainSignaturePolicy": null,
+        "spendingLimitHook": null,
+        "parentExecutor": null,
+        "scopedCallPolicy": null,
+        "gasPolicy": null,
+        "cosignedCheckoutSigner": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 523584792

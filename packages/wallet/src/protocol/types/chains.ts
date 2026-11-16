@@ -21,6 +21,8 @@ export type SliceWalletStakerDeployment = {
 
 export type SliceWalletContractDeployments = {
   readonly callPolicy: SliceWalletContractDeployment
+  readonly cosignedCheckoutSigner: SliceWalletContractDeployment
+  readonly domainSignaturePolicy: SliceWalletContractDeployment
   readonly erc6492BootstrapFactory: SliceWalletContractDeployment
   readonly entryPoint: SliceWalletContractDeployment & {
     readonly version: "0.9"
@@ -30,12 +32,16 @@ export type SliceWalletContractDeployments = {
   readonly kernelImplementation: SliceWalletContractDeployment & {
     readonly version: "0.4.0"
   }
+  readonly gasPolicy: SliceWalletContractDeployment
   readonly p256Verifier: SliceWalletContractDeployment
+  readonly parentExecutor: SliceWalletContractDeployment
   readonly rateLimitPolicy: SliceWalletContractDeployment
+  readonly scopedCallPolicy: SliceWalletContractDeployment
   readonly denySignaturePolicy: SliceWalletContractDeployment
   readonly slicerRegistryPolicy: SliceWalletContractDeployment
   readonly sliceStaker: SliceWalletStakerDeployment
   readonly soladyP256Verifier: SliceWalletContractDeployment
+  readonly spendingLimitHook: SliceWalletContractDeployment
   readonly sudoPolicy: SliceWalletContractDeployment
   readonly timelockPolicy: SliceWalletContractDeployment & {
     /**
@@ -51,6 +57,8 @@ export type SliceWalletContractDeployments = {
   readonly weightedP256Signer: SliceWalletContractDeployment & {
     readonly version: "1"
   }
+  readonly weightedSigner: SliceWalletContractDeployment
+  readonly weightedValidator: SliceWalletContractDeployment
 }
 
 export type SliceWalletExecutionSafetyEnvelope = {

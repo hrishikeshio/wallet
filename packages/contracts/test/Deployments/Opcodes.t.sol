@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.30;
+
+import {Test} from "forge-std/Test.sol";
+import {Erc6492BootstrapFactory} from "../../src/factories/Erc6492BootstrapFactory.sol";
+import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
+import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
+import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
+import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
+import {GasPolicy} from "../../src/policies/GasPolicy.sol";
+import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
+import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
+import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
+import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
+import {CosignedCheckoutSigner} from "../../src/signers/CosignedCheckoutSigner.sol";
+import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
+import {DelegationVerifier} from "../../src/verification/DelegationVerifier.sol";
+import {Staker} from "../../src/Staker.sol";
+
+/// @dev The compiler targets Osaka (foundry.toml), but every supported chain must run what Slice deploys: no
+///      contract may use an opcode newer than Cancun. Osaka added CLZ (0x1e); Prague added none.
+contract OpcodesTest is Test {
+    function testNoContractUsesAnOpcodeNewerThanCancun() public {
+        address[15] memory deployed = [
+            address(new AuthorizationRevocationRegistry()),
+            address(new SlicerRegistryPolicy()),
+            address(new TimelockPolicy()),
+            address(new Erc6492BootstrapFactory()),
+            address(new DelegationVerifier()),
+            address(new DenySignaturePolicy()),
+            address(new WeightedValidator()),
+            address(new WeightedSigner()),
+            address(new DomainSignaturePolicy()),
+            address(new SpendingLimitHook()),
+            address(new ParentExecutor()),
+            address(new ScopedCallPolicy()),
+            address(new GasPolicy()),
+            address(new CosignedCheckoutSigner()),
+            address(new Staker(address(this)))
+        ];
+        for (uint256 i; i < deployed.length; i++) {
+            assertFalse(_usesClz(deployed[i].code), vm.toString(i));
+        }
+    }
+
+    function _usesClz(bytes memory code) private pure returns (bool) {
+        for (uint256 i; i < code.length; i++) {
+            uint8 op = uint8(code[i]);
+            if (op == 0x1e) return true;
+            // Skip PUSH1..PUSH32 data.
+            if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
+        }
+        return false;
+    }
+}

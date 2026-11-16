@@ -7,6 +7,14 @@ import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
+import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
+import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
+import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
+import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
+import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
+import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
+import {GasPolicy} from "../../src/policies/GasPolicy.sol";
+import {CosignedCheckoutSigner} from "../../src/signers/CosignedCheckoutSigner.sol";
 
 /// @dev Every contract Slice builds from this project's source sits in `deployments/addresses.json`
 ///      at the CREATE2 address its compiled init code and salt give under the canonical deployer,
@@ -44,6 +52,22 @@ contract ManifestAddressesTest is Test {
             "erc6492BootstrapFactory",
             "slice.kernel.erc6492-bootstrap-factory.v1",
             type(Erc6492BootstrapFactory).creationCode
+        );
+        _assertManifest("weightedValidator", "slice.kernel.weighted-validator.v1", type(WeightedValidator).creationCode);
+        _assertManifest("weightedSigner", "slice.kernel.weighted-signer.v1", type(WeightedSigner).creationCode);
+        _assertManifest(
+            "domainSignaturePolicy", "slice.kernel.domain-signature-policy.v1", type(DomainSignaturePolicy).creationCode
+        );
+        _assertManifest(
+            "spendingLimitHook", "slice.kernel.spending-limit-hook.v1", type(SpendingLimitHook).creationCode
+        );
+        _assertManifest("parentExecutor", "slice.kernel.parent-executor.v1", type(ParentExecutor).creationCode);
+        _assertManifest("scopedCallPolicy", "slice.kernel.scoped-call-policy.v1", type(ScopedCallPolicy).creationCode);
+        _assertManifest("gasPolicy", "slice.kernel.gas-policy.v1", type(GasPolicy).creationCode);
+        _assertManifest(
+            "cosignedCheckoutSigner",
+            "slice.kernel.cosigned-checkout-signer.v1",
+            type(CosignedCheckoutSigner).creationCode
         );
     }
 

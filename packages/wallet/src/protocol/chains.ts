@@ -129,6 +129,38 @@ const canonicalContracts = {
   },
   slicerRegistryPolicy: {
     address: "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
+  },
+  weightedValidator: {
+    version: "1",
+    address: "0x9E28a778aE96e95a3B9d3cEE8FF9947a06B3cb23"
+  },
+  weightedSigner: {
+    version: "1",
+    address: "0x449402aB1c2A94361a009798228889b424eF2bD4"
+  },
+  domainSignaturePolicy: {
+    version: "1",
+    address: "0x69b64D31dfa8F17C7f8F4E001BF94Ec4f699e06F"
+  },
+  spendingLimitHook: {
+    version: "1",
+    address: "0xEb205F30Ca4C1A785e67182459B9475372409feD"
+  },
+  parentExecutor: {
+    version: "1",
+    address: "0x345b2861779311737366322842a51cF9A4b23a28"
+  },
+  scopedCallPolicy: {
+    version: "1",
+    address: "0x263Fb57C073FE3528C959Fa59cc3b7E48faC2312"
+  },
+  gasPolicy: {
+    version: "1",
+    address: "0xa5960906e4A3c0aBBf9225a3ec3d8cc7B5Bf4d28"
+  },
+  cosignedCheckoutSigner: {
+    version: "1",
+    address: "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd"
   }
 } as const
 const deployments = [
@@ -226,7 +258,15 @@ const deployments = [
         "0xebe6e1d6901bd4fb6bffaed88043a65dba28c55735b798f7b515fc3754a275c7",
       timelockPolicy:
         "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
-      slicerRegistryPolicy: null
+      slicerRegistryPolicy: null,
+      weightedValidator: null,
+      weightedSigner: null,
+      domainSignaturePolicy: null,
+      spendingLimitHook: null,
+      parentExecutor: null,
+      scopedCallPolicy: null,
+      gasPolicy: null,
+      cosignedCheckoutSigner: null
     }
   },
   {
@@ -323,7 +363,15 @@ const deployments = [
         "0xb9286d78ad5228e3eb7bea118a0f2b36c1305ba1d9a7df05d8875438df937ba6",
       timelockPolicy:
         "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
-      slicerRegistryPolicy: null
+      slicerRegistryPolicy: null,
+      weightedValidator: null,
+      weightedSigner: null,
+      domainSignaturePolicy: null,
+      spendingLimitHook: null,
+      parentExecutor: null,
+      scopedCallPolicy: null,
+      gasPolicy: null,
+      cosignedCheckoutSigner: null
     }
   },
   {
@@ -427,7 +475,15 @@ const deployments = [
       timelockPolicy:
         "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
       slicerRegistryPolicy:
-        "0xcb9d0b4a2aa33c0c8dfd6159472b34ab06c6dc34cf1bd666bf2f51406256061e"
+        "0xcb9d0b4a2aa33c0c8dfd6159472b34ab06c6dc34cf1bd666bf2f51406256061e",
+      weightedValidator: null,
+      weightedSigner: null,
+      domainSignaturePolicy: null,
+      spendingLimitHook: null,
+      parentExecutor: null,
+      scopedCallPolicy: null,
+      gasPolicy: null,
+      cosignedCheckoutSigner: null
     }
   },
   {
@@ -525,7 +581,15 @@ const deployments = [
         "0x1f36d1f8cbc3aff79bceb0b73f2716a785e1928fa61f76d145d626ab5ccc6226",
       timelockPolicy:
         "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
-      slicerRegistryPolicy: null
+      slicerRegistryPolicy: null,
+      weightedValidator: null,
+      weightedSigner: null,
+      domainSignaturePolicy: null,
+      spendingLimitHook: null,
+      parentExecutor: null,
+      scopedCallPolicy: null,
+      gasPolicy: null,
+      cosignedCheckoutSigner: null
     }
   }
 ] as const
@@ -613,6 +677,38 @@ const buildContracts = (
     slicerRegistryPolicy: {
       ...canonicalContracts.slicerRegistryPolicy,
       runtimeCodeHash: runtimeCodeHashes.slicerRegistryPolicy ?? null
+    },
+    weightedValidator: {
+      ...canonicalContracts.weightedValidator,
+      runtimeCodeHash: runtimeCodeHashes.weightedValidator ?? null
+    },
+    weightedSigner: {
+      ...canonicalContracts.weightedSigner,
+      runtimeCodeHash: runtimeCodeHashes.weightedSigner ?? null
+    },
+    domainSignaturePolicy: {
+      ...canonicalContracts.domainSignaturePolicy,
+      runtimeCodeHash: runtimeCodeHashes.domainSignaturePolicy ?? null
+    },
+    spendingLimitHook: {
+      ...canonicalContracts.spendingLimitHook,
+      runtimeCodeHash: runtimeCodeHashes.spendingLimitHook ?? null
+    },
+    parentExecutor: {
+      ...canonicalContracts.parentExecutor,
+      runtimeCodeHash: runtimeCodeHashes.parentExecutor ?? null
+    },
+    scopedCallPolicy: {
+      ...canonicalContracts.scopedCallPolicy,
+      runtimeCodeHash: runtimeCodeHashes.scopedCallPolicy ?? null
+    },
+    gasPolicy: {
+      ...canonicalContracts.gasPolicy,
+      runtimeCodeHash: runtimeCodeHashes.gasPolicy ?? null
+    },
+    cosignedCheckoutSigner: {
+      ...canonicalContracts.cosignedCheckoutSigner,
+      runtimeCodeHash: runtimeCodeHashes.cosignedCheckoutSigner ?? null
     }
   }) satisfies SliceWalletContractDeployments
 
