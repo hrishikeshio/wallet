@@ -10,6 +10,7 @@ import {DelegationVerifier} from "../../src/verification/DelegationVerifier.sol"
 import {IKernelV4Modules} from "../AppGrant/AppGrantFixture.sol";
 import {IWeightedMessageAccount} from "../WeightedOwners/WeightedOwnersKernel.t.sol";
 import {WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
+import {WalletAccountCode} from "../utils/WalletAccountCode.sol";
 
 contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
     bytes private constant GRANT_TYPE =
@@ -232,6 +233,8 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
     }
 
     function testInstallRequiresFiniteExpiryAndOneToEightDomains() public {
+        address wallet = WalletAccountCode.give(makeAddr("wallet"));
+        vm.startPrank(wallet);
         SignatureDomain[] memory domains = new SignatureDomain[](1);
         vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
         policy.onInstall(bytes.concat(ID, abi.encode(uint48(0), domains)));
@@ -241,12 +244,13 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         policy.onInstall(bytes.concat(ID, abi.encode(expiry, new SignatureDomain[](9))));
         SignatureDomain[] memory eight = new SignatureDomain[](8);
         vm.expectEmit(address(policy));
-        emit DomainSignaturePolicy.ConfigurationInstalled(ID, address(this), expiry, eight);
+        emit DomainSignaturePolicy.ConfigurationInstalled(ID, wallet, expiry, eight);
         policy.onInstall(bytes.concat(ID, abi.encode(expiry, eight)));
-        (uint48 validUntil, uint8 count, bool retired) = policy.configuration(ID, address(this));
+        (uint48 validUntil, uint8 count, bool retired) = policy.configuration(ID, wallet);
         assertEq(validUntil, expiry);
         assertEq(count, 8);
         assertFalse(retired);
+        vm.stopPrank();
     }
 
     function testRetiredIdCannotBeInstalledAgainButANewIdCan() public {
@@ -504,6 +508,8 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
     }
 
     function testGrantPolicyInstallsItsLimitsOnce() public {
+        address wallet = WalletAccountCode.give(makeAddr("wallet"));
+        vm.startPrank(wallet);
         GrantSignaturePolicy grantPolicy = new GrantSignaturePolicy();
         vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
         grantPolicy.onInstall(
@@ -512,22 +518,23 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
 
         GrantLimits memory limits = _limits(false, _one("https://shop.example"), true, new bytes32[](0));
         vm.expectEmit(address(grantPolicy));
-        emit GrantSignaturePolicy.GrantLimitsInstalled(ID, address(this), limits);
+        emit GrantSignaturePolicy.GrantLimitsInstalled(ID, wallet, limits);
         grantPolicy.onInstall(bytes.concat(ID, abi.encode(expiry, limits)));
-        (bytes32 name, bytes32 version, address verifying) = grantPolicy.domains(0, ID, address(this));
+        (bytes32 name, bytes32 version, address verifying) = grantPolicy.domains(0, ID, wallet);
         assertEq(name, keccak256("ERC-8128 Delegation"));
         assertEq(version, keccak256("1"));
         assertEq(verifying, DELEGATION_VERIFIER);
-        (,,, bool anyAudience, bool anyScope) = grantPolicy.limits(ID, address(this));
+        (,,, bool anyAudience, bool anyScope) = grantPolicy.limits(ID, wallet);
         assertFalse(anyAudience);
         assertTrue(anyScope);
-        assertTrue(grantPolicy.allowedAudience(keccak256("https://shop.example"), ID, address(this)));
+        assertTrue(grantPolicy.allowedAudience(keccak256("https://shop.example"), ID, wallet));
 
         grantPolicy.onUninstall(bytes.concat(ID));
-        (,,, anyAudience, anyScope) = grantPolicy.limits(ID, address(this));
+        (,,, anyAudience, anyScope) = grantPolicy.limits(ID, wallet);
         assertFalse(anyScope);
-        vm.expectRevert(abi.encodeWithSelector(DomainSignaturePolicy.RetiredId.selector, ID, address(this)));
+        vm.expectRevert(abi.encodeWithSelector(DomainSignaturePolicy.RetiredId.selector, ID, wallet));
         grantPolicy.onInstall(bytes.concat(ID, abi.encode(expiry, limits)));
+        vm.stopPrank();
     }
 
     /// @dev No cap on the allowlists: each check is one lookup, whatever their length.

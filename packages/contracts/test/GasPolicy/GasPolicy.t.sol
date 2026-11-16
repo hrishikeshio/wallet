@@ -4,6 +4,7 @@ pragma solidity ^0.8.30;
 import {Test} from "forge-std/Test.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {GasPolicy} from "../../src/policies/GasPolicy.sol";
+import {WalletAccountCode} from "../utils/WalletAccountCode.sol";
 
 /// @dev GasPolicy on its own, called as Kernel calls it: by the account, with the permission id.
 ///      The Kernel v4 composition runs in test/SpendingLimitHook/SpendingLimitHookKernel.t.sol.
@@ -106,6 +107,23 @@ contract GasPolicyTest is Test {
         policy.checkSignaturePolicy(ID, address(this), bytes32(0), "");
         vm.expectRevert(GasPolicy.PolicyAlreadyInstalled.selector);
         _install(ACCOUNT, ID, 1 ether, false, address(0));
+    }
+
+    /// @dev A wallet account's budgets are logged; anything else's are not.
+    function testOnlyWalletAccountsLogInstallAndRemoval() public {
+        address wallet = WalletAccountCode.give(makeAddr("wallet"));
+        vm.expectEmit(address(policy));
+        emit GasPolicy.ConfigurationInstalled(ID, wallet, 1 ether, true, SPONSOR);
+        _install(wallet, ID, 1 ether, true, SPONSOR);
+        vm.expectEmit(address(policy));
+        emit GasPolicy.ConfigurationRemoved(ID, wallet);
+        vm.prank(wallet);
+        policy.onUninstall(bytes.concat(ID));
+        vm.recordLogs();
+        _install(ACCOUNT, ID, 1 ether, true, SPONSOR);
+        vm.prank(ACCOUNT);
+        policy.onUninstall(bytes.concat(ID));
+        assertEq(vm.getRecordedLogs().length, 0);
     }
 
     function _install(address account, bytes32 id, uint128 allowed, bool enforcePaymaster, address paymaster) private {

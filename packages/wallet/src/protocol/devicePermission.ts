@@ -102,7 +102,7 @@ export const encodeSliceWalletWebAuthnSignerData = ({
 }
 
 /**
- * A device passkey's permission as an account installs it: SudoPolicy, and
+ * A device passkey's permission as an account installs it: DevicePolicy, and
  * WebAuthnSigner keeping the passkey's key, under the id its credential
  * fixes. The modules are at the same addresses on every chain, so the same
  * packages install it everywhere.
@@ -112,7 +112,11 @@ export const getSliceWalletDevicePermissionData = (
 ): SliceKernelPermissionData => ({
   id: getSliceWalletDevicePermissionId(credential.credentialIdHash),
   policies: [
-    { address: sliceWalletKernelAddresses.sudoPolicy, data: "0x", kind: "sudo" }
+    {
+      address: sliceWalletKernelAddresses.devicePolicy,
+      data: "0x",
+      kind: "sudo"
+    }
   ],
   signer: {
     address: sliceWalletKernelAddresses.webAuthnSigner,
@@ -132,7 +136,7 @@ const isSameInstall = (
 /**
  * The passkey a package list installs as a device, with its permission id,
  * or null unless the list is exactly one device permission as
- * `getSliceWalletDevicePermissionData` builds it: SudoPolicy, then
+ * `getSliceWalletDevicePermissionData` builds it: DevicePolicy, then
  * WebAuthnSigner keeping the passkey's key, under the id the passkey's
  * credential fixes, and nothing else.
  */
@@ -265,7 +269,7 @@ export const getSliceWalletDeviceInstallNonceApprovalIndex = ({
  * operation or a signature carries it: the packages, the install nonce it is
  * signed at and the root's signature. Null unless the packages are exactly
  * one device permission as `getSliceWalletDevicePermissionData` builds it
- * (SudoPolicy, then WebAuthnSigner keeping the passkey's key, under the id
+ * (DevicePolicy, then WebAuthnSigner keeping the passkey's key, under the id
  * the passkey's credential fixes), the nonce is the first of one of that
  * permission's own approval keys, so it can spend no other approval of the
  * account, and the signature has the size of a passkey's assertion.

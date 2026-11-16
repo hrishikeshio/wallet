@@ -49,7 +49,7 @@ export const isSliceWalletChainAgnosticEnableNonce = (nonce: Hex | bigint) => {
  *   approval is checked without a chain id, the operation is signed for its
  *   chain), the permission type, the permission id, nothing else set;
  * - a signature that is Kernel's enable envelope in its one encoding, whose
- *   packages are the device permission and nothing else (SudoPolicy, then
+ *   packages are the device permission and nothing else (DevicePolicy, then
  *   WebAuthnSigner keeping the passkey's key, as
  *   `getSliceWalletDevicePermissionData` builds them), under the id the
  *   passkey's credential fixes, which is the nonce's;

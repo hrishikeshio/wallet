@@ -2,6 +2,7 @@
 pragma solidity ^0.8.30;
 
 import {IExecutor} from "../interfaces/IERC7579Modules.sol";
+import {SliceAccount} from "src/utils/SliceAccount.sol";
 
 interface IExecutorAccount {
     function executeFromExecutor(bytes32 mode, bytes calldata executionData) external payable returns (bytes[] memory);
@@ -41,7 +42,7 @@ contract ParentExecutor is IExecutor {
         if (newParent == address(0) || newParent == msg.sender) revert InvalidParent();
         if (generation_ != link.generation) revert StaleLink(msg.sender, link.generation);
         links[msg.sender].parent = newParent;
-        emit ParentSet(msg.sender, newParent, link.generation);
+        if (SliceAccount.isProxy(msg.sender)) emit ParentSet(msg.sender, newParent, link.generation);
     }
 
     function onUninstall(bytes calldata) external payable override {
@@ -49,7 +50,7 @@ contract ParentExecutor is IExecutor {
         if (link.parent == address(0)) revert NotInitialized(msg.sender);
         uint96 next = uint96(uint256(keccak256(abi.encode(block.chainid, msg.sender, link.generation))));
         links[msg.sender] = Link(address(0), next);
-        emit ParentSet(msg.sender, address(0), next);
+        if (SliceAccount.isProxy(msg.sender)) emit ParentSet(msg.sender, address(0), next);
     }
 
     function isModuleType(uint256 moduleTypeId) external pure override returns (bool) {

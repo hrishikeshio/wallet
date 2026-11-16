@@ -8,7 +8,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {Erc6492BootstrapFactory, KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
+import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {IKernelV4Modules} from "../AppGrant/AppGrantFixture.sol";
 import {CallRecorder} from "../utils/KernelV4Harness.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
@@ -31,7 +31,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         device = new WebAuthnSigner();
         recorder = new CallRecorder();
         packages.push(_rootInstall(address(validator), _config(BOB, 1)));
-        packages.push(_policyInstall(PERMISSION, address(new SudoPolicy()), ""));
+        packages.push(_policyInstall(PERMISSION, address(new DevicePolicy()), ""));
         packages.push(_signerInstall(PERMISSION, address(device), _webAuthnInstallData(CAROL)));
         account = _accountAddress(packages, 0);
     }

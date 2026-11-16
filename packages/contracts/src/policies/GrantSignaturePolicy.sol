@@ -4,6 +4,7 @@ pragma solidity ^0.8.30;
 import {SIG_VALIDATION_FAILED_UINT} from "../kernel-7579-plugins/src/types/Constants.sol";
 import {DelegationVerifier} from "../verification/DelegationVerifier.sol";
 import {DomainSignaturePolicy, SignatureDomain} from "./DomainSignaturePolicy.sol";
+import {SliceAccount} from "src/utils/SliceAccount.sol";
 
 /// @notice The ERC-8395 grants a permission may sign. Audiences and scopes are the keccak256 of their
 ///         strings, as many as needed. `anyAudience` allows every audience, with an empty list; without
@@ -81,7 +82,7 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
         );
         _allow(allowedAudience, id, config.audiences);
         _allow(allowedScope, id, config.scopes);
-        emit GrantLimitsInstalled(id, msg.sender, config);
+        if (SliceAccount.isProxy(msg.sender)) emit GrantLimitsInstalled(id, msg.sender, config);
     }
 
     function _policyOnUninstall(bytes32 id, bytes calldata data) internal override {

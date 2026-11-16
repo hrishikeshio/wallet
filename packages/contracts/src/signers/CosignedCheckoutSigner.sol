@@ -9,6 +9,7 @@
 // - Both signatures bind a per-operation deadline returned as ERC-4337 validation data.
 // - ECDSA co-signatures reject high-s values, matching P256.verifySignature's canonicality check.
 // - ERC-1271 and stateless validation are disabled because this signer is checkout-only.
+// - Install and removal are logged for wallet accounts (src/utils/SliceAccount.sol).
 pragma solidity ^0.8.30;
 
 import {ECDSA} from "solady/utils/ECDSA.sol";
@@ -17,6 +18,7 @@ import {P256} from "solady/utils/P256.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {SignerBase} from "src/base/SignerBase.sol";
 import {ERC1271_INVALID, SIG_VALIDATION_FAILED_UINT} from "src/types/Constants.sol";
+import {SliceAccount} from "src/utils/SliceAccount.sol";
 
 struct CosignedCheckoutSignerStorage {
     uint256 sessionX;
@@ -49,6 +51,13 @@ contract CosignedCheckoutSigner is EIP712, SignerBase {
     error InvalidSessionPublicKey();
     error InvalidCoSigner();
 
+    /// @notice A checkout permission installed for a wallet account: its session key and co-signer.
+    event ConfigurationInstalled(
+        bytes32 indexed id, address indexed account, uint256 sessionX, uint256 sessionY, address coSigner
+    );
+    /// @notice A checkout permission removed from a wallet account.
+    event ConfigurationRemoved(bytes32 indexed id, address indexed account);
+
     mapping(bytes32 id => mapping(address kernel => CosignedCheckoutSignerStorage)) public configuration;
 
     function _domainNameAndVersion() internal pure override returns (string memory, string memory) {
@@ -66,11 +75,15 @@ contract CosignedCheckoutSigner is EIP712, SignerBase {
         configuration[id][msg.sender] = CosignedCheckoutSignerStorage({
             sessionX: sessionX, sessionY: sessionY, coSigner: coSigner, initialized: true
         });
+        if (SliceAccount.isProxy(msg.sender)) {
+            emit ConfigurationInstalled(id, msg.sender, sessionX, sessionY, coSigner);
+        }
     }
 
     function _signerOnUninstall(bytes32 id, bytes calldata) internal override {
         if (!_isInitialized(id, msg.sender)) revert NotInitialized(msg.sender);
         delete configuration[id][msg.sender];
+        if (SliceAccount.isProxy(msg.sender)) emit ConfigurationRemoved(id, msg.sender);
     }
 
     function checkUserOpSignature(bytes32 id, PackedUserOperation calldata userOp, bytes32 userOpHash)

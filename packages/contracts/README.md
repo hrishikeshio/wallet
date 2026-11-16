@@ -28,6 +28,10 @@ The currently integrated Slice-owned contracts are:
 - `DenySignaturePolicy`: passes every user operation and refuses every
   ERC-1271 signature, with no state and no configuration. See
   [App grants sign no messages](#app-grants-sign-no-messages).
+- `DevicePolicy`: a device passkey's policy. It passes every user operation
+  and every ERC-1271 signature, as PR #61's `SudoPolicy` does, keeps no state
+  and takes no configuration, and logs each install and removal for a wallet
+  account. See [Logs for Slice's indexer](#logs-for-slices-indexer).
 - `DelegationVerifier`: stateless verification of ERC-8395 grant proofs, with
   its own notes in [`src/verification/README.md`](./src/verification/README.md).
 
@@ -177,7 +181,7 @@ CREATE2 deployer, salt zero). Their sources are vendored here without changes,
 and the tests run them:
 
 - From `zerodevapp/kernel-7579-plugins` PR #61 (the Trail of Bits remediation
-  snapshot), in `src/kernel-7579-plugins/`: `WebAuthnSigner`, `SudoPolicy` and
+  snapshot), in `src/kernel-7579-plugins/`: `WebAuthnSigner` and
   `WeightedECDSASigner`.
 - From the kernel-7579-plugins per-module projects, in
   `src/kernel-7579-plugins-v3/`: `TimestampPolicy` and `RateLimitPolicy`, which
@@ -444,6 +448,36 @@ queries no event log, and chains need not share a history or nonces.
   forge an operation: each chain validates what it runs, at the nonce the
   signature covers.
 
+## Logs for Slice's indexer
+
+The wallet itself reads chain state, never logs. Slice's indexer
+(`packages/indexer`) answers what apps would otherwise read on every view, from
+the logs of Slice's own modules: one address per chain each, so a chain's
+subscription filters by address and no other contract's logs reach it. Kernel,
+EntryPoint and ZeroDev's modules are shared with every Kernel account and are
+not indexed.
+
+- **Only wallet accounts log.** A module logs for an address only when it has
+  the code KernelFactory deploys every account with, Solady's ERC-1967 proxy
+  (`src/utils/SliceAccount.sol`: one `EXTCODEHASH` of an address already in the
+  call). KernelFactory creates the proxy before it initializes the account, so
+  an account's creation logs too. A key or any other contract still uses a
+  module for itself, and logs nothing.
+- **Only Kernel accounts are indexed.** The proxy keeps its implementation in
+  storage, so any contract can copy its code. The indexer reads each address's
+  implementation once, at its first log, and indexes only Kernel v4 accounts.
+- **What logs.** The root (`WeightedValidator`: owners, weights, threshold,
+  configuration hash), devices (`DevicePolicy`), every permission with call
+  rules (`ScopedCallPolicy`: app grants, store management, checkout, recovery),
+  checkout keys (`CosignedCheckoutSigner`), recovery proposals
+  (`TimelockPolicy`), and the configuration of `WeightedSigner`,
+  `DomainSignaturePolicy`, `GrantSignaturePolicy`, `SpendingLimitHook` (each
+  spend too), `ParentExecutor` and `GasPolicy`. Each records its deployment
+  block in the manifest, where the indexer starts.
+- **What doesn't.** Kernel's and EntryPoint's state (install and operation
+  nonces, code) and ZeroDev's modules (`WebAuthnSigner`, `WeightedECDSASigner`,
+  `RateLimitPolicy`, `TimestampPolicy`) stay chain reads.
+
 ## App grants sign no messages
 
 Kernel answers ERC-1271 for any installed permission: it asks each of the
@@ -481,7 +515,7 @@ build an app grant without it (`assertWalletPermissionSignsNoMessages`).
     permission holding it with a caller listed looks the same as one without.
 - **Explicit message consent.** Token permits, offchain orders and account
   logins use a root/device approval. The root passkey and device passkeys
-  (`SudoPolicy`, root-equivalent by design) retain that authority. Recovery
+  (`DevicePolicy`, root-equivalent by design) retain that authority. Recovery
   (`TimelockPolicy`), store management (`SlicerRegistryPolicy`) and checkout
   (`CosignedCheckoutSigner`) already refuse ERC-1271 themselves.
 - **Request authentication.** An ERC-8128 session still signs delegated HTTP

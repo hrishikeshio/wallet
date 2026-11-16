@@ -61,7 +61,11 @@ const recovery = createRecoveryPermission({
 const device: SliceKernelPermissionData = {
   id: "0x0a0b0c0d",
   policies: [
-    { address: sliceWalletKernelAddresses.sudoPolicy, data: "0x", kind: "sudo" }
+    {
+      address: sliceWalletKernelAddresses.devicePolicy,
+      data: "0x",
+      kind: "sudo"
+    }
   ],
   signer: {
     address: sliceWalletKernelAddresses.webAuthnSigner,

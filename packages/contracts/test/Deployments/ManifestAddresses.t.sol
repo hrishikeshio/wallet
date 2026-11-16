@@ -11,6 +11,7 @@ import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
 import {GrantSignaturePolicy} from "../../src/policies/GrantSignaturePolicy.sol";
+import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
 import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
@@ -66,12 +67,12 @@ contract ManifestAddressesTest is Test {
         _assertManifest(
             "grantSignaturePolicy", "slice.kernel.grant-signature-policy.v1", type(GrantSignaturePolicy).creationCode
         );
+        _assertManifest("devicePolicy", "slice.kernel.device-policy.v1", type(DevicePolicy).creationCode);
     }
 
     function testZeroDevModulesSitWhereTheirPinnedInitCodeLands() public view {
         string memory modules = vm.readFile("deployments/zerodev-modules.json");
-        string[5] memory keys =
-            ["webAuthnSigner", "sudoPolicy", "weightedEcdsaSigner", "timestampPolicy", "rateLimitPolicy"];
+        string[4] memory keys = ["webAuthnSigner", "weightedEcdsaSigner", "timestampPolicy", "rateLimitPolicy"];
         assertEq(vm.parseJsonBytes32(modules, ".create2.salt"), bytes32(0));
         assertEq(vm.parseJsonAddress(modules, ".create2.factory"), CREATE2_FACTORY);
         for (uint256 i = 0; i < keys.length; i++) {
@@ -84,7 +85,7 @@ contract ManifestAddressesTest is Test {
                 vm.parseJsonAddress(deployments, string.concat(".contracts.", keys[i], ".address")), expected, keys[i]
             );
         }
-        assertFalse(vm.keyExistsJson(modules, ".contracts[5]"));
+        assertFalse(vm.keyExistsJson(modules, ".contracts[4]"));
     }
 
     function _assertManifest(string memory key, string memory saltLabel, bytes memory initCode) private view {

@@ -34,12 +34,21 @@ if (chainIds.join(",") !== policyChainIds.join(",")) {
   )
 }
 
-// The contracts Slice's indexer reads events from, each from its deployment
-// block on each chain: TimelockPolicy for recovery, WeightedValidator for
-// each account's root.
+// Slice's modules that log for wallet accounts (src/utils/SliceAccount.sol in
+// packages/contracts/wallet), each with the block it was deployed at on each
+// chain, where Slice's indexer reads its events from.
 const indexedWalletContractNames = [
   "timelockPolicy",
-  "weightedValidator"
+  "weightedValidator",
+  "weightedSigner",
+  "devicePolicy",
+  "scopedCallPolicy",
+  "cosignedCheckoutSigner",
+  "domainSignaturePolicy",
+  "grantSignaturePolicy",
+  "spendingLimitHook",
+  "parentExecutor",
+  "gasPolicy"
 ] as const
 type IndexedWalletContractName = (typeof indexedWalletContractNames)[number]
 const isIndexedWalletContractName = (

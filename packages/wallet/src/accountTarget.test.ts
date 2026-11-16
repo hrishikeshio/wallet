@@ -290,7 +290,7 @@ const nameOf = (call: SliceWalletAccountTargetCall) => {
     ? "cancelProposal"
     : "other"
 }
-const deviceUninstall = ["uninstall:sudoPolicy", "uninstall:webAuthnSigner"]
+const deviceUninstall = ["uninstall:devicePolicy", "uninstall:webAuthnSigner"]
 const deviceBurns = (count = 4) =>
   Array.from({ length: count }, () => "setNonce:deviceApproval")
 const recoveryUninstall = [
@@ -2113,7 +2113,7 @@ describe("the removed passkeys the next target lists", () => {
         deployed && held.includes(item)
           ? {
               installed: true,
-              policies: [sliceWalletKernelAddresses.sudoPolicy],
+              policies: [sliceWalletKernelAddresses.devicePolicy],
               publicKey: { x: 1n, y: 2n },
               signer: sliceWalletKernelAddresses.webAuthnSigner
             }

@@ -36,10 +36,10 @@ const refusal = "Apps can't change your account's settings. Nothing was signed."
 
 /**
  * Policies that make a permission something other than an app's grant: a
- * device passkey's (SudoPolicy) or a recovery method's (TimelockPolicy).
+ * device passkey's (DevicePolicy) or a recovery method's (TimelockPolicy).
  */
 const nonGrantPolicies = [
-  sliceWalletKernelAddresses.sudoPolicy,
+  sliceWalletKernelAddresses.devicePolicy,
   sliceWalletKernelAddresses.timelockPolicy
 ]
 

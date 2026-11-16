@@ -319,7 +319,7 @@ const rootConfigurationOf = (
 
 /**
  * The device permission the chain holds under a passkey's id, rebuilt from
- * the key its signer keeps there, or null when it holds none: SudoPolicy
+ * the key its signer keeps there, or null when it holds none: DevicePolicy
  * alone and WebAuthnSigner, as a device is installed.
  */
 const heldDeviceOf = (
@@ -336,7 +336,7 @@ const heldDeviceOf = (
     permission.publicKey === null ||
     policy === undefined ||
     otherPolicies.length > 0 ||
-    !isAddressEqual(policy, sliceWalletKernelAddresses.sudoPolicy) ||
+    !isAddressEqual(policy, sliceWalletKernelAddresses.devicePolicy) ||
     !isAddressEqual(
       permission.signer,
       sliceWalletKernelAddresses.webAuthnSigner

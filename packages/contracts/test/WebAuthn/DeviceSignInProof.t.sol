@@ -5,7 +5,7 @@ import {LibString} from "solady/utils/LibString.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {LibZip} from "solady/utils/LibZip.sol";
 import {Erc6492BootstrapFactory, KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
+import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {DelegationVerifier} from "../../src/verification/DelegationVerifier.sol";
@@ -90,7 +90,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
     }
 
     WeightedValidator private rootValidator;
-    SudoPolicy private sudoPolicy;
+    DevicePolicy private devicePolicy;
     WebAuthnSigner private webAuthnSigner;
     DelegationVerifier private verifier;
     Erc6492BootstrapFactory private helper;
@@ -102,7 +102,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
     function setUp() public {
         _deployKernelV4();
         rootValidator = new WeightedValidator();
-        sudoPolicy = new SudoPolicy();
+        devicePolicy = new DevicePolicy();
         webAuthnSigner = new WebAuthnSigner();
         verifier = new DelegationVerifier();
         helper = new Erc6492BootstrapFactory();
@@ -123,7 +123,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
     // ==================== 1. A device's signature for the account ====================
 
     /// @dev Kernel validates an ERC-1271 signature of a device permission (WebAuthnSigner and
-    ///      SudoPolicy) in the envelope the wallet SDK already builds for an installed device
+    ///      DevicePolicy) in the envelope the wallet SDK already builds for an installed device
     ///      (`signKernelPermissionMessage`): type 0x02, the permission id, then
     ///      `abi.encode(bytes[])` of an empty slot for the policy and the passkey's assertion over
     ///      Kernel's nested hash of the message. No other passkey signs through it.
@@ -434,7 +434,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
     ///      1 and 2), the root's packed approval and the device's assertion are placeholders; the
     ///      modules and the helper are at the addresses Slice's manifest pins.
     function testTheWalletSdksSignInProofEncodingIsTheOneTheVerifiersTake() public view {
-        address owner = 0x9f3EdA73b00664783C251a757D24eCB770B2b75a;
+        address owner = 0xF4C73cdf36dC04Acc9c37320D67d7b92505c9c7F;
         bytes4 id = 0xf2fd7058;
         address[] memory owners = new address[](1);
         uint24[] memory weights = new uint24[](1);
@@ -442,7 +442,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
         weights[0] = 1;
         KernelInstall[] memory creation = new KernelInstall[](1);
         creation[0] = _rootInstall(
-            0x5427f68f0d8445968bbE4b50763176d47Ee195b8, abi.encode(owners, weights, uint24(1), bytes32(0))
+            0x6d205EF44Bc9DDB0242d32C042EeD14E74332355, abi.encode(owners, weights, uint24(1), bytes32(0))
         );
         // The SDK derives the account's address as KernelFactory does.
         assertEq(_accountAddress(creation, 0), owner);
@@ -450,7 +450,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
         Approval memory approval;
         approval.nonce = uint256(_approvalKey(id)) << 64;
         approval.installs = new KernelInstall[](2);
-        approval.installs[0] = _policyInstall(id, 0xE9A3ebC4EDc81228129CD9c0c8DE62581AB197EE, "");
+        approval.installs[0] = _policyInstall(id, 0x7d4cC5f77a17cC3efD5BEefD798465820638295f, "");
         approval.installs[1] = _signerInstall(
             id,
             0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e,
@@ -466,12 +466,12 @@ contract DeviceSignInProofTest is KernelV4Harness {
         bytes memory throughHelper =
             _wrap(0x2A0937A0b159B78E0c28944d98a96685882E9c40, _compressedFor(creation, 0, approval), signature);
         assertEq(throughHelper.length, 1216);
-        assertEq(keccak256(throughHelper), 0x0d20a15a511ea536efdce3468ce70f3384f7144914587b29c0fd5f7352f85cf4);
+        assertEq(keccak256(throughHelper), 0xebe54ca2172242049bcae185a35c8f87fd4f7426977fcb872449c079aa5a2bee);
 
         // To the account itself: the hand-in alone.
         bytes memory toTheAccount = _wrap(owner, _handIn(approval), signature);
         assertEq(toTheAccount.length, 1920);
-        assertEq(keccak256(toTheAccount), 0xc10ce0d0a7ee8f8502abbe33ab038018f047a1707c8a31f6c36859b41881a153);
+        assertEq(keccak256(toTheAccount), 0xc359be71ad5d96f5b4dfb0bc61204bf90ca7cefbc1be29f7a0fec43b9b7d7445);
     }
 
     /// @dev The root passkey's (key coordinates 3 and 4) approval in the weighted modules' packed
@@ -641,7 +641,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
 
     function _device(bytes4 id, uint256 key) private view returns (KernelInstall[] memory installs) {
         installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(id, address(sudoPolicy), "");
+        installs[0] = _policyInstall(id, address(devicePolicy), "");
         installs[1] = _signerInstall(id, address(webAuthnSigner), _webAuthnInstallData(key));
     }
 

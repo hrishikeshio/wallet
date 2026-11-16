@@ -29,6 +29,7 @@ import {
     IStatelessValidator,
     IStatelessValidatorWithSender
 } from "../kernel-7579-plugins/src/interfaces/IERC7579Modules.sol";
+import {SliceAccount} from "src/utils/SliceAccount.sol";
 
 struct WeightedSignerStorage {
     uint24 totalWeight;
@@ -126,6 +127,7 @@ contract WeightedSigner is
         require(_threshold > 0, ZeroThreshold());
 
         weightedStorage[id][msg.sender].firstGuardian = msg.sender;
+        bool logged = SliceAccount.isProxy(msg.sender);
         for (uint256 i = 0; i < _guardians.length; i++) {
             require(_guardians[i] != msg.sender, GuardianCannotBeSelf());
             require(_guardians[i] != address(0), ZeroAddressGuardian());
@@ -135,27 +137,34 @@ contract WeightedSigner is
                 GuardianStorage({weight: _weights[i], nextGuardian: weightedStorage[id][msg.sender].firstGuardian});
             weightedStorage[id][msg.sender].firstGuardian = _guardians[i];
             weightedStorage[id][msg.sender].totalWeight += _weights[i];
-            emit GuardianAdded(id, _guardians[i], msg.sender, _weights[i]);
+            if (logged) emit GuardianAdded(id, _guardians[i], msg.sender, _weights[i]);
         }
         require(_threshold <= weightedStorage[id][msg.sender].totalWeight, ThresholdExceedsTotalWeight());
         weightedStorage[id][msg.sender].threshold = _threshold;
-        emit ConfigurationInstalled(
-            id, msg.sender, configurationHash[id][msg.sender], _threshold, weightedStorage[id][msg.sender].totalWeight
-        );
+        if (logged) {
+            emit ConfigurationInstalled(
+                id,
+                msg.sender,
+                configurationHash[id][msg.sender],
+                _threshold,
+                weightedStorage[id][msg.sender].totalWeight
+            );
+        }
     }
 
     /// @dev An empty configuration uninstalls as a no-op, like the root's.
     function _signerOnUninstall(bytes32 id, bytes calldata) internal override {
         if (!_isInitialized(id, msg.sender)) return;
+        bool logged = SliceAccount.isProxy(msg.sender);
         address currentGuardian = weightedStorage[id][msg.sender].firstGuardian;
         while (currentGuardian != msg.sender) {
             address nextGuardian = guardian[currentGuardian][id][msg.sender].nextGuardian;
-            emit GuardianRemoved(id, currentGuardian, msg.sender);
+            if (logged) emit GuardianRemoved(id, currentGuardian, msg.sender);
             delete guardian[currentGuardian][id][msg.sender];
             currentGuardian = nextGuardian;
         }
         delete weightedStorage[id][msg.sender];
-        emit ConfigurationRemoved(id, msg.sender, configurationHash[id][msg.sender]);
+        if (logged) emit ConfigurationRemoved(id, msg.sender, configurationHash[id][msg.sender]);
         delete configurationHash[id][msg.sender];
     }
 

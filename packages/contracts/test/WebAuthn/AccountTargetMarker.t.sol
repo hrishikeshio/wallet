@@ -4,7 +4,10 @@ pragma solidity ^0.8.30;
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
+import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
+import {ParamRule, Permission} from "../../src/policies/ScopedCallPolicy.sol";
+import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
+import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
@@ -76,7 +79,7 @@ contract AccountTargetMarkerTest is KernelV4Harness {
     }
 
     WeightedValidator private rootValidator;
-    SudoPolicy private sudoPolicy;
+    DevicePolicy private devicePolicy;
     WebAuthnSigner private webAuthnSigner;
     KernelInstall[] private packages;
     address private account;
@@ -84,10 +87,10 @@ contract AccountTargetMarkerTest is KernelV4Harness {
     function setUp() public {
         _deployKernelV4();
         rootValidator = new WeightedValidator();
-        sudoPolicy = new SudoPolicy();
+        devicePolicy = new DevicePolicy();
         webAuthnSigner = new WebAuthnSigner();
         packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
-        packages.push(_policyInstall(FIRST_DEVICE_ID, address(sudoPolicy), ""));
+        packages.push(_policyInstall(FIRST_DEVICE_ID, address(devicePolicy), ""));
         packages.push(_signerInstall(FIRST_DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(FIRST_DEVICE_KEY)));
         account = kernelFactory.deploy(packages, 0);
     }
@@ -272,7 +275,7 @@ contract AccountTargetMarkerTest is KernelV4Harness {
     /// @dev What `@slicekit/wallet` hashes and builds for a target, as these tests write it: the
     ///      same literals are asserted in the SDK's `accountTargetEncoding.test.ts`. The
     ///      account, the passkeys and the guardians are placeholders; the recovery's permission
-    ///      id is the one the SDK derives for those guardians' first setup.
+    ///      id is derived as the SDK derives it for those guardians' first setup.
     function testTheWalletSdksTargetHashAndMarkersAreTheOnesAChainRecords() public pure {
         address owner = 0x2222222222222222222222222222222222222222;
         bytes32 rootId = 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;
@@ -295,12 +298,13 @@ contract AccountTargetMarkerTest is KernelV4Harness {
 
         // Version 7: a later root salt, a recovery of two guardians and three removals, each
         // list in its canonical order (guardians and removals ascending).
-        bytes4 recoveryId = 0x594cbada;
         address[] memory guardians = new address[](2);
         (guardians[0], guardians[1]) =
         (0x4444444444444444444444444444444444444444, 0x5555555555555555555555555555555555555555);
         uint24[] memory weights = new uint24[](2);
         (weights[0], weights[1]) = (2, 1);
+        bytes4 recoveryId = _recoveryPermissionId(guardians, weights, 2);
+        assertEq(recoveryId, bytes4(0x2d5e31ab));
         Removed[] memory removed = new Removed[](3);
         removed[0] = Removed(0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 5);
         removed[1] = Removed(0x1111111111111111111111111111111111111111111111111111111111111111, 3);
@@ -314,16 +318,55 @@ contract AccountTargetMarkerTest is KernelV4Harness {
             keccak256(abi.encode(recoveryId, guardians, weights, uint24(2))),
             removed
         );
-        assertEq(full, 0xb67f0783b5463e1cb109e3d88037c96442b9f2aa0a0b9a38a703c30c7795cc6e);
-        assertEq(_targetKey(full), 0x03b67f0783b5463e1cb109e3d88037c96442b9f2aa0a0b9a);
+        assertEq(full, 0xc1904c1e364c4a4b56268cc36f108a62e2451cc526c26ae6516b242279bf50ca);
+        assertEq(_targetKey(full), 0x03c1904c1e364c4a4b56268cc36f108a62e2451cc526c26a);
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (VERSION_KEY, 7)),
             hex"7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007"
         );
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (_targetKey(full), 1)),
-            hex"7adc576e000000000000000003b67f0783b5463e1cb109e3d88037c96442b9f2aa0a0b9a0000000000000000000000000000000000000000000000000000000000000001"
+            hex"7adc576e000000000000000003c1904c1e364c4a4b56268cc36f108a62e2451cc526c26a0000000000000000000000000000000000000000000000000000000000000001"
         );
+    }
+
+    /// @dev A recovery's permission id, as the wallet SDK derives it (`createRecoveryPermission`)
+    ///      for a configuration's first setup: the first four bytes of the hash of its policies
+    ///      (ScopedCallPolicy admitting `createProposal` and the root's rotation, then
+    ///      TimelockPolicy at three days and thirty, each its address and install data), its
+    ///      signer (WeightedECDSASigner), the guardians it holds and the generation, zero. The
+    ///      modules are at the addresses Slice's manifest pins.
+    function _recoveryPermissionId(address[] memory guardians, uint24[] memory weights, uint24 threshold)
+        private
+        pure
+        returns (bytes4)
+    {
+        address scopedCallPolicy = 0xddDcbF4e7F844a60fB29441d073dc7fD39DF8b58;
+        address timelockPolicy = 0xe0a3Da23878746eD230A9189674690baA75aBfd7;
+        address weightedValidator = 0x6d205EF44Bc9DDB0242d32C042EeD14E74332355;
+        Permission[] memory calls = new Permission[](3);
+        calls[0] = _allow(timelockPolicy, TimelockPolicy.createProposal.selector);
+        calls[1] = _allow(weightedValidator, WeightedValidator.onUninstall.selector);
+        calls[2] = _allow(weightedValidator, WeightedValidator.onInstall.selector);
+        bytes[] memory policies = new bytes[](2);
+        policies[0] = abi.encodePacked(scopedCallPolicy, abi.encode(calls));
+        policies[1] = abi.encodePacked(timelockPolicy, abi.encode(uint48(3 days), uint48(30 days), address(0)));
+        return bytes4(
+            keccak256(
+                abi.encode(
+                    policies,
+                    0x83453930B2e93e624341ba3AAA53c8275b9f01c7,
+                    abi.encode(guardians, weights, threshold),
+                    uint256(0)
+                )
+            )
+        );
+    }
+
+    function _allow(address target, bytes4 selector) private pure returns (Permission memory) {
+        return Permission({
+            callType: CallType.wrap(0x00), target: target, selector: selector, valueLimit: 0, rules: new ParamRule[](0)
+        });
     }
 
     /// @dev A target's hash, as the wallet SDK computes it (`hashSliceWalletAccountTarget`): the
@@ -496,7 +539,7 @@ contract AccountTargetMarkerTest is KernelV4Harness {
 
     function _device(bytes4 id, uint256 key) private view returns (KernelInstall[] memory installs) {
         installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(id, address(sudoPolicy), "");
+        installs[0] = _policyInstall(id, address(devicePolicy), "");
         installs[1] = _signerInstall(id, address(webAuthnSigner), _webAuthnInstallData(key));
     }
 

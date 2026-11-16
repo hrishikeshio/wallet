@@ -799,7 +799,7 @@ export const isAcceptedSliceUserOperation = async ({
   if (!isAcceptedSliceEnableApprovalNonce(userOperation)) return false
   const isRootValidation = isKernelRootValidationNonce(nonce)
   // A device passkey's enabling operation installs, by its own payload, a
-  // permission with SudoPolicy that the account's root approved: Kernel runs
+  // permission with DevicePolicy that the account's root approved: Kernel runs
   // it with the root's authority over the account or not at all. So its
   // calls are judged as the root's are, through `execute` (Kernel takes no
   // direct self-call from a permission). An installed permission's nonce

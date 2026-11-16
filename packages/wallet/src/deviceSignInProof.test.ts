@@ -82,19 +82,19 @@ describe("a device passkey's sign-in proof", () => {
   // helpers build what viem's validator and DelegationVerifier take in that
   // suite, with Solady's own compressor.
   test("is the bytes the contract tests build, in both layouts", () => {
-    expect(signInAccount).toBe("0x9f3EdA73b00664783C251a757D24eCB770B2b75a")
+    expect(signInAccount).toBe("0xF4C73cdf36dC04Acc9c37320D67d7b92505c9c7F")
     const throughHelper = buildSliceWalletDeviceSignInProof({
       ...given,
       creation: signInCreation
     })
     expect(size(throughHelper)).toBe(1216)
     expect(keccak256(throughHelper)).toBe(
-      "0x0d20a15a511ea536efdce3468ce70f3384f7144914587b29c0fd5f7352f85cf4"
+      "0xebe54ca2172242049bcae185a35c8f87fd4f7426977fcb872449c079aa5a2bee"
     )
     const toTheAccount = buildSliceWalletDeviceSignInProof(given)
     expect(size(toTheAccount)).toBe(1920)
     expect(keccak256(toTheAccount)).toBe(
-      "0xc10ce0d0a7ee8f8502abbe33ab038018f047a1707c8a31f6c36859b41881a153"
+      "0xc359be71ad5d96f5b4dfb0bc61204bf90ca7cefbc1be29f7a0fec43b9b7d7445"
     )
   })
 

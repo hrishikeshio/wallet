@@ -411,7 +411,7 @@ describe("a signature it cannot classify", () => {
         policy,
         { ...signer, internalData: `${signInDevicePermissionId}deadbeef` }
       ],
-      // Another policy than SudoPolicy.
+      // Another policy than DevicePolicy.
       [
         { ...policy, module: sliceWalletKernelAddresses.scopedCallPolicy },
         signer

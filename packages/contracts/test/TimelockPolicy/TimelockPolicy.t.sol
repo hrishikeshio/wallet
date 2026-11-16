@@ -6,6 +6,7 @@ import {DeployTimelockPolicyScript} from "../../script/DeployTimelockPolicy.s.so
 import {PackedUserOperation} from "../../src/account-abstraction/interfaces/PackedUserOperation.sol";
 import {IModule} from "../../src/kernel-7579-plugins/src/interfaces/IERC7579Modules.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
+import {WalletAccountCode} from "../utils/WalletAccountCode.sol";
 
 /// @dev Stands in for EntryPoint v0.9's transient `getCurrentUserOpHash`, which the policy reads
 ///      while the account executes a proposal-creation operation.
@@ -55,6 +56,8 @@ contract TimelockPolicyTest is Test {
     event TimelockConfigRemoved(address indexed wallet, bytes32 indexed id, uint256 epoch);
 
     function setUp() public {
+        // The account is a wallet account, so the policy logs for it.
+        WalletAccountCode.give(ACCOUNT);
         policy = new TimelockPolicy();
         entryPoint = new CurrentUserOpHashDouble();
         vm.warp(1_000_000);

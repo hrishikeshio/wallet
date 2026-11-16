@@ -96,7 +96,7 @@ type Rule = { selector: Hex; target: Address }
  * - Recovery's execution uninstalls and installs the WebAuthn root validator:
  *   that rotation is what recovery is for, and it runs only after the
  *   timelock's delay, unless the account cancels it.
- * The device permission (SudoPolicy, no CallPolicy, built by
+ * The device permission (DevicePolicy, no CallPolicy, built by
  * `createSliceWalletDeviceValidator`) is root-equivalent by design and has no
  * rules: see the device test below.
  */
@@ -297,10 +297,10 @@ describe("permission builders never reach the wallet's contracts", () => {
     expect(reachingInfrastructure(callRules(policies))).toEqual([])
   })
 
-  test("the device permission is root-equivalent by design: SudoPolicy, no rules", async () => {
+  test("the device permission is root-equivalent by design: DevicePolicy, no rules", async () => {
     const device = await devicePermission()
     expect(device.policies.map(({ address }) => address)).toEqual([
-      manifest.contracts.sudoPolicy.address
+      manifest.contracts.devicePolicy.address
     ])
     expect(callRules(device.policies)).toEqual([])
   })

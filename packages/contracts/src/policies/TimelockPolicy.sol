@@ -19,6 +19,8 @@
 // - Proposal and configuration lifecycle events are self-contained for
 //   offchain indexers: ProposalCreated carries the proposal and its epoch,
 //   TimelockConfigUpdated the epoch, and uninstalling emits TimelockConfigRemoved.
+// - Events are emitted only for wallet accounts (src/utils/SliceAccount.sol), so
+//   no other caller adds to what an indexer of them follows.
 pragma solidity ^0.8.0;
 
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
@@ -38,6 +40,7 @@ import {
     MODULE_TYPE_STATELESS_VALIDATOR_WITH_SENDER,
     SIG_VALIDATION_FAILED_UINT
 } from "src/kernel-7579-plugins/src/types/Constants.sol";
+import {SliceAccount} from "src/utils/SliceAccount.sol";
 
 /**
  * @title TimelockPolicy
@@ -194,7 +197,9 @@ contract TimelockPolicy is PolicyBase, IStatelessValidator, IStatelessValidatorW
             TimelockConfig({delay: delay, expirationPeriod: expirationPeriod, guardian: guardian, initialized: true});
         configuredEntryPoint[id][msg.sender] = entryPoint;
 
-        emit TimelockConfigUpdated(msg.sender, id, delay, expirationPeriod, guardian, currentEpoch[id][msg.sender]);
+        if (SliceAccount.isProxy(msg.sender)) {
+            emit TimelockConfigUpdated(msg.sender, id, delay, expirationPeriod, guardian, currentEpoch[id][msg.sender]);
+        }
     }
 
     /**
@@ -207,7 +212,7 @@ contract TimelockPolicy is PolicyBase, IStatelessValidator, IStatelessValidatorW
 
         delete timelockConfig[id][msg.sender];
         delete configuredEntryPoint[id][msg.sender];
-        emit TimelockConfigRemoved(msg.sender, id, currentEpoch[id][msg.sender]);
+        if (SliceAccount.isProxy(msg.sender)) emit TimelockConfigRemoved(msg.sender, id, currentEpoch[id][msg.sender]);
     }
 
     /**
@@ -244,7 +249,7 @@ contract TimelockPolicy is PolicyBase, IStatelessValidator, IStatelessValidatorW
 
         proposal.status = ProposalStatus.Cancelled;
 
-        emit ProposalCancelled(account, id, userOpKey);
+        if (SliceAccount.isProxy(account)) emit ProposalCancelled(account, id, userOpKey);
     }
 
     /**
@@ -300,9 +305,11 @@ contract TimelockPolicy is PolicyBase, IStatelessValidator, IStatelessValidatorW
             epoch: epoch
         });
 
-        emit ProposalCreated(
-            msg.sender, id, userOpKey, proposalCallData, proposalNonce, epoch, validAfter256, validUntil256
-        );
+        if (SliceAccount.isProxy(msg.sender)) {
+            emit ProposalCreated(
+                msg.sender, id, userOpKey, proposalCallData, proposalNonce, epoch, validAfter256, validUntil256
+            );
+        }
     }
 
     /// @notice Tell DefaultSecurityHook whether a proposal-creation module call is authorized.
@@ -389,7 +396,7 @@ contract TimelockPolicy is PolicyBase, IStatelessValidator, IStatelessValidatorW
         // Mark as executed
         proposal.status = ProposalStatus.Executed;
 
-        emit ProposalExecuted(account, id, userOpKey);
+        if (SliceAccount.isProxy(account)) emit ProposalExecuted(account, id, userOpKey);
 
         return _packValidationData(proposal.validAfter, proposal.validUntil);
     }
@@ -460,7 +467,9 @@ contract TimelockPolicy is PolicyBase, IStatelessValidator, IStatelessValidatorW
             bytes32 creationUserOpHash = _entryPointUserOpHash(userOp, entryPoint);
             uint256 epoch = currentEpoch[id][account];
             _storeProposalCommitment(creationUserOpHash, userOpKey, id, account, epoch);
-            emit ProposalCommitted(account, id, userOpKey, creationUserOpHash, epoch);
+            if (SliceAccount.isProxy(account)) {
+                emit ProposalCommitted(account, id, userOpKey, creationUserOpHash, epoch);
+            }
             return _packValidationData(0, 0);
         }
 

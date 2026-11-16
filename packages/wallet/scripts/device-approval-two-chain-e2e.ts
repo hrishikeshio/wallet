@@ -1367,7 +1367,7 @@ const watch = await addDevice(0x14)
         `the watch's enabling operation with an account change on chain ${target.chainId} ran in mode ${first.mode}, sponsorable: ${first.sponsorable}.`
       )
     // The same change from the installed watch: a permission's nonce alone
-    // tells no relay that its policy is SudoPolicy.
+    // tells no relay that its policy is DevicePolicy.
     const later = await judged(target, 2n)
     if (later.mode !== 0x00 || later.sponsorable)
       fail(

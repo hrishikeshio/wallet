@@ -111,7 +111,7 @@ const stateOf = ({
             }
           : {
               installed: true,
-              policies: [sliceWalletKernelAddresses.sudoPolicy],
+              policies: [sliceWalletKernelAddresses.devicePolicy],
               publicKey: parseSliceWalletUncompressedPublicKey(
                 device.publicKey
               ),

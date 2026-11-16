@@ -4,7 +4,7 @@ pragma solidity ^0.8.30;
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
+import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {ScopedCallPolicy, ParamCondition, ParamRule, Permission, Status} from "../../src/policies/ScopedCallPolicy.sol";
@@ -80,7 +80,7 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
     TimestampPolicy private timestampPolicy;
     RateLimitPolicy private rateLimitPolicy;
     DenySignaturePolicy private denySignaturePolicy;
-    SudoPolicy private sudoPolicy;
+    DevicePolicy private devicePolicy;
     WebAuthnSigner private webAuthnSigner;
     CallRecorder private recorder;
     /// @dev Holds the grant, the same grant without DenySignaturePolicy, and a device passkey.
@@ -97,7 +97,7 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
         callPolicy = new ScopedCallPolicy();
         timestampPolicy = new TimestampPolicy();
         rateLimitPolicy = new RateLimitPolicy();
-        sudoPolicy = new SudoPolicy();
+        devicePolicy = new DevicePolicy();
         webAuthnSigner = new WebAuthnSigner();
         recorder = new CallRecorder();
         // As DeploySliceWalletContracts and the local seed deploy it.
@@ -121,7 +121,7 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
         for (uint256 i = 0; i < unguarded.length; i++) {
             packages[1 + grant.length + i] = unguarded[i];
         }
-        packages[packages.length - 2] = _policyInstall(DEVICE_ID, address(sudoPolicy), "");
+        packages[packages.length - 2] = _policyInstall(DEVICE_ID, address(devicePolicy), "");
         packages[packages.length - 1] =
             _signerInstall(DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(DEVICE_KEY));
         account = kernelFactory.deploy(packages, 0);
@@ -280,7 +280,7 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
         }
     }
 
-    /// @dev A device passkey's permission (SudoPolicy) is root-equivalent by design, and unchanged.
+    /// @dev A device passkey's permission (DevicePolicy) is root-equivalent by design, and unchanged.
     function testADevicePasskeyStillSignsInEveryForm() public view {
         for (uint256 form = 0; form < 3; form++) {
             Message memory message = _message(account, Form(form));

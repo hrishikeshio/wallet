@@ -132,7 +132,7 @@ export const createDeviceChain = ({
               state.permission == null
                 ? []
                 : (state.permission.policies ?? [
-                    sliceWalletKernelAddresses.sudoPolicy
+                    sliceWalletKernelAddresses.devicePolicy
                   ]),
             scopedExecutionHook: zeroAddress,
             signer:

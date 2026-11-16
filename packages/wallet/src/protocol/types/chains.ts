@@ -19,9 +19,19 @@ export type SliceWalletStakerDeployment = {
   readonly runtimeCodeHash: Hex | null
 }
 
+/**
+ * One of Slice's modules that log for wallet accounts, with the block it was
+ * deployed at, where Slice's indexer reads its events from; null on a chain
+ * where it isn't deployed.
+ */
+export type SliceWalletLoggingContractDeployment =
+  SliceWalletContractDeployment & {
+    readonly deploymentBlock: number | null
+  }
+
 export type SliceWalletContractDeployments = {
-  readonly cosignedCheckoutSigner: SliceWalletContractDeployment
-  readonly domainSignaturePolicy: SliceWalletContractDeployment
+  readonly cosignedCheckoutSigner: SliceWalletLoggingContractDeployment
+  readonly domainSignaturePolicy: SliceWalletLoggingContractDeployment
   readonly erc6492BootstrapFactory: SliceWalletContractDeployment
   readonly entryPoint: SliceWalletContractDeployment & {
     readonly version: "0.9"
@@ -31,36 +41,24 @@ export type SliceWalletContractDeployments = {
   readonly kernelImplementation: SliceWalletContractDeployment & {
     readonly version: "0.4.0"
   }
-  readonly gasPolicy: SliceWalletContractDeployment
-  readonly grantSignaturePolicy: SliceWalletContractDeployment
+  readonly gasPolicy: SliceWalletLoggingContractDeployment
+  readonly grantSignaturePolicy: SliceWalletLoggingContractDeployment
   readonly p256Verifier: SliceWalletContractDeployment
-  readonly parentExecutor: SliceWalletContractDeployment
+  readonly parentExecutor: SliceWalletLoggingContractDeployment
   readonly rateLimitPolicy: SliceWalletContractDeployment
-  readonly scopedCallPolicy: SliceWalletContractDeployment
+  readonly scopedCallPolicy: SliceWalletLoggingContractDeployment
   readonly denySignaturePolicy: SliceWalletContractDeployment
+  readonly devicePolicy: SliceWalletLoggingContractDeployment
   readonly slicerRegistryPolicy: SliceWalletContractDeployment
   readonly sliceStaker: SliceWalletStakerDeployment
   readonly soladyP256Verifier: SliceWalletContractDeployment
-  readonly spendingLimitHook: SliceWalletContractDeployment
-  readonly sudoPolicy: SliceWalletContractDeployment
-  readonly timelockPolicy: SliceWalletContractDeployment & {
-    /**
-     * The block it was deployed at, where wallet recovery is indexed from;
-     * null on a chain where it isn't deployed.
-     */
-    readonly deploymentBlock: number | null
-  }
+  readonly spendingLimitHook: SliceWalletLoggingContractDeployment
+  readonly timelockPolicy: SliceWalletLoggingContractDeployment
   readonly timestampPolicy: SliceWalletContractDeployment
   readonly webAuthnSigner: SliceWalletContractDeployment
   readonly weightedEcdsaSigner: SliceWalletContractDeployment
-  readonly weightedSigner: SliceWalletContractDeployment
-  readonly weightedValidator: SliceWalletContractDeployment & {
-    /**
-     * The block it was deployed at, where accounts' roots are indexed from;
-     * null on a chain where it isn't deployed.
-     */
-    readonly deploymentBlock: number | null
-  }
+  readonly weightedSigner: SliceWalletLoggingContractDeployment
+  readonly weightedValidator: SliceWalletLoggingContractDeployment
 }
 
 export type SliceWalletExecutionSafetyEnvelope = {

@@ -49,9 +49,6 @@ contract UpstreamSourcesTest is Test {
             "src/interfaces/IERC7579Modules.sol", 0xe44059684e308c3e714e415eb35d5d213044026c18352d0bad44663fbda34540
         );
         _assertKernel7579PluginsFile(
-            "src/policies/SudoPolicy.sol", 0x4a36389a815bd2c0a9c6a6cef17bc6c76e16e66a172608333180d7b780424cfe
-        );
-        _assertKernel7579PluginsFile(
             "src/signers/WebAuthnSigner.sol", 0x77d1e06a40001ffa5d048341df7cb965833ceb56477858cb6624b37ed7839dcb
         );
         _assertKernel7579PluginsFile(

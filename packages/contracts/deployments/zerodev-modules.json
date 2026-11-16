@@ -22,23 +22,6 @@
       "expected_address": "0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e"
     },
     {
-      "key": "sudoPolicy",
-      "name": "SudoPolicy",
-      "source": {
-        "repository": "zerodevapp/kernel-7579-plugins",
-        "commit": "a868ce8b83ec7022bed7e959453a17a12b2d4c4d"
-      },
-      "foundry": {
-        "solc_version": "0.8.30",
-        "optimizer_runs": 20000,
-        "evm_version": "osaka",
-        "via_ir": true,
-        "cbor_metadata": true
-      },
-      "init_code": "0x60808060405234601557610239908161001a8239f35b5f80fdfe6080806040526004361015610012575f80fd5b5f3560e01c908163309bfb761461015d575080636d61fe70146100955780637129edce146100ea5780638a91b0e3146100955763ecd0596114610053575f80fd5b346100915760207ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3601126100915760206040516005600435148152f35b5f80fd5b60207ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3601126100915760043567ffffffffffffffff8111610091576100df9036906004016101d5565b905060201161009157005b60407ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3601126100915760243567ffffffffffffffff8111610091577ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc61012091360301126100915760206040515f8152f35b346100915760807ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3601126100915760243573ffffffffffffffffffffffffffffffffffffffff811603610091576064359067ffffffffffffffff8211610091576101ce60209236906004016101d5565b50505f8152f35b9181601f840112156100915782359167ffffffffffffffff831161009157602083818601950101116100915756fea26469706673582212203e0ced9d8962870459e44df522843df0bcd04a961a1819699a911ff3402c8d1364736f6c634300081e0033",
-      "expected_address": "0xE9A3ebC4EDc81228129CD9c0c8DE62581AB197EE"
-    },
-    {
       "key": "weightedEcdsaSigner",
       "name": "WeightedECDSASigner",
       "source": {

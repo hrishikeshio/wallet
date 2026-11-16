@@ -158,7 +158,7 @@ describe("a device approval's typed data", () => {
     expect(typedData.message.packages).toEqual([
       {
         internalData: permissionId,
-        module: sliceWalletKernelAddresses.sudoPolicy,
+        module: sliceWalletKernelAddresses.devicePolicy,
         moduleData: `${permissionId}${"00".repeat(28)}`,
         moduleType: 5n
       },
@@ -179,7 +179,7 @@ describe("a device approval's typed data", () => {
       hashTypedData(
         buildSliceWalletDeviceApprovalTypedData({ account, credential })
       )
-    ).toBe("0x27871002b12be35590fbb4c152a45d293e1ac906f9cc659a6a11a79c83dd4339")
+    ).toBe("0xff274de4eeb221e5b887c9fd4f568c2420e7c441379402ae9616495b5a1c44b7")
     expect(
       hashTypedData(
         buildSliceWalletDeviceApprovalTypedData({
@@ -188,7 +188,7 @@ describe("a device approval's typed data", () => {
           credential
         })
       )
-    ).toBe("0xad8866dda8ad5a8b13571da60721fa6cf429036853bc8f162fffa42b434588fd")
+    ).toBe("0x8905f5b66e5ef3c03c7532dc13b42d45dbcbe1544f4527d85f3b2c876d164735")
   })
 
   test("is signed under the root's configuration hash, as WeightedValidator checks an install approval", () => {
@@ -240,7 +240,7 @@ describe("a device approval's typed data", () => {
   test("names modules every chain's manifest keeps at the same addresses", () => {
     const permission = getSliceWalletDevicePermissionData(credential)
     for (const { contracts } of Object.values(sliceWalletChainManifests)) {
-      expect(contracts.sudoPolicy.address).toBe(
+      expect(contracts.devicePolicy.address).toBe(
         permission.policies[0]?.address as never
       )
       expect(contracts.webAuthnSigner.address).toBe(permission.signer.address)
@@ -265,7 +265,7 @@ describe("a device approval's typed data", () => {
     })
     expect(size(envelope)).toBe(1216)
     expect(keccak256(envelope)).toBe(
-      "0xb20c23cb34f1441c91c5506da7db0fccdf8322b4d2541f4717ca550951ecfe76"
+      "0x7b9287ae8d1f07a1405c0d9966f4c58dbaeadf8a52bb39d8a8d20fb5443a7855"
     )
   })
 })
@@ -530,7 +530,7 @@ describe("a device passkey's state on a chain", () => {
     )
   })
 
-  test("holds the device only as sudo with its own key", async () => {
+  test("holds the device only under DevicePolicy with its own key", async () => {
     const held = (permission: DeviceChainState["permission"]) =>
       stateOf({ deployed: true, permission, root: root.publicKey }).then(
         ({ installed }) => installed
@@ -541,7 +541,7 @@ describe("a device passkey's state on a chain", () => {
     expect(
       await held({
         policies: [
-          sliceWalletKernelAddresses.sudoPolicy,
+          sliceWalletKernelAddresses.devicePolicy,
           sliceWalletKernelAddresses.scopedCallPolicy
         ],
         publicKey: credential.publicKey

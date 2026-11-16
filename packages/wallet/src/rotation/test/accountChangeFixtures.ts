@@ -74,7 +74,7 @@ export const device = (marker: number) => {
     id: getSliceWalletDevicePermissionId(credential.credentialIdHash),
     policies: [
       {
-        address: sliceWalletKernelAddresses.sudoPolicy,
+        address: sliceWalletKernelAddresses.devicePolicy,
         data: "0x",
         kind: "sudo"
       }

@@ -8,7 +8,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {ScopedCallPolicy, ParamRule, Permission} from "../../src/policies/ScopedCallPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
-import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
+import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
@@ -22,7 +22,7 @@ import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
 ///      stop of a recovery request: EntryPoint's `incrementNonce` twice on the request's key and,
 ///      where the request's proposal is pending, TimelockPolicy's `cancelProposal` before them.
 ///      It is one operation in Kernel's replayable mode (nonce bit 0x40) with a zero fee, of the
-///      root passkey or of a device passkey's permission (SudoPolicy and WebAuthnSigner), and an
+///      root passkey or of a device passkey's permission (DevicePolicy and WebAuthnSigner), and an
 ///      EOA that holds none of the account's keys sends it and pays for the transaction, as
 ///      recovery operations already are (TimelockPolicyKernel.t.sol). The account holds no ETH
 ///      and no EntryPoint deposit, and the block has a base fee.
@@ -43,7 +43,7 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     bool private constant DEVICE = true;
 
     WeightedValidator private rootValidator;
-    SudoPolicy private sudoPolicy;
+    DevicePolicy private devicePolicy;
     WebAuthnSigner private webAuthnSigner;
     ScopedCallPolicy private callPolicy;
     TimelockPolicy private timelock;
@@ -57,7 +57,7 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     function setUp() public {
         _deployKernelV4();
         rootValidator = new WeightedValidator();
-        sudoPolicy = new SudoPolicy();
+        devicePolicy = new DevicePolicy();
         webAuthnSigner = new WebAuthnSigner();
         callPolicy = new ScopedCallPolicy();
         timelock = new TimelockPolicy();
@@ -67,7 +67,7 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
         vm.fee(BASE_FEE);
 
         packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
-        packages.push(_policyInstall(DEVICE_ID, address(sudoPolicy), ""));
+        packages.push(_policyInstall(DEVICE_ID, address(devicePolicy), ""));
         packages.push(_signerInstall(DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(DEVICE_KEY)));
         KernelInstall[] memory method = _recoveryMethod();
         for (uint256 i = 0; i < method.length; i++) {
@@ -223,7 +223,7 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
 
     /// @dev A relayer's own `handleOps` passes no bundler. Were the stop sent through one, the
     ///      modules that validate it keep to the rules: the root validator and the device's signer
-    ///      read the passkey from storage associated with the account, SudoPolicy touches none,
+    ///      read the passkey from storage associated with the account, DevicePolicy touches none,
     ///      and none writes or reads the environment.
     function testTheModulesThatValidateAZeroFeeStopStayInAssociatedStorage() public {
         Vm.DebugStep[] memory steps = _traceValidation(_stop(ROOT, true, _burns()));
@@ -231,7 +231,7 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
 
         steps = _traceValidation(_stop(DEVICE, true, _burns()));
         assertGt(_assertFollowsTheRules(steps, address(webAuthnSigner)).reads, 0);
-        assertEq(_assertFollowsTheRules(steps, address(sudoPolicy)).reads, 0);
+        assertEq(_assertFollowsTheRules(steps, address(devicePolicy)).reads, 0);
     }
 
     /// @dev Kernel itself breaks one rule in replayable mode. To build the chain-agnostic hash it

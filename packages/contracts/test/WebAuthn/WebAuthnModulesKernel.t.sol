@@ -4,13 +4,14 @@ pragma solidity ^0.8.30;
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
+import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
+import {LibClone} from "solady/utils/LibClone.sol";
 
 /// @dev kernel-7579-plugins PR #61's WebAuthnSigner on Kernel v4 (c960b42) through EntryPoint
-///      v0.9 `handleOps`: a device permission of SudoPolicy and WebAuthnSigner, as Slice ID installs
+///      v0.9 `handleOps`: a device permission of DevicePolicy and WebAuthnSigner, as Slice ID installs
 ///      it, under a one-passkey WeightedValidator root (whose own tests are in test/WeightedOwners).
 contract WebAuthnModulesKernelTest is KernelV4Harness {
     bytes4 private constant DEVICE_ID = 0xde71ce01;
@@ -20,7 +21,7 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
 
     WeightedValidator private rootValidator;
     WebAuthnSigner private webAuthnSigner;
-    SudoPolicy private sudoPolicy;
+    DevicePolicy private devicePolicy;
     CallRecorder private recorder;
     KernelInstall[] private packages;
     address private account;
@@ -29,18 +30,32 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
         _deployKernelV4();
         rootValidator = new WeightedValidator();
         webAuthnSigner = new WebAuthnSigner();
-        sudoPolicy = new SudoPolicy();
+        devicePolicy = new DevicePolicy();
         recorder = new CallRecorder();
 
         packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
-        packages.push(_policyInstall(DEVICE_ID, address(sudoPolicy), ""));
+        packages.push(_policyInstall(DEVICE_ID, address(devicePolicy), ""));
         packages.push(_signerInstall(DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(DEVICE_KEY)));
         account = _accountAddress(packages, 0);
     }
 
+    // ==================== Logs for the indexer ====================
+
+    /// @dev KernelFactory deploys every account behind Solady's ERC-1967 proxy before it initializes
+    ///      it, and that code is what modules log for (src/utils/SliceAccount.sol): the account's
+    ///      creation logs its root and its device.
+    function testAnAccountsCreationLogsItsRootAndDevice() public {
+        vm.expectEmit(address(rootValidator));
+        emit WeightedValidator.ConfigurationInstalled(account, keccak256(_passkeyRootData(ROOT_KEY)), 1, 1);
+        vm.expectEmit(address(devicePolicy));
+        emit DevicePolicy.DeviceInstalled(bytes32(DEVICE_ID), account);
+        _deploy();
+        assertEq(account.codehash, LibClone.ERC1967_CODE_HASH);
+    }
+
     // ==================== Device permission ====================
 
-    function testTheDevicePasskeySignsThroughItsSudoPermission() public {
+    function testTheDevicePasskeySignsThroughItsDevicePermission() public {
         _deploy();
         PackedUserOperation memory op = _op(account, _permissionNonce(DEVICE_ID, 0, false), "", _recordCall());
         op.signature = _permissionSignature(1, _webAuthnSignature(DEVICE_KEY, _signingHash(op)));

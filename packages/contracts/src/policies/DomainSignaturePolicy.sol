@@ -5,6 +5,7 @@ import {EIP712} from "solady/utils/EIP712.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {PolicyBase} from "../kernel-7579-plugins/src/base/PolicyBase.sol";
 import {SIG_VALIDATION_FAILED_UINT} from "../kernel-7579-plugins/src/types/Constants.sol";
+import {SliceAccount} from "src/utils/SliceAccount.sol";
 
 struct SignatureDomain {
     bytes32 nameHash;
@@ -56,7 +57,7 @@ contract DomainSignaturePolicy is PolicyBase {
         for (uint256 i; i < allowed.length; i++) {
             domains[i][id][msg.sender] = allowed[i];
         }
-        emit ConfigurationInstalled(id, msg.sender, validUntil, allowed);
+        if (SliceAccount.isProxy(msg.sender)) emit ConfigurationInstalled(id, msg.sender, validUntil, allowed);
     }
 
     function _policyOnUninstall(bytes32 id, bytes calldata) internal virtual override {
@@ -66,7 +67,7 @@ contract DomainSignaturePolicy is PolicyBase {
             delete domains[i][id][msg.sender];
         }
         configuration[id][msg.sender] = Configuration(0, 0, true);
-        emit ConfigurationRemoved(id, msg.sender);
+        if (SliceAccount.isProxy(msg.sender)) emit ConfigurationRemoved(id, msg.sender);
     }
 
     function checkUserOpPolicy(bytes32, PackedUserOperation calldata) external payable override returns (uint256) {

@@ -87,7 +87,7 @@ const acceptedKernelPolicyModules = [
   sliceWalletKernelAddresses.rateLimitPolicy,
   sliceWalletKernelAddresses.denySignaturePolicy,
   sliceWalletKernelAddresses.slicerRegistryPolicy,
-  sliceWalletKernelAddresses.sudoPolicy,
+  sliceWalletKernelAddresses.devicePolicy,
   sliceWalletKernelAddresses.timelockPolicy,
   sliceWalletKernelAddresses.timestampPolicy
 ] as const
@@ -374,7 +374,7 @@ const isAcceptedRecoveryTimelockCancelCall = ({
 /**
  * The permissions a replayable change may install or remove: recovery (its
  * rotation-only call policy and timelock, an ECDSA signer) and a device
- * passkey (sudo, a WebAuthn signer). Nothing an app is granted.
+ * passkey (DevicePolicy, a WebAuthn signer). Nothing an app is granted.
  */
 const rotationPermissionShapes = [
   {
@@ -385,7 +385,7 @@ const rotationPermissionShapes = [
     signer: sliceWalletKernelAddresses.weightedEcdsaSigner
   },
   {
-    policies: [sliceWalletKernelAddresses.sudoPolicy],
+    policies: [sliceWalletKernelAddresses.devicePolicy],
     signer: sliceWalletKernelAddresses.webAuthnSigner
   }
 ] as const

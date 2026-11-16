@@ -92,7 +92,7 @@ export type SliceWalletDeviceState = {
   installNonceFloor: bigint
   /**
    * Whether the account holds this passkey as a device: its permission with
-   * SudoPolicy alone and WebAuthnSigner keeping this passkey's key.
+   * DevicePolicy alone and WebAuthnSigner keeping this passkey's key.
    */
   installed: boolean
   permissionId: Hex

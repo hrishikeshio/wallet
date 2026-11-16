@@ -13,6 +13,7 @@ import {PackedUserOperation} from "../../src/kernel-v3/src/interfaces/PackedUser
 import {IERC7579Account} from "../../src/interfaces/IERC7579Account.sol";
 import {IAccountExecute} from "../../src/interfaces/IAccountExecute.sol";
 import {Execution} from "../../src/kernel-v3/src/types/Structs.sol";
+import {WalletAccountCode} from "../utils/WalletAccountCode.sol";
 
 contract NativeRecipient {
     uint256 public received;
@@ -49,15 +50,29 @@ contract ScopedCallPolicyTest is Test {
     }
 
     function testInstallAndRemovalEmitTheRules() public {
+        address wallet = WalletAccountCode.give(makeAddr("wallet"));
+        vm.startPrank(wallet);
         bytes32 id = bytes32(bytes4(0x22222222));
         Permission[] memory rules = new Permission[](1);
         rules[0] = Permission(CallType.wrap(0), address(recipient), bytes4(0), 1 ether, new ParamRule[](0));
         vm.expectEmit(address(policy));
-        emit ScopedCallPolicy.ConfigurationInstalled(id, address(this), rules);
+        emit ScopedCallPolicy.ConfigurationInstalled(id, wallet, rules);
         policy.onInstall(bytes.concat(id, abi.encode(rules)));
         vm.expectEmit(address(policy));
-        emit ScopedCallPolicy.ConfigurationRemoved(id, address(this));
+        emit ScopedCallPolicy.ConfigurationRemoved(id, wallet);
         policy.onUninstall(bytes.concat(id));
+        vm.stopPrank();
+    }
+
+    function testOnlyWalletAccountsLog() public {
+        bytes32 id = bytes32(bytes4(0x44444444));
+        Permission[] memory rules = new Permission[](1);
+        rules[0] = Permission(CallType.wrap(0), address(recipient), bytes4(0), 1 ether, new ParamRule[](0));
+        vm.recordLogs();
+        policy.onInstall(bytes.concat(id, abi.encode(rules)));
+        policy.onUninstall(bytes.concat(id));
+        assertEq(uint8(policy.status(id, address(this))), 2);
+        assertEq(vm.getRecordedLogs().length, 0);
     }
 
     /// @dev A rule's encoding may take 127 words, the last slot associated with the account.

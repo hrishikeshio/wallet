@@ -42,10 +42,10 @@ const parameters = {
 }
 
 const vectors = [
-  [0n, "0x8987b0F9Bb134E9dA23dCb898A646B0b6f2816a5"],
-  [1n, "0x69c2dE4d5d4805120ceABdC47928A01B0c7DAE94"],
-  [7n, "0x4bf6A0590Debb4Eca6ca96ecD8F956ada809ce05"],
-  [31n, "0x91cc94afad250180964628191102E8f1643fEd7F"]
+  [0n, "0xF08c273f5958A8EDe6e19f40a5857449804E43b5"],
+  [1n, "0x53bc41fCB8886e467ccc791819beD0e9CBb6071c"],
+  [7n, "0x95A8c3bfFb169F600BF9a991C61AA16eC36c5c8a"],
+  [31n, "0x48A95dBA522c5B4e3E41E296BC159B7dDfe50a71"]
 ] as const
 
 const client = createPublicClient({

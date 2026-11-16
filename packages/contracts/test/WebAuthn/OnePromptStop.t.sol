@@ -8,7 +8,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {ScopedCallPolicy, ParamRule, Permission} from "../../src/policies/ScopedCallPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
-import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
+import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
@@ -69,7 +69,7 @@ contract OnePromptStopTest is KernelV4Harness {
     }
 
     WeightedValidator private rootValidator;
-    SudoPolicy private sudoPolicy;
+    DevicePolicy private devicePolicy;
     WebAuthnSigner private webAuthnSigner;
     ScopedCallPolicy private callPolicy;
     TimelockPolicy private timelock;
@@ -84,7 +84,7 @@ contract OnePromptStopTest is KernelV4Harness {
     function setUp() public {
         _deployKernelV4();
         rootValidator = new WeightedValidator();
-        sudoPolicy = new SudoPolicy();
+        devicePolicy = new DevicePolicy();
         webAuthnSigner = new WebAuthnSigner();
         callPolicy = new ScopedCallPolicy();
         timelock = new TimelockPolicy();
@@ -94,7 +94,7 @@ contract OnePromptStopTest is KernelV4Harness {
         vm.fee(BASE_FEE);
 
         packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
-        packages.push(_policyInstall(DEVICE_ID, address(sudoPolicy), ""));
+        packages.push(_policyInstall(DEVICE_ID, address(devicePolicy), ""));
         packages.push(_signerInstall(DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(DEVICE_KEY)));
         KernelInstall[] memory method = _recoveryMethod();
         for (uint256 i = 0; i < method.length; i++) {
@@ -228,7 +228,7 @@ contract OnePromptStopTest is KernelV4Harness {
     ///      unspent. The root's stop is untouched by it.
     function testAStopSignedByADeviceTheChainRemovedDoesNotRun() public {
         PackedUserOperation[2] memory stops = [_stop(ROOT), _stop(DEVICE)];
-        _uninstall(_policyInstall(DEVICE_ID, address(sudoPolicy), ""));
+        _uninstall(_policyInstall(DEVICE_ID, address(devicePolicy), ""));
         _uninstall(_signerInstall(DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(DEVICE_KEY)));
 
         vm.expectRevert(_notInstalled(DEVICE_ID));
@@ -297,7 +297,7 @@ contract OnePromptStopTest is KernelV4Harness {
         PackedUserOperation memory stop = _unsignedStop(account, _laterDeviceStopNonce());
         stop.signature = _permissionSignature(1, _webAuthnSignature(LATER_DEVICE_KEY, _signingHash(stop)));
         KernelInstall[] memory installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(LATER_DEVICE_ID, address(sudoPolicy), "");
+        installs[0] = _policyInstall(LATER_DEVICE_ID, address(devicePolicy), "");
         installs[1] = _signerInstall(LATER_DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(LATER_DEVICE_KEY));
         uint256 installNonce = uint256(uint192(0x01) << 184 | uint192(uint32(LATER_DEVICE_ID)) << 152) << 64;
         bytes memory approval = _passkeyRootMessageSignature(
@@ -446,7 +446,7 @@ contract OnePromptStopTest is KernelV4Harness {
         assertGt(_assertFollowsTheRules(steps, address(rootValidator)).reads, 0);
         steps = _traceValidation(_stop(DEVICE));
         assertGt(_assertFollowsTheRules(steps, address(webAuthnSigner)).reads, 0);
-        assertEq(_assertFollowsTheRules(steps, address(sudoPolicy)).reads, 0);
+        assertEq(_assertFollowsTheRules(steps, address(devicePolicy)).reads, 0);
     }
 
     function entryPointCalls(PackedUserOperation calldata op) external returns (bytes4[] memory) {

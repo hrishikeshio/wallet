@@ -21,6 +21,7 @@ import {
     SIG_VALIDATION_SUCCESS_UINT,
     MODULE_TYPE_VALIDATOR
 } from "../kernel-7579-plugins/src/types/Constants.sol";
+import {SliceAccount} from "src/utils/SliceAccount.sol";
 
 struct WeightedValidatorStorage {
     uint24 totalWeight;
@@ -108,6 +109,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
             keccak256(abi.encode(_guardians, _weights, _threshold, _salt)) == configuration, NonCanonicalConfiguration()
         );
         configurationHash[msg.sender] = configuration;
+        bool logged = SliceAccount.isProxy(msg.sender);
         require(_guardians.length == _weights.length, LengthMismatch());
         require(_guardians.length > 0, EmptyGuardians());
         require(_threshold > 0, ZeroThreshold());
@@ -124,13 +126,15 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
                 GuardianStorage({weight: _weights[i], nextGuardian: weightedStorage[msg.sender].firstGuardian});
             weightedStorage[msg.sender].firstGuardian = _guardians[i];
             weightedStorage[msg.sender].totalWeight += _weights[i];
-            emit GuardianAdded(_guardians[i], msg.sender, _weights[i]);
+            if (logged) emit GuardianAdded(_guardians[i], msg.sender, _weights[i]);
         }
         require(_threshold <= weightedStorage[msg.sender].totalWeight, ThresholdExceedsTotalWeight());
         weightedStorage[msg.sender].threshold = _threshold;
-        emit ConfigurationInstalled(
-            msg.sender, configurationHash[msg.sender], _threshold, weightedStorage[msg.sender].totalWeight
-        );
+        if (logged) {
+            emit ConfigurationInstalled(
+                msg.sender, configurationHash[msg.sender], _threshold, weightedStorage[msg.sender].totalWeight
+            );
+        }
     }
 
     /// @dev An empty configuration uninstalls as a no-op, so recovery's fixed
@@ -138,15 +142,16 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     ///      An empty root refuses every approval (its threshold is zero).
     function onUninstall(bytes calldata) external payable override {
         if (!_isInitialized(msg.sender)) return;
+        bool logged = SliceAccount.isProxy(msg.sender);
         address currentGuardian = weightedStorage[msg.sender].firstGuardian;
         while (currentGuardian != msg.sender) {
             address nextGuardian = guardian[currentGuardian][msg.sender].nextGuardian;
-            emit GuardianRemoved(currentGuardian, msg.sender);
+            if (logged) emit GuardianRemoved(currentGuardian, msg.sender);
             delete guardian[currentGuardian][msg.sender];
             currentGuardian = nextGuardian;
         }
         delete weightedStorage[msg.sender];
-        emit ConfigurationRemoved(msg.sender, configurationHash[msg.sender]);
+        if (logged) emit ConfigurationRemoved(msg.sender, configurationHash[msg.sender]);
         delete configurationHash[msg.sender];
     }
 

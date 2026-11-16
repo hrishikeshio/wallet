@@ -16,6 +16,7 @@ import {LibERC7579} from "solady/accounts/LibERC7579.sol";
 import "../kernel-v3/src/utils/ExecLib.sol";
 import {IERC7579Account} from "../kernel-v3/src/interfaces/IERC7579Account.sol";
 import {IAccountExecute} from "../interfaces/IAccountExecute.sol";
+import {SliceAccount} from "src/utils/SliceAccount.sol";
 
 struct Permission {
     CallType callType; // CALLTYPE_SINGLE: rules never delegatecall
@@ -74,7 +75,8 @@ contract ScopedCallPolicy is PolicyBase {
     }
 
     function setPermission(bytes32 _id, bytes32 _permissionHash, address _owner, bytes memory _permission) internal {
-        bytes32 slot = keccak256(bytes.concat(bytes32(uint256(uint160(_owner))), keccak256(bytes.concat(_id,_permissionHash))));
+        bytes32 slot =
+            keccak256(bytes.concat(bytes32(uint256(uint160(_owner))), keccak256(bytes.concat(_id, _permissionHash))));
 
         uint256 length = _permission.length;
         assembly {
@@ -86,8 +88,14 @@ contract ScopedCallPolicy is PolicyBase {
         }
     }
 
-    function encodedPermissions(bytes32 _id, bytes32 _permissionHash, address _owner) public view returns(bytes memory encoded) {
-        bytes32 slot = keccak256(bytes.concat(bytes32(uint256(uint160(_owner))), keccak256(bytes.concat(_id,_permissionHash))));
+    function encodedPermissions(bytes32 _id, bytes32 _permissionHash, address _owner)
+        public
+        view
+        returns (bytes memory encoded)
+    {
+        bytes32 slot = keccak256(
+            bytes.concat(bytes32(uint256(uint160(_owner))), keccak256(bytes.concat(_id, _permissionHash)))
+        );
         uint256 length;
         assembly {
             encoded := mload(0x40)
@@ -167,7 +175,7 @@ contract ScopedCallPolicy is PolicyBase {
         // (for example `approve` on any ERC-20 token).
         if (encodedPermission.length == 0) {
             bytes32 permissionHashWithZeroAddress = keccak256(abi.encodePacked(callType, address(0), _data));
-            encodedPermission = encodedPermissions(id,permissionHashWithZeroAddress,wallet);
+            encodedPermission = encodedPermissions(id, permissionHashWithZeroAddress, wallet);
         }
 
         // No rule matches, so the call is not allowed.
@@ -252,13 +260,13 @@ contract ScopedCallPolicy is PolicyBase {
         }
         status[id][msg.sender] = Status.Live;
         usedIds[msg.sender]++;
-        emit ConfigurationInstalled(id, msg.sender, permissions);
+        if (SliceAccount.isProxy(msg.sender)) emit ConfigurationInstalled(id, msg.sender, permissions);
     }
 
     function _policyOnUninstall(bytes32 id, bytes calldata _data) internal override {
         require(status[id][msg.sender] == Status.Live);
         status[id][msg.sender] = Status.Deprecated;
         usedIds[msg.sender]--;
-        emit ConfigurationRemoved(id, msg.sender);
+        if (SliceAccount.isProxy(msg.sender)) emit ConfigurationRemoved(id, msg.sender);
     }
 }

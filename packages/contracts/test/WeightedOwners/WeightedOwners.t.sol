@@ -5,6 +5,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
+import {WalletAccountCode} from "../utils/WalletAccountCode.sol";
 
 contract WeightedOwnersTest is WeightedOwnersFixture {
     bytes32 private constant HASH = keccak256("operation");
@@ -465,19 +466,22 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
     /// @dev Each install reports its hash, threshold and total weight; the signer's events carry
     ///      the permission id.
     function testInstallsReportTheirConfiguration() public {
+        address wallet = WalletAccountCode.give(makeAddr("wallet"));
+        vm.startPrank(wallet);
         vm.expectEmit(address(validator));
-        emit WeightedValidator.ConfigurationInstalled(address(this), keccak256(_mixedConfig(2)), 2, 3);
+        emit WeightedValidator.ConfigurationInstalled(wallet, keccak256(_mixedConfig(2)), 2, 3);
         validator.onInstall(_mixedConfig(2));
 
         vm.expectEmit(address(signer));
-        emit WeightedSigner.GuardianAdded(ID, _owner(ALICE, 0), address(this), 1);
+        emit WeightedSigner.GuardianAdded(ID, _owner(ALICE, 0), wallet, 1);
         vm.expectEmit(address(signer));
-        emit WeightedSigner.ConfigurationInstalled(ID, address(this), keccak256(_mixedConfig(2)), 2, 3);
+        emit WeightedSigner.ConfigurationInstalled(ID, wallet, keccak256(_mixedConfig(2)), 2, 3);
         signer.onInstall(bytes.concat(ID, _mixedConfig(2)));
 
         vm.expectEmit(address(signer));
-        emit WeightedSigner.GuardianRemoved(ID, _owner(CAROL, 2), address(this));
+        emit WeightedSigner.GuardianRemoved(ID, _owner(CAROL, 2), wallet);
         signer.onUninstall(bytes.concat(ID));
+        vm.stopPrank();
     }
 
     /// @dev A final approval that recovers no owner address soft-fails, alone or after proposals.
@@ -627,23 +631,42 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
     }
 
     function testUninstallEmitsConfigurationRemovedWithTheHashAndClearsIt() public {
+        address wallet = WalletAccountCode.give(makeAddr("wallet"));
+        vm.startPrank(wallet);
         validator.onInstall(_config(ALICE, 0));
         signer.onInstall(bytes.concat(ID, _config(ALICE, 0)));
         vm.expectEmit(address(validator));
-        emit WeightedValidator.GuardianRemoved(_owner(ALICE, 0), address(this));
+        emit WeightedValidator.GuardianRemoved(_owner(ALICE, 0), wallet);
         vm.expectEmit(address(validator));
-        emit WeightedValidator.ConfigurationRemoved(address(this), _configHash(ALICE, 0));
+        emit WeightedValidator.ConfigurationRemoved(wallet, _configHash(ALICE, 0));
         validator.onUninstall("");
         vm.expectEmit(address(signer));
-        emit WeightedSigner.GuardianRemoved(ID, _owner(ALICE, 0), address(this));
+        emit WeightedSigner.GuardianRemoved(ID, _owner(ALICE, 0), wallet);
         vm.expectEmit(address(signer));
-        emit WeightedSigner.ConfigurationRemoved(ID, address(this), _configHash(ALICE, 0));
+        emit WeightedSigner.ConfigurationRemoved(ID, wallet, _configHash(ALICE, 0));
         signer.onUninstall(bytes.concat(ID));
-        assertEq(validator.configurationHash(address(this)), bytes32(0));
-        assertEq(signer.configurationHash(ID, address(this)), bytes32(0));
+        assertEq(validator.configurationHash(wallet), bytes32(0));
+        assertEq(signer.configurationHash(ID, wallet), bytes32(0));
         vm.recordLogs();
         validator.onUninstall("");
         signer.onUninstall(bytes.concat(ID));
+        assertEq(vm.getRecordedLogs().length, 0);
+        vm.stopPrank();
+    }
+
+    /// @dev Anything but a wallet account (here a key, then this test contract) installs and removes
+    ///      a configuration for itself as before, and logs nothing.
+    function testOnlyWalletAccountsLog() public {
+        vm.recordLogs();
+        vm.startPrank(makeAddr("key"));
+        validator.onInstall(_mixedConfig(2));
+        signer.onInstall(bytes.concat(ID, _mixedConfig(2)));
+        validator.onUninstall("");
+        signer.onUninstall(bytes.concat(ID));
+        vm.stopPrank();
+        validator.onInstall(_config(ALICE, 0));
+        signer.onInstall(bytes.concat(ID, _config(ALICE, 0)));
+        assertEq(validator.configurationHash(address(this)), _configHash(ALICE, 0));
         assertEq(vm.getRecordedLogs().length, 0);
     }
 

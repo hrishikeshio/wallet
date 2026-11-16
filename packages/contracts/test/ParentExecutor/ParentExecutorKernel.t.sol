@@ -9,6 +9,7 @@ import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {IKernelV4Modules} from "../AppGrant/AppGrantFixture.sol";
 import {CallRecorder} from "../utils/KernelV4Harness.sol";
 import {WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
+import {WalletAccountCode} from "../utils/WalletAccountCode.sol";
 
 contract ParentExecutorKernelTest is WeightedOwnersFixture {
     ParentExecutor private executor;
@@ -89,13 +90,28 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
         assertEq(child.balance, 0);
     }
 
+    /// @dev A wallet account's link and unlink are logged; anything else's link is not.
+    function testOnlyWalletAccountsLogTheirParent() public {
+        address wallet = WalletAccountCode.give(makeAddr("wallet"));
+        vm.expectEmit(address(executor));
+        emit ParentExecutor.ParentSet(wallet, parent, 0);
+        vm.prank(wallet);
+        executor.onInstall(abi.encode(parent, uint256(0)));
+        vm.expectEmit(address(executor));
+        emit ParentExecutor.ParentSet(wallet, address(0), _next(wallet, 0));
+        vm.prank(wallet);
+        executor.onUninstall("");
+        vm.recordLogs();
+        executor.onInstall(abi.encode(parent, uint256(0)));
+        assertEq(executor.parent(address(this)), parent);
+        assertEq(vm.getRecordedLogs().length, 0);
+    }
+
     function testInstallationRejectsSelfZeroAndOverwritingParent() public {
         vm.expectRevert(ParentExecutor.InvalidParent.selector);
         executor.onInstall(abi.encode(address(0), uint256(0)));
         vm.expectRevert(ParentExecutor.InvalidParent.selector);
         executor.onInstall(abi.encode(address(this), uint256(0)));
-        vm.expectEmit(address(executor));
-        emit ParentExecutor.ParentSet(address(this), parent, 0);
         executor.onInstall(abi.encode(parent, uint256(0)));
         vm.expectRevert(abi.encodeWithSelector(ParentExecutor.AlreadyInitialized.selector, address(this)));
         executor.onInstall(abi.encode(child, uint256(0)));

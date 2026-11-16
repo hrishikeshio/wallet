@@ -90,7 +90,9 @@ const checkoutGrant = permission(
   [sliceWalletKernelAddresses.scopedCallPolicy],
   sliceWalletKernelAddresses.cosignedCheckoutSigner
 )
-const device = permission("0xd1000001", [sliceWalletKernelAddresses.sudoPolicy])
+const device = permission("0xd1000001", [
+  sliceWalletKernelAddresses.devicePolicy
+])
 const recovery = permission(
   "0xc1000001",
   [sliceWalletKernelAddresses.timelockPolicy],

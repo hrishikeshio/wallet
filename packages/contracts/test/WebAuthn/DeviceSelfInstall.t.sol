@@ -5,7 +5,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {SudoPolicy} from "../../src/kernel-7579-plugins/src/policies/SudoPolicy.sol";
+import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {Staker} from "../../src/Staker.sol";
@@ -40,7 +40,7 @@ interface IKernelV4Installs {
 
 /// @dev A device passkey that installs itself, through Kernel v4 (c960b42) and EntryPoint v0.9
 ///      `handleOps`. When a device is added, the root passkey signs one approval of the device's
-///      permission (SudoPolicy and WebAuthnSigner): Kernel's `InstallPackages` under the account's
+///      permission (DevicePolicy and WebAuthnSigner): Kernel's `InstallPackages` under the account's
 ///      domain with the chain id left out, at the first nonce of an install-nonce key that is the
 ///      device's alone. The device carries the approval in the first operation it sends on each
 ///      chain, in Kernel's enable mode with the approval's replayable bit (nonce mode 0x0C: 0x08
@@ -90,7 +90,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     }
 
     WeightedValidator private rootValidator;
-    SudoPolicy private sudoPolicy;
+    DevicePolicy private devicePolicy;
     WebAuthnSigner private webAuthnSigner;
     CallRecorder private recorder;
     Staker private staker;
@@ -102,7 +102,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     function setUp() public {
         _deployKernelV4();
         rootValidator = new WeightedValidator();
-        sudoPolicy = new SudoPolicy();
+        devicePolicy = new DevicePolicy();
         webAuthnSigner = new WebAuthnSigner();
         recorder = new CallRecorder();
         // The staked Staker a UserOperation names as its factory (`getKernelStakerFactoryArgs`).
@@ -111,7 +111,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         staker.stake{value: 1 ether}(ENTRY_POINT, 1 days);
 
         packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
-        packages.push(_policyInstall(FIRST_DEVICE_ID, address(sudoPolicy), ""));
+        packages.push(_policyInstall(FIRST_DEVICE_ID, address(devicePolicy), ""));
         packages.push(_signerInstall(FIRST_DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(FIRST_DEVICE_KEY)));
         account = kernelFactory.deploy(packages, 0);
         fresh = _accountAddress(packages, INDEX);
@@ -303,7 +303,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     /// @dev Kernel takes an install nonce once on a chain. With the device removed, the approval
     ///      that installed it is refused by the device's next enabling operation and by the
     ///      account's open entry alike. The nonce is all that holds a removed device back: unlike
-    ///      ScopedCallPolicy, SudoPolicy and WebAuthnSigner keep no record of a removed id, and an
+    ///      ScopedCallPolicy, DevicePolicy and WebAuthnSigner keep no record of a removed id, and an
     ///      approval of the same device on its next key (approval index 1) installs it again.
     function testADevicesApprovalInstallsItOnce() public {
         Approval memory approval = _approve(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
@@ -576,7 +576,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     ///      installed device: another device's permission installed, the account's first device
     ///      uninstalled, and the approval of a device that never arrived there burned. Each is the
     ///      account's call to itself inside `execute`, the one selector the permission is granted,
-    ///      and SudoPolicy passes every call.
+    ///      and DevicePolicy passes every call.
     function testAnInstalledDeviceInstallsAndRemovesOtherDevices() public {
         _submit(
             _selfInstall(
@@ -757,7 +757,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     /// @dev A bundler validates the operation in a sandbox. Under 0x0C on a deployed account the
     ///      root validator reads the root passkey to check the approval, and the device's signer
     ///      writes the device's passkey and reads it back: storage associated with the account,
-    ///      both. SudoPolicy touches none, the only other storage touched is the account's own,
+    ///      both. DevicePolicy touches none, the only other storage touched is the account's own,
     ///      nothing reads the environment, and Kernel makes no call into EntryPoint.
     function testASelfInstallsValidationStaysInAssociatedStorageAndCallsNoEntryPoint() public {
         Vm.DebugStep[] memory steps = _validation(
@@ -777,7 +777,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         report = _assertFollowsTheRules(steps, account, address(webAuthnSigner));
         assertGt(report.reads, 0);
         assertGt(report.writes, 0);
-        report = _assertFollowsTheRules(steps, account, address(sudoPolicy));
+        report = _assertFollowsTheRules(steps, account, address(devicePolicy));
         assertEq(report.reads + report.writes, 0);
         _assertNoOtherStorageIsTouched(steps, account, address(0));
         assertEq(_entryPointCalls(steps).length, 0);
@@ -806,7 +806,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         assertGt(report.writes, 0);
         report = _assertFollowsTheRules(steps, fresh, address(webAuthnSigner));
         assertGt(report.writes, 0);
-        report = _assertFollowsTheRules(steps, fresh, address(sudoPolicy));
+        report = _assertFollowsTheRules(steps, fresh, address(devicePolicy));
         assertEq(report.reads + report.writes, 0);
         _assertNoOtherStorageIsTouched(steps, fresh, address(staker));
         assertEq(_entryPointCalls(steps).length, 0);
@@ -928,7 +928,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         address owner = 0x2222222222222222222222222222222222222222;
         bytes4 id = 0xf2fd7058;
         KernelInstall[] memory installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(id, 0xE9A3ebC4EDc81228129CD9c0c8DE62581AB197EE, "");
+        installs[0] = _policyInstall(id, 0x7d4cC5f77a17cC3efD5BEefD798465820638295f, "");
         installs[1] = _signerInstall(
             id,
             0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e,
@@ -944,11 +944,11 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         // The digest the root passkey signs, with no chain id in its domain.
         assertEq(
             _anyChainInstallDigest(owner, _approvalNonce(id, 0), installs),
-            0x27871002b12be35590fbb4c152a45d293e1ac906f9cc659a6a11a79c83dd4339
+            0xff274de4eeb221e5b887c9fd4f568c2420e7c441379402ae9616495b5a1c44b7
         );
         assertEq(
             _anyChainInstallDigest(owner, _approvalNonce(id, 1), installs),
-            0xad8866dda8ad5a8b13571da60721fa6cf429036853bc8f162fffa42b434588fd
+            0x8905f5b66e5ef3c03c7532dc13b42d45dbcbe1544f4527d85f3b2c876d164735
         );
         // The enabling operation's nonce, and the replayable form's.
         assertEq(
@@ -963,7 +963,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
             _approvalNonce(id, 0), installs, _filled(0xaa, 40), _permissionSignature(1, _filled(0xbb, 40))
         );
         assertEq(envelope.length, 1216);
-        assertEq(keccak256(envelope), 0xb20c23cb34f1441c91c5506da7db0fccdf8322b4d2541f4717ca550951ecfe76);
+        assertEq(keccak256(envelope), 0x7b9287ae8d1f07a1405c0d9966f4c58dbaeadf8a52bb39d8a8d20fb5443a7855);
     }
 
     function _filled(bytes1 value, uint256 length) private pure returns (bytes memory filled) {
@@ -975,10 +975,10 @@ contract DeviceSelfInstallTest is KernelV4Harness {
 
     // ==================== Approvals ====================
 
-    /// @dev A device's permission as Slice ID installs it: SudoPolicy, then the passkey's signer.
+    /// @dev A device's permission as Slice ID installs it: DevicePolicy, then the passkey's signer.
     function _device(bytes4 id, uint256 key) private view returns (KernelInstall[] memory installs) {
         installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(id, address(sudoPolicy), "");
+        installs[0] = _policyInstall(id, address(devicePolicy), "");
         installs[1] = _signerInstall(id, address(webAuthnSigner), _webAuthnInstallData(key));
     }
 
@@ -1080,7 +1080,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     }
 
     /// @dev The enable signature: `abi.encode(installNonce, installs, the root's approval, the
-    ///      permission's signature)`, the last being `abi.encode([SudoPolicy's empty signature,
+    ///      permission's signature)`, the last being `abi.encode([DevicePolicy's empty signature,
     ///      the device passkey's assertion])` over the hash Kernel checks for the nonce's mode.
     function _signSelfInstall(PackedUserOperation memory op, Approval memory approval, uint256 deviceKey) private view {
         op.signature = _enableSignature(
@@ -1212,7 +1212,7 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         assertTrue(info.installed);
         assertEq(info.signer, address(webAuthnSigner));
         assertEq(info.policies.length, 1);
-        assertEq(info.policies[0], address(sudoPolicy));
+        assertEq(info.policies[0], address(devicePolicy));
         (uint256 x, uint256 y) = webAuthnSigner.webAuthnSignerStorage(bytes32(id), owner);
         (uint256 keyX, uint256 keyY) = _webAuthnKey(key);
         assertEq(x, keyX);

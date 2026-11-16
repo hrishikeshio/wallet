@@ -649,7 +649,7 @@ const signaturesAbiParameters = [
 ] as const
 
 /**
- * A device permission's signature, taken apart: SudoPolicy's empty slot,
+ * A device permission's signature, taken apart: DevicePolicy's empty slot,
  * then the passkey's assertion, in the one encoding. Null for anything else.
  */
 const readDeviceAssertion = (signature: Hex) => {

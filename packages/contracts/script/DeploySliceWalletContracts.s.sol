@@ -11,6 +11,7 @@ import {WeightedValidator} from "../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../src/signers/WeightedSigner.sol";
 import {DomainSignaturePolicy} from "../src/policies/DomainSignaturePolicy.sol";
 import {GrantSignaturePolicy} from "../src/policies/GrantSignaturePolicy.sol";
+import {DevicePolicy} from "../src/policies/DevicePolicy.sol";
 import {SpendingLimitHook} from "../src/hooks/SpendingLimitHook.sol";
 import {ParentExecutor} from "../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../src/policies/ScopedCallPolicy.sol";
@@ -40,7 +41,8 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
     uint256 private constant GAS_POLICY = 1 << 12;
     uint256 private constant COSIGNED_CHECKOUT_SIGNER = 1 << 13;
     uint256 private constant GRANT_SIGNATURE_POLICY = 1 << 14;
-    uint256 private constant ALL_CONTRACTS = (1 << 15) - 1;
+    uint256 private constant DEVICE_POLICY = 1 << 15;
+    uint256 private constant ALL_CONTRACTS = (1 << 16) - 1;
 
     bytes32 private constant AUTHORIZATION_REGISTRY_SALT =
         keccak256("slice.kernel.authorization-revocation-registry.v1");
@@ -57,8 +59,9 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
     bytes32 private constant GAS_POLICY_SALT = keccak256("slice.kernel.gas-policy.v1");
     bytes32 private constant COSIGNED_CHECKOUT_SIGNER_SALT = keccak256("slice.kernel.cosigned-checkout-signer.v1");
     bytes32 private constant GRANT_SIGNATURE_POLICY_SALT = keccak256("slice.kernel.grant-signature-policy.v1");
+    bytes32 private constant DEVICE_POLICY_SALT = keccak256("slice.kernel.device-policy.v1");
 
-    function run() external returns (address[15] memory deployed) {
+    function run() external returns (address[16] memory deployed) {
         uint256 deploymentMask = vm.envOr("SLICE_WALLET_DEPLOYMENT_MASK", ALL_CONTRACTS);
         require(deploymentMask <= ALL_CONTRACTS, "Invalid Slice wallet deployment mask");
 
@@ -103,6 +106,9 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
             deployed[14] = _deployCreate2(
                 GRANT_SIGNATURE_POLICY_SALT, type(GrantSignaturePolicy).creationCode, "GrantSignaturePolicy"
             );
+        }
+        if (deploymentMask & DEVICE_POLICY != 0) {
+            deployed[15] = _deployCreate2(DEVICE_POLICY_SALT, type(DevicePolicy).creationCode, "DevicePolicy");
         }
     }
 

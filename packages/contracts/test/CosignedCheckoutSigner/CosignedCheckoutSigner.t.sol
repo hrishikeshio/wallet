@@ -7,6 +7,7 @@ import {DeployCosignedCheckoutSignerScript} from "../../script/DeployCosignedChe
 import {PackedUserOperation} from "../../src/account-abstraction/interfaces/PackedUserOperation.sol";
 import {CosignedCheckoutSigner} from "../../src/signers/CosignedCheckoutSigner.sol";
 import {P256VerifierEtcher} from "../utils/P256VerifierEtcher.sol";
+import {WalletAccountCode} from "../utils/WalletAccountCode.sol";
 
 contract CosignedCheckoutSignerHarness is CosignedCheckoutSigner {
     bytes32 private constant TEST_PROPOSAL_TYPEHASH =
@@ -46,7 +47,7 @@ contract CosignedCheckoutSignerTest is Test {
     bytes32 private constant USER_OP_HASH = keccak256("slice-user-op");
     uint48 private constant VALID_UNTIL = 2_000_000_000;
     bytes4 private constant ERC1271_INVALID = 0xffffffff;
-    address private constant PINNED_CREATE2_ADDRESS = 0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd;
+    address private constant PINNED_CREATE2_ADDRESS = 0x0f327eB815840BcAE91B6A724FA0f1Be2F389Ee2;
 
     CosignedCheckoutSignerHarness private signer;
     uint256 private sessionX;
@@ -273,6 +274,25 @@ contract CosignedCheckoutSignerTest is Test {
     function expectInvalidPublicKey(uint256 x, uint256 y) private {
         vm.expectRevert(CosignedCheckoutSigner.InvalidSessionPublicKey.selector);
         install(OTHER_PERMISSION_ID, x, y, coSigner);
+    }
+
+    /// @dev A wallet account's checkout permissions are logged with their session key and
+    ///      co-signer; anything else's are not.
+    function testOnlyWalletAccountsLogInstallAndRemoval() public {
+        address wallet = WalletAccountCode.give(makeAddr("wallet"));
+        vm.startPrank(wallet);
+        vm.expectEmit(address(signer));
+        emit CosignedCheckoutSigner.ConfigurationInstalled(PERMISSION_ID, wallet, sessionX, sessionY, coSigner);
+        signer.onInstall(abi.encodePacked(PERMISSION_ID, abi.encode(sessionX, sessionY, coSigner)));
+        vm.expectEmit(address(signer));
+        emit CosignedCheckoutSigner.ConfigurationRemoved(PERMISSION_ID, wallet);
+        signer.onUninstall(abi.encodePacked(PERMISSION_ID));
+        vm.stopPrank();
+        vm.recordLogs();
+        install(OTHER_PERMISSION_ID, sessionX, sessionY, coSigner);
+        vm.prank(KERNEL);
+        signer.onUninstall(abi.encodePacked(OTHER_PERMISSION_ID));
+        assertEq(vm.getRecordedLogs().length, 0);
     }
 
     function install(bytes32 permissionId, uint256 x, uint256 y, address configuredCoSigner) private {

@@ -19,6 +19,7 @@ import {
 } from "./chains"
 import { sliceKernelSlicerRegistryPolicyAddress } from "./execution/utils/sliceKernelAddresses"
 import { withAdmittedChains } from "./test/admittedChains"
+import type { SliceWalletChainManifest } from "./types"
 
 describe("Slice Wallet chain manifest", () => {
   test("executes batched reads through Multicall3 without Runtime initialization", async () => {
@@ -89,30 +90,31 @@ describe("Slice Wallet chain manifest", () => {
 
   test("admits no production chain until the modules the SDK installs are deployed there", () => {
     const productionChainIds = [1, 10, 8453, 42161] as const
-    // The SDK's root, call rules and checkout signer have addresses but no
-    // runtime on any production chain: the go-live deployment records them.
+    // The SDK's root, call rules, device policy, checkout signer and recovery
+    // timelock have addresses but no runtime on any production chain: the
+    // go-live deployment records them.
     const pendingModules = {
-      cosignedCheckoutSigner: "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd",
-      scopedCallPolicy: "0x263Fb57C073FE3528C959Fa59cc3b7E48faC2312",
-      weightedValidator: "0x5427f68f0d8445968bbE4b50763176d47Ee195b8"
+      cosignedCheckoutSigner: "0x0f327eB815840BcAE91B6A724FA0f1Be2F389Ee2",
+      devicePolicy: "0x7d4cC5f77a17cC3efD5BEefD798465820638295f",
+      scopedCallPolicy: "0xddDcbF4e7F844a60fB29441d073dc7fD39DF8b58",
+      timelockPolicy: "0xe0a3Da23878746eD230A9189674690baA75aBfd7",
+      weightedValidator: "0x6d205EF44Bc9DDB0242d32C042EeD14E74332355"
     } as const
     // The wallets use ZeroDev's own deployments of its modules, recorded on
     // every chain.
     const zeroDevModules = {
       rateLimitPolicy: "0xf63d4139B25c836334edD76641356c6b74C86873",
-      sudoPolicy: "0xE9A3ebC4EDc81228129CD9c0c8DE62581AB197EE",
       timestampPolicy: "0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F",
       webAuthnSigner: "0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e",
       weightedEcdsaSigner: "0x83453930B2e93e624341ba3AAA53c8275b9f01c7"
     } as const
     // Slice deployed its own contracts on 2026-11-12: the Staker, the
-    // bootstrap factory, TimelockPolicy and DenySignaturePolicy on every
-    // production chain, SlicerRegistryPolicy on Base only.
+    // bootstrap factory and DenySignaturePolicy on every production chain,
+    // SlicerRegistryPolicy on Base only.
     const sliceContracts = {
       denySignaturePolicy: "0xEea907FdFC9e7155117993F8ff6494dC4eFb91e7",
       erc6492BootstrapFactory: "0x2A0937A0b159B78E0c28944d98a96685882E9c40",
-      sliceStaker: "0x6A050D4D492735F8CDec62fdB118FDbeA59daAff",
-      timelockPolicy: "0xF1294269053831D58c7e6384B8f598Fa35900D4f"
+      sliceStaker: "0x6A050D4D492735F8CDec62fdB118FDbeA59daAff"
     } as const
     expect(sliceKernelSlicerRegistryPolicyAddress).toBe(
       "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
@@ -253,31 +255,44 @@ describe("Slice Wallet chain manifest", () => {
     expect(getSliceWalletChainPolicy(anvil.id)).toBe(local)
   })
 
-  test("records where wallet recovery is indexed from: TimelockPolicy's deployment block", () => {
-    // Slice deployed TimelockPolicy on every production chain on 2026-11-12.
-    const runtimeCodeHash =
-      "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf"
-    for (const [chainId, deploymentBlock] of [
-      [1, 26_399_180],
-      [10, 159_446_214],
-      [8453, 56_509_728],
-      [42161, 523_584_792]
-    ] as const) {
-      expect(
-        getSliceWalletChainPolicy(chainId).contracts.timelockPolicy
-      ).toEqual({
-        address: "0xF1294269053831D58c7e6384B8f598Fa35900D4f",
-        deploymentBlock,
-        runtimeCodeHash
-      })
+  test("records where the indexer reads each logging module from: its deployment block", () => {
+    // Slice's modules that log for wallet accounts. None is deployed on a
+    // production chain yet: the go-live deployment records each one's block.
+    const loggingModules = [
+      "cosignedCheckoutSigner",
+      "devicePolicy",
+      "domainSignaturePolicy",
+      "gasPolicy",
+      "grantSignaturePolicy",
+      "parentExecutor",
+      "scopedCallPolicy",
+      "spendingLimitHook",
+      "timelockPolicy",
+      "weightedSigner",
+      "weightedValidator"
+    ] as const
+    const withDeploymentBlock = (
+      contracts: SliceWalletChainManifest["contracts"]
+    ) =>
+      Object.entries(contracts)
+        .filter(([, contract]) => "deploymentBlock" in contract)
+        .map(([name]) => name)
+        .sort()
+    for (const chainId of [1, 10, 8453, 42161] as const) {
+      const { contracts } = getSliceWalletChainPolicy(chainId)
+      expect(withDeploymentBlock(contracts)).toEqual([...loggingModules])
+      for (const name of loggingModules)
+        expect(contracts[name].deploymentBlock).toBeNull()
     }
-    // Anvil's manifest copies Base's runtime and indexes from its genesis.
-    expect(
-      getSliceWalletChainManifest(anvil.id).contracts.timelockPolicy
-    ).toEqual({
-      address: "0xF1294269053831D58c7e6384B8f598Fa35900D4f",
+    // Anvil's are read from its genesis.
+    const { contracts } = getSliceWalletChainManifest(anvil.id)
+    expect(withDeploymentBlock(contracts)).toEqual([...loggingModules])
+    for (const name of loggingModules)
+      expect(contracts[name].deploymentBlock).toBe(0)
+    expect(contracts.timelockPolicy).toEqual({
+      address: "0xe0a3Da23878746eD230A9189674690baA75aBfd7",
       deploymentBlock: 0,
-      runtimeCodeHash
+      runtimeCodeHash: null
     })
   })
 

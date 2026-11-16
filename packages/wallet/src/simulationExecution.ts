@@ -309,7 +309,7 @@ const toSliceWalletDeviceEnableSimulationSignature = (
     packages: getKernelPermissionInstalls(
       getSliceWalletDevicePermissionData(enabling.credential)
     ),
-    // The device permission holds one policy (SudoPolicy).
+    // The device permission holds one policy (DevicePolicy).
     userOperationSignature: encodeKernelPermissionSignature({
       policySignatures: ["0x"],
       signerSignature: cosignedCheckoutDummySignature

@@ -354,7 +354,7 @@ application require independent two-person approval.
 
 An account has one main passkey (Kernel's root validator), any number of
 additional passkeys (device passkeys: a Kernel permission of `WebAuthnSigner`
-under `SudoPolicy`, with full authority) and a recovery method or none.
+under `DevicePolicy`, with full authority) and a recovery method or none.
 Every chain holds its own copy of those settings, and chains need not share a
 history or stand at the same nonces. What the settings should be is one
 signed row for the account, its target, and each chain is brought to it from

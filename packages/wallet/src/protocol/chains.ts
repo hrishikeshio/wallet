@@ -101,9 +101,6 @@ const canonicalContracts = {
   denySignaturePolicy: {
     address: "0xEea907FdFC9e7155117993F8ff6494dC4eFb91e7"
   },
-  sudoPolicy: {
-    address: "0xE9A3ebC4EDc81228129CD9c0c8DE62581AB197EE"
-  },
   p256Verifier: {
     address: "0xc2b78104907F722DABAc4C69f826a522B2754De4"
   },
@@ -114,46 +111,49 @@ const canonicalContracts = {
     address: "0x83453930B2e93e624341ba3AAA53c8275b9f01c7"
   },
   timelockPolicy: {
-    address: "0xF1294269053831D58c7e6384B8f598Fa35900D4f"
+    address: "0xe0a3Da23878746eD230A9189674690baA75aBfd7"
   },
   slicerRegistryPolicy: {
     address: "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
   },
   weightedValidator: {
     version: "1",
-    address: "0x5427f68f0d8445968bbE4b50763176d47Ee195b8"
+    address: "0x6d205EF44Bc9DDB0242d32C042EeD14E74332355"
   },
   weightedSigner: {
     version: "1",
-    address: "0x62cD2e47CfD41445A0a27b8123cAc3897F490aaD"
+    address: "0x5c1244C10edE3AdDb3FBdc21f2D8BF93B3a4D465"
   },
   domainSignaturePolicy: {
     version: "1",
-    address: "0xC22AefB801758138BFC7825ea8fEb6265B9f3c01"
+    address: "0xAB7b168491e8bA858D2db65c73Ccf6CA2eAB9f90"
   },
   spendingLimitHook: {
     version: "1",
-    address: "0xEb205F30Ca4C1A785e67182459B9475372409feD"
+    address: "0x661dBE51e5b0b769fc422D2feDdF78e1de5a6798"
   },
   parentExecutor: {
     version: "1",
-    address: "0x345b2861779311737366322842a51cF9A4b23a28"
+    address: "0x8EcdfA0A6381469372E7fCA40257fc337C4FfAD6"
   },
   scopedCallPolicy: {
     version: "1",
-    address: "0x263Fb57C073FE3528C959Fa59cc3b7E48faC2312"
+    address: "0xddDcbF4e7F844a60fB29441d073dc7fD39DF8b58"
   },
   gasPolicy: {
     version: "1",
-    address: "0xa5960906e4A3c0aBBf9225a3ec3d8cc7B5Bf4d28"
+    address: "0xc8E0bB5206110135Ab46C62485b111936da4235d"
   },
   cosignedCheckoutSigner: {
     version: "1",
-    address: "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd"
+    address: "0x0f327eB815840BcAE91B6A724FA0f1Be2F389Ee2"
   },
   grantSignaturePolicy: {
     version: "1",
-    address: "0x02931B35bDAaf87084146Ac7B21661ca70e5F031"
+    address: "0xa2FF6eAeBC7d9A148041d28522868D3543e9e37B"
+  },
+  devicePolicy: {
+    address: "0x7d4cC5f77a17cC3efD5BEefD798465820638295f"
   }
 } as const
 const deployments = [
@@ -196,8 +196,17 @@ const deployments = [
       rpcUrl: "https://eth.merkle.io"
     },
     deploymentBlocks: {
-      timelockPolicy: 26399180,
-      weightedValidator: null
+      timelockPolicy: null,
+      weightedValidator: null,
+      weightedSigner: null,
+      devicePolicy: null,
+      scopedCallPolicy: null,
+      cosignedCheckoutSigner: null,
+      domainSignaturePolicy: null,
+      grantSignaturePolicy: null,
+      spendingLimitHook: null,
+      parentExecutor: null,
+      gasPolicy: null
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -237,16 +246,13 @@ const deployments = [
         "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
       denySignaturePolicy:
         "0x59bd2a7bcf409ca2c375e064f2e25f994db074facfcab0349b697cb50653e9c8",
-      sudoPolicy:
-        "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedEcdsaSigner:
         "0xebe6e1d6901bd4fb6bffaed88043a65dba28c55735b798f7b515fc3754a275c7",
-      timelockPolicy:
-        "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
+      timelockPolicy: null,
       slicerRegistryPolicy: null,
       weightedValidator: null,
       weightedSigner: null,
@@ -256,7 +262,8 @@ const deployments = [
       scopedCallPolicy: null,
       gasPolicy: null,
       cosignedCheckoutSigner: null,
-      grantSignaturePolicy: null
+      grantSignaturePolicy: null,
+      devicePolicy: null
     }
   },
   {
@@ -298,8 +305,17 @@ const deployments = [
       rpcUrl: "https://mainnet.optimism.io"
     },
     deploymentBlocks: {
-      timelockPolicy: 159446214,
-      weightedValidator: null
+      timelockPolicy: null,
+      weightedValidator: null,
+      weightedSigner: null,
+      devicePolicy: null,
+      scopedCallPolicy: null,
+      cosignedCheckoutSigner: null,
+      domainSignaturePolicy: null,
+      grantSignaturePolicy: null,
+      spendingLimitHook: null,
+      parentExecutor: null,
+      gasPolicy: null
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -339,16 +355,13 @@ const deployments = [
         "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
       denySignaturePolicy:
         "0x59bd2a7bcf409ca2c375e064f2e25f994db074facfcab0349b697cb50653e9c8",
-      sudoPolicy:
-        "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedEcdsaSigner:
         "0xb9286d78ad5228e3eb7bea118a0f2b36c1305ba1d9a7df05d8875438df937ba6",
-      timelockPolicy:
-        "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
+      timelockPolicy: null,
       slicerRegistryPolicy: null,
       weightedValidator: null,
       weightedSigner: null,
@@ -358,7 +371,8 @@ const deployments = [
       scopedCallPolicy: null,
       gasPolicy: null,
       cosignedCheckoutSigner: null,
-      grantSignaturePolicy: null
+      grantSignaturePolicy: null,
+      devicePolicy: null
     }
   },
   {
@@ -400,8 +414,17 @@ const deployments = [
       rpcUrl: "https://mainnet.base.org"
     },
     deploymentBlocks: {
-      timelockPolicy: 56509728,
-      weightedValidator: null
+      timelockPolicy: null,
+      weightedValidator: null,
+      weightedSigner: null,
+      devicePolicy: null,
+      scopedCallPolicy: null,
+      cosignedCheckoutSigner: null,
+      domainSignaturePolicy: null,
+      grantSignaturePolicy: null,
+      spendingLimitHook: null,
+      parentExecutor: null,
+      gasPolicy: null
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -446,16 +469,13 @@ const deployments = [
         "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
       denySignaturePolicy:
         "0x59bd2a7bcf409ca2c375e064f2e25f994db074facfcab0349b697cb50653e9c8",
-      sudoPolicy:
-        "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedEcdsaSigner:
         "0x5ae11b4f14f968675065d543378ca09a9d6e0c263f99d28ce5b51a149b0b08b2",
-      timelockPolicy:
-        "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
+      timelockPolicy: null,
       slicerRegistryPolicy:
         "0xcb9d0b4a2aa33c0c8dfd6159472b34ab06c6dc34cf1bd666bf2f51406256061e",
       weightedValidator: null,
@@ -466,7 +486,8 @@ const deployments = [
       scopedCallPolicy: null,
       gasPolicy: null,
       cosignedCheckoutSigner: null,
-      grantSignaturePolicy: null
+      grantSignaturePolicy: null,
+      devicePolicy: null
     }
   },
   {
@@ -509,8 +530,17 @@ const deployments = [
       rpcUrl: "https://arb1.arbitrum.io/rpc"
     },
     deploymentBlocks: {
-      timelockPolicy: 523584792,
-      weightedValidator: null
+      timelockPolicy: null,
+      weightedValidator: null,
+      weightedSigner: null,
+      devicePolicy: null,
+      scopedCallPolicy: null,
+      cosignedCheckoutSigner: null,
+      domainSignaturePolicy: null,
+      grantSignaturePolicy: null,
+      spendingLimitHook: null,
+      parentExecutor: null,
+      gasPolicy: null
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -550,16 +580,13 @@ const deployments = [
         "0xb4fffdb494637e8e5bfc15d6500202c252392b498e518668f896dc6da0221183",
       denySignaturePolicy:
         "0x59bd2a7bcf409ca2c375e064f2e25f994db074facfcab0349b697cb50653e9c8",
-      sudoPolicy:
-        "0xe0085e123dcc6cdd561ff982c2f8e1ff58f0f4a69a27d58c3f8db70f9cfb7db5",
       p256Verifier:
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       weightedEcdsaSigner:
         "0x1f36d1f8cbc3aff79bceb0b73f2716a785e1928fa61f76d145d626ab5ccc6226",
-      timelockPolicy:
-        "0x481458b742354671687d68e92a97dbe9f09ae5646b7cba1d5e233165173ac4bf",
+      timelockPolicy: null,
       slicerRegistryPolicy: null,
       weightedValidator: null,
       weightedSigner: null,
@@ -569,7 +596,8 @@ const deployments = [
       scopedCallPolicy: null,
       gasPolicy: null,
       cosignedCheckoutSigner: null,
-      grantSignaturePolicy: null
+      grantSignaturePolicy: null,
+      devicePolicy: null
     }
   }
 ] as const
@@ -579,7 +607,20 @@ const buildContracts = (
     Record<keyof typeof canonicalContracts, Hex | null>
   >,
   deploymentBlocks: Readonly<
-    Record<"timelockPolicy" | "weightedValidator", number | null>
+    Record<
+      | "timelockPolicy"
+      | "weightedValidator"
+      | "weightedSigner"
+      | "devicePolicy"
+      | "scopedCallPolicy"
+      | "cosignedCheckoutSigner"
+      | "domainSignaturePolicy"
+      | "grantSignaturePolicy"
+      | "spendingLimitHook"
+      | "parentExecutor"
+      | "gasPolicy",
+      number | null
+    >
   >
 ) =>
   ({
@@ -623,10 +664,6 @@ const buildContracts = (
       ...canonicalContracts.denySignaturePolicy,
       runtimeCodeHash: runtimeCodeHashes.denySignaturePolicy ?? null
     },
-    sudoPolicy: {
-      ...canonicalContracts.sudoPolicy,
-      runtimeCodeHash: runtimeCodeHashes.sudoPolicy ?? null
-    },
     p256Verifier: {
       ...canonicalContracts.p256Verifier,
       runtimeCodeHash: runtimeCodeHashes.p256Verifier ?? null
@@ -655,35 +692,48 @@ const buildContracts = (
     },
     weightedSigner: {
       ...canonicalContracts.weightedSigner,
-      runtimeCodeHash: runtimeCodeHashes.weightedSigner ?? null
+      runtimeCodeHash: runtimeCodeHashes.weightedSigner ?? null,
+      deploymentBlock: deploymentBlocks.weightedSigner
     },
     domainSignaturePolicy: {
       ...canonicalContracts.domainSignaturePolicy,
-      runtimeCodeHash: runtimeCodeHashes.domainSignaturePolicy ?? null
+      runtimeCodeHash: runtimeCodeHashes.domainSignaturePolicy ?? null,
+      deploymentBlock: deploymentBlocks.domainSignaturePolicy
     },
     spendingLimitHook: {
       ...canonicalContracts.spendingLimitHook,
-      runtimeCodeHash: runtimeCodeHashes.spendingLimitHook ?? null
+      runtimeCodeHash: runtimeCodeHashes.spendingLimitHook ?? null,
+      deploymentBlock: deploymentBlocks.spendingLimitHook
     },
     parentExecutor: {
       ...canonicalContracts.parentExecutor,
-      runtimeCodeHash: runtimeCodeHashes.parentExecutor ?? null
+      runtimeCodeHash: runtimeCodeHashes.parentExecutor ?? null,
+      deploymentBlock: deploymentBlocks.parentExecutor
     },
     scopedCallPolicy: {
       ...canonicalContracts.scopedCallPolicy,
-      runtimeCodeHash: runtimeCodeHashes.scopedCallPolicy ?? null
+      runtimeCodeHash: runtimeCodeHashes.scopedCallPolicy ?? null,
+      deploymentBlock: deploymentBlocks.scopedCallPolicy
     },
     gasPolicy: {
       ...canonicalContracts.gasPolicy,
-      runtimeCodeHash: runtimeCodeHashes.gasPolicy ?? null
+      runtimeCodeHash: runtimeCodeHashes.gasPolicy ?? null,
+      deploymentBlock: deploymentBlocks.gasPolicy
     },
     cosignedCheckoutSigner: {
       ...canonicalContracts.cosignedCheckoutSigner,
-      runtimeCodeHash: runtimeCodeHashes.cosignedCheckoutSigner ?? null
+      runtimeCodeHash: runtimeCodeHashes.cosignedCheckoutSigner ?? null,
+      deploymentBlock: deploymentBlocks.cosignedCheckoutSigner
     },
     grantSignaturePolicy: {
       ...canonicalContracts.grantSignaturePolicy,
-      runtimeCodeHash: runtimeCodeHashes.grantSignaturePolicy ?? null
+      runtimeCodeHash: runtimeCodeHashes.grantSignaturePolicy ?? null,
+      deploymentBlock: deploymentBlocks.grantSignaturePolicy
+    },
+    devicePolicy: {
+      ...canonicalContracts.devicePolicy,
+      runtimeCodeHash: runtimeCodeHashes.devicePolicy ?? null,
+      deploymentBlock: deploymentBlocks.devicePolicy
     }
   }) satisfies SliceWalletContractDeployments
 
@@ -714,7 +764,16 @@ const chainBoundContractNames = new Set<string>([
 // The indexer reads these from their deployment block.
 const indexedContractNames = new Set<string>([
   "timelockPolicy",
-  "weightedValidator"
+  "weightedValidator",
+  "weightedSigner",
+  "devicePolicy",
+  "scopedCallPolicy",
+  "cosignedCheckoutSigner",
+  "domainSignaturePolicy",
+  "grantSignaturePolicy",
+  "spendingLimitHook",
+  "parentExecutor",
+  "gasPolicy"
 ])
 
 const developmentManifest = freezeManifest({

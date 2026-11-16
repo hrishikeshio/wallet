@@ -557,7 +557,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     ).resolves.toBe(true)
   })
 
-  it("enables and uninstalls a SudoPolicy device permission", async () => {
+  it("enables and uninstalls a DevicePolicy device permission", async () => {
     const publicClient = createForkPublicClient()
     const {
       account: rootAccount,

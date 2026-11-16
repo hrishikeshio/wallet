@@ -444,7 +444,7 @@ export const readSliceWalletDeviceState = async ({
       isAddressEqual(validation.result.signer, permission.signer.address) &&
       policy !== undefined &&
       otherPolicies.length === 0 &&
-      isAddressEqual(policy, sliceWalletKernelAddresses.sudoPolicy) &&
+      isAddressEqual(policy, sliceWalletKernelAddresses.devicePolicy) &&
       installedKey?.toLowerCase() === credential.publicKey.toLowerCase(),
     permissionId: permission.id,
     rootConfiguration:

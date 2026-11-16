@@ -463,9 +463,9 @@ const planStateRead = (
           }
         ),
         // What its signer and policies keep. A recovery's signer is the
-        // guardians' and keeps no passkey; a device's policy is sudo, which
-        // keeps nothing. A permission no install here tells apart has both
-        // read.
+        // guardians' and keeps no passkey; a device's policy is DevicePolicy,
+        // which keeps nothing. A permission no install here tells apart has
+        // both read.
         ...(recovery.has(permissionId.toLowerCase())
           ? []
           : [

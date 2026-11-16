@@ -14,6 +14,7 @@ import {GasPolicy} from "../../src/policies/GasPolicy.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {IWeightedMessageAccount} from "../WeightedOwners/WeightedOwnersKernel.t.sol";
 import {WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
+import {WalletAccountCode} from "../utils/WalletAccountCode.sol";
 
 contract BudgetToken is ERC20 {
     function name() public pure override returns (string memory) {
@@ -177,15 +178,28 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
     }
 
     function testInstallAndRemovalEmitTheConfiguration() public {
-        HookDriver driver = new HookDriver(hook);
+        address wallet = WalletAccountCode.give(makeAddr("wallet"));
         SpendingLimit[] memory limits = new SpendingLimit[](1);
         limits[0] = SpendingLimit(address(token), 100, 1 days);
         vm.expectEmit(address(hook));
-        emit SpendingLimitHook.ConfigurationInstalled(_hookId(PERMISSION), address(driver), limits);
-        driver.install(bytes.concat(_hookId(PERMISSION), abi.encode(limits)));
+        emit SpendingLimitHook.ConfigurationInstalled(_hookId(PERMISSION), wallet, limits);
+        vm.prank(wallet);
+        hook.onInstall(bytes.concat(_hookId(PERMISSION), abi.encode(limits)));
         vm.expectEmit(address(hook));
-        emit SpendingLimitHook.ConfigurationRemoved(_hookId(PERMISSION), address(driver));
+        emit SpendingLimitHook.ConfigurationRemoved(_hookId(PERMISSION), wallet);
+        vm.prank(wallet);
+        hook.onUninstall(bytes.concat(_hookId(PERMISSION)));
+    }
+
+    /// @dev A contract that isn't a wallet account installs and removes limits for itself, unlogged.
+    function testOnlyWalletAccountsLog() public {
+        HookDriver driver = new HookDriver(hook);
+        SpendingLimit[] memory limits = new SpendingLimit[](1);
+        limits[0] = SpendingLimit(address(token), 100, 1 days);
+        vm.recordLogs();
+        driver.install(bytes.concat(_hookId(PERMISSION), abi.encode(limits)));
         driver.uninstall(bytes.concat(_hookId(PERMISSION)));
+        assertEq(vm.getRecordedLogs().length, 0);
     }
 
     function testApprovalAloneConsumesBudgetAndCannotExceedIt() public {

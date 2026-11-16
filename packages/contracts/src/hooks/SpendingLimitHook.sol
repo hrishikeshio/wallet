@@ -17,6 +17,7 @@ import {IScopedExecutionHook} from "../interfaces/IERC7579Modules.sol";
 import {IERC7579Account} from "../interfaces/IERC7579Account.sol";
 import {Execution} from "../kernel-v3/src/types/Structs.sol";
 import {ExecLib} from "../kernel-v3/src/utils/ExecLib.sol";
+import {SliceAccount} from "src/utils/SliceAccount.sol";
 
 struct SpendingLimit {
     address token;
@@ -92,7 +93,7 @@ contract SpendingLimitHook is IScopedExecutionHook {
         }
         listLength[id][msg.sender] = limits.length;
         installations[msg.sender]++;
-        emit ConfigurationInstalled(id, msg.sender, limits);
+        if (SliceAccount.isProxy(msg.sender)) emit ConfigurationInstalled(id, msg.sender, limits);
     }
 
     function onUninstall(bytes calldata data) external payable override {
@@ -105,7 +106,7 @@ contract SpendingLimitHook is IScopedExecutionHook {
         }
         delete listLength[id][msg.sender];
         installations[msg.sender]--;
-        emit ConfigurationRemoved(id, msg.sender);
+        if (SliceAccount.isProxy(msg.sender)) emit ConfigurationRemoved(id, msg.sender);
     }
 
     function isModuleType(uint256 moduleTypeId) external pure override returns (bool) {
@@ -139,6 +140,7 @@ contract SpendingLimitHook is IScopedExecutionHook {
         if (active == 0 || active != keccak256(abi.encode(id, context))) revert InvalidContext();
         uint256[] memory spending = abi.decode(context, (uint256[]));
         uint256 length = listLength[id][msg.sender];
+        bool logged = SliceAccount.isProxy(msg.sender);
         for (uint256 i; i < length; i++) {
             LimitState storage state = spendingLimit[i][id][msg.sender];
             uint256 used = spending[i];
@@ -151,7 +153,7 @@ contract SpendingLimitHook is IScopedExecutionHook {
             if (used > state.limit.allowance - state.spent) revert ExceedsAllowance();
             if (used != 0) {
                 state.spent += used;
-                emit Spent(id, msg.sender, state.limit.token, window, used, state.spent);
+                if (logged) emit Spent(id, msg.sender, state.limit.token, window, used, state.spent);
             }
         }
         _setActiveContext(msg.sender, 0);
