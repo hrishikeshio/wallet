@@ -373,9 +373,38 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         assertEq(signer.checkSignature(ID, address(0), HASH, stale), INVALID);
         bytes memory fresh = _one(ALICE, 0, _permissionMessage(ID, HASH, 2));
         assertEq(signer.checkSignature(ID, address(0), HASH, fresh), MAGIC);
-        bytes32 other = bytes32(uint256(2));
+        bytes32 other = bytes32(bytes4(0x00000002));
         signer.onInstall(bytes.concat(other, _config(ALICE, 0)));
         assertEq(signer.checkSignature(other, address(0), HASH, fresh), INVALID);
+    }
+
+    /// @dev Kernel passes `bytes32(bytes4 permissionId)`, so an id with low bytes set is refused.
+    function testSignerRefusesIdsKernelCannotReach() public {
+        bytes32 unreachable = bytes32(uint256(2));
+        vm.expectRevert(abi.encodeWithSelector(WeightedSigner.InvalidPermissionId.selector, unreachable));
+        signer.onInstall(bytes.concat(unreachable, _config(ALICE, 0)));
+        unreachable = bytes32(bytes.concat(bytes4(0x12345678), bytes28(uint224(1))));
+        vm.expectRevert(abi.encodeWithSelector(WeightedSigner.InvalidPermissionId.selector, unreachable));
+        signer.onInstall(bytes.concat(unreachable, _config(ALICE, 0)));
+    }
+
+    function testUninstallEmitsConfigurationRemovedWithTheEpoch() public {
+        validator.onInstall(_config(ALICE, 0));
+        signer.onInstall(bytes.concat(ID, _config(ALICE, 0)));
+        vm.expectEmit(address(validator));
+        emit WeightedValidator.GuardianRemoved(_owner(ALICE, 0), address(this));
+        vm.expectEmit(address(validator));
+        emit WeightedValidator.ConfigurationRemoved(address(this), 1);
+        validator.onUninstall("");
+        vm.expectEmit(address(signer));
+        emit WeightedSigner.GuardianRemoved(ID, _owner(ALICE, 0), address(this));
+        vm.expectEmit(address(signer));
+        emit WeightedSigner.ConfigurationRemoved(ID, address(this), 1);
+        signer.onUninstall(bytes.concat(ID));
+        vm.recordLogs();
+        validator.onUninstall("");
+        signer.onUninstall(bytes.concat(ID));
+        assertEq(vm.getRecordedLogs().length, 0);
     }
 
     function _truncated(bytes memory data, uint256 cut) private pure returns (bytes memory result) {

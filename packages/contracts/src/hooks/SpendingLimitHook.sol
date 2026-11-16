@@ -2,13 +2,13 @@
 // Based on zerodevapp/kernel-7579-plugins at
 // 00746ff559ada1c730d0a860287c3f3b0dec31e4:
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/00746ff559ada1c730d0a860287c3f3b0dec31e4/hooks/spendlingLimits/src/SpendingLimit.sol
-// New logic rather than an adaptation: upstream's lifetime, account-wide limit on balance
+// Changes: upstream's lifetime, account-wide limit on balance
 // changes becomes a per-permission, per-period budget on Kernel v4 scoped callbacks. Native
 // value is still charged as net balance outflow; ERC-20 transfers and allowance increases are
 // charged from the calls, so a spender's later pull isn't charged again. Overlapping checks
 // and self/delegate calls are rejected so execution cannot replace the configuration being checked.
 // The check in progress lives in transient storage, so one that never completes ends with its
-// transaction.
+// transaction. Installs, removals and charges emit events.
 pragma solidity ^0.8.30;
 
 import {ERC20} from "solady/tokens/ERC20.sol";
@@ -24,6 +24,8 @@ struct SpendingLimit {
     uint48 period;
 }
 
+/// @title SpendingLimitHook
+/// @author jacopo.eth
 /// @notice Limits native net outflow and standard ERC-20 transfers and allowance grants each period.
 /// @dev Compose with ScopedCallPolicy, GasPolicy and DenySignaturePolicy. Spender pulls use authority
 ///      already granted and are not charged again, even in later operations. Call rules must exclude
@@ -57,6 +59,19 @@ contract SpendingLimitHook is IScopedExecutionHook {
     mapping(uint256 index => mapping(bytes32 id => mapping(address account => LimitState))) public spendingLimit;
     mapping(address account => uint256) private installations;
 
+    event ConfigurationInstalled(bytes32 indexed id, address indexed account, SpendingLimit[] limits);
+    event ConfigurationRemoved(bytes32 indexed id, address indexed account);
+    /// @notice An execution charged `amount` of `token` to the period `window`, which has now
+    ///         spent `spent` of its allowance. Emitted only for nonzero charges.
+    event Spent(
+        bytes32 indexed id,
+        address indexed account,
+        address indexed token,
+        uint256 window,
+        uint256 amount,
+        uint256 spent
+    );
+
     /// @dev Seed of each account's transient slot for the check in progress: the hash of the
     ///      permission id and the context `preCheck` returned, zero between checks.
     bytes32 private constant ACTIVE_CONTEXT_SEED = keccak256("slice.kernel.spending-limit-hook.active-context");
@@ -76,6 +91,7 @@ contract SpendingLimitHook is IScopedExecutionHook {
         }
         listLength[id][msg.sender] = limits.length;
         installations[msg.sender]++;
+        emit ConfigurationInstalled(id, msg.sender, limits);
     }
 
     function onUninstall(bytes calldata data) external payable override {
@@ -88,6 +104,7 @@ contract SpendingLimitHook is IScopedExecutionHook {
         }
         delete listLength[id][msg.sender];
         installations[msg.sender]--;
+        emit ConfigurationRemoved(id, msg.sender);
     }
 
     function isModuleType(uint256 moduleTypeId) external pure override returns (bool) {
@@ -131,7 +148,10 @@ contract SpendingLimitHook is IScopedExecutionHook {
                 state.spent = 0;
             }
             if (used > state.limit.allowance - state.spent) revert ExceedsAllowance();
-            state.spent += used;
+            if (used != 0) {
+                state.spent += used;
+                emit Spent(id, msg.sender, state.limit.token, window, used, state.spent);
+            }
         }
         _setActiveContext(msg.sender, 0);
     }

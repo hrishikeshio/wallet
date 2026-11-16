@@ -46,11 +46,15 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   weighted validator, so a fee change never sends the other owners back to approve.
   Uninstalling an empty configuration is a no-op, so recovery's fixed
   `[onUninstall, onInstall]` batch also restores a root left empty. Each install
-  emits `ConfigurationInstalled` with its epoch, threshold and total weight, and
-  `WeightedSigner`'s owner events carry the permission id, for the indexer.
+  emits `ConfigurationInstalled` with its epoch, threshold and total weight, each
+  removal `ConfigurationRemoved`, and `WeightedSigner`'s owner events carry the
+  permission id. `WeightedSigner` refuses an id Kernel can't reach: Kernel passes
+  `bytes32(bytes4 permissionId)`, so an id with any of its low 28 bytes set is refused.
 - `DomainSignaturePolicy`: expiring ERC-1271 authority for selected EIP-712
   domains, checked by reconstructing Kernel's nested ERC-7739 digest. It
   refuses operations and authorizes every message type within an allowed domain.
+  Uninstalling retires the id, so a renewal takes a new id and an unspent install
+  approval can't restore a revoked permission.
 - `SpendingLimitHook`: per-permission periodic budgets for native net outflow,
   direct standard ERC-20 transfers and allowance increases through `approve`
   (`increaseAllowance`/`decreaseAllowance` are refused). An approval consumes budget
@@ -67,7 +71,8 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   tokens, indirect approval mechanisms and arbitrary token mutation. Compose with
   explicit call rules, `GasPolicy` and `DenySignaturePolicy`; existing allowances
   remain authority that can be exercised later, including after a permission is
-  revoked.
+  revoked. Installs and removals emit the limits, and each nonzero charge emits
+  `Spent` with the period's running total.
 - `GasPolicy`: PR #61's policy, with one local inlined so it compiles without
   via-IR. Each operation's maximum cost (every gas limit, the paymaster's
   included, at its maximum fee: what EntryPoint may take from the account) comes
@@ -87,9 +92,15 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   It uses bounded decoding, requires a live policy ID and accepts only supported
   execution modes. Nonzero-selector call rules stay upstream's; selector zero
   authorizes only empty calldata, so a native-transfer rule can't reach a
-  contract's fallback with data.
+  contract's fallback with data. A rule over 127 words is refused at install
+  to stay in associated storage (see [Development](#development)), and installs
+  and removals emit the rules.
 - `ParentExecutor`: the configured parent executes through a child's installed
-  executor, including changes to the child's owners.
+  executor, including changes to the child's owners. Install data is
+  `abi.encode(parent, removals)`: the child's removal count, zero in a creation
+  configuration. Every uninstall raises the count, so a root approval of the link
+  signed before a removal can't restore it; an approval for a new link names the
+  current count (`removals(child)`).
 
 The module deployment scripts and the aggregate reuse `CanonicalCreate2Script`,
 which calls the canonical factory explicitly on every chain. Deployment integration
@@ -99,6 +110,15 @@ Install and revoke each permission’s signer, policies and scoped hook atomical
 removing only a policy does not revoke its signer. Parent-link displays must combine
 `ParentExecutor.parent(child)` with Kernel’s executor installation status because
 failed cleanup may leave module-local state after authority has been revoked.
+
+For indexers, every Slice module emits its installs and removals keyed by account
+(and id), and `SpendingLimitHook` its charges. Index those events from the modules'
+own addresses only. Kernel's `ModuleInstalled`/`ModuleUninstalled` are the standard
+ERC-7579 events, unindexed and emitted by every modular account on a chain, so
+they are not indexed. A module event records what the calling account told the
+module: any address can call a module's `onInstall`, and a module can't see
+whether it is the account's root or which other modules the account holds. Read
+those from the account itself when a decision depends on them.
 
 Message verification soft-fails for an unknown signer, allowing Kernel’s ordinary
 then replayable ERC-7739 attempts; malformed encodings can still revert. Configuration
@@ -214,8 +234,8 @@ Checked against GitHub on 2026-10-11:
 
 ### A permission id is installed once
 
-`ScopedCallPolicy`, `TimestampPolicy`, `RateLimitPolicy` and `GasPolicy` take an
-install only for an id the account has never installed, and mark an id removed
+`ScopedCallPolicy`, `DomainSignaturePolicy`, `TimestampPolicy`, `RateLimitPolicy`
+and `GasPolicy` take an install only for an id the account has never installed, and mark an id removed
 for good. Two
 things follow that the wallet relies on:
 
@@ -521,10 +541,10 @@ must be associated with the account, and no module may read the environment.
 - `test/TimelockPolicy/TimelockPolicyKernel.t.sol` does the same for the
   recovery method's install, both ways.
 - `ScopedCallPolicy` stores a call rule in consecutive slots from one associated
-  slot and does not bound its size. A rule stays associated while it fits 127
-  words, which `@slicekit/wallet` enforces (`normalizeWalletPolicyDescriptor`):
-  the tests show the largest rule it admits inside the range and the next size
-  outside it.
+  slot. A rule stays associated while it fits 127 words, so the policy refuses a
+  larger one at install, as `@slicekit/wallet` does before it
+  (`normalizeWalletPolicyDescriptor`): the tests show a rule at that bound and the
+  largest the SDK admits inside the range, and the next sizes refused.
 
 Forge records opcodes only when it traces, so `foundry.toml` sets verbosity 3.
 Run at a lower one (`forge test -vv`), those tests skip themselves.

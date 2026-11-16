@@ -165,12 +165,15 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         _submit(op);
     }
 
-    function testUninstallClearsExpiryAndDomains() public {
+    function testUninstallClearsExpiryAndDomainsAndRetiresTheId() public {
+        vm.expectEmit(address(policy));
+        emit DomainSignaturePolicy.ConfigurationRemoved(ID, account);
         vm.prank(account);
         policy.onUninstall(bytes.concat(ID));
-        (uint48 validUntil, uint8 count) = policy.configuration(ID, account);
+        (uint48 validUntil, uint8 count, bool retired) = policy.configuration(ID, account);
         assertEq(validUntil, 0);
         assertEq(count, 0);
+        assertTrue(retired);
         (bytes32 name, bytes32 version, address verifying) = policy.domains(0, ID, account);
         assertEq(name, 0);
         assertEq(version, 0);
@@ -207,9 +210,10 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         _submit(op);
         bytes21 validationId = bytes21(abi.encodePacked(bytes1(0x02), PERMISSION));
         assertFalse(IKernelV4Modules(account).validationInfo(validationId).installed);
-        (uint48 validUntil, uint8 count) = policy.configuration(ID, account);
+        (uint48 validUntil, uint8 count, bool retired) = policy.configuration(ID, account);
         assertEq(validUntil, 0);
         assertEq(count, 0);
+        assertTrue(retired);
         (uint24 total, uint24 threshold,) = signer.weightedStorage(ID, account);
         assertEq(total, 0);
         assertEq(threshold, 0);
@@ -225,10 +229,77 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         policy.onInstall(bytes.concat(ID, abi.encode(expiry, new SignatureDomain[](0))));
         vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
         policy.onInstall(bytes.concat(ID, abi.encode(expiry, new SignatureDomain[](9))));
-        policy.onInstall(bytes.concat(ID, abi.encode(expiry, new SignatureDomain[](8))));
-        (uint48 validUntil, uint8 count) = policy.configuration(ID, address(this));
+        SignatureDomain[] memory eight = new SignatureDomain[](8);
+        vm.expectEmit(address(policy));
+        emit DomainSignaturePolicy.ConfigurationInstalled(ID, address(this), expiry, eight);
+        policy.onInstall(bytes.concat(ID, abi.encode(expiry, eight)));
+        (uint48 validUntil, uint8 count, bool retired) = policy.configuration(ID, address(this));
         assertEq(validUntil, expiry);
         assertEq(count, 8);
+        assertFalse(retired);
+    }
+
+    function testRetiredIdCannotBeInstalledAgainButANewIdCan() public {
+        SignatureDomain[] memory domains = new SignatureDomain[](1);
+        domains[0] = SignatureDomain(keccak256("ERC-8128 Delegation"), keccak256("1"), VERIFIER);
+        vm.startPrank(account);
+        policy.onUninstall(bytes.concat(ID));
+        vm.expectRevert(abi.encodeWithSelector(DomainSignaturePolicy.RetiredId.selector, ID, account));
+        policy.onInstall(bytes.concat(ID, abi.encode(expiry, domains)));
+        bytes32 renewal = bytes32(bytes4(0xa1100002));
+        policy.onInstall(bytes.concat(renewal, abi.encode(expiry, domains)));
+        vm.stopPrank();
+        (uint48 validUntil,,) = policy.configuration(renewal, account);
+        assertEq(validUntil, expiry);
+    }
+
+    /// @dev Two root approvals of the same sign-in owner permission, one spent: once the root
+    ///      revokes the permission, the unspent approval no longer brings it back.
+    function testRevokedPermissionStaysRevokedAgainstAnUnspentRootApproval() public {
+        bytes4 permission = 0xa1100003;
+        SignatureDomain[] memory domains = new SignatureDomain[](1);
+        domains[0] = SignatureDomain(keccak256("ERC-8128 Delegation"), keccak256("1"), VERIFIER);
+        KernelInstall[] memory grant = new KernelInstall[](2);
+        grant[0] = _policyInstall(permission, address(policy), abi.encode(expiry, domains));
+        grant[1] = _signerInstall(permission, address(signer), _config(CAROL, 2));
+        uint256 first = IKernelV4Modules(account).nonce(7);
+        uint256 second = IKernelV4Modules(account).nonce(8);
+        bytes memory firstApproval = _grantApproval(first, grant);
+        bytes memory secondApproval = _grantApproval(second, grant);
+        vm.prank(address(0x51A9));
+        IKernelV4Modules(account).installModule(false, first, grant, firstApproval);
+        bytes21 validationId = bytes21(abi.encodePacked(bytes1(0x02), permission));
+        assertTrue(IKernelV4Modules(account).validationInfo(validationId).installed);
+
+        address[] memory targets = new address[](2);
+        targets[0] = account;
+        targets[1] = account;
+        bytes[] memory calls = new bytes[](2);
+        calls[0] = abi.encodeCall(
+            IKernelV4Modules.uninstallModule,
+            (5, address(policy), abi.encode(bytes.concat(bytes32(permission)), abi.encodePacked(permission)))
+        );
+        calls[1] = abi.encodeCall(
+            IKernelV4Modules.uninstallModule,
+            (6, address(signer), abi.encode(bytes.concat(bytes32(permission)), abi.encodePacked(permission)))
+        );
+        PackedUserOperation memory op = _op(account, 0, "", _batch(targets, calls));
+        op.signature = _two(
+            BOB,
+            1,
+            CAROL,
+            2,
+            _proposal(address(validator), false, op, 0, 1),
+            _finalDigest(address(validator), false, _signingHash(op), 0, 1)
+        );
+        _submit(op);
+        assertFalse(IKernelV4Modules(account).validationInfo(validationId).installed);
+
+        vm.expectRevert(IKernelV4Modules.ModuleInstallFailed.selector);
+        vm.prank(address(0x51A9));
+        IKernelV4Modules(account).installModule(false, second, grant, secondApproval);
+        assertFalse(IKernelV4Modules(account).validationInfo(validationId).installed);
+        assertEq(IKernelV4Modules(account).nonce(8), second);
     }
 
     function testSignaturePreimageAndWebAuthnGrantSizes() public {
@@ -311,6 +382,13 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         message.digest = _typedDataHash(domain, nested);
         message.preimage = abi.encode(uint256(0), nestedType, contents, replayable);
         message.trailer = abi.encodePacked(domain, contents, description, uint16(description.length));
+    }
+
+    function _grantApproval(uint256 installNonce, KernelInstall[] memory grant) private view returns (bytes memory) {
+        bytes32 message = _rootMessage(_installDigest(account, installNonce, grant), 1);
+        bytes memory alice = _approval(ALICE, 0, message);
+        bytes memory bob = _approval(BOB, 1, message);
+        return _owner(ALICE, 0) < _owner(BOB, 1) ? bytes.concat(alice, bob) : bytes.concat(bob, alice);
     }
 
     function _signature(Message memory message) private view returns (bytes memory) {

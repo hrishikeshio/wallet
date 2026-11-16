@@ -3,9 +3,8 @@
 // a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61).
 // Changes: mixed-key approvals via the shared WeightedThresholdBase; message and install
 // approvals bound to the configuration epoch like operation approvals; Slice module
-// name/domain; uninstalling an empty configuration is a no-op; a ConfigurationInstalled
-// event carries each installed threshold. Storage, epochs, weights and upstream's events
-// stay upstream's.
+// name/domain; uninstalling an empty configuration is a no-op; ConfigurationInstalled and
+// ConfigurationRemoved events. Storage, epochs, weights and upstream's events stay upstream's.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/validators/WeightedECDSAValidator.sol
 // EntryPoint v0.9 only: the final approval uses the raw userOpHash.
 pragma solidity ^0.8.0;
@@ -66,6 +65,8 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     event ConfigurationInstalled(
         address indexed kernel, uint256 indexed configurationEpoch, uint24 threshold, uint24 totalWeight
     );
+    /// @notice A configuration removed, after its owners' `GuardianRemoved`.
+    event ConfigurationRemoved(address indexed kernel, uint256 indexed configurationEpoch);
 
     function _domainNameAndVersion() internal pure override returns (string memory, string memory) {
         return ("WeightedValidator", "0.0.1");
@@ -131,6 +132,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
             currentGuardian = nextGuardian;
         }
         delete weightedStorage[msg.sender];
+        emit ConfigurationRemoved(msg.sender, configurationEpoch[msg.sender]);
     }
 
     function isModuleType(uint256 moduleTypeId) external pure override returns (bool) {

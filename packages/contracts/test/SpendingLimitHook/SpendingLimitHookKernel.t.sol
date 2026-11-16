@@ -154,6 +154,39 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         assertEq(IWeightedMessageAccount(account).isValidSignature(hash, sig), INVALID);
     }
 
+    /// @dev Each nonzero charge emits the period's running total; uncharged limits emit nothing.
+    function testChargesEmitTheRunningTotalForTheirPeriod() public {
+        _send(_transfer(60));
+        vm.recordLogs();
+        _send(_transfer(30));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 charges;
+        for (uint256 i; i < logs.length; i++) {
+            if (logs[i].emitter != address(hook) || logs[i].topics[0] != SpendingLimitHook.Spent.selector) continue;
+            charges++;
+            assertEq(logs[i].topics[1], _hookId(PERMISSION));
+            assertEq(logs[i].topics[2], bytes32(uint256(uint160(account))));
+            assertEq(logs[i].topics[3], bytes32(uint256(uint160(address(token)))));
+            (uint256 window, uint256 amount, uint256 spent) = abi.decode(logs[i].data, (uint256, uint256, uint256));
+            assertEq(window, block.timestamp / 1 days);
+            assertEq(amount, 30);
+            assertEq(spent, 90);
+        }
+        assertEq(charges, 1);
+    }
+
+    function testInstallAndRemovalEmitTheConfiguration() public {
+        HookDriver driver = new HookDriver(hook);
+        SpendingLimit[] memory limits = new SpendingLimit[](1);
+        limits[0] = SpendingLimit(address(token), 100, 1 days);
+        vm.expectEmit(address(hook));
+        emit SpendingLimitHook.ConfigurationInstalled(_hookId(PERMISSION), address(driver), limits);
+        driver.install(bytes.concat(_hookId(PERMISSION), abi.encode(limits)));
+        vm.expectEmit(address(hook));
+        emit SpendingLimitHook.ConfigurationRemoved(_hookId(PERMISSION), address(driver));
+        driver.uninstall(bytes.concat(_hookId(PERMISSION)));
+    }
+
     function testApprovalAloneConsumesBudgetAndCannotExceedIt() public {
         _send(_approve(80));
         assertEq(token.allowance(account, address(spender)), 80);

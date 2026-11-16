@@ -26,7 +26,7 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
         parent = kernelFactory.deploy(packages, 0);
         packages = new KernelInstall[](2);
         packages[0] = _rootInstall(address(validator), _config(BOB, 1));
-        packages[1] = KernelInstall(2, address(executor), abi.encode(parent), "");
+        packages[1] = KernelInstall(2, address(executor), abi.encode(parent, uint256(0)), "");
         child = kernelFactory.deploy(packages, 0);
         assertEq(executor.parent(child), parent);
     }
@@ -69,9 +69,12 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
     }
 
     function testRevokingExecutorEndsParentsAuthority() public {
+        vm.expectEmit(address(executor));
+        emit ParentExecutor.ParentSet(child, address(0), 1);
         vm.prank(child);
         IKernelV4Modules(child).uninstallModule(2, address(executor), abi.encode(bytes(""), bytes("")));
         assertEq(executor.parent(child), address(0));
+        assertEq(executor.removals(child), 1);
         vm.expectRevert(ParentExecutor.Unauthorized.selector);
         vm.prank(parent);
         executor.execute(child, SINGLE_MODE, abi.encodePacked(parent, uint256(0), hex""));
@@ -88,12 +91,59 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
 
     function testInstallationRejectsSelfZeroAndOverwritingParent() public {
         vm.expectRevert(ParentExecutor.InvalidParent.selector);
-        executor.onInstall(abi.encode(address(0)));
+        executor.onInstall(abi.encode(address(0), uint256(0)));
         vm.expectRevert(ParentExecutor.InvalidParent.selector);
-        executor.onInstall(abi.encode(address(this)));
-        executor.onInstall(abi.encode(parent));
+        executor.onInstall(abi.encode(address(this), uint256(0)));
+        vm.expectEmit(address(executor));
+        emit ParentExecutor.ParentSet(address(this), parent, 0);
+        executor.onInstall(abi.encode(parent, uint256(0)));
         vm.expectRevert(abi.encodeWithSelector(ParentExecutor.AlreadyInitialized.selector, address(this)));
-        executor.onInstall(abi.encode(child));
+        executor.onInstall(abi.encode(child, uint256(0)));
         assertEq(executor.parent(address(this)), parent);
+    }
+
+    function testInstallMustNameTheCurrentRemovalCount() public {
+        vm.expectRevert(abi.encodeWithSelector(ParentExecutor.StaleLink.selector, address(this), 0));
+        executor.onInstall(abi.encode(parent, uint256(1)));
+        executor.onInstall(abi.encode(parent, uint256(0)));
+        executor.onUninstall("");
+        vm.expectRevert(abi.encodeWithSelector(ParentExecutor.StaleLink.selector, address(this), 1));
+        executor.onInstall(abi.encode(parent, uint256(0)));
+        executor.onInstall(abi.encode(parent, uint256(1)));
+        assertEq(executor.parent(address(this)), parent);
+        assertEq(executor.removals(address(this)), 1);
+    }
+
+    /// @dev The child's root approved the same link twice and one approval was spent. After the
+    ///      root removes the link, the unspent approval no longer restores it; a new approval
+    ///      naming the current removal count does.
+    function testUnspentRootApprovalCannotRelinkARemovedParent() public {
+        KernelInstall[] memory link = new KernelInstall[](1);
+        link[0] = KernelInstall(2, address(executor), abi.encode(parent, uint256(0)), "");
+        uint256 stale = IKernelV4Modules(child).nonce(6);
+        bytes memory staleApproval = _linkApproval(stale, link);
+
+        vm.prank(child);
+        IKernelV4Modules(child).uninstallModule(2, address(executor), abi.encode(bytes(""), bytes("")));
+        assertEq(IKernelV4Modules(child).nonce(6), stale);
+
+        vm.expectRevert(IKernelV4Modules.ModuleInstallFailed.selector);
+        vm.prank(address(0x51A9));
+        IKernelV4Modules(child).installModule(false, stale, link, staleApproval);
+        assertEq(executor.parent(child), address(0));
+        vm.expectRevert(ParentExecutor.Unauthorized.selector);
+        vm.prank(parent);
+        executor.execute(child, SINGLE_MODE, abi.encodePacked(address(recorder), uint256(0), hex""));
+
+        link[0] = KernelInstall(2, address(executor), abi.encode(parent, uint256(1)), "");
+        bytes memory current = _linkApproval(stale, link);
+        vm.prank(address(0x51A9));
+        IKernelV4Modules(child).installModule(false, stale, link, current);
+        assertEq(executor.parent(child), parent);
+    }
+
+    function _linkApproval(uint256 installNonce, KernelInstall[] memory link) private view returns (bytes memory) {
+        return
+            _one(BOB, 1, _rootMessage(_installDigest(child, installNonce, link), validator.configurationEpoch(child)));
     }
 }

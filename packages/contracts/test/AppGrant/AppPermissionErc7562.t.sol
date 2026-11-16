@@ -5,6 +5,9 @@ import {Vm} from "forge-std/Vm.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
+import {ParamCondition, ParamRule, Permission} from "../../src/policies/ScopedCallPolicy.sol";
+import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
+import {CallRecorder} from "../utils/KernelV4Harness.sol";
 import {AppGrantFixture, IKernelV4Modules} from "./AppGrantFixture.sol";
 
 /// @dev An app grant under ERC-7562, on the opcodes its validation executes. A bundler validates
@@ -88,18 +91,42 @@ contract AppPermissionErc7562Test is AppGrantFixture {
         assertEq(report.reads, 124 + 1);
     }
 
-    /// @dev One parameter rule more, which the SDK refuses: ScopedCallPolicy installs it all the same,
-    ///      and stores the rule's last words outside the account's associated storage. A bundler
-    ///      drops an operation that installs such a rule, and every operation that reads it.
-    function testALargerCallRuleLeavesAssociatedStorage() public {
-        Vm.DebugStep[] memory steps = _traceInstall(fresh, _grant(APP_ID, _callRules(1, MAXIMUM_PARAMETER_RULES + 1)));
+    /// @dev The largest rule ScopedCallPolicy admits, 127 words, reaches the last associated slot.
+    function testACallRuleAtThePolicysBoundStaysInAssociatedStorage() public {
+        Vm.DebugStep[] memory steps = _traceInstall(fresh, _grant(APP_ID, _oneOfRule(119)));
 
-        Erc7562Trace.Report memory report = Erc7562Trace.inspect(steps, fresh, address(callPolicy));
-        assertTrue(report.touchedUnassociatedStorage);
-        assertFalse(Erc7562Trace.inspect(steps, fresh, address(timestampPolicy)).touchedUnassociatedStorage);
+        Erc7562Trace.Report memory report = _assertFollowsTheRules(steps, fresh, address(callPolicy), true);
+        // The rule's length and its 127 words, the policy's status, the account's count of installs.
+        assertEq(report.writes, 128 + 2);
+    }
+
+    /// @dev One word more would leave the account's associated storage, so the install is refused
+    ///      and no bundler sees an operation that stores or reads such a rule.
+    function testALargerCallRuleIsRefusedAtInstall() public {
+        vm.startPrank(fresh);
+        vm.expectRevert(IKernelV4Modules.ModuleInstallFailed.selector);
+        IKernelV4Modules(fresh).installModule(_grant(APP_ID, _oneOfRule(120)));
+        vm.expectRevert(IKernelV4Modules.ModuleInstallFailed.selector);
+        IKernelV4Modules(fresh).installModule(_grant(APP_ID, _callRules(1, MAXIMUM_PARAMETER_RULES + 1)));
+        vm.stopPrank();
     }
 
     // ==================== Helpers ====================
+
+    /// @dev One call rule with one ONE_OF parameter rule of `params` values: 8 + `params` words.
+    function _oneOfRule(uint256 params) private view returns (bytes memory) {
+        ParamRule[] memory rules = new ParamRule[](1);
+        rules[0] = ParamRule({condition: ParamCondition.ONE_OF, offset: 0, params: new bytes32[](params)});
+        Permission[] memory permissions = new Permission[](1);
+        permissions[0] = Permission({
+            callType: CallType.wrap(0x00),
+            target: address(recorder),
+            selector: CallRecorder.record.selector,
+            valueLimit: 0,
+            rules: rules
+        });
+        return abi.encode(permissions);
+    }
 
     function _enabling(KernelInstall[] memory grant) private view returns (PackedUserOperation memory) {
         uint256 installNonce = IKernelV4Modules(fresh).nonce(0);

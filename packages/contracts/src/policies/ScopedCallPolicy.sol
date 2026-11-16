@@ -4,7 +4,8 @@
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/00746ff559ada1c730d0a860287c3f3b0dec31e4/policies/call-policy/src/CallPolicy.sol
 // Changes: unwrap Kernel v4's executeUserOp selector before checking execute;
 // bound ABI decoding, reject inactive IDs/unsupported modes, and reserve selector zero
-// for empty calldata. Storage and nonzero-selector call rules stay upstream's.
+// for empty calldata; refuse rules too large for the account's associated storage; emit
+// install and removal events. Storage and nonzero-selector call rules stay upstream's.
 // The upstream entrypoint is not virtual, so this adaptation cannot inherit it.
 pragma solidity ^0.8.0;
 
@@ -16,7 +17,7 @@ import {IERC7579Account} from "../kernel-v3/src/interfaces/IERC7579Account.sol";
 import {IAccountExecute} from "../interfaces/IAccountExecute.sol";
 
 struct Permission {
-    CallType callType; // calltype can be CALLTYPE_SINGLE/CALLTYPE_DELEGATECALL
+    CallType callType; // CALLTYPE_SINGLE or CALLTYPE_DELEGATECALL
     address target;
     bytes4 selector; // Zero authorizes only empty calldata, never a selector-zero function.
     uint256 valueLimit;
@@ -46,14 +47,21 @@ enum Status {
 }
 
 contract ScopedCallPolicy is PolicyBase {
+    /// @dev A rule's words sit at its base slot + 1..n, after the length at + 0. Keeping n within
+    ///      127 keeps every word in the account's associated storage, so bundlers admit validation.
+    uint256 private constant MAX_PERMISSION_BYTES = 127 * 32;
+
     error InvalidCallType();
     error InvalidCallData();
     error CallViolatesParamRule();
     error CallViolatesValueRule();
+    error PermissionTooLarge();
 
     mapping(address => uint256) public usedIds;
     mapping(bytes32 id => mapping(address => Status)) public status;
-    //mapping(bytes32 id => mapping(bytes32 permissionHash => mapping(address => bytes))) public encodedPermissions;
+
+    event ConfigurationInstalled(bytes32 indexed id, address indexed account, Permission[] permissions);
+    event ConfigurationRemoved(bytes32 indexed id, address indexed account);
 
     function isInitialized(address wallet) external view override returns (bool) {
         return usedIds[wallet] > 0;
@@ -64,7 +72,7 @@ contract ScopedCallPolicy is PolicyBase {
 
         uint256 length = _permission.length;
         assembly {
-            // store length on first slot, as usual
+            // The length goes in the base slot, each word in the slots after it.
             sstore(slot, length)
             for { let cursor := 0x20 } lt(cursor, add(length, 0x20)) { cursor := add(cursor, 0x20) } {
                 sstore(add(slot, div(cursor, 0x20)), mload(add(_permission, cursor))) // slot + cursor/32
@@ -152,14 +160,14 @@ contract ScopedCallPolicy is PolicyBase {
         bytes32 permissionHash = keccak256(abi.encodePacked(callType, target, _data));
         bytes memory encodedPermission = encodedPermissions(id, permissionHash, wallet);
 
-        // try to find the permission with zero address which means ANY target address
-        // e.g. allow to call `approve` function of `ANY` ERC20 token contracts
+        // Fall back to a rule for the zero address, which matches any target
+        // (for example `approve` on any ERC-20 token).
         if (encodedPermission.length == 0) {
             bytes32 permissionHashWithZeroAddress = keccak256(abi.encodePacked(callType, address(0), _data));
             encodedPermission = encodedPermissions(id,permissionHashWithZeroAddress,wallet);
         }
 
-        // if still no permission found, then the call is not allowed
+        // No rule matches, so the call is not allowed.
         if (encodedPermission.length == 0) {
             revert InvalidCallData();
         }
@@ -172,7 +180,7 @@ contract ScopedCallPolicy is PolicyBase {
         for (uint256 i = 0; i < rules.length; i++) {
             ParamRule memory rule = rules[i];
             bytes32 param = bytes32(data[4 + rule.offset:4 + rule.offset + 32]);
-            // only ONE_OF condition can have multiple params
+            // Only ONE_OF has more than one param.
             if (rule.condition == ParamCondition.EQUAL && param != rule.params[0]) {
                 return false;
             } else if (rule.condition == ParamCondition.GREATER_THAN && param <= rule.params[0]) {
@@ -219,31 +227,31 @@ contract ScopedCallPolicy is PolicyBase {
                 revert InvalidCallType();
             }
             if (permissions[i].selector == bytes4(0) && permissions[i].rules.length != 0) revert InvalidCallData();
-            // check if the permissionHash is unique
+            // Each (call type, target, selector) has one rule.
             bytes32 permissionHash =
                 keccak256(abi.encodePacked(permissions[i].callType, permissions[i].target, permissions[i].selector));
             require(encodedPermissions(id, permissionHash, msg.sender).length == 0, "duplicate permissionHash");
 
-            // check if the params length is correct
+            // Every condition except ONE_OF takes exactly one param.
             for (uint256 j = 0; j < permissions[i].rules.length; j++) {
                 if (permissions[i].rules[j].condition != ParamCondition.ONE_OF) {
                     require(permissions[i].rules[j].params.length == 1, "only OneOf condition can have multiple params");
                 }
             }
 
-            setPermission(
-                id,permissionHash,msg.sender,
-                abi.encode(permissions[i].valueLimit, permissions[i].rules)
-            );
+            bytes memory encoded = abi.encode(permissions[i].valueLimit, permissions[i].rules);
+            if (encoded.length > MAX_PERMISSION_BYTES) revert PermissionTooLarge();
+            setPermission(id, permissionHash, msg.sender, encoded);
         }
         status[id][msg.sender] = Status.Live;
         usedIds[msg.sender]++;
+        emit ConfigurationInstalled(id, msg.sender, permissions);
     }
 
     function _policyOnUninstall(bytes32 id, bytes calldata _data) internal override {
         require(status[id][msg.sender] == Status.Live);
-        //delete encodedPermissions[id][msg.sender];
         status[id][msg.sender] = Status.Deprecated;
         usedIds[msg.sender]--;
+        emit ConfigurationRemoved(id, msg.sender);
     }
 }

@@ -4,9 +4,9 @@
 // Changes: mixed-key approvals via the shared WeightedThresholdBase; message approvals
 // bound to the permission id and configuration epoch like operation approvals;
 // Slice module name/domain; soft-fail unknown stateless message signers, matching
-// the shared message verifier; uninstalling an empty configuration is a no-op; the
-// permission id in GuardianAdded/GuardianRemoved, and a ConfigurationInstalled event with
-// each installed threshold. Storage, epochs and weights stay upstream's.
+// the shared message verifier; uninstalling an empty configuration is a no-op; ids must have
+// Kernel's permission-id shape; the permission id in GuardianAdded/GuardianRemoved, and
+// ConfigurationInstalled/ConfigurationRemoved events. Storage, epochs and weights stay upstream's.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/signers/WeightedECDSASigner.sol
 pragma solidity ^0.8.0;
 
@@ -66,6 +66,7 @@ contract WeightedSigner is
     error ZeroWeight();
     error GuardianAlreadyEnabled();
     error ThresholdExceedsTotalWeight();
+    error InvalidPermissionId(bytes32 id);
 
     function _revertZeroWeightSigner() internal pure override {
         revert ZeroWeightSigner();
@@ -87,12 +88,17 @@ contract WeightedSigner is
     event ConfigurationInstalled(
         bytes32 indexed id, address indexed kernel, uint256 configurationEpoch, uint24 threshold, uint24 totalWeight
     );
+    /// @notice A permission's configuration removed, after its owners' `GuardianRemoved`.
+    event ConfigurationRemoved(bytes32 indexed id, address indexed kernel, uint256 configurationEpoch);
 
     function _domainNameAndVersion() internal pure override returns (string memory, string memory) {
         return ("WeightedSigner", "0.0.1");
     }
 
+    /// @dev Kernel reaches a permission's modules with `bytes32(bytes4 permissionId)`, so an id with
+    ///      any of its low 28 bytes set could never be used and is refused.
     function _signerOninstall(bytes32 id, bytes calldata _data) internal override {
+        if (uint256(id) << 32 != 0) revert InvalidPermissionId(id);
         // Prevent reinstall without uninstall (would orphan old guardians and corrupt totalWeight)
         if (_isInitialized(id, msg.sender)) revert AlreadyInitialized(msg.sender);
 
@@ -134,6 +140,7 @@ contract WeightedSigner is
             currentGuardian = nextGuardian;
         }
         delete weightedStorage[id][msg.sender];
+        emit ConfigurationRemoved(id, msg.sender, configurationEpoch[id][msg.sender]);
     }
 
     function isModuleType(uint256 moduleTypeId) external pure override(IModule, SignerBase) returns (bool) {
@@ -161,14 +168,7 @@ contract WeightedSigner is
         uint256 epoch = configurationEpoch[id][msg.sender];
         bool replayable = userOp.nonce & REPLAYABLE_MODE_MASK != 0;
         bytes32 proposalStructHash = keccak256(
-            abi.encode(
-                PROPOSAL_TYPEHASH,
-                userOp.sender, // account address
-                id, // id
-                keccak256(userOp.callData), // calldata hash
-                userOp.nonce, // nonce
-                epoch
-            )
+            abi.encode(PROPOSAL_TYPEHASH, userOp.sender, id, keccak256(userOp.callData), userOp.nonce, epoch)
         );
         bytes32 proposalHash = _hashForMode(proposalStructHash, replayable);
         bytes32 finalHash = _hashForMode(keccak256(abi.encode(USER_OP_TYPEHASH, userOpHash, epoch)), replayable);
@@ -182,15 +182,12 @@ contract WeightedSigner is
         return replayable ? _hashTypedDataSansChainId(structHash) : _hashTypedData(structHash);
     }
 
-    /// @notice Validate an ERC-1271 signature
+    /// @notice Validates an ERC-1271 signature.
     /// @dev Owners sign Kernel's hash wrapped with the permission id and its configuration epoch,
     ///      so a reinstall or renewal voids earlier message approvals as it voids operation approvals.
     ///      The wrapper leaves out the chain: Kernel's hash already binds it unless replayable.
-    ///      The `sender` parameter (requesting protocol) is intentionally unused.
-    ///      This signer authenticates the SIGNERS (guardians), not the requesting protocol.
-    ///      WARNING: Because sender is ignored, any protocol can request signature
-    ///      validation. If you need to restrict which protocols can request signatures,
-    ///      pair this signer with a CallerPolicy.
+    ///      The requester (`sender`) is not checked: the signature authenticates the owners, not
+    ///      who asks. A permission that must answer only some requesters needs a policy for it.
     function checkSignature(bytes32 id, address, bytes32 hash, bytes calldata sig)
         external
         view
