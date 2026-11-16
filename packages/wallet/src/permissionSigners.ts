@@ -13,7 +13,7 @@ import { toAccount } from "viem/accounts"
 import { encodeSliceWalletWebAuthnSignerData } from "./protocol/devicePermission"
 import {
   type SliceKernelModularSigner,
-  sliceKernelWeightedP256SignerAddress,
+  sliceKernelCosignedCheckoutSignerAddress,
   sliceWalletKernelAddresses
 } from "./protocol/index"
 import { kernelDummyEcdsaSignature } from "./protocol/kernel"
@@ -44,7 +44,7 @@ const toEmptySignerAccount = (address: Address) =>
     }
   })
 
-export const encodeWeightedP256SignerData = ({
+export const encodeCosignedCheckoutSignerData = ({
   coSignerAddress,
   publicKey
 }: {
@@ -62,14 +62,14 @@ export const encodeWeightedP256SignerData = ({
   )
 }
 
-export const weightedP256DummySignature = concat([
+export const cosignedCheckoutDummySignature = concat([
   toHex(1n, { size: 32 }),
   toHex(1n, { size: 32 }),
   kernelDummyEcdsaSignature,
   toHex(1n, { size: 6 })
 ])
 
-export const toWeightedP256Signer = ({
+export const toCosignedCheckoutSigner = ({
   coSignerAddress,
   publicKey,
   signerId
@@ -79,9 +79,9 @@ export const toWeightedP256Signer = ({
   signerId: Address
 }): SliceKernelModularSigner => ({
   account: toEmptySignerAccount(signerId),
-  address: sliceKernelWeightedP256SignerAddress,
-  data: encodeWeightedP256SignerData({ coSignerAddress, publicKey }),
-  stubSignature: weightedP256DummySignature
+  address: sliceKernelCosignedCheckoutSignerAddress,
+  data: encodeCosignedCheckoutSignerData({ coSignerAddress, publicKey }),
+  stubSignature: cosignedCheckoutDummySignature
 })
 
 export const toSliceWalletWebAuthnSessionSigner = ({

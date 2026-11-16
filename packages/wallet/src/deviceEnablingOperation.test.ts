@@ -212,7 +212,10 @@ describe("a device passkey's enabling operation, as a relay reads it", () => {
         signature: envelope({
           packages: [
             policy,
-            { ...signer, module: sliceWalletKernelAddresses.weightedP256Signer }
+            {
+              ...signer,
+              module: sliceWalletKernelAddresses.cosignedCheckoutSigner
+            }
           ]
         })
       }
@@ -433,7 +436,10 @@ describe("the public wallet bundler's admission", () => {
       envelope({
         packages: [
           policy,
-          { ...signer, module: sliceWalletKernelAddresses.weightedP256Signer }
+          {
+            ...signer,
+            module: sliceWalletKernelAddresses.cosignedCheckoutSigner
+          }
         ]
       }),
       envelope({ installNonce: 0n }),
@@ -603,7 +609,7 @@ describe("simulating a device's enabling operation", () => {
 
   test("stubs the permission's signer and keeps the root's check", () => {
     expect(getSliceWalletSimulationValidatorAddresses(nonce)).toEqual([
-      sliceWalletKernelAddresses.weightedP256Signer,
+      sliceWalletKernelAddresses.cosignedCheckoutSigner,
       sliceWalletKernelAddresses.webAuthnSigner
     ])
     expect(() =>

@@ -57,7 +57,7 @@ const session: SliceWalletFrameSession = {
 const bool = (value: boolean) =>
   encodeAbiParameters([{ type: "bool" }], [value])
 const storageAbi = parseAbi([
-  "function weightedP256Storage(bytes32 id,address kernel) view returns (uint256 sessionX,uint256 sessionY,address coSigner,bool initialized)"
+  "function configuration(bytes32 id,address kernel) view returns (uint256 sessionX,uint256 sessionY,address coSigner,bool initialized)"
 ])
 const signerStorage = (values: readonly [bigint, bigint, Address, boolean]) =>
   encodeAbiParameters(
@@ -128,7 +128,7 @@ describe("installed checkout permission", () => {
     const modules = [
       manifest.contracts.scopedCallPolicy.address,
       manifest.contracts.timestampPolicy.address,
-      manifest.contracts.weightedP256Signer.address
+      manifest.contracts.cosignedCheckoutSigner.address
     ]
     for (const [index, call] of decoded.args[0].slice(0, 3).entries()) {
       expect(call.target.toLowerCase()).toBe(account.toLowerCase())
@@ -144,7 +144,7 @@ describe("installed checkout permission", () => {
       expect(read.args[2]).toBe(session.permissionId)
     }
     expect(decoded.args[0][3].target.toLowerCase()).toBe(
-      manifest.contracts.weightedP256Signer.address.toLowerCase()
+      manifest.contracts.cosignedCheckoutSigner.address.toLowerCase()
     )
     const signer = decodeFunctionData({
       abi: storageAbi,

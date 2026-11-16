@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Address, Hex } from "viem"
-import { hashSliceWalletWeightedP256Proposal } from "./p256Server"
+import { hashSliceWalletCheckoutProposal } from "./p256Server"
 
 const proposal = {
   account: "0x1111111111111111111111111111111111111111" as Address,
@@ -11,16 +11,16 @@ const proposal = {
   validUntil: 2_000_000_000
 }
 
-describe("weighted P-256 proposal fingerprint", () => {
+describe("checkout proposal fingerprint", () => {
   test("matches a stable regression vector", () => {
-    // The domain uses the current manifest's deterministic WeightedP256Signer.
-    expect(hashSliceWalletWeightedP256Proposal(proposal)).toBe(
-      "0xc0a42e1c690114dcb638d0ab28f0b622908577e256a8d829b3e15eeab48e0b69"
+    // The domain uses the current manifest's deterministic CosignedCheckoutSigner.
+    expect(hashSliceWalletCheckoutProposal(proposal)).toBe(
+      "0x63394d4fb911849eec961c2ae5744bba64c57d5f97eb754512157feec2156ffb"
     )
   })
 
   test("changes when any authorization field changes", () => {
-    const fingerprint = hashSliceWalletWeightedP256Proposal(proposal)
+    const fingerprint = hashSliceWalletCheckoutProposal(proposal)
     const mutations = [
       {
         ...proposal,
@@ -34,9 +34,7 @@ describe("weighted P-256 proposal fingerprint", () => {
     ]
 
     for (const mutation of mutations) {
-      expect(hashSliceWalletWeightedP256Proposal(mutation)).not.toBe(
-        fingerprint
-      )
+      expect(hashSliceWalletCheckoutProposal(mutation)).not.toBe(fingerprint)
     }
   })
 })

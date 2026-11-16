@@ -521,7 +521,7 @@ describe("no permission but a device passkey's signs messages for the account", 
     )
   })
 
-  test("checkout grants refuse signatures through their signer, WeightedP256Signer", () => {
+  test("checkout grants refuse signatures through their signer, CosignedCheckoutSigner", () => {
     // Their policies let signatures through; the guard leaves them to the signer.
     expect(
       walletPermissionPoliciesRefuseSignatures(
@@ -540,7 +540,7 @@ describe("no permission but a device passkey's signs messages for the account", 
       signerId
     })
     expect(modules.at(-1)?.address).toBe(
-      manifest.contracts.weightedP256Signer.address
+      manifest.contracts.cosignedCheckoutSigner.address
     )
   })
 

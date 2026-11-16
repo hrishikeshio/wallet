@@ -6,7 +6,7 @@ import { decodeErc7579WalletCalls } from "./protocol/calls"
 import { sliceWalletEntryPoint } from "./protocol/constants"
 import { validateSliceWalletCheckoutSessionCalls } from "./protocol/execution/commerce/checkout"
 import { hashSliceWalletCoSignRequest } from "./protocol/frame/messages"
-import { hashSliceWalletWeightedP256Proposal } from "./protocol/p256Server"
+import { hashSliceWalletCheckoutProposal } from "./protocol/p256Server"
 import type { SliceWalletFrameSession } from "./protocol/types/frame"
 import type {
   SliceWalletFrameRequest,
@@ -59,7 +59,7 @@ export const createSliceWalletCheckoutSigner = ({
       throw new Error("Checkout validity is outside the wallet session.")
     }
     validateCheckoutCalls(decodeScopedCalls(params.callData), session)
-    const proposalHash = hashSliceWalletWeightedP256Proposal({
+    const proposalHash = hashSliceWalletCheckoutProposal({
       account: session.account,
       callData: params.callData,
       chainId: session.chainId,
@@ -121,7 +121,7 @@ export const createSliceWalletCheckoutSigner = ({
         signature: "0x"
       }
     })
-    const proposalHash = hashSliceWalletWeightedP256Proposal({
+    const proposalHash = hashSliceWalletCheckoutProposal({
       account: session.account,
       callData: params.userOperation.callData,
       chainId: session.chainId,

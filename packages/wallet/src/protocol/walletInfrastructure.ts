@@ -102,7 +102,7 @@ const walletContractFunctionSignatures = [
   "validationInfo(bytes21)",
   "webAuthnSignerStorage(bytes32,address)",
   "webAuthnValidatorStorage(address)",
-  "weightedP256Storage(bytes32,address)",
+  "configuration(bytes32,address)",
   "weightedStorage(bytes32,address)",
   "withdrawStake(address,address)"
 ] as const

@@ -607,7 +607,7 @@ export const walletPermissionPoliciesRefuseSignatures = (
 
 /**
  * Refuses a grant whose key could sign messages for the account. A checkout
- * grant's signer, WeightedP256Signer, answers no ERC-1271 request, so its
+ * grant's signer, CosignedCheckoutSigner, answers no ERC-1271 request, so its
  * policies need not refuse them; every other grant's must.
  */
 export const assertWalletPermissionSignsNoMessages = ({

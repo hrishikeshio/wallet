@@ -10,7 +10,7 @@ import {
 } from "../frame/messages"
 import {
   getSliceWalletP256SignerId,
-  hashSliceWalletWeightedP256Proposal,
+  hashSliceWalletCheckoutProposal,
   verifySliceWalletP256
 } from "../p256Server"
 import {
@@ -205,7 +205,7 @@ export const getSliceWalletExecutionCoSignProofHashes = ({
   windowStart: number
   userOperationHash: Hex
 }) => {
-  const proposalHash = hashSliceWalletWeightedP256Proposal({
+  const proposalHash = hashSliceWalletCheckoutProposal({
     account: session.account,
     callData,
     chainId: session.chainId,

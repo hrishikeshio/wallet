@@ -44,7 +44,7 @@ const getP256Coordinates = (publicKey: Hex) => {
 }
 
 const checkoutSignerStorageAbi = parseAbi([
-  "function weightedP256Storage(bytes32 id,address kernel) view returns (uint256 sessionX,uint256 sessionY,address coSigner,bool initialized)"
+  "function configuration(bytes32 id,address kernel) view returns (uint256 sessionX,uint256 sessionY,address coSigner,bool initialized)"
 ])
 
 const createPermissionData = (
@@ -60,7 +60,7 @@ const createPermissionData = (
   const signer =
     checkout !== undefined
       ? {
-          address: deployment.manifest.contracts.weightedP256Signer.address,
+          address: deployment.manifest.contracts.cosignedCheckoutSigner.address,
           data: encodeAbiParameters(
             [
               { name: "x", type: "uint256" },
@@ -467,7 +467,7 @@ export const isSliceWalletCheckoutPermissionInstalled = async ({
             pad(permission.id, { dir: "right", size: 32 }),
             session.account
           ],
-          functionName: "weightedP256Storage"
+          functionName: "configuration"
         }
       ]
     })

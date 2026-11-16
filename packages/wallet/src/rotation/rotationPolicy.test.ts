@@ -74,7 +74,7 @@ const session: SliceKernelPermissionData = {
   ],
   signer: {
     ...device.signer,
-    address: sliceWalletKernelAddresses.weightedP256Signer
+    address: sliceWalletKernelAddresses.cosignedCheckoutSigner
   }
 }
 

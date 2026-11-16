@@ -12,7 +12,7 @@ import {
   slice,
   toHex
 } from "viem"
-import { sliceKernelWeightedP256SignerAddress } from "./execution/utils/sliceKernelAddresses"
+import { sliceKernelCosignedCheckoutSignerAddress } from "./execution/utils/sliceKernelAddresses"
 
 const p256Order =
   0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
@@ -118,7 +118,7 @@ export const verifySliceWalletP256 = async ({
   )
 }
 
-const weightedP256ProposalTypes = {
+const checkoutProposalTypes = {
   Proposal: [
     { name: "account", type: "address" },
     { name: "id", type: "bytes32" },
@@ -128,14 +128,14 @@ const weightedP256ProposalTypes = {
   ]
 } as const
 
-const weightedP256CoSignTypes = {
+const checkoutCoSignTypes = {
   CoSign: [
     { name: "userOperationHash", type: "bytes32" },
     { name: "validUntil", type: "uint48" }
   ]
 } as const
 
-export const hashSliceWalletWeightedP256Proposal = ({
+export const hashSliceWalletCheckoutProposal = ({
   account,
   callData,
   chainId,
@@ -153,8 +153,8 @@ export const hashSliceWalletWeightedP256Proposal = ({
   hashTypedData({
     domain: {
       chainId,
-      name: "WeightedP256Signer",
-      verifyingContract: sliceKernelWeightedP256SignerAddress,
+      name: "CosignedCheckoutSigner",
+      verifyingContract: sliceKernelCosignedCheckoutSignerAddress,
       version: "0.0.1"
     },
     message: {
@@ -165,10 +165,10 @@ export const hashSliceWalletWeightedP256Proposal = ({
       validUntil
     },
     primaryType: "Proposal",
-    types: weightedP256ProposalTypes
+    types: checkoutProposalTypes
   })
 
-export const hashSliceWalletWeightedP256CoSign = ({
+export const hashSliceWalletCheckoutCoSign = ({
   chainId,
   userOperationHash,
   validUntil
@@ -180,13 +180,13 @@ export const hashSliceWalletWeightedP256CoSign = ({
   hashTypedData({
     domain: {
       chainId,
-      name: "WeightedP256Signer",
-      verifyingContract: sliceKernelWeightedP256SignerAddress,
+      name: "CosignedCheckoutSigner",
+      verifyingContract: sliceKernelCosignedCheckoutSignerAddress,
       version: "0.0.1"
     },
     message: { userOperationHash, validUntil },
     primaryType: "CoSign",
-    types: weightedP256CoSignTypes
+    types: checkoutCoSignTypes
   })
 
 export const normalizeSliceWalletP256Scalars = normalizeP256Scalars

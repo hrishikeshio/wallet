@@ -137,8 +137,8 @@ import {
   toWalletPermissionPolicies
 } from "../../src/protocol/index"
 import {
-  hashSliceWalletWeightedP256CoSign,
-  hashSliceWalletWeightedP256Proposal
+  hashSliceWalletCheckoutCoSign,
+  hashSliceWalletCheckoutProposal
 } from "../../src/protocol/server"
 import type { SliceWalletProtocolValue } from "../../src/protocol/types/frame"
 import type { SliceKernelPermission } from "../../src/protocol/types/kernel"
@@ -880,7 +880,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     300_000
   )
 
-  it("estimates WeightedP256Signer operations and enforces their call policy", async () => {
+  it("estimates CosignedCheckoutSigner operations and enforces their call policy", async () => {
     const publicClient = createForkPublicClient()
     const {
       account: rootAccount,
@@ -944,7 +944,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       nonce: bigint
       sender: Address
     }) =>
-      hashSliceWalletWeightedP256Proposal({
+      hashSliceWalletCheckoutProposal({
         account: sender,
         callData,
         chainId: forkChain.id,
@@ -1001,7 +1001,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           const proposalHash = getProposal(input.userOperation)
           return {
             coSignature: await coSigner.sign({
-              hash: hashSliceWalletWeightedP256CoSign({
+              hash: hashSliceWalletCheckoutCoSign({
                 chainId: forkChain.id,
                 userOperationHash,
                 validUntil: input.validUntil

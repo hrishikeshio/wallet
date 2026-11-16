@@ -17,10 +17,7 @@ import {
   sliceWalletDevelopmentChainIds,
   sliceWalletSupportedChainIds
 } from "./chains"
-import {
-  sliceKernelSlicerRegistryPolicyAddress,
-  sliceKernelWeightedP256SignerAddress
-} from "./execution/utils/sliceKernelAddresses"
+import { sliceKernelSlicerRegistryPolicyAddress } from "./execution/utils/sliceKernelAddresses"
 import { withDeAdmittedChain } from "./test/deAdmittedChain"
 
 describe("Slice Wallet chain manifest", () => {
@@ -136,7 +133,7 @@ describe("Slice Wallet chain manifest", () => {
     } as const
     const baseOnlyContracts = {
       slicerRegistryPolicy: sliceKernelSlicerRegistryPolicyAddress,
-      weightedP256Signer: sliceKernelWeightedP256SignerAddress
+      weightedP256Signer: base.contracts.weightedP256Signer.address
     } as const
     expect(baseOnlyContracts).toEqual({
       slicerRegistryPolicy: "0x20Cc5bF73f9276Bc520395958E45a3D41B299420",
