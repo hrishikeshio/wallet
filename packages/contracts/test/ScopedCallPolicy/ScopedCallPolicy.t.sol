@@ -69,6 +69,39 @@ contract ScopedCallPolicyTest is Test {
         assertEq(uint8(policy.status(id, address(this))), 1);
     }
 
+    /// @dev A call to the account reaches its own configuration, and a delegatecall to any target
+    ///      runs any code as the account: no rule may grant either.
+    function testRulesNamingTheAccountOrDelegatecallingAnyTargetAreRefused() public {
+        bytes32 id = bytes32(bytes4(0x44444444));
+        Permission[] memory rules = new Permission[](1);
+        rules[0] = Permission(CallType.wrap(0), address(this), bytes4(0x11223344), 0, new ParamRule[](0));
+        vm.expectRevert(ScopedCallPolicy.AccountTargetNotAllowed.selector);
+        policy.onInstall(bytes.concat(id, abi.encode(rules)));
+        rules[0] = Permission(CallType.wrap(0xFF), address(0), bytes4(0x11223344), 0, new ParamRule[](0));
+        vm.expectRevert(ScopedCallPolicy.WildcardDelegateCallNotAllowed.selector);
+        policy.onInstall(bytes.concat(id, abi.encode(rules)));
+        rules[0] = Permission(CallType.wrap(0xFF), address(recipient), bytes4(0x11223344), 0, new ParamRule[](0));
+        policy.onInstall(bytes.concat(id, abi.encode(rules)));
+        assertEq(uint8(policy.status(id, address(this))), 1);
+    }
+
+    /// @dev A wildcard-target rule matches every target except the account itself.
+    function testWildcardRulesCannotReachTheAccount() public {
+        bytes32 id = bytes32(bytes4(0x55555555));
+        Permission[] memory rules = new Permission[](1);
+        rules[0] = Permission(CallType.wrap(0), address(0), bytes4(0x11223344), 0, new ParamRule[](0));
+        policy.onInstall(bytes.concat(id, abi.encode(rules)));
+        bytes memory call = abi.encodeWithSelector(bytes4(0x11223344), uint256(1));
+        policy.checkUserOpPolicy(id, _op(0, abi.encodePacked(address(recipient), uint256(0), call)));
+        vm.expectRevert(ScopedCallPolicy.AccountTargetNotAllowed.selector);
+        policy.checkUserOpPolicy(id, _op(0, abi.encodePacked(address(this), uint256(0), call)));
+        Execution[] memory batch = new Execution[](2);
+        batch[0] = Execution(address(recipient), 0, call);
+        batch[1] = Execution(address(this), 0, call);
+        vm.expectRevert(ScopedCallPolicy.AccountTargetNotAllowed.selector);
+        policy.checkUserOpPolicy(id, _op(bytes32(uint256(1) << 248), abi.encode(batch)));
+    }
+
     /// @dev One rule with one ONE_OF parameter rule of `params` values: 8 + `params` words.
     function _oneOf(uint256 params) private view returns (Permission[] memory rules) {
         ParamRule[] memory paramRules = new ParamRule[](1);

@@ -99,7 +99,12 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   authorizes only empty calldata, so a native-transfer rule can't reach a
   contract's fallback with data. A rule over 127 words is refused at install
   to stay in associated storage (see [Development](#development)), and installs
-  and removals emit the rules.
+  and removals emit the rules. No rule may name the account itself or
+  delegatecall a wildcard target, and no call to the account passes, through a
+  wildcard rule either: a call to the account reaches its configuration
+  (`installModule`, `setRoot`) and a delegatecall to any target runs any code as
+  the account. Rules for the account's modules (recovery calls
+  `WeightedValidator` directly) stay the builder's to refuse.
 - `ParentExecutor`: the configured parent executes through a child's installed
   executor, including changes to the child's owners. Install data is
   `abi.encode(parent, removals)`: the child's removal count, zero in a creation

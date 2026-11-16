@@ -4,8 +4,9 @@
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/00746ff559ada1c730d0a860287c3f3b0dec31e4/policies/call-policy/src/CallPolicy.sol
 // Changes: unwrap Kernel v4's executeUserOp selector before checking execute;
 // bound ABI decoding, reject inactive IDs/unsupported modes, and reserve selector zero
-// for empty calldata; refuse rules too large for the account's associated storage; emit
-// install and removal events. Storage and nonzero-selector call rules stay upstream's.
+// for empty calldata; refuse rules too large for the account's associated storage, rules
+// naming the account, wildcard delegatecall rules and calls to the account; emit install
+// and removal events. Storage and nonzero-selector call rules stay upstream's.
 // The upstream entrypoint is not virtual, so this adaptation cannot inherit it.
 pragma solidity ^0.8.0;
 
@@ -59,6 +60,8 @@ contract ScopedCallPolicy is PolicyBase {
     error CallViolatesParamRule();
     error CallViolatesValueRule();
     error PermissionTooLarge();
+    error AccountTargetNotAllowed();
+    error WildcardDelegateCallNotAllowed();
 
     mapping(address => uint256) public usedIds;
     mapping(bytes32 id => mapping(address => Status)) public status;
@@ -156,6 +159,8 @@ contract ScopedCallPolicy is PolicyBase {
         bytes calldata data,
         uint256 value
     ) internal returns (bool) {
+        // Install refuses rules naming the account; this also keeps wildcard rules off it.
+        if (target == wallet) revert AccountTargetNotAllowed();
         if (data.length != 0 && (data.length < 4 || bytes4(data[0:4]) == bytes4(0))) {
             revert InvalidCallData();
         }
@@ -230,6 +235,12 @@ contract ScopedCallPolicy is PolicyBase {
                 revert InvalidCallType();
             }
             if (permissions[i].selector == bytes4(0) && permissions[i].rules.length != 0) revert InvalidCallData();
+            // A call to the account reaches its own configuration (installModule, setRoot), and a
+            // delegatecall to any target runs any code as the account: either is root authority.
+            if (permissions[i].target == msg.sender) revert AccountTargetNotAllowed();
+            if (permissions[i].callType == CALLTYPE_DELEGATECALL && permissions[i].target == address(0)) {
+                revert WildcardDelegateCallNotAllowed();
+            }
             // Each (call type, target, selector) has one rule.
             bytes32 permissionHash =
                 keccak256(abi.encodePacked(permissions[i].callType, permissions[i].target, permissions[i].selector));
