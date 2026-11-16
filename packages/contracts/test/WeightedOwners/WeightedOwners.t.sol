@@ -151,6 +151,177 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         assertEq(signer.checkSignature(ID, address(0), HASH, approvals[3]), valid ? MAGIC : INVALID);
     }
 
+    /// @dev Only the canonical encoding installs: three-field data without a salt, trailing bytes
+    ///      and reordered tails are refused by both modules, and data shorter than four head words
+    ///      or with dirty bits reverts in decoding.
+    function testOnlyCanonicalInstallDataInstalls() public {
+        address[] memory owners = new address[](2);
+        uint24[] memory weights = new uint24[](2);
+        owners[0] = _owner(ALICE, 0);
+        owners[1] = _owner(BOB, 0);
+        weights[0] = 1;
+        weights[1] = 1;
+        bytes[] memory refused = new bytes[](3);
+        refused[0] = abi.encode(owners, weights, uint24(1));
+        refused[1] = bytes.concat(abi.encode(owners, weights, uint24(2), bytes32(0)), hex"deadbeef");
+        // The weights' tail before the owners'.
+        refused[2] = abi.encode(
+            uint256(0xe0),
+            uint256(0x80),
+            uint256(2),
+            bytes32(0),
+            uint256(2),
+            uint256(1),
+            uint256(1),
+            uint256(2),
+            owners[0],
+            owners[1]
+        );
+        for (uint256 i; i < refused.length; i++) {
+            vm.expectRevert(WeightedValidator.NonCanonicalConfiguration.selector);
+            validator.onInstall(refused[i]);
+            vm.expectRevert(WeightedSigner.NonCanonicalConfiguration.selector);
+            signer.onInstall(bytes.concat(ID, refused[i]));
+        }
+        vm.expectRevert();
+        validator.onInstall(abi.encode(uint256(0x60), uint256(0x60), uint256(1)));
+        vm.expectRevert();
+        validator.onInstall(
+            abi.encode(
+                uint256(0x80), uint256(0xc0), uint256(1), bytes32(0), uint256(1), owners[0], uint256(1), 1 | (1 << 24)
+            )
+        );
+        bytes memory canonical = abi.encode(owners, weights, uint24(2), bytes32(0));
+        validator.onInstall(canonical);
+        signer.onInstall(bytes.concat(ID, canonical));
+        assertEq(validator.configurationHash(address(this)), keccak256(canonical));
+        assertEq(signer.configurationHash(ID, address(this)), keccak256(canonical));
+    }
+
+    /// @dev Under one salt, every kind of owner change voids ALICE's approvals of all four kinds
+    ///      on both modules, though she alone reaches the threshold afterwards: a lowered
+    ///      threshold, a raised weight, the same owners in another order, a removed owner.
+    function testEveryOwnerChangeVoidsEarlierApprovals() public {
+        address[] memory owners = new address[](2);
+        uint24[] memory weights = new uint24[](2);
+        owners[0] = _owner(ALICE, 0);
+        owners[1] = _owner(BOB, 0);
+        weights[0] = 1;
+        weights[1] = 1;
+        bytes memory twoOfTwo = abi.encode(owners, weights, uint24(2), bytes32(0));
+        bytes[] memory changes = new bytes[](4);
+        changes[0] = abi.encode(owners, weights, uint24(1), bytes32(0));
+        weights[0] = 2;
+        changes[1] = abi.encode(owners, weights, uint24(2), bytes32(0));
+        weights[0] = 1;
+        (owners[0], owners[1]) = (owners[1], owners[0]);
+        changes[2] = abi.encode(owners, weights, uint24(1), bytes32(0));
+        changes[3] = _config(ALICE, 0);
+
+        validator.onInstall(twoOfTwo);
+        signer.onInstall(bytes.concat(ID, twoOfTwo));
+        bytes[4] memory earlier = _approvalsUnder(keccak256(twoOfTwo));
+        for (uint256 i; i < changes.length; i++) {
+            validator.onUninstall("");
+            signer.onUninstall(bytes.concat(ID));
+            validator.onInstall(changes[i]);
+            signer.onInstall(bytes.concat(ID, changes[i]));
+            _assertApprovals(earlier, false);
+            _assertApprovals(_approvalsUnder(keccak256(changes[i])), true);
+        }
+    }
+
+    /// @dev After a threshold is raised, a split approval mixing configurations is refused either
+    ///      way round (an earlier proposal with a current final approval, or the reverse), on both
+    ///      modules and in both domains.
+    function testSplitApprovalsCannotMixConfigurations() public {
+        bytes memory alone = _config(ALICE, 0);
+        bytes memory twoFactor = _aliceAndBobKeys(2, bytes32(uint256(7)));
+        validator.onInstall(alone);
+        signer.onInstall(bytes.concat(ID, alone));
+        validator.onUninstall("");
+        signer.onUninstall(bytes.concat(ID));
+        validator.onInstall(twoFactor);
+        signer.onInstall(bytes.concat(ID, twoFactor));
+        PackedUserOperation memory op = _op(address(this), 0, "", hex"12345678");
+        bytes32 earlier = keccak256(alone);
+        bytes32 current = keccak256(twoFactor);
+        for (uint256 replayable; replayable < 2; replayable++) {
+            op.nonce = replayable == 0 ? 0 : uint256(0x40) << 248;
+            for (uint256 module; module < 2; module++) {
+                assertFalse(_acceptsSplit(module == 1, op, earlier, current));
+                assertFalse(_acceptsSplit(module == 1, op, current, earlier));
+                assertTrue(_acceptsSplit(module == 1, op, current, current));
+            }
+        }
+    }
+
+    /// @dev Whether a module accepts BOB's proposal under `proposalUnder` with ALICE's final
+    ///      approval under `finalUnder`.
+    function _acceptsSplit(bool permission, PackedUserOperation memory op, bytes32 proposalUnder, bytes32 finalUnder)
+        private
+        returns (bool)
+    {
+        address target = permission ? address(signer) : address(validator);
+        op.signature = bytes.concat(
+            _approval(BOB, 0, _proposal(target, permission, op, permission ? ID : bytes32(0), proposalUnder)),
+            _approval(ALICE, 0, _finalDigest(target, permission, HASH, op.nonce, finalUnder))
+        );
+        (bool ok, bytes memory result) = permission
+            ? target.call(abi.encodeCall(WeightedSigner.checkUserOpSignature, (ID, op, HASH)))
+            : target.call(abi.encodeCall(WeightedValidator.validateUserOp, (op, HASH)));
+        return ok && abi.decode(result, (uint256)) == 0;
+    }
+
+    /// @dev A chain-bound approval never serves a replayable operation, nor the reverse, and a
+    ///      replayable one holds on any chain.
+    function testChainBoundAndReplayableApprovalsDoNotCross() public {
+        bytes memory alone = _config(ALICE, 0);
+        validator.onInstall(alone);
+        uint256 replayable = uint256(0x40) << 248;
+        bytes memory bound = _one(ALICE, 0, _finalDigest(address(validator), false, HASH, 0, keccak256(alone)));
+        bytes memory anyChain =
+            _one(ALICE, 0, _finalDigest(address(validator), false, HASH, replayable, keccak256(alone)));
+        PackedUserOperation memory op = _op(address(this), 0, "", hex"12345678");
+        op.signature = anyChain;
+        assertEq(validator.validateUserOp(op, HASH), 1);
+        op.nonce = replayable;
+        op.signature = bound;
+        assertEq(validator.validateUserOp(op, HASH), 1);
+        op.signature = anyChain;
+        assertEq(validator.validateUserOp(op, HASH), 0);
+        vm.chainId(999);
+        assertEq(validator.validateUserOp(op, HASH), 0);
+    }
+
+    /// @dev Two permission ids holding the same data: a permission's final operation approval
+    ///      names no id, as upstream's, and Kernel separates them through the operation hash,
+    ///      whose nonce carries the id; message approvals carry the id themselves.
+    function testPermissionIdsShareFinalApprovalsOnlyThroughTheOperationHash() public {
+        bytes memory alone = _config(ALICE, 0);
+        bytes32 other = bytes32(bytes4(0x00000002));
+        signer.onInstall(bytes.concat(ID, alone));
+        signer.onInstall(bytes.concat(other, alone));
+        PackedUserOperation memory op = _op(address(this), 0, "", hex"12345678");
+        op.signature = _one(ALICE, 0, _finalDigest(address(signer), true, HASH, 0, keccak256(alone)));
+        assertEq(signer.checkUserOpSignature(ID, op, HASH), 0);
+        assertEq(signer.checkUserOpSignature(other, op, HASH), 0);
+        bytes memory message = _one(ALICE, 0, _permissionMessage(ID, HASH, keccak256(alone)));
+        assertEq(signer.checkSignature(ID, address(0), HASH, message), MAGIC);
+        assertEq(signer.checkSignature(other, address(0), HASH, message), INVALID);
+    }
+
+    /// @dev ALICE and BOB, both ECDSA keys, at weight 1 each, under `threshold` and `salt`.
+    function _aliceAndBobKeys(uint24 threshold, bytes32 salt) private pure returns (bytes memory) {
+        address[] memory owners = new address[](2);
+        uint24[] memory weights = new uint24[](2);
+        owners[0] = _owner(ALICE, 0);
+        owners[1] = _owner(BOB, 0);
+        weights[0] = 1;
+        weights[1] = 1;
+        return abi.encode(owners, weights, threshold, salt);
+    }
+
     /// @dev The configuration hash is the install data's: byte-identical data, here on another
     ///      account as on another chain, accepts the same approvals, and reinstalling it after an
     ///      uninstall brings earlier approvals back. Callers pick a new salt for each change.

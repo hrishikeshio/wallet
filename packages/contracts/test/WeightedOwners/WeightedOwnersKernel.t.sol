@@ -161,6 +161,118 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         );
     }
 
+    /// @dev Moving the root back to byte-identical data brings back what was signed under it:
+    ///      a replayable rotation never sent and an install approval never handed in, both
+    ///      refused while 2FA held, count again. This is why every change takes a new salt.
+    function testIdenticalRootDataBringsEarlierApprovalsBack() public {
+        _returnToFirstRoot(true);
+    }
+
+    /// @dev The same return under a new salt keeps them refused.
+    function testANewSaltKeepsEarlierApprovalsRefused() public {
+        _returnToFirstRoot(false);
+    }
+
+    function _returnToFirstRoot(bool sameBytes) private {
+        kernelFactory.deploy(packages, 0);
+        bytes32 first = _configHash(BOB, 1);
+        PackedUserOperation memory unsent =
+            _op(account, _rootNonce(0, true), "", _rotation(_config(ALICE, 0, bytes32(uint256(99)))));
+        unsent.signature = _rootSignature(unsent, BOB, 1, first);
+        bytes4 second = 0xa1100002;
+        KernelInstall[] memory installs = new KernelInstall[](2);
+        installs[0] = _policyInstall(second, packages[1].module, "");
+        installs[1] = _signerInstall(second, address(signer), _config(ALICE, 0));
+        uint256 installNonce = uint256(0xD3) << 64;
+        bytes memory unused = _approval(BOB, 1, _rootMessage(_installDigest(account, installNonce, installs), first));
+
+        bytes memory twoFactor = _bobAndCarol(bytes32(uint256(1)));
+        PackedUserOperation memory op = _op(account, 0, "", _rotation(twoFactor));
+        op.signature = _rootSignature(op, BOB, 1, first);
+        _submit(op);
+        vm.expectRevert();
+        _submit(unsent);
+        assertFalse(_handIn(installNonce, installs, unused));
+
+        bytes memory back = sameBytes ? _config(BOB, 1) : _config(BOB, 1, bytes32(uint256(2)));
+        op = _op(account, 1, "", _rotation(back));
+        op.signature = _two(
+            BOB,
+            1,
+            CAROL,
+            2,
+            _proposal(address(validator), false, op, 0, keccak256(twoFactor)),
+            _finalDigest(address(validator), false, _signingHash(op), op.nonce, keccak256(twoFactor))
+        );
+        _submit(op);
+        assertEq(validator.configurationHash(account), keccak256(back));
+
+        uint256 snapshot = vm.snapshotState();
+        assertEq(_handIn(installNonce, installs, unused), sameBytes);
+        vm.revertToState(snapshot);
+        if (!sameBytes) vm.expectRevert();
+        _submit(unsent);
+        (uint24 aliceWeight,) = validator.guardian(_owner(ALICE, 0), account);
+        assertEq(aliceWeight, sameBytes ? 1 : 0);
+    }
+
+    /// @dev Enable mode installing a three-owner WeightedSigner permission reads and writes only
+    ///      storage associated with the account, in both modules.
+    function testEnableModeOfAWeightedPermissionUsesOnlyAccountAssociatedStorage() public {
+        kernelFactory.deploy(packages, 0);
+        bytes4 second = 0xa1100002;
+        KernelInstall[] memory installs = new KernelInstall[](2);
+        installs[0] = _policyInstall(second, packages[1].module, "");
+        installs[1] = _signerInstall(second, address(signer), _threeKeys());
+        PackedUserOperation memory op =
+            _op(account, ENABLE_MODE << 248 | _permissionNonce(second, 0, false), "", _record());
+        bytes memory rootApproval =
+            _one(BOB, 1, _rootMessage(_installDigest(account, 0, installs), _configHash(BOB, 1)));
+        bytes32 configuration = keccak256(_threeKeys());
+        uint256 proposer = _owner(ALICE, 0) < _owner(BOB, 0) ? BOB : ALICE;
+        bytes memory approvals = bytes.concat(
+            _approval(proposer, 0, _proposal(address(signer), true, op, bytes32(second), configuration)),
+            _approval(CAROL, 0, _finalDigest(address(signer), true, _signingHash(op), op.nonce, configuration))
+        );
+        op.signature = _enableSignature(0, installs, rootApproval, _permissionSignature(1, approvals));
+        uint256 snapshot = vm.snapshotState();
+        Vm.DebugStep[] memory steps = _traceValidation(op);
+        for (uint256 i; i < 2; i++) {
+            Erc7562Trace.Report memory report =
+                Erc7562Trace.inspect(steps, account, i == 0 ? address(signer) : address(validator));
+            assertGt(report.reads, 0);
+            assertFalse(report.touchedUnassociatedStorage);
+            assertFalse(report.usedBlockedOpcode);
+        }
+        vm.revertToState(snapshot);
+        _submit(op);
+        assertEq(recorder.callCount(), 1);
+    }
+
+    /// @dev BOB's passkey and CAROL's browser key at weight 1 each, 2-of-2, under `salt`.
+    function _bobAndCarol(bytes32 salt) private pure returns (bytes memory) {
+        address[] memory owners = new address[](2);
+        uint24[] memory weights = new uint24[](2);
+        owners[0] = _owner(BOB, 1);
+        owners[1] = _owner(CAROL, 2);
+        weights[0] = 1;
+        weights[1] = 1;
+        return abi.encode(owners, weights, uint24(2), salt);
+    }
+
+    /// @dev ALICE, BOB and CAROL as ECDSA keys, 2-of-3, under a fixed salt.
+    function _threeKeys() private pure returns (bytes memory) {
+        address[] memory owners = new address[](3);
+        uint24[] memory weights = new uint24[](3);
+        owners[0] = _owner(ALICE, 0);
+        owners[1] = _owner(BOB, 0);
+        owners[2] = _owner(CAROL, 0);
+        weights[0] = 1;
+        weights[1] = 1;
+        weights[2] = 1;
+        return abi.encode(owners, weights, uint24(2), bytes32(uint256(5)));
+    }
+
     function _handIn(uint256 installNonce, KernelInstall[] memory installs, bytes memory signature)
         private
         returns (bool ok)

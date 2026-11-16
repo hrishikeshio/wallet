@@ -3,9 +3,9 @@
 // a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61).
 // Changes: mixed-key approvals via the shared WeightedThresholdBase; every approval (operation,
 // message and install) bound to the configuration hash, a salted hash of the install data, in
-// place of upstream's configuration epoch; Slice module name/domain; uninstalling an empty
-// configuration is a no-op; ConfigurationInstalled and ConfigurationRemoved events. Storage
-// layout, weights and upstream's events stay upstream's.
+// place of upstream's configuration epoch, from canonically encoded data only; Slice module
+// name/domain; uninstalling an empty configuration is a no-op; ConfigurationInstalled and
+// ConfigurationRemoved events. Storage layout, weights and upstream's events stay upstream's.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/validators/WeightedECDSAValidator.sol
 // EntryPoint v0.9 only: the final approval uses the raw userOpHash.
 pragma solidity ^0.8.0;
@@ -60,6 +60,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     error ZeroWeight();
     error GuardianAlreadyEnabled();
     error ThresholdExceedsTotalWeight();
+    error NonCanonicalConfiguration();
 
     mapping(address kernel => WeightedValidatorStorage) public weightedStorage;
     mapping(address guardian => mapping(address kernel => GuardianStorage)) public guardian;
@@ -98,10 +99,15 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     function onInstall(bytes calldata _data) external payable override {
         if (_isInitialized(msg.sender)) revert AlreadyInitialized(msg.sender);
 
-        // The salt is read only through the hash.
-        (address[] memory _guardians, uint24[] memory _weights, uint24 _threshold,) =
+        (address[] memory _guardians, uint24[] memory _weights, uint24 _threshold, bytes32 _salt) =
             abi.decode(_data, (address[], uint24[], uint24, bytes32));
-        configurationHash[msg.sender] = keccak256(_data);
+        // Only the canonical encoding installs, so a configuration has one hash and unsalted or
+        // padded data is refused rather than installed under a hash nobody chose.
+        bytes32 configuration = keccak256(_data);
+        require(
+            keccak256(abi.encode(_guardians, _weights, _threshold, _salt)) == configuration, NonCanonicalConfiguration()
+        );
+        configurationHash[msg.sender] = configuration;
         require(_guardians.length == _weights.length, LengthMismatch());
         require(_guardians.length > 0, EmptyGuardians());
         require(_threshold > 0, ZeroThreshold());

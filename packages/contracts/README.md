@@ -51,8 +51,9 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   data, even the same owners under a new salt, voids every earlier approval, while
   every chain that installed the same data accepts the same approvals however it got
   there, so a chain synced straight to an account's latest configuration shares its
-  approvals. Reinstalling byte-identical data keeps them: whoever installs picks a new
-  salt for each change. Operation proposals don't cover gas or paymaster
+  approvals. Only the canonical encoding installs, so a configuration has one hash.
+  Reinstalling byte-identical data keeps approvals: whoever installs picks a new salt
+  for each change. Operation proposals don't cover gas or paymaster
   fields: the owner who gives the final approval chooses them, as in ZeroDev's
   weighted validator, so a fee change never sends the other owners back to approve.
   Uninstalling an empty configuration is a no-op, so recovery's fixed
