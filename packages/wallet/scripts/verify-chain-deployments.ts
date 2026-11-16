@@ -121,10 +121,14 @@ for (const [name, contract] of Object.entries(deployments.contracts)) {
   const observedHash =
     code === undefined || code === "0x" ? null : keccak256(code)
   observedRuntimeCodeHashes[name] = observedHash
-  const recordedHash =
+  const recordedHash: Hex | null | undefined =
     deployment.runtimeCodeHashes[
       name as keyof typeof deployment.runtimeCodeHashes
-    ] ?? null
+    ]
+  assert(
+    recordedHash !== undefined,
+    `${name} has no runtime entry in chain ${requestedChainId}'s facts.`
+  )
   // A contract the facts record no runtime for grants nothing on this chain,
   // whatever anyone deploys at its address (CREATE2 is permissionless): only
   // recorded runtimes must match the chain.

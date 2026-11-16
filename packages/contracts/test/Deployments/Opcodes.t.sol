@@ -44,6 +44,30 @@ contract OpcodesTest is Test {
         }
     }
 
+    /// @dev Constructors run on the chain too.
+    function testNoConstructorUsesAnOpcodeNewerThanCancun() public pure {
+        bytes[15] memory creations = [
+            type(AuthorizationRevocationRegistry).creationCode,
+            type(SlicerRegistryPolicy).creationCode,
+            type(TimelockPolicy).creationCode,
+            type(Erc6492BootstrapFactory).creationCode,
+            type(DelegationVerifier).creationCode,
+            type(DenySignaturePolicy).creationCode,
+            type(WeightedValidator).creationCode,
+            type(WeightedSigner).creationCode,
+            type(DomainSignaturePolicy).creationCode,
+            type(SpendingLimitHook).creationCode,
+            type(ParentExecutor).creationCode,
+            type(ScopedCallPolicy).creationCode,
+            type(GasPolicy).creationCode,
+            type(CosignedCheckoutSigner).creationCode,
+            type(Staker).creationCode
+        ];
+        for (uint256 i; i < creations.length; i++) {
+            assertFalse(_usesClz(creations[i]), vm.toString(i));
+        }
+    }
+
     function _usesClz(bytes memory code) private pure returns (bool) {
         for (uint256 i; i < code.length; i++) {
             uint8 op = uint8(code[i]);
