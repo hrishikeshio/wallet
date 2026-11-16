@@ -6,8 +6,9 @@ import {DelegationVerifier} from "../verification/DelegationVerifier.sol";
 import {DomainSignaturePolicy, SignatureDomain} from "./DomainSignaturePolicy.sol";
 
 /// @notice The ERC-8395 grants a permission may sign. Audiences and scopes are the keccak256 of their
-///         strings, as many as needed; an empty list, or one holding keccak256("*"), allows any.
-///         `maxSessionSeconds` bounds validUntil - validAfter, zero leaving only the permission's own expiry.
+///         strings, as many as needed; an empty list, or one holding keccak256("*"), allows any (so the
+///         literal scope "*" can't be listed alone). `maxSessionSeconds` bounds validUntil - validAfter,
+///         zero leaving only the permission's own expiry. `maxRequestValiditySeconds` must be at least 1.
 struct GrantLimits {
     bytes32[] audiences;
     bytes32[] scopes;
@@ -59,6 +60,8 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
     /// @dev Install data is abi.encode(uint48 validUntil, GrantLimits limits).
     function _policyOninstall(bytes32 id, bytes calldata data) internal override {
         (uint48 validUntil, GrantLimits memory config) = abi.decode(data, (uint48, GrantLimits));
+        // Grant verifiers refuse a zero request window, so a zero cap would sign nothing usable.
+        if (config.maxRequestValiditySeconds == 0) revert InvalidConfiguration();
         SignatureDomain[] memory grantDomain = new SignatureDomain[](1);
         grantDomain[0] = SignatureDomain(keccak256("ERC-8128 Delegation"), keccak256("1"), address(DELEGATION_VERIFIER));
         _configure(id, validUntil, grantDomain);
@@ -83,6 +86,7 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
         override
         returns (uint256)
     {
+        if (!_isWellFormed(sig)) return SIG_VALIDATION_FAILED_UINT;
         (bytes32 nestedTypeHash, bool replayable, bytes32[11] memory fields, bytes32[] memory entries) =
             abi.decode(sig, (bytes32, bool, bytes32[11], bytes32[]));
         (bool allowed, bytes32 audienceScopes) = _audienceScopes(id, entries);
@@ -142,16 +146,26 @@ contract GrantSignaturePolicy is DomainSignaturePolicy {
         return (true, keccak256(entryHashes));
     }
 
+    /// @dev Whether `sig` is exactly the slot's canonical ABI encoding, so decoding it can't revert: a
+    ///      malformed slot fails like a wrong signature.
+    function _isWellFormed(bytes calldata sig) private pure returns (bool) {
+        // nestedTypeHash, replayable, 11 fields, the entries' offset and length: 15 words.
+        if (sig.length < 480) return false;
+        if (uint256(bytes32(sig[32:64])) > 1 || uint256(bytes32(sig[416:448])) != 448) return false;
+        uint256 count = uint256(bytes32(sig[448:480]));
+        return count <= (sig.length - 480) / 32 && sig.length == 480 + 32 * count;
+    }
+
     /// @dev fields: issuer, delegate, id, epoch, validAfter, validUntil, maxRequestValiditySeconds,
-    ///      remainingDelegations, delegateProfile, requiredComponents, parentGrantHash.
+    ///      remainingDelegations, delegateProfile, requiredComponents, parentGrantHash. Every value is
+    ///      held to its EIP-712 type, as grant verifiers decode it, and a grant ends after it starts.
     function _withinLimits(bytes32 id, bytes32[11] memory fields) private view returns (bool) {
         Limits memory config = limits[id][msg.sender];
         uint256 validAfter = uint256(fields[4]);
         uint256 validUntil = uint256(fields[5]);
-        if (validUntil > configuration[id][msg.sender].validUntil) return false;
-        if (config.maxSessionSeconds != 0) {
-            if (validUntil < validAfter || validUntil - validAfter > config.maxSessionSeconds) return false;
-        }
+        if (uint256(fields[3]) > type(uint64).max || validAfter > type(uint64).max) return false;
+        if (validUntil <= validAfter || validUntil > configuration[id][msg.sender].validUntil) return false;
+        if (config.maxSessionSeconds != 0 && validUntil - validAfter > config.maxSessionSeconds) return false;
         return
             uint256(fields[6]) <= config.maxRequestValiditySeconds
                 && uint256(fields[7]) <= config.maxRemainingDelegations;

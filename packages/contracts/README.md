@@ -66,8 +66,12 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   install (`GrantLimits`): the audiences (websites) and scopes a grant may name,
   as many as needed and matched exactly, with an empty list or `"*"` allowing any;
   the longest session (`validUntil - validAfter`); the longest request window
-  (`maxRequestValiditySeconds`); and how far a grant may be passed on
-  (`remainingDelegations`). A grant never outlives the permission. The policy
+  (`maxRequestValiditySeconds`, at least 1, as grant verifiers require); and how
+  far a grant may be passed on (`remainingDelegations`). A grant ends after it
+  starts, never outlives the permission, and holds every value to its EIP-712
+  type. Limits change only by replacing the permission. A malformed slot fails
+  like a wrong signature. The policy limits nothing else in a grant (its
+  delegate, profile or required components). The policy
   slot carries the grant's EIP-712 words, strings as their hashes, and the policy
   rebuilds `DelegationVerifier.hashGrantStruct` from them, so the digest checked
   commits to every value it limits. It refuses other message types and every

@@ -164,7 +164,7 @@ const canonicalContracts = {
   },
   grantSignaturePolicy: {
     version: "1",
-    address: "0xf5D31e1679675502FE908ABa478f661a51be7c41"
+    address: "0x088C17B61D0ba618fFa7a5530cBD7d66a9118b88"
   }
 } as const
 const deployments = [
