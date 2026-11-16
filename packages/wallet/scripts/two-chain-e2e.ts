@@ -44,7 +44,15 @@ import {
   getKernelPermissionValidationId,
   kernelValidationInfoAbi
 } from "../src/protocol/kernel"
-import { createSliceWalletRegisteredKernelAccount } from "../src/rootValidator"
+import {
+  getSliceWalletRootConfigurationHash,
+  sliceWalletRootCreationSalt
+} from "../src/protocol/weightedRoot"
+import {
+  createSliceWalletLocalRootSigner,
+  createSliceWalletRegisteredKernelAccount
+} from "../src/rootValidator"
+import { assertTestPasskey } from "../src/test/passkeyApproval"
 import type { SliceWalletSignerFrameClient } from "../src/types/frame"
 
 const broadcaster = privateKeyToAccount(
@@ -53,6 +61,10 @@ const broadcaster = privateKeyToAccount(
 const recipient = "0x0000000000000000000000000000000000008128" as const
 const depositValue = 20_000_000_000_000_000n
 const rootKey = await generateSliceWalletP256KeyPair()
+const rootConfiguration = getSliceWalletRootConfigurationHash({
+  publicKey: rootKey.publicKeyHex,
+  salt: sliceWalletRootCreationSalt
+})
 const registeredRootCredential = {
   credentialIdHash:
     "0xa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" as const,
@@ -120,20 +132,22 @@ const results = await Promise.all(
         broadcaster.address
       )
     })
+    // The root's packed approvals, under the configuration the account is
+    // created with: the main passkey under the creation salt.
+    const rootSigner = createSliceWalletLocalRootSigner({
+      chainId,
+      client: publicClient,
+      publicKey: rootKey.publicKeyHex,
+      rootConfiguration,
+      sign: (challenge) =>
+        assertTestPasskey({ challenge, key: rootKey.privateKey })
+    })
     const account = await createSliceWalletRegisteredKernelAccount({
       chainId,
       client: publicClient,
       credential: registeredRootCredential,
       initConfig: recovery.initConfig,
-      rootSigner: (challenge) =>
-        encodeSliceWalletSyntheticWebAuthnSignature({
-          chainId,
-          challenge,
-          key: rootKey.privateKey,
-          origin: "http://localhost",
-          rpId: "localhost",
-          usePrecompiled: false
-        })
+      rootSigner
     })
     // Signatures carry the KernelFactory call, compressed through the
     // bootstrap factory, so they verify before the account is deployed.
@@ -266,14 +280,13 @@ const results = await Promise.all(
       client: publicClient,
       session
     })
-    const enableSignature = await encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId,
-      challenge: hashTypedData(enableTypedData),
-      key: rootKey.privateKey,
-      origin: "http://localhost",
-      rpId: "localhost",
-      usePrecompiled: false
-    })
+    // The root's approval of the enable digest, as Slice ID's permission
+    // ceremony signs it.
+    const enableSignature = await rootSigner(
+      hashTypedData(enableTypedData),
+      "typed_data",
+      { purpose: "typed_data", typedData: enableTypedData }
+    )
 
     const permissionAccount = await createSliceWalletPermissionAccount({
       accountIndex: 0n,
@@ -336,24 +349,23 @@ const results = await Promise.all(
       primaryType: "PersonalSign",
       types: { PersonalSign: [{ name: "prefixed", type: "bytes" }] }
     })
-    const signPersonalSignHash = (key: typeof rootKey.privateKey) =>
-      encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId,
-        challenge: personalSignHash,
-        key,
-        origin: "http://localhost",
-        rpId: "localhost",
-        usePrecompiled: false
-      })
     const [rootAnswer, grantAnswer] = await Promise.all(
       [
-        concat(["0x00", await signPersonalSignHash(rootKey.privateKey)]),
+        // Deployed now: the root's signature is Kernel's, with no wrapper.
+        await account.signMessage({ message }),
         concat([
           "0x02",
           session.permissionId,
           encodeKernelPermissionSignature({
             policySignatures: policies.map(() => "0x" as const),
-            signerSignature: await signPersonalSignHash(sessionKey.privateKey)
+            signerSignature: await encodeSliceWalletSyntheticWebAuthnSignature({
+              chainId,
+              challenge: personalSignHash,
+              key: sessionKey.privateKey,
+              origin: "http://localhost",
+              rpId: "localhost",
+              usePrecompiled: false
+            })
           })
         ])
       ].map((messageSignature) =>
