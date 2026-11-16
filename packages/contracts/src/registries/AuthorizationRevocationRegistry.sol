@@ -4,6 +4,7 @@ pragma solidity ^0.8.30;
 import {SignatureCheckerLib} from "solady/utils/SignatureCheckerLib.sol";
 
 /// @title Authorization Revocation Registry
+/// @author jacopo.eth
 /// @notice An issuer-scoped, monotonic ERC-8128 delegation revocation registry.
 contract AuthorizationRevocationRegistry {
     uint256 private constant SECP256K1_HALF_ORDER = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0;

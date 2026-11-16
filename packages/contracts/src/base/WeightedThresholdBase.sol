@@ -16,9 +16,7 @@ import {WebAuthnValidation} from "../kernel-7579-plugins/src/utils/WebAuthnValid
 
 /// @title WeightedThresholdBase
 /// @author taek <leekt216@gmail.com>
-/// @notice Single, shared copy of the weighted-threshold signature-aggregation logic used by
-///         both WeightedSigner and WeightedValidator. Adapted from the
-///         (correct, EC-01-fixed) logic that previously lived in WeightedSigner.
+/// @notice Weighted-threshold approval counting shared by WeightedSigner and WeightedValidator.
 /// @dev    Weight lookups are indirected through `_guardianWeight` so each adapter can plug in
 ///         its own storage layout (id-keyed for the signer, single-config for the validator)
 ///         without duplicating the aggregation invariants.
@@ -37,15 +35,13 @@ abstract contract WeightedThresholdBase {
     uint256 private constant ECDSA_APPROVAL_LENGTH = 66;
     uint256 private constant P256_APPROVAL_LENGTH = 98;
 
-    // ZeroWeightSigner() / SignersNotSorted() are declared by each concrete adapter so that
-    // `<Adapter>.ZeroWeightSigner.selector` resolves in that adapter's test suite (Solidity does
-    // not expose inherited errors via the derived contract name). The base reverts through the
-    // hooks below; both hooks MUST revert (the base relies on that to abort aggregation).
+    // Each adapter declares ZeroWeightSigner() and SignersNotSorted(), so the errors carry its
+    // name, and raises them through the hooks below. Both hooks must revert: counting relies on it.
 
-    /// @dev Reverts the adapter's ZeroWeightSigner() error. MUST revert.
+    /// @dev Reverts the adapter's ZeroWeightSigner() error. Must revert.
     function _revertZeroWeightSigner() internal pure virtual;
 
-    /// @dev Reverts the adapter's SignersNotSorted() error. MUST revert.
+    /// @dev Reverts the adapter's SignersNotSorted() error. Must revert.
     function _revertSignersNotSorted() internal pure virtual;
 
     /// @notice Returns the weight of `signer` for the given config/account.
@@ -55,9 +51,8 @@ abstract contract WeightedThresholdBase {
     /// @return weight The guardian's weight (0 if not a guardian).
     function _guardianWeight(bytes32 cfg, address account, address signer) internal view virtual returns (uint256);
 
-    /// @notice Verify a plain (ERC-1271 style) weighted-threshold signature over a single hash.
-    /// @dev Mixed-key adaptation of the original WeightedSigner._validateSignature. Signers must be in
-    ///      strictly ASCENDING order; a zero-weight signer returns false so Kernel can try
+    /// @notice Verifies a weighted-threshold signature over a single hash (ERC-1271).
+    /// @dev Signers must be in strictly ascending order; a zero-weight signer returns false so Kernel can try
     ///      its replayable ERC-7739 digest. Threshold reached via `>=`.
     /// @return ok True iff the accumulated distinct-signer weight reaches `threshold`.
     function _verifySorted(bytes32 cfg, address account, bytes32 hash, bytes calldata sig, uint256 threshold)
@@ -83,7 +78,7 @@ abstract contract WeightedThresholdBase {
         for (uint256 i = 0; i < sigCount - 1; i++) {
             signer = _recoverSigner(hash, _approval(sig, ends, i));
 
-            // Enforce sorted order to prevent signature reuse (EC-01: ordering check BEFORE counting)
+            // Strictly ascending order, checked before any weight counts, so no signer counts twice.
             if (signer <= lastSigner) {
                 return false;
             }
@@ -118,12 +113,11 @@ abstract contract WeightedThresholdBase {
         return false;
     }
 
-    /// @notice Verify a split UserOp weighted-threshold signature.
-    /// @dev Mixed-key adaptation of the original WeightedSigner._validateUserOpSignature.
-    ///      The first N-1 signatures sign `proposalHash` in strictly ASCENDING order (a non-last
-    ///      zero-weight signer REVERTS ZeroWeightSigner). The LAST signature signs `finalHash` to
-    ///      bind the full UserOp; a last zero-weight signer returns false (no revert). An in-memory
-    ///      de-dup ensures the final signer's weight is counted at most once. Threshold via `>=`.
+    /// @notice Verifies a split weighted-threshold signature over a user operation.
+    /// @dev The first N-1 signatures sign `proposalHash` in strictly ascending order (a zero-weight
+    ///      signer among them reverts with ZeroWeightSigner). The last signs `finalHash` to bind the
+    ///      full operation; a zero-weight last signer returns false without reverting. The final
+    ///      signer's weight counts at most once. Threshold via `>=`.
     /// @return ok True iff the accumulated distinct-signer weight reaches `threshold`.
     function _verifyUserOp(
         bytes32 cfg,
@@ -149,13 +143,12 @@ abstract contract WeightedThresholdBase {
         // Track proposalHash signers to prevent double-counting with the finalHash signer
         address[] memory proposalSigners = new address[](ends.length - 1);
 
-        // Process all signatures except the last one (they sign proposalHash)
-        // Signers must be in strictly ascending order to prevent reuse
-        // NOTE: No early return - must always verify the finalHash signature
+        // All signatures but the last sign proposalHash, in strictly ascending signer order. No
+        // early return: the final signature must always be verified.
         for (uint256 i = 0; i < ends.length - 1; i++) {
             signer = _recoverSigner(proposalHash, _approval(sig, ends, i));
 
-            // Enforce sorted order to prevent signature reuse (EC-01: ordering check BEFORE counting)
+            // Strictly ascending order, checked before any weight counts, so no signer counts twice.
             if (signer <= lastSigner) {
                 _revertSignersNotSorted();
             }
@@ -168,10 +161,9 @@ abstract contract WeightedThresholdBase {
                 _revertZeroWeightSigner();
             }
             totalWeight += guardianWeight;
-            // No early return here - must verify finalHash signature
         }
 
-        // Last signature MUST verify finalHash to bind the full userOp
+        // The last signature must verify finalHash, which binds the full operation.
         signer = _recoverSigner(finalHash, _approval(sig, ends, ends.length - 1));
         if (signer == address(0)) {
             return false;

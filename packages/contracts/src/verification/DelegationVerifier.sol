@@ -6,7 +6,9 @@ import {LibString} from "solady/utils/LibString.sol";
 import {P256} from "solady/utils/P256.sol";
 import {SignatureCheckerLib} from "solady/utils/SignatureCheckerLib.sol";
 
-/// @notice ERC-8395 grant proof verification, NOT HTTP authorization.
+/// @title DelegationVerifier
+/// @author jacopo.eth
+/// @notice ERC-8395 grant proof verification, not HTTP authorization.
 /// @dev Callers must separately validate grant structure, parent/profile binding,
 /// attenuation, validity, revocation, request signatures and service scopes.
 /// No constructor arguments, storage or immutables: CREATE2 code is chain invariant.
@@ -77,7 +79,7 @@ contract DelegationVerifier {
         return keccak256(abi.encode(words));
     }
 
-    /// @param eoaOnly True only when the PARENT selected erc8128-eoa; root uses false.
+    /// @param eoaOnly True only when the parent selected erc8128-eoa; root uses false.
     /// @dev Non-view solely to simulate ERC-6492 deployment in an always-reverting
     /// self-call. Even a transaction cannot retain the simulated factory effects.
     function verifyEthereumGrant(Delegation calldata grant, address issuer, bytes calldata signature, bool eoaOnly)

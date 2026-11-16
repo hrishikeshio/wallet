@@ -14,6 +14,8 @@ interface IKernelFactoryDeploy {
     function deploy(KernelInstall[] calldata packages, uint256 nonce) external payable returns (address account);
 }
 
+/// @title Erc6492BootstrapFactory
+/// @author jacopo.eth
 /// @notice Expands a compressed ERC-6492 preparation for a Kernel v4 account:
 /// its creation, or its creation followed by one call to it.
 /// @dev Stateless and verification-only: no storage, no owner, nothing to

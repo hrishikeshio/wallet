@@ -9,8 +9,8 @@
 //   the IAccountExecute import the executeUserOp form needed is dropped.
 // - Proposal creation is the account's plain execute(single) call to
 //   createProposal, not the executeUserOp form: Kernel v4 requires that wrapper
-//   only for permissions with a scoped execution hook, and the CallPolicy that
-//   restricts Slice's recovery permission reads execute calldata only.
+//   only for permissions with a scoped execution hook, and Slice's recovery
+//   permission has none.
 // - Proposal creation also passes when it charges the account nothing (a zero
 //   maxFeePerGas, no paymaster), so the recovery signer can submit it to
 //   EntryPoint itself and pay for the transaction.

@@ -3,7 +3,7 @@
 // Built on the PolicyBase contract vendored from zerodevapp/kernel-7579-plugins
 // at commit 332deed6eeef3d6279cde50aa1d51eff53728bd4.
 // Slice-specific behavior below this header:
-// - AND-composes with Kernel's CallPolicy to restrict dynamic Slicer targets.
+// - Composes with the permission's call policy to restrict dynamic Slicer targets.
 // - Resolves each target's slicerId against the canonical SliceCore registry.
 // - Rejects direct and wrapped role mutation from management sessions.
 pragma solidity ^0.8.0;
@@ -25,9 +25,10 @@ interface ISlicerIdentity {
 
 /**
  * @title SlicerRegistryPolicy
+ * @author jacopo.eth
  * @notice Restricts Slice management calls with dynamic targets to canonical Slicer contracts.
- * @dev This policy is intentionally incomplete on its own. Kernel composes it with
- *      CallPolicy, which remains responsible for selectors, values, and parameter rules.
+ * @dev This policy restricts targets only. The permission's call policy remains responsible
+ *      for selectors, values, and parameter rules.
  * @dev Canonical-Slicer validation reads target and SliceCore storage during ERC-4337
  *      validation. Production admission therefore requires a bundler lane that accepts
  *      these reads under its ERC-7562 validation rules.

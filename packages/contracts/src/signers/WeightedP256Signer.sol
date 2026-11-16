@@ -3,7 +3,7 @@
 // Based on the split-signature UserOperation flow from zerodevapp/kernel-7579-plugins
 // at commit 332deed6eeef3d6279cde50aa1d51eff53728bd4:
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/332deed6eeef3d6279cde50aa1d51eff53728bd4/src/signers/WeightedECDSASigner.sol
-// Intentional deviations from that baseline:
+// Changes:
 // - Fixed-role 2-of-2 signer instead of configurable weighted ECDSA guardians.
 // - The proposal signer is a P-256 browser key; the final signer is Slice's ECDSA co-signer.
 // - Both signatures bind a per-operation deadline returned as ERC-4337 validation data.
@@ -25,6 +25,8 @@ struct WeightedP256SignerStorage {
     bool initialized;
 }
 
+/// @title WeightedP256Signer
+/// @author jacopo.eth
 /// @notice Fixed-role 2-of-2 signer for a P-256 session key and an ECDSA policy co-signer.
 /// @dev P256 verification can revert if the configured fallback verifier call itself fails.
 ///      Base provides the RIP-7212 precompile, so ordinary invalid signatures soft-fail there.
