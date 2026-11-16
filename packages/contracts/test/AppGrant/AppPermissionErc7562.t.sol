@@ -20,7 +20,8 @@ import {AppGrantFixture, IKernelV4Modules} from "./AppGrantFixture.sol";
 ///
 ///      ScopedCallPolicy keeps each call rule in consecutive slots from one associated slot, so
 ///      a rule stays associated only while it fits the 128 slots ERC-7562 counts from there. The
-///      policy does not bound a rule's size: the wallet SDK does (`normalizeWalletPolicyDescriptor`).
+///      policy refuses a rule over 127 words at install, as the wallet SDK does before it
+///      (`normalizeWalletPolicyDescriptor`).
 contract AppPermissionErc7562Test is AppGrantFixture {
     bytes4 private constant APP_ID = 0xa9910001;
     /// @dev The most one-value parameter rules the wallet SDK admits in a call rule: 3,936 bytes,

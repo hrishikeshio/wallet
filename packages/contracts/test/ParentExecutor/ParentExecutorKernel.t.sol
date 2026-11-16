@@ -70,11 +70,11 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
 
     function testRevokingExecutorEndsParentsAuthority() public {
         vm.expectEmit(address(executor));
-        emit ParentExecutor.ParentSet(child, address(0), 1);
+        emit ParentExecutor.ParentSet(child, address(0), _next(child, 0));
         vm.prank(child);
         IKernelV4Modules(child).uninstallModule(2, address(executor), abi.encode(bytes(""), bytes("")));
         assertEq(executor.parent(child), address(0));
-        assertEq(executor.removals(child), 1);
+        assertEq(executor.generation(child), _next(child, 0));
         vm.expectRevert(ParentExecutor.Unauthorized.selector);
         vm.prank(parent);
         executor.execute(child, SINGLE_MODE, abi.encodePacked(parent, uint256(0), hex""));
@@ -102,21 +102,43 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
         assertEq(executor.parent(address(this)), parent);
     }
 
-    function testInstallMustNameTheCurrentRemovalCount() public {
+    function testInstallMustNameTheCurrentGeneration() public {
         vm.expectRevert(abi.encodeWithSelector(ParentExecutor.StaleLink.selector, address(this), 0));
         executor.onInstall(abi.encode(parent, uint256(1)));
         executor.onInstall(abi.encode(parent, uint256(0)));
         executor.onUninstall("");
-        vm.expectRevert(abi.encodeWithSelector(ParentExecutor.StaleLink.selector, address(this), 1));
+        uint256 next = _next(address(this), 0);
+        vm.expectRevert(abi.encodeWithSelector(ParentExecutor.StaleLink.selector, address(this), next));
         executor.onInstall(abi.encode(parent, uint256(0)));
-        executor.onInstall(abi.encode(parent, uint256(1)));
+        executor.onInstall(abi.encode(parent, next));
         assertEq(executor.parent(address(this)), parent);
-        assertEq(executor.removals(address(this)), 1);
+        assertEq(executor.generation(address(this)), next);
+    }
+
+    /// @dev Generations differ per chain: an approval naming the generation one chain reached after a
+    ///      removal (signed chain-agnostic) can't restore the link after another chain's removal.
+    function testAGenerationFromAnotherChainIsStale() public {
+        uint256 initial = vm.snapshotState();
+        vm.chainId(10);
+        executor.onInstall(abi.encode(parent, uint256(0)));
+        executor.onUninstall("");
+        uint256 optimism = executor.generation(address(this));
+
+        vm.revertToState(initial);
+        vm.chainId(8453);
+        executor.onInstall(abi.encode(parent, uint256(0)));
+        executor.onUninstall("");
+        uint256 base = executor.generation(address(this));
+        assertTrue(base != optimism);
+        vm.expectRevert(abi.encodeWithSelector(ParentExecutor.StaleLink.selector, address(this), base));
+        executor.onInstall(abi.encode(parent, optimism));
+        executor.onInstall(abi.encode(parent, base));
+        assertEq(executor.parent(address(this)), parent);
     }
 
     /// @dev The child's root approved the same link twice and one approval was spent. After the
     ///      root removes the link, the unspent approval no longer restores it; a new approval
-    ///      naming the current removal count does.
+    ///      naming the current generation does.
     function testUnspentRootApprovalCannotRelinkARemovedParent() public {
         KernelInstall[] memory link = new KernelInstall[](1);
         link[0] = KernelInstall(2, address(executor), abi.encode(parent, uint256(0)), "");
@@ -135,7 +157,7 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
         vm.prank(parent);
         executor.execute(child, SINGLE_MODE, abi.encodePacked(address(recorder), uint256(0), hex""));
 
-        link[0] = KernelInstall(2, address(executor), abi.encode(parent, uint256(1)), "");
+        link[0] = KernelInstall(2, address(executor), abi.encode(parent, executor.generation(child)), "");
         bytes memory current = _linkApproval(stale, link);
         vm.prank(address(0x51A9));
         IKernelV4Modules(child).installModule(false, stale, link, current);
@@ -177,6 +199,10 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
         vm.prank(parent);
         executor.execute(sibling, SINGLE_MODE, abi.encodePacked(parent, uint256(1 ether), hex""));
         assertEq(parent.balance, 1 ether);
+    }
+
+    function _next(address account, uint256 previous) private view returns (uint256) {
+        return uint96(uint256(keccak256(abi.encode(block.chainid, account, previous))));
     }
 
     function _linkApproval(uint256 installNonce, KernelInstall[] memory link) private view returns (bytes memory) {

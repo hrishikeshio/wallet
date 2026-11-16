@@ -100,17 +100,18 @@ remain subject to the plan’s review and deployment gates; they are not yet in 
   contract's fallback with data. A rule over 127 words is refused at install
   to stay in associated storage (see [Development](#development)), and installs
   and removals emit the rules. No rule may name the account itself or
-  delegatecall a wildcard target, and no call to the account passes, through a
-  wildcard rule either: a call to the account reaches its configuration
-  (`installModule`, `setRoot`) and a delegatecall to any target runs any code as
-  the account. Rules for the account's modules (recovery calls
+  delegatecall, and no call to the account passes, through a wildcard rule
+  either: a call to the account reaches its configuration (`installModule`,
+  `setRoot`) and a delegatecall runs its target's code as the account. Rules for the account's modules (recovery calls
   `WeightedValidator` directly) stay the builder's to refuse.
 - `ParentExecutor`: the configured parent executes through a child's installed
   executor, including changes to the child's owners. Install data is
-  `abi.encode(parent, removals)`: the child's removal count, zero in a creation
-  configuration. Every uninstall raises the count, so a root approval of the link
-  signed before a removal can't restore it; an approval for a new link names the
-  current count (`removals(child)`). A link in a creation configuration is part
+  `abi.encode(parent, generation)`: the child's link generation, zero in a
+  creation configuration. Every uninstall moves it to a hash of the chain, the
+  child and the previous generation, so no root approval of the link signed
+  before a removal can restore it, on that chain or, signed chain-agnostic, on
+  another; an approval for a new link names the current generation
+  (`generation(child)`). A link in a creation configuration is part
   of the child's address, so it holds on every chain where the child has no
   code, whatever was removed elsewhere: removing a parent link creates the child
   and uninstalls the link on every supported chain, as root rotations and device

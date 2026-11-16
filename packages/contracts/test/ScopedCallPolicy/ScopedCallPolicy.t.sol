@@ -78,11 +78,18 @@ contract ScopedCallPolicyTest is Test {
         vm.expectRevert(ScopedCallPolicy.AccountTargetNotAllowed.selector);
         policy.onInstall(bytes.concat(id, abi.encode(rules)));
         rules[0] = Permission(CallType.wrap(0xFF), address(0), bytes4(0x11223344), 0, new ParamRule[](0));
-        vm.expectRevert(ScopedCallPolicy.WildcardDelegateCallNotAllowed.selector);
+        vm.expectRevert(ScopedCallPolicy.DelegateCallNotAllowed.selector);
         policy.onInstall(bytes.concat(id, abi.encode(rules)));
         rules[0] = Permission(CallType.wrap(0xFF), address(recipient), bytes4(0x11223344), 0, new ParamRule[](0));
+        vm.expectRevert(ScopedCallPolicy.DelegateCallNotAllowed.selector);
+        policy.onInstall(bytes.concat(id, abi.encode(rules)));
+        assertEq(uint8(policy.status(id, address(this))), 0);
+        rules[0] = Permission(CallType.wrap(0), address(recipient), bytes4(0x11223344), 0, new ParamRule[](0));
         policy.onInstall(bytes.concat(id, abi.encode(rules)));
         assertEq(uint8(policy.status(id, address(this))), 1);
+        bytes memory call = abi.encodeWithSelector(bytes4(0x11223344), uint256(1));
+        vm.expectRevert(ScopedCallPolicy.DelegateCallNotAllowed.selector);
+        policy.checkUserOpPolicy(id, _op(bytes32(bytes1(0xFF)), abi.encodePacked(address(recipient), call)));
     }
 
     /// @dev A wildcard-target rule matches every target except the account itself.

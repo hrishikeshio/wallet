@@ -62,7 +62,8 @@ contract SpendingLimitHook is IScopedExecutionHook {
     event ConfigurationInstalled(bytes32 indexed id, address indexed account, SpendingLimit[] limits);
     event ConfigurationRemoved(bytes32 indexed id, address indexed account);
     /// @notice An execution charged `amount` of `token` to the period `window`, which has now
-    ///         spent `spent` of its allowance. Emitted only for nonzero charges.
+    ///         spent `spent` of its allowance. Emitted only for nonzero charges: a period's total
+    ///         restarts at its first execution, charged or not, so read the period from each event.
     event Spent(
         bytes32 indexed id,
         address indexed account,
