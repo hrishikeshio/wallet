@@ -121,7 +121,7 @@ for (const [name, contract] of Object.entries(deployments.contracts)) {
   const observedHash =
     code === undefined || code === "0x" ? null : keccak256(code)
   observedRuntimeCodeHashes[name] = observedHash
-  const recordedHash: Hex | null | undefined =
+  const recordedHash: string | null | undefined =
     deployment.runtimeCodeHashes[
       name as keyof typeof deployment.runtimeCodeHashes
     ]
