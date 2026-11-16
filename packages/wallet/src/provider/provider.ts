@@ -19,6 +19,7 @@ import {
   unsupportedProviderMethod
 } from "./errors"
 import {
+  assertSliceWalletAppCallTargets,
   parseSliceWalletGrantPermissions,
   parseSliceWalletSendCalls,
   parseSliceWalletTransaction
@@ -685,6 +686,7 @@ export const createSliceWalletProviderInternal = (
         paymasterAvailable: runtime.paymasterAvailable,
         supportedChainIds: runtime.supportedChainIds
       })
+      assertSliceWalletAppCallTargets({ account, calls: request.calls })
       return {
         id: (
           await runtime.sendCalls(
@@ -706,6 +708,7 @@ export const createSliceWalletProviderInternal = (
       const account = await getConnectedAccount(runtime)
       const transaction = parseSliceWalletTransaction(params)
       assertAccountParam(transaction.from, account)
+      assertSliceWalletAppCallTargets({ account, calls: [transaction.call] })
       if (
         transaction.chainId !== undefined &&
         transaction.chainId !== runtime.chainId

@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from "bun:test"
 import { type Address, numberToHex } from "viem"
 import { base, optimism } from "viem/chains"
+import { sliceWalletKernelAddresses } from "../protocol/constants"
 import type { SliceWalletProtocolValue } from "../protocol/index"
 import { withDeAdmittedChain } from "../protocol/test/deAdmittedChain"
 import type {
@@ -13,6 +14,7 @@ import { SliceWalletProviderRpcError } from "./errors"
 import { createSliceWalletProviderInternal } from "./provider"
 
 const account: Address = "0x0000000000000000000000000000000000000001"
+const recipient: Address = "0x00000000000000000000000000000000000000aa"
 const permissionId = "0x12345678" as const
 const userOperationHash = `0x${"ab".repeat(32)}` as const
 const transactionHash = `0x${"cd".repeat(32)}` as const
@@ -722,14 +724,14 @@ describe("Slice Wallet provider dispatch", () => {
         {
           chainId: numberToHex(optimism.id),
           from: account,
-          to: account
+          to: recipient
         }
       ]),
       4901
     )
     await expectRpcError(
       request(provider, "eth_sendTransaction", [
-        { chainId: "0x89", from: account, to: account }
+        { chainId: "0x89", from: account, to: recipient }
       ]),
       4902
     )
@@ -742,7 +744,7 @@ describe("Slice Wallet provider dispatch", () => {
       await request(provider, "wallet_sendCalls", [
         {
           atomicRequired: true,
-          calls: [{ to: account }],
+          calls: [{ to: recipient }],
           chainId: numberToHex(optimism.id),
           from: account,
           version: "2.0.0"
@@ -750,11 +752,34 @@ describe("Slice Wallet provider dispatch", () => {
       ])
     ).toEqual({ id: "generated-id" })
     expect(sendCalls).toHaveBeenCalledWith(
-      [{ data: "0x", to: account, value: 0n }],
+      [{ data: "0x", to: recipient, value: 0n }],
       undefined,
       undefined,
       optimism.id
     )
+  })
+
+  test("refuses calls to the account or a wallet contract before any ceremony", async () => {
+    const { provider, sendCalls } = createProvider()
+    for (const to of [account, sliceWalletKernelAddresses.timelockPolicy]) {
+      await expectRpcError(
+        request(provider, "wallet_sendCalls", [
+          {
+            atomicRequired: true,
+            calls: [{ to: recipient }, { data: "0x", to }],
+            chainId: numberToHex(base.id),
+            from: account,
+            version: "2.0.0"
+          }
+        ]),
+        4100
+      )
+      await expectRpcError(
+        request(provider, "eth_sendTransaction", [{ from: account, to }]),
+        4100
+      )
+    }
+    expect(sendCalls).not.toHaveBeenCalled()
   })
 
   test("signs a message only from hex of whole bytes", async () => {

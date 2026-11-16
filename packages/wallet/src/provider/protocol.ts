@@ -20,6 +20,7 @@ import {
   getWalletPermissionValidAfter,
   normalizeWalletPolicyDescriptor
 } from "../protocol/policy"
+import { isSliceWalletInfrastructureTarget } from "../protocol/walletInfrastructure"
 import type {
   SliceWalletGenericPermission,
   SliceWalletProviderValue
@@ -328,6 +329,31 @@ export const parseSliceWalletSendCalls = ({
     chainId: requestedChainId,
     ...(id === undefined ? {} : { id }),
     ...(paymasterService === undefined ? {} : { paymasterService })
+  }
+}
+
+/**
+ * Refuses calls an app asks the account to make to itself or to one of the
+ * wallet's contracts: either changes the account's own configuration (its
+ * root, its permissions and their modules), which no app request does. App
+ * permissions hold their call rules to the same targets.
+ */
+export const assertSliceWalletAppCallTargets = ({
+  account,
+  calls
+}: {
+  account: Address
+  calls: readonly { to: Address }[]
+}) => {
+  if (
+    calls.some(({ to }) =>
+      isSliceWalletInfrastructureTarget({ account, target: to })
+    )
+  ) {
+    throw new SliceWalletProviderRpcError(
+      4100,
+      "Apps cannot send calls to the account or its wallet contracts."
+    )
   }
 }
 
