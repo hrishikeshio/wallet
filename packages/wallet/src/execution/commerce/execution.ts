@@ -1,5 +1,6 @@
 import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import { type Address, type Hex, hexToBytes, isAddress, isHex } from "viem"
+import type { SliceUserOperationPolicyFetch } from "../../protocol/execution"
 import {
   parseSliceWalletExecutionSessionDescriptor,
   type SliceWalletExecutionSessionDescriptor,
@@ -34,6 +35,41 @@ export class SliceWalletExecutionRequestError extends Error {
     super(message)
     this.name = "SliceWalletExecutionRequestError"
   }
+}
+
+/**
+ * A grant's registration. One the account installed itself
+ * (`installedByAccount`: no root signature, `"0x"`) is sent again once, two seconds later, where the API
+ * can't see the install yet (`permission_not_installed`) or couldn't read the
+ * chain (`verification_unavailable`): that form spends its nonce only once
+ * the chain shows the permission, so the same request stands.
+ */
+const postExecutionGrant = async (
+  fetchImpl: SliceUserOperationPolicyFetch,
+  installedByAccount: boolean,
+  url: URL | string,
+  init: RequestInit
+) => {
+  const response = await fetchImpl(url, init)
+  if (
+    !installedByAccount ||
+    (response.status !== 409 && response.status !== 503)
+  )
+    return response
+  const code = await response
+    .clone()
+    .json()
+    .then(
+      (body: { error?: string } | null) => body?.error,
+      () => undefined
+    )
+  if (
+    code !== "permission_not_installed" &&
+    code !== "verification_unavailable"
+  )
+    return response
+  await new Promise((resolve) => setTimeout(resolve, 2_000))
+  return fetchImpl(url, init)
 }
 
 const readJson = async <Result>(response: Response): Promise<Result> => {
@@ -379,7 +415,10 @@ export const createSliceWalletCheckoutExecutionClient = ({
       }
       const response =
         await readJson<SliceWalletCheckoutExecutionGrantRegistration>(
-          await fetchImpl(
+          await postExecutionGrant(
+            fetchImpl,
+            !("rootUserOperation" in authorization) &&
+              authorization.enableSignature === "0x",
             endpoint("/wallet-permissions/execution/p256/grant"),
             {
               body: stringifyUserOperation({
@@ -533,7 +572,9 @@ export const createSliceWalletManagementExecutionClient = ({
       assertManagementAuthorization(authorization)
     const registration =
       await readJson<SliceWalletManagementExecutionGrantRegistration>(
-        await fetchImpl(
+        await postExecutionGrant(
+          fetchImpl,
+          authorization.enableSignature === "0x",
           sliceApiV1Endpoint("/wallet-permissions/execution/p256/grant"),
           {
             body: JSON.stringify({

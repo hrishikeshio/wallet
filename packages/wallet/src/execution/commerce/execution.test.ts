@@ -301,6 +301,84 @@ describe("Slice checkout execution client", () => {
 })
 
 describe("Slice management execution client", () => {
+  it("sends a grant the account installed again once where the API can't see the install yet, and a root-signed one never", async () => {
+    const managementPolicy = createSliceStoreManagementPolicyDescriptor({
+      account,
+      chainId: 8453,
+      expiresAt: now + 3_600,
+      startsAt: now - 1
+    })
+    const managementPermissionId = getWalletPermissionId(
+      managementPolicy,
+      signer
+    )
+    const authorizationOf = (enableSignature: Hex) =>
+      ({
+        accountIndex: 0,
+        appOrigin: "https://dashboard.example",
+        enableNonce: "0",
+        enableSignature,
+        executionGrant: {
+          expiresAt: managementPolicy.validUntil,
+          nonce: `0x${"22".repeat(32)}` as Hex,
+          scopes: [walletExecutionPermissionStoreManagementScope],
+          signerProof: `0x${"44".repeat(64)}` as Hex
+        },
+        rootCredential,
+        session: {
+          account,
+          chainId: 8453,
+          expiresAt: managementPolicy.validUntil,
+          grantKind: "management",
+          permissionId: managementPermissionId,
+          policy: managementPolicy,
+          publicKey,
+          signerId: signer
+        }
+      }) satisfies SliceWalletPermissionAuthorization
+    const registered = Response.json({
+      walletPermissionId: "management-1",
+      expiresAt: new Date(managementPolicy.validUntil * 1_000).toISOString(),
+      permissionId: managementPermissionId,
+      previousSessions: [],
+      requiresFinalization: false,
+      signerAddress: signer
+    })
+    const answering = (answers: Response[]) => {
+      const bodies: string[] = []
+      return {
+        bodies,
+        client: createSliceWalletManagementExecutionClient({
+          fetch: async (_input, init) => {
+            bodies.push(String(init?.body ?? ""))
+            const answer = answers.shift()
+            if (answer === undefined) throw new Error("No answer left.")
+            return answer
+          }
+        })
+      }
+    }
+    const lagging = answering([
+      Response.json({ error: "permission_not_installed" }, { status: 409 }),
+      registered.clone()
+    ])
+    await expect(
+      lagging.client.registerAuthorization(authorizationOf("0x"))
+    ).resolves.toMatchObject({ walletPermissionId: "management-1" })
+    // The same request, twice: its nonce is spent only on acceptance.
+    expect(lagging.bodies).toHaveLength(2)
+    expect(lagging.bodies[1]).toBe(lagging.bodies[0])
+
+    const signed = answering([
+      Response.json({ error: "verification_unavailable" }, { status: 503 }),
+      registered.clone()
+    ])
+    await expect(
+      signed.client.registerAuthorization(authorizationOf("0x01"))
+    ).rejects.toThrow()
+    expect(signed.bodies).toHaveLength(1)
+  }, 10_000)
+
   it("forwards only the root-authorized account-wide P-256 grant", async () => {
     const managementPolicy = createSliceStoreManagementPolicyDescriptor({
       account,
