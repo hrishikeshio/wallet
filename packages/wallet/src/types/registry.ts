@@ -56,6 +56,16 @@ export type SliceWalletCredentialRowClassification = {
   status: "active" | "inactive" | "unavailable"
 }
 
+/**
+ * What a chain holds of a credential row's account, as its classification
+ * reads it: whether the account has code there and, where it has, the owner
+ * holding its root alone (null where several hold it, or none) and whether
+ * the row's passkey is installed as a device.
+ */
+export type SliceWalletCredentialAccountRead =
+  | { deployed: false }
+  | { deployed: true; deviceInstalled: boolean; rootOwner: Address | null }
+
 export type SliceWalletCredentialListAuthorization = {
   accountAddress: Address
   accountFactory?: Address

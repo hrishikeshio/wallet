@@ -17,6 +17,7 @@ import {
 } from "./protocol/weightedRoot"
 import type { SliceWalletPublicClient } from "./types/account"
 import type {
+  SliceWalletCredentialAccountRead,
   SliceWalletCredentialRowClassification,
   SliceWalletRegistryCredential
 } from "./types/registry"
@@ -70,6 +71,60 @@ export const isSliceWalletDevicePermissionActive = async ({
   return installed === true
 }
 
+/**
+ * A credential row's status on a chain from what the chain holds of its
+ * account (`read`; null where that couldn't be read): active where the
+ * passkey holds the root alone or is installed as a device, or, where the
+ * account has no code, where the row's own creation derives the account.
+ * Registration records creation history, not the passkey's role now: a
+ * former root may be a device, and a device may be root.
+ */
+export const classifySliceWalletCredentialRow = async ({
+  chainId,
+  credential,
+  read
+}: {
+  chainId: number
+  credential: SliceWalletRegistryCredential
+  read: SliceWalletCredentialAccountRead | null
+}): Promise<SliceWalletCredentialRowClassification["status"]> => {
+  if (read === null) return "unavailable"
+  if (read.deployed)
+    return read.deviceInstalled ||
+      isSliceWalletRootOwner({
+        owner: read.rootOwner,
+        publicKey: credential.publicKey
+      })
+      ? "active"
+      : "inactive"
+  if (credential.registrationKind === "device") return "inactive"
+  try {
+    const derived = await predictSliceWalletKernelAccountAddress({
+      chainId,
+      credential: {
+        credentialIdHash: credential.credentialIdHash,
+        publicKey: credential.publicKey
+      },
+      index: BigInt(credential.accountIndex),
+      factoryVersion: resolveSliceWalletDeployment({
+        chainId,
+        factoryVersion: credential.factoryVersion
+      }).profile.id,
+      recoveryGuardians: credential.recoveryGuardians
+    })
+    return isAddressEqual(derived, credential.accountAddress)
+      ? "active"
+      : "inactive"
+  } catch {
+    return "inactive"
+  }
+}
+
+/**
+ * Each row's status on a chain (`classifySliceWalletCredentialRow`), read
+ * from the chain through `client`: the chain id, each account's code, and
+ * one multicall of the deployed accounts' roots and device permissions.
+ */
 export const classifySliceWalletCredentialRows = async ({
   chainId,
   client,
@@ -79,138 +134,102 @@ export const classifySliceWalletCredentialRows = async ({
   client: SliceWalletPublicClient
   rows: readonly SliceWalletRegistryCredential[]
 }): Promise<readonly SliceWalletCredentialRowClassification[]> => {
-  const deployments = rows.map((credential) =>
-    resolveSliceWalletDeployment({
-      chainId,
-      factoryVersion: credential.factoryVersion
-    })
-  )
-  try {
-    if ((await getAction(client, getChainId, "getChainId")({})) !== chainId) {
-      return rows.map((credential) => ({
+  const classify = (
+    reads: readonly (SliceWalletCredentialAccountRead | null)[]
+  ) =>
+    Promise.all(
+      rows.map(async (credential, index) => ({
         credential,
-        status: "unavailable"
-      }))
-    }
-  } catch {
-    return rows.map((credential) => ({
-      credential,
-      status: "unavailable"
-    }))
-  }
-
-  const codeResults = await Promise.all(
-    rows.map(async (credential) => {
-      try {
-        return {
-          code: await getAction(
-            client,
-            getCode,
-            "getCode"
-          )({
-            address: credential.accountAddress
-          }),
-          status: "available" as const
-        }
-      } catch {
-        return { status: "unavailable" as const }
-      }
-    })
-  )
-  const statuses: Array<"active" | "inactive" | "unavailable"> = rows.map(
-    () => "unavailable"
-  )
-  const deployedIndexes: number[] = []
-
-  await Promise.all(
-    rows.map(async (credential, index) => {
-      const codeResult = codeResults[index]
-      if (codeResult?.status !== "available") return
-      if (codeResult.code === undefined || codeResult.code === "0x") {
-        if (credential.registrationKind === "device") {
-          statuses[index] = "inactive"
-          return
-        }
-        try {
-          const derived = await predictSliceWalletKernelAccountAddress({
-            chainId,
-            credential: {
-              credentialIdHash: credential.credentialIdHash,
-              publicKey: credential.publicKey
-            },
-            index: BigInt(credential.accountIndex),
-            factoryVersion: deployments[index]?.profile.id,
-            recoveryGuardians: credential.recoveryGuardians
-          })
-          statuses[index] = isAddressEqual(derived, credential.accountAddress)
-            ? "active"
-            : "inactive"
-        } catch {
-          statuses[index] = "inactive"
-        }
-        return
-      }
-      deployedIndexes.push(index)
-    })
-  )
-
-  if (deployedIndexes.length > 0) {
-    try {
-      const results = await getAction(
-        client,
-        multicall,
-        "multicall"
-      )({
-        allowFailure: true,
-        contracts: deployedIndexes.flatMap((index) => {
-          const row = rows[index]
-          if (row === undefined) throw new Error("Credential row is missing.")
-          // Registration records creation history, not the passkey's role
-          // now: a former root may be a device, and a device may be root.
-          return [
-            {
-              abi: sliceWalletWeightedValidatorAbi,
-              address: deployments[index]?.rootValidator,
-              args: [row.accountAddress],
-              functionName: "weightedStorage"
-            },
-            getDevicePermissionSignerRead({
-              account: row.accountAddress,
-              chainId,
-              credentialIdHash: row.credentialIdHash
-            })
-          ] as const
+        status: await classifySliceWalletCredentialRow({
+          chainId,
+          credential,
+          read: reads[index] ?? null
         })
+      }))
+    )
+  try {
+    if ((await getAction(client, getChainId, "getChainId")({})) !== chainId)
+      return classify([])
+  } catch {
+    return classify([])
+  }
+  const reads: (SliceWalletCredentialAccountRead | null)[] = await Promise.all(
+    rows.map(async ({ accountAddress }) => {
+      try {
+        const code = await getAction(
+          client,
+          getCode,
+          "getCode"
+        )({ address: accountAddress })
+        return code === undefined || code === "0x"
+          ? { deployed: false as const }
+          : { deployed: true as const, deviceInstalled: false, rootOwner: null }
+      } catch {
+        return null
+      }
+    })
+  )
+  const deployedIndexes = reads.flatMap((read, index) =>
+    read?.deployed === true ? [index] : []
+  )
+  if (deployedIndexes.length === 0) return classify(reads)
+  try {
+    const results = await getAction(
+      client,
+      multicall,
+      "multicall"
+    )({
+      allowFailure: true,
+      contracts: deployedIndexes.flatMap((index) => {
+        const row = rows[index]
+        if (row === undefined) throw new Error("Credential row is missing.")
+        return [
+          {
+            abi: sliceWalletWeightedValidatorAbi,
+            address: resolveSliceWalletDeployment({
+              chainId,
+              factoryVersion: row.factoryVersion
+            }).rootValidator,
+            args: [row.accountAddress],
+            functionName: "weightedStorage"
+          },
+          getDevicePermissionSignerRead({
+            account: row.accountAddress,
+            chainId,
+            credentialIdHash: row.credentialIdHash
+          })
+        ] as const
       })
-      deployedIndexes.forEach((rowIndex, index) => {
-        const credential = rows[rowIndex]
-        const root = results[index * 2]
-        const device = results[index * 2 + 1]
-        if (credential === undefined) return
-        // The passkey holds the root alone: all of its weight.
-        const [totalWeight, , firstOwner] =
-          root?.status === "success"
-            ? (root.result as readonly [number, number, Address])
-            : [0, 0, null]
-        const rootMatches = isSliceWalletRootOwner({
-          owner: totalWeight === 1 ? firstOwner : null,
+    })
+    deployedIndexes.forEach((rowIndex, index) => {
+      const credential = rows[rowIndex]
+      const root = results[index * 2]
+      const device = results[index * 2 + 1]
+      if (credential === undefined) return
+      // The passkey holds the root alone: all of its weight.
+      const [totalWeight, , firstOwner] =
+        root?.status === "success"
+          ? (root.result as readonly [number, number, Address])
+          : [0, 0, null]
+      const read = {
+        deployed: true as const,
+        deviceInstalled: device?.status === "success" && device.result === true,
+        rootOwner: totalWeight === 1 ? firstOwner : null
+      }
+      // A failed read leaves the row unavailable, unless the other one
+      // already makes it active.
+      reads[rowIndex] =
+        (root?.status === "success" && device?.status === "success") ||
+        read.deviceInstalled ||
+        isSliceWalletRootOwner({
+          owner: read.rootOwner,
           publicKey: credential.publicKey
         })
-        if (
-          rootMatches ||
-          (device?.status === "success" && device.result === true)
-        )
-          statuses[rowIndex] = "active"
-        else if (root?.status === "success" && device?.status === "success")
-          statuses[rowIndex] = "inactive"
-      })
-    } catch {
-      // The prefilled unavailable status is intentionally preserved.
-    }
+          ? read
+          : null
+    })
+  } catch {
+    for (const index of deployedIndexes) reads[index] = null
   }
-
-  return rows.map((credential, index) => ({
-    credential,
-    status: statuses[index] ?? "unavailable"
-  }))
+  return classify(reads)
 }

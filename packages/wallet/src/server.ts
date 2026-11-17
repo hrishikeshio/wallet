@@ -16,6 +16,7 @@ export {
 export { createSliceWalletCheckoutSigner } from "./checkoutSigning"
 export { assertSliceWalletPreparedCheckout } from "./checkoutValidation"
 export {
+  classifySliceWalletCredentialRow,
   classifySliceWalletCredentialRows,
   isSliceWalletDevicePermissionActive
 } from "./credentialClassification"
@@ -167,6 +168,7 @@ export type {
   SliceWalletRecoveryStopRequest
 } from "./types/recoveryStop"
 export type {
+  SliceWalletCredentialAccountRead,
   SliceWalletCredentialRowClassification,
   SliceWalletRegistryCredential
 } from "./types/registry"
