@@ -39,10 +39,11 @@ export class SliceWalletExecutionRequestError extends Error {
 
 /**
  * A grant's registration. One the account installed itself
- * (`installedByAccount`: no root signature, `"0x"`) is sent again once, two seconds later, where the API
- * can't see the install yet (`permission_not_installed`) or couldn't read the
- * chain (`verification_unavailable`): that form spends its nonce only once
- * the chain shows the permission, so the same request stands.
+ * (`installedByAccount`: it names its install operation) is sent again once,
+ * two seconds later, where the API can't see the install yet
+ * (`permission_not_installed`) or couldn't read the chain
+ * (`verification_unavailable`): that form spends its nonce only once the
+ * chain shows the permission, so the same request stands.
  */
 const postExecutionGrant = async (
   fetchImpl: SliceUserOperationPolicyFetch,
@@ -56,13 +57,12 @@ const postExecutionGrant = async (
     (response.status !== 409 && response.status !== 503)
   )
     return response
-  const code = await response
-    .clone()
-    .json()
-    .then(
-      (body: { error?: string } | null) => body?.error,
-      () => undefined
-    )
+  const code = await (
+    response.clone().json() as Promise<{ error?: string } | null>
+  ).then(
+    (body) => body?.error,
+    () => undefined
+  )
   if (
     code !== "permission_not_installed" &&
     code !== "verification_unavailable"
@@ -71,6 +71,19 @@ const postExecutionGrant = async (
   await new Promise((resolve) => setTimeout(resolve, 2_000))
   return fetchImpl(url, init)
 }
+
+/**
+ * A grant's authorization besides a root-signed operation: the root's enable
+ * approval, or the account's own operation that installed the permission.
+ */
+const getGrantAuthorization = ({
+  enableNonce,
+  enableSignature,
+  installUserOperationHash
+}: SliceWalletPermissionAuthorization) =>
+  installUserOperationHash === undefined
+    ? { enableNonce, enableSignature }
+    : { enableNonce, installUserOperationHash }
 
 const readJson = async <Result>(response: Response): Promise<Result> => {
   if (!response.ok) {
@@ -418,7 +431,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
           await postExecutionGrant(
             fetchImpl,
             !("rootUserOperation" in authorization) &&
-              authorization.enableSignature === "0x",
+              authorization.installUserOperationHash !== undefined,
             endpoint("/wallet-permissions/execution/p256/grant"),
             {
               body: stringifyUserOperation({
@@ -451,10 +464,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
                       enableNonce: "0",
                       rootUserOperation: authorization.rootUserOperation
                     }
-                  : {
-                      enableNonce: authorization.enableNonce,
-                      enableSignature: authorization.enableSignature
-                    }),
+                  : getGrantAuthorization(authorization)),
                 signerId: session.signerId,
                 signerProof: executionGrant.signerProof,
                 signerScheme: "p256"
@@ -574,7 +584,7 @@ export const createSliceWalletManagementExecutionClient = ({
       await readJson<SliceWalletManagementExecutionGrantRegistration>(
         await postExecutionGrant(
           fetchImpl,
-          authorization.enableSignature === "0x",
+          authorization.installUserOperationHash !== undefined,
           sliceApiV1Endpoint("/wallet-permissions/execution/p256/grant"),
           {
             body: JSON.stringify({
@@ -597,8 +607,7 @@ export const createSliceWalletManagementExecutionClient = ({
               rootCredentialIdHash:
                 authorization.rootCredential.credentialIdHash,
               rootPublicKey: authorization.rootCredential.publicKey,
-              enableNonce: authorization.enableNonce,
-              enableSignature: authorization.enableSignature,
+              ...getGrantAuthorization(authorization),
               signerId: session.signerId,
               signerProof: executionGrant.signerProof,
               signerScheme: "p256"

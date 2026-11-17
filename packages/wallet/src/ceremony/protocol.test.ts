@@ -441,6 +441,39 @@ describe("wallet ceremony protocol parser", () => {
     )
   })
 
+  it("takes the account's own install operation only in place of a root approval", () => {
+    const installUserOperationHash = `0x${"66".repeat(32)}`
+    const installed = {
+      ...managementAuthorization,
+      enableSignature: "0x",
+      installUserOperationHash
+    }
+    expect(parseSliceWalletPermissionAuthorization(installed)).toMatchObject({
+      enableSignature: "0x",
+      installUserOperationHash
+    })
+    // Beside a root approval, or naming a factory.
+    expect(() =>
+      parseSliceWalletPermissionAuthorization({
+        ...installed,
+        enableSignature: "0x01"
+      })
+    ).toThrow("Install operation does not match")
+    expect(() =>
+      parseSliceWalletPermissionAuthorization({
+        ...installed,
+        accountFactory: `0x${"77".repeat(20)}`,
+        accountFactoryData: "0x01"
+      })
+    ).toThrow("Install operation does not match")
+    expect(() =>
+      parseSliceWalletPermissionAuthorization({
+        ...installed,
+        installUserOperationHash: "0x01"
+      })
+    ).toThrow("Install operation hash")
+  })
+
   it("rejects parent-controlled authority fields and inconsistent sessions", () => {
     expect(() =>
       parseSliceWalletPermissionAuthorization({

@@ -312,12 +312,17 @@ describe("Slice management execution client", () => {
       managementPolicy,
       signer
     )
-    const authorizationOf = (enableSignature: Hex) =>
+    const installUserOperationHash = `0x${"66".repeat(32)}` as Hex
+    const authorizationOf = (
+      authority:
+        | { enableSignature: Hex }
+        | { enableSignature: "0x"; installUserOperationHash: Hex }
+    ) =>
       ({
         accountIndex: 0,
         appOrigin: "https://dashboard.example",
         enableNonce: "0",
-        enableSignature,
+        ...authority,
         executionGrant: {
           expiresAt: managementPolicy.validUntil,
           nonce: `0x${"22".repeat(32)}` as Hex,
@@ -363,18 +368,30 @@ describe("Slice management execution client", () => {
       registered.clone()
     ])
     await expect(
-      lagging.client.registerAuthorization(authorizationOf("0x"))
+      lagging.client.registerAuthorization(
+        authorizationOf({ enableSignature: "0x", installUserOperationHash })
+      )
     ).resolves.toMatchObject({ walletPermissionId: "management-1" })
     // The same request, twice: its nonce is spent only on acceptance.
     expect(lagging.bodies).toHaveLength(2)
     expect(lagging.bodies[1]).toBe(lagging.bodies[0])
+    // It names the install operation in place of a root approval.
+    expect(JSON.parse(lagging.bodies[0] ?? "{}")).toMatchObject({
+      enableNonce: "0",
+      installUserOperationHash
+    })
+    expect(JSON.parse(lagging.bodies[0] ?? "{}")).not.toHaveProperty(
+      "enableSignature"
+    )
 
     const signed = answering([
       Response.json({ error: "verification_unavailable" }, { status: 503 }),
       registered.clone()
     ])
     await expect(
-      signed.client.registerAuthorization(authorizationOf("0x01"))
+      signed.client.registerAuthorization(
+        authorizationOf({ enableSignature: "0x01" })
+      )
     ).rejects.toThrow()
     expect(signed.bodies).toHaveLength(1)
   }, 10_000)
