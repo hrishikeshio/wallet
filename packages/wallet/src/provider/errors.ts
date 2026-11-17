@@ -8,6 +8,20 @@ export class SliceWalletProviderRpcError extends Error {
   }
 }
 
+/**
+ * A grant revocation that was submitted but whose outcome is unknown: it may
+ * still land, so nothing that relies on it not landing is undone.
+ */
+export class SliceWalletGrantRevocationUnconfirmedError extends Error {
+  constructor(options: ErrorOptions) {
+    super(
+      "Wallet permission revocation was sent but is not confirmed.",
+      options
+    )
+    this.name = "SliceWalletGrantRevocationUnconfirmedError"
+  }
+}
+
 export const invalidProviderRequest = (message: string) =>
   new SliceWalletProviderRpcError(-32602, message)
 

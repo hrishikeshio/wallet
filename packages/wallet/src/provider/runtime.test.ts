@@ -42,6 +42,7 @@ import {
   assertSliceWalletRegistryAccountIdentity,
   deriveSliceWalletRegistryAccountAddress
 } from "./accountIdentity"
+import { SliceWalletGrantRevocationUnconfirmedError } from "./errors"
 import { parseSliceWalletGrantPermissions } from "./protocol"
 import {
   createSliceWalletProviderRuntime,
@@ -252,7 +253,7 @@ const persistRotation = (rotation: StoredGenericGrantRotation) => {
 
 const replace = (
   events: string[],
-  failures: { disable?: Error; persist?: Error } = {}
+  failures: { commit?: Error; disable?: Error; persist?: Error } = {}
 ) =>
   executeSliceWalletGenericGrantReplacement({
     abandonPrepared: async () => {
@@ -264,6 +265,7 @@ const replace = (
     },
     commit: async (authorization) => {
       events.push(`commit:${authorization}`)
+      if (failures.commit !== undefined) throw failures.commit
       return "complete"
     },
     disablePredecessor: async () => {
@@ -305,6 +307,29 @@ describe("generic grant replacement ordering", () => {
     ])
   })
 
+  test("a revocation whose outcome is unknown keeps the journal", async () => {
+    const events: string[] = []
+    const unconfirmed = new SliceWalletGrantRevocationUnconfirmedError({
+      cause: new Error("receipt polling timed out")
+    })
+    await expect(replace(events, { disable: unconfirmed })).rejects.toBe(
+      unconfirmed
+    )
+    expect(events).toEqual(["authorize", "persist:authorization", "disable"])
+  })
+
+  test("a commit that fails after the revocation keeps the journal", async () => {
+    const events: string[] = []
+    const failure = new Error("active storage unavailable")
+    await expect(replace(events, { commit: failure })).rejects.toBe(failure)
+    expect(events).toEqual([
+      "authorize",
+      "persist:authorization",
+      "disable",
+      "commit:authorization"
+    ])
+  })
+
   test("discards the new key when its journal is rejected", async () => {
     const events: string[] = []
     const failure = new Error("rotation storage rejected")
@@ -319,6 +344,9 @@ describe("generic grant replacement ordering", () => {
     let activeAttempts = 0
     const run = () =>
       resumeSliceWalletGenericGrantReplacement({
+        abandonPrepared: async () => {
+          events.push("abandon")
+        },
         clearJournal: async () => {
           events.push("clear")
         },
@@ -365,6 +393,40 @@ describe("generic grant replacement ordering", () => {
       "verify",
       "clear"
     ])
+  })
+
+  test("a declined revocation on resume abandons the replacement", async () => {
+    const events: string[] = []
+    const declined = new Error("the person declined the passkey prompt")
+    await expect(
+      resumeSliceWalletGenericGrantReplacement({
+        abandonPrepared: async (rotation) => {
+          events.push(`abandon:${rotation.phase}`)
+        },
+        clearJournal: async () => {
+          events.push("clear")
+        },
+        disablePredecessor: async () => {
+          events.push("disable")
+          throw declined
+        },
+        ensureFrameCommitted: async () => {
+          events.push("frame")
+        },
+        initialRotation: createRotation("prepared"),
+        persistActiveGrant: async () => {
+          events.push("active")
+        },
+        setPhase: async (rotation, phase) => {
+          events.push(`phase:${phase}`)
+          return { ...rotation, phase }
+        },
+        verifyFinalized: async () => {
+          events.push("verify")
+        }
+      })
+    ).rejects.toBe(declined)
+    expect(events).toEqual(["disable", "abandon:prepared"])
   })
 })
 
@@ -1467,13 +1529,14 @@ describe("hidden root dialog lifecycle", () => {
   })
 })
 
-describe("a generic grant whose key the account no longer holds", () => {
+describe("generic grants at runtime", () => {
   const chain = getSliceWalletChainPolicy(31337).chain
   const rpcUrl = "https://rpc.example/anvil"
   const bundlerUrl = "https://bundler.example/anvil"
   const recipient = "0x0000000000000000000000000000000000008128" as const
 
-  test("forgets the grant and sends the calls with the passkey instead", async () => {
+  /** A grant this browser stores for its connected account on Anvil. */
+  const storeGrant = async (enableNonce: string) => {
     const seed = { ...storedAccount(account), accountAddress: account }
     const derived = await deriveSliceWalletRegistryAccountAddress({
       client: createPublicClient({
@@ -1520,8 +1583,7 @@ describe("a generic grant whose key the account no longer holds", () => {
       account: wallet,
       chainId: chain.id,
       createdAt: now,
-      // Approved at install nonce 2; an uninstall moved the account to 3.
-      enableNonce: "2",
+      enableNonce,
       enableSignature: "0x1234",
       expiresAt: now + 3_600,
       permissionId,
@@ -1531,6 +1593,56 @@ describe("a generic grant whose key the account no longer holds", () => {
       signerId
     } satisfies StoredGenericGrant
     expect(writeStoredSliceWalletGrant(storage, grant)).toBe(true)
+    // The session the signer frame holds for it.
+    const session = {
+      account: wallet,
+      chainId: chain.id,
+      expiresAt: grant.expiresAt,
+      grantKind: "generic" as const,
+      permissionId,
+      policy: grantPolicy,
+      publicKey,
+      signerId
+    }
+    return { credential, grant, permissions, policy, session, wallet }
+  }
+
+  type StoredGrant = Awaited<ReturnType<typeof storeGrant>>
+
+  /** A runtime on Anvil whose signer frame answers with `frame`. */
+  const createGrantRuntime = ({
+    credential,
+    fetch,
+    frame
+  }: {
+    credential: StoredGrant["credential"]
+    fetch: typeof globalThis.fetch
+    frame: (method: string) => Promise<StoredGrant["session"] | null>
+  }) =>
+    createSliceWalletProviderRuntime(
+      {
+        ...config,
+        chains: [{ bundlerUrl, chain, rpcUrl }],
+        defaultChainId: chain.id,
+        fetch
+      },
+      {
+        acquireFrame: async () => ({
+          destroy: () => undefined,
+          request: async ({ method }) => frame(method)
+        }),
+        connectAccount: async () => credential,
+        createRootSurface: () => ({
+          destroy: () => undefined,
+          take: async () => undefined,
+          warm: () => undefined
+        })
+      }
+    )
+
+  test("forgets a grant whose key the account no longer holds and sends the calls with the passkey", async () => {
+    // Approved at install nonce 2; an uninstall moved the account to 3.
+    const { credential, session, wallet } = await storeGrant("2")
 
     const frameRequests: string[] = []
     const acquireFrame = async () => ({
@@ -1538,17 +1650,7 @@ describe("a generic grant whose key the account no longer holds", () => {
       request: async ({ method }: { method: string }) => {
         frameRequests.push(method)
         if (method === "getAccountLockState") return "unlocked"
-        if (method === "getSession")
-          return {
-            account: wallet,
-            chainId: chain.id,
-            expiresAt: grant.expiresAt,
-            grantKind: "generic" as const,
-            permissionId,
-            policy: grantPolicy,
-            publicKey,
-            signerId
-          }
+        if (method === "getSession") return session
         return null
       }
     })
@@ -1670,5 +1772,145 @@ describe("a generic grant whose key the account no longer holds", () => {
     expect(
       decodeKernelNonce(BigInt(estimated[0]?.nonce ?? "0x0"))
     ).toMatchObject({ permissionId: undefined, validationType: 0 })
+  })
+
+  test("reuses an identical grant only while the signer frame holds its key", async () => {
+    const { credential, grant, permissions, policy, session } =
+      await storeGrant("0")
+    const frameRequests: string[] = []
+    let keyHeld = true
+    const runtime = createGrantRuntime({
+      credential,
+      fetch: Object.assign(
+        async () => {
+          throw new Error("Reusing a grant reads no chain.")
+        },
+        { preconnect: () => {} }
+      ),
+      frame: async (method) => {
+        frameRequests.push(method)
+        return method === "getSession" && keyHeld ? session : null
+      }
+    })
+    try {
+      await runtime.connect()
+      await expect(
+        runtime.createGrant({ permissions, policy }, { reuseMatching: true })
+      ).resolves.toEqual({
+        account: grant.account,
+        chainId: grant.chainId,
+        createdAt: grant.createdAt,
+        expiresAt: grant.expiresAt,
+        permissionId: grant.permissionId,
+        permissions: grant.permissions,
+        version: "1"
+      })
+      expect(frameRequests).toContain("getSession")
+      expect(frameRequests).not.toContain("createSession")
+
+      // Once the frame no longer holds the key, the grant is forgotten and
+      // the request asks the frame for a new one.
+      keyHeld = false
+      frameRequests.length = 0
+      await expect(
+        runtime.createGrant({ permissions, policy }, { reuseMatching: true })
+      ).rejects.toThrow(
+        "Slice signer frame did not create a permission session."
+      )
+      expect(frameRequests).toContain("createSession")
+      expect(
+        readStoredSliceWalletGrant(storage, chain.id, grant.account)
+      ).toBeNull()
+    } finally {
+      runtime.destroy()
+    }
+  })
+
+  test("revokes a grant never used by deleting its key, with no operation", async () => {
+    // Approved at install nonce 0, which the account still holds: unused.
+    const { credential, grant } = await storeGrant("0")
+    const frameRequests: string[] = []
+    const bundlerRequests: string[] = []
+    let frameFails = true
+    const multicall = chain.contracts?.multicall3?.address
+    if (multicall === undefined)
+      throw new Error("Anvil's Multicall3 is missing.")
+    const answer = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : input.toString()
+      const body = JSON.parse(String(init?.body)) as {
+        id: number
+        method: string
+        params?: readonly { data: Hex; to: Address }[]
+      }
+      const result = (value: Hex) =>
+        Response.json({ id: body.id, jsonrpc: "2.0", result: value })
+      if (url === bundlerUrl) {
+        bundlerRequests.push(body.method)
+        throw new Error(`Unexpected bundler request: ${body.method}`)
+      }
+      if (body.method === "eth_getCode") return result("0x01")
+      const call = body.params?.[0]
+      if (
+        body.method !== "eth_call" ||
+        call?.to.toLowerCase() !== multicall.toLowerCase()
+      )
+        throw new Error(`Unexpected RPC request: ${body.method}`)
+      // Install nonce 0, and none of the grant's modules installed.
+      const { args } = decodeFunctionData({
+        abi: multicall3Abi,
+        data: call.data
+      })
+      return result(
+        encodeFunctionResult({
+          abi: multicall3Abi,
+          functionName: "aggregate3",
+          result: (args[0] as readonly { callData: Hex }[]).map(
+            ({ callData }) => ({
+              returnData:
+                decodeFunctionData({ abi: kernelAccountAbi, data: callData })
+                  .functionName === "nonce"
+                  ? encodeAbiParameters([{ type: "uint256" }], [0n])
+                  : encodeAbiParameters([{ type: "bool" }], [false]),
+              success: true
+            })
+          )
+        })
+      )
+    }
+    const runtime = createGrantRuntime({
+      credential,
+      fetch: Object.assign(answer, { preconnect: () => {} }),
+      frame: async (method) => {
+        frameRequests.push(method)
+        if (
+          frameFails &&
+          (method === "clearSession" || method === "discardSession")
+        )
+          throw new Error("signer frame unavailable")
+        return null
+      }
+    })
+    try {
+      await runtime.connect()
+      // Deleting its key is the whole revocation: while the frame can't, the
+      // grant stays for a retry.
+      await expect(runtime.revokeGrant()).rejects.toThrow(
+        "Wallet signer frame cleanup failed."
+      )
+      expect(
+        readStoredSliceWalletGrant(storage, chain.id, grant.account)
+      ).toEqual(grant)
+
+      frameFails = false
+      frameRequests.length = 0
+      await expect(runtime.revokeGrant()).resolves.toBeUndefined()
+      expect(frameRequests).toEqual(["clearSession", "discardSession"])
+      expect(
+        readStoredSliceWalletGrant(storage, chain.id, grant.account)
+      ).toBeNull()
+      expect(bundlerRequests).toEqual([])
+    } finally {
+      runtime.destroy()
+    }
   })
 })

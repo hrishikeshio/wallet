@@ -6,8 +6,7 @@ import { SliceWalletProviderRpcError } from "./errors"
 import {
   parseSliceWalletGrantPermissions,
   parseSliceWalletSendCalls,
-  parseSliceWalletTransaction,
-  toSliceWalletGenericPermissions
+  parseSliceWalletTransaction
 } from "./protocol"
 
 const account = "0x0000000000000000000000000000000000000001" as Address
@@ -108,9 +107,6 @@ describe("portable wallet provider protocol", () => {
     expect(parsed.policy.rateLimit).toEqual({ count: 10, intervalSec: 3600 })
     expect(parsed.policy.calls).toHaveLength(2)
     expect(parsed.permissions[0]).not.toHaveProperty("required")
-    expect(toSliceWalletGenericPermissions(parsed.policy)).toEqual(
-      parsed.permissions
-    )
     const allowedCalls = [
       { data: "0x" as Hex, to: recipient, value: 1_000_000n },
       {

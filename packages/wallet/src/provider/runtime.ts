@@ -78,6 +78,7 @@ import {
 import { createSliceWalletCallTracker } from "./callTracker"
 import {
   invalidProviderRequest,
+  SliceWalletGrantRevocationUnconfirmedError,
   SliceWalletProviderRpcError,
   unauthorizedProviderRequest
 } from "./errors"
@@ -106,11 +107,34 @@ type ActiveWallet = {
   rootAccount: RootAccount
 }
 
+/** Runs a failed replacement's cleanup, keeping both errors if it fails too. */
+const cleanUpFailedReplacement = async <Failure>(
+  error: Failure,
+  cleanup: () => Promise<void>
+) => {
+  try {
+    await cleanup()
+  } catch (cleanupError) {
+    throw new AggregateError(
+      [
+        error instanceof Error
+          ? error
+          : new Error("Wallet permission replacement failed."),
+        cleanupError instanceof Error
+          ? cleanupError
+          : new Error("Pending wallet permission cleanup failed.")
+      ],
+      "Wallet permission replacement and pending-key cleanup both failed."
+    )
+  }
+}
+
 /**
  * Replaces this browser's grant: authorizes the new one (it installs itself
  * on first use), journals it, revokes the previous one, then commits the new
  * one. Declining any step before the commit abandons the replacement and
- * leaves the previous grant as it was.
+ * leaves the previous grant as it was. A failure after the revocation, or a
+ * revocation whose outcome is unknown, keeps the journal for the next request.
  */
 export const executeSliceWalletGenericGrantReplacement = async <
   Authorization,
@@ -131,29 +155,21 @@ export const executeSliceWalletGenericGrantReplacement = async <
   persistPrepared: (authorization: Authorization) => Promise<void>
 }) => {
   let prepared = false
+  let disabled = false
   try {
     const authorization = await authorize()
     await persistPrepared(authorization)
     prepared = true
     await disablePredecessor()
+    disabled = true
     return await commit(authorization)
   } catch (error) {
-    const cleanup = prepared ? abandonPrepared : discardPending
-    try {
-      await cleanup()
-    } catch (cleanupError) {
-      throw new AggregateError(
-        [
-          error instanceof Error
-            ? error
-            : new Error("Wallet permission replacement failed."),
-          cleanupError instanceof Error
-            ? cleanupError
-            : new Error("Pending wallet permission cleanup failed.")
-        ],
-        "Wallet permission replacement and pending-key cleanup both failed."
-      )
-    }
+    if (disabled || error instanceof SliceWalletGrantRevocationUnconfirmedError)
+      throw error
+    await cleanUpFailedReplacement(
+      error,
+      prepared ? abandonPrepared : discardPending
+    )
     throw error
   }
 }
@@ -169,6 +185,7 @@ const genericGrantRotationPhaseOrder: Record<
 }
 
 export const resumeSliceWalletGenericGrantReplacement = async ({
+  abandonPrepared,
   clearJournal,
   disablePredecessor,
   ensureFrameCommitted,
@@ -177,6 +194,7 @@ export const resumeSliceWalletGenericGrantReplacement = async ({
   setPhase,
   verifyFinalized
 }: {
+  abandonPrepared: (rotation: StoredGenericGrantRotation) => Promise<void>
   clearJournal: (rotation: StoredGenericGrantRotation) => Promise<void>
   disablePredecessor: (rotation: StoredGenericGrantRotation) => Promise<void>
   ensureFrameCommitted: (rotation: StoredGenericGrantRotation) => Promise<void>
@@ -193,7 +211,16 @@ export const resumeSliceWalletGenericGrantReplacement = async ({
     genericGrantRotationPhaseOrder[rotation.phase] <
     genericGrantRotationPhaseOrder["predecessor-disabled"]
   ) {
-    await disablePredecessor(rotation)
+    try {
+      await disablePredecessor(rotation)
+    } catch (error) {
+      // Nothing is irreversible yet: a declined revocation drops the
+      // replacement and leaves the previous grant as it was.
+      if (error instanceof SliceWalletGrantRevocationUnconfirmedError)
+        throw error
+      await cleanUpFailedReplacement(error, () => abandonPrepared(rotation))
+      throw error
+    }
     rotation = await setPhase(rotation, "predecessor-disabled")
   }
   await ensureFrameCommitted(rotation)
@@ -934,6 +961,7 @@ const createSliceWalletChainRuntime = (
    * which takes an app's revocation of its own grants only. A grant never
    * used is not on the chain: deleting its key ends it, so it needs no
    * operation (a burn of the shared install-nonce key is Slice ID's alone).
+   * Resolves whether the grant was installed, and so is now revoked onchain.
    */
   const uninstallGrant = async (stored: StoredGenericGrant) => {
     const wallet = await requireActiveWallet()
@@ -944,11 +972,17 @@ const createSliceWalletChainRuntime = (
         enableNonce: BigInt(stored.enableNonce),
         session: toFrameSession(stored)
       })
-    if (!installed) return
+    if (!installed) return false
     const hash = await withRootAuthority(wallet, () =>
       createAccountBundler(wallet.rootAccount).sendUserOperation({ calls })
     )
-    await waitForSuccessfulUserOperation(hash)
+    // Only a reverted receipt is definite: after any other failure the
+    // submitted operation may still land.
+    await waitForSuccessfulUserOperation(hash).catch((error) => {
+      if (error instanceof SliceWalletProviderRpcError) throw error
+      throw new SliceWalletGrantRevocationUnconfirmedError({ cause: error })
+    })
+    return true
   }
 
   const getPendingGenericSession = async () => {
@@ -1127,18 +1161,13 @@ const createSliceWalletChainRuntime = (
 
   /**
    * Drops a replacement whose new key the signer frame no longer holds. A
-   * new grant that could have been used (committed in the frame) is revoked
-   * too; before that it never installed, and no one holds its key.
+   * replacement is used only after its journal clears, so it never installed,
+   * and a key no one holds ends it. Past the revocation, the previous grant is
+   * forgotten here and in the frame too.
    */
   const abandonUnavailableRotation = async (
     rotation: StoredGenericGrantRotation
   ) => {
-    if (
-      genericGrantRotationPhaseOrder[rotation.phase] >=
-      genericGrantRotationPhaseOrder["frame-committed"]
-    ) {
-      await uninstallGrant(rotation.replacement)
-    }
     if (
       genericGrantRotationPhaseOrder[rotation.phase] >=
       genericGrantRotationPhaseOrder["predecessor-disabled"]
@@ -1282,19 +1311,8 @@ const createSliceWalletChainRuntime = (
   ) => {
     const session = await getRotationSession(initialRotation)
     if (session === null) return null
-    let rotation = initialRotation
-    if (rotation.phase === "prepared") {
-      // Nothing is irreversible yet: a declined revocation drops the
-      // replacement and leaves the previous grant as it was.
-      try {
-        await uninstallGrant(rotation.predecessor)
-      } catch (error) {
-        await abandonPreparedRotation(rotation)
-        throw error
-      }
-      rotation = setRotationPhase(rotation, "predecessor-disabled")
-    }
     const finalized = await resumeSliceWalletGenericGrantReplacement({
+      abandonPrepared: abandonPreparedRotation,
       clearJournal: async (pending) => {
         if (
           !clearStoredSliceWalletGrantRotation(
@@ -1308,10 +1326,12 @@ const createSliceWalletChainRuntime = (
           )
         }
       },
-      disablePredecessor: (pending) => uninstallGrant(pending.predecessor),
+      disablePredecessor: async (pending) => {
+        await uninstallGrant(pending.predecessor)
+      },
       ensureFrameCommitted: (pending) =>
         ensureRotationFrameCommitted(frame, pending),
-      initialRotation: rotation,
+      initialRotation,
       persistActiveGrant: async (pending) => {
         persistAndVerifyActiveGrant(pending.replacement)
       },
@@ -1416,12 +1436,15 @@ const createSliceWalletChainRuntime = (
       },
       uninstall: async () => {
         const seen = new Set<string>()
+        let revokedOnchain = true
         for (const grant of grants) {
           const id = grant.permissionId.toLowerCase()
           if (seen.has(id)) continue
           seen.add(id)
-          await uninstallGrant(grant)
+          const installed = await uninstallGrant(grant)
+          revokedOnchain &&= installed
         }
+        return revokedOnchain
       }
     })
   }
@@ -1441,7 +1464,7 @@ const createSliceWalletChainRuntime = (
       chainId: config.chain.id
     })
     const wallet = await requireActiveWallet()
-    const previous = readStoredSliceWalletGrant(
+    let previous = readStoredSliceWalletGrant(
       storage,
       config.chain.id,
       wallet.rootAccount.address
@@ -1481,7 +1504,19 @@ const createSliceWalletChainRuntime = (
         getWalletPolicyHash(previousPolicy) ===
           getWalletPolicyHash(requestedWithPinnedActivation)
       ) {
-        return toPublicGrant(previous)
+        // Reused only while the signer frame holds its key; hydrating clears
+        // a grant whose key is gone, and this request then replaces nothing.
+        const held = await hydrateGrant()
+        if (
+          held !== null &&
+          storedSliceWalletGrantsMatch(held.stored, previous)
+        )
+          return toPublicGrant(previous)
+        previous = readStoredSliceWalletGrant(
+          storage,
+          config.chain.id,
+          wallet.rootAccount.address
+        )
       }
     }
     const frame = await getFrame()
@@ -1550,7 +1585,9 @@ const createSliceWalletChainRuntime = (
       let rotation: StoredGenericGrantRotation | null = null
       return executeSliceWalletGenericGrantReplacement({
         abandonPrepared: async () => {
-          if (rotation === null) return discardPending()
+          if (rotation === null) {
+            throw new Error("Wallet permission rotation was not prepared.")
+          }
           await abandonPreparedRotation(rotation)
         },
         authorize,

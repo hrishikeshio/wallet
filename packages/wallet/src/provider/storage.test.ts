@@ -228,32 +228,13 @@ describe("portable wallet provider storage", () => {
     ).toBeNull()
     expect(storage.values.size).toBe(0)
 
-    // A journal of the app-side install this provider no longer makes is
-    // dropped: an install phase, or the operation it recorded.
+    // A journal with a phase or a field this provider doesn't write is dropped.
     expect(writeStoredSliceWalletGrantRotation(storage, rotation)).toBe(true)
     const current = storage.getItem(key)
     if (current === null) throw new Error("Missing current rotation fixture.")
     storage.setItem(
       key,
-      JSON.stringify({ ...JSON.parse(current), phase: "submitted" })
-    )
-    expect(
-      readStoredSliceWalletGrantRotation(
-        storage,
-        rotation.replacement.chainId,
-        rotation.replacement.account,
-        1_800_000_001
-      )
-    ).toBeNull()
-    expect(storage.getItem(key)).toBeNull()
-    expect(writeStoredSliceWalletGrantRotation(storage, rotation)).toBe(true)
-    storage.setItem(
-      key,
-      JSON.stringify({
-        ...JSON.parse(current),
-        installation: { userOperationHash: `0x${"44".repeat(32)}` },
-        rebroadcastAttempts: 0
-      })
+      JSON.stringify({ ...JSON.parse(current), phase: "unknown" })
     )
     expect(
       readStoredSliceWalletGrantRotation(

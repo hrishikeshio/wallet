@@ -74,10 +74,26 @@ describe("wallet grant revocation state", () => {
           throw new Error("frame unavailable")
         },
         clearStored,
-        uninstall: async () => undefined
+        uninstall: async () => true
       })
     ).resolves.toBeUndefined()
     expect(clearStored).toHaveBeenCalledTimes(1)
+  })
+
+  test("keeps a grant never installed retryable until its key is deleted", async () => {
+    const frameError = new Error("frame unavailable")
+    const clearStored = mock(() => undefined)
+
+    await expect(
+      revokeSliceWalletGrantState({
+        clearSession: async () => {
+          throw frameError
+        },
+        clearStored,
+        uninstall: async () => false
+      })
+    ).rejects.toBe(frameError)
+    expect(clearStored).not.toHaveBeenCalled()
   })
 })
 
@@ -211,7 +227,7 @@ describe("the revocation the provider sends", () => {
     })
   })
 
-  test("sends nothing for a grant never used: deleting its key ends it", async () => {
+  test("reports a grant never used as not installed", async () => {
     const { session } = await grantKey()
     const { installed } = await buildSliceWalletPermissionRevocationCalls({
       account,
@@ -219,8 +235,6 @@ describe("the revocation the provider sends", () => {
       enableNonce: 4n,
       session
     })
-    // The provider's revocation sends an operation only for an installed
-    // grant; a burn of the shared install-nonce key is Slice ID's alone.
     expect(installed).toBe(false)
   })
 })

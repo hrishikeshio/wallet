@@ -10,10 +10,12 @@ export const revokeSliceWalletGrantState = async ({
 }: {
   clearSession: () => Promise<void>
   clearStored: () => void
-  uninstall: () => Promise<void>
+  /** Resolves whether every grant was revoked onchain. */
+  uninstall: () => Promise<boolean>
 }) => {
+  let revokedOnchain: boolean
   try {
-    await uninstall()
+    revokedOnchain = await uninstall()
   } catch (error) {
     // Preserve both persisted and frame state so revocation remains retryable.
     throw toRevocationError(error)
@@ -21,9 +23,12 @@ export const revokeSliceWalletGrantState = async ({
 
   try {
     await clearSession()
-  } catch {
-    // The confirmed onchain revocation is authoritative. Persisted state can
-    // be removed even if an unavailable signer frame cannot be cleaned up.
+  } catch (error) {
+    // A confirmed onchain revocation is authoritative: persisted state can be
+    // removed even if an unavailable signer frame cannot be cleaned up. A
+    // grant never installed ends only when its key is deleted, so until then
+    // both states stay for a retry.
+    if (!revokedOnchain) throw toRevocationError(error)
   }
 
   clearStored()
