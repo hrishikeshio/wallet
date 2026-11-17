@@ -38,7 +38,7 @@ const viewAbi = parseAbi([
   "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
   "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
   "function configurationHash(address kernel) view returns (bytes32)",
-  "function weightedStorage(address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)"
+  "function soleOwner(address kernel) view returns (address owner)"
 ])
 
 const toCoordinates = (publicKey: Hex | null) => {
@@ -168,12 +168,10 @@ export const createDeviceChain = ({
                 salt: state.rootSalt ?? sliceWalletRootCreationSalt
               })
         )
-      if (call.functionName === "weightedStorage")
+      if (call.functionName === "soleOwner")
         return result(
-          "weightedStorage",
-          root === null
-            ? [0, 0, zeroAddress]
-            : [1, 1, getSliceWalletP256SignerId(root)]
+          "soleOwner",
+          root === null ? zeroAddress : getSliceWalletP256SignerId(root)
         )
     }
     if (

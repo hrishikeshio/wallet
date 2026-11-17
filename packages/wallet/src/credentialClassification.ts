@@ -142,7 +142,8 @@ const answeredNothing = (error: Error) =>
  * Each row's status on a chain (`classifySliceWalletCredentialRow`), read
  * from the chain through `client` in two requests: the chain id, then one
  * multicall of each account's Kernel root (whether it has code, and whether
- * WeightedValidator is its root), root owners and device permission.
+ * WeightedValidator is its root), its root's sole owner and its device
+ * permission.
  */
 export const classifySliceWalletCredentialRows = async ({
   chainId,
@@ -199,7 +200,7 @@ export const classifySliceWalletCredentialRows = async ({
               abi: sliceWalletWeightedValidatorAbi,
               address: rootValidators[index],
               args: [row.accountAddress],
-              functionName: "weightedStorage"
+              functionName: "soleOwner"
             },
             getDevicePermissionSignerRead({
               account: row.accountAddress,
@@ -220,8 +221,8 @@ export const classifySliceWalletCredentialRows = async ({
       if (code === undefined) return null
       if (code.status === "failure")
         return answeredNothing(code.error) ? { deployed: false as const } : null
-      // WeightedValidator's storage holds the root's owners only while
-      // Kernel's root is WeightedValidator; otherwise no passkey holds it.
+      // WeightedValidator's owners hold the root only while Kernel's root
+      // is WeightedValidator; otherwise no passkey holds it.
       const weightedRoot =
         typeof code.result === "string" &&
         code.result.toLowerCase() ===
@@ -230,10 +231,10 @@ export const classifySliceWalletCredentialRows = async ({
         deployed: true as const,
         deviceInstalled: device?.status === "success" && device.result === true,
         rootOwner:
-          weightedRoot && root?.status === "success"
-            ? getSliceWalletRootSoleOwner(
-                root.result as readonly [number, number, Address]
-              )
+          weightedRoot &&
+          root?.status === "success" &&
+          typeof root.result === "string"
+            ? getSliceWalletRootSoleOwner(root.result)
             : null
       }
       // A failed read leaves the row unavailable, unless the other one

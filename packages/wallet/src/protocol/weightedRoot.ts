@@ -8,10 +8,12 @@ import {
   type Hex,
   hashTypedData,
   hexToBytes,
+  isAddressEqual,
   keccak256,
   numberToHex,
   stringToBytes,
   toHex,
+  zeroAddress,
   zeroHash
 } from "viem"
 import {
@@ -67,10 +69,20 @@ export const sliceWalletWeightedValidatorAbi = [
     outputs: [{ name: "", type: "bytes32" }],
     stateMutability: "view",
     type: "function"
+  },
+  {
+    inputs: [{ name: "kernel", type: "address" }],
+    name: "soleOwner",
+    outputs: [{ name: "owner", type: "address" }],
+    stateMutability: "view",
+    type: "function"
   }
 ] as const
 
-/** The reads of the root's configuration: its owners' totals and its hash. */
+/**
+ * The reads of the root's configuration, in one call: the owner that holds
+ * it alone (`soleOwner`) and its hash.
+ */
 export const getSliceWalletRootStateReads = ({
   account,
   validator
@@ -83,7 +95,7 @@ export const getSliceWalletRootStateReads = ({
       abi: sliceWalletWeightedValidatorAbi,
       address: validator,
       args: [account],
-      functionName: "weightedStorage"
+      functionName: "soleOwner"
     },
     {
       abi: sliceWalletWeightedValidatorAbi,
@@ -94,31 +106,25 @@ export const getSliceWalletRootStateReads = ({
   ] as const
 
 /**
- * The owner that holds the root alone, from WeightedValidator's
- * `weightedStorage` (total weight, threshold, first owner): the only owner,
- * carrying all of the weight and so the whole threshold. One read tells that
- * only for a total weight of 1, the root Slice installs; a single owner of
- * more weight reads like several owners would, so it is null too, as is a
- * root with none.
+ * The owner that holds the root alone, from WeightedValidator's `soleOwner`:
+ * the only owner, whatever its weight, so it carries the whole threshold.
+ * Null for a root several owners share, or one with none, which the view
+ * answers with the zero address.
  */
-export const getSliceWalletRootSoleOwner = ([
-  totalWeight,
-  ,
-  firstOwner
-]: readonly [number, number, Address]) =>
-  totalWeight === 1 ? firstOwner : null
+export const getSliceWalletRootSoleOwner = (soleOwner: Address) =>
+  isAddressEqual(soleOwner, zeroAddress) ? null : soleOwner
 
 /**
  * The root as those reads give it: the owner that holds it alone
  * (`getSliceWalletRootSoleOwner`), and the configuration hash as stored
  * (zero where none is installed).
  */
-export const parseSliceWalletRootState = ([storage, configuration]: readonly [
-  readonly [number, number, Address],
+export const parseSliceWalletRootState = ([soleOwner, configuration]: readonly [
+  Address,
   Hex
 ]) => ({
   configuration,
-  owner: getSliceWalletRootSoleOwner(storage)
+  owner: getSliceWalletRootSoleOwner(soleOwner)
 })
 
 /** Whether `owner` is `publicKey`'s passkey. */

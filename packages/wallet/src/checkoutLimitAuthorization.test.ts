@@ -43,11 +43,11 @@ describe("checkout limit enable authorization", () => {
         abi: sliceWalletWeightedValidatorAbi,
         data
       })
-      if (view.functionName === "weightedStorage")
+      if (view.functionName === "soleOwner")
         return encodeFunctionResult({
           abi: sliceWalletWeightedValidatorAbi,
-          functionName: "weightedStorage",
-          result: [1, 1, getSliceWalletP256SignerId(rootPublicKey)]
+          functionName: "soleOwner",
+          result: getSliceWalletP256SignerId(rootPublicKey)
         })
       if (view.functionName === "configurationHash")
         return encodeFunctionResult({

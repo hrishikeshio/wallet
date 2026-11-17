@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  type Address,
   ContractFunctionExecutionError,
   ContractFunctionZeroDataError,
   createClient,
@@ -8,7 +9,8 @@ import {
   decodeFunctionData,
   encodeFunctionResult,
   type Hex,
-  multicall3Abi
+  multicall3Abi,
+  zeroAddress
 } from "viem"
 import { base } from "viem/chains"
 import {
@@ -41,21 +43,29 @@ const credential = (
   registrationKind
 })
 
-/** WeightedValidator's storage of a root another passkey holds alone. */
-const otherRoot = [
-  1,
-  1,
-  getSliceWalletP256SignerId(`0x04${"00".repeat(31)}03${"00".repeat(31)}04`)
-] as const
-/** The same, held by the classified passkey. */
-const ownRoot = [
-  1,
-  1,
-  getSliceWalletP256SignerId(credential("initial").publicKey)
-] as const
+const ownOwner = getSliceWalletP256SignerId(credential("initial").publicKey)
+const otherOwner = getSliceWalletP256SignerId(
+  `0x04${"00".repeat(31)}03${"00".repeat(31)}04`
+)
 
-/** WeightedValidator's storage of a root two owners hold, the passkey first. */
-const sharedRoot = [2, 1, ownRoot[2]] as const
+/** A root's owners and weights, as WeightedValidator lists them. */
+type Root = readonly { owner: Address; weight: number }[]
+
+/** A root another passkey holds alone. */
+const otherRoot: Root = [{ owner: otherOwner, weight: 1 }]
+/** The same, held by the classified passkey. */
+const ownRoot: Root = [{ owner: ownOwner, weight: 1 }]
+/** The classified passkey alone, carrying more weight. */
+const heavyOwnRoot: Root = [{ owner: ownOwner, weight: 2 }]
+/** A root two owners hold, the passkey first. */
+const sharedRoot: Root = [
+  { owner: ownOwner, weight: 1 },
+  { owner: otherOwner, weight: 1 }
+]
+
+/** WeightedValidator's `soleOwner`: the only owner listed, whatever its weight. */
+const soleOwnerOf = (root: Root) =>
+  root.length === 1 ? (root[0]?.owner ?? zeroAddress) : zeroAddress
 
 /** Kernel's `root()` where WeightedValidator is the root. */
 const weightedRootValidation = getKernelValidatorValidationId(
@@ -75,7 +85,7 @@ const fixture = ({
   chainId?: number
   deployed?: boolean | "unavailable"
   device?: boolean | "unavailable"
-  root?: typeof otherRoot | typeof ownRoot | typeof sharedRoot | "unavailable"
+  root?: Root | "unavailable"
   validation?: Hex
 } = {}) => {
   const batches: string[][] = []
@@ -113,7 +123,12 @@ const fixture = ({
                   ),
                   status: "failure" as const
                 }
-        const result = functionName === "weightedStorage" ? root : device
+        const result =
+          functionName !== "soleOwner"
+            ? device
+            : root === "unavailable"
+              ? root
+              : soleOwnerOf(root)
         return result === "unavailable"
           ? failure
           : { result, status: "success" as const }
@@ -136,9 +151,7 @@ describe("passkey classification follows the roles a chain holds", () => {
           rows: [row]
         })
       ).toEqual([{ credential: row, status: "active" }])
-      expect(batches).toEqual([
-        ["root", "weightedStorage", "isModuleInstalled"]
-      ])
+      expect(batches).toEqual([["root", "soleOwner", "isModuleInstalled"]])
     }
   )
 
@@ -193,6 +206,18 @@ describe("passkey classification follows the roles a chain holds", () => {
         })
       ).toEqual([{ credential: row, status }])
     }
+  })
+
+  test("classifies the root's only owner as active whatever its weight", async () => {
+    const { client } = fixture({ root: heavyOwnRoot })
+    const row = credential("initial")
+    expect(
+      await classifySliceWalletCredentialRows({
+        chainId: base.id,
+        client,
+        rows: [row]
+      })
+    ).toEqual([{ credential: row, status: "active" }])
   })
 
   test("classifies a passkey first among several root owners as inactive", async () => {
@@ -351,10 +376,10 @@ describe("passkey classification follows the roles a chain holds", () => {
     expect(batches).toEqual([
       [
         "root",
-        "weightedStorage",
+        "soleOwner",
         "isModuleInstalled",
         "root",
-        "weightedStorage",
+        "soleOwner",
         "isModuleInstalled"
       ]
     ])
@@ -413,14 +438,14 @@ describe("a credential row's status from what the chain holds of its account", (
       await classify("device", {
         deployed: true,
         deviceInstalled: false,
-        rootOwner: ownRoot[2]
+        rootOwner: ownOwner
       })
     ).toBe("active")
     expect(
       await classify("initial", {
         deployed: true,
         deviceInstalled: true,
-        rootOwner: otherRoot[2]
+        rootOwner: otherOwner
       })
     ).toBe("active")
     expect(

@@ -7,8 +7,11 @@ import {DeploySliceWalletContractsScript} from "../../script/DeploySliceWalletCo
 /// @dev DeploySliceWalletContracts, the script deploy-wallet-contracts.sh broadcasts: bit i of its mask
 ///      deploys exactly the contract at index i of the shell's `contract_keys`, at that contract's
 ///      address in `deployments/addresses.json`, and a full run over deployed contracts sends nothing.
+///      It runs on OP Mainnet, where Forge doesn't route a salted `new` through the canonical deployer,
+///      so each contract lands at its manifest address only through the deployer itself.
 contract DeploySliceWalletContractsTest is Test {
     function testEachMaskBitDeploysItsManifestContract() public {
+        vm.chainId(10);
         string memory deployments = vm.readFile("deployments/addresses.json");
         // deploy-wallet-contracts.sh's `contract_keys`, in its order (checked against the shell below).
         string[16] memory keys = [

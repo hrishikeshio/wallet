@@ -5,7 +5,8 @@
 // message and install) bound to the configuration hash, a salted hash of the install data, in
 // place of upstream's configuration epoch, from canonically encoded data only; Slice module
 // name/domain; uninstalling an empty configuration is a no-op; ConfigurationInstalled and
-// ConfigurationRemoved events. Storage layout, weights and upstream's events stay upstream's.
+// ConfigurationRemoved events; a soleOwner view. Storage layout, weights and upstream's events
+// stay upstream's.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/validators/WeightedECDSAValidator.sol
 // EntryPoint v0.9 only: the final approval uses the raw userOpHash.
 pragma solidity ^0.8.0;
@@ -165,6 +166,15 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
 
     function _isInitialized(address smartAccount) internal view returns (bool) {
         return weightedStorage[smartAccount].totalWeight != 0;
+    }
+
+    /// @notice The owner that holds `kernel`'s configuration alone, whatever its weight: the
+    ///         first owner listed, when the list ends after it. Zero for several owners or none.
+    /// @dev The list ends at the account itself (see `onInstall`), and an account with none
+    ///      installed lists no owner. Two storage reads.
+    function soleOwner(address kernel) external view returns (address owner) {
+        address first = weightedStorage[kernel].firstGuardian;
+        if (first != kernel && guardian[first][kernel].nextGuardian == kernel) owner = first;
     }
 
     // ==================== validation ====================

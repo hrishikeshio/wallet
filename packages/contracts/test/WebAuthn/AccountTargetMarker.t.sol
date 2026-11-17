@@ -304,7 +304,7 @@ contract AccountTargetMarkerTest is KernelV4Harness {
         uint24[] memory weights = new uint24[](2);
         (weights[0], weights[1]) = (2, 1);
         bytes4 recoveryId = _recoveryPermissionId(guardians, weights, 2);
-        assertEq(recoveryId, bytes4(0x2d5e31ab));
+        assertEq(recoveryId, bytes4(0xd87685cc));
         Removed[] memory removed = new Removed[](3);
         removed[0] = Removed(0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 5);
         removed[1] = Removed(0x1111111111111111111111111111111111111111111111111111111111111111, 3);
@@ -318,15 +318,15 @@ contract AccountTargetMarkerTest is KernelV4Harness {
             keccak256(abi.encode(recoveryId, guardians, weights, uint24(2))),
             removed
         );
-        assertEq(full, 0xc1904c1e364c4a4b56268cc36f108a62e2451cc526c26ae6516b242279bf50ca);
-        assertEq(_targetKey(full), 0x03c1904c1e364c4a4b56268cc36f108a62e2451cc526c26a);
+        assertEq(full, 0x06d1092931dd25c86fc5c76dc8ff3ace28a446d23a1a9dbdab8ee17dcf576e0d);
+        assertEq(_targetKey(full), 0x0306d1092931dd25c86fc5c76dc8ff3ace28a446d23a1a9d);
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (VERSION_KEY, 7)),
             hex"7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007"
         );
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (_targetKey(full), 1)),
-            hex"7adc576e000000000000000003c1904c1e364c4a4b56268cc36f108a62e2451cc526c26a0000000000000000000000000000000000000000000000000000000000000001"
+            hex"7adc576e00000000000000000306d1092931dd25c86fc5c76dc8ff3ace28a446d23a1a9d0000000000000000000000000000000000000000000000000000000000000001"
         );
     }
 

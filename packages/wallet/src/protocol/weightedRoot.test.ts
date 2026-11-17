@@ -12,7 +12,8 @@ import {
   sha256,
   slice,
   toHex,
-  zeroAddress
+  zeroAddress,
+  zeroHash
 } from "viem"
 import {
   compressSliceWalletP256PublicKey,
@@ -24,7 +25,9 @@ import {
   getSliceWalletRootMessageApprovalHash,
   getSliceWalletRootOperationApprovalHash,
   getSliceWalletRootSoleOwner,
+  getSliceWalletRootStateReads,
   isSliceWalletRootInstallData,
+  parseSliceWalletRootState,
   sliceWalletRootCreationSalt,
   toSliceWalletRootConfiguration,
   verifySliceWalletPasskeyApproval
@@ -241,15 +244,31 @@ describe("the weighted root", () => {
     expect(createSliceWalletRootSalt()).not.toBe(first)
   })
 
-  test("reads a sole owner only where the root's whole weight is 1", () => {
+  test("reads the root's sole owner and its configuration hash in one call", () => {
+    const account = "0x00000000000000000000000000000000000000a1" as const
+    expect(
+      getSliceWalletRootStateReads({ account, validator }).map(
+        ({ address, args, functionName }) => ({ address, args, functionName })
+      )
+    ).toEqual([
+      { address: validator, args: [account], functionName: "soleOwner" },
+      { address: validator, args: [account], functionName: "configurationHash" }
+    ])
     const owner = "0x00000000000000000000000000000000000000c1" as const
-    expect(getSliceWalletRootSoleOwner([1, 1, owner])).toBe(owner)
-    // One owner of weight 2 and two of weight 1 read alike: neither is
-    // taken for a sole owner.
-    expect(getSliceWalletRootSoleOwner([2, 1, owner])).toBeNull()
-    expect(getSliceWalletRootSoleOwner([2, 2, owner])).toBeNull()
-    // No root installed.
-    expect(getSliceWalletRootSoleOwner([0, 0, zeroAddress])).toBeNull()
+    const configuration = keccak256(toHex("configuration"))
+    // WeightedValidator names the only owner whatever its weight, a root of
+    // one owner at weight 2 included.
+    expect(parseSliceWalletRootState([owner, configuration])).toEqual({
+      configuration,
+      owner
+    })
+    // Several owners, or none installed: the view answers zero.
+    expect(parseSliceWalletRootState([zeroAddress, zeroHash])).toEqual({
+      configuration: zeroHash,
+      owner: null
+    })
+    expect(getSliceWalletRootSoleOwner(owner)).toBe(owner)
+    expect(getSliceWalletRootSoleOwner(zeroAddress)).toBeNull()
   })
 
   test("approvals sign Kernel's hash with the configuration hash, as the validator rebuilds it", () => {

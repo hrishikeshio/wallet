@@ -55,8 +55,9 @@ import {
 } from "../operation"
 
 /**
- * The views a state read calls, as the contracts declare them: written
- * apart from the reader's own, so a test checks the reader against them.
+ * The views a state read calls, and the root's storage, as the contracts
+ * declare them: written apart from the reader's own, so a test checks the
+ * reader against them.
  */
 const viewAbi = parseAbi([
   "function getNonce(address sender, uint192 key) view returns (uint256)",
@@ -65,6 +66,7 @@ const viewAbi = parseAbi([
   "function validNonceFrom() view returns (uint64)",
   "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
   "function weightedStorage(address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
+  "function soleOwner(address kernel) view returns (address owner)",
   "function configurationHash(address kernel) view returns (bytes32)",
   "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
   "function weightedStorage(bytes32 id, address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
@@ -133,14 +135,34 @@ const keyOf = (data: Hex): Key => {
   )
   return { x, y }
 }
-/** The owner holding a root's install data alone, lowercased, or null. */
-const rootOwnerOf = (data: Hex | null) => {
-  if (data === null) return null
-  const [owners] = decodeAbiParameters(
+const rootOwnersOf = (data: Hex) =>
+  decodeAbiParameters(
     [{ type: "address[]" }, { type: "uint24[]" }, { type: "uint24" }],
     data
   )
+/**
+ * The owner holding a root's install data alone, whatever its weight,
+ * lowercased, or null.
+ */
+const rootOwnerOf = (data: Hex | null) => {
+  if (data === null) return null
+  const [owners] = rootOwnersOf(data)
   return owners.length === 1 ? (owners[0]?.toLowerCase() ?? null) : null
+}
+/**
+ * WeightedValidator's storage of a root's install data: its total weight,
+ * threshold and first owner, the one installed last.
+ */
+const rootStorageOf = (
+  data: Hex | null
+): readonly [number, number, Address] => {
+  if (data === null) return [0, 0, zeroAddress]
+  const [owners, weights, threshold] = rootOwnersOf(data)
+  return [
+    weights.reduce((total, weight) => total + weight, 0),
+    threshold,
+    owners.at(-1) ?? zeroAddress
+  ]
 }
 const proposalKey = (account: Address, callData: Hex, nonce: bigint, id: Hex) =>
   `${keccak256(
@@ -558,17 +580,20 @@ const createAccountModel = (account: Address) => {
           result: [key?.x ?? 0n, key?.y ?? 0n]
         })
       }
+      case "soleOwner":
+        return encodeFunctionResult({
+          abi: viewAbi,
+          functionName: "soleOwner",
+          result: (rootOwnerOf(rootData) as Address | null) ?? zeroAddress
+        })
       case "weightedStorage": {
         // The root's, by the account alone; a permission's, by its id too.
-        if (decoded.args.length === 1) {
-          const owner = rootOwnerOf(rootData)
+        if (decoded.args.length === 1)
           return encodeFunctionResult({
             abi: viewAbi,
             functionName: "weightedStorage",
-            result:
-              owner === null ? [0, 0, zeroAddress] : [1, 1, owner as Address]
+            result: rootStorageOf(rootData)
           })
-        }
         const stored = weighted.get(id(decoded.args[0] as Hex))
         return encodeFunctionResult({
           abi: viewAbi,

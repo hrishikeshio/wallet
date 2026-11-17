@@ -61,7 +61,9 @@ wallet manifests record their addresses, and no runtime until they are deployed:
   `[onUninstall, onInstall]` batch also restores a root left empty. Each install
   emits `ConfigurationInstalled` with its hash, threshold and total weight, each
   removal `ConfigurationRemoved` (which clears the hash), and `WeightedSigner`'s owner events carry the
-  permission id. `WeightedSigner` refuses an id Kernel can't reach: Kernel passes
+  permission id. `WeightedValidator.soleOwner(account)` names the owner that holds a root
+  alone, whatever its weight, and zero for several owners or none: a chain read of the
+  root's owner in one call, beside its `configurationHash`. `WeightedSigner` refuses an id Kernel can't reach: Kernel passes
   `bytes32(bytes4 permissionId)`, so an id with any of its low 28 bytes set is refused.
 - `DomainSignaturePolicy`: expiring ERC-1271 authority for selected EIP-712
   domains, checked by reconstructing Kernel's nested ERC-7739 digest. It
@@ -146,8 +148,11 @@ wallet manifests record their addresses, and no runtime until they are deployed:
   and uninstalls the link on every supported chain, as root rotations and device
   removals do.
 
-The module deployment scripts and the aggregate reuse `CanonicalCreate2Script`,
-which calls the canonical factory explicitly on every chain. Deployment integration
+`script/DeploySliceWalletContracts.s.sol` deploys every Slice-owned contract above
+(see [Deploying to a chain](#deploying-to-a-chain)). It and the single-contract
+scripts of the revocation registry, `SlicerRegistryPolicy` and `TimelockPolicy`
+reuse `CanonicalCreate2Script`, which calls the canonical factory explicitly on
+every chain. Deployment integration
 must still attest the expected runtime on both newly deployed and existing-code paths.
 
 Install and revoke each permission’s signer, policies and scoped hook atomically;

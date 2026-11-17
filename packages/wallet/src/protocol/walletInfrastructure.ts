@@ -116,6 +116,7 @@ const walletContractFunctionSignatures = [
   "setRoot(bytes21)",
   "setValidNonceFrom(uint64)",
   "simulateCounterfactual(address,bytes32,bytes)",
+  "soleOwner(address)",
   "spendingLimit(uint256,bytes32,address)",
   "stake(address,uint32)",
   "status(address,bytes32)",

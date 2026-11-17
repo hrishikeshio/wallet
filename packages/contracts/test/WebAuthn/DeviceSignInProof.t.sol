@@ -434,7 +434,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
     ///      1 and 2), the root's packed approval and the device's assertion are placeholders; the
     ///      modules and the helper are at the addresses Slice's manifest pins.
     function testTheWalletSdksSignInProofEncodingIsTheOneTheVerifiersTake() public view {
-        address owner = 0xF4C73cdf36dC04Acc9c37320D67d7b92505c9c7F;
+        address owner = 0xb6dA9ab7C979D20fe27BB004b921882E7ceee574;
         bytes4 id = 0xf2fd7058;
         string memory manifest = vm.readFile("deployments/addresses.json");
         address[] memory owners = new address[](1);
@@ -471,12 +471,12 @@ contract DeviceSignInProofTest is KernelV4Harness {
             signature
         );
         assertEq(throughHelper.length, 1216);
-        assertEq(keccak256(throughHelper), 0xebe54ca2172242049bcae185a35c8f87fd4f7426977fcb872449c079aa5a2bee);
+        assertEq(keccak256(throughHelper), 0xab78400fcb781c2094dce023b1cc8c72f16efc229e7b850d161025303e5c6b3c);
 
         // To the account itself: the hand-in alone.
         bytes memory toTheAccount = _wrap(owner, _handIn(approval), signature);
         assertEq(toTheAccount.length, 1920);
-        assertEq(keccak256(toTheAccount), 0xc359be71ad5d96f5b4dfb0bc61204bf90ca7cefbc1be29f7a0fec43b9b7d7445);
+        assertEq(keccak256(toTheAccount), 0x257bd979c857c914c1377bc77836c004276a816fecb0f5d8389ee248f76a8bc0);
     }
 
     /// @dev The root passkey's (key coordinates 3 and 4) approval in the weighted modules' packed

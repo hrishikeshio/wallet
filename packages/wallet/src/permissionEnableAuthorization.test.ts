@@ -91,7 +91,10 @@ const answerCall = (state: ChainState, to: Address, data: Hex): Hex => {
       abi: sliceWalletWeightedValidatorAbi,
       data
     })
-    if (view.functionName === "guardian")
+    if (
+      view.functionName !== "configurationHash" &&
+      view.functionName !== "soleOwner"
+    )
       throw new Error(`Unexpected root view: ${view.functionName}.`)
     const [kernel] = view.args
     // The root passkey holds WeightedValidator alone where it is installed.
@@ -104,20 +107,16 @@ const answerCall = (state: ChainState, to: Address, data: Hex): Hex => {
       })
     return encodeFunctionResult({
       abi: sliceWalletWeightedValidatorAbi,
-      functionName: "weightedStorage",
+      functionName: "soleOwner",
       result: installed
-        ? [
-            1,
-            1,
-            getSliceWalletP256SignerId(
-              concat([
-                "0x04",
-                toHex(state.root.x, { size: 32 }),
-                toHex(state.root.y, { size: 32 })
-              ])
-            )
-          ]
-        : [0, 0, zeroAddress]
+        ? getSliceWalletP256SignerId(
+            concat([
+              "0x04",
+              toHex(state.root.x, { size: 32 }),
+              toHex(state.root.y, { size: 32 })
+            ])
+          )
+        : zeroAddress
     })
   }
   if (state.deployed && isAddressEqual(to, state.account)) {

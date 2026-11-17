@@ -4,6 +4,7 @@ import {
   custom,
   decodeAbiParameters,
   decodeFunctionData,
+  encodeAbiParameters,
   encodeFunctionResult,
   getAddress,
   type Hex,
@@ -89,11 +90,12 @@ const createRootClient = (installed: Hex | null) =>
                     })
                   : encodeFunctionResult({
                       abi: sliceWalletWeightedValidatorAbi,
-                      functionName: "weightedStorage",
+                      functionName: "soleOwner",
+                      // The only owner listed, whatever its weight.
                       result:
-                        owners.length === 0
-                          ? [0, 0, zeroAddress]
-                          : [owners.length, 1, owners[0] ?? zeroAddress]
+                        owners.length === 1
+                          ? (owners[0] ?? zeroAddress)
+                          : zeroAddress
                     }),
               success: true
             }
@@ -184,6 +186,36 @@ describe("Slice wallet root validator state", () => {
         client: createRootClient(null)
       })
     ).toEqual({ configuration: zeroHash, owner: null })
+  })
+
+  it("reads a root's only owner whatever its weight, and none for several", async () => {
+    const owner = getSliceWalletP256SignerId(publicKey)
+    const install = (owners: Hex[], weights: number[], threshold: number) =>
+      encodeAbiParameters(
+        [
+          { type: "address[]" },
+          { type: "uint24[]" },
+          { type: "uint24" },
+          { type: "bytes32" }
+        ],
+        [owners, weights, threshold, sliceWalletRootCreationSalt]
+      )
+    const heavy = install([owner], [2], 2)
+    expect(
+      await getSliceWalletRoot({
+        account,
+        chainId: 8453,
+        client: createRootClient(heavy)
+      })
+    ).toEqual({ configuration: keccak256(heavy), owner: getAddress(owner) })
+    const shared = install([owner, `0x${"c1".repeat(20)}`], [2, 1], 2)
+    expect(
+      await getSliceWalletRoot({
+        account,
+        chainId: 8453,
+        client: createRootClient(shared)
+      })
+    ).toEqual({ configuration: keccak256(shared), owner: null })
   })
 
   it("signs a held passkey's root approval under the chain's configuration, or its creation's without code", async () => {

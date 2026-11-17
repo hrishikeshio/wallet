@@ -67,7 +67,7 @@ const stateAbi = parseAbi([
   "function root() view returns (bytes21)",
   "function validNonceFrom() view returns (uint64)",
   "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
-  "function weightedStorage(address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
+  "function soleOwner(address kernel) view returns (address owner)",
   "function configurationHash(address kernel) view returns (bytes32)",
   "function weightedStorage(bytes32 id, address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
   "function guardian(address guardian, bytes32 id, address kernel) view returns (uint24 weight, address nextGuardian)",
@@ -370,7 +370,7 @@ type StateRead = {
     | { type: "installNonceFloor" }
     | { type: "root" }
     | { type: "rootValidation" }
-    | { type: "rootOwners" }
+    | { type: "rootOwner" }
     | { type: "rootConfiguration" }
     | { type: "validation"; permissionId: Hex }
     | { type: "deviceKey"; permissionId: Hex }
@@ -418,8 +418,8 @@ const planStateRead = (
     ),
     read(
       weightedValidator,
-      { type: "rootOwners" },
-      { abi: stateAbi, args: [account], functionName: "weightedStorage" }
+      { type: "rootOwner" },
+      { abi: stateAbi, args: [account], functionName: "soleOwner" }
     ),
     read(
       weightedValidator,
@@ -716,13 +716,13 @@ export const encodeSliceWalletAccountStateRead = ({
             case "root":
               if (deployed) root.validationId = slice(data, 0, 21)
               break
-            case "rootOwners":
+            case "rootOwner":
               root.owner = getSliceWalletRootSoleOwner(
                 decodeFunctionResult({
                   abi: stateAbi,
                   args: [account],
                   data,
-                  functionName: "weightedStorage"
+                  functionName: "soleOwner"
                 })
               )
               break

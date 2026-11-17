@@ -135,7 +135,7 @@ export const readSliceWalletDeviceState = async ({
             ? []
             : [getSliceWalletAccountTargetKey(accountTarget.hash)])
         ]
-  const [storageRead, configurationRead] = getSliceWalletRootStateReads({
+  const [ownerRead, configurationRead] = getSliceWalletRootStateReads({
     account,
     validator: sliceWalletKernelAddresses.weightedValidator
   })
@@ -157,7 +157,7 @@ export const readSliceWalletDeviceState = async ({
       installNonceOf(installNonceKey),
       { abi, address: account, functionName: "validNonceFrom" },
       configurationRead,
-      storageRead,
+      ownerRead,
       {
         abi: sliceWalletWebAuthnSignerAbi,
         address: permission.signer.address,
@@ -176,7 +176,7 @@ export const readSliceWalletDeviceState = async ({
     installNonce,
     installNonceFloor,
     rootConfiguration,
-    rootStorage,
+    rootOwner,
     deviceKey,
     plainNonce,
     enablingNonce
@@ -207,12 +207,9 @@ export const readSliceWalletDeviceState = async ({
   const rootState =
     root.status === "success" &&
     root.result.toLowerCase() === rootValidatorValidationId &&
-    rootStorage.status === "success" &&
+    rootOwner.status === "success" &&
     rootConfiguration.status === "success"
-      ? parseSliceWalletRootState([
-          rootStorage.result,
-          rootConfiguration.result
-        ])
+      ? parseSliceWalletRootState([rootOwner.result, rootConfiguration.result])
       : null
   return {
     ...(accountTarget === undefined

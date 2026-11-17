@@ -68,13 +68,11 @@ const answerRootView = (
   })
   const installed =
     view.functionName !== "guardian" && isAddressEqual(view.args[0], account)
-  if (view.functionName === "weightedStorage")
+  if (view.functionName === "soleOwner")
     return encodeFunctionResult({
       abi: sliceWalletWeightedValidatorAbi,
-      functionName: "weightedStorage",
-      result: installed
-        ? [1, 1, getSliceWalletP256SignerId(publicKey)]
-        : [0, 0, zeroAddress]
+      functionName: "soleOwner",
+      result: installed ? getSliceWalletP256SignerId(publicKey) : zeroAddress
     })
   if (view.functionName === "configurationHash")
     return encodeFunctionResult({

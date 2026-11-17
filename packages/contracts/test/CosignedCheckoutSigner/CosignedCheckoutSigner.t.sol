@@ -3,7 +3,6 @@ pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
-import {DeployCosignedCheckoutSignerScript} from "../../script/DeployCosignedCheckoutSigner.s.sol";
 import {PackedUserOperation} from "../../src/account-abstraction/interfaces/PackedUserOperation.sol";
 import {CosignedCheckoutSigner} from "../../src/signers/CosignedCheckoutSigner.sol";
 import {P256VerifierEtcher} from "../utils/P256VerifierEtcher.sol";
@@ -259,9 +258,15 @@ contract CosignedCheckoutSignerTest is Test {
         assertFalse(signer.isInitialized(KERNEL));
     }
 
-    function testCreate2AddressIsPinned() public {
-        DeployCosignedCheckoutSignerScript deployer = new DeployCosignedCheckoutSignerScript();
-        assertEq(deployer.computeAddress(), PINNED_CREATE2_ADDRESS);
+    function testCreate2AddressIsPinned() public pure {
+        assertEq(
+            vm.computeCreate2Address(
+                keccak256("slice.kernel.cosigned-checkout-signer.v1"),
+                keccak256(type(CosignedCheckoutSigner).creationCode),
+                CREATE2_FACTORY
+            ),
+            PINNED_CREATE2_ADDRESS
+        );
     }
 
     function testFuzzMalformedSignatureLength(bytes calldata signature) public {

@@ -58,14 +58,14 @@ export const getSliceWalletRoot = async ({
   client: SliceWalletPublicClient
 }) => {
   const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
-  const [storage, configuration] = await multicall(client, {
+  const [owner, configuration] = await multicall(client, {
     allowFailure: false,
     contracts: getSliceWalletRootStateReads({
       account,
       validator: deployment.rootValidator
     })
   })
-  return parseSliceWalletRootState([storage, configuration])
+  return parseSliceWalletRootState([owner, configuration])
 }
 
 // The fixed coordinates are deliberately invalid for authorization but
