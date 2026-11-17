@@ -33,7 +33,8 @@ import type { SliceWalletPublicClient } from "./types/account"
 import type { SliceWalletGrantRevocationProof } from "./types/frame"
 
 /** Why an app's call on the account or a wallet contract is refused. */
-const refusal = "Apps can't change your account's settings. Nothing was signed."
+export const sliceWalletAppAccountCallRefusal =
+  "Apps can't change your account's settings. Nothing was signed."
 
 /**
  * Policies that make a permission something other than an app's grant: a
@@ -215,7 +216,7 @@ export const assertSliceWalletAppAccountCalls = async ({
   proofs?: readonly SliceWalletGrantRevocationProof[]
 }) => {
   const permissions = readSliceWalletGrantRevocation({ account, calls })
-  if (permissions === null) throw new Error(refusal)
+  if (permissions === null) throw new Error(sliceWalletAppAccountCallRefusal)
   if (permissions.length === 0) return
   // One read: each permission's modules and both grant signers' records of
   // its key.
@@ -254,7 +255,8 @@ export const assertSliceWalletAppAccountCalls = async ({
       index * 3,
       index * 3 + 3
     )
-    if (validation?.status !== "success") throw new Error(refusal)
+    if (validation?.status !== "success")
+      throw new Error(sliceWalletAppAccountCallRefusal)
     const info = validation.result as {
       installed: boolean
       policies: readonly Address[]
@@ -322,6 +324,6 @@ export const assertSliceWalletAppAccountCalls = async ({
         signature: proof.signature
       }))
     )
-      throw new Error(refusal)
+      throw new Error(sliceWalletAppAccountCallRefusal)
   }
 }
