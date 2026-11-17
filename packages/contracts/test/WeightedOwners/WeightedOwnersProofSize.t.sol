@@ -7,6 +7,7 @@ import {Erc6492BootstrapFactory, KernelInstall} from "../../src/factories/Erc649
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
+import {GrantWords} from "../GrantSignaturePolicy/GrantWords.sol";
 import {ViemVerificationBytecode} from "../utils/ViemVerificationBytecode.sol";
 import {WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
 
@@ -15,9 +16,7 @@ import {WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
 ///      the compressed creation, signing a grant through ERC-7739 with the widest passkey assertion
 ///      the SDK budget was measured with (175 bytes of authenticator data, a 267-byte top origin,
 ///      Chrome's padding member and an unknown client member).
-contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
-    bytes private constant GRANT_TYPE =
-        "Delegation(string issuer,string delegate,AudienceScope[] audienceScopes,bytes32 id,uint64 epoch,uint64 validAfter,uint64 validUntil,uint32 maxRequestValiditySeconds,uint32 remainingDelegations,string delegateProfile,string[] requiredComponents,bytes32 parentGrantHash)AudienceScope(string audience,string[] scopes)";
+contract WeightedOwnersProofSizeTest is WeightedOwnersFixture, GrantWords {
     bytes32 private constant ERC6492_MAGIC = 0x6492649264926492649264926492649264926492649264926492649264926492;
     /// @dev What a root grant reserves for its issuer's signature.
     uint256 private constant SIGNATURE_BUDGET = 4_096;

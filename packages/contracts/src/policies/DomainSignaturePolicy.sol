@@ -81,7 +81,9 @@ contract DomainSignaturePolicy is PolicyBase {
         override
         returns (uint256)
     {
-        if (sig.length != 128) return SIG_VALIDATION_FAILED_UINT;
+        // Only the slot's canonical encoding decodes without reverting: a malformed slot fails like a
+        // wrong signature.
+        if (sig.length != 128 || uint256(bytes32(sig[96:128])) > 1) return SIG_VALIDATION_FAILED_UINT;
         (uint256 index, bytes32 nestedTypeHash, bytes32 contents, bool replayable) =
             abi.decode(sig, (uint256, bytes32, bytes32, bool));
         return _checkMessage(id, hash, index, nestedTypeHash, contents, replayable);

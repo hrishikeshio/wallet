@@ -66,8 +66,9 @@ wallet manifests record their addresses, and no runtime until they are deployed:
 - `DomainSignaturePolicy`: expiring ERC-1271 authority for selected EIP-712
   domains, checked by reconstructing Kernel's nested ERC-7739 digest. It
   refuses operations and authorizes every message type within an allowed domain.
-  Uninstalling retires the id, so a renewal takes a new id and an unspent install
-  approval can't restore a revoked permission.
+  A malformed slot fails like a wrong signature. Uninstalling retires the id, so
+  a renewal takes a new id and an unspent install approval can't restore a
+  revoked permission.
 - `GrantSignaturePolicy`: `DomainSignaturePolicy` fixed to the ERC-8395 grant
   domain (`DelegationVerifier`, at its address on every chain), for a sign-in
   owner that signs grants, and so creates sessions, within limits set at
@@ -328,7 +329,7 @@ bash ../scripts/build-zerodev-modules.sh          # rewrite the manifest
 bash ../scripts/build-zerodev-modules.sh --check  # verify it reproduces
 ```
 
-- The three PR #61 modules are built from a checkout of `a868ce8b` with its own
+- The two PR #61 modules are built from a checkout of `a868ce8b` with its own
   `foundry.toml` (solc 0.8.30, via-IR, 20,000 optimizer runs, CBOR metadata)
   and EVM version `osaka`, Foundry's default when ZeroDev built them. solc
   0.8.30 emits the same code for `osaka` as for `prague`; only the metadata
@@ -545,8 +546,10 @@ In this order, on every supported chain:
    root does this before step 4): deploy it, then have the multisig call
    `approveFactory(KernelFactory, true)` and `stake(EntryPoint v0.9, delay)`
    with at least the chain policy's `sliceStaker.minimumStakeWei`, for at least
-   its `minimumUnstakeDelaySec` (never under a day). Rerun the command, or
-   `verify:chains`, to record the observed owner, approval and stake.
+   its `minimumUnstakeDelaySec` (never under a day). Commit the recorded
+   `deployments/addresses.json` and the regenerated chain manifest, then rerun
+   the command to record the observed owner, approval and stake;
+   `verify:chains` checks them on the chain.
 4. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
    missing on each chain (the weighted-owner modules and the cosigned checkout
    signer included; store management and the checkout signer on Base only)
@@ -561,14 +564,16 @@ In this order, on every supported chain:
      plan.
    - **Secrets stay off the command line:** the deployer signs from a Foundry
      keystore named by `DEPLOYER_ACCOUNT` (create it with
-     `cast wallet import <name> --interactive`; `ETH_PASSWORD` or a prompt
-     unlocks it), and the RPC URL and `ETHERSCAN_API_KEY` reach Foundry through
-     its environment.
+     `cast wallet import <name> --interactive`; `ETH_PASSWORD`, the path of a
+     file holding the keystore password, or a prompt unlocks it), and the RPC
+     URL and `ETHERSCAN_API_KEY` reach Foundry through its environment.
    - Before sending anything on a chain it checks that the deployer can cover
      each transaction's gas limit times its maximum fee, and stops otherwise.
    - Once every chain is recorded, it verifies every contract it owns, the
      Staker included, on each chain's explorer and on Sourcify, confirming the
-     ones already verified, and fails while any isn't.
+     ones already verified, and fails while any isn't. Commit the recorded
+     `deployments/addresses.json` and the regenerated chain manifest before
+     rerunning it.
 
 A chain is admitted only with all of it recorded: `chainAdmission.ts` in
 `@slicekit/wallet` requires the runtime of every contract the SDK relies on

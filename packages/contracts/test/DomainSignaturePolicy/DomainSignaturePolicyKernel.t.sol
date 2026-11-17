@@ -169,6 +169,28 @@ contract DomainSignaturePolicyKernelTest is SignedMessageFixture, GrantWords {
         _submit(op);
     }
 
+    /// @dev A slot that isn't exactly abi.encode(uint256, bytes32, bytes32, bool) fails the ERC-1271
+    ///      check like a wrong signature instead of reverting it.
+    function testMalformedSlotsSoftFail() public {
+        Message memory message = _grant(false);
+        assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message)), MAGIC);
+        (uint256 index, bytes32 nestedType, bytes32 contents,) =
+            abi.decode(message.preimage, (uint256, bytes32, bytes32, bool));
+        bytes[4] memory slots;
+        slots[0] = "";
+        slots[1] = abi.encodePacked(message.preimage, bytes32(0)); // a trailing word
+        slots[2] = abi.encode(index, nestedType, contents, uint256(2)); // bool word 2
+        slots[3] = abi.encode(index, nestedType, contents, type(uint256).max);
+        for (uint256 i; i < slots.length; i++) {
+            message.preimage = slots[i];
+            assertEq(
+                IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message)),
+                INVALID,
+                vm.toString(i)
+            );
+        }
+    }
+
     function testUninstallClearsExpiryAndDomainsAndRetiresTheId() public {
         vm.expectEmit(address(policy));
         emit DomainSignaturePolicy.ConfigurationRemoved(ID, account);
