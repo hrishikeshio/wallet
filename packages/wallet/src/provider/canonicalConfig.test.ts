@@ -48,7 +48,6 @@ describe("canonical Slice Wallet config", () => {
         {
           bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
           chainId: 8453,
-          // Slice ID sponsors on Base alone.
           paymasterUrl:
             "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster",
           rpcUrl: "https://mainnet.base.org"
@@ -56,6 +55,21 @@ describe("canonical Slice Wallet config", () => {
       ])
       expect(config.defaultChainId).toBe(8453)
       expect(config.requireAdmittedChain).toBe(true)
+    })
+  })
+
+  test("names Slice ID's paymaster on every chain it sponsors, never on Ethereum", async () => {
+    await withAdmittedChains([1, 10, 8453, 42161], () => {
+      expect(
+        resolveCanonicalSliceWalletConfig({
+          chainIds: [1, 10, 8453, 42161]
+        }).chains.map(({ chain, paymasterUrl }) => [chain.id, paymasterUrl])
+      ).toEqual([
+        [1, undefined],
+        [10, "https://id-registry.slice.so/v1/wallet-rpc/10/paymaster"],
+        [8453, "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster"],
+        [42161, "https://id-registry.slice.so/v1/wallet-rpc/42161/paymaster"]
+      ])
     })
   })
 

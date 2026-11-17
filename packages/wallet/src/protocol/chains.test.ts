@@ -13,6 +13,7 @@ import {
   assertSliceWalletAuthorityDeployment,
   getSliceWalletChainManifest,
   getSliceWalletChainPolicy,
+  getSliceWalletPaymasterUrl,
   sliceWalletChainManifests,
   sliceWalletDevelopmentChainIds,
   sliceWalletSupportedChainIds
@@ -68,6 +69,28 @@ describe("Slice Wallet chain manifest", () => {
       expect(results[1]?.status).toBe("failure")
       expect(requests).toBe(1)
     }
+  })
+
+  test("sponsors on every hosted chain but Ethereum, and never on the local chain", () => {
+    expect(
+      [1, 10, 8453, 42161, 31337].map((chainId) => [
+        chainId,
+        getSliceWalletChainPolicy(chainId).funding.sponsoredSecurityOperations
+          .length > 0,
+        getSliceWalletPaymasterUrl(chainId)
+      ])
+    ).toEqual([
+      [1, false, undefined],
+      [10, true, "https://id-registry.slice.so/v1/wallet-rpc/10/paymaster"],
+      [8453, true, "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster"],
+      [
+        42161,
+        true,
+        "https://id-registry.slice.so/v1/wallet-rpc/42161/paymaster"
+      ],
+      // Its manifest carries Base's, transports aside: no paymaster all the same.
+      [31337, true, undefined]
+    ])
   })
 
   test("deep-freezes generated security and operational metadata", () => {

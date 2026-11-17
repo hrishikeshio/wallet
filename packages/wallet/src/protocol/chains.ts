@@ -320,7 +320,12 @@ const deployments = [
     funding: {
       defaultPath: "self-funded-or-request-paymaster",
       sliceSponsorshipForExternalOrigins: false,
-      sponsoredSecurityOperations: []
+      sponsoredSecurityOperations: [
+        "device-add",
+        "device-remove",
+        "recovery-cancel",
+        "session-install"
+      ]
     },
     rip7212Available: true,
     runtimeCodeHashes: {
@@ -543,7 +548,12 @@ const deployments = [
     funding: {
       defaultPath: "self-funded-or-request-paymaster",
       sliceSponsorshipForExternalOrigins: false,
-      sponsoredSecurityOperations: []
+      sponsoredSecurityOperations: [
+        "device-add",
+        "device-remove",
+        "recovery-cancel",
+        "session-install"
+      ]
     },
     rip7212Available: true,
     runtimeCodeHashes: {
