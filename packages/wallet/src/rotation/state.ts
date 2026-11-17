@@ -1,6 +1,5 @@
 import {
   type Address,
-  concat,
   decodeAbiParameters,
   decodeFunctionData,
   decodeFunctionResult,
@@ -17,7 +16,6 @@ import {
   parseAbi,
   size,
   slice,
-  toHex,
   zeroHash
 } from "viem"
 import { decodeKernelCalls } from "../kernel/execution"
@@ -29,14 +27,16 @@ import {
   decodeKernelNonce,
   getKernelPermissionValidationId,
   getKernelReplayableRootNonceKey,
+  getKernelValidatorValidationId,
   kernelEntryPoint,
   kernelFactoryAbi,
   kernelModuleType,
   kernelValidationManagementAbi,
-  kernelValidationType,
   splitKernelNonce
 } from "../protocol/kernel"
+import { sliceWalletWebAuthnSignerAbi } from "../protocol/permission"
 import { decodeSliceWalletRecoveryGuardians } from "../protocol/recovery"
+import { getSliceWalletRootSoleOwner } from "../protocol/weightedRoot"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
   SliceWalletAccountChangeScope,
@@ -57,8 +57,9 @@ import {
 
 /**
  * The views one state read calls: Kernel v4's (c960b42) on the account, and
- * each module's own record of it (WeightedValidator and WebAuthnSigner,
- * WeightedECDSASigner, TimelockPolicy and ScopedCallPolicy as Slice deploys them).
+ * each module's own record of it (WeightedValidator, WeightedECDSASigner,
+ * TimelockPolicy and ScopedCallPolicy as Slice deploys them). WebAuthnSigner's
+ * is `sliceWalletWebAuthnSignerAbi`.
  */
 const stateAbi = parseAbi([
   "function getNonce(address sender, uint192 key) view returns (uint256)",
@@ -68,7 +69,6 @@ const stateAbi = parseAbi([
   "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
   "function weightedStorage(address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
   "function configurationHash(address kernel) view returns (bytes32)",
-  "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
   "function weightedStorage(bytes32 id, address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
   "function guardian(address guardian, bytes32 id, address kernel) view returns (uint24 weight, address nextGuardian)",
   "function configurationEpoch(bytes32 id, address kernel) view returns (uint256)",
@@ -117,10 +117,9 @@ export class SliceWalletAccountStateError extends Error {
 const policyId = (permissionId: Hex) =>
   pad(permissionId, { dir: "right", size: 32 })
 
-const rootValidatorValidationId = concat([
-  toHex(kernelValidationType.validator, { size: 1 }),
+const rootValidatorValidationId = getKernelValidatorValidationId(
   sliceWalletKernelAddresses.weightedValidator
-]).toLowerCase() as Hex
+)
 
 type InstallPackage = {
   internalData: Hex
@@ -469,15 +468,15 @@ const planStateRead = (
         ...(recovery.has(permissionId.toLowerCase())
           ? []
           : [
-              read(
-                webAuthnSigner,
-                { permissionId, type: "deviceKey" },
-                {
-                  abi: stateAbi,
+              {
+                callData: encodeFunctionData({
+                  abi: sliceWalletWebAuthnSignerAbi,
                   args: [id, account],
                   functionName: "webAuthnSignerStorage"
-                }
-              )
+                }),
+                kind: { permissionId, type: "deviceKey" },
+                target: webAuthnSigner
+              } satisfies StateRead
             ]),
         ...(device.has(permissionId.toLowerCase())
           ? []
@@ -717,17 +716,16 @@ export const encodeSliceWalletAccountStateRead = ({
             case "root":
               if (deployed) root.validationId = slice(data, 0, 21)
               break
-            case "rootOwners": {
-              // The owner holding all the weight holds the root alone.
-              const [totalWeight, , firstGuardian] = decodeFunctionResult({
-                abi: stateAbi,
-                args: [account],
-                data,
-                functionName: "weightedStorage"
-              })
-              root.owner = totalWeight === 1 ? firstGuardian : null
+            case "rootOwners":
+              root.owner = getSliceWalletRootSoleOwner(
+                decodeFunctionResult({
+                  abi: stateAbi,
+                  args: [account],
+                  data,
+                  functionName: "weightedStorage"
+                })
+              )
               break
-            }
             case "rootConfiguration":
               // Configuration, not authorization context: chains holding
               // one hash share root approvals, and the digest says so.

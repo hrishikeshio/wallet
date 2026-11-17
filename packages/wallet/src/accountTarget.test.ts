@@ -1394,6 +1394,56 @@ describe("bringing a chain to the target", () => {
     ])
   })
 
+  test("lets the target's root set itself again where the chain holds that passkey under another salt", async () => {
+    // A recovery made the phone the root under its own salt; the target
+    // names the phone under another.
+    const recoverySalt = `0x${"1c".repeat(32)}` as const
+    const targetSalt = `0x${"2d".repeat(32)}` as const
+    const chain = chainWith([phone, tablet])
+    expect(
+      chain.execute(
+        buildRecoveryRotationCalls(
+          { credential: credentialOf(phone), salt: recoverySalt },
+          { chainId }
+        )
+      )
+    ).toBe(true)
+    const resalted = target({
+      root: credentialOf(phone),
+      rootSalt: targetSalt,
+      version: 2
+    })
+    const standing = async (acting: Passkey) =>
+      getSliceWalletAccountTargetRootStanding({
+        acting: credentialOf(acting),
+        creationRoot: created.root,
+        state: (await stateFor(chain, resalted)).state,
+        targetRoot: resalted.root,
+        targetRootSalt: resalted.rootSalt
+      })
+    // The same passkey under another configuration: its own holder sets
+    // it, a device leaves it.
+    expect(await standing(phone)).toBe("set")
+    expect(await standing(tablet)).toBe("left")
+    expect(await inLine(chain, resalted)).toBe(false)
+    const byRoot = buildSliceWalletAccountTargetCalls({
+      acting: credentialOf(phone),
+      chainId,
+      creation: created,
+      state: (await stateFor(chain, resalted)).state,
+      target: resalted
+    })
+    expect(byRoot.calls.slice(0, 2)).toEqual(
+      buildRecoveryRotationCalls(
+        { credential: credentialOf(phone), salt: targetSalt },
+        { chainId }
+      )
+    )
+    for (const operation of byRoot.operations)
+      expect(chain.execute(operation)).toBe(true)
+    expect(await inLine(chain, resalted)).toBe(true)
+  })
+
   test("builds a removal alone, with no target: the uninstall where installed and the burn where unused", async () => {
     const chain = chainWith([phone, tablet])
     const removed = [

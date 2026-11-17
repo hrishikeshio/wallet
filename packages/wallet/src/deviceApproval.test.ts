@@ -9,16 +9,18 @@ import {
   toHex
 } from "viem"
 import {
-  buildSliceWalletDeviceApprovalBurnCalls,
   buildSliceWalletDeviceApprovalTypedData,
   getSliceWalletDeviceApprovalChallenge,
-  isSliceWalletDeviceApprovalSpentRejection,
   parseSliceWalletDeviceApproval,
-  readSliceWalletDeviceState,
-  resolveSliceWalletDeviceAction,
   serializeSliceWalletDeviceApproval,
   verifySliceWalletDeviceApproval
 } from "./deviceApproval"
+import {
+  buildSliceWalletDeviceApprovalBurnCalls,
+  isSliceWalletDeviceApprovalSpentRejection,
+  readSliceWalletDeviceState,
+  resolveSliceWalletDeviceAction
+} from "./deviceState"
 import { generateSliceWalletP256KeyPair } from "./p256"
 import {
   getSliceWalletAccountTargetKey,

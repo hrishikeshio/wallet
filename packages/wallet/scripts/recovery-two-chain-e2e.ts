@@ -64,11 +64,11 @@ import {
   buildSliceWalletAccountTargetCalls,
   getSliceWalletAccountTargetScope
 } from "../src/accountTarget"
+import { getSliceWalletDeviceApprovalChallenge } from "../src/deviceApproval"
 import {
-  getSliceWalletDeviceApprovalChallenge,
   readSliceWalletDeviceState,
   resolveSliceWalletDeviceAction
-} from "../src/deviceApproval"
+} from "../src/deviceState"
 import { encodeKernelCalls } from "../src/kernel/execution"
 import { generateSliceWalletP256KeyPair } from "../src/p256"
 import { encodeSliceWalletDeviceApprovalHandIn } from "../src/protocol/accountSignature"

@@ -449,15 +449,15 @@ describe("a root's typed-data signature, checked with no chain", () => {
   })
 
   test("refuses another key, account, chain, digest, origin or configuration", async () => {
-    const { account, createAccount, otherKey, permit, verify } =
+    const { account, createAccount, otherKey, permit, publicKey, verify } =
       await createFixture()
     expect(verify({ publicKey: otherKey.publicKeyHex })).toBe(false)
     // The same passkey under another salt is another root.
     expect(
       verify({
         configuration: getSliceWalletRootConfigurationHash({
-          publicKey: otherKey.publicKeyHex,
-          salt: sliceWalletRootCreationSalt
+          publicKey,
+          salt: `0x${"5a".repeat(32)}`
         })
       })
     ).toBe(false)

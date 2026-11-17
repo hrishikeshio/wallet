@@ -77,6 +77,18 @@ export const getSliceWalletDevicePermissionId = (
   )
 }
 
+/** An uncompressed P-256 public key's coordinates. */
+export const parseSliceWalletUncompressedPublicKey = (publicKey: Hex) => {
+  const bytes = hexToBytes(publicKey)
+  if (bytes.length !== 65 || bytes[0] !== 4) {
+    throw new Error("Expected an uncompressed P-256 public key.")
+  }
+  return {
+    x: bytesToBigInt(bytes.slice(1, 33)),
+    y: bytesToBigInt(bytes.slice(33, 65))
+  }
+}
+
 /** What WebAuthnSigner keeps of a passkey: its key and its credential's hash. */
 export const encodeSliceWalletWebAuthnSignerData = ({
   credentialIdHash,
@@ -85,18 +97,12 @@ export const encodeSliceWalletWebAuthnSignerData = ({
   credentialIdHash: Hex
   publicKey: Hex
 }) => {
-  const bytes = hexToBytes(publicKey)
-  if (bytes.length !== 65 || bytes[0] !== 4) {
-    throw new Error("Expected an uncompressed P-256 session public key.")
-  }
+  const { x, y } = parseSliceWalletUncompressedPublicKey(publicKey)
   if (hexToBytes(credentialIdHash).length !== 32) {
     throw new Error("WebAuthn credential id hash must be 32 bytes.")
   }
   return encodeAbiParameters(webAuthnSignerDataAbiParameters, [
-    {
-      pubKeyX: bytesToBigInt(bytes.slice(1, 33)),
-      pubKeyY: bytesToBigInt(bytes.slice(33, 65))
-    },
+    { pubKeyX: x, pubKeyY: y },
     credentialIdHash
   ])
 }

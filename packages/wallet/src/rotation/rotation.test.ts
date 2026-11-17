@@ -21,6 +21,7 @@ import {
   getKernelReplayableRootNonceKey,
   kernelEntryPoint
 } from "../protocol/kernel"
+import { getSliceWalletRootDummySignature } from "../rootValidator"
 import type {
   SliceWalletReplayableUserOperation,
   SliceWalletRotationGas
@@ -182,23 +183,12 @@ describe("passkey signatures across chains", () => {
       signature
     )[5]
 
-  test("re-encodes a root assertion for each chain's verifier", () => {
-    expect(
-      precompile(
-        adaptSliceWalletReplayableSignature({
-          chainId: 31_337,
-          signature: assertion
-        })
-      )
-    ).toBe(false)
-    expect(
-      precompile(
-        adaptSliceWalletReplayableSignature({
-          chainId: 8453,
-          signature: assertion
-        })
-      )
-    ).toBe(true)
+  test("sends a root's packed approval as signed on every chain", () => {
+    const approval = getSliceWalletRootDummySignature(8453)
+    for (const chainId of [31_337, 8453])
+      expect(
+        adaptSliceWalletReplayableSignature({ chainId, signature: approval })
+      ).toBe(approval)
   })
 
   test("re-encodes a permission's WebAuthn signer part only", () => {

@@ -1,10 +1,7 @@
 import {
   type Address,
-  bytesToBigInt,
   concat,
-  encodeAbiParameters,
   type Hex,
-  hexToBytes,
   keccak256,
   type LocalAccount,
   toHex
@@ -17,18 +14,8 @@ import {
   sliceWalletKernelAddresses
 } from "./protocol/index"
 import { kernelDummyEcdsaSignature } from "./protocol/kernel"
+import { encodeSliceWalletCosignedCheckoutSignerData } from "./protocol/permission"
 import { sliceWalletWebAuthnDummySignature } from "./rootValidator"
-
-const getP256Coordinates = (publicKey: Hex) => {
-  const bytes = hexToBytes(publicKey)
-  if (bytes.length !== 65 || bytes[0] !== 4) {
-    throw new Error("Expected an uncompressed P-256 session public key.")
-  }
-  return {
-    x: bytesToBigInt(bytes.slice(1, 33)),
-    y: bytesToBigInt(bytes.slice(33, 65))
-  }
-}
 
 const toEmptySignerAccount = (address: Address) =>
   toAccount({
@@ -43,24 +30,6 @@ const toEmptySignerAccount = (address: Address) =>
       throw new Error("The Slice signer frame must provide this signature.")
     }
   })
-
-export const encodeCosignedCheckoutSignerData = ({
-  coSignerAddress,
-  publicKey
-}: {
-  coSignerAddress: Address
-  publicKey: Hex
-}) => {
-  const { x, y } = getP256Coordinates(publicKey)
-  return encodeAbiParameters(
-    [
-      { name: "x", type: "uint256" },
-      { name: "y", type: "uint256" },
-      { name: "coSigner", type: "address" }
-    ],
-    [x, y, coSignerAddress]
-  )
-}
 
 export const cosignedCheckoutDummySignature = concat([
   toHex(1n, { size: 32 }),
@@ -80,7 +49,10 @@ export const toCosignedCheckoutSigner = ({
 }): SliceKernelModularSigner => ({
   account: toEmptySignerAccount(signerId),
   address: sliceKernelCosignedCheckoutSignerAddress,
-  data: encodeCosignedCheckoutSignerData({ coSignerAddress, publicKey }),
+  data: encodeSliceWalletCosignedCheckoutSignerData({
+    coSignerAddress,
+    publicKey
+  }),
   stubSignature: cosignedCheckoutDummySignature
 })
 

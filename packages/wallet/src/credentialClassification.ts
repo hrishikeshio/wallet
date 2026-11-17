@@ -1,5 +1,10 @@
-import { type Address, isAddressEqual } from "viem"
-import { getChainId, getCode, multicall } from "viem/actions"
+import {
+  type Address,
+  BaseError,
+  ContractFunctionZeroDataError,
+  isAddressEqual
+} from "viem"
+import { getChainId, multicall } from "viem/actions"
 import { getAction } from "viem/utils"
 import { getSliceWalletDevicePermissionId } from "./protocol/devicePermission"
 import {
@@ -9,9 +14,11 @@ import {
 import {
   kernelAccountAbi,
   kernelModuleType,
+  kernelRootAbi,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import {
+  getSliceWalletRootSoleOwner,
   isSliceWalletRootOwner,
   sliceWalletWeightedValidatorAbi
 } from "./protocol/weightedRoot"
@@ -121,9 +128,18 @@ export const classifySliceWalletCredentialRow = async ({
 }
 
 /**
+ * Whether a view failed only because its address holds no code: the chain
+ * answered, with nothing. A request that failed tells nothing of the code.
+ */
+const answeredNothing = (error: Error) =>
+  error instanceof BaseError &&
+  error.walk((cause) => cause instanceof ContractFunctionZeroDataError) !== null
+
+/**
  * Each row's status on a chain (`classifySliceWalletCredentialRow`), read
- * from the chain through `client`: the chain id, each account's code, and
- * one multicall of the deployed accounts' roots and device permissions.
+ * from the chain through `client` in two requests: the chain id, then one
+ * multicall of each account's Kernel root (whether it has code), root owners
+ * and device permission.
  */
 export const classifySliceWalletCredentialRows = async ({
   chainId,
@@ -153,83 +169,70 @@ export const classifySliceWalletCredentialRows = async ({
   } catch {
     return classify([])
   }
-  const reads: (SliceWalletCredentialAccountRead | null)[] = await Promise.all(
-    rows.map(async ({ accountAddress }) => {
-      try {
-        const code = await getAction(
-          client,
-          getCode,
-          "getCode"
-        )({ address: accountAddress })
-        return code === undefined || code === "0x"
-          ? { deployed: false as const }
-          : { deployed: true as const, deviceInstalled: false, rootOwner: null }
-      } catch {
-        return null
-      }
-    })
-  )
-  const deployedIndexes = reads.flatMap((read, index) =>
-    read?.deployed === true ? [index] : []
-  )
-  if (deployedIndexes.length === 0) return classify(reads)
-  try {
-    const results = await getAction(
+  if (rows.length === 0) return classify([])
+  // Async, so an unknown factory version refuses like a failed read.
+  const readRows = async () =>
+    getAction(
       client,
       multicall,
       "multicall"
     )({
       allowFailure: true,
-      contracts: deployedIndexes.flatMap((index) => {
-        const row = rows[index]
-        if (row === undefined) throw new Error("Credential row is missing.")
-        return [
-          {
-            abi: sliceWalletWeightedValidatorAbi,
-            address: resolveSliceWalletDeployment({
+      contracts: rows.flatMap(
+        (row) =>
+          [
+            // An account without code answers nothing, which viem reports
+            // as a failure to decode.
+            {
+              abi: kernelRootAbi,
+              address: row.accountAddress,
+              functionName: "root"
+            },
+            {
+              abi: sliceWalletWeightedValidatorAbi,
+              address: resolveSliceWalletDeployment({
+                chainId,
+                factoryVersion: row.factoryVersion
+              }).rootValidator,
+              args: [row.accountAddress],
+              functionName: "weightedStorage"
+            },
+            getDevicePermissionSignerRead({
+              account: row.accountAddress,
               chainId,
-              factoryVersion: row.factoryVersion
-            }).rootValidator,
-            args: [row.accountAddress],
-            functionName: "weightedStorage"
-          },
-          getDevicePermissionSignerRead({
-            account: row.accountAddress,
-            chainId,
-            credentialIdHash: row.credentialIdHash
-          })
-        ] as const
-      })
+              credentialIdHash: row.credentialIdHash
+            })
+          ] as const
+      )
     })
-    deployedIndexes.forEach((rowIndex, index) => {
-      const credential = rows[rowIndex]
-      const root = results[index * 2]
-      const device = results[index * 2 + 1]
-      if (credential === undefined) return
-      // The passkey holds the root alone: all of its weight.
-      const [totalWeight, , firstOwner] =
-        root?.status === "success"
-          ? (root.result as readonly [number, number, Address])
-          : [0, 0, null]
+  const results = await readRows().catch(() => null)
+  if (results === null) return classify([])
+  return classify(
+    rows.map((credential, index) => {
+      const [code, root, device] = results.slice(index * 3, index * 3 + 3)
+      if (code === undefined) return null
+      if (code.status === "failure")
+        return answeredNothing(code.error) ? { deployed: false as const } : null
       const read = {
         deployed: true as const,
         deviceInstalled: device?.status === "success" && device.result === true,
-        rootOwner: totalWeight === 1 ? firstOwner : null
+        rootOwner:
+          root?.status === "success"
+            ? getSliceWalletRootSoleOwner(
+                root.result as readonly [number, number, Address]
+              )
+            : null
       }
       // A failed read leaves the row unavailable, unless the other one
       // already makes it active.
-      reads[rowIndex] =
-        (root?.status === "success" && device?.status === "success") ||
+      return (root?.status === "success" && device?.status === "success") ||
         read.deviceInstalled ||
         isSliceWalletRootOwner({
           owner: read.rootOwner,
           publicKey: credential.publicKey
         })
-          ? read
-          : null
+        ? read
+        : null
     })
-  } catch {
-    for (const index of deployedIndexes) reads[index] = null
-  }
-  return classify(reads)
+  )
 }

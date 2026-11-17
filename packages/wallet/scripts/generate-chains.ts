@@ -101,6 +101,17 @@ const entries = chainIds.map((chainId) => {
   if (deployment === undefined || deployment.chainId !== Number(chainId)) {
     throw new Error(`Missing deployment facts for wallet chain ${chainId}.`)
   }
+  // deploy-wallet-contracts.sh keeps its own list of the logging modules: a
+  // block it records for another name would otherwise be dropped unread.
+  const recordedBlocks = Object.keys(deployment.deploymentBlocks ?? {}).sort()
+  if (
+    recordedBlocks.join(",") !==
+    [...indexedWalletContractNames].sort().join(",")
+  ) {
+    throw new Error(
+      `Wallet chain ${chainId} must record a deployment block for exactly the logging modules.`
+    )
+  }
   // The indexer reads each indexed contract's events from its deployment
   // block, recorded with its runtime by deploy-wallet-contracts.sh.
   const deploymentBlocks = Object.fromEntries(
@@ -201,14 +212,20 @@ const contractNames = Object.keys(walletContracts)
 if (contractNames.some((name) => !/^[A-Za-z_$][\w$]*$/.test(name))) {
   throw new Error("Wallet deployment contract names must be identifiers.")
 }
-// A contract whose recorded runtimes differ between chains holds the chain it
-// was created on (an EIP-712 domain), so Base's hash can't describe a local
-// chain's copy: the development manifest records none for it.
-// CosignedCheckoutSigner holds its domain's chain too, but only Base records
-// its runtime, so there is no other to differ from it.
+// A contract whose runtime holds the chain it was created on (an EIP-712
+// domain: Solady caches the chain id and separator as immutables) can't be
+// described on a local chain by Base's hash: the development manifest records
+// none for it. Slice's EIP-712 modules are named, since a single chain's
+// record shows no difference; any other is found by its chains' runtimes
+// differing.
+const eip712ContractNames = new Set([
+  "cosignedCheckoutSigner",
+  "weightedSigner",
+  "weightedValidator"
+])
 const chainBoundContractNames = contractNames.filter(
   (name) =>
-    name === "cosignedCheckoutSigner" ||
+    eip712ContractNames.has(name) ||
     new Set(
       entries
         .map(({ runtimeCodeHashes }) => runtimeCodeHashes[name])

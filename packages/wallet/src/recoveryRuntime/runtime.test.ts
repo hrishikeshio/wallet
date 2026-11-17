@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, mock, spyOn } from "bun:test"
 import {
   type Address,
+  bytesToHex,
   custom,
   decodeAbiParameters,
   decodeFunctionData,
@@ -56,6 +57,7 @@ import {
 import {
   getKernelPermissionValidationId,
   getKernelReplayableRootNonceKey,
+  getKernelUserOperationSigningHash,
   kernelEntryPointNonceAbi,
   kernelValidationInfoAbi,
   kernelValidatorLifecycleAbi,
@@ -64,7 +66,12 @@ import {
   splitKernelNonce
 } from "../protocol/kernel"
 import { getSliceWalletP256SignerId } from "../protocol/p256Server"
-import { sliceWalletWeightedValidatorAbi } from "../protocol/weightedRoot"
+import {
+  getSliceWalletRootApprovalHash,
+  getSliceWalletRootConfigurationHash,
+  sliceWalletRootCreationSalt,
+  sliceWalletWeightedValidatorAbi
+} from "../protocol/weightedRoot"
 import {
   attachSliceWalletRecoverySignature,
   buildRecoveryRequestBurnCalls,
@@ -81,6 +88,7 @@ import {
   getSliceWalletReplayableOperationHash,
   toSliceWalletReplayableViemUserOperation
 } from "../rotation/operation"
+import { serializeSliceWalletReplayableUserOperation } from "../rotation/serialization"
 import { parseJsonRpcPayload } from "../rpc/readPayload"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
@@ -104,6 +112,7 @@ import {
 } from "./execution"
 import {
   createSliceWalletRecoveryRuntime,
+  parseSliceWalletRecoveredRoot,
   restoreSliceWalletPendingRecovery,
   sliceWalletRecoveryStorageKeys
 } from "./runtime"
@@ -591,6 +600,8 @@ const createChain = ({
     return transactionHash
   }
 
+  /** WeightedValidator's views the chain answered, in order. */
+  const rootReads: string[] = []
   const call = ({ data, to }: { data: Hex; to: Address }): Hex => {
     if (isAddressEqual(to, account)) {
       if (!deployed) return "0x"
@@ -719,6 +730,7 @@ const createChain = ({
         abi: sliceWalletWeightedValidatorAbi,
         data
       })
+      rootReads.push(decoded.functionName)
       if (decoded.functionName === "configurationHash")
         return encodeFunctionResult({
           abi: sliceWalletWeightedValidatorAbi,
@@ -946,6 +958,7 @@ const createChain = ({
       epoch += 1n
     },
     refused,
+    rootReads,
     /** The owner holding the root alone, as a passkey's signer id, or null. */
     get root() {
       return root === null ? null : rootOwnerOf(root)
@@ -2141,6 +2154,7 @@ describe("recovery runtime", () => {
       creationGuardians: keyGuardians
     })
     const [ethereum] = chains
+    if (ethereum === undefined) throw new Error("Expected Ethereum.")
     for (const chain of chains) chain.deploy()
     const runtime = await createSliceWalletRecoveryRuntime({
       ...runtimeOptions(chains),
@@ -2157,10 +2171,46 @@ describe("recovery runtime", () => {
     ).rejects.toThrow("Authorization invalidation failed.")
     expect(ethereum.transactionCount(guardianAddress)).toBe(2)
     expect(ethereum.authorizationEpoch).toBe(1)
+    const challenges: Hex[] = []
+    const rootReads = ethereum.rootReads.length
     expect(
-      await withPasskeyAssertions(() => runtime.invalidateAuthorizations())
+      await withPasskeyAssertions(
+        () => runtime.invalidateAuthorizations(),
+        (challenge) => challenges.push(challenge)
+      )
     ).toBe(2)
     expect(ethereum.transactionCount(guardianAddress)).toBe(3)
+    // The recovered root signs under the salt the recovery installed it
+    // with, which is what the chain holds, and reads nothing of the root.
+    expect(ethereum.rootReads.length).toBe(rootReads)
+    const recoveredRoot = (await runtime.getStatus()).recoveredRoot
+    const operation = ethereum.operations.at(-1)
+    if (recoveredRoot == null || operation === undefined || !ethereum.rootData)
+      throw new Error("Expected the recovered root's operation.")
+    const configuration = getSliceWalletRootConfigurationHash({
+      publicKey: recoveredRoot.credentialPublicKey,
+      salt: recoveredRoot.rootSalt
+    })
+    expect(configuration).toBe(keccak256(ethereum.rootData))
+    expect(configuration).not.toBe(
+      getSliceWalletRootConfigurationHash({
+        publicKey: recoveredRoot.credentialPublicKey,
+        salt: sliceWalletRootCreationSalt
+      })
+    )
+    expect(challenges).toEqual([
+      getSliceWalletRootApprovalHash({
+        chainId: ethereum.chainId,
+        configuration,
+        hash: getKernelUserOperationSigningHash({
+          chainId: ethereum.chainId,
+          entryPointAddress: entryPoint09Address,
+          userOperation: toSliceWalletReplayableViemUserOperation(operation)
+        }),
+        nonce: operation.nonce,
+        validator: deployment.rootValidator
+      })
+    ])
   })
 
   it("names a cancelled request, and starts over only when asked", async () => {
@@ -2223,8 +2273,16 @@ describe("recovery runtime", () => {
     expect((refusal as SliceWalletRecoveryCancelledError).reason).toBe(
       "cancelled"
     )
-    // Starting over: a new request, on another key of its own.
+    // Starting over: a new request, on another key of its own, and a new
+    // passkey root under a salt of its own.
+    const firstSalt =
+      readSession(storage)?.accounts[0]?.temporaryCredential.rootSalt
     const restarted = await runtime.propose({ restart: true })
+    const nextSalt =
+      readSession(storage)?.accounts[0]?.temporaryCredential.rootSalt
+    expect(firstSalt).toBeDefined()
+    expect(nextSalt).toBeDefined()
+    expect(nextSalt).not.toBe(firstSalt)
     const again = parseSliceWalletRecoveryNonce(
       BigInt(restarted.proposals[0]?.nonce ?? 0)
     )
@@ -2620,6 +2678,84 @@ describe("recovery runtime", () => {
       ])
       expect(chain.root).toEqual(ownerOf(idCredential.publicKey))
     }
+  })
+
+  it("takes no hand-over journal without its salt or a rotation's configuration", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    chains[0].deploy()
+    chains[1].deploy()
+    const storage = createStorage()
+    const idle = {
+      crypto: globalThis.crypto,
+      navigator: { userActivation: { isActive: false } }
+    }
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, {
+        handoff: { window: idle as Window },
+        storage
+      }),
+      source: keySource
+    })
+    await runtime.propose()
+    advanceAll(chains, delay + 10n)
+    await runtime.execute()
+    const journal = sliceWalletRecoveryStorageKeys.pendingIdHandoff(keyAccount)
+    const registered = {
+      account: keyAccount,
+      credentialId: "ERITFBUWFxgZGhscHR4fIA",
+      credentialIdHash: getSliceWalletCredentialIdHash(
+        "ERITFBUWFxgZGhscHR4fIA"
+      ),
+      credentialPublicKey: `0x04${"77".repeat(64)}`,
+      phase: "registered",
+      rootSalt: `0x${"7c".repeat(32)}`
+    }
+    const { rootSalt: _rootSalt, ...unsalted } = registered
+    const [proposal] = chains[0].operations
+    if (proposal === undefined) throw new Error("Expected the proposal.")
+    for (const stored of [
+      unsalted,
+      { ...registered, rootSalt: `0x${"7c".repeat(31)}` },
+      {
+        ...registered,
+        rotations: [
+          {
+            chainIds: [mainnet.id],
+            userOperation: serializeSliceWalletReplayableUserOperation({
+              ...proposal,
+              sender: keyAccount
+            })
+          }
+        ]
+      }
+    ]) {
+      storage.setItem(journal, JSON.stringify(stored))
+      // Read as no journal: the runtime starts a new registration, which
+      // stops for the click, and hands nothing over.
+      await expect(
+        withPasskeyAssertions(() => runtime.handoffToId())
+      ).rejects.toBeInstanceOf(SliceWalletUserGestureRequiredError)
+      for (const chain of chains) expect(chain.operations).toHaveLength(2)
+    }
+  })
+
+  it("reads a saved recovered root only with its whole salt", () => {
+    const saved = {
+      account: keyAccount,
+      credentialId: replacement.id,
+      credentialPublicKey: replacement.publicKey,
+      rootSalt: replacementCredential.rootSalt
+    }
+    expect(parseSliceWalletRecoveredRoot(JSON.stringify(saved))).toEqual(saved)
+    const { rootSalt: _rootSalt, ...unsalted } = saved
+    for (const stored of [
+      unsalted,
+      { ...saved, rootSalt: `0x${"5a".repeat(31)}` }
+    ])
+      expect(parseSliceWalletRecoveredRoot(JSON.stringify(stored))).toBeNull()
   })
 
   it("restores the pending recovery from its session", () => {
@@ -3352,7 +3488,11 @@ describe("recovery by several guardians", () => {
  * Runs `run` in a browser whose passkey prompt returns one fixed assertion:
  * the chains here check no signature, only that there is one.
  */
-const withPasskeyAssertions = async <Result>(run: () => Promise<Result>) => {
+const withPasskeyAssertions = async <Result>(
+  run: () => Promise<Result>,
+  /** Called with each challenge the passkey is asked to sign. */
+  onPrompt: (challenge: Hex) => void = () => {}
+) => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window")
   Object.defineProperty(globalThis, "window", {
     configurable: true,
@@ -3363,23 +3503,26 @@ const withPasskeyAssertions = async <Result>(run: () => Promise<Result>) => {
             publicKey
           }: {
             publicKey: { challenge: ArrayBuffer | Uint8Array }
-          }) => ({
-            id: replacement.id,
-            response: {
-              authenticatorData: Uint8Array.from([1, 2]).buffer,
-              // The challenge asked for, as a browser writes it back.
-              clientDataJSON: new TextEncoder().encode(
-                `{"type":"webauthn.get","challenge":"${btoa(
-                  String.fromCharCode(...new Uint8Array(publicKey.challenge))
-                )
-                  .replaceAll("+", "-")
-                  .replaceAll("/", "_")
-                  .replace(/=+$/, "")}"}`
-              ).buffer,
-              // DER for r = 1, s = 2.
-              signature: Uint8Array.from([0x30, 6, 2, 1, 1, 2, 1, 2]).buffer
+          }) => {
+            onPrompt(bytesToHex(new Uint8Array(publicKey.challenge)))
+            return {
+              id: replacement.id,
+              response: {
+                authenticatorData: Uint8Array.from([1, 2]).buffer,
+                // The challenge asked for, as a browser writes it back.
+                clientDataJSON: new TextEncoder().encode(
+                  `{"type":"webauthn.get","challenge":"${btoa(
+                    String.fromCharCode(...new Uint8Array(publicKey.challenge))
+                  )
+                    .replaceAll("+", "-")
+                    .replaceAll("/", "_")
+                    .replace(/=+$/, "")}"}`
+                ).buffer,
+                // DER for r = 1, s = 2.
+                signature: Uint8Array.from([0x30, 6, 2, 1, 1, 2, 1, 2]).buffer
+              }
             }
-          })
+          }
         }
       }
     }

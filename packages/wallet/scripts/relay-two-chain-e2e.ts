@@ -92,10 +92,8 @@ import {
   holdsSliceWalletAccountTarget,
   selectSliceWalletAccountTargetRemoved
 } from "../src/accountTarget"
-import {
-  getSliceWalletDeviceApprovalChallenge,
-  readSliceWalletDeviceState
-} from "../src/deviceApproval"
+import { getSliceWalletDeviceApprovalChallenge } from "../src/deviceApproval"
+import { readSliceWalletDeviceState } from "../src/deviceState"
 import { encodeKernelCalls } from "../src/kernel/execution"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,

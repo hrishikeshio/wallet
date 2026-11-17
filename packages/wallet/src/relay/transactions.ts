@@ -42,10 +42,11 @@ const fingerprintOf = (chainId: number, to: Address, data: Hex) =>
  * - an operation: EntryPoint's `handleOps` of that one operation, with
  *   `sender` as the beneficiary EntryPoint pays nothing.
  *
- * A passkey's signature is re-encoded for the chain's P-256 verifier
- * (`adaptSliceWalletReplayableSignature`): which verifier checks it is not
- * part of what was signed. Every byte follows from the account, the
- * approval or the operation and the chain, so a step has one fingerprint.
+ * A device's WebAuthnSigner assertion is re-encoded for the chain's P-256
+ * verifier (`adaptSliceWalletReplayableSignature`): which verifier checks it
+ * is not part of what was signed. A root's packed approval names none and
+ * goes as signed. Every byte follows from the account, the approval or the
+ * operation and the chain, so a step has one fingerprint.
  */
 export const buildSliceWalletRelayTransactions = ({
   account,
@@ -79,10 +80,7 @@ export const buildSliceWalletRelayTransactions = ({
     if (step.kind === "install") {
       const data = encodeSliceWalletDeviceApprovalHandIn({
         approvalIndex: step.approval.index,
-        approvalSignature: adaptSliceWalletReplayableSignature({
-          chainId,
-          signature: step.approval.signature
-        }),
+        approvalSignature: step.approval.signature,
         credential: step.credential
       })
       return {

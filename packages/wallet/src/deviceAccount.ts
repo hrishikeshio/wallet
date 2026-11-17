@@ -7,11 +7,11 @@ import {
   type SignableMessage,
   type TypedDataDefinition
 } from "viem"
+import { buildSliceWalletDeviceSignInProof } from "./deviceSignInProof"
 import {
   readSliceWalletDeviceState,
   resolveSliceWalletDeviceAction
-} from "./deviceApproval"
-import { buildSliceWalletDeviceSignInProof } from "./deviceSignInProof"
+} from "./deviceState"
 import { createSliceWalletDeviceValidator } from "./deviceValidator"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import { createKernelV4Account } from "./kernel/account"

@@ -3,8 +3,7 @@ import {
   concat,
   type Hex,
   isAddressEqual,
-  numberToHex,
-  toHex
+  numberToHex
 } from "viem"
 import { verifySliceWalletDeviceApproval } from "./deviceApproval"
 import {
@@ -43,7 +42,7 @@ import {
   encodeKernelPermissionUninstallCalls,
   getKernelPermissionInstalls,
   getKernelReplayableRootNonceKey,
-  kernelValidationType,
+  getKernelValidatorValidationId,
   splitKernelNonce
 } from "./protocol/kernel"
 import { getSliceWalletP256SignerId } from "./protocol/p256Server"
@@ -82,10 +81,9 @@ import type {
  */
 export const sliceWalletAccountTargetRecoveryMethodLimit = 8
 
-const rootValidatorValidationId = concat([
-  toHex(kernelValidationType.validator, { size: 1 }),
+const rootValidatorValidationId = getKernelValidatorValidationId(
   sliceWalletKernelAddresses.weightedValidator
-]).toLowerCase()
+)
 
 const sameHex = (left: Hex, right: Hex) =>
   left.toLowerCase() === right.toLowerCase()

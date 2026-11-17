@@ -387,10 +387,11 @@ const withWebAuthnVerifier = (signature: Hex, usePrecompiled: boolean) => {
 
 /**
  * A passkey signature for the chain it is sent on. Whether the P-256
- * precompile verifies it is part of the encoding, not of the signed hash, so
- * one assertion serves chains with and without it. A WebAuthn root
- * signature, or a permission signature whose signer part is a WebAuthn
- * assertion, is re-encoded; any other signature is returned as it is.
+ * precompile verifies a WebAuthnSigner assertion is part of its encoding, not
+ * of the signed hash, so one assertion serves chains with and without it. A
+ * permission signature whose signer part is such an assertion is re-encoded;
+ * any other signature (a root's packed approval names no verifier) is
+ * returned as it is.
  */
 export const adaptSliceWalletReplayableSignature = ({
   chainId,
@@ -400,8 +401,6 @@ export const adaptSliceWalletReplayableSignature = ({
   signature: Hex
 }): Hex => {
   const usePrecompiled = isSliceWalletRip7212Available(chainId)
-  const root = withWebAuthnVerifier(signature, usePrecompiled)
-  if (root !== null) return root
   try {
     const [signatures] = decodeAbiParameters(
       [{ name: "signatures", type: "bytes[]" }],

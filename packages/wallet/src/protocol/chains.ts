@@ -744,6 +744,8 @@ const chainBoundContractNames = new Set<string>([
   "kernelImplementation",
   "kernelImmutableEcdsa",
   "weightedEcdsaSigner",
+  "weightedValidator",
+  "weightedSigner",
   "cosignedCheckoutSigner"
 ])
 // The indexer reads these from their deployment block.

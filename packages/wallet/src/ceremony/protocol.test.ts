@@ -652,6 +652,78 @@ describe("wallet ceremony protocol parser", () => {
     ).toThrow("unknown field")
   })
 
+  it("takes an operation's grant revocation proofs only whole and well formed", () => {
+    const request = {
+      account,
+      chainId: 8453,
+      nonce,
+      request: {
+        purpose: "user_operation",
+        userOperation: {
+          callData: "0x1234",
+          callGasLimit: 1n,
+          maxFeePerGas: 2n,
+          maxPriorityFeePerGas: 1n,
+          nonce: 3n,
+          preVerificationGas: 4n,
+          sender: account,
+          verificationGasLimit: 5n
+        }
+      },
+      type: "slice-wallet:root-sign-request",
+      version: 1
+    } as const satisfies SliceWalletProtocolValue
+    const proof = {
+      permissionId: "0x01020304",
+      signature: `0x${"ab".repeat(64)}`
+    } as const
+    const withProofs = (grantRevocationProofs: SliceWalletProtocolValue) =>
+      parseSliceWalletCeremonyRootSignRequest({
+        ...request,
+        grantRevocationProofs
+      })
+    expect(withProofs([proof]).grantRevocationProofs).toEqual([proof])
+    for (const proofs of [[], Array.from({ length: 17 }, () => proof)])
+      expect(() => withProofs(proofs)).toThrow(
+        "Root grant revocation proofs are invalid."
+      )
+    expect(() => withProofs([{ ...proof, extra: "0x" }])).toThrow(
+      "unknown field"
+    )
+    expect(() =>
+      withProofs([{ ...proof, permissionId: "0x0102030405" }])
+    ).toThrow("Revoked permission id has an invalid length.")
+    expect(() =>
+      withProofs([{ ...proof, signature: `0x${"ab".repeat(65)}` }])
+    ).toThrow("Grant revocation proof has an invalid length.")
+    // Proofs revoke through an operation's calls; typed data has none.
+    expect(() =>
+      parseSliceWalletCeremonyRootSignRequest({
+        ...request,
+        grantRevocationProofs: [proof],
+        request: {
+          purpose: "typed_data",
+          source: {
+            message: "Sign in to app",
+            messageFormat: "text",
+            purpose: "message"
+          },
+          typedData: {
+            domain: {
+              chainId: 8453,
+              name: "Kernel",
+              verifyingContract: account,
+              version: "0.4.0"
+            },
+            message: { prefixed: "0x1234" },
+            primaryType: "PersonalSign",
+            types: { PersonalSign: [{ name: "prefixed", type: "bytes" }] }
+          }
+        }
+      })
+    ).toThrow("Only an operation carries grant revocation proofs.")
+  })
+
   it("accepts a message only inside the Kernel envelope that signs it", () => {
     const envelope = {
       domain: {

@@ -1,5 +1,5 @@
 import { isAddressEqual } from "viem"
-import { readSliceWalletDeviceState } from "../deviceApproval"
+import { readSliceWalletDeviceState } from "../deviceState"
 import { predictSliceWalletKernelAccountAddressFromInitConfig } from "../protocol/index"
 import { isSliceWalletRootOwner } from "../protocol/weightedRoot"
 import { getSliceWalletRegistryRecoveryInitConfig } from "../recovery"

@@ -89,9 +89,10 @@ npm install @slicekit/wallet
 - `@slicekit/wallet/service-origins`: `getSliceServiceOrigin`, the origins of
   the Slice services the package reaches.
 - `@slicekit/wallet/testing`: `createAccountChain`, an in-memory account-chain
-  simulator, and `checkoutCeremonyFixture`, a checkout request and matching
-  user operation. These fixtures are intended for tests, use simulated
-  signatures and chain state, and are not exported from the package root.
+  simulator; `checkoutCeremonyFixture`, a checkout request and matching user
+  operation; and `signTestPasskeyApproval`, a passkey's packed approval of a
+  challenge, signed with a test P-256 key at a given origin. These fixtures
+  are intended for tests and are not exported from the package root.
 
 Server and infrastructure consumers should import only the explicit
 `/protocol`, `/kernel`, `/policy`, `/execution`, or `/server` entry point they
@@ -124,19 +125,19 @@ Use `createSliceWalletProvider()` from `@slicekit/wallet/provider`. The canonica
 
 The provider exposes root-confirmed account, signature, and call methods plus Slice's versioned session-permission methods. Slice does not advertise ERC-7710 or ERC-7715 compatibility. Calls that do not match an active Slice permission are sent through the visible root ceremony.
 
-The generated manifests currently leave Ethereum, OP Mainnet, Base, and Arbitrum One **unadmitted**: the Kernel release, Slice's Staker and the earlier modules are recorded on all four, but the modules the SDK installs (`WeightedValidator`, `ScopedCallPolicy` and, for checkout, `CosignedCheckoutSigner`) have no runtime recorded on any of them yet. Anvil is admitted only for Slice's own development against its local services. Configured chain IDs and intended address parity do not establish production support; resolve authoritative deployment inputs and regenerate/verify the profile before advertising it. Slice commerce contracts and policies remain Base-only.
+The generated manifests currently leave Ethereum, OP Mainnet, Base, and Arbitrum One **unadmitted**: the Kernel release, Slice's Staker and the earlier modules are recorded on all four, but the modules the SDK installs (`WeightedValidator`, `ScopedCallPolicy`, `TimelockPolicy`, `DevicePolicy` and, for checkout, `CosignedCheckoutSigner`) have no runtime recorded on any of them yet. Anvil is admitted only for Slice's own development against its local services. Configured chain IDs and intended address parity do not establish production support; resolve authoritative deployment inputs and regenerate/verify the profile before advertising it. Slice commerce contracts and policies remain Base-only.
 
 The public provider remains a beta surface until the signer contract audit, Base deployment canary, real-browser bridge matrix, API security review, and external-origin rollout gate are complete.
 
 ## Deployment profiles
 
-The retained `factoryVersion` field is a deployment-profile selector, not only a Kernel version label. The current immutable profile is `slice-kernel-v4-ep09-r1`: Kernel `0.4.0` behind its pinned ERC-1967 proxy and factory, EntryPoint `0.9`, and the current WebAuthn root validator. Only the exact profile ID is accepted; raw Kernel version labels and unknown values are rejected.
+The retained `factoryVersion` field is a deployment-profile selector, not only a Kernel version label. The current profile is `slice-kernel-v4-ep09-r1`: Kernel `0.4.0` behind its pinned ERC-1967 proxy and factory, EntryPoint `0.9`, and `WeightedValidator` as the root validator. Only the exact profile ID is accepted; raw Kernel version labels and unknown values are rejected.
 
 The Kernel contracts are built from `zerodevapp/kernel` commit `c960b42d2ed4adb0d5328f6e762962debdf8e57a` by `packages/contracts/scripts/build-kernel-release.sh`; see the wallet contracts README. Against that release, a permission's signer install data is `permissionId ‖ execute`, which grants the permission the ERC-7579 `execute` selector alone. ERC-1271 signatures lead with the one-byte validation type: `0x00 ‖ signature` for the passkey root and `0x02 ‖ permissionId ‖ signatures` for a permission, before any ERC-7739 appendix. Kernel and EntryPoint `0.9` accept a validity window strictly after `validAfter` and through `validUntil`, and the session signers refuse to sign at `validAfter`.
 
-Profiles are immutable. A future deployment is added under a new profile ID and new manifest facts; it does not edit r1 or reinterpret a persisted credential. New credentials store the canonical profile ID. Recovery codes have no selector field and therefore default to the current profile; this is defaulting, not alias resolution.
+Until launch the profile is edited in place: a replaced contract changes `slice-kernel-v4-ep09-r1` itself, and earlier contracts are not supported. New credentials store the canonical profile ID. Recovery codes have no selector field and therefore default to the current profile; this is defaulting, not alias resolution.
 
-Recovery restores WebAuthn root authority through the existing timelocked uninstall/install lifecycle. It does not authorize account self-calls, arbitrary module administration, or implementation upgrades. Any future implementation upgrade requires a separate root-authorized ceremony and an independently audited, code-hash-pinned admission target.
+Recovery restores passkey root authority (the recovered passkey as WeightedValidator's sole owner, under the recovery's own salt) through the existing timelocked uninstall/install lifecycle. It does not authorize account self-calls, arbitrary module administration, or implementation upgrades. Any future implementation upgrade requires a separate root-authorized ceremony and an independently audited, code-hash-pinned admission target.
 
 A recovery proposal is the account's own call to TimelockPolicy's `createProposal` (`buildRecoveryProposalCall`), inside the calldata the recovery signer signs, and its delay starts when the operation runs. Both the proposal and its execution carry no fee and fixed gas limits (`sliceWalletRecoveryOperationGas`): they charge the account nothing, which TimelockPolicy requires of a proposal without a paymaster, and whoever sends them to EntryPoint pays for the transaction, so an execution signed with its proposal can be sent by anyone once the delay passes. The recovery permission's ScopedCallPolicy admits only that proposal and the root validator's uninstall and install.
 
@@ -162,9 +163,11 @@ The application supplies one to 16 rules built from four templates:
 - ERC-20 `approve`;
 - ERC-20 `transferFrom`.
 
-Every grant has one shared limit on its UserOperations, `rateLimit: { count, intervalSec }`, and expires within 30 days. The name is the upstream policy's (`RateLimitPolicy`); what it enforces is a budget for the grant's whole life, not a rate per period. `count` (1–100) is how many UserOperations the grant can ever run. The first can run as soon as the grant is approved, and one more becomes available every `intervalSec` (60 seconds through the grant lifetime) after that, counted from the grant's start: one not used yet stays available, so several can run close together after a pause, and nothing refills once `count` have run. An operation whose turn comes after `expiry` never runs: keep `(count - 1) × intervalSec` shorter than the lifetime for all `count` to become available before the grant ends. The limit counts delegated UserOperations, not inner calls. One-use access is `count: 1` with an interval equal to the requested lifetime. The wallet keeps one active grant for each exact origin, account, and chain; rotation replaces that grant and revocation disables it onchain.
+Every grant has one shared limit on its UserOperations, `rateLimit: { count, intervalSec }`, and expires within 30 days. The name is the upstream policy's (`RateLimitPolicy`); what it enforces is a budget for the grant's whole life, not a rate per period. `count` (1–100) is how many UserOperations the grant can ever run. The first can run as soon as the grant is approved, and one more becomes available every `intervalSec` (60 seconds through the grant lifetime) after that, counted from the grant's start: one not used yet stays available, so several can run close together after a pause, and nothing refills once `count` have run. An operation whose turn comes after `expiry` never runs: keep `(count - 1) × intervalSec` shorter than the lifetime for all `count` to become available before the grant ends. The limit counts delegated UserOperations, not inner calls. One-use access is `count: 1` with an interval equal to the requested lifetime. Each browser keeps one active grant for each exact origin, account and chain. A new grant is added beside the ones other devices hold, which stay active. When it replaces this browser's own earlier grant, the provider revokes that one onchain: two passkey prompts, one when the old grant was never used (deleting its key ends it). Revocation uninstalls a grant that has been used; a grant never used ends when its key is deleted.
 
-The browser key is a non-extractable P-256 key isolated by exact origin, account, chain, and grant kind. Generic execution requires its signature plus the standard Kernel-compatible Call, Timestamp, and Rate Limit policies. The Call Policy validates every leg of an atomic batch against the granted rules; value and amount limits apply per inner call, while the limit on operations counts the batch as one UserOperation. The key signs UserOperations only: every app grant ends with `DenySignaturePolicy`, a Slice policy without state or configuration that passes every operation and refuses every signature request, so the account's ERC-1271 answer to any message or typed data signed with the key (a token permit, an off-chain order) is invalid. `assertWalletPermissionSignsNoMessages` refuses to build a grant whose policies would let a message through; messages are signed by the passkey. The consent ceremony displays the canonical origin, chain, expiry, raw target/token and recipient/spender addresses, maximum amount, operation, and the limit on operations: how many in total, and how often one more becomes available. The app never supplies a signer, permission ID, policy hash, enable signature, or UserOperation. Registry metadata is not execution authority, so an already installed, locally hydrated grant remains usable through an auth-registry outage.
+The browser key is a non-extractable P-256 key isolated by exact origin, account, chain, and grant kind. Generic execution requires its signature plus Slice's `ScopedCallPolicy` and the standard Kernel-compatible Timestamp and Rate Limit policies. ScopedCallPolicy validates every leg of an atomic batch against the granted rules; value and amount limits apply per inner call, while the limit on operations counts the batch as one UserOperation. The key signs UserOperations only: every app grant ends with `DenySignaturePolicy`, a Slice policy without state or configuration that passes every operation and refuses every signature request, so the account's ERC-1271 answer to any message or typed data signed with the key (a token permit, an off-chain order) is invalid. `assertWalletPermissionSignsNoMessages` refuses to build a grant whose policies would let a message through; messages are signed by the passkey. The consent ceremony displays the canonical origin, chain, expiry, raw target/token and recipient/spender addresses, maximum amount, operation, and the limit on operations: how many in total, and how often one more becomes available. The app never supplies a signer, permission ID, policy hash, enable signature, or UserOperation. Registry metadata is not execution authority, so an already installed, locally hydrated grant remains usable through an auth-registry outage.
+
+Apps never change the account: Slice ID's root window refuses an app operation that calls the account or one of its wallet contracts, except whole uninstalls of installed app grants, each proven by that grant's own session key over the operation's call data (`grantRevocationProofs`, signed without a prompt by the signer frame's `signGrantRevocationProof`).
 
 ### Capability discovery and errors
 
@@ -186,7 +189,7 @@ The browser key is a non-extractable P-256 key isolated by exact origin, account
 
 On a chain where Slice ID sponsors operations, it also returns `sliceSponsorship: { supported: true }`: a `paymasterService` request without a URL goes to Slice ID's own paymaster. Where that paymaster sponsors nothing, the operation goes unsponsored and the account pays its own gas; a paymaster the app names is never dropped.
 
-This is separate from the `atomic` EIP-5792 capability. A wallet may support EIP-5792 without supporting Slice permissions or promptless execution. The typed actions check `slicePermissions` and throw `SliceWalletPermissionUnsupportedWalletError` with code `SLICE_PERMISSIONS_UNSUPPORTED` when it is absent, including when the wallet does not implement capability discovery. Provider errors otherwise retain their numeric EIP-1193/Slice codes, including `-32602` for invalid input, `4100` for a disconnected account, `4200` for an unsupported method, and `4901`/`4902` for chain errors.
+This is separate from the `atomic` EIP-5792 capability. A wallet may support EIP-5792 without supporting Slice permissions or promptless execution. The typed actions check `slicePermissions` and throw `SliceWalletPermissionUnsupportedWalletError` with code `SLICE_PERMISSIONS_UNSUPPORTED` when it is absent, including when the wallet does not implement capability discovery. Provider errors otherwise retain their numeric EIP-1193/Slice codes, including `-32602` for invalid input, `4100` for a disconnected account or a call to the account or its wallet contracts, `4200` for an unsupported method, and `4901`/`4902` for chain errors.
 
 ### EIP-1193
 
@@ -300,7 +303,7 @@ if (current) {
 
 EIP-5792 is only the call envelope and status protocol. Applications send the standard version `2.0.0` fields—`from`, `chainId`, `atomicRequired`, and `calls[{to,data,value}]`—through EIP-1193, Viem, or Wagmi. Slice Wallet selects the authority and constructs the Kernel UserOperation internally.
 
-A non-empty request executes without another prompt only when every call matches an active generic descriptor. Matching multi-call requests execute as one atomic UserOperation and consume one rate-limit unit. An empty list is rejected. An unmatched target, selector, recipient, spender, value or amount, an expired grant, or a chain/rate mismatch uses the existing visible root-confirmation path. The wallet never decomposes a multi-call request into separately permissioned operations and never falls through to a checkout or management key.
+A non-empty request executes without another prompt only when every call matches an active generic descriptor. Matching multi-call requests execute as one atomic UserOperation and consume one rate-limit unit. An empty list is rejected. An unmatched target, selector, recipient, spender, value or amount, an expired grant, or a chain/rate mismatch uses the existing visible root-confirmation path. A call to the account itself or to one of its wallet contracts is refused before any ceremony. The wallet never decomposes a multi-call request into separately permissioned operations and never falls through to a checkout or management key.
 
 Paymaster sponsorship is optional and does not change permission scope or validity. A request may use the standard paymaster capability with a canonical JSON-compatible context. Permission deadlines apply equally to self-funded and sponsored operations.
 
@@ -366,16 +369,21 @@ with one bounded request and no log query.
 A device passkey is added with one signature of the main passkey and no
 transaction.
 
-- **The approval.** `buildSliceWalletDeviceApprovalTypedData`
-  (`{ account, credential, approvalIndex? }`) is what the main passkey signs:
-  Kernel's `InstallPackages` of the device's permission, under the account's
-  domain with the chain id left out, on an install-nonce key of the device's
-  own (`getSliceWalletDeviceInstallNonceKey`: `0x01`, the permission id,
-  fifteen zero bytes, the approval index). App grants are approved on key 0,
-  so neither touches the other. A `SliceWalletDeviceApproval` is
-  `{ index, root, signature }`, plain JSON
-  (`serializeSliceWalletDeviceApproval`, `parseSliceWalletDeviceApproval`),
-  and `verifySliceWalletDeviceApproval` checks one with no chain read.
+- **The approval.** The main passkey signs
+  `getSliceWalletDeviceApprovalChallenge`
+  (`{ account, approvalIndex, configuration, credential }`): the EIP-712
+  digest of `buildSliceWalletDeviceApprovalTypedData`, Kernel's
+  `InstallPackages` of the device's permission under the account's domain
+  with the chain id left out, on an install-nonce key of the device's own
+  (`getSliceWalletDeviceInstallNonceKey`: `0x01`, the permission id, fifteen
+  zero bytes, the approval index), wrapped with the root's configuration
+  hash as WeightedValidator checks a Kernel install approval. App grants are
+  approved on key 0, so neither touches the other. A
+  `SliceWalletDeviceApproval` is `{ index, configuration, root, signature }`,
+  with `signature` the main passkey's packed approval of that challenge. It
+  is plain JSON (`serializeSliceWalletDeviceApproval`,
+  `parseSliceWalletDeviceApproval`), and `verifySliceWalletDeviceApproval`
+  checks one with no chain read.
   A passkey has four approval keys, indexes 0 to 3
   (`sliceWalletDeviceApprovalLimit`); any other index is refused.
 - **Comparing a key.** `getSliceWalletPasskeyCode(publicKey)` is exported
@@ -385,20 +393,22 @@ transaction.
   compare this with the code the other device computes from its own saved
   credential.
   A chain-held key should instead be checked against that chain's state.
-- **Where it counts.** On every chain whose root signed it. Where the account
-  has no code that is the passkey the account was created with. After a
-  chain's main passkey changes, the approvals the earlier one signed install
-  nothing there, so a passkey may hold one approval for each main passkey
-  that signed one, and a client picks the one the chain's root signed.
+- **Where it counts.** On every chain whose root holds the configuration it
+  was signed under; where the account has no code, that is the creation's
+  passkey under the creation salt. A new main passkey, or the same one under
+  a new salt, is another configuration: approvals signed under the earlier
+  one install nothing there. A passkey may hold one approval for each
+  configuration that signed one, and a client picks the one whose
+  `configuration` the chain holds.
 - **The device installs itself.** `createSliceWalletDeviceKernelAccount`
   reads the chain once before each operation (`readSliceWalletDeviceState`,
   one Multicall3 request) and `resolveSliceWalletDeviceAction` decides:
   - installed: a plain operation;
-  - not installed, with an unused approval the chain's root signed: an
-    enabling operation (nonce mode `0x0c`), Kernel's enable envelope around
-    the device's own signature, with the account's deployment through
-    Slice's Staker where it has no code. It is bound to its chain, and a
-    paymaster can pay for it;
+  - not installed, with an unused approval signed under the chain's root
+    configuration: an enabling operation (nonce mode `0x0c`), Kernel's
+    enable envelope around the device's own signature, with the account's
+    deployment through Slice's Staker where it has no code. It is bound to
+    its chain, and a paymaster can pay for it;
   - otherwise `SliceWalletDeviceUnavailableError`, before anything is
     signed: `no_approval`, `approval_spent` or `approval_of_another_root`.
 - **Used once on each chain.** Only use spends an approval. Anyone who holds
@@ -439,6 +449,7 @@ on every chain:
 | `account` | The account |
 | `version` | Grows by exactly 1 with each target |
 | `root` | The main passkey, `{ credentialIdHash, publicKey }` |
+| `rootSalt` | The salt the main passkey's root is installed under, the same on every chain: zero (the creation's) while the account keeps the passkey it was created with, a fresh random one from the target that names another |
 | `recovery` | The recovery method, `{ permissionId, recoveryGuardians }`, or null |
 | `removed` | Device passkeys removed, `{ credentialIdHash, version }` each, at most 16; the same passkey is never listed twice |
 

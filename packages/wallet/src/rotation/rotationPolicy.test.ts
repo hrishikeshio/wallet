@@ -351,7 +351,8 @@ describe("replayable rotation admission", () => {
     ).toBe(false)
     // A permission's nonce key 0 is where its own account changes run. RPC
     // admission cannot tell a recovery's permission id from a device's
-    // there; the installed recovery CallPolicy refuses what isn't a rotation.
+    // there; the installed recovery ScopedCallPolicy refuses what isn't a
+    // rotation.
     expect(accepts(rootRotation, replayableDevice)).toBe(true)
     expect(accepts([...rootRotation, cancel], replayableRecovery)).toBe(true)
     expect(accepts([install(device)], replayableRecovery)).toBe(true)

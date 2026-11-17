@@ -1,14 +1,8 @@
 import { describe, expect, it } from "bun:test"
-import { Base64 } from "ox"
-import { decodeAbiParameters, keccak256, toHex } from "viem"
 import {
   getKernelNonceValidation,
   isKernelRootValidationNonce
 } from "../../protocol/index"
-import {
-  encodeWebAuthnRootValidatorData,
-  encodeWebAuthnValidatorSignature
-} from "./webAuthn"
 
 const buildKernelNonce = ({
   mode,
@@ -50,84 +44,5 @@ describe("kernel nonce validation parsing", () => {
     expect(parsed.validationMode).toBe(0)
     expect(parsed.validationType).toBe(2)
     expect(parsed.permissionId).toBe("0x7ab16ff3")
-  })
-})
-
-describe("webauthn root validator encoding", () => {
-  it("encodes the credential public key and authenticator id hash", () => {
-    // Uncompressed P-256 public key (0x04 || x || y)
-    const x = 1234n
-    const y = 5678n
-    const publicKey = `0x04${x.toString(16).padStart(64, "0")}${y
-      .toString(16)
-      .padStart(64, "0")}` as const
-    const credentialId = Base64.fromBytes(new Uint8Array([1, 2, 3, 4]), {
-      url: true
-    })
-
-    const encoded = encodeWebAuthnRootValidatorData({
-      id: credentialId,
-      publicKey
-    })
-    const [webAuthnData, authenticatorIdHash] = decodeAbiParameters(
-      [
-        {
-          components: [
-            { name: "x", type: "uint256" },
-            { name: "y", type: "uint256" }
-          ],
-          name: "webAuthnData",
-          type: "tuple"
-        },
-        { name: "authenticatorIdHash", type: "bytes32" }
-      ],
-      encoded
-    )
-
-    expect(webAuthnData.x).toBe(x)
-    expect(webAuthnData.y).toBe(y)
-    expect(authenticatorIdHash).toBe(
-      keccak256(toHex(Base64.toBytes(credentialId)))
-    )
-  })
-})
-
-describe("webauthn validator signature envelope", () => {
-  it("packs assertion metadata with r and s", () => {
-    const r = 11n
-    const s = 22n
-    const signature = `0x${r.toString(16).padStart(64, "0")}${s
-      .toString(16)
-      .padStart(64, "0")}` as const
-
-    const encoded = encodeWebAuthnValidatorSignature({
-      signature,
-      webauthn: {
-        authenticatorData: "0x1234",
-        challengeIndex: 23,
-        clientDataJSON: '{"type":"webauthn.get"}',
-        typeIndex: 1,
-        userVerificationRequired: false
-      }
-    })
-
-    const [authenticatorData, clientDataJSON, typeIndex, rOut, sOut] =
-      decodeAbiParameters(
-        [
-          { name: "authenticatorData", type: "bytes" },
-          { name: "clientDataJSON", type: "string" },
-          { name: "responseTypeLocation", type: "uint256" },
-          { name: "r", type: "uint256" },
-          { name: "s", type: "uint256" },
-          { name: "usePrecompiled", type: "bool" }
-        ],
-        encoded
-      )
-
-    expect(authenticatorData).toBe("0x1234")
-    expect(clientDataJSON).toBe('{"type":"webauthn.get"}')
-    expect(typeIndex).toBe(1n)
-    expect(rOut).toBe(r)
-    expect(sOut).toBe(s)
   })
 })

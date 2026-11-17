@@ -4,13 +4,15 @@ import type {
   SliceWalletGrantRevocationProof,
   SliceWalletSignerFrameClient
 } from "../types"
+import { SliceWalletFrameRequestError } from "./client"
 
 /**
  * The proofs an operation revoking these grants carries to Slice ID's root
  * window: each signed in the signer frame by the grant's own session key
  * (`signGrantRevocationProof`), under the first of `grantKinds` that holds
  * it. Local only: no prompt and no network request. It throws when the frame
- * holds none of them, before any window opens.
+ * holds none of them, before any window opens, and passes on a frame that
+ * doesn't answer.
  */
 export const signSliceWalletGrantRevocationProofs = async ({
   account,
@@ -40,7 +42,11 @@ export const signSliceWalletGrantRevocationProofs = async ({
             session: { account, chainId, grantKind }
           }
         })
-        .catch(() => null)
+        .catch((error: Error) => {
+          // The frame's refusal: this kind holds no such grant.
+          if (error instanceof SliceWalletFrameRequestError) return null
+          throw error
+        })
       if (
         answer !== null &&
         typeof answer === "object" &&

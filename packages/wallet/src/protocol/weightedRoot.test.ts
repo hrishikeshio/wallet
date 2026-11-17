@@ -11,7 +11,8 @@ import {
   pad,
   sha256,
   slice,
-  toHex
+  toHex,
+  zeroAddress
 } from "viem"
 import {
   compressSliceWalletP256PublicKey,
@@ -22,6 +23,7 @@ import {
   getSliceWalletRootConfigurationHash,
   getSliceWalletRootMessageApprovalHash,
   getSliceWalletRootOperationApprovalHash,
+  getSliceWalletRootSoleOwner,
   isSliceWalletRootInstallData,
   sliceWalletRootCreationSalt,
   toSliceWalletRootConfiguration,
@@ -230,6 +232,17 @@ describe("the weighted root", () => {
     const first = createSliceWalletRootSalt()
     expect(hexToBytes(first)).toHaveLength(32)
     expect(createSliceWalletRootSalt()).not.toBe(first)
+  })
+
+  test("reads a sole owner only where the root's whole weight is 1", () => {
+    const owner = "0x00000000000000000000000000000000000000c1" as const
+    expect(getSliceWalletRootSoleOwner([1, 1, owner])).toBe(owner)
+    // One owner of weight 2 and two of weight 1 read alike: neither is
+    // taken for a sole owner.
+    expect(getSliceWalletRootSoleOwner([2, 1, owner])).toBeNull()
+    expect(getSliceWalletRootSoleOwner([2, 2, owner])).toBeNull()
+    // No root installed.
+    expect(getSliceWalletRootSoleOwner([0, 0, zeroAddress])).toBeNull()
   })
 
   test("approvals sign Kernel's hash with the configuration hash, as the validator rebuilds it", () => {

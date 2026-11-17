@@ -157,6 +157,24 @@ describe("recovery session checkpoints", () => {
     }
   })
 
+  it("refuses a session whose recovery passkey has no whole root salt", () => {
+    const [entry] = createSession().accounts
+    if (entry === undefined) throw new Error("Expected an account.")
+    const { rootSalt: _rootSalt, ...unsalted } = temporaryCredential
+    for (const credential of [
+      unsalted,
+      { ...temporaryCredential, rootSalt: `0x${"5a".repeat(31)}` }
+    ])
+      expect(
+        parseSliceWalletRecoverySession(
+          JSON.stringify({
+            ...createSession(),
+            accounts: [{ ...entry, temporaryCredential: credential }]
+          })
+        )
+      ).toBeNull()
+  })
+
   it("refuses a session from another recovery key", () => {
     const serialized = JSON.stringify(createSession())
     const storage = createStorage(serialized)

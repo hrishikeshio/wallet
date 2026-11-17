@@ -11,8 +11,7 @@ import {
 import {
   assertSliceWalletAppAccountCalls,
   getSliceWalletGrantRevocationProofMessage,
-  readSliceWalletGrantRevocation,
-  SliceWalletAppAccountCallError
+  readSliceWalletGrantRevocation
 } from "./appAccountCalls"
 import {
   sliceWalletAuthorizationContractAddresses,
@@ -190,8 +189,10 @@ const check = (
     proofs: op.proofs
   })
 
-const refused = (promise: Promise<unknown>) =>
-  expect(promise).rejects.toBeInstanceOf(SliceWalletAppAccountCallError)
+const refused = (promise: Promise<void>) =>
+  expect(promise).rejects.toThrow(
+    "Apps can't change your account's settings. Nothing was signed."
+  )
 
 const uninstallsOf = (target: SliceKernelPermissionData) =>
   encodeKernelPermissionUninstallCalls(account, target) as readonly Call[]

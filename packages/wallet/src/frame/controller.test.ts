@@ -1483,6 +1483,42 @@ describe("isolated signer-frame controller", () => {
     expect(await request("other", "0xdeadbeef")).toMatchObject({
       error: { message: "This app holds no such wallet permission." }
     })
+    // Nor does another app, through its own frame over the same store, for
+    // this app's session on the same account.
+    const otherParent = new MessageChannel()
+    const otherWindow = new MockMessageWindow(otherParent.port1)
+    const detachOther = attachSliceWalletSignerFrame({
+      decodeScopedCalls: () => [],
+      now: () => 100,
+      selfOrigin: "https://id.slice.so",
+      sessionStore: store,
+      validateCheckoutCalls: () => {},
+      window: otherWindow
+    })
+    const other = new MessageChannel()
+    const otherConnected = receive(other.port1)
+    otherWindow.dispatch({
+      data: { id: "connect", method: "connect", version: 1 },
+      origin: "https://other.example",
+      ports: [other.port2],
+      source: otherParent.port1
+    })
+    expect(await otherConnected).toMatchObject({ id: "connect" })
+    const otherAnswer = receive(other.port1)
+    other.port1.postMessage({
+      id: "elsewhere",
+      method: "signGrantRevocationProof",
+      params: {
+        callData,
+        permissionId: session.permissionId,
+        session: { account, chainId: 8453, grantKind: "management" }
+      },
+      version: 1
+    } satisfies SliceWalletProtocolValue)
+    expect(await otherAnswer).toMatchObject({
+      error: { message: "This app holds no such wallet permission." }
+    })
+    detachOther()
     detach()
   })
 

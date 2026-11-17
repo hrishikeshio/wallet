@@ -1,15 +1,15 @@
 import {
   type Address,
-  bytesToBigInt,
   concat,
   encodeAbiParameters,
   type Hex,
-  hexToBytes,
+  hexToBigInt,
   numberToHex,
   size,
+  slice,
   toHex
 } from "viem"
-import type { UserOperation } from "viem/account-abstraction"
+import type { UserOperation, WebAuthnAccount } from "viem/account-abstraction"
 import { multicall } from "viem/actions"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import { createKernelV4Account } from "./kernel/account"
@@ -38,17 +38,6 @@ import type {
 
 const missingRootSigner: SliceWalletRootSigner = async () => {
   throw new Error("A visible Slice ID root ceremony is required.")
-}
-
-export const parseSliceWalletUncompressedPublicKey = (publicKey: Hex) => {
-  const bytes = hexToBytes(publicKey)
-  if (bytes.length !== 65 || bytes[0] !== 4) {
-    throw new Error("Expected an uncompressed P-256 root public key.")
-  }
-  return {
-    x: bytesToBigInt(bytes.slice(1, 33)),
-    y: bytesToBigInt(bytes.slice(33, 65))
-  }
 }
 
 /**
@@ -278,6 +267,19 @@ export const createSliceWalletRootValidator = ({
     }
   }
 }
+
+/** A WebAuthn account's signature of a challenge, as the passkey's assertion. */
+export const toSliceWalletPasskeyAssertion = ({
+  signature,
+  webauthn
+}: Awaited<
+  ReturnType<WebAuthnAccount["sign"]>
+>): SliceWalletPasskeyAssertion => ({
+  authenticatorData: webauthn.authenticatorData,
+  clientDataJSON: webauthn.clientDataJSON,
+  r: hexToBigInt(slice(signature, 0, 32)),
+  s: hexToBigInt(slice(signature, 32, 64))
+})
 
 /**
  * A root signer for a passkey this code holds (a recovery's, a script's): it

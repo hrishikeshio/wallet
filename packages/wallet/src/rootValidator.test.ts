@@ -1,8 +1,5 @@
 import { describe, expect, it, mock } from "bun:test"
 import {
-  bytesToBigInt,
-  bytesToHex,
-  concat,
   createPublicClient,
   custom,
   decodeAbiParameters,
@@ -13,14 +10,12 @@ import {
   hexToBytes,
   keccak256,
   multicall3Abi,
-  sha256,
-  stringToBytes,
   toHex,
   zeroAddress,
   zeroHash
 } from "viem"
 import { anvil, base } from "viem/chains"
-import { generateSliceWalletP256KeyPair, signSliceWalletP256 } from "./p256"
+import { generateSliceWalletP256KeyPair } from "./p256"
 import { resolveSliceWalletDeployment } from "./protocol/kernel"
 import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import {
@@ -29,6 +24,7 @@ import {
   encodeSliceWalletRootInstallData,
   getSliceWalletRootApprovalHash,
   getSliceWalletRootConfigurationHash,
+  getSliceWalletRootMessageApprovalHash,
   sliceWalletRootCreationSalt,
   sliceWalletWeightedValidatorAbi,
   verifySliceWalletPasskeyApproval
@@ -38,9 +34,9 @@ import {
   createSliceWalletRootValidator,
   getSliceWalletRoot,
   getSliceWalletRootDummySignature,
-  getSliceWalletWebAuthnDummySignature,
-  parseSliceWalletUncompressedPublicKey
+  getSliceWalletWebAuthnDummySignature
 } from "./rootValidator"
+import { assertTestPasskey } from "./test/passkeyApproval"
 
 const account = "0x1000000000000000000000000000000000000001" as const
 const publicKey =
@@ -107,12 +103,6 @@ const createRootClient = (installed: Hex | null) =>
     })
   })
 
-const toBase64Url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "")
-
 describe("Slice wallet root validator state", () => {
   it("uses environment-matched origin and RP data in device stub assertions", () => {
     const parameters = [
@@ -167,16 +157,6 @@ describe("Slice wallet root validator state", () => {
     }
   })
 
-  it("parses uncompressed root public keys", () => {
-    expect(parseSliceWalletUncompressedPublicKey(publicKey)).toEqual({
-      x: 123n,
-      y: 456n
-    })
-    expect(() => parseSliceWalletUncompressedPublicKey("0x04")).toThrow(
-      "uncompressed P-256"
-    )
-  })
-
   it("reads the root's sole owner and configuration hash in one call, and none without code", async () => {
     const installed = getSliceWalletRootConfigurationHash({
       publicKey,
@@ -209,31 +189,8 @@ describe("Slice wallet root validator state", () => {
   it("signs a held passkey's root approval under the chain's configuration, or its creation's without code", async () => {
     const keyPair = await generateSliceWalletP256KeyPair()
     const salt = `0x${"5a".repeat(32)}` as const
-    const sign = async (challenge: Hex) => {
-      const authenticatorData = concat([
-        sha256(bytesToHex(stringToBytes("id.slice.so"))),
-        "0x05",
-        "0x00000000"
-      ])
-      const clientDataJSON = `{"type":"webauthn.get","challenge":"${toBase64Url(hexToBytes(challenge))}","origin":"https://id.slice.so","crossOrigin":false}`
-      const signature = hexToBytes(
-        await signSliceWalletP256({
-          key: keyPair.privateKey,
-          message: hexToBytes(
-            concat([
-              authenticatorData,
-              sha256(bytesToHex(stringToBytes(clientDataJSON)))
-            ])
-          )
-        })
-      )
-      return {
-        authenticatorData,
-        clientDataJSON,
-        r: bytesToBigInt(signature.slice(0, 32)),
-        s: bytesToBigInt(signature.slice(32))
-      }
-    }
+    const sign = (challenge: Hex) =>
+      assertTestPasskey({ challenge, key: keyPair.privateKey })
     const validator = resolveSliceWalletDeployment({
       chainId: 8453
     }).rootValidator
@@ -292,6 +249,88 @@ describe("Slice wallet root validator state", () => {
         })
       ).toBe(true)
     }
+  })
+
+  it("signs under a given configuration without reading the chain, and Kernel's typed data as a message approval", async () => {
+    const keyPair = await generateSliceWalletP256KeyPair()
+    const configuration = getSliceWalletRootConfigurationHash({
+      publicKey: keyPair.publicKeyHex,
+      salt: `0x${"6b".repeat(32)}`
+    })
+    const validator = resolveSliceWalletDeployment({
+      chainId: 8453
+    }).rootValidator
+    const signer = createSliceWalletLocalRootSigner({
+      chainId: 8453,
+      // Any read would fail.
+      client: createPublicClient({
+        chain: base,
+        transport: custom({
+          request: async ({ method }) => {
+            throw new Error(`Unexpected method: ${method}.`)
+          }
+        })
+      }),
+      publicKey: keyPair.publicKeyHex,
+      rootConfiguration: configuration,
+      sign: (challenge) =>
+        assertTestPasskey({ challenge, key: keyPair.privateKey })
+    })
+    const hash = keccak256(toHex("Kernel's hash"))
+    const verifies = (approval: Hex, challenge: Hex) =>
+      verifySliceWalletPasskeyApproval({
+        approval,
+        challenge,
+        idOrigin: "https://id.slice.so",
+        publicKey: keyPair.publicKeyHex
+      })
+    const nonce = 7n
+    expect(
+      verifies(
+        await signer(hash, "user_operation", {
+          purpose: "user_operation",
+          userOperation: {
+            callData: "0x",
+            callGasLimit: 1n,
+            maxFeePerGas: 1n,
+            maxPriorityFeePerGas: 1n,
+            nonce,
+            preVerificationGas: 1n,
+            sender: account,
+            verificationGasLimit: 1n
+          }
+        }),
+        getSliceWalletRootApprovalHash({
+          chainId: 8453,
+          configuration,
+          hash,
+          nonce,
+          validator
+        })
+      )
+    ).toBe(true)
+    const typedData = {
+      domain: { chainId: 8453, verifyingContract: account },
+      message: { hash },
+      primaryType: "Kernel",
+      types: { Kernel: [{ name: "hash", type: "bytes32" }] }
+    }
+    expect(
+      verifies(
+        await signer(hash, "typed_data", { purpose: "typed_data", typedData }),
+        getSliceWalletRootMessageApprovalHash({
+          configuration,
+          hash,
+          validator
+        })
+      )
+    ).toBe(true)
+    await expect(
+      signer(hash, "typed_data", {
+        purpose: "typed_data",
+        typedData: { ...typedData, domain: { chainId: 8453 } }
+      })
+    ).rejects.toThrow("The root request does not name its account.")
   })
 
   it("runs the malicious-transport drill before invoking the root signer", async () => {

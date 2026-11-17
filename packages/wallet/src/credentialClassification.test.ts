@@ -1,12 +1,24 @@
 import { describe, expect, test } from "bun:test"
-import { createClient, custom } from "viem"
+import {
+  ContractFunctionExecutionError,
+  ContractFunctionZeroDataError,
+  createClient,
+  createPublicClient,
+  custom,
+  decodeFunctionData,
+  encodeFunctionResult,
+  type Hex,
+  multicall3Abi
+} from "viem"
 import { base } from "viem/chains"
 import {
   classifySliceWalletCredentialRow,
   classifySliceWalletCredentialRows
 } from "./credentialClassification"
+import { generateSliceWalletP256KeyPair } from "./p256"
 import {
   getSliceWalletP256SignerId,
+  predictSliceWalletKernelAccountAddress,
   sliceWalletCurrentDeploymentProfileId
 } from "./protocol/index"
 import type { SliceWalletRegistryCredential } from "./types/registry"
@@ -38,14 +50,25 @@ const ownRoot = [
   getSliceWalletP256SignerId(credential("initial").publicKey)
 ] as const
 
+/** WeightedValidator's storage of a root two owners hold, the passkey first. */
+const sharedRoot = [2, 1, ownRoot[2]] as const
+
 const fixture = ({
+  chainId = base.id,
+  deployed = true,
   device = false,
   root = otherRoot
 }: {
+  chainId?: number
+  deployed?: boolean | "unavailable"
   device?: boolean | "unavailable"
-  root?: typeof otherRoot | typeof ownRoot | "unavailable"
+  root?: typeof otherRoot | typeof ownRoot | typeof sharedRoot | "unavailable"
 } = {}) => {
   const batches: string[][] = []
+  const failure = {
+    error: new Error("RPC unavailable"),
+    status: "failure" as const
+  }
   const client = createClient({
     chain: base,
     transport: custom({
@@ -54,8 +77,7 @@ const fixture = ({
       }
     })
   }).extend(() => ({
-    getChainId: async () => base.id,
-    getCode: async () => "0x01" as const,
+    getChainId: async () => chainId,
     multicall: async ({
       contracts
     }: {
@@ -63,9 +85,23 @@ const fixture = ({
     }) => {
       batches.push(contracts.map(({ functionName }) => functionName))
       return contracts.map(({ functionName }) => {
+        // Kernel's root validation: an account without code answers
+        // nothing, which viem fails to decode.
+        if (functionName === "root")
+          return deployed === "unavailable"
+            ? failure
+            : deployed
+              ? { result: `0x01${"ab".repeat(20)}`, status: "success" as const }
+              : {
+                  error: new ContractFunctionExecutionError(
+                    new ContractFunctionZeroDataError({ functionName }),
+                    { abi: [], functionName }
+                  ),
+                  status: "failure" as const
+                }
         const result = functionName === "weightedStorage" ? root : device
         return result === "unavailable"
-          ? { error: new Error("RPC unavailable"), status: "failure" as const }
+          ? failure
           : { result, status: "success" as const }
       })
     }
@@ -86,7 +122,9 @@ describe("passkey classification follows the roles a chain holds", () => {
           rows: [row]
         })
       ).toEqual([{ credential: row, status: "active" }])
-      expect(batches).toEqual([["weightedStorage", "isModuleInstalled"]])
+      expect(batches).toEqual([
+        ["root", "weightedStorage", "isModuleInstalled"]
+      ])
     }
   )
 
@@ -120,7 +158,142 @@ describe("passkey classification follows the roles a chain holds", () => {
     }
   )
 
-  test("reads both roles of every deployed passkey in one tolerant batch", async () => {
+  test("classifies a passkey first among several root owners as inactive", async () => {
+    const { client } = fixture({ root: sharedRoot })
+    const row = credential("initial")
+    expect(
+      await classifySliceWalletCredentialRows({
+        chainId: base.id,
+        client,
+        rows: [row]
+      })
+    ).toEqual([{ credential: row, status: "inactive" }])
+  })
+
+  test("takes an account without code from the row's creation", async () => {
+    const { batches, client } = fixture({ deployed: false })
+    const { publicKeyHex: publicKey } = await generateSliceWalletP256KeyPair()
+    const created = {
+      ...credential("initial"),
+      accountAddress: await predictSliceWalletKernelAccountAddress({
+        chainId: base.id,
+        credential: {
+          credentialIdHash: credential("initial").credentialIdHash,
+          publicKey
+        },
+        factoryVersion: sliceWalletCurrentDeploymentProfileId,
+        index: 0n,
+        recoveryGuardians: null
+      }),
+      publicKey
+    }
+    const other = credential("initial")
+    expect(
+      await classifySliceWalletCredentialRows({
+        chainId: base.id,
+        client,
+        rows: [created, other]
+      })
+    ).toEqual([
+      { credential: created, status: "active" },
+      { credential: other, status: "inactive" }
+    ])
+    // Whether it has code comes with the roles, in the same batch.
+    expect(batches).toHaveLength(1)
+  })
+
+  test("tells an account without code from a failed request through viem's own multicall", async () => {
+    const { publicKeyHex: publicKey } = await generateSliceWalletP256KeyPair()
+    const created = {
+      ...credential("initial"),
+      accountAddress: await predictSliceWalletKernelAccountAddress({
+        chainId: base.id,
+        credential: {
+          credentialIdHash: credential("initial").credentialIdHash,
+          publicKey
+        },
+        factoryVersion: sliceWalletCurrentDeploymentProfileId,
+        index: 0n,
+        recoveryGuardians: null
+      }),
+      publicKey
+    }
+    const chain = (answer: boolean) =>
+      createPublicClient({
+        chain: base,
+        transport: custom({
+          request: async ({ method, params }) => {
+            if (method === "eth_chainId") return `0x${base.id.toString(16)}`
+            if (method !== "eth_call" || !answer)
+              throw new Error("RPC unavailable")
+            const [{ data }] = params as [{ data: Hex }]
+            const { args } = decodeFunctionData({ abi: multicall3Abi, data })
+            const [calls] = args as readonly [readonly { callData: Hex }[]]
+            // Nothing holds code there: every view answers nothing.
+            return encodeFunctionResult({
+              abi: multicall3Abi,
+              functionName: "aggregate3",
+              result: calls.map(() => ({
+                returnData: "0x" as const,
+                success: true
+              }))
+            })
+          }
+        })
+      })
+    for (const [answer, status] of [
+      [true, "active"],
+      [false, "unavailable"]
+    ] as const)
+      expect(
+        await classifySliceWalletCredentialRows({
+          chainId: base.id,
+          client: chain(answer),
+          rows: [created]
+        })
+      ).toEqual([{ credential: created, status }])
+  })
+
+  test("takes a failed read of the code for no answer, not for an account without code", async () => {
+    const { client } = fixture({ deployed: "unavailable" })
+    const { publicKeyHex: publicKey } = await generateSliceWalletP256KeyPair()
+    const created = {
+      ...credential("initial"),
+      accountAddress: await predictSliceWalletKernelAccountAddress({
+        chainId: base.id,
+        credential: {
+          credentialIdHash: credential("initial").credentialIdHash,
+          publicKey
+        },
+        factoryVersion: sliceWalletCurrentDeploymentProfileId,
+        index: 0n,
+        recoveryGuardians: null
+      }),
+      publicKey
+    }
+    expect(
+      await classifySliceWalletCredentialRows({
+        chainId: base.id,
+        client,
+        rows: [created]
+      })
+    ).toEqual([{ credential: created, status: "unavailable" }])
+  })
+
+  test("reads nothing more from a client on another chain: every row is unavailable", async () => {
+    const { batches, client } = fixture({ chainId: 1, root: ownRoot })
+    const rows = [credential("initial"), credential("device")]
+    expect(
+      await classifySliceWalletCredentialRows({
+        chainId: base.id,
+        client,
+        rows
+      })
+    ).toEqual(rows.map((credential) => ({ credential, status: "unavailable" })))
+    expect(batches).toEqual([])
+  })
+
+  test("reads both roles of every passkey in one tolerant batch", async () => {
     const { batches, client } = fixture({ device: true })
     const rows = [credential("initial"), credential("existing_account")]
     expect(
@@ -132,8 +305,10 @@ describe("passkey classification follows the roles a chain holds", () => {
     ).toEqual(rows.map((credential) => ({ credential, status: "active" })))
     expect(batches).toEqual([
       [
+        "root",
         "weightedStorage",
         "isModuleInstalled",
+        "root",
         "weightedStorage",
         "isModuleInstalled"
       ]

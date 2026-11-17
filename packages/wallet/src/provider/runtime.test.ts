@@ -12,7 +12,7 @@ import {
 } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
 import { base, optimism } from "viem/chains"
-import { readSliceWalletDeviceState } from "../deviceApproval"
+import { readSliceWalletDeviceState } from "../deviceState"
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,

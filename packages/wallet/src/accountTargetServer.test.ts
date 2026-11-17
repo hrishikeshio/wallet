@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { concat, type Hex, zeroAddress, zeroHash } from "viem"
 import { sliceWalletKernelAddresses } from "./protocol/constants"
+import { parseSliceWalletUncompressedPublicKey } from "./protocol/devicePermission"
 import {
   getKernelChainAgnosticUserOperationHash,
   getKernelReplayableRootNonceKey,
@@ -25,7 +26,6 @@ import {
   hashSliceWalletAccountTarget,
   parseSliceWalletAccountTarget,
   parseSliceWalletAccountTargetProof,
-  parseSliceWalletUncompressedPublicKey,
   readSliceWalletAccountState,
   readSliceWalletAccountTargetMarkers,
   resolveSliceWalletAccountTargetAction,

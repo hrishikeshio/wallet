@@ -127,17 +127,19 @@ import {
   SliceWalletDeviceUnavailableError
 } from "../src/deviceAccount"
 import {
-  buildSliceWalletDeviceApprovalBurnCalls,
   buildSliceWalletDeviceApprovalTypedData,
   getSliceWalletDeviceApprovalChallenge,
-  isSliceWalletDeviceApprovalSpentRejection,
   parseSliceWalletDeviceApproval,
-  readSliceWalletDeviceState,
-  resolveSliceWalletDeviceAction,
   serializeSliceWalletDeviceApproval,
   verifySliceWalletDeviceApproval
 } from "../src/deviceApproval"
 import { buildSliceWalletDeviceSignInProof } from "../src/deviceSignInProof"
+import {
+  buildSliceWalletDeviceApprovalBurnCalls,
+  isSliceWalletDeviceApprovalSpentRejection,
+  readSliceWalletDeviceState,
+  resolveSliceWalletDeviceAction
+} from "../src/deviceState"
 import { toSliceWalletDeviceSigner } from "../src/deviceValidator"
 import { handleSliceBundlerRequest } from "../src/execution/utils/sliceBundler"
 import { getSliceWalletExecutionSafetyEnvelope } from "../src/executionSafety"

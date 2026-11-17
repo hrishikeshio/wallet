@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { createPublicClient, custom, hashTypedData, keccak256 } from "viem"
 import { base } from "viem/chains"
 import { predictSliceWalletKernelAccountAddressFromInitConfig } from "./accountPrediction"
+import { parseSliceWalletUncompressedPublicKey } from "./devicePermission"
 import { encodeKernelInstall } from "./kernel/factory"
 import { buildSliceWalletPermissionEnableTypedData } from "./permission"
 import { createNativeTransferCallRule, getWalletPermissionId } from "./policy"
@@ -191,5 +192,21 @@ describe("Kernel v4 protocol primitive vectors", () => {
         initConfig: recovery.initConfig
       })
     ).toBe("0xBA61644cd5D845bb96059f5cD5eF3e778b1600F6")
+  })
+})
+
+describe("P-256 public keys", () => {
+  it("parses an uncompressed key's coordinates, and nothing else", () => {
+    expect(
+      parseSliceWalletUncompressedPublicKey(
+        `0x04${123n.toString(16).padStart(64, "0")}${456n
+          .toString(16)
+          .padStart(64, "0")}`
+      )
+    ).toEqual({ x: 123n, y: 456n })
+    for (const publicKey of ["0x04", `0x02${"11".repeat(32)}`] as const)
+      expect(() => parseSliceWalletUncompressedPublicKey(publicKey)).toThrow(
+        "Expected an uncompressed P-256 public key."
+      )
   })
 })

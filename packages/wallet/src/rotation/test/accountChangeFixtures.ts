@@ -2,7 +2,8 @@ import { type Address, type Hex, pad, toHex } from "viem"
 import { sliceWalletKernelAddresses } from "../../protocol/constants"
 import {
   encodeSliceWalletWebAuthnSignerData,
-  getSliceWalletDevicePermissionId
+  getSliceWalletDevicePermissionId,
+  parseSliceWalletUncompressedPublicKey
 } from "../../protocol/devicePermission"
 import {
   encodeKernelInstallPackagesCall,
@@ -11,7 +12,6 @@ import {
 } from "../../protocol/kernel"
 import { buildRecoveryPermissionInitConfig } from "../../protocol/recovery"
 import type { SliceKernelPermissionData } from "../../protocol/types/kernel"
-import { parseSliceWalletUncompressedPublicKey } from "../../rootValidator"
 import type {
   SliceWalletAccountCreation,
   SliceWalletRotationAuthority,

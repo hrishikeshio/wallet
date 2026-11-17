@@ -1,11 +1,9 @@
 import {
   type Address,
-  bytesToBigInt,
   concat,
   encodeAbiParameters,
   encodeFunctionData,
   type Hex,
-  hexToBytes,
   isAddressEqual,
   keccak256,
   pad,
@@ -13,6 +11,10 @@ import {
 } from "viem"
 import { multicall } from "viem/actions"
 import { getAction } from "viem/utils"
+import {
+  encodeSliceWalletWebAuthnSignerData,
+  parseSliceWalletUncompressedPublicKey
+} from "./devicePermission"
 import { hashSliceWalletCheckoutLimits } from "./execution/checkoutLimits"
 import { kernelAccountAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
@@ -32,26 +34,39 @@ import type { SliceWalletFrameSession } from "./types/frame"
 import type { SliceKernelPermissionData } from "./types/kernel"
 import type { BuildSliceWalletPermissionEnableTypedDataParameters } from "./types/permission"
 
-const getP256Coordinates = (publicKey: Hex) => {
-  const bytes = hexToBytes(publicKey)
-  if (bytes.length !== 65 || bytes[0] !== 4) {
-    throw new Error("Expected an uncompressed P-256 session public key.")
-  }
-  return {
-    x: bytesToBigInt(bytes.slice(1, 33)),
-    y: bytesToBigInt(bytes.slice(33, 65))
-  }
-}
+/** WebAuthnSigner's record of a permission's passkey key. */
+export const sliceWalletWebAuthnSignerAbi = parseAbi([
+  "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)"
+])
 
-const checkoutSignerStorageAbi = parseAbi([
+/** CosignedCheckoutSigner's record of a checkout permission's keys. */
+export const sliceWalletCosignedCheckoutSignerAbi = parseAbi([
   "function configuration(bytes32 id,address kernel) view returns (uint256 sessionX,uint256 sessionY,address coSigner,bool initialized)"
 ])
+
+/** What CosignedCheckoutSigner keeps of a checkout grant: its key and co-signer. */
+export const encodeSliceWalletCosignedCheckoutSignerData = ({
+  coSignerAddress,
+  publicKey
+}: {
+  coSignerAddress: Address
+  publicKey: Hex
+}) => {
+  const { x, y } = parseSliceWalletUncompressedPublicKey(publicKey)
+  return encodeAbiParameters(
+    [
+      { name: "x", type: "uint256" },
+      { name: "y", type: "uint256" },
+      { name: "coSigner", type: "address" }
+    ],
+    [x, y, coSignerAddress]
+  )
+}
 
 const createPermissionData = (
   session: SliceWalletFrameSession
 ): SliceKernelPermissionData => {
   const deployment = resolveSliceWalletDeployment({ chainId: session.chainId })
-  const { x, y } = getP256Coordinates(session.publicKey)
   const checkout =
     session.grantKind === "checkout" ? session.checkout : undefined
   if (session.grantKind === "checkout" && checkout === undefined) {
@@ -61,31 +76,17 @@ const createPermissionData = (
     checkout !== undefined
       ? {
           address: deployment.manifest.contracts.cosignedCheckoutSigner.address,
-          data: encodeAbiParameters(
-            [
-              { name: "x", type: "uint256" },
-              { name: "y", type: "uint256" },
-              { name: "coSigner", type: "address" }
-            ],
-            [x, y, checkout.coSignerAddress]
-          )
+          data: encodeSliceWalletCosignedCheckoutSignerData({
+            coSignerAddress: checkout.coSignerAddress,
+            publicKey: session.publicKey
+          })
         }
       : {
           address: deployment.manifest.contracts.webAuthnSigner.address,
-          data: encodeAbiParameters(
-            [
-              {
-                components: [
-                  { name: "pubKeyX", type: "uint256" },
-                  { name: "pubKeyY", type: "uint256" }
-                ],
-                name: "WebAuthnSignerData",
-                type: "tuple"
-              },
-              { name: "authenticatorIdHash", type: "bytes32" }
-            ],
-            [{ pubKeyX: x, pubKeyY: y }, keccak256(session.publicKey)]
-          )
+          data: encodeSliceWalletWebAuthnSignerData({
+            credentialIdHash: keccak256(session.publicKey),
+            publicKey: session.publicKey
+          })
         }
   return {
     id: getWalletPermissionId(session.policy, session.signerId),
@@ -461,7 +462,7 @@ export const isSliceWalletCheckoutPermissionInstalled = async ({
         moduleRead(timestampPolicy),
         moduleRead(signer),
         {
-          abi: checkoutSignerStorageAbi,
+          abi: sliceWalletCosignedCheckoutSignerAbi,
           address: signer.module,
           args: [
             pad(permission.id, { dir: "right", size: 32 }),
@@ -471,7 +472,7 @@ export const isSliceWalletCheckoutPermissionInstalled = async ({
         }
       ]
     })
-  const coordinates = getP256Coordinates(session.publicKey)
+  const coordinates = parseSliceWalletUncompressedPublicKey(session.publicKey)
   return (
     callInstalled &&
     timestampInstalled &&

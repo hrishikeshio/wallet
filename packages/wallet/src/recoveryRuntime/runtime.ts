@@ -2,14 +2,12 @@ import {
   type Address,
   getAddress,
   type Hex,
-  hexToBigInt,
   isAddress,
   isAddressEqual,
   isHex,
   type LocalAccount,
   nonceManager,
   size,
-  slice,
   zeroAddress
 } from "viem"
 import { toWebAuthnAccount } from "viem/account-abstraction"
@@ -58,6 +56,7 @@ import {
 import { parseSliceWalletRecoveryCode } from "../recoveryCode"
 import { getSliceWalletRecoveryRequestOperations } from "../recoveryRequest"
 import { getSliceWalletCredentialIdHash } from "../registry"
+import { toSliceWalletPasskeyAssertion } from "../rootValidator"
 import { getSliceWalletAccountCreation } from "../rotation/creation"
 import { getSliceWalletReplayableOperationHash } from "../rotation/operation"
 import {
@@ -1507,20 +1506,18 @@ export const createSliceWalletRecoveryRuntime = async ({
         factoryVersion
       }).rootValidator
     })
-    const { signature, webauthn } = await toWebAuthnAccount({
-      credential: {
-        id: recoveredRoot.credentialId,
-        publicKey: recoveredRoot.credentialPublicKey
-      },
-      rpId
-    }).sign({ hash: challenge })
     return encodeSliceWalletPasskeyApproval({
-      authenticatorData: webauthn.authenticatorData,
+      ...toSliceWalletPasskeyAssertion(
+        await toWebAuthnAccount({
+          credential: {
+            id: recoveredRoot.credentialId,
+            publicKey: recoveredRoot.credentialPublicKey
+          },
+          rpId
+        }).sign({ hash: challenge })
+      ),
       challenge,
-      clientDataJSON: webauthn.clientDataJSON,
-      publicKey: recoveredRoot.credentialPublicKey,
-      r: hexToBigInt(slice(signature, 0, 32)),
-      s: hexToBigInt(slice(signature, 32, 64))
+      publicKey: recoveredRoot.credentialPublicKey
     })
   }
   /** The recovered root, with any requested sign-out confirmed onchain. */

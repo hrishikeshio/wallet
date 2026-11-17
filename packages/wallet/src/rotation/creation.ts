@@ -80,10 +80,10 @@ export class SliceWalletAccountCreationError extends Error {
 
 /**
  * Refuses a creation unless it is exactly KernelFactory's `deploy` on this
- * chain, for a Slice account whose root is the WebAuthn root validator, and
- * derives the account it names. A creation read from storage, a link or a
- * registry answer is not trusted: whoever sends this call signs it with
- * their own key.
+ * chain, for a Slice account whose root is Slice's root validator
+ * (WeightedValidator), and derives the account it names. A creation read
+ * from storage, a link or a registry answer is not trusted: whoever sends
+ * this call signs it with their own key.
  */
 export const assertSliceWalletAccountCreation = ({
   account,
@@ -148,7 +148,7 @@ export const assertSliceWalletAccountCreation = ({
     !isAddressEqual(root.module, deployment.rootValidator)
   ) {
     throw new SliceWalletAccountCreationError(
-      "The creation's root is not Slice's WebAuthn root validator."
+      "The creation's root is not Slice's root validator."
     )
   }
   const derived = predictKernelAddress({

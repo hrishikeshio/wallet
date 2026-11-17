@@ -1,9 +1,9 @@
-import { hexToBigInt, slice } from "viem"
 import { toWebAuthnAccount } from "viem/account-abstraction"
 import { getSliceWalletCredentialIdHash } from "./registry"
 import {
   createSliceWalletLocalRootSigner,
-  createSliceWalletRegisteredKernelAccount
+  createSliceWalletRegisteredKernelAccount,
+  toSliceWalletPasskeyAssertion
 } from "./rootValidator"
 import type {
   CreateSliceWalletKernelAccountParameters,
@@ -46,15 +46,8 @@ export const createSliceWalletKernelAccount = async ({
       ...(factoryVersion === undefined ? {} : { factoryVersion }),
       publicKey: credential.publicKey,
       ...(rootConfiguration === undefined ? {} : { rootConfiguration }),
-      sign: async (challenge) => {
-        const { signature, webauthn } = await owner.sign({ hash: challenge })
-        return {
-          authenticatorData: webauthn.authenticatorData,
-          clientDataJSON: webauthn.clientDataJSON,
-          r: hexToBigInt(slice(signature, 0, 32)),
-          s: hexToBigInt(slice(signature, 32, 64))
-        }
-      }
+      sign: async (challenge) =>
+        toSliceWalletPasskeyAssertion(await owner.sign({ hash: challenge }))
     })
   })
 }

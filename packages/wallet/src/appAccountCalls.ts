@@ -10,7 +10,6 @@ import {
   keccak256,
   numberToHex,
   pad,
-  parseAbi,
   size,
   slice
 } from "viem"
@@ -25,13 +24,15 @@ import {
   kernelValidationManagementAbi
 } from "./protocol/kernel"
 import { verifySliceWalletP256 } from "./protocol/p256Server"
+import {
+  sliceWalletCosignedCheckoutSignerAbi,
+  sliceWalletWebAuthnSignerAbi
+} from "./protocol/permission"
 import { isSliceWalletInfrastructureTarget } from "./protocol/walletInfrastructure"
 import type { SliceWalletPublicClient } from "./types/account"
 import type { SliceWalletGrantRevocationProof } from "./types/frame"
 
-/** An app asked for a call on the account or a wallet contract it may not send. */
-export class SliceWalletAppAccountCallError extends Error {}
-
+/** Why an app's call on the account or a wallet contract is refused. */
 const refusal = "Apps can't change your account's settings. Nothing was signed."
 
 /**
@@ -42,12 +43,6 @@ const nonGrantPolicies = [
   sliceWalletKernelAddresses.devicePolicy,
   sliceWalletKernelAddresses.timelockPolicy
 ]
-
-/** Where each grant signer keeps a permission's session key. */
-const grantSignerKeyAbi = parseAbi([
-  "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
-  "function configuration(bytes32 id, address kernel) view returns (uint256 sessionX, uint256 sessionY, address coSigner, bool initialized)"
-])
 
 type Uninstall = { module: Address; moduleType: bigint; permissionId: Hex }
 
@@ -220,7 +215,7 @@ export const assertSliceWalletAppAccountCalls = async ({
   proofs?: readonly SliceWalletGrantRevocationProof[]
 }) => {
   const permissions = readSliceWalletGrantRevocation({ account, calls })
-  if (permissions === null) throw new SliceWalletAppAccountCallError(refusal)
+  if (permissions === null) throw new Error(refusal)
   if (permissions.length === 0) return
   // One read: each permission's modules and both grant signers' records of
   // its key.
@@ -240,13 +235,13 @@ export const assertSliceWalletAppAccountCalls = async ({
           functionName: "validationInfo"
         },
         {
-          abi: grantSignerKeyAbi,
+          abi: sliceWalletWebAuthnSignerAbi,
           address: sliceWalletKernelAddresses.webAuthnSigner,
           args: [key, account],
           functionName: "webAuthnSignerStorage"
         },
         {
-          abi: grantSignerKeyAbi,
+          abi: sliceWalletCosignedCheckoutSignerAbi,
           address: sliceWalletKernelAddresses.cosignedCheckoutSigner,
           args: [key, account],
           functionName: "configuration"
@@ -259,8 +254,7 @@ export const assertSliceWalletAppAccountCalls = async ({
       index * 3,
       index * 3 + 3
     )
-    if (validation?.status !== "success")
-      throw new SliceWalletAppAccountCallError(refusal)
+    if (validation?.status !== "success") throw new Error(refusal)
     const info = validation.result as {
       installed: boolean
       policies: readonly Address[]
@@ -296,7 +290,9 @@ export const assertSliceWalletAppAccountCalls = async ({
         : undefined
     const coordinates =
       keyRead?.status === "success"
-        ? (keyRead.result as readonly [bigint, bigint, ...unknown[]])
+        ? (keyRead.result as
+            | readonly [bigint, bigint]
+            | readonly [bigint, bigint, Address, boolean])
         : null
     const proof = proofs.find(
       ({ permissionId }) => permissionId.toLowerCase() === id.toLowerCase()
@@ -326,6 +322,6 @@ export const assertSliceWalletAppAccountCalls = async ({
         signature: proof.signature
       }))
     )
-      throw new SliceWalletAppAccountCallError(refusal)
+      throw new Error(refusal)
   }
 }

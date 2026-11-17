@@ -25,6 +25,16 @@ const kernelValidationStorageSlot =
 /** `ValidationStorage.allowed` follows `root` and `vInfo`. */
 const kernelSelectorAllowanceMappingSlot = kernelValidationStorageSlot + 2n
 
+/**
+ * The 21-byte Kernel `ValidationId` of a validator, as `root()` answers it:
+ * type `0x01`, then its address, in lowercase.
+ */
+export const getKernelValidatorValidationId = (validator: Address) =>
+  concat([
+    numberToHex(kernelValidationType.validator, { size: 1 }),
+    validator
+  ]).toLowerCase() as Hex
+
 /** The 21-byte Kernel `ValidationId` of a permission: type `0x02`, then its id. */
 export const getKernelPermissionValidationId = (permissionId: Hex) =>
   pad(
