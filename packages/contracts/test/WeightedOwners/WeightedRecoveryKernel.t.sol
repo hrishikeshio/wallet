@@ -7,7 +7,7 @@ import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
-import {ScopedCallPolicy, Permission, ParamRule, CallType} from "../../src/policies/ScopedCallPolicy.sol";
+import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
 import {GuardianSignatures} from "../WeightedECDSASigner/GuardianSignatures.sol";
 import {WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
 
@@ -25,15 +25,11 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
         guardians = new WeightedECDSASigner();
         calls = new ScopedCallPolicy();
         packages.push(_rootInstall(address(validator), _config(BOB, 1)));
-        Permission[] memory rules = new Permission[](3);
-        rules[0] = _allow(address(timelock), TimelockPolicy.createProposal.selector);
-        rules[1] = _allow(address(validator), WeightedValidator.onUninstall.selector);
-        rules[2] = _allow(address(validator), WeightedValidator.onInstall.selector);
-        packages.push(_policyInstall(PERMISSION, address(calls), abi.encode(rules)));
-        packages.push(
-            _policyInstall(PERMISSION, address(timelock), abi.encode(uint48(3 days), uint48(30 days), address(0)))
-        );
-        packages.push(_signerInstall(PERMISSION, address(guardians), _guardianConfig(ALICE, 0)));
+        KernelInstall[3] memory recovery =
+            _recoveryPackages(address(calls), address(timelock), address(guardians), _guardianConfig(ALICE, 0));
+        for (uint256 i; i < recovery.length; i++) {
+            packages.push(recovery[i]);
+        }
         account = _accountAddress(packages, 0);
     }
 
@@ -61,7 +57,7 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
                 timelock.getProposal(account, execute.callData, execute.nonce, ID, account);
             assertEq(uint256(status), uint256(TimelockPolicy.ProposalStatus.Pending));
             assertEq(afterTime, block.timestamp + 3 days);
-            vm.expectRevert();
+            vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA22 expired or not due"));
             _submit(execute);
             vm.warp(afterTime + 1);
             _submit(execute);
@@ -112,10 +108,6 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
         PackedUserOperation memory op = _op(account, _rootNonce(1, false), "", _single(address(0xBEEF), 0, ""));
         op.signature = _rootSignature(op, CAROL, 1, _configHash(CAROL, 1));
         _submit(op);
-    }
-
-    function _allow(address target, bytes4 selector) private pure returns (Permission memory) {
-        return Permission(CallType.wrap(0), target, selector, 0, new ParamRule[](0));
     }
 
     function _rotation() private view returns (bytes memory) {

@@ -276,7 +276,7 @@ contract AccountTargetMarkerTest is KernelV4Harness {
     ///      same literals are asserted in the SDK's `accountTargetEncoding.test.ts`. The
     ///      account, the passkeys and the guardians are placeholders; the recovery's permission
     ///      id is derived as the SDK derives it for those guardians' first setup.
-    function testTheWalletSdksTargetHashAndMarkersAreTheOnesAChainRecords() public pure {
+    function testTheWalletSdksTargetHashAndMarkersAreTheOnesAChainRecords() public view {
         address owner = 0x2222222222222222222222222222222222222222;
         bytes32 rootId = 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;
         bytes memory rootKey = abi.encodePacked(bytes1(0x04), uint256(3), uint256(4));
@@ -338,12 +338,13 @@ contract AccountTargetMarkerTest is KernelV4Harness {
     ///      modules are at the addresses Slice's manifest pins.
     function _recoveryPermissionId(address[] memory guardians, uint24[] memory weights, uint24 threshold)
         private
-        pure
+        view
         returns (bytes4)
     {
-        address scopedCallPolicy = 0xddDcbF4e7F844a60fB29441d073dc7fD39DF8b58;
-        address timelockPolicy = 0xe0a3Da23878746eD230A9189674690baA75aBfd7;
-        address weightedValidator = 0x6d205EF44Bc9DDB0242d32C042EeD14E74332355;
+        string memory manifest = vm.readFile("deployments/addresses.json");
+        address scopedCallPolicy = vm.parseJsonAddress(manifest, ".contracts.scopedCallPolicy.address");
+        address timelockPolicy = vm.parseJsonAddress(manifest, ".contracts.timelockPolicy.address");
+        address weightedValidator = vm.parseJsonAddress(manifest, ".contracts.weightedValidator.address");
         Permission[] memory calls = new Permission[](3);
         calls[0] = _allow(timelockPolicy, TimelockPolicy.createProposal.selector);
         calls[1] = _allow(weightedValidator, WeightedValidator.onUninstall.selector);
@@ -355,7 +356,7 @@ contract AccountTargetMarkerTest is KernelV4Harness {
             keccak256(
                 abi.encode(
                     policies,
-                    0x83453930B2e93e624341ba3AAA53c8275b9f01c7,
+                    vm.parseJsonAddress(manifest, ".contracts.weightedEcdsaSigner.address"),
                     abi.encode(guardians, weights, threshold),
                     uint256(0)
                 )

@@ -2,9 +2,16 @@
 pragma solidity ^0.8.30;
 
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
+import {Permission, ParamRule, CallType} from "../../src/policies/ScopedCallPolicy.sol";
+import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
+
+interface IWeightedMessageAccount {
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4);
+}
 
 /// @dev Test encoders follow the documented wire format and hash definitions independently.
 abstract contract WeightedOwnersFixture is KernelV4Harness {
@@ -24,17 +31,15 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
     }
 
     function _owner(uint256 key, uint8 kind) internal pure returns (address) {
-        if (kind == 0) return vm.addr(key);
-        (uint256 x, uint256 y) = vm.publicKeyP256(key);
-        return address(uint160(uint256(keccak256(abi.encode(x, y)))));
+        return kind == 0 ? vm.addr(key) : _passkeyOwner(key);
     }
 
     function _config(uint256 key, uint8 kind) internal pure returns (bytes memory) {
         return _config(key, kind, bytes32(0));
     }
 
-    /// @dev ZeroDev's WeightedECDSASigner's install data, which carries no salt: one owner at
-    ///      weight 1 and threshold 1.
+    /// @dev ZeroDev's WeightedECDSASigner's install data, which carries no salt, and WeightedSigner's
+    ///      stateless data: one owner at weight 1 and threshold 1.
     function _guardianConfig(uint256 key, uint8 kind) internal pure returns (bytes memory) {
         address[] memory owners = new address[](1);
         uint24[] memory weights = new uint24[](1);
@@ -166,5 +171,26 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
         returns (bytes memory)
     {
         return _one(key, kind, _finalDigest(address(validator), false, _signingHash(op), op.nonce, configuration));
+    }
+
+    /// @dev A recovery method under PERMISSION: call rules for the proposal and the root's rotation,
+    ///      a 3-day timelock with a 30-day window and no guardian, and the guardians' signer.
+    function _recoveryPackages(
+        address callPolicy,
+        address timelock,
+        address guardianSigner,
+        bytes memory guardianConfig
+    ) internal view returns (KernelInstall[3] memory packages) {
+        Permission[] memory rules = new Permission[](3);
+        rules[0] = _allow(timelock, TimelockPolicy.createProposal.selector);
+        rules[1] = _allow(address(validator), WeightedValidator.onUninstall.selector);
+        rules[2] = _allow(address(validator), WeightedValidator.onInstall.selector);
+        packages[0] = _policyInstall(PERMISSION, callPolicy, abi.encode(rules));
+        packages[1] = _policyInstall(PERMISSION, timelock, abi.encode(uint48(3 days), uint48(30 days), address(0)));
+        packages[2] = _signerInstall(PERMISSION, guardianSigner, guardianConfig);
+    }
+
+    function _allow(address target, bytes4 selector) internal pure returns (Permission memory) {
+        return Permission(CallType.wrap(0), target, selector, 0, new ParamRule[](0));
     }
 }

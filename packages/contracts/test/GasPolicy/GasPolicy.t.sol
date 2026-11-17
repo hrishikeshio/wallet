@@ -92,8 +92,8 @@ contract GasPolicyTest is Test {
         assertEq(_allowed(other, ID), 600_000 gwei);
     }
 
-    /// @dev Like CallPolicy and ScopedCallPolicy, an id is installed once: a removed permission's
-    ///      budget can't come back under the same id.
+    /// @dev Like ScopedCallPolicy, an id is installed once: a removed permission's budget can't come back
+    ///      under the same id.
     function testAnIdIsInstalledOnceAndRefusedOnceRemoved() public {
         _install(ACCOUNT, ID, 1 ether, false, address(0));
         vm.expectRevert(GasPolicy.PolicyAlreadyInstalled.selector);

@@ -7,19 +7,13 @@ deployment facts, and the tests and scripts needed to reproduce them.
 
 ## Scope
 
-The currently integrated Slice-owned contracts are:
+The deployed Slice-owned contracts are:
 
 - `AuthorizationRevocationRegistry`: issuer-scoped revocation IDs and monotonic
   epochs for ERC-8128 delegation profiles.
 - `SlicerRegistryPolicy`: an additional Kernel policy that restricts dynamic
   store-management targets to canonical Slicer contracts and rejects role
   mutation paths.
-- `TimelockPolicy`: delayed, guardian-cancellable recovery proposals and
-  execution windows. It is kernel-7579-plugins PR #61's TimelockPolicy, adapted
-  as its header lists.
-- `CosignedCheckoutSigner`: Faster checkout's fixed 2-of-2 signer, combining an
-  origin-bound P-256 session key with Slice's ECDSA policy co-signer, whose
-  approval of each operation carries a deadline returned as `validUntil`.
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification, alone or
   followed by one call to the account (`deployAndCall`: a device passkey's
@@ -28,17 +22,23 @@ The currently integrated Slice-owned contracts are:
 - `DenySignaturePolicy`: passes every user operation and refuses every
   ERC-1271 signature, with no state and no configuration. See
   [App grants sign no messages](#app-grants-sign-no-messages).
+- `DelegationVerifier`: stateless verification of ERC-8395 grant proofs, with
+  its own notes in [`src/verification/README.md`](./src/verification/README.md).
+
+The contracts below, the weighted-owner modules among them, are implemented
+beside the vendored sources and still under review, so not deployed yet: the
+wallet manifests record their addresses, and no runtime until they are deployed:
+
+- `TimelockPolicy`: delayed, guardian-cancellable recovery proposals and
+  execution windows. It is kernel-7579-plugins PR #61's TimelockPolicy, adapted
+  as its header lists.
+- `CosignedCheckoutSigner`: Faster checkout's fixed 2-of-2 signer, combining an
+  origin-bound P-256 session key with Slice's ECDSA policy co-signer, whose
+  approval of each operation carries a deadline returned as `validUntil`.
 - `DevicePolicy`: a device passkey's policy. It passes every user operation
   and every ERC-1271 signature, as PR #61's `SudoPolicy` does, keeps no state
   and takes no configuration, and logs each install and removal for a wallet
   account. See [Logs for Slice's indexer](#logs-for-slices-indexer).
-- `DelegationVerifier`: stateless verification of ERC-8395 grant proofs, with
-  its own notes in [`src/verification/README.md`](./src/verification/README.md).
-
-The weighted-owner modules are implemented beside the vendored sources and
-remain subject to the plan’s review and deployment gates; the wallet manifests
-record their addresses, and no runtime until they are deployed:
-
 - `WeightedValidator` and `WeightedSigner`: upstream weighted aggregation and
   storage, with a shared decoder for packed ECDSA,
   passkey and raw P-256 approvals. P-256 keys arrive compressed and a passkey
@@ -104,8 +104,8 @@ record their addresses, and no runtime until they are deployed:
   tokens, indirect approval mechanisms and arbitrary token mutation. Compose with
   explicit call rules, `GasPolicy` and `DenySignaturePolicy`; existing allowances
   remain authority that can be exercised later, including after a permission is
-  revoked. Installs and removals emit the limits, and each nonzero charge emits
-  `Spent` with the period's running total.
+  revoked. Installs emit the limits, removals the id, and each nonzero charge
+  emits `Spent` with the period's running total.
 - `GasPolicy`: PR #61's policy, with one local inlined so it compiles without
   via-IR. Each operation's maximum cost (every gas limit, the paymaster's
   included, at its maximum fee: what EntryPoint may take from the account) comes
@@ -126,8 +126,8 @@ record their addresses, and no runtime until they are deployed:
   execution modes. Nonzero-selector call rules stay upstream's; selector zero
   authorizes only empty calldata, so a native-transfer rule can't reach a
   contract's fallback with data. A rule over 127 words is refused at install
-  to stay in associated storage (see [Development](#development)), and installs
-  and removals emit the rules. No rule may name the account itself or
+  to stay in associated storage (see [Development](#development)); installs emit
+  the rules and removals the id. No rule may name the account itself or
   delegatecall, and no call to the account passes, through a wildcard rule
   either: a call to the account reaches its configuration (`installModule`,
   `setRoot`) and a delegatecall runs its target's code as the account. Rules for the account's modules (recovery calls
@@ -154,11 +154,12 @@ removing only a policy does not revoke its signer. Parent-link displays must com
 `ParentExecutor.parent(child)` with Kernel’s executor installation status because
 failed cleanup may leave module-local state after authority has been revoked.
 
-For indexers, every Slice module emits its installs and removals keyed by account
-(and id), and `SpendingLimitHook` its charges. Index those events from the modules'
-own addresses only. Kernel's `ModuleInstalled`/`ModuleUninstalled` are the standard
-ERC-7579 events, unindexed and emitted by every modular account on a chain, so
-they are not indexed. A module event records what the calling account told the
+For indexers, the Slice modules that log (see
+[Logs for Slice's indexer](#logs-for-slices-indexer)) emit their installs and
+removals keyed by account (and id), and `SpendingLimitHook` its charges. Index
+those events from the modules' own addresses only. Kernel's
+`ModuleInstalled`/`ModuleUninstalled` are the standard ERC-7579 events, unindexed
+and emitted by every modular account on a chain, so they are not indexed. A module event records what the calling account told the
 module: any address can call a module's `onInstall`, and a module can't see
 whether it is the account's root or which other modules the account holds. Read
 those from the account itself when a decision depends on them.
@@ -168,8 +169,6 @@ then replayable ERC-7739 attempts; malformed encodings can still revert. Equal
 configuration hashes mean byte-identical install data, so a replayable approval counts
 exactly where the same configuration is installed. A chain holding another
 configuration needs its own approvals.
-See the [weighted-owner plan](../../../plans/slice-id/plan_P1_slice-id-weighted-owners.md)
-for the remaining validation and approval gates.
 
 It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
 from the pinned commit without source changes, compiled with this project's

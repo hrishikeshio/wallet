@@ -559,10 +559,8 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
     }
 
     function _throughRoot(uint256 key, bytes32 digest) private view returns (bytes memory) {
-        return abi.encodePacked(
-            bytes1(0x00),
-            _passkeyRootMessageSignature(address(rootValidator), digest, key, keccak256(_passkeyRootData(key)))
-        );
+        return
+            abi.encodePacked(bytes1(0x00), _passkeyRootMessageSignature(address(rootValidator), account, digest, key));
     }
 
     /// @dev The key's signature and the message's trailer, inside an ERC-6492 wrapper when

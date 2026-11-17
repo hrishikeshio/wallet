@@ -13,11 +13,7 @@ import {IKernelV4Modules} from "../AppGrant/AppGrantFixture.sol";
 import {CallRecorder} from "../utils/KernelV4Harness.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {ViemVerificationBytecode} from "../utils/ViemVerificationBytecode.sol";
-import {WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
-
-interface IWeightedMessageAccount {
-    function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4);
-}
+import {IWeightedMessageAccount, WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
 
 contract WeightedOwnersKernelTest is WeightedOwnersFixture {
     WebAuthnSigner private device;
@@ -100,7 +96,16 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         );
         op = _op(account, _permissionNonce(PERMISSION, 0, false), "", _record());
         op.signature = _permissionSignature(1, _webAuthnSignature(CAROL, _signingHash(op)));
-        vm.expectRevert();
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IEntryPoint.FailedOpWithRevert.selector,
+                0,
+                "AA23 reverted",
+                abi.encodeWithSelector(
+                    IKernelV4Modules.InvalidVid.selector, bytes21(abi.encodePacked(bytes1(0x02), PERMISSION))
+                )
+            )
+        );
         _submit(op);
 
         op = _op(account, 1, "", _record());
@@ -132,13 +137,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         bytes32 digest = _installDigest(account, installNonce, installs);
         bytes memory beforeTwoFactor = _approval(BOB, 1, _rootMessage(digest, _configHash(BOB, 1)));
 
-        address[] memory owners = new address[](2);
-        uint24[] memory weights = new uint24[](2);
-        owners[0] = _owner(BOB, 1);
-        owners[1] = _owner(CAROL, 2);
-        weights[0] = 1;
-        weights[1] = 1;
-        bytes memory twoFactor = abi.encode(owners, weights, uint24(2), bytes32(uint256(1)));
+        bytes memory twoFactor = _bobAndCarol(bytes32(uint256(1)));
         PackedUserOperation memory op = _op(account, 0, "", _rotation(twoFactor));
         op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
         _submit(op);
@@ -190,7 +189,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         PackedUserOperation memory op = _op(account, 0, "", _rotation(twoFactor));
         op.signature = _rootSignature(op, BOB, 1, first);
         _submit(op);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(unsent);
         assertFalse(_handIn(installNonce, installs, unused));
 
@@ -210,7 +209,9 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         uint256 snapshot = vm.snapshotState();
         assertEq(_handIn(installNonce, installs, unused), sameBytes);
         vm.revertToState(snapshot);
-        if (!sameBytes) vm.expectRevert();
+        if (!sameBytes) {
+            vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        }
         _submit(unsent);
         (uint24 aliceWeight,) = validator.guardian(_owner(ALICE, 0), account);
         assertEq(aliceWeight, sameBytes ? 1 : 0);
@@ -374,6 +375,8 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
             _submit(op);
             emit log_named_uint(string.concat("handleOps gas for key type ", vm.toString(kind)), gasBefore - gasleft());
             emit log_named_uint(string.concat("approval bytes for key type ", vm.toString(kind)), op.signature.length);
+            assertEq(recorder.callCount(), kind + 1);
+            assertEq(op.signature.length, [uint256(66), 192, 98][kind]);
         }
     }
 

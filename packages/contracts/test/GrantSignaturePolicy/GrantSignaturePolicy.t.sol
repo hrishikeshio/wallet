@@ -4,19 +4,18 @@ pragma solidity ^0.8.30;
 import {Vm} from "forge-std/Vm.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
+import {IModule} from "../../src/kernel-7579-plugins/src/interfaces/IERC7579Modules.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
 import {GrantSignaturePolicy, GrantLimits} from "../../src/policies/GrantSignaturePolicy.sol";
 import {DelegationVerifier} from "../../src/verification/DelegationVerifier.sol";
 import {WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
+import {GrantWords} from "./GrantWords.sol";
 
 /// @dev GrantSignaturePolicy called directly, with this contract standing in for the account (it
 ///      answers eip712Domain as Kernel does). The Kernel compositions are in
-///      DomainSignaturePolicyKernel.t.sol.
-contract GrantSignaturePolicyTest is WeightedOwnersFixture {
-    bytes private constant GRANT_TYPE =
-        "Delegation(string issuer,string delegate,AudienceScope[] audienceScopes,bytes32 id,uint64 epoch,uint64 validAfter,uint64 validUntil,uint32 maxRequestValiditySeconds,uint32 remainingDelegations,string delegateProfile,string[] requiredComponents,bytes32 parentGrantHash)AudienceScope(string audience,string[] scopes)";
-    address private constant VERIFIER = 0x1414dC8A04a403aa24794e515d9b5F25ed83b44e;
+///      GrantSignaturePolicyKernel.t.sol.
+contract GrantSignaturePolicyTest is WeightedOwnersFixture, GrantWords {
     uint256 private constant FAILED = 1;
 
     GrantSignaturePolicy private policy;
@@ -27,7 +26,7 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
         _owners();
         vm.warp(1_800_000_000);
         expiry = uint48(block.timestamp + 7 days);
-        vm.etch(VERIFIER, address(new DelegationVerifier()).code);
+        vm.etch(DELEGATION_VERIFIER, address(new DelegationVerifier()).code);
         policy = new GrantSignaturePolicy();
     }
 
@@ -40,12 +39,12 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
     }
 
     function testTypeHashesAndVerifierMatchDelegationVerifier() public view {
-        assertEq(DelegationVerifier(VERIFIER).DELEGATION_TYPEHASH(), keccak256(GRANT_TYPE));
+        assertEq(DelegationVerifier(DELEGATION_VERIFIER).DELEGATION_TYPEHASH(), keccak256(GRANT_TYPE));
         assertEq(
-            DelegationVerifier(VERIFIER).AUDIENCE_SCOPE_TYPEHASH(),
+            DelegationVerifier(DELEGATION_VERIFIER).AUDIENCE_SCOPE_TYPEHASH(),
             keccak256("AudienceScope(string audience,string[] scopes)")
         );
-        assertEq(address(policy.DELEGATION_VERIFIER()), VERIFIER);
+        assertEq(address(policy.DELEGATION_VERIFIER()), DELEGATION_VERIFIER);
     }
 
     /// @dev The policy accepts exactly the digest built from DelegationVerifier.hashGrantStruct, so its
@@ -63,7 +62,8 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
         );
         DelegationVerifier.Delegation memory grant = _randomGrant(seed);
         (bytes32[11] memory fields, bytes32[] memory entries) = _grantWords(grant);
-        (bytes32 nestedType, bytes32 digest) = _digest(DelegationVerifier(VERIFIER).hashGrantStruct(grant), replayable);
+        (bytes32 nestedType, bytes32 digest) =
+            _digest(DelegationVerifier(DELEGATION_VERIFIER).hashGrantStruct(grant), replayable);
         bytes memory slot = abi.encode(nestedType, replayable, fields, entries);
         assertEq(policy.checkSignaturePolicy(id, address(0), digest, slot), uint256(type(uint48).max) << 160);
 
@@ -187,6 +187,21 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
         }
     }
 
+    /// @dev An installed id refuses a second install, which would add to its audiences and scopes,
+    ///      and only a live id uninstalls.
+    function testAnIdInstallsOnceAndUninstallsOnlyWhileLive() public {
+        bytes32 id = bytes32(bytes4(0xb9000000));
+        GrantLimits memory limits = GrantLimits(false, _h("https://shop.example"), true, new bytes32[](0), 0, 60, 0);
+        vm.expectRevert(abi.encodeWithSelector(IModule.NotInitialized.selector, address(this)));
+        policy.onUninstall(bytes.concat(id));
+        _install(id, limits);
+        vm.expectRevert(abi.encodeWithSelector(IModule.AlreadyInitialized.selector, address(this)));
+        _install(id, limits);
+        policy.onUninstall(bytes.concat(id));
+        vm.expectRevert(abi.encodeWithSelector(IModule.NotInitialized.selector, address(this)));
+        policy.onUninstall(bytes.concat(id));
+    }
+
     function testRefusesEveryOperation() public {
         PackedUserOperation memory op;
         assertEq(policy.checkUserOpPolicy(bytes32(bytes4(0xb6000000)), op), FAILED);
@@ -285,7 +300,7 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
                     bytes32(0)
                 )
             );
-        digest = _typedDataHash(DelegationVerifier(VERIFIER).domainSeparator(), nested);
+        digest = _typedDataHash(DelegationVerifier(DELEGATION_VERIFIER).domainSeparator(), nested);
     }
 
     function _baseFields() private view returns (bytes32[11] memory fields) {
@@ -360,43 +375,5 @@ contract GrantSignaturePolicyTest is WeightedOwnersFixture {
             out[i] = bytes1(uint8(uint256(keccak256(abi.encode(r, i)))));
         }
         return string(out);
-    }
-
-    /// @dev The grant's EIP-712 words, as the policy slot carries them.
-    function _grantWords(DelegationVerifier.Delegation memory grant)
-        private
-        pure
-        returns (bytes32[11] memory fields, bytes32[] memory entries)
-    {
-        bytes memory components;
-        for (uint256 i; i < grant.requiredComponents.length; i++) {
-            components = bytes.concat(components, keccak256(bytes(grant.requiredComponents[i])));
-        }
-        fields = [
-            keccak256(bytes(grant.issuer)),
-            keccak256(bytes(grant.delegate)),
-            grant.id,
-            bytes32(uint256(grant.epoch)),
-            bytes32(uint256(grant.validAfter)),
-            bytes32(uint256(grant.validUntil)),
-            bytes32(uint256(grant.maxRequestValiditySeconds)),
-            bytes32(uint256(grant.remainingDelegations)),
-            keccak256(bytes(grant.delegateProfile)),
-            keccak256(components),
-            grant.parentGrantHash
-        ];
-        uint256 length;
-        for (uint256 i; i < grant.audienceScopes.length; i++) {
-            length += 2 + grant.audienceScopes[i].scopes.length;
-        }
-        entries = new bytes32[](length);
-        uint256 cursor;
-        for (uint256 i; i < grant.audienceScopes.length; i++) {
-            entries[cursor++] = keccak256(bytes(grant.audienceScopes[i].audience));
-            entries[cursor++] = bytes32(grant.audienceScopes[i].scopes.length);
-            for (uint256 j; j < grant.audienceScopes[i].scopes.length; j++) {
-                entries[cursor++] = keccak256(bytes(grant.audienceScopes[i].scopes[j]));
-            }
-        }
     }
 }

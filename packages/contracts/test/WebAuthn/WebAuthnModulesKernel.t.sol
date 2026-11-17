@@ -17,7 +17,6 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
     bytes4 private constant DEVICE_ID = 0xde71ce01;
     uint256 private constant ROOT_KEY = 0xA11CE;
     uint256 private constant DEVICE_KEY = 0xDE71CE;
-    uint256 private constant OTHER_KEY = 0xBAD;
 
     WeightedValidator private rootValidator;
     WebAuthnSigner private webAuthnSigner;
@@ -101,6 +100,37 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
             false
         );
         assertEq(webAuthnSigner.checkUserOpSignature(bytes32(DEVICE_ID), op, userOpHash), 1);
+    }
+
+    /// @dev The root's estimation approval (`getSliceWalletRootDummySignature`), for production and
+    ///      development origins: a packed passkey approval from a key on the curve whose signature
+    ///      fails. The validator rejects it without reverting, and it is as long as a real approval
+    ///      with the same authenticator data and client data, so it is parsed and verified.
+    function testTheSdkRootStubApprovalFailsWithoutReverting() public {
+        rootValidator.onInstall(_passkeyRootData(ROOT_KEY));
+        bytes32 userOpHash = keccak256("operation");
+        PackedUserOperation memory op = _op(address(this), 0, "", "");
+        bytes32[2] memory rpIdHashes = [
+            bytes32(0x13085a59125258551c2c6c1a9a2dfe55b47f15da2771433e9280f0083916e2a4),
+            bytes32(0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763)
+        ];
+        string[2] memory origins = ["https://id.slice.so", "http://localhost"];
+        for (uint256 i; i < 2; i++) {
+            bytes memory authenticatorData = abi.encodePacked(rpIdHashes[i], bytes1(0x1d), bytes4(0));
+            bytes memory tail = bytes(string.concat('","origin":"', origins[i], '","crossOrigin":false}'));
+            op.signature = abi.encodePacked(
+                uint8(1),
+                hex"036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+                uint256(44941127272049826721201904734628716258498742255959991581049806490182030242267),
+                uint256(9910254599581058084911561569808925251374718953855182016200087235935345969636),
+                uint16(37),
+                authenticatorData,
+                uint16(tail.length),
+                tail
+            );
+            assertEq(rootValidator.validateUserOp(op, userOpHash), 1);
+            assertEq(op.signature.length, _passkeyApproval(ROOT_KEY, userOpHash, authenticatorData, tail).length);
+        }
     }
 
     // ==================== Installation ====================

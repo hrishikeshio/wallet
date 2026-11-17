@@ -107,6 +107,25 @@ contract ScopedCallPolicyTest is Test {
         policy.checkUserOpPolicy(id, _op(bytes32(bytes1(0xFF)), abi.encodePacked(address(recipient), call)));
     }
 
+    function testMalformedRulesAreRefusedAtInstall() public {
+        bytes32 id = bytes32(bytes4(0x66666666));
+        ParamRule[] memory one = new ParamRule[](1);
+        one[0] = ParamRule(ParamCondition.EQUAL, 0, new bytes32[](1));
+        Permission[] memory rules = new Permission[](1);
+        rules[0] = Permission(CallType.wrap(0), address(recipient), bytes4(0), 0, one);
+        vm.expectRevert(ScopedCallPolicy.InvalidCallData.selector);
+        policy.onInstall(bytes.concat(id, abi.encode(rules)));
+        rules[0] = Permission(CallType.wrap(0x01), address(recipient), bytes4(0x11223344), 0, new ParamRule[](0));
+        vm.expectRevert(ScopedCallPolicy.InvalidCallType.selector);
+        policy.onInstall(bytes.concat(id, abi.encode(rules)));
+        ParamRule[] memory two = new ParamRule[](1);
+        two[0] = ParamRule(ParamCondition.EQUAL, 0, new bytes32[](2));
+        rules[0] = Permission(CallType.wrap(0), address(recipient), bytes4(0x11223344), 0, two);
+        vm.expectRevert("only OneOf condition can have multiple params");
+        policy.onInstall(bytes.concat(id, abi.encode(rules)));
+        assertEq(uint8(policy.status(id, address(this))), 0);
+    }
+
     /// @dev A wildcard-target rule matches every target except the account itself.
     function testWildcardRulesCannotReachTheAccount() public {
         bytes32 id = bytes32(bytes4(0x55555555));

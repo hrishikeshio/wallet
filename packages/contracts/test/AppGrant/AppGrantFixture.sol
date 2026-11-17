@@ -102,15 +102,6 @@ abstract contract AppGrantFixture is KernelV4Harness {
         installs[4] = _signerInstall(id, address(webAuthnSigner), _webAuthnInstallData(SESSION_KEY));
     }
 
-    function _grantModules() internal view returns (address[] memory modules) {
-        modules = new address[](GRANT_POLICIES + 1);
-        modules[0] = address(callPolicy);
-        modules[1] = address(timestampPolicy);
-        modules[2] = address(rateLimitPolicy);
-        modules[3] = address(denySignaturePolicy);
-        modules[4] = address(webAuthnSigner);
-    }
-
     /// @dev `record(amount, recipient)` and then other selectors of the same target, each under
     ///      `parameterRules` one-value rules: `amount <= 100` and `recipient == RECIPIENT` in turn.
     function _callRules(uint256 callRules, uint256 parameterRules) internal view returns (bytes memory) {
@@ -174,10 +165,7 @@ abstract contract AppGrantFixture is KernelV4Harness {
         returns (bytes memory)
     {
         return _passkeyRootMessageSignature(
-            address(rootValidator),
-            _installDigest(sender, installNonce, installs),
-            ROOT_KEY,
-            _rootConfiguration(address(rootValidator), sender, ROOT_KEY)
+            address(rootValidator), sender, _installDigest(sender, installNonce, installs), ROOT_KEY
         );
     }
 

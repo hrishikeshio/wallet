@@ -4,18 +4,17 @@ pragma solidity ^0.8.30;
 import {Base64} from "solady/utils/Base64.sol";
 import {LibZip} from "solady/utils/LibZip.sol";
 import {Erc6492BootstrapFactory, KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
-import {ScopedCallPolicy, Permission, ParamRule, CallType} from "../../src/policies/ScopedCallPolicy.sol";
+import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
 import {ViemVerificationBytecode} from "../utils/ViemVerificationBytecode.sol";
 import {WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
 
 /// @dev The largest sign-in proof a root grant carries: an undeployed account created with a
-///      recovery method, its ERC-6492 wrapper holding the compressed creation, signing a grant
-///      through ERC-7739 with the widest passkey assertion the SDK budget was measured with
-///      (175 bytes of authenticator data, a 267-byte top origin, Chrome's padding member and
-///      an unknown client member).
+///      recovery method of as many guardians as the SDK admits (16), its ERC-6492 wrapper holding
+///      the compressed creation, signing a grant through ERC-7739 with the widest passkey assertion
+///      the SDK budget was measured with (175 bytes of authenticator data, a 267-byte top origin,
+///      Chrome's padding member and an unknown client member).
 contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
     bytes private constant GRANT_TYPE =
         "Delegation(string issuer,string delegate,AudienceScope[] audienceScopes,bytes32 id,uint64 epoch,uint64 validAfter,uint64 validUntil,uint32 maxRequestValiditySeconds,uint32 remainingDelegations,string delegateProfile,string[] requiredComponents,bytes32 parentGrantHash)AudienceScope(string audience,string[] scopes)";
@@ -23,31 +22,24 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
     /// @dev What a root grant reserves for its issuer's signature.
     uint256 private constant SIGNATURE_BUDGET = 4_096;
 
-    KernelInstall[] private packages;
     Erc6492BootstrapFactory private bootstrap;
-    address private account;
+    ScopedCallPolicy private calls;
+    TimelockPolicy private timelock;
+    WeightedECDSASigner private guardians;
 
     function setUp() public {
         _deployKernelV4();
         _owners();
         bootstrap = new Erc6492BootstrapFactory();
-        TimelockPolicy timelock = new TimelockPolicy();
-        Permission[] memory rules = new Permission[](3);
-        rules[0] = _allow(address(timelock), TimelockPolicy.createProposal.selector);
-        rules[1] = _allow(address(validator), WeightedValidator.onUninstall.selector);
-        rules[2] = _allow(address(validator), WeightedValidator.onInstall.selector);
-        packages.push(_rootInstall(address(validator), _config(BOB, 1)));
-        packages.push(_policyInstall(PERMISSION, address(new ScopedCallPolicy()), abi.encode(rules)));
-        packages.push(
-            _policyInstall(PERMISSION, address(timelock), abi.encode(uint48(3 days), uint48(30 days), address(0)))
-        );
-        packages.push(_signerInstall(PERMISSION, address(new WeightedECDSASigner()), _guardianConfig(ALICE, 0)));
-        account = _accountAddress(packages, 0);
+        calls = new ScopedCallPolicy();
+        timelock = new TimelockPolicy();
+        guardians = new WeightedECDSASigner();
     }
 
     function testUndeployedSignInProofWithRecoveryFitsTheBudget() public {
-        bytes memory typical = _proof(_authenticatorData(), _clientDataTail());
-        bytes memory widest = _proof(_widestAuthenticatorData(), _widestClientDataTail());
+        bytes memory typical = _proof(_creation(_guardianConfig(ALICE, 0)), _authenticatorData(), _clientDataTail());
+        bytes memory widest =
+            _proof(_creation(_sixteenGuardians()), _widestAuthenticatorData(), _widestClientDataTail());
         emit log_named_uint("typical undeployed sign-in proof bytes", typical.length);
         emit log_named_uint("widest undeployed sign-in proof bytes", widest.length);
         assertLe(widest.length, SIGNATURE_BUDGET);
@@ -72,7 +64,7 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
     }
 
     function testCreationCompressionChoice() public {
-        bytes memory creation = abi.encodeCall(bootstrap.deploy, (packages, 0));
+        bytes memory creation = abi.encodeCall(bootstrap.deploy, (_creation(_guardianConfig(ALICE, 0)), 0));
         uint256 zeroRuns = LibZip.cdCompress(creation).length;
         uint256 lz = LibZip.flzCompress(creation).length;
         emit log_named_uint("creation bytes", creation.length);
@@ -83,9 +75,36 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
         assertLe(zeroRuns, lz);
     }
 
-    /// @dev The ERC-6492 wrapper a verifier receives, after checking it validates.
-    function _proof(bytes memory authenticatorData, bytes memory tail) private returns (bytes memory wrapped) {
-        (bytes32 hash, bytes32 digest, bytes memory trailer) = _grant();
+    /// @dev BOB's passkey as the root, with a recovery method held by `guardianConfig`.
+    function _creation(bytes memory guardianConfig) private view returns (KernelInstall[] memory creation) {
+        KernelInstall[3] memory recovery =
+            _recoveryPackages(address(calls), address(timelock), address(guardians), guardianConfig);
+        creation = new KernelInstall[](4);
+        creation[0] = _rootInstall(address(validator), _config(BOB, 1));
+        for (uint256 i; i < recovery.length; i++) {
+            creation[i + 1] = recovery[i];
+        }
+    }
+
+    /// @dev WeightedECDSASigner's install data for 16 guardians at weight 1, threshold 1.
+    function _sixteenGuardians() private pure returns (bytes memory) {
+        address[] memory owners = new address[](16);
+        uint24[] memory weights = new uint24[](16);
+        for (uint256 i; i < owners.length; i++) {
+            owners[i] = vm.addr(i + 1);
+            weights[i] = 1;
+        }
+        return abi.encode(owners, weights, uint24(1));
+    }
+
+    /// @dev The ERC-6492 wrapper a verifier receives for the account `packages` create, after
+    ///      checking it validates.
+    function _proof(KernelInstall[] memory packages, bytes memory authenticatorData, bytes memory tail)
+        private
+        returns (bytes memory wrapped)
+    {
+        address account = _accountAddress(packages, 0);
+        (bytes32 hash, bytes32 digest, bytes memory trailer) = _grant(account);
         bytes memory signature = bytes.concat(
             hex"00", _passkeyApproval(BOB, _rootMessage(digest, _configHash(BOB, 1)), authenticatorData, tail), trailer
         );
@@ -107,7 +126,7 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
     }
 
     /// @dev A sign-in grant's hash, the ERC-7739 digest the root signs, and the trailer Kernel reads.
-    function _grant() private view returns (bytes32 hash, bytes32 digest, bytes memory trailer) {
+    function _grant(address account) private view returns (bytes32 hash, bytes32 digest, bytes memory trailer) {
         bytes32 domain = keccak256(
             abi.encode(
                 DOMAIN_TYPEHASH, keccak256("ERC-8128 Delegation"), keccak256("1"), block.chainid, address(0xD311)
@@ -148,9 +167,5 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture {
             host,
             '","other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex","unknownClientMember":"an-unknown-member-a-client-may-add"}'
         );
-    }
-
-    function _allow(address target, bytes4 selector) private pure returns (Permission memory) {
-        return Permission(CallType.wrap(0), target, selector, 0, new ParamRule[](0));
     }
 }

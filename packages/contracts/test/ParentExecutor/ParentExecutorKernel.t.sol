@@ -124,6 +124,8 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
         executor.onInstall(abi.encode(parent, uint256(0)));
         executor.onUninstall("");
         uint256 next = _next(address(this), 0);
+        vm.expectRevert(abi.encodeWithSelector(ParentExecutor.NotInitialized.selector, address(this)));
+        executor.onUninstall("");
         vm.expectRevert(abi.encodeWithSelector(ParentExecutor.StaleLink.selector, address(this), next));
         executor.onInstall(abi.encode(parent, uint256(0)));
         executor.onInstall(abi.encode(parent, next));

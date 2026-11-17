@@ -125,12 +125,15 @@ contract PolicyLifecycleTest is Test {
     function testCallRulesAreTheInstallingAccountsAndIdsAlone() public {
         _install(address(callPolicy), WALLET, ID, _rules(SELECTOR, address(0), 10));
 
+        _install(address(callPolicy), OTHER_WALLET, ID, _rules(SELECTOR, address(0x5678), 10));
+        _install(address(callPolicy), WALLET, OTHER_ID, _rules(SELECTOR, address(0x5678), 10));
+
         _check(SELECTOR, address(0x9876), 10);
         vm.prank(OTHER_WALLET);
-        vm.expectRevert();
+        vm.expectRevert(ScopedCallPolicy.InvalidCallData.selector);
         callPolicy.checkUserOpPolicy(ID, _operation(SELECTOR, TARGET, 10));
         vm.prank(WALLET);
-        vm.expectRevert();
+        vm.expectRevert(ScopedCallPolicy.InvalidCallData.selector);
         callPolicy.checkUserOpPolicy(OTHER_ID, _operation(SELECTOR, TARGET, 10));
     }
 

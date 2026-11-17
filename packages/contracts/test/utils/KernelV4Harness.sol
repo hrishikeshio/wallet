@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {Base64} from "solady/utils/Base64.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
@@ -9,6 +8,7 @@ import {ISenderCreator} from "account-abstraction/interfaces/ISenderCreator.sol"
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {DETERMINISTIC_DEPLOYER, ENTRY_POINT_V09, EntryPointV09} from "./EntryPointV09.sol";
+import {WeightedRootHarness} from "./WeightedRootHarness.sol";
 
 interface IKernelV4Factory {
     function deploy(KernelInstall[] calldata packages, uint256 nonce) external payable returns (address);
@@ -22,15 +22,6 @@ interface IKernelV4Account {
         external
         payable
         returns (uint256 validationData);
-}
-
-interface IWeightedRoot {
-    function configurationHash(address account) external view returns (bytes32);
-    function guardian(address owner, address account) external view returns (uint24 weight, address next);
-    function weightedStorage(address account)
-        external
-        view
-        returns (uint24 totalWeight, uint24 threshold, address firstGuardian);
 }
 
 /// @dev Records the calls an account makes, as an ordinary call target.
@@ -65,14 +56,11 @@ contract CallRecorder {
 /// by KernelFactory through `initCode`, and every operation sent through `handleOps` by an EOA.
 /// Permission installs follow the Slice wallet SDK's layout: each module's data is prefixed with
 /// the right-padded four-byte permission id, and the signer is granted Kernel's `execute`.
-abstract contract KernelV4Harness is Test {
+abstract contract KernelV4Harness is WeightedRootHarness {
     bytes4 internal constant EXECUTE_SELECTOR = IKernelV4Account.execute.selector;
     bytes32 internal constant SINGLE_MODE = bytes32(0);
     bytes32 internal constant BATCH_MODE = bytes32(uint256(1) << 248);
-    uint256 internal constant REPLAYABLE_MODE = 0x40;
     uint256 internal constant ENABLE_MODE = 0x08;
-    bytes32 internal constant DOMAIN_TYPEHASH =
-        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     bytes32 internal constant INSTALL_TYPEHASH =
         keccak256("Install(uint256 moduleType,address module,bytes moduleData,bytes internalData)");
     bytes32 internal constant INSTALL_PACKAGES_TYPEHASH = keccak256(
@@ -81,7 +69,6 @@ abstract contract KernelV4Harness is Test {
     bytes32 internal constant PACKED_USEROP_TYPEHASH = keccak256(
         "PackedUserOperation(address sender,uint256 nonce,bytes initCode,bytes callData,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,bytes paymasterAndData)"
     );
-    uint256 internal constant P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551;
     IEntryPoint internal constant ENTRY_POINT = IEntryPoint(ENTRY_POINT_V09);
 
     IKernelV4Factory internal kernelFactory;
@@ -271,7 +258,7 @@ abstract contract KernelV4Harness is Test {
     /// @dev What Kernel hands its validators: EntryPoint's hash, or in replayable mode (nonce bit
     ///      0x40) Kernel's `Lib4337.chainAgnosticUserOpHash`, the same EIP-712 hash without the
     ///      chain id in its domain.
-    function _signingHash(PackedUserOperation memory op) internal view returns (bytes32) {
+    function _signingHash(PackedUserOperation memory op) internal view override returns (bytes32) {
         if (op.nonce >> 248 & REPLAYABLE_MODE == 0) return ENTRY_POINT.getUserOpHash(op);
         bytes32 domain = keccak256(
             abi.encode(
@@ -295,10 +282,6 @@ abstract contract KernelV4Harness is Test {
     /// @dev Kernel's own EIP-712 domain, as `eip712Domain()` reports it for `owner`.
     function _domainSeparator(address owner) internal view returns (bytes32) {
         return keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("Kernel"), keccak256("0.4.0"), block.chainid, owner));
-    }
-
-    function _typedDataHash(bytes32 domainSeparator, bytes32 structHash) internal pure returns (bytes32) {
-        return keccak256(abi.encodePacked(hex"1901", domainSeparator, structHash));
     }
 
     /// @dev What the root signs to approve `installs`: Kernel's `InstallPackages` at one of the
@@ -337,147 +320,6 @@ abstract contract KernelV4Harness is Test {
         return abi.encode(installNonce, installs, approval, permissionSignature);
     }
 
-    // ==================== Weighted root ====================
-
-    /// @dev WeightedValidator's install data for the root Slice ID creates: one passkey owner,
-    ///      weight 1, threshold 1, salt zero.
-    function _passkeyRootData(uint256 privateKey) internal pure returns (bytes memory) {
-        address[] memory owners = new address[](1);
-        uint24[] memory weights = new uint24[](1);
-        owners[0] = _passkeyOwner(privateKey);
-        weights[0] = 1;
-        return abi.encode(owners, weights, uint24(1), bytes32(0));
-    }
-
-    /// @dev A P-256 owner's address in the weighted modules: the low 20 bytes of keccak(x, y).
-    function _passkeyOwner(uint256 privateKey) internal pure returns (address) {
-        (uint256 x, uint256 y) = vm.publicKeyP256(privateKey);
-        return address(uint160(uint256(keccak256(abi.encode(x, y)))));
-    }
-
-    /// @dev The weighted modules' EIP-712 domain, without the chain for replayable hashes.
-    function _weightedDomain(address module, bool permission, bool replayable) internal view returns (bytes32) {
-        bytes32 name = permission ? keccak256("WeightedSigner") : keccak256("WeightedValidator");
-        return replayable
-            ? keccak256(
-                abi.encode(
-                    keccak256("EIP712Domain(string name,string version,address verifyingContract)"),
-                    name,
-                    keccak256("0.0.1"),
-                    module
-                )
-            )
-            : keccak256(abi.encode(DOMAIN_TYPEHASH, name, keccak256("0.0.1"), block.chainid, module));
-    }
-
-    /// @dev The configuration hash an approval for `account` signs: the root's installed one, or,
-    ///      for an account its operation's `initCode` creates, that of `key`'s one-passkey root.
-    function _rootConfiguration(address root, address account, uint256 key)
-        internal
-        view
-        returns (bytes32 configuration)
-    {
-        configuration = IWeightedRoot(root).configurationHash(account);
-        if (configuration == bytes32(0)) configuration = keccak256(_passkeyRootData(key));
-    }
-
-    /// @dev Whether `key`'s passkey is the root's only owner.
-    function _rootIsPasskey(address root, address account, uint256 key) internal view returns (bool) {
-        (uint24 weight,) = IWeightedRoot(root).guardian(_passkeyOwner(key), account);
-        (uint24 totalWeight,,) = IWeightedRoot(root).weightedStorage(account);
-        return weight != 0 && weight == totalWeight;
-    }
-
-    function _passkeyRootSignature(address root, PackedUserOperation memory op, uint256 privateKey)
-        internal
-        view
-        returns (bytes memory)
-    {
-        return _passkeyRootSignature(root, op, privateKey, _rootConfiguration(root, op.sender, privateKey));
-    }
-
-    function _passkeyRootMessageSignature(address root, address account, bytes32 hash, uint256 privateKey)
-        internal
-        view
-        returns (bytes memory)
-    {
-        return _passkeyRootMessageSignature(root, hash, privateKey, _rootConfiguration(root, account, privateKey));
-    }
-
-    /// @dev A one-passkey root's approval of `op`: `WeightedUserOperation(userOpHash, configurationHash)`.
-    function _passkeyRootSignature(
-        address root,
-        PackedUserOperation memory op,
-        uint256 privateKey,
-        bytes32 configuration
-    ) internal view returns (bytes memory) {
-        bytes32 digest = _typedDataHash(
-            _weightedDomain(root, false, op.nonce >> 248 & REPLAYABLE_MODE != 0),
-            keccak256(
-                abi.encode(
-                    keccak256("WeightedUserOperation(bytes32 userOpHash,bytes32 configurationHash)"),
-                    _signingHash(op),
-                    configuration
-                )
-            )
-        );
-        return _passkeyApproval(privateKey, digest, _authenticatorData(), _clientDataTail());
-    }
-
-    /// @dev A one-passkey root's approval of a Kernel hash, an ERC-1271 message or an install
-    ///      digest: `WeightedMessage(hash, configurationHash)` in the validator's chain-agnostic domain.
-    function _passkeyRootMessageSignature(address root, bytes32 hash, uint256 privateKey, bytes32 configuration)
-        internal
-        view
-        returns (bytes memory)
-    {
-        bytes32 digest = _typedDataHash(
-            _weightedDomain(root, false, true),
-            keccak256(
-                abi.encode(keccak256("WeightedMessage(bytes32 hash,bytes32 configurationHash)"), hash, configuration)
-            )
-        );
-        return _passkeyApproval(privateKey, digest, _authenticatorData(), _clientDataTail());
-    }
-
-    /// @dev A packed passkey approval (type 1): the client data after the challenge rides along,
-    ///      and the weighted modules rebuild the JSON's start from the hash they check.
-    function _passkeyApproval(uint256 key, bytes32 digest, bytes memory authenticatorData, bytes memory tail)
-        internal
-        pure
-        returns (bytes memory)
-    {
-        bytes memory clientDataJSON = bytes.concat(
-            '{"type":"webauthn.get","challenge":"', bytes(Base64.encode(abi.encodePacked(digest), true, true)), tail
-        );
-        bytes32 message = sha256(abi.encodePacked(authenticatorData, sha256(clientDataJSON)));
-        (bytes32 r, bytes32 s) = vm.signP256(key, message);
-        if (uint256(s) > P256_N / 2) s = bytes32(P256_N - uint256(s));
-        return abi.encodePacked(
-            uint8(1),
-            _compressedKey(key),
-            r,
-            s,
-            uint16(authenticatorData.length),
-            authenticatorData,
-            uint16(tail.length),
-            tail
-        );
-    }
-
-    function _authenticatorData() internal pure returns (bytes memory) {
-        return abi.encodePacked(sha256("id.slice.so"), bytes1(0x05), bytes4(0));
-    }
-
-    function _clientDataTail() internal pure returns (bytes memory) {
-        return bytes('","origin":"https://id.slice.so","crossOrigin":false}');
-    }
-
-    function _compressedKey(uint256 key) internal pure returns (bytes memory) {
-        (uint256 x, uint256 y) = vm.publicKeyP256(key);
-        return abi.encodePacked(uint8(2 + (y & 1)), x);
-    }
-
     // ==================== WebAuthn ====================
 
     function _webAuthnKey(uint256 privateKey) internal pure returns (uint256 x, uint256 y) {
@@ -493,11 +335,11 @@ abstract contract KernelV4Harness is Test {
     /// @dev A passkey assertion over `hash`, in the six-field legacy ABI
     ///      `(authenticatorData, clientDataJSON, responseTypeLocation, r, s, usePrecompiled)`.
     function _webAuthnSignature(uint256 privateKey, bytes32 hash) internal pure returns (bytes memory) {
-        bytes memory authenticatorData = abi.encodePacked(sha256("id.slice.so"), bytes1(0x05), bytes4(0));
+        bytes memory authenticatorData = _authenticatorData();
         string memory clientDataJSON = string.concat(
             '{"type":"webauthn.get","challenge":"',
             Base64.encode(abi.encodePacked(hash), true, true),
-            '","origin":"https://id.slice.so","crossOrigin":false}'
+            string(_clientDataTail())
         );
         bytes32 message = sha256(abi.encodePacked(authenticatorData, sha256(bytes(clientDataJSON))));
         (bytes32 r, bytes32 s) = vm.signP256(privateKey, message);

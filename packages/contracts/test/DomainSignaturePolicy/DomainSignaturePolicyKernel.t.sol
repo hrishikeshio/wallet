@@ -4,28 +4,21 @@ pragma solidity ^0.8.30;
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
+import {IModule} from "../../src/kernel-7579-plugins/src/interfaces/IERC7579Modules.sol";
 import {DomainSignaturePolicy, SignatureDomain} from "../../src/policies/DomainSignaturePolicy.sol";
-import {GrantSignaturePolicy, GrantLimits} from "../../src/policies/GrantSignaturePolicy.sol";
-import {DelegationVerifier} from "../../src/verification/DelegationVerifier.sol";
 import {IKernelV4Modules} from "../AppGrant/AppGrantFixture.sol";
-import {IWeightedMessageAccount} from "../WeightedOwners/WeightedOwnersKernel.t.sol";
-import {WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
+import {GrantWords} from "../GrantSignaturePolicy/GrantWords.sol";
+import {IWeightedMessageAccount} from "../WeightedOwners/WeightedOwnersFixture.sol";
 import {WalletAccountCode} from "../utils/WalletAccountCode.sol";
+import {SignedMessageFixture} from "./SignedMessageFixture.sol";
 
-contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
-    bytes private constant GRANT_TYPE =
-        "Delegation(string issuer,string delegate,AudienceScope[] audienceScopes,bytes32 id,uint64 epoch,uint64 validAfter,uint64 validUntil,uint32 maxRequestValiditySeconds,uint32 remainingDelegations,string delegateProfile,string[] requiredComponents,bytes32 parentGrantHash)AudienceScope(string audience,string[] scopes)";
+/// @dev DomainSignaturePolicy and a one-owner WeightedSigner as an account's permission, on Kernel v4
+///      under a three-owner root. GrantSignaturePolicy's Kernel compositions are in
+///      GrantSignaturePolicyKernel.t.sol.
+contract DomainSignaturePolicyKernelTest is SignedMessageFixture, GrantWords {
     address private constant VERIFIER = address(0xD311);
     DomainSignaturePolicy private policy;
-    address private account;
     uint48 private expiry;
-
-    struct Message {
-        bytes32 hash;
-        bytes32 digest;
-        bytes preimage;
-        bytes trailer;
-    }
 
     function setUp() public {
         _deployKernelV4();
@@ -253,6 +246,23 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         vm.stopPrank();
     }
 
+    function testAnIdInstallsOnceAndUninstallsOnlyWhileLive() public {
+        address wallet = WalletAccountCode.give(makeAddr("wallet"));
+        SignatureDomain[] memory domains = new SignatureDomain[](1);
+        domains[0] = SignatureDomain(keccak256("ERC-8128 Delegation"), keccak256("1"), VERIFIER);
+        bytes memory install = bytes.concat(ID, abi.encode(expiry, domains));
+        vm.startPrank(wallet);
+        vm.expectRevert(abi.encodeWithSelector(IModule.NotInitialized.selector, wallet));
+        policy.onUninstall(bytes.concat(ID));
+        policy.onInstall(install);
+        vm.expectRevert(abi.encodeWithSelector(IModule.AlreadyInitialized.selector, wallet));
+        policy.onInstall(install);
+        policy.onUninstall(bytes.concat(ID));
+        vm.expectRevert(abi.encodeWithSelector(IModule.NotInitialized.selector, wallet));
+        policy.onUninstall(bytes.concat(ID));
+        vm.stopPrank();
+    }
+
     function testRetiredIdCannotBeInstalledAgainButANewIdCan() public {
         SignatureDomain[] memory domains = new SignatureDomain[](1);
         domains[0] = SignatureDomain(keccak256("ERC-8128 Delegation"), keccak256("1"), VERIFIER);
@@ -321,6 +331,7 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         emit log_named_uint("domain preimage bytes", message.preimage.length);
         emit log_named_uint("WebAuthn delegation ERC-1271 envelope bytes", _signature(message).length);
         assertEq(message.preimage.length, 128);
+        assertEq(_signature(message).length, 897);
         assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message)), MAGIC);
     }
 
@@ -365,341 +376,10 @@ contract DomainSignaturePolicyKernelTest is WeightedOwnersFixture {
         );
     }
 
-    function _message(
-        bytes memory description,
-        string memory contentsName,
-        bytes32 contents,
-        bytes32 name,
-        bytes32 version,
-        address verifying,
-        bool replayable
-    ) private view returns (Message memory message) {
-        bytes32 domain = keccak256(abi.encode(DOMAIN_TYPEHASH, name, version, block.chainid, verifying));
-        bytes32 nestedType = keccak256(
-            abi.encodePacked(
-                "TypedDataSign(",
-                contentsName,
-                replayable
-                    ? " contents,string name,string version,address verifyingContract,bytes32 salt)"
-                    : " contents,string name,string version,uint256 chainId,address verifyingContract,bytes32 salt)",
-                description
-            )
-        );
-        bytes32 nested = replayable
-            ? keccak256(abi.encode(nestedType, contents, keccak256("Kernel"), keccak256("0.4.0"), account, bytes32(0)))
-            : keccak256(
-                abi.encode(
-                    nestedType, contents, keccak256("Kernel"), keccak256("0.4.0"), block.chainid, account, bytes32(0)
-                )
-            );
-        message.hash = _typedDataHash(domain, contents);
-        message.digest = _typedDataHash(domain, nested);
-        message.preimage = abi.encode(uint256(0), nestedType, contents, replayable);
-        message.trailer = abi.encodePacked(domain, contents, description, uint16(description.length));
-    }
-
-    // ==================== Grants within limits ====================
-
-    address private constant DELEGATION_VERIFIER = 0x1414dC8A04a403aa24794e515d9b5F25ed83b44e;
-
-    function testGrantPolicySignsGrantsOnlyForItsAudiencesAndScopes() public {
-        _grantPolicyAccount(
-            _limits(false, _two("https://shop.example", "https://dashboard.example"), false, _one("erc8128:request"))
-        );
-
-        DelegationVerifier.Delegation memory grant = _audienceGrant("https://shop.example", "");
-        assertEq(_isValidGrant(grant, grant, false), MAGIC);
-        grant = _audienceGrant("https://shop.example", "https://dashboard.example");
-        assertEq(_isValidGrant(grant, grant, true), MAGIC);
-
-        grant = _audienceGrant("https://other.example", "");
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-        grant = _audienceGrant("https://shop.example", "https://other.example");
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-        grant = _audienceGrant("", "");
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-        grant = _audienceGrant("https://shop.example", "");
-        grant.audienceScopes[0].scopes[0] = "erc8128:payments";
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-
-        grant = _audienceGrant("https://shop.example", "");
-        vm.warp(expiry + 1);
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-    }
-
-    /// @dev anyAudience lets one permission sign in everywhere; without anyScope and with no scopes
-    ///      listed, its grants confer no application scopes.
-    function testGrantPolicyFlagsAllowEveryAudienceOrScope() public {
-        uint256 initial = vm.snapshotState();
-        _grantPolicyAccount(_limits(true, new bytes32[](0), true, new bytes32[](0)));
-        DelegationVerifier.Delegation memory grant = _audienceGrant("https://any.example", "https://else.example");
-        grant.audienceScopes[1].scopes[0] = "erc8128:payments";
-        assertEq(_isValidGrant(grant, grant, false), MAGIC);
-        grant = _audienceGrant("", "");
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-
-        vm.revertToState(initial);
-        _grantPolicyAccount(_limits(true, new bytes32[](0), false, new bytes32[](0)));
-        grant = _audienceGrant("https://any.example", "");
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-        grant.audienceScopes[0].scopes = new string[](0);
-        assertEq(_isValidGrant(grant, grant, false), MAGIC);
-    }
-
-    /// @dev A grant never outlives the permission, its session stays within the length allowed, and
-    ///      its request window and redelegation stay within their caps.
-    function testGrantPolicyBoundsSessionsRequestsAndRedelegation() public {
-        GrantLimits memory limits = _limits(true, new bytes32[](0), true, new bytes32[](0));
-        limits.maxSessionSeconds = 1 days;
-        limits.maxRequestValiditySeconds = 60;
-        limits.maxRemainingDelegations = 1;
-        _grantPolicyAccount(limits);
-
-        DelegationVerifier.Delegation memory grant = _audienceGrant("https://shop.example", "");
-        grant.validUntil = uint64(block.timestamp + 1 days);
-        grant.remainingDelegations = 1;
-        assertEq(_isValidGrant(grant, grant, false), MAGIC);
-        grant.validUntil = uint64(block.timestamp + 1 days + 1);
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-
-        grant = _audienceGrant("https://shop.example", "");
-        grant.validAfter = uint64(expiry - 1 hours);
-        grant.validUntil = uint64(expiry + 1);
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-
-        grant = _audienceGrant("https://shop.example", "");
-        grant.validUntil = uint64(block.timestamp + 1 hours);
-        grant.maxRequestValiditySeconds = 61;
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-        grant.maxRequestValiditySeconds = 60;
-        grant.remainingDelegations = 2;
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-    }
-
-    /// @dev The words must encode the grant the owner signed: presenting an allowed grant for a signed
-    ///      one that names another audience fails, and so does any message that isn't a grant, or a
-    ///      malformed entry list.
-    function testGrantPolicyChecksTheGrantThatWasSigned() public {
-        _grantPolicyAccount(_limits(false, _one("https://shop.example"), true, new bytes32[](0)));
-        DelegationVerifier.Delegation memory presented = _audienceGrant("https://shop.example", "");
-        DelegationVerifier.Delegation memory signed = _audienceGrant("https://other.example", "");
-        assertEq(_isValidGrant(signed, presented, false), INVALID);
-
-        Message memory message = _grantMessage(presented, false);
-        (, bytes32 nestedType,,) = abi.decode(message.preimage, (uint256, bytes32, bytes32, bool));
-        (bytes32[11] memory fields, bytes32[] memory entries) = _grantWords(presented);
-        entries[1] = bytes32(uint256(5));
-        message.preimage = abi.encode(nestedType, false, fields, entries);
-        assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message)), INVALID);
-
-        Message memory permit = _message(
-            "Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)",
-            "Permit",
-            keccak256("permit"),
-            keccak256("ERC-8128 Delegation"),
-            keccak256("1"),
-            DELEGATION_VERIFIER,
-            false
-        );
-        (bool ok, bytes memory result) = account.staticcall(
-            abi.encodeCall(IWeightedMessageAccount.isValidSignature, (permit.hash, _signature(permit)))
-        );
-        assertTrue(!ok || abi.decode(result, (bytes4)) != MAGIC);
-    }
-
-    function testGrantPolicyInstallsItsLimitsOnce() public {
-        address wallet = WalletAccountCode.give(makeAddr("wallet"));
-        vm.startPrank(wallet);
-        GrantSignaturePolicy grantPolicy = new GrantSignaturePolicy();
-        vm.expectRevert(DomainSignaturePolicy.InvalidConfiguration.selector);
-        grantPolicy.onInstall(
-            bytes.concat(ID, abi.encode(expiry, _limits(true, _one("https://shop.example"), true, new bytes32[](0))))
-        );
-
-        GrantLimits memory limits = _limits(false, _one("https://shop.example"), true, new bytes32[](0));
-        vm.expectEmit(address(grantPolicy));
-        emit GrantSignaturePolicy.GrantLimitsInstalled(ID, wallet, limits);
-        grantPolicy.onInstall(bytes.concat(ID, abi.encode(expiry, limits)));
-        (bytes32 name, bytes32 version, address verifying) = grantPolicy.domains(0, ID, wallet);
-        assertEq(name, keccak256("ERC-8128 Delegation"));
-        assertEq(version, keccak256("1"));
-        assertEq(verifying, DELEGATION_VERIFIER);
-        (,,, bool anyAudience, bool anyScope) = grantPolicy.limits(ID, wallet);
-        assertFalse(anyAudience);
-        assertTrue(anyScope);
-        assertTrue(grantPolicy.allowedAudience(keccak256("https://shop.example"), ID, wallet));
-
-        grantPolicy.onUninstall(bytes.concat(ID));
-        (,,, anyAudience, anyScope) = grantPolicy.limits(ID, wallet);
-        assertFalse(anyScope);
-        vm.expectRevert(abi.encodeWithSelector(DomainSignaturePolicy.RetiredId.selector, ID, wallet));
-        grantPolicy.onInstall(bytes.concat(ID, abi.encode(expiry, limits)));
-        vm.stopPrank();
-    }
-
-    /// @dev No cap on the allowlists: each check is one lookup, whatever their length.
-    function testGrantPolicyAllowsLongAllowlists() public {
-        bytes32[] memory audiences = new bytes32[](40);
-        for (uint256 i; i < audiences.length; i++) {
-            audiences[i] = keccak256(bytes(string.concat("https://site", vm.toString(i), ".example")));
-        }
-        _grantPolicyAccount(_limits(false, audiences, false, _one("erc8128:request")));
-        DelegationVerifier.Delegation memory grant = _audienceGrant("https://site39.example", "https://site0.example");
-        assertEq(_isValidGrant(grant, grant, false), MAGIC);
-        grant = _audienceGrant("https://site40.example", "");
-        assertEq(_isValidGrant(grant, grant, false), INVALID);
-    }
-
-    function testGrantPolicySignatureSize() public {
-        _grantPolicyAccount(_limits(false, _one("https://shop.example"), true, new bytes32[](0)));
-        DelegationVerifier.Delegation memory grant = _audienceGrant("https://shop.example", "");
-        Message memory message = _grantMessage(grant, false);
-        (, bytes32 nestedType,,) = abi.decode(message.preimage, (uint256, bytes32, bytes32, bool));
-        (bytes32[11] memory fields, bytes32[] memory entries) = _grantWords(grant);
-        message.preimage = abi.encode(nestedType, false, fields, entries);
-        bytes memory signature = _signature(message);
-        emit log_named_uint("limited WebAuthn grant ERC-1271 envelope bytes", signature.length);
-        emit log_named_uint("domain-only WebAuthn grant ERC-1271 envelope bytes", _signature(_grant(false)).length);
-        assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, signature), MAGIC);
-    }
-
-    function _grantPolicyAccount(GrantLimits memory limits) private {
-        vm.etch(DELEGATION_VERIFIER, address(new DelegationVerifier()).code);
-        GrantSignaturePolicy grantPolicy = new GrantSignaturePolicy();
-        KernelInstall[] memory packages = new KernelInstall[](3);
-        packages[0] = _rootInstall(address(validator), _mixedConfig(2));
-        packages[1] = _policyInstall(PERMISSION, address(grantPolicy), abi.encode(expiry, limits));
-        packages[2] = _signerInstall(PERMISSION, address(signer), _config(BOB, 1));
-        account = kernelFactory.deploy(packages, 1);
-    }
-
-    function _limits(bool anyAudience, bytes32[] memory audiences, bool anyScope, bytes32[] memory scopes)
-        private
-        view
-        returns (GrantLimits memory)
-    {
-        return GrantLimits(anyAudience, audiences, anyScope, scopes, uint64(expiry - block.timestamp), 60, 0);
-    }
-
-    function _one(string memory value) private pure returns (bytes32[] memory values) {
-        values = new bytes32[](1);
-        values[0] = keccak256(bytes(value));
-    }
-
-    function _two(string memory first, string memory second) private pure returns (bytes32[] memory values) {
-        values = new bytes32[](2);
-        values[0] = keccak256(bytes(first));
-        values[1] = keccak256(bytes(second));
-    }
-
-    /// @dev A grant naming up to two audiences with one scope each; an empty string leaves that one out.
-    function _audienceGrant(string memory first, string memory second)
-        private
-        view
-        returns (DelegationVerifier.Delegation memory grant)
-    {
-        uint256 count = bytes(first).length == 0 ? 0 : bytes(second).length == 0 ? 1 : 2;
-        grant.audienceScopes = new DelegationVerifier.AudienceScope[](count);
-        for (uint256 i; i < count; i++) {
-            string[] memory scopes = new string[](1);
-            scopes[0] = "erc8128:request";
-            grant.audienceScopes[i] = DelegationVerifier.AudienceScope(i == 0 ? first : second, scopes);
-        }
-        grant.issuer = string.concat("eip155:", vm.toString(block.chainid), ":", vm.toString(account));
-        grant.delegate = "eip155:1:0x0000000000000000000000000000000000000001";
-        grant.id = bytes32(uint256(1));
-        grant.validAfter = uint64(block.timestamp);
-        grant.validUntil = uint64(expiry);
-        grant.maxRequestValiditySeconds = 60;
-        grant.delegateProfile = "erc8128-p256";
-        grant.requiredComponents = new string[](1);
-        grant.requiredComponents[0] = "@method";
-    }
-
-    /// @dev The grant's EIP-712 words, as the policy slot carries them.
-    function _grantWords(DelegationVerifier.Delegation memory grant)
-        private
-        pure
-        returns (bytes32[11] memory fields, bytes32[] memory entries)
-    {
-        bytes memory components;
-        for (uint256 i; i < grant.requiredComponents.length; i++) {
-            components = bytes.concat(components, keccak256(bytes(grant.requiredComponents[i])));
-        }
-        fields = [
-            keccak256(bytes(grant.issuer)),
-            keccak256(bytes(grant.delegate)),
-            grant.id,
-            bytes32(uint256(grant.epoch)),
-            bytes32(uint256(grant.validAfter)),
-            bytes32(uint256(grant.validUntil)),
-            bytes32(uint256(grant.maxRequestValiditySeconds)),
-            bytes32(uint256(grant.remainingDelegations)),
-            keccak256(bytes(grant.delegateProfile)),
-            keccak256(components),
-            grant.parentGrantHash
-        ];
-        uint256 length;
-        for (uint256 i; i < grant.audienceScopes.length; i++) {
-            length += 2 + grant.audienceScopes[i].scopes.length;
-        }
-        entries = new bytes32[](length);
-        uint256 cursor;
-        for (uint256 i; i < grant.audienceScopes.length; i++) {
-            entries[cursor++] = keccak256(bytes(grant.audienceScopes[i].audience));
-            entries[cursor++] = bytes32(grant.audienceScopes[i].scopes.length);
-            for (uint256 j; j < grant.audienceScopes[i].scopes.length; j++) {
-                entries[cursor++] = keccak256(bytes(grant.audienceScopes[i].scopes[j]));
-            }
-        }
-    }
-
-    /// @dev The account's ERC-7739 message for `grant`, hashed as DelegationVerifier hashes it.
-    function _grantMessage(DelegationVerifier.Delegation memory grant, bool replayable)
-        private
-        view
-        returns (Message memory)
-    {
-        return _message(
-            GRANT_TYPE,
-            "Delegation",
-            DelegationVerifier(DELEGATION_VERIFIER).hashGrantStruct(grant),
-            keccak256("ERC-8128 Delegation"),
-            keccak256("1"),
-            DELEGATION_VERIFIER,
-            replayable
-        );
-    }
-
-    /// @dev The remembered owner signs `signed`; the policy slot presents `presented`'s words. Any
-    ///      grant that validates shows the policy rebuilt DelegationVerifier's struct hash.
-    function _isValidGrant(
-        DelegationVerifier.Delegation memory signed,
-        DelegationVerifier.Delegation memory presented,
-        bool replayable
-    ) private view returns (bytes4) {
-        Message memory message = _grantMessage(signed, replayable);
-        (, bytes32 nestedType,,) = abi.decode(message.preimage, (uint256, bytes32, bytes32, bool));
-        (bytes32[11] memory fields, bytes32[] memory entries) = _grantWords(presented);
-        message.preimage = abi.encode(nestedType, replayable, fields, entries);
-        return IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message));
-    }
-
     function _grantApproval(uint256 installNonce, KernelInstall[] memory grant) private view returns (bytes memory) {
         bytes32 message = _rootMessage(_installDigest(account, installNonce, grant), keccak256(_mixedConfig(2)));
         bytes memory alice = _approval(ALICE, 0, message);
         bytes memory bob = _approval(BOB, 1, message);
         return _owner(ALICE, 0) < _owner(BOB, 1) ? bytes.concat(alice, bob) : bytes.concat(bob, alice);
-    }
-
-    function _signature(Message memory message) private view returns (bytes memory) {
-        return _signature(message, _one(BOB, 1, _permissionMessage(ID, message.digest, _configHash(BOB, 1))));
-    }
-
-    function _signature(Message memory message, bytes memory approvals) private pure returns (bytes memory) {
-        bytes[] memory signatures = new bytes[](2);
-        signatures[0] = message.preimage;
-        signatures[1] = approvals;
-        return abi.encodePacked(bytes1(0x02), PERMISSION, abi.encode(signatures), message.trailer);
     }
 }

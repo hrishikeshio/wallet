@@ -263,7 +263,10 @@ contract TimelockPolicyTest is Test {
 
     function testExecutionReturnsTheTimelockWindowAndMarksTheProposalExecuted() public {
         _propose(PROPOSED_CALL_DATA, PROPOSED_NONCE);
+        bytes32 proposalHash = policy.computeUserOpKey(ACCOUNT, PROPOSED_CALL_DATA, PROPOSED_NONCE);
 
+        vm.expectEmit(address(policy));
+        emit TimelockPolicy.ProposalExecuted(ACCOUNT, POLICY_ID, proposalHash);
         uint256 validationData = _validate(_execution(PROPOSED_CALL_DATA, PROPOSED_NONCE));
 
         (TimelockPolicy.ProposalStatus status, uint256 validAfter, uint256 validUntil) =
@@ -306,19 +309,47 @@ contract TimelockPolicyTest is Test {
     function testTheAccountAndItsGuardianCancelButNoStranger() public {
         _propose(PROPOSED_CALL_DATA, PROPOSED_NONCE);
         _propose(PROPOSED_CALL_DATA, PROPOSED_NONCE + 1);
+        bytes32 first = policy.computeUserOpKey(ACCOUNT, PROPOSED_CALL_DATA, PROPOSED_NONCE);
+        bytes32 second = policy.computeUserOpKey(ACCOUNT, PROPOSED_CALL_DATA, PROPOSED_NONCE + 1);
 
         vm.expectRevert(TimelockPolicy.OnlyAccount.selector);
         vm.prank(STRANGER);
         policy.cancelProposal(POLICY_ID, ACCOUNT, PROPOSED_CALL_DATA, PROPOSED_NONCE);
 
+        vm.expectEmit(address(policy));
+        emit TimelockPolicy.ProposalCancelled(ACCOUNT, POLICY_ID, first);
         vm.prank(ACCOUNT);
         policy.cancelProposal(POLICY_ID, ACCOUNT, PROPOSED_CALL_DATA, PROPOSED_NONCE);
+        // The guardian cancels for the account, which the event names.
+        vm.expectEmit(address(policy));
+        emit TimelockPolicy.ProposalCancelled(ACCOUNT, POLICY_ID, second);
         vm.prank(GUARDIAN);
         policy.cancelProposal(POLICY_ID, ACCOUNT, PROPOSED_CALL_DATA, PROPOSED_NONCE + 1);
 
         _assertStatus(PROPOSED_CALL_DATA, PROPOSED_NONCE, TimelockPolicy.ProposalStatus.Cancelled);
         _assertStatus(PROPOSED_CALL_DATA, PROPOSED_NONCE + 1, TimelockPolicy.ProposalStatus.Cancelled);
         assertEq(_validate(_execution(PROPOSED_CALL_DATA, PROPOSED_NONCE)), 1);
+    }
+
+    // ==================== Logs ====================
+
+    /// @dev An account without wallet code proposes, cancels through a guardian that has it,
+    ///      executes and reinstalls, and nothing logs: every event is gated on the account.
+    function testOnlyWalletAccountsLog() public {
+        vm.etch(ACCOUNT, "");
+        WalletAccountCode.give(GUARDIAN);
+        vm.recordLogs();
+        _propose(PROPOSED_CALL_DATA, PROPOSED_NONCE);
+        _propose(PROPOSED_CALL_DATA, PROPOSED_NONCE + 1);
+        vm.prank(GUARDIAN);
+        policy.cancelProposal(POLICY_ID, ACCOUNT, PROPOSED_CALL_DATA, PROPOSED_NONCE + 1);
+        _validate(_execution(PROPOSED_CALL_DATA, PROPOSED_NONCE));
+        _assertStatus(PROPOSED_CALL_DATA, PROPOSED_NONCE, TimelockPolicy.ProposalStatus.Executed);
+        _assertStatus(PROPOSED_CALL_DATA, PROPOSED_NONCE + 1, TimelockPolicy.ProposalStatus.Cancelled);
+        vm.prank(ACCOUNT);
+        policy.onUninstall(abi.encodePacked(POLICY_ID));
+        _install();
+        assertEq(vm.getRecordedLogs().length, 0);
     }
 
     // ==================== Helpers ====================

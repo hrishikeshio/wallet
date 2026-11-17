@@ -924,14 +924,15 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     ///      `deviceApproval.test.ts`. The account, the device (permission id 0xf2fd7058, key
     ///      coordinates 1 and 2) and the signatures are placeholders; the modules are at the
     ///      addresses Slice's manifest pins.
-    function testTheWalletSdksDeviceApprovalEncodingIsTheOneKernelChecks() public pure {
+    function testTheWalletSdksDeviceApprovalEncodingIsTheOneKernelChecks() public view {
         address owner = 0x2222222222222222222222222222222222222222;
         bytes4 id = 0xf2fd7058;
+        string memory manifest = vm.readFile("deployments/addresses.json");
         KernelInstall[] memory installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(id, 0x7d4cC5f77a17cC3efD5BEefD798465820638295f, "");
+        installs[0] = _policyInstall(id, vm.parseJsonAddress(manifest, ".contracts.devicePolicy.address"), "");
         installs[1] = _signerInstall(
             id,
-            0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e,
+            vm.parseJsonAddress(manifest, ".contracts.webAuthnSigner.address"),
             abi.encode(
                 uint256(1), uint256(2), bytes32(0x1111111111111111111111111111111111111111111111111111111111111111)
             )

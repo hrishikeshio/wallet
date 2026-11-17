@@ -436,13 +436,15 @@ contract DeviceSignInProofTest is KernelV4Harness {
     function testTheWalletSdksSignInProofEncodingIsTheOneTheVerifiersTake() public view {
         address owner = 0xF4C73cdf36dC04Acc9c37320D67d7b92505c9c7F;
         bytes4 id = 0xf2fd7058;
+        string memory manifest = vm.readFile("deployments/addresses.json");
         address[] memory owners = new address[](1);
         uint24[] memory weights = new uint24[](1);
         owners[0] = address(uint160(uint256(keccak256(abi.encode(uint256(3), uint256(4))))));
         weights[0] = 1;
         KernelInstall[] memory creation = new KernelInstall[](1);
         creation[0] = _rootInstall(
-            0x6d205EF44Bc9DDB0242d32C042EeD14E74332355, abi.encode(owners, weights, uint24(1), bytes32(0))
+            vm.parseJsonAddress(manifest, ".contracts.weightedValidator.address"),
+            abi.encode(owners, weights, uint24(1), bytes32(0))
         );
         // The SDK derives the account's address as KernelFactory does.
         assertEq(_accountAddress(creation, 0), owner);
@@ -450,10 +452,10 @@ contract DeviceSignInProofTest is KernelV4Harness {
         Approval memory approval;
         approval.nonce = uint256(_approvalKey(id)) << 64;
         approval.installs = new KernelInstall[](2);
-        approval.installs[0] = _policyInstall(id, 0x7d4cC5f77a17cC3efD5BEefD798465820638295f, "");
+        approval.installs[0] = _policyInstall(id, vm.parseJsonAddress(manifest, ".contracts.devicePolicy.address"), "");
         approval.installs[1] = _signerInstall(
             id,
-            0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e,
+            vm.parseJsonAddress(manifest, ".contracts.webAuthnSigner.address"),
             abi.encode(
                 uint256(1), uint256(2), bytes32(0x1111111111111111111111111111111111111111111111111111111111111111)
             )
@@ -463,8 +465,11 @@ contract DeviceSignInProofTest is KernelV4Harness {
             abi.encodePacked(bytes1(0x02), id, _permissionSignature(1, _placeholderAssertion(0xbb, "grant", 7, 8)));
 
         // Through the helper: the creation and the hand-in, compressed.
-        bytes memory throughHelper =
-            _wrap(0x2A0937A0b159B78E0c28944d98a96685882E9c40, _compressedFor(creation, 0, approval), signature);
+        bytes memory throughHelper = _wrap(
+            vm.parseJsonAddress(manifest, ".contracts.erc6492BootstrapFactory.address"),
+            _compressedFor(creation, 0, approval),
+            signature
+        );
         assertEq(throughHelper.length, 1216);
         assertEq(keccak256(throughHelper), 0xebe54ca2172242049bcae185a35c8f87fd4f7426977fcb872449c079aa5a2bee);
 
