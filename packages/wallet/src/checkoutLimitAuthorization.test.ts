@@ -3,18 +3,25 @@ import { P256, PublicKey, WebAuthnP256 } from "ox"
 import {
   createPublicClient,
   custom,
+  decodeFunctionData,
   encodeFunctionResult,
   type Hex,
-  hashTypedData
+  hashTypedData,
+  multicall3Abi
 } from "viem"
 import { base } from "viem/chains"
-import { encodeSliceWalletWebAuthnAssertion } from "./p256"
 import { verifySliceWalletPermissionAuthorization } from "./protocol/authorization"
+import { sliceWalletKernelAddresses } from "./protocol/constants"
 import { createSliceCheckoutPolicyDescriptor } from "./protocol/execution/commerce/policies"
 import { prepareSliceWalletExecutionGrant } from "./protocol/execution/grant"
 import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import { buildSliceWalletPermissionEnableTypedData } from "./protocol/permission"
-import { sliceWalletWeightedValidatorAbi } from "./protocol/weightedRoot"
+import {
+  encodeSliceWalletPasskeyApproval,
+  getSliceWalletRootApprovalHash,
+  getSliceWalletRootConfigurationHash,
+  sliceWalletWeightedValidatorAbi
+} from "./protocol/weightedRoot"
 
 describe("checkout limit enable authorization", () => {
   it("binds both complete limit values while the permission id stays unchanged", async () => {
@@ -25,18 +32,50 @@ describe("checkout limit enable authorization", () => {
       credentialIdHash: `0x${"22".repeat(32)}` as Hex,
       publicKey: rootPublicKey
     }
+    const configuration = getSliceWalletRootConfigurationHash({
+      publicKey: rootPublicKey,
+      salt: `0x${"55".repeat(32)}`
+    })
+    // WeightedValidator's root, read in one Multicall3 call: the root passkey
+    // alone, under `configuration`.
+    const answerRootView = (data: Hex) => {
+      const view = decodeFunctionData({
+        abi: sliceWalletWeightedValidatorAbi,
+        data
+      })
+      if (view.functionName === "weightedStorage")
+        return encodeFunctionResult({
+          abi: sliceWalletWeightedValidatorAbi,
+          functionName: "weightedStorage",
+          result: [1, 1, getSliceWalletP256SignerId(rootPublicKey)]
+        })
+      if (view.functionName === "configurationHash")
+        return encodeFunctionResult({
+          abi: sliceWalletWeightedValidatorAbi,
+          functionName: "configurationHash",
+          result: configuration
+        })
+      throw new Error(`Unexpected root view ${view.functionName}`)
+    }
     const client = createPublicClient({
       chain: base,
       transport: custom({
-        request: async ({ method }) => {
+        request: async ({ method, params }) => {
           if (method === "eth_getCode") return "0x6080604052"
-          // WeightedValidator's root: the root passkey alone.
-          if (method === "eth_call")
+          if (method === "eth_call") {
+            const { data } = params[0] as { data: Hex }
+            const decoded = decodeFunctionData({ abi: multicall3Abi, data })
+            if (decoded.functionName !== "aggregate3")
+              throw new Error("Unexpected Multicall3 call")
             return encodeFunctionResult({
-              abi: sliceWalletWeightedValidatorAbi,
-              functionName: "weightedStorage",
-              result: [1, 1, getSliceWalletP256SignerId(rootPublicKey)]
+              abi: multicall3Abi,
+              functionName: "aggregate3",
+              result: decoded.args[0].map(({ callData }) => ({
+                returnData: answerRootView(callData),
+                success: true
+              }))
             })
+          }
           throw new Error(`Unexpected method ${method}`)
         }
       })
@@ -69,23 +108,27 @@ describe("checkout limit enable authorization", () => {
       session
     })
     const origin = "https://id.slice.so"
+    // The root's approval of the enable digest, as a message's.
+    const challenge = getSliceWalletRootApprovalHash({
+      chainId: base.id,
+      configuration,
+      hash: hashTypedData(typedData),
+      validator: sliceWalletKernelAddresses.weightedValidator
+    })
     const { metadata, payload } = WebAuthnP256.getSignPayload({
-      challenge: hashTypedData(typedData),
+      challenge,
       origin,
       rpId: "id.slice.so",
       userVerification: "required"
     })
     const signature = P256.sign({ hash: true, payload, privateKey })
-    const enableSignature = encodeSliceWalletWebAuthnAssertion({
+    const enableSignature = encodeSliceWalletPasskeyApproval({
       authenticatorData: metadata.authenticatorData,
+      challenge,
       clientDataJSON: metadata.clientDataJSON,
+      publicKey: rootPublicKey,
       r: signature.r,
-      responseTypeLocation: BigInt(
-        metadata.typeIndex ??
-          metadata.clientDataJSON.indexOf('"type":"webauthn.get"')
-      ),
-      s: signature.s,
-      usePrecompiled: false
+      s: signature.s
     })
     const verify = (candidate: typeof session) =>
       verifySliceWalletPermissionAuthorization({

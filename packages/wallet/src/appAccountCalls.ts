@@ -27,7 +27,7 @@ import {
 import { verifySliceWalletP256 } from "./protocol/p256Server"
 import { isSliceWalletInfrastructureTarget } from "./protocol/walletInfrastructure"
 import type { SliceWalletPublicClient } from "./types/account"
-import type { SliceWalletGrantRevocationProof } from "./types/ceremony"
+import type { SliceWalletGrantRevocationProof } from "./types/frame"
 
 /** An app asked for a call on the account or a wallet contract it may not send. */
 export class SliceWalletAppAccountCallError extends Error {}

@@ -183,8 +183,7 @@ const defaultAcceptedSenderCode = Object.freeze(
 
 /**
  * A canonical Slice account deployment on `chainId`: the chain's Slice Staker
- * forwarding to KernelFactory a deployment whose root is the WebAuthn root
- * validator.
+ * forwarding to KernelFactory a deployment whose root is WeightedValidator.
  */
 const isCanonicalSliceWalletFactoryData = ({
   chainId,
@@ -242,7 +241,7 @@ export const sliceUserOperationPolicyDescription = [
   "The UserOperation callData must decode as a supported smart-account execution envelope.",
   "Deployment UserOperations must deploy through the chain's Slice Staker, which forwards canonical Slice account deployment data to the pinned KernelUUPS factory.",
   "Every account call must be an accepted Slice protocol action, any FundsModule or indexed slicer action, a generated Slice hook, or an ERC20 approve whose spender is the chain's ProductsModule, FundsModule, or configured paymaster.",
-  "Root-validated (passkey) UserOperations from a verified Slice Kernel sender may additionally install or remove allowlisted Kernel v4 permission modules, checkpoint the install nonce, end a device passkey's approval, write the account target's markers, rotate its WebAuthn root, cancel its own recovery timelock proposal, and burn a recovery request's nonce key.",
+  "Root-validated (passkey) UserOperations from a verified Slice Kernel sender may additionally install or remove allowlisted Kernel v4 permission modules, checkpoint the install nonce, end a device passkey's approval, write the account target's markers, rotate its root, cancel its own recovery timelock proposal, and burn a recovery request's nonce key.",
   "EIP-7702 authorizations must be chain-scoped to the request and use a configured trusted delegate contract.",
   "Batches are capped at 10 account calls, and at least one call must target a Slice protocol contract, indexed slicer contract, generated Slice hook, or accepted account administration, so approval-only batches are not accepted."
 ].join(" ")

@@ -64,7 +64,7 @@ const device: SliceKernelPermissionData = {
     {
       address: sliceWalletKernelAddresses.devicePolicy,
       data: "0x",
-      kind: "sudo"
+      kind: "device"
     }
   ],
   signer: {
@@ -80,7 +80,7 @@ const session: SliceKernelPermissionData = {
     {
       address: sliceWalletKernelAddresses.rateLimitPolicy,
       data: "0x",
-      kind: "sudo"
+      kind: "rate-limit"
     }
   ],
   signer: {

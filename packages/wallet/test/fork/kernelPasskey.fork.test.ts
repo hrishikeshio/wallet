@@ -2052,7 +2052,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     const probe = await installKernelPolicyProbe("lifecycle-probe")
     const permission = {
       id: slice(keccak256(probe), 0, 4),
-      policies: [{ address: probe, data: "0x", kind: "sudo" }],
+      policies: [{ address: probe, data: "0x", kind: "device" }],
       signer: { address: probe, data: "0x" }
     } as const
     const validationId = getKernelPermissionValidationId(permission.id)
@@ -2285,7 +2285,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
           data: window,
           kind: "timestamp"
         },
-        { address: windowProbe, data: window, kind: "sudo" }
+        { address: windowProbe, data: window, kind: "device" }
       ],
       signer: {
         account: toAccount({

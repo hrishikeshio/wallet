@@ -20,6 +20,7 @@ import {
 } from "./kernel/nonce"
 import {
   getSliceWalletP256SignerId,
+  isSliceWalletP256LowSSignature,
   normalizeSliceWalletP256Scalars
 } from "./p256Server"
 
@@ -68,23 +69,6 @@ export const sliceWalletWeightedValidatorAbi = [
     type: "function"
   }
 ] as const
-
-/** The read of whether a passkey is one of the root's owners. */
-export const getSliceWalletRootOwnerRead = ({
-  account,
-  publicKey,
-  validator
-}: {
-  account: Address
-  publicKey: Hex
-  validator: Address
-}) =>
-  ({
-    abi: sliceWalletWeightedValidatorAbi,
-    address: validator,
-    args: [getSliceWalletP256SignerId(publicKey), account],
-    functionName: "guardian"
-  }) as const
 
 /** The reads of the root's configuration: its owners' totals and its hash. */
 export const getSliceWalletRootStateReads = ({
@@ -347,7 +331,12 @@ export const compressSliceWalletP256PublicKey = (publicKey: Hex): Hex => {
   ])
 }
 
-const clientDataStart = '{"type":"webauthn.get","challenge":"'
+/**
+ * The start of a passkey assertion's client data, up to its challenge, in
+ * the standard field order the weighted modules rebuild.
+ */
+export const sliceWalletPasskeyClientDataStart =
+  '{"type":"webauthn.get","challenge":"'
 
 const toBase64Url = (bytes: Uint8Array) => {
   let binary = ""
@@ -385,7 +374,7 @@ export const encodeSliceWalletPasskeyApproval = ({
   r: bigint
   s: bigint
 }): Hex => {
-  const start = `${clientDataStart}${toBase64Url(hexToBytes(challenge))}`
+  const start = `${sliceWalletPasskeyClientDataStart}${toBase64Url(hexToBytes(challenge))}`
   if (!clientDataJSON.startsWith(start)) {
     throw new Error("The passkey assertion is not of this challenge.")
   }
@@ -402,9 +391,6 @@ export const encodeSliceWalletPasskeyApproval = ({
     bytesToHex(tail)
   ])
 }
-
-const p256Order =
-  0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
 
 /**
  * A packed passkey approval's parts (`encodeSliceWalletPasskeyApproval`):
@@ -425,9 +411,11 @@ export const decodeSliceWalletPasskeyApproval = (approval: Hex) => {
     throw new Error("Not a packed passkey approval.")
   return {
     authenticatorData: bytesToHex(bytes.slice(100, tailAt)),
-    clientDataTail: new TextDecoder("utf-8", { fatal: true }).decode(
-      bytes.slice(tailAt + 2)
-    ),
+    // Byte for byte: a leading BOM stays part of the signed tail.
+    clientDataTail: new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true
+    }).decode(bytes.slice(tailAt + 2)),
     publicKey: bytesToHex(bytes.slice(1, 34)),
     r: BigInt(bytesToHex(bytes.slice(34, 66))),
     s: BigInt(bytesToHex(bytes.slice(66, 98)))
@@ -456,13 +444,10 @@ export const verifySliceWalletPasskeyApproval = ({
     if (
       parts.publicKey.toLowerCase() !==
         compressSliceWalletP256PublicKey(publicKey).toLowerCase() ||
-      parts.r <= 0n ||
-      parts.r >= p256Order ||
-      parts.s <= 0n ||
-      parts.s > p256Order / 2n
+      !isSliceWalletP256LowSSignature(parts.r, parts.s)
     )
       return false
-    const clientDataJSON = `${clientDataStart}${toBase64Url(hexToBytes(challenge))}${parts.clientDataTail}`
+    const clientDataJSON = `${sliceWalletPasskeyClientDataStart}${toBase64Url(hexToBytes(challenge))}${parts.clientDataTail}`
     const origin = new URL(idOrigin).origin
     return WebAuthnP256.verify({
       challenge,

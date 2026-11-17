@@ -5,7 +5,10 @@ import {
   toFunctionSelector
 } from "viem"
 import { entryPoint09Abi } from "viem/account-abstraction"
-import { sliceWalletChainManifests } from "./chains"
+import {
+  sliceWalletAuthorizationContractAddresses,
+  sliceWalletChainManifests
+} from "./chains"
 import { sliceWalletKernelAddresses } from "./constants"
 
 /**
@@ -142,7 +145,9 @@ const walletContractFunctionSignatures = [
 
 /**
  * The wallet's own contracts: every contract in every chain manifest (the
- * local one included), so Kernel, EntryPoint, the Staker and every module.
+ * local one included), so Kernel, EntryPoint, the Staker and every module,
+ * and the authorization chain's revocation registry and delegation verifier,
+ * at one address on every chain.
  */
 export const sliceWalletInfrastructureAddresses: readonly Address[] = [
   ...new Map(
@@ -152,7 +157,8 @@ export const sliceWalletInfrastructureAddresses: readonly Address[] = [
           address === null ? [] : [address]
         )
       ),
-      ...Object.values(sliceWalletKernelAddresses)
+      ...Object.values(sliceWalletKernelAddresses),
+      ...Object.values(sliceWalletAuthorizationContractAddresses)
     ].map((address) => [address.toLowerCase(), address])
   ).values()
 ]

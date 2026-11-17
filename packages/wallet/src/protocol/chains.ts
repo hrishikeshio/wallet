@@ -836,6 +836,17 @@ export const sliceWalletChainManifests = Object.freeze({
   [developmentManifest.chain.id]: developmentManifest
 } as Readonly<Record<number, SliceWalletChainManifest>>)
 
+/**
+ * The authorization chain's contracts, Slice ID's revocation registry and
+ * delegation verifier, deployed beside the wallet's at one address on every
+ * chain. No wallet manifest lists them; they are the wallet's own all the
+ * same, and no app call or grant's call rule may reach them.
+ */
+export const sliceWalletAuthorizationContractAddresses = Object.freeze({
+  authorizationRevocationRegistry: "0xB2A9330825D6AabBf7Cc7004Bc0916291C3322AD",
+  delegationVerifier: "0x1414dC8A04a403aa24794e515d9b5F25ed83b44e"
+} as const)
+
 export const sliceWalletSupportedChainIds = Object.freeze(
   deployments
     .filter((deployment) => deployment.admitted)

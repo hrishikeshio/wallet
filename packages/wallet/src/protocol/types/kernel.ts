@@ -95,8 +95,8 @@ export type SliceKernelPolicy = {
     | "call"
     | "rate-limit"
     | "deny-signature"
+    | "device"
     | "slicer-registry"
-    | "sudo"
     | "timelock"
     | "timestamp"
 }

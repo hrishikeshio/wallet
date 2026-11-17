@@ -19,7 +19,7 @@ import {
   getSliceWalletAccountTargetKey,
   readSliceWalletAccountTargetMarkers
 } from "./accountTargetMarkers"
-import { verifySliceWalletRootAssertion } from "./authorization"
+import { verifySliceWalletWebAuthnAssertion } from "./authorization"
 import { sliceWalletKernelAddresses } from "./constants"
 import { getSliceWalletDevicePermissionId } from "./devicePermission"
 import { parseSliceWalletDeviceEnablingUserOperation } from "./execution/utils/sliceDeviceEnablingOperation"
@@ -759,11 +759,11 @@ export const verifySliceWalletSignedOperation = ({
         idOrigin,
         publicKey: signer.publicKey
       })
-    return verifySliceWalletRootAssertion({
-      authorizationSignature: assertion,
+    return verifySliceWalletWebAuthnAssertion({
+      assertion,
       challenge: hash,
       idOrigin,
-      rootCredential: signer
+      publicKey: signer.publicKey
     })
   } catch {
     // A signature that isn't one is nobody's.

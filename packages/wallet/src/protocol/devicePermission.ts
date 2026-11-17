@@ -115,7 +115,7 @@ export const getSliceWalletDevicePermissionData = (
     {
       address: sliceWalletKernelAddresses.devicePolicy,
       data: "0x",
-      kind: "sudo"
+      kind: "device"
     }
   ],
   signer: {

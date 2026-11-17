@@ -83,7 +83,7 @@ const recoveryCallPolicyParameter = {
 /**
  * The recovery permission's ScopedCallPolicy: the account may record a proposal
  * with TimelockPolicy's `createProposal`, and its execution may only rotate
- * the root, uninstalling and installing the WebAuthn root validator. The
+ * the root, uninstalling and installing WeightedValidator. The
  * timelock checks the proposal's id against its own and refuses a
  * `createProposal` outside the operation it validated.
  */

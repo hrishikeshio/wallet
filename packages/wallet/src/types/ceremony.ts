@@ -10,6 +10,7 @@ import type {
   SliceWalletRootSignatureRequest
 } from "./account"
 import type { SliceWalletCeremonyExtensionInput } from "./ceremonyExtension"
+import type { SliceWalletGrantRevocationProof } from "./frame"
 import type {
   SliceWalletActivePopup,
   SliceWalletCeremonyBroker,
@@ -303,15 +304,6 @@ export type SliceWalletExtensionRoute = {
   id: string
   origin: string
   version: 1
-}
-
-/**
- * A grant's own session key vouching for its revocation in the operation it
- * comes with (`getSliceWalletGrantRevocationProofMessage`): 64 bytes, `r ‖ s`.
- */
-export type SliceWalletGrantRevocationProof = {
-  permissionId: Hex
-  signature: Hex
 }
 
 export type SliceWalletCeremonyRootSignRequest = {

@@ -42,7 +42,7 @@ const descriptor = (
 })
 
 describe("normalized wallet policies", () => {
-  it("rejects a call rule CallPolicy would store outside the account's associated storage", () => {
+  it("rejects a call rule ScopedCallPolicy would store outside the account's associated storage", () => {
     const transfer = createErc20TransferCallRule({
       maximumAmount: 100n,
       recipient,

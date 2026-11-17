@@ -190,3 +190,10 @@ export const hashSliceWalletCheckoutCoSign = ({
   })
 
 export const normalizeSliceWalletP256Scalars = normalizeP256Scalars
+
+/**
+ * Whether `r` and `s` are a P-256 signature's scalars in the form the
+ * wallet's modules take: both in range, `s` in the low half.
+ */
+export const isSliceWalletP256LowSSignature = (r: bigint, s: bigint) =>
+  r > 0n && r < p256Order && s > 0n && s <= p256HalfOrder

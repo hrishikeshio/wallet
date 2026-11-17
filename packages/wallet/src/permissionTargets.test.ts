@@ -21,6 +21,7 @@ import {
 } from "./deviceValidator"
 import {
   getSliceWalletChainPolicy,
+  sliceWalletAuthorizationContractAddresses,
   sliceWalletChainManifests
 } from "./protocol/chains"
 import {
@@ -53,6 +54,8 @@ import type {
   WalletPolicyDescriptor
 } from "./protocol/types/policy"
 import {
+  isSliceWalletInfrastructureCall,
+  isSliceWalletInfrastructureTarget,
   sliceWalletInfrastructureAddresses,
   sliceWalletInfrastructureSelectors
 } from "./protocol/walletInfrastructure"
@@ -83,6 +86,12 @@ const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as Address
 const recipient = "0x1111111111111111111111111111111111111111" as Address
 const manifest = getSliceWalletChainPolicy(chainId)
 const refusal = "cannot reach the account or its wallet contracts"
+const { authorizationRevocationRegistry, delegationVerifier } =
+  sliceWalletAuthorizationContractAddresses
+/** The calls that end an account's grants or revoke one of them. */
+const revocationSelectors = ["advanceEpoch()", "revoke(bytes32)"].map(
+  (signature) => toFunctionSelector(signature)
+)
 
 type Rule = { selector: Hex; target: Address }
 
@@ -93,10 +102,10 @@ type Rule = { selector: Hex; target: Address }
  * - Recovery records its own proposal with TimelockPolicy's `createProposal`;
  *   the timelock refuses one for another permission's id, or outside the
  *   operation it validated.
- * - Recovery's execution uninstalls and installs the WebAuthn root validator:
+ * - Recovery's execution uninstalls and installs the root (WeightedValidator):
  *   that rotation is what recovery is for, and it runs only after the
  *   timelock's delay, unless the account cancels it.
- * The device permission (DevicePolicy, no CallPolicy, built by
+ * The device permission (DevicePolicy, no ScopedCallPolicy, built by
  * `createSliceWalletDeviceValidator`) is root-equivalent by design and has no
  * rules: see the device test below.
  */
@@ -199,6 +208,20 @@ describe("the wallet's infrastructure", () => {
         ).toBe(true)
       }
     }
+  })
+
+  test("names the authorization chain's contracts, which no manifest lists", () => {
+    for (const target of [authorizationRevocationRegistry, delegationVerifier])
+      expect(isSliceWalletInfrastructureTarget({ account, target })).toBe(true)
+    for (const selector of revocationSelectors)
+      expect(
+        isSliceWalletInfrastructureCall({
+          account,
+          selector,
+          target: authorizationRevocationRegistry,
+          wildcard: zeroAddress
+        })
+      ).toBe(true)
   })
 
   test("answers to every module lifecycle, Kernel management and EntryPoint function", () => {
@@ -356,6 +379,26 @@ describe("no wallet policy rule may reach the wallet", () => {
         ).toThrow(refusal)
       }
     }
+  })
+
+  test("refuses the authorization chain's contracts as targets", () => {
+    const rules: WalletPolicyCallRule[] = [
+      ...revocationSelectors.map((selector) => ({
+        parameterRules: [],
+        selector,
+        target: authorizationRevocationRegistry,
+        valueLimit: 0n
+      })),
+      createErc20TransferCallRule({
+        maximumAmount: 10n,
+        recipient,
+        token: delegationVerifier
+      })
+    ]
+    for (const rule of rules)
+      expect(() =>
+        toWalletPermissionPolicies(descriptor([rule], "management"))
+      ).toThrow(refusal)
   })
 
   test("refuses a wildcard target with a selector the wallet answers to", () => {

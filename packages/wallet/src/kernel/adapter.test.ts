@@ -291,7 +291,7 @@ describe("internal Kernel v4 adapter", () => {
     const permissionSigner = privateKeyToAccount(`0x${"55".repeat(32)}`)
     const permission = {
       id: "0x12345678",
-      policies: [{ address: target, data: "0x", kind: "sudo" }],
+      policies: [{ address: target, data: "0x", kind: "device" }],
       signer: {
         account: permissionSigner,
         address: permissionSigner.address,

@@ -466,8 +466,8 @@ const isAcceptedRotationPermissionCall = ({
 
 /**
  * What a recovery may propose, and so what its execution runs: the rotation
- * of the WebAuthn root and nothing else, as the recovery permission's
- * CallPolicy bounds it.
+ * of the root (WeightedValidator) and nothing else, as the recovery
+ * permission's ScopedCallPolicy bounds it.
  */
 export const isAcceptedSliceRecoveryExecutionCalls = (
   calls: readonly SliceSmartAccountCall[]
@@ -515,10 +515,11 @@ export const isAcceptedSliceRecoveryProposalCall = (
 
 /**
  * Whether a call may run in Kernel's replayable mode, signed once for every
- * chain: rotating the WebAuthn root, installing or removing a recovery or
- * device permission, cancelling the account's own recovery proposal,
- * burning a recovery request's key, ending a device's approval, or writing
- * the account target's two markers. Every other call stays chain-bound.
+ * chain: rotating the root (WeightedValidator), installing or removing a
+ * recovery or device permission, cancelling the account's own recovery
+ * proposal, burning a recovery request's key, ending a device's approval, or
+ * writing the account target's two markers. Every other call stays
+ * chain-bound.
  */
 export const isAcceptedSliceRotationCall = (
   call: SliceSmartAccountCall,

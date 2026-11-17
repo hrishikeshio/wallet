@@ -5,7 +5,8 @@ import {
   bytesToHex,
   encodeFunctionData,
   type Hex,
-  hexToBytes
+  hexToBytes,
+  parseAbi
 } from "viem"
 import {
   assertSliceWalletAppAccountCalls,
@@ -13,7 +14,10 @@ import {
   readSliceWalletGrantRevocation,
   SliceWalletAppAccountCallError
 } from "./appAccountCalls"
-import { sliceWalletKernelAddresses } from "./protocol/index"
+import {
+  sliceWalletAuthorizationContractAddresses,
+  sliceWalletKernelAddresses
+} from "./protocol/index"
 import {
   encodeKernelPermissionUninstallCalls,
   getKernelPermissionInstalls,
@@ -298,6 +302,42 @@ describe("an app's calls on the account", () => {
         value: 0n
       },
       { data: "0x", to: sliceWalletKernelAddresses.timelockPolicy, value: 0n }
+    ]
+    for (const call of calls) {
+      expect(
+        readSliceWalletGrantRevocation({ account, calls: [call] })
+      ).toBeNull()
+      await refused(check(await operation([call]), setup))
+    }
+  })
+
+  test("refuse calls on the authorization chain's contracts: signing every app out, or revoking another app's grant", async () => {
+    const setup = chain([grant], {})
+    const registry = parseAbi([
+      "function advanceEpoch()",
+      "function revoke(bytes32 id)"
+    ])
+    const { authorizationRevocationRegistry, delegationVerifier } =
+      sliceWalletAuthorizationContractAddresses
+    const calls: readonly Call[] = [
+      {
+        data: encodeFunctionData({
+          abi: registry,
+          functionName: "advanceEpoch"
+        }),
+        to: authorizationRevocationRegistry,
+        value: 0n
+      },
+      {
+        data: encodeFunctionData({
+          abi: registry,
+          args: [`0x${"12".repeat(32)}`],
+          functionName: "revoke"
+        }),
+        to: authorizationRevocationRegistry,
+        value: 0n
+      },
+      { data: "0x", to: delegationVerifier, value: 0n }
     ]
     for (const call of calls) {
       expect(

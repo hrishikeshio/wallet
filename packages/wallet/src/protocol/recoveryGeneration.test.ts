@@ -51,7 +51,7 @@ type Chain = {
   deployed?: boolean
   /** Generations Kernel holds. */
   installed?: readonly number[]
-  /** CallPolicy's status by generation: 1 live, 2 removed. */
+  /** ScopedCallPolicy's status by generation: 1 live, 2 removed. */
   policy?: Readonly<Record<number, number>>
   /** Generations the guardians' signer still keeps guardians for. */
   signer?: readonly number[]
@@ -234,7 +234,7 @@ describe("where a recovery's generations stand on a chain", () => {
   it("reads every generation in one call: held, never used, or used up", async () => {
     const { calls, states } = await read({
       installed: [2],
-      // 0 was removed; 1's removal never reached CallPolicy; 2 is held.
+      // 0 was removed; 1's removal never reached ScopedCallPolicy; 2 is held.
       policy: { 0: 2, 1: 1, 2: 1 },
       // 3's guardians and 4's timelock outlived a removal that failed.
       signer: [2, 3],

@@ -1,14 +1,21 @@
 import { describe, expect, it } from "bun:test"
 import {
   type Address,
+  concat,
   createPublicClient,
   custom,
-  encodeAbiParameters,
+  decodeFunctionData,
   encodeErrorResult,
   encodeFunctionResult,
   type Hex,
+  isAddressEqual,
+  multicall3Abi,
+  numberToHex,
   RpcRequestError,
-  zeroAddress
+  stringToHex,
+  toHex,
+  zeroAddress,
+  zeroHash
 } from "viem"
 import { base } from "viem/chains"
 import {
@@ -19,40 +26,102 @@ import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians
 } from "./protocol/index"
+import {
+  getKernelReplayableRootNonceKey,
+  getKernelRootNonceKey
+} from "./protocol/kernel/nonce"
 import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import {
-  decodeSliceWalletWebAuthnAssertion,
   predictSliceWalletKernelAccountAddress,
   sliceWalletKernelAddresses,
   verifySliceWalletRootAuthorization
 } from "./protocol/server"
-import { sliceWalletWeightedValidatorAbi } from "./protocol/weightedRoot"
+import {
+  decodeSliceWalletPasskeyApproval,
+  getSliceWalletRootApprovalHash,
+  getSliceWalletRootConfigurationHash,
+  sliceWalletRootCreationSalt,
+  sliceWalletWeightedValidatorAbi
+} from "./protocol/weightedRoot"
 import { createSliceWalletRegisteredKernelAccount } from "./rootValidator"
+import { signTestPasskeyApproval } from "./test/passkeyApproval"
 
 const account = "0x7100000000000000000000000000000000000001" as Address
 const credentialIdHash = `0x${"11".repeat(32)}` as Hex
 const challenge = `0x${"22".repeat(32)}` as Hex
+const idOrigin = "https://id.slice.so"
 const p256Order =
   0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
+/** A root's salt after a change: every approval binds it. */
+const changedSalt = `0x${"33".repeat(32)}` as Hex
+const chainBoundNonce = (getKernelRootNonceKey() << 64n) | 3n
+const replayableNonce = (getKernelReplayableRootNonceKey() << 64n) | 3n
 
-/** A chain whose WeightedValidator root, for `account` alone, is `publicKey`'s passkey. */
-const createInstalledRootClient = (publicKey: Hex) =>
+/** The answer to one view of WeightedValidator's, where `account` alone holds `publicKey`'s root under `configuration`. */
+const answerRootView = (
+  data: Hex,
+  { configuration, publicKey }: { configuration: Hex; publicKey: Hex }
+) => {
+  const view = decodeFunctionData({
+    abi: sliceWalletWeightedValidatorAbi,
+    data
+  })
+  const installed =
+    view.functionName !== "guardian" && isAddressEqual(view.args[0], account)
+  if (view.functionName === "weightedStorage")
+    return encodeFunctionResult({
+      abi: sliceWalletWeightedValidatorAbi,
+      functionName: "weightedStorage",
+      result: installed
+        ? [1, 1, getSliceWalletP256SignerId(publicKey)]
+        : [0, 0, zeroAddress]
+    })
+  if (view.functionName === "configurationHash")
+    return encodeFunctionResult({
+      abi: sliceWalletWeightedValidatorAbi,
+      functionName: "configurationHash",
+      result: installed ? configuration : zeroHash
+    })
+  throw new Error(`Unexpected root view: ${view.functionName}.`)
+}
+
+/**
+ * A chain whose WeightedValidator root, for `account` alone, is
+ * `publicKey`'s passkey under `configuration`. Its client names no chain, as
+ * the registry builds it: the manifest names the chain's Multicall3.
+ */
+const createInstalledRootClient = (root: {
+  configuration: Hex
+  publicKey: Hex
+}) =>
   createPublicClient({
-    chain: base,
     transport: custom({
       request: async ({ method, params }) => {
         if (method === "eth_getCode") return "0x01"
         if (method === "eth_call") {
-          const call = params[0]
-          const controlsRequestedAccount = call.data
-            ?.toLowerCase()
-            .endsWith(account.slice(2).toLowerCase())
+          const { data, to } = params[0] as { data: Hex; to: Address }
+          if (!isAddressEqual(to, base.contracts.multicall3.address))
+            throw new Error(`Unexpected eth_call to ${to}.`)
+          const decoded = decodeFunctionData({ abi: multicall3Abi, data })
+          if (decoded.functionName !== "aggregate3")
+            throw new Error(`Unexpected Multicall3 call.`)
+          const [calls] = decoded.args
           return encodeFunctionResult({
-            abi: sliceWalletWeightedValidatorAbi,
-            functionName: "weightedStorage",
-            result: controlsRequestedAccount
-              ? [1, 1, getSliceWalletP256SignerId(publicKey)]
-              : [0, 0, zeroAddress]
+            abi: multicall3Abi,
+            functionName: "aggregate3",
+            result: calls.map(({ callData, target }) => {
+              if (
+                !isAddressEqual(
+                  target,
+                  sliceWalletKernelAddresses.weightedValidator
+                )
+              )
+                throw new Error(`Unexpected read of ${target}.`)
+              return {
+                returnData: answerRootView(callData, root),
+                success: true
+              }
+            })
           })
         }
         throw new Error(`Unexpected RPC method: ${method}`)
@@ -60,47 +129,83 @@ const createInstalledRootClient = (publicKey: Hex) =>
     })
   })
 
-describe("Slice Wallet root authorization", () => {
-  it("accepts the installed WebAuthn root and rejects substituted bindings", async () => {
-    const key = await generateSliceWalletP256KeyPair()
-    const client = createInstalledRootClient(key.publicKeyHex)
-    const authorizationSignature =
-      await encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: base.id,
-        challenge,
-        key: key.privateKey,
-        origin: "https://id.slice.so",
-        rpId: "id.slice.so"
-      })
-    const input = {
-      account,
-      accountIndex: 0,
-      authorizationSignature,
+/** The root's approval of `hash`, as Slice ID's root signer makes it. */
+const approve = ({
+  configuration,
+  hash = challenge,
+  key,
+  nonce,
+  publicKey
+}: {
+  configuration: Hex
+  hash?: Hex
+  key: CryptoKey
+  nonce?: bigint
+  publicKey: Hex
+}) =>
+  signTestPasskeyApproval({
+    challenge: getSliceWalletRootApprovalHash({
       chainId: base.id,
-      challenge,
-      client,
-      idOrigin: "https://id.slice.so",
-      rootCredential: {
-        credentialIdHash,
-        publicKey: key.publicKeyHex
-      }
-    } as const
-    await expect(verifySliceWalletRootAuthorization(input)).resolves.toBe(true)
+      configuration,
+      hash,
+      ...(nonce === undefined ? {} : { nonce }),
+      validator: sliceWalletKernelAddresses.weightedValidator
+    }),
+    key,
+    publicKey
+  })
+
+const installedRoot = async () => {
+  const key = await generateSliceWalletP256KeyPair()
+  const configuration = getSliceWalletRootConfigurationHash({
+    publicKey: key.publicKeyHex,
+    salt: changedSalt
+  })
+  const client = createInstalledRootClient({
+    configuration,
+    publicKey: key.publicKeyHex
+  })
+  const input = {
+    account,
+    accountIndex: 0,
+    chainId: base.id,
+    challenge,
+    client,
+    idOrigin,
+    rootCredential: { credentialIdHash, publicKey: key.publicKeyHex }
+  } as const
+  return { configuration, input, key }
+}
+
+describe("Slice Wallet root authorization", () => {
+  it("accepts the installed root's approval of a message and refuses substituted bindings", async () => {
+    const { configuration, input, key } = await installedRoot()
+    const authorizationSignature = await approve({
+      configuration,
+      key: key.privateKey,
+      publicKey: key.publicKeyHex
+    })
+    const signed = { ...input, authorizationSignature }
+    await expect(verifySliceWalletRootAuthorization(signed)).resolves.toBe(true)
     await expect(
       verifySliceWalletRootAuthorization({
-        ...input,
-        challenge: `0x${"33".repeat(32)}`
+        ...signed,
+        challenge: `0x${"44".repeat(32)}`
       })
     ).resolves.toBe(false)
     await expect(
       verifySliceWalletRootAuthorization({
-        ...input,
+        ...signed,
         idOrigin: "https://wrong.slice.so"
       })
     ).resolves.toBe(false)
+    // A message's approval is no operation's.
+    await expect(
+      verifySliceWalletRootAuthorization({ ...signed, nonce: chainBoundNonce })
+    ).resolves.toBe(false)
     await expect(
       verifySliceWalletRootAuthorization({
-        ...input,
+        ...signed,
         account: "0x7100000000000000000000000000000000000002"
       })
     ).rejects.toThrow("current root")
@@ -108,7 +213,7 @@ describe("Slice Wallet root authorization", () => {
     const substituted = await generateSliceWalletP256KeyPair()
     await expect(
       verifySliceWalletRootAuthorization({
-        ...input,
+        ...signed,
         rootCredential: {
           credentialIdHash,
           publicKey: substituted.publicKeyHex
@@ -117,7 +222,86 @@ describe("Slice Wallet root authorization", () => {
     ).rejects.toThrow("current root")
   })
 
-  it("accepts a canonical counterfactual root and rejects the wrong account", async () => {
+  it("refuses the same passkey's approval under another configuration, and its bare WebAuthn assertion", async () => {
+    const { input, key } = await installedRoot()
+    for (const salt of [sliceWalletRootCreationSalt, `0x${"55".repeat(32)}`]) {
+      const authorizationSignature = await approve({
+        configuration: getSliceWalletRootConfigurationHash({
+          publicKey: key.publicKeyHex,
+          salt: salt as Hex
+        }),
+        key: key.privateKey,
+        publicKey: key.publicKeyHex
+      })
+      await expect(
+        verifySliceWalletRootAuthorization({ ...input, authorizationSignature })
+      ).resolves.toBe(false)
+    }
+    // The retired root's encoding: an ABI WebAuthn assertion of the raw hash.
+    const assertion = await encodeSliceWalletSyntheticWebAuthnSignature({
+      chainId: base.id,
+      challenge,
+      key: key.privateKey,
+      origin: idOrigin,
+      rpId: "id.slice.so"
+    })
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        authorizationSignature: assertion
+      })
+    ).resolves.toBe(false)
+  })
+
+  it("accepts an operation's approval only for its nonce's form", async () => {
+    const { configuration, input, key } = await installedRoot()
+    const operation = {
+      configuration,
+      key: key.privateKey,
+      publicKey: key.publicKeyHex
+    }
+    const chainBound = await approve({ ...operation, nonce: chainBoundNonce })
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        authorizationSignature: chainBound,
+        nonce: chainBoundNonce
+      })
+    ).resolves.toBe(true)
+    // Offered as a message's, or for a replayable nonce.
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        authorizationSignature: chainBound
+      })
+    ).resolves.toBe(false)
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        authorizationSignature: chainBound,
+        nonce: replayableNonce
+      })
+    ).resolves.toBe(false)
+
+    // A replayable approval names no chain: it is no chain-bound one.
+    const replayable = await approve({ ...operation, nonce: replayableNonce })
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        authorizationSignature: replayable,
+        nonce: replayableNonce
+      })
+    ).resolves.toBe(true)
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        authorizationSignature: replayable,
+        nonce: chainBoundNonce
+      })
+    ).resolves.toBe(false)
+  })
+
+  it("accepts a canonical counterfactual root under its creation configuration and refuses the wrong account", async () => {
     const key = await generateSliceWalletP256KeyPair()
     const rootCredential = {
       credentialIdHash,
@@ -178,80 +362,74 @@ describe("Slice Wallet root authorization", () => {
     ) {
       throw new Error("Counterfactual factory arguments are missing.")
     }
-    const authorizationSignature =
-      await encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: base.id,
-        challenge,
-        key: key.privateKey,
-        origin: "https://id.slice.so",
-        rpId: "id.slice.so"
-      })
     const input = {
       account: predictedAccount,
       accountIndex: 2,
       accountFactory: factoryArgs.factory,
       accountFactoryData: factoryArgs.factoryData,
-      authorizationSignature,
       chainId: base.id,
       challenge,
       client,
-      idOrigin: "https://id.slice.so",
+      idOrigin,
       rootCredential
     } as const
+    const underSalt = (salt: Hex) =>
+      approve({
+        configuration: getSliceWalletRootConfigurationHash({
+          publicKey: key.publicKeyHex,
+          salt
+        }),
+        key: key.privateKey,
+        publicKey: key.publicKeyHex
+      })
 
-    await expect(verifySliceWalletRootAuthorization(input)).resolves.toBe(true)
+    const created = await underSalt(sliceWalletRootCreationSalt)
     await expect(
       verifySliceWalletRootAuthorization({
         ...input,
-        account: account
+        authorizationSignature: created
+      })
+    ).resolves.toBe(true)
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        authorizationSignature: await underSalt(changedSalt)
+      })
+    ).resolves.toBe(false)
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        account,
+        authorizationSignature: created
       })
     ).rejects.toThrow("derive")
   })
 
-  it("rejects high-s WebAuthn assertions before cryptographic verification", async () => {
-    const key = await generateSliceWalletP256KeyPair()
-    const client = createInstalledRootClient(key.publicKeyHex)
-    const encoded = await encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId: base.id,
-      challenge,
-      key: key.privateKey,
-      origin: "https://id.slice.so",
-      rpId: "id.slice.so"
-    })
-    const assertion = decodeSliceWalletWebAuthnAssertion(encoded)
-    const highS = encodeAbiParameters(
-      [
-        { type: "bytes" },
-        { type: "string" },
-        { type: "uint256" },
-        { type: "uint256" },
-        { type: "uint256" },
-        { type: "bool" }
-      ],
-      [
-        assertion.authenticatorData,
-        assertion.clientDataJSON,
-        assertion.responseTypeLocation,
-        assertion.r,
-        p256Order - assertion.s,
-        assertion.usePrecompiled
-      ]
+  it("refuses a high-s approval", async () => {
+    const { configuration, input, key } = await installedRoot()
+    const approval = decodeSliceWalletPasskeyApproval(
+      await approve({
+        configuration,
+        key: key.privateKey,
+        publicKey: key.publicKeyHex
+      })
     )
+    const tail = stringToHex(approval.clientDataTail)
+    const highS = concat([
+      "0x01",
+      approval.publicKey,
+      toHex(approval.r, { size: 32 }),
+      toHex(p256Order - approval.s, { size: 32 }),
+      numberToHex((approval.authenticatorData.length - 2) / 2, { size: 2 }),
+      approval.authenticatorData,
+      numberToHex((tail.length - 2) / 2, { size: 2 }),
+      tail
+    ])
     await expect(
       verifySliceWalletRootAuthorization({
-        account,
-        accountIndex: 0,
-        authorizationSignature: highS,
-        chainId: base.id,
-        challenge,
-        client,
-        idOrigin: "https://id.slice.so",
-        rootCredential: {
-          credentialIdHash,
-          publicKey: key.publicKeyHex
-        }
+        ...input,
+        authorizationSignature: highS
       })
     ).resolves.toBe(false)
-    expect(sliceWalletKernelAddresses.weightedValidator).toMatch(/^0x/)
   })
 })

@@ -30,7 +30,7 @@ import {
   generateSliceWalletP256KeyPair
 } from "./p256"
 import { parseSliceWalletAccountSignature } from "./protocol/accountSignature"
-import { verifySliceWalletRootAssertion } from "./protocol/authorization"
+import { verifySliceWalletWebAuthnAssertion } from "./protocol/authorization"
 import { sliceWalletKernelAddresses } from "./protocol/constants"
 import {
   getSliceWalletDeviceInstallNonceKey,
@@ -248,11 +248,11 @@ describe("a device passkey's account", () => {
       })
     ])
     expect(
-      verifySliceWalletRootAssertion({
-        authorizationSignature: assertion as Hex,
+      verifySliceWalletWebAuthnAssertion({
+        assertion: assertion as Hex,
         challenge: fixture.signed[0] as Hex,
         idOrigin,
-        rootCredential: fixture.credential
+        publicKey: fixture.credential.publicKey
       })
     ).toBe(true)
     expect(await deviceAccount.getFactoryArgs()).toEqual({
@@ -308,11 +308,11 @@ describe("a device passkey's account", () => {
     ])
     expect(envelope.policySignature).toBe("0x")
     expect(
-      verifySliceWalletRootAssertion({
-        authorizationSignature: envelope.signerSignature as Hex,
+      verifySliceWalletWebAuthnAssertion({
+        assertion: envelope.signerSignature as Hex,
         challenge: fixture.signed[0] as Hex,
         idOrigin,
-        rootCredential: fixture.credential
+        publicKey: fixture.credential.publicKey
       })
     ).toBe(true)
     // A paymaster's fields are part of that hash like any other.
@@ -576,11 +576,11 @@ describe("a device passkey's signature for the account", () => {
     )
     expect(policySignature).toBe("0x")
     expect(
-      verifySliceWalletRootAssertion({
-        authorizationSignature: assertion as Hex,
+      verifySliceWalletWebAuthnAssertion({
+        assertion: assertion as Hex,
         challenge: challenge as Hex,
         idOrigin,
-        rootCredential: fixture.credential
+        publicKey: fixture.credential.publicKey
       })
     ).toBe(true)
   }

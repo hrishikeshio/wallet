@@ -64,6 +64,19 @@ const authorizationChainContractNames = new Set([
 ])
 const isWalletContract = ([name]: readonly [string, unknown]) =>
   !authorizationChainContractNames.has(name)
+// Their addresses, one on every chain, are emitted on their own: the wallet
+// refuses app calls to them all the same (`sliceWalletInfrastructureAddresses`).
+const authorizationContractAddresses = Object.fromEntries(
+  [...authorizationChainContractNames].map((name) => {
+    const contract = (
+      deployments.contracts as Partial<Record<string, { address: string }>>
+    )[name]
+    if (contract === undefined) {
+      throw new Error(`Missing deployment facts for ${name}.`)
+    }
+    return [name, contract.address]
+  })
+)
 // The Staker's salt is a deployment input, not a manifest fact.
 const { salt: _stakerSalt, ...sliceStaker } = deployments.contracts.sliceStaker
 const walletContracts = Object.fromEntries(
@@ -330,6 +343,14 @@ export const sliceWalletChainManifests = Object.freeze({
   ...productionManifests,
   [developmentManifest.chain.id]: developmentManifest
 } as Readonly<Record<number, SliceWalletChainManifest>>)
+
+/**
+ * The authorization chain's contracts, Slice ID's revocation registry and
+ * delegation verifier, deployed beside the wallet's at one address on every
+ * chain. No wallet manifest lists them; they are the wallet's own all the
+ * same, and no app call or grant's call rule may reach them.
+ */
+export const sliceWalletAuthorizationContractAddresses = Object.freeze(${JSON.stringify(authorizationContractAddresses, null, 2)} as const)
 
 export const sliceWalletSupportedChainIds = Object.freeze(
   deployments

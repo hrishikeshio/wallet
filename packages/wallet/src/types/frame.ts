@@ -9,7 +9,6 @@ import type {
   WalletGrantKind
 } from "../protocol/index"
 import type { WalletCall, WalletPolicyDescriptor } from "../protocol/policy"
-import type { SliceWalletGrantRevocationProof } from "./ceremony"
 
 /** Frame-internal record. It must never cross the parent protocol. */
 export type SliceWalletStoredSession = {
@@ -268,6 +267,15 @@ export type SliceWalletFrameRequest =
       }
       version: 1
     }
+
+/**
+ * A grant's own session key vouching for its revocation in the operation it
+ * comes with (`getSliceWalletGrantRevocationProofMessage`): 64 bytes, `r ‖ s`.
+ */
+export type SliceWalletGrantRevocationProof = {
+  permissionId: Hex
+  signature: Hex
+}
 
 export type SliceWalletUnsignedUserOperation = {
   callData: Hex

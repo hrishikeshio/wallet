@@ -13,7 +13,8 @@ import {
   multicall3Abi,
   stringToBytes,
   toHex,
-  zeroAddress
+  zeroAddress,
+  zeroHash
 } from "viem"
 import { getCode } from "viem/actions"
 import {
@@ -25,11 +26,7 @@ import {
   SliceWalletExecutionRequestError
 } from "./execution/commerce/execution"
 import { parseSliceWalletFrameRequest } from "./frame/protocol"
-import {
-  encodeSliceWalletWebAuthnAssertion,
-  generateSliceWalletP256KeyPair,
-  signSliceWalletP256
-} from "./p256"
+import { generateSliceWalletP256KeyPair, signSliceWalletP256 } from "./p256"
 import {
   deriveSliceWalletRecoveryBootstrap,
   predictSliceWalletKernelAccountAddressFromInitConfig
@@ -52,10 +49,19 @@ import { buildSliceWalletPermissionEnableTypedData } from "./protocol/permission
 import { getWalletPermissionId } from "./protocol/policy"
 import { createSliceWalletRecoveryKeyGuardians } from "./protocol/recovery"
 import type { SliceWalletPermissionAuthorization } from "./protocol/types/frame"
-import { sliceWalletWeightedValidatorAbi } from "./protocol/weightedRoot"
+import {
+  encodeSliceWalletPasskeyApproval,
+  getSliceWalletRootApprovalHash,
+  getSliceWalletRootConfigurationHash,
+  sliceWalletWeightedValidatorAbi,
+  toSliceWalletRootConfiguration
+} from "./protocol/weightedRoot"
 import { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 import { getSliceWalletCredentialIdHash } from "./registry"
-import { createSliceWalletRegisteredKernelAccount } from "./rootValidator"
+import {
+  createSliceWalletRegisteredKernelAccount,
+  getSliceWalletRoot
+} from "./rootValidator"
 import type { SliceWalletRegistryCredential } from "./types/registry"
 
 // Slice ID in development serves every ceremony from https://localhost:3003,
@@ -71,6 +77,8 @@ const deployedCode = "0x6080604052" as Hex
 
 type ChainState = {
   account: Address
+  /** The installed root's configuration hash, where the account has code. */
+  configuration: Hex
   deployed: boolean
   kernelNonce: bigint
   root: { x: bigint; y: bigint }
@@ -83,11 +91,17 @@ const answerCall = (state: ChainState, to: Address, data: Hex): Hex => {
       abi: sliceWalletWeightedValidatorAbi,
       data
     })
-    if (view.functionName !== "weightedStorage")
+    if (view.functionName === "guardian")
       throw new Error(`Unexpected root view: ${view.functionName}.`)
     const [kernel] = view.args
     // The root passkey holds WeightedValidator alone where it is installed.
     const installed = state.deployed && isAddressEqual(kernel, state.account)
+    if (view.functionName === "configurationHash")
+      return encodeFunctionResult({
+        abi: sliceWalletWeightedValidatorAbi,
+        functionName: "configurationHash",
+        result: installed ? state.configuration : zeroHash
+      })
     return encodeFunctionResult({
       abi: sliceWalletWeightedValidatorAbi,
       functionName: "weightedStorage",
@@ -177,7 +191,8 @@ const createSoftwarePasskey = () => {
   return {
     credentialId,
     publicKey,
-    sign: ({ challenge, origin }: { challenge: Hex; origin: string }) => {
+    /** apps/id/lib/rootSigner.ts `signSliceIdRootApproval`, past the prompt. */
+    approve: ({ challenge, origin }: { challenge: Hex; origin: string }) => {
       const { metadata, payload } = WebAuthnP256.getSignPayload({
         challenge,
         origin,
@@ -186,17 +201,14 @@ const createSoftwarePasskey = () => {
         userVerification: "required"
       })
       const signature = P256.sign({ hash: true, payload, privateKey })
-      // apps/id/lib/rootSigner.ts encodeSliceIdRootAssertion
-      return encodeSliceWalletWebAuthnAssertion({
+      // apps/id/lib/rootSigner.ts encodeSliceIdRootApproval
+      return encodeSliceWalletPasskeyApproval({
         authenticatorData: metadata.authenticatorData,
+        challenge,
         clientDataJSON: metadata.clientDataJSON,
+        publicKey,
         r: signature.r,
-        responseTypeLocation: BigInt(
-          metadata.typeIndex ??
-            metadata.clientDataJSON.lastIndexOf('"type":"webauthn.get"')
-        ),
-        s: signature.s,
-        usePrecompiled: false
+        s: signature.s
       })
     }
   }
@@ -248,6 +260,11 @@ const createWallet = async ({
   const { x, y } = PublicKey.fromHex(passkey.publicKey)
   const state: ChainState = {
     account: bootstrap.account,
+    // A deployed root has changed once: its salt is no longer the creation's.
+    configuration: getSliceWalletRootConfigurationHash({
+      publicKey: passkey.publicKey,
+      salt: `0x${"77".repeat(32)}`
+    }),
     deployed: lineage === "deployed",
     kernelNonce: lineage === "deployed" ? 3n : 0n,
     root: { x, y }
@@ -303,6 +320,7 @@ const createFrameCheckoutSession = async ({
  */
 const authorizeLikeSliceId = async ({
   chainId,
+  configuration: signedConfiguration,
   frame,
   idOrigin,
   passkey,
@@ -310,6 +328,8 @@ const authorizeLikeSliceId = async ({
   state
 }: Awaited<ReturnType<typeof createWallet>> & {
   chainId: number
+  /** The configuration the root signs under, when not the chain's. */
+  configuration?: Hex
   frame: Awaited<ReturnType<typeof createFrameCheckoutSession>>
   idOrigin: string
 }) => {
@@ -353,10 +373,26 @@ const authorizeLikeSliceId = async ({
     client,
     session
   })
-  const enableSignature = passkey.sign({
-    challenge: hashTypedData(
-      enableTypedData as Parameters<typeof hashTypedData>[0]
-    ),
+  // apps/id/lib/rootAuthority.ts resolveSliceIdRootAuthority reads the
+  // root's configuration with the root itself (its creation's without code),
+  // and its root signer wraps the enable digest as a message.
+  const configuration =
+    signedConfiguration ??
+    toSliceWalletRootConfiguration({
+      publicKey: credential.publicKey,
+      read: (
+        await getSliceWalletRoot({ account: session.account, chainId, client })
+      ).configuration
+    })
+  const enableSignature = passkey.approve({
+    challenge: getSliceWalletRootApprovalHash({
+      chainId,
+      configuration,
+      hash: hashTypedData(
+        enableTypedData as Parameters<typeof hashTypedData>[0]
+      ),
+      validator: sliceWalletKernelAddresses.weightedValidator
+    }),
     origin: idOrigin
   })
   const factoryArgs = deployed
@@ -593,7 +629,40 @@ describe("Slice ID checkout permission enable authorization", () => {
     }
   }
 
-  it("rejects a root assertion made for another Slice ID origin", async () => {
+  it("rejects an enable approval under a configuration the chain no longer holds", async () => {
+    const chainId = 31337
+    const wallet = await createWallet({ chainId, lineage: "deployed" })
+    const frame = await createFrameCheckoutSession({
+      account: wallet.state.account,
+      chainId
+    })
+    const authorization = await authorizeLikeSliceId({
+      ...wallet,
+      chainId,
+      // The creation's root, which the root's change replaced.
+      configuration: toSliceWalletRootConfiguration({
+        publicKey: wallet.registry.publicKey,
+        read: zeroHash
+      }),
+      frame,
+      idOrigin: localIdOrigin
+    })
+
+    const { outcome, registration } = await registerThroughApi({
+      authorization,
+      client: createChainClient(chainId, wallet.state),
+      idOrigin: localIdOrigin
+    })
+
+    expect(outcome).toMatchObject({
+      cause: "false",
+      error: "bad_signature",
+      status: 401
+    })
+    expect(registration).toBeInstanceOf(SliceWalletExecutionRequestError)
+  })
+
+  it("rejects a root approval made for another Slice ID origin", async () => {
     const chainId = 31337
     const wallet = await createWallet({ chainId, lineage: "deployed" })
     const frame = await createFrameCheckoutSession({

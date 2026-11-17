@@ -13,7 +13,7 @@ const policy = "0x2222222222222222222222222222222222222222" as const
 const signer = privateKeyToAccount(`0x${"33".repeat(32)}`)
 const permission = {
   id: "0x12345678",
-  policies: [{ address: policy, data: "0x", kind: "sudo" }],
+  policies: [{ address: policy, data: "0x", kind: "device" }],
   signer: {
     account: signer,
     address: signer.address,
