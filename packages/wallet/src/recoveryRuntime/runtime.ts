@@ -70,6 +70,7 @@ import type {
   SliceWalletPendingRecovery,
   SliceWalletRecoveredRoot,
   SliceWalletRecoveryChain,
+  SliceWalletRecoveryChainInclusion,
   SliceWalletRecoveryChainStatus,
   SliceWalletRecoveryConfig,
   SliceWalletRecoveryLeftOutChain,
@@ -825,13 +826,18 @@ export const createSliceWalletRecoveryRuntime = async ({
       })
     )
 
-  /** Sends each chain the request's operation, under the signature for its epoch. */
+  /**
+   * Sends each chain the request's operation, under the signature for its
+   * epoch. Answers the chains it ran on with the block that holds it, where
+   * the payer read one.
+   */
   const sendOperations = async (
     requests: readonly StoredRequest[],
     phase: "creation" | "execution",
     lead: string
   ) => {
     const failed: SliceWalletRecoveryIncompleteChain[] = []
+    const ran: SliceWalletRecoveryChainInclusion[] = []
     for (const chain of coveredBy(requests)) {
       const request = forChain(requests, chain.chainId)
       try {
@@ -865,6 +871,8 @@ export const createSliceWalletRecoveryRuntime = async ({
         const result = await chain.payer.submit(operation)
         if (!result.success)
           throw new Error("The recovery operation's calls reverted.")
+        if (result.blockNumber !== undefined)
+          ran.push({ blockNumber: result.blockNumber, chainId: chain.chainId })
       } catch (error) {
         failed.push({
           chainId: chain.chainId,
@@ -876,6 +884,7 @@ export const createSliceWalletRecoveryRuntime = async ({
     }
     if (failed.length !== 0)
       throw new SliceWalletRecoveryIncompleteError(lead, failed)
+    return ran
   }
 
   /**
@@ -1623,12 +1632,13 @@ export const createSliceWalletRecoveryRuntime = async ({
           throw new Error(
             `The recovery proposal on ${chain.chain.name} is not executable yet or has expired.`
           )
+      let executed: readonly SliceWalletRecoveryChainInclusion[] = []
       if (states.some(({ request }) => request !== "executed")) {
         const signed: StoredRequest[] = []
         for (const request of stored)
           signed.push(await signRequest(request, stored))
         stored = signed
-        await sendOperations(
+        executed = await sendOperations(
           stored,
           "execution",
           "Recovery hasn’t finished on every network."
@@ -1656,6 +1666,7 @@ export const createSliceWalletRecoveryRuntime = async ({
         } satisfies SliceWalletRecoveredRoot)
       )
       updateCheckpoint({ phase: "rotation_executed" })
+      return executed
     },
     factoryVersion,
     getSignedExecutions: () =>

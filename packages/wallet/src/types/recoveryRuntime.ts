@@ -545,6 +545,12 @@ export type CreateSliceWalletRecoveryRuntimeParameters = {
   walletChainId: number
 }
 
+/** A chain where an operation of the recovery ran, and the block holding it. */
+export type SliceWalletRecoveryChainInclusion = {
+  blockNumber: bigint
+  chainId: number
+}
+
 export type SliceWalletRecoveryRuntime = {
   account: Address
   /**
@@ -560,7 +566,14 @@ export type SliceWalletRecoveryRuntime = {
   walletChainId: number
   /** Registers the recovered root in place, where it was created (Slice ID). */
   completeInPlace: (register: SliceWalletRecoveryRegistration) => Promise<void>
-  execute: () => Promise<void>
+  /**
+   * Sends the recovery's execution wherever it hasn't run, and answers each
+   * chain it ran on now with the block that holds it: the recovered root's
+   * install, which a reader of the account there may wait for Slice's index
+   * to show. A chain that ran it earlier, or whose payer read no block, is
+   * left out.
+   */
+  execute: () => Promise<readonly SliceWalletRecoveryChainInclusion[]>
   factoryVersion: string
   /**
    * The recovery's execution, fully signed, when this browser holds it:

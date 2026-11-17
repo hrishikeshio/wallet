@@ -100,6 +100,7 @@ const fixture = (value = initial()) => {
       proposal: { status: "executed", validAfter: 200n, validUntil: 400n },
       recoveredRoot: root
     }
+    return [{ blockNumber: 812n, chainId: 8453 }]
   })
   const invalidateAuthorizations = mock(async () => {
     status = { ...status, authorizationInvalidationConfirmed: true }

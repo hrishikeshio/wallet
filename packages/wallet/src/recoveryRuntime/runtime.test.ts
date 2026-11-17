@@ -1472,7 +1472,15 @@ describe("recovery runtime", () => {
     expect(
       (await runtime.getStatus()).chains.map(({ request }) => request)
     ).toEqual(["executable", "executable"])
-    await runtime.execute()
+    // Each chain it ran on, with the block that holds it.
+    const executed = await runtime.execute()
+    expect(executed.map(({ chainId }) => chainId)).toEqual([
+      mainnet.id,
+      base.id
+    ])
+    expect(executed.every(({ blockNumber }) => blockNumber > 0n)).toBe(true)
+    // Run already: nothing more to answer.
+    expect(await runtime.execute()).toEqual([])
     expect(ethereum.operations[1]).toEqual(execution as never)
     expect(baseChain.operations[1]).toEqual(execution as never)
     const recoveredKey = ownerOf(replacement.publicKey)
