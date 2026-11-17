@@ -47,55 +47,6 @@ describe("Slice user-operation transport", () => {
     ])
   })
 
-  it("reads the next block's base fee in the same batch when asked, and goes on without it", async () => {
-    const answers = (feeHistory: object) =>
-      mock(async (_input: RequestInfo | URL, _init?: RequestInit) =>
-        Response.json([
-          { id: 1, jsonrpc: "2.0", result: "0x6001" },
-          { id: 2, jsonrpc: "2.0", result: pad(implementation, { size: 32 }) },
-          { id: 3, jsonrpc: "2.0", ...feeHistory }
-        ])
-      )
-    const fetchRpc = answers({
-      result: {
-        baseFeePerGas: ["0x3b9aca00", "0x4190ab00"],
-        gasUsedRatio: [0.6],
-        oldestBlock: "0x10"
-      }
-    })
-
-    const snapshot = await createSliceSenderAccountFetch({
-      fetchRpc,
-      readBaseFee: true,
-      rpcUrl: "https://rpc.example"
-    })(sender)
-
-    // The next block's: the last of the two.
-    expect(snapshot).toEqual({
-      baseFeePerGas: 1_100_000_000n,
-      code: "0x6001",
-      erc1967Implementation: pad(implementation, { size: 32 })
-    })
-    expect(fetchRpc).toHaveBeenCalledTimes(1)
-    const [, init] = fetchRpc.mock.calls[0] ?? []
-    expect(JSON.parse(String(init?.body))[2]).toEqual({
-      id: 3,
-      jsonrpc: "2.0",
-      method: "eth_feeHistory",
-      params: ["0x1", "latest", []]
-    })
-    expect(
-      await createSliceSenderAccountFetch({
-        fetchRpc: answers({ error: { code: -32601, message: "Not found" } }),
-        readBaseFee: true,
-        rpcUrl: "https://rpc.example"
-      })(sender)
-    ).toEqual({
-      code: "0x6001",
-      erc1967Implementation: pad(implementation, { size: 32 })
-    })
-  })
-
   it("resolves slicer addresses with the Slice API, fail-closed", async () => {
     const fetchSlicer = mock(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>

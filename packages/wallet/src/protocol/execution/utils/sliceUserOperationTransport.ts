@@ -44,27 +44,12 @@ export const createSliceSlicerAddressResolver = ({
   }
 }
 
-/** The next block's base fee in an `eth_feeHistory` answer: its last entry. */
-const readNextBaseFee = (feeHistory: JsonValue | undefined) => {
-  if (!isJsonObject(feeHistory) || !Array.isArray(feeHistory.baseFeePerGas))
-    return undefined
-  const next = feeHistory.baseFeePerGas.at(-1)
-  return isHexString(next) ? BigInt(next) : undefined
-}
-
-/**
- * Reads sender code and its ERC-1967 implementation slot in one RPC batch,
- * and with `readBaseFee` the next block's base fee in the same batch
- * (`eth_feeHistory`): no request of its own. A base fee the node doesn't
- * answer is left out; the sender's state still stands.
- */
+/** Reads sender code and its ERC-1967 implementation slot in one RPC batch. */
 export const createSliceSenderAccountFetch = ({
   fetchRpc = fetch,
-  readBaseFee = false,
   rpcUrl
 }: {
   fetchRpc?: SliceUserOperationPolicyFetch
-  readBaseFee?: boolean
   rpcUrl: string
 }): SliceSenderAccountFetch => {
   return async (sender) => {
@@ -83,17 +68,7 @@ export const createSliceSenderAccountFetch = ({
             id: 2,
             method: "eth_getStorageAt",
             params: [sender, erc1967ImplementationSlot, "latest"]
-          },
-          ...(readBaseFee
-            ? [
-                {
-                  jsonrpc: "2.0",
-                  id: 3,
-                  method: "eth_feeHistory",
-                  params: ["0x1", "latest", []]
-                }
-              ]
-            : [])
+          }
         ]),
         headers: { "content-type": "application/json" },
         method: "POST"
@@ -118,13 +93,6 @@ export const createSliceSenderAccountFetch = ({
     const code = results.get(1)
     const implementation = results.get(2)
     if (!isHexString(code) || !isHexString(implementation)) return null
-    const baseFeePerGas = readBaseFee
-      ? readNextBaseFee(results.get(3))
-      : undefined
-    return {
-      code,
-      erc1967Implementation: implementation,
-      ...(baseFeePerGas === undefined ? {} : { baseFeePerGas })
-    }
+    return { code, erc1967Implementation: implementation }
   }
 }

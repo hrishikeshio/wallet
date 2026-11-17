@@ -99,7 +99,7 @@ export class SliceIdSponsorshipRefusedError extends Error {
 /**
  * Runs `run` with Slice ID's paymaster at `paymasterUrl`, and again without
  * one where that paymaster sponsors nothing (an operation its policy
- * refuses, the account's daily sponsorship spent, or no provider serving the
+ * refuses, a provider's limit for the account reached, or no provider serving the
  * chain yet): the account then pays its own gas. A paymaster answers while
  * the operation is prepared, before it is signed, so `run` prepares from
  * scratch and may sign and send. While a pause the paymaster named lasts,
