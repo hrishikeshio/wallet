@@ -449,7 +449,7 @@ on every chain:
 | `account` | The account |
 | `version` | Grows by exactly 1 with each target |
 | `root` | The main passkey, `{ credentialIdHash, publicKey }` |
-| `rootSalt` | The salt the main passkey's root is installed under, the same on every chain: zero (the creation's) while the account keeps the passkey it was created with, a fresh random one from the target that names another |
+| `rootSalt` | The salt the main passkey's root is installed under, the same on every chain: zero (the creation's) while the account keeps the passkey it was created with, the recovery's for a passkey a recovery installed (the registration and the handover to Slice ID carry it), and a fresh random one from the target that names any other |
 | `recovery` | The recovery method, `{ permissionId, recoveryGuardians }`, or null |
 | `removed` | Device passkeys removed, `{ credentialIdHash, version }` each, at most 16; the same passkey is never listed twice |
 

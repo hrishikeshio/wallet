@@ -1586,6 +1586,7 @@ export const createSliceWalletRecoveryRuntime = async ({
           factoryVersion,
           recoveryGuardians,
           recoveryPermissionId: authorizationPermissionId(),
+          rootSalt: recoveredRoot.rootSalt,
           signMessage: (message) => root.signMessage({ message })
         })
       )
@@ -1817,6 +1818,9 @@ export const createSliceWalletRecoveryRuntime = async ({
           requireAuthorizationChain(),
           recoveredRoot
         )
+        // A new root: a new salt, which Slice ID keeps with the passkey so
+        // its first change keeps the configuration the handover installs.
+        const rootSalt = createSliceWalletRootSalt()
         const registered = await retryExpiredRegistryChallenge(() =>
           registerRecoveredSliceWalletCredential({
             account,
@@ -1828,6 +1832,7 @@ export const createSliceWalletRecoveryRuntime = async ({
             factoryVersion,
             recoveryGuardians,
             recoveryPermissionId: authorizationPermissionId(),
+            rootSalt,
             signMessage: (message) => currentRoot.signMessage({ message }),
             window: handoff.window
           })
@@ -1838,7 +1843,7 @@ export const createSliceWalletRecoveryRuntime = async ({
           credentialIdHash: registered.registry.credentialIdHash,
           credentialPublicKey: registered.registry.publicKey,
           phase: "registered",
-          rootSalt: createSliceWalletRootSalt()
+          rootSalt
         })
       }
       if (pendingHandoff === null)

@@ -467,6 +467,8 @@ export type RegisterRecoveredSliceWalletCredentialParameters = {
   factoryVersion: string
   recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryPermissionId: Hex
+  /** The salt the handover installs the new passkey's root under. */
+  rootSalt: Hex
   signMessage: (message: SignableMessage) => Promise<Hex>
   timeoutMs?: number
   window: Window

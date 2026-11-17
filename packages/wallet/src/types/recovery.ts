@@ -121,6 +121,8 @@ export type SliceWalletRecoveryHandoffAuthorizationResponse = {
   nonce: Hex
   recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryPermissionId: Hex
+  /** The salt the handover installs the new passkey's root under. */
+  rootSalt: Hex
   rootSignature: Hex
   type: "slice-wallet:recovery-root-signature"
   version: 1

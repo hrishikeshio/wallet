@@ -439,6 +439,12 @@ export type SliceWalletRecoveryRegistration = (input: {
   factoryVersion: string
   recoveryGuardians: SliceWalletRecoveryGuardians
   recoveryPermissionId: Hex
+  /**
+   * The salt the recovery installed the passkey's root under: the account's
+   * next target keeps it, so its first change doesn't install that root
+   * again under another configuration.
+   */
+  rootSalt: Hex
   signMessage: (message: string) => Promise<Hex>
 }) => Promise<void>
 

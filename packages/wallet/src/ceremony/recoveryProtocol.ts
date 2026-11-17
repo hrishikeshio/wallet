@@ -168,6 +168,7 @@ export const parseSliceWalletRecoveryHandoffAuthorizationResponse = (
     "nonce",
     "recoveryGuardians",
     "recoveryPermissionId",
+    "rootSalt",
     "rootSignature",
     "type",
     "version"
@@ -188,6 +189,7 @@ export const parseSliceWalletRecoveryHandoffAuthorizationResponse = (
       "Recovery permission id",
       4
     ),
+    rootSalt: hexValue(input.rootSalt, "Root salt", 32),
     rootSignature: hexValue(input.rootSignature, "Root signature"),
     type: "slice-wallet:recovery-root-signature",
     version: 1

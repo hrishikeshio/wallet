@@ -47,6 +47,7 @@ import {
   getSliceWalletRecoveryFinalizationTypedData,
   normalizeSliceWalletRecoveryGuardians,
   predictSliceWalletKernelAccountAddress,
+  type SliceWalletProtocolValue,
   type SliceWalletRecoveryGuardians,
   sliceRecoveryTimelockDelaySec,
   sliceRecoveryTimelockExpirationSec,
@@ -81,7 +82,10 @@ import {
   parseSliceWalletRecoveryNonce
 } from "../recovery"
 import { encodeSliceWalletRecoveryCode } from "../recoveryCode"
-import { getSliceWalletCredentialIdHash } from "../registry"
+import {
+  formatSliceWalletExistingCredentialAuthorization,
+  getSliceWalletCredentialIdHash
+} from "../registry"
 import {
   encodeSliceWalletChangeCallData,
   getSliceWalletReplayableEntryPointHash,
@@ -745,6 +749,13 @@ const createChain = ({
             root === null
               ? [0, 0, zeroAddress]
               : [1, 1, rootOwnerOf(root) ?? zeroAddress]
+        })
+      if (decoded.functionName === "soleOwner")
+        return encodeFunctionResult({
+          abi: sliceWalletWeightedValidatorAbi,
+          functionName: "soleOwner",
+          result:
+            root === null ? zeroAddress : (rootOwnerOf(root) ?? zeroAddress)
         })
     }
     throw new Error(`Unexpected call to ${to}.`)
@@ -2587,6 +2598,9 @@ describe("recovery runtime", () => {
     await runtime.propose()
     advanceAll(chains, delay + 10n)
     await runtime.execute()
+    const installed =
+      readSession(storage)?.accounts[0]?.temporaryCredential.rootSalt
+    if (installed === undefined) throw new Error("Expected the root's salt.")
     await runtime.completeInPlace(register)
     expect(register).toHaveBeenCalledTimes(1)
     expect(register.mock.calls[0]?.[0]).toMatchObject({
@@ -2595,8 +2609,19 @@ describe("recovery runtime", () => {
       chainId: mainnet.id,
       credential: replacement,
       factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
-      recoveryGuardians: keyGuardians
+      recoveryGuardians: keyGuardians,
+      // Slice ID keeps the salt every chain holds the recovered root under.
+      rootSalt: installed
     })
+    for (const chain of chains) {
+      if (!chain.rootData) throw new Error("Expected the recovered root.")
+      expect(keccak256(chain.rootData)).toBe(
+        getSliceWalletRootConfigurationHash({
+          publicKey: replacement.publicKey,
+          salt: installed
+        })
+      )
+    }
     const session = readSession(storage)
     expect(session?.accounts[0]).toMatchObject({
       phase: "verified",
@@ -2677,6 +2702,63 @@ describe("recovery runtime", () => {
         )
       ])
       expect(chain.root).toEqual(ownerOf(idCredential.publicKey))
+    }
+  })
+
+  it("tells Slice ID the salt the handover installs its passkey under, before installing it", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    chains[0].deploy()
+    chains[1].deploy()
+    const storage = createStorage()
+    const idPasskey = {
+      credentialId: "ERITFBUWFxgZGhscHR4fIA",
+      publicKey: `0x04${"77".repeat(64)}` as Hex
+    }
+    const ceremony = createIdRecoveryCeremony(idPasskey)
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains, {
+        handoff: { window: ceremony.window },
+        storage
+      }),
+      source: keySource
+    })
+    await runtime.propose()
+    advanceAll(chains, delay + 10n)
+    await runtime.execute()
+    // The registration and the handover run; the new passkey's own proof,
+    // in a window of its own, is refused here.
+    await withPasskeyAssertions(() =>
+      runtime.handoffToId().catch(() => undefined)
+    )
+    const [answer] = ceremony.answers
+    const journal = JSON.parse(
+      storage.getItem(
+        sliceWalletRecoveryStorageKeys.pendingIdHandoff(keyAccount)
+      ) ?? "{}"
+    ) as { phase?: string; rootSalt?: Hex }
+    expect(journal.phase).toBe("rotated")
+    if (journal.rootSalt === undefined) throw new Error("Expected its salt.")
+    // Slice ID was given the salt with the registration, before any chain
+    // took it: the one the handover installs everywhere.
+    expect(ceremony.answers).toHaveLength(1)
+    expect(answer).toMatchObject({
+      rootSalt: journal.rootSalt,
+      type: "slice-wallet:recovery-root-signature"
+    })
+    const recoveredSalt =
+      readSession(storage)?.accounts[0]?.temporaryCredential.rootSalt
+    expect(journal.rootSalt).not.toBe(recoveredSalt)
+    for (const chain of chains) {
+      if (!chain.rootData) throw new Error("Expected the handed-over root.")
+      expect(keccak256(chain.rootData)).toBe(
+        getSliceWalletRootConfigurationHash({
+          publicKey: idPasskey.publicKey,
+          salt: journal.rootSalt
+        })
+      )
     }
   })
 
@@ -3483,6 +3565,124 @@ describe("recovery by several guardians", () => {
     expect(chains[1].root).toEqual(chains[0].root)
   })
 })
+
+/**
+ * Slice ID's recovery window, as the handover opens it: it asks the
+ * recovered root to authorize `passkey`, keeps each answer (`answers`), and
+ * returns the passkey registered. Any window opened after it is closed at
+ * once, so a later ceremony is refused.
+ */
+const createIdRecoveryCeremony = (passkey: {
+  credentialId: string
+  publicKey: Hex
+}) => {
+  const answers: SliceWalletProtocolValue[] = []
+  let onMessage:
+    | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
+    | null = null
+  let opened = 0
+  let closed = false
+  const challenge = `0x${"55".repeat(32)}` as const
+  const credentialIdHash = getSliceWalletCredentialIdHash(passkey.credentialId)
+  const popup = Object.assign(Object.create(null) as WindowProxy, {
+    close: () => {
+      closed = true
+    },
+    get closed() {
+      return closed
+    },
+    location: { href: "about:blank" },
+    postMessage: (
+      message: { nonce: Hex },
+      _targetOrigin: string,
+      [port]: MessagePort[]
+    ) => {
+      if (port === undefined) throw new Error("Expected the ceremony's port.")
+      const { searchParams } = new URL(popup.location.href)
+      const request = {
+        accountAddress: searchParams.get("account") as Address,
+        accountIndex: Number(searchParams.get("accountIndex")),
+        challenge,
+        chainId: Number(searchParams.get("chainId")),
+        credentialIdHash,
+        factoryVersion: searchParams.get("factoryVersion") ?? "",
+        publicKey: passkey.publicKey
+      }
+      port.addEventListener(
+        "message",
+        (event: MessageEvent<SliceWalletProtocolValue>) => {
+          answers.push(event.data)
+          const answer = event.data as { recoveryPermissionId: Hex }
+          port.postMessage({
+            credentialId: passkey.credentialId,
+            nonce: message.nonce,
+            registry: {
+              accountAddress: request.accountAddress,
+              accountIndex: request.accountIndex,
+              createdAt: new Date(0).toISOString(),
+              credentialIdHash,
+              factoryVersion: request.factoryVersion,
+              publicKey: passkey.publicKey,
+              recoveryGuardians: keyGuardians,
+              recoveryPermissionId: answer.recoveryPermissionId,
+              registrationKind: "existing_account"
+            },
+            type: "slice-wallet:recovery-credential",
+            version: 1
+          })
+        },
+        { once: true }
+      )
+      port.start()
+      port.postMessage({
+        account: request.accountAddress,
+        accountIndex: request.accountIndex,
+        challenge,
+        chainId: request.chainId,
+        credentialIdHash,
+        factoryVersion: request.factoryVersion,
+        message: formatSliceWalletExistingCredentialAuthorization(request),
+        nonce: message.nonce,
+        publicKey: passkey.publicKey,
+        type: "slice-wallet:recovery-root-authorization",
+        version: 1
+      })
+    }
+  })
+  const window = Object.assign(Object.create(null) as Window, {
+    addEventListener: (type: string, listener: EventListener) => {
+      if (type === "message")
+        onMessage = listener as typeof onMessage & EventListener
+    },
+    crypto: globalThis.crypto,
+    matchMedia: () => ({ matches: false }),
+    navigator: {
+      userActivation: { isActive: true },
+      userAgent: "Mozilla/5.0 Chrome/140.0 Safari/537.36"
+    },
+    open: () => {
+      opened += 1
+      if (opened > 1) return { closed: true, location: { href: "" } }
+      queueMicrotask(() =>
+        onMessage?.(
+          Object.assign(
+            Object.create(null) as MessageEvent<SliceWalletProtocolValue>,
+            {
+              data: { type: "slice-wallet:ceremony-ready", version: 1 },
+              origin: "https://id.slice.so",
+              source: popup
+            }
+          )
+        )
+      )
+      return popup
+    },
+    removeEventListener: (type: string, listener: EventListener) => {
+      if (type === "message" && onMessage === listener) onMessage = null
+    }
+  })
+  return { answers, window }
+}
 
 /**
  * Runs `run` in a browser whose passkey prompt returns one fixed assertion:

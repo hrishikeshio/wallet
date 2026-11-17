@@ -22,6 +22,9 @@ const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
 const credentialIdHash = `0x${"33".repeat(32)}` as Hex
 const publicKey = `0x04${"44".repeat(64)}` as Hex
 const challenge = `0x${"55".repeat(32)}` as Hex
+const rootSalt = `0x${"5a".repeat(32)}` as Hex
+/** The root signatures the recovery windows received, in order. */
+const signatures: { readonly [key: string]: SliceWalletProtocolValue }[] = []
 
 const createRecoveryWindow = (
   authorizationFactoryVersion = "slice-kernel-v4-ep09-r1",
@@ -98,6 +101,7 @@ const createRecoveryWindow = (
             readonly [key: string]: SliceWalletProtocolValue
           }
           if (response.type !== "slice-wallet:recovery-root-signature") return
+          signatures.push(response)
           const result = {
             credentialId: "recovered-credential",
             nonce,
@@ -192,6 +196,7 @@ describe("recovery credential handoff", () => {
         factoryVersion: "slice-kernel-v4-ep09-r1",
         recoveryGuardians,
         recoveryPermissionId,
+        rootSalt,
         signMessage,
         timeoutMs: 100,
         window: createRecoveryWindow("4.0")
@@ -213,6 +218,7 @@ describe("recovery credential handoff", () => {
       factoryVersion: "slice-kernel-v4-ep09-r1",
       recoveryGuardians,
       recoveryPermissionId,
+      rootSalt,
       signMessage,
       timeoutMs: 100,
       window: createRecoveryWindow()
@@ -221,6 +227,12 @@ describe("recovery credential handoff", () => {
     expect(signMessage).toHaveBeenCalledTimes(1)
     expect(result.credentialId).toBe("recovered-credential")
     expect(result.registry.credentialIdHash).toBe(credentialIdHash)
+    // Slice ID keeps the salt the handover installs the new passkey under.
+    expect(signatures.at(-1)).toMatchObject({
+      recoveryPermissionId,
+      rootSalt,
+      rootSignature: "0x1234"
+    })
   })
 
   it("takes a registration whose account was created with another recovery than it has now", async () => {
@@ -234,6 +246,7 @@ describe("recovery credential handoff", () => {
       factoryVersion: "slice-kernel-v4-ep09-r1",
       recoveryGuardians,
       recoveryPermissionId: "0x9abcdef0",
+      rootSalt,
       signMessage: async () => {
         await Bun.sleep(5)
         return "0x1234" as Hex

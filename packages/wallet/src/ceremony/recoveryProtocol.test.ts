@@ -50,39 +50,50 @@ describe("recovery handoff protocol", () => {
   })
 
   it("accepts only complete signatures and existing-account credentials", () => {
+    const rootSalt = `0x${"5a".repeat(32)}` as const
+    const response = {
+      nonce,
+      recoveryGuardians: {
+        guardians: [{ address: account, weight: 1 }],
+        threshold: 1
+      },
+      recoveryPermissionId: "0x01020304",
+      rootSalt,
+      rootSignature: "0x01",
+      type: "slice-wallet:recovery-root-signature",
+      version: 1
+    } as const
     expect(
-      parseSliceWalletRecoveryHandoffAuthorizationResponse({
-        nonce,
-        recoveryGuardians: {
-          guardians: [{ address: account, weight: 1 }],
-          threshold: 1
-        },
-        recoveryPermissionId: "0x01020304",
-        rootSignature: "0x01",
-        type: "slice-wallet:recovery-root-signature",
-        version: 1
-      })
+      parseSliceWalletRecoveryHandoffAuthorizationResponse(response)
     ).toMatchObject({
       nonce,
       recoveryGuardians: {
         guardians: [{ address: account, weight: 1 }],
         threshold: 1
-      }
+      },
+      rootSalt
     })
     // A guardian set nobody can use is refused.
     expect(() =>
       parseSliceWalletRecoveryHandoffAuthorizationResponse({
-        nonce,
+        ...response,
         recoveryGuardians: {
           guardians: [{ address: account, weight: 1 }],
           threshold: 2
-        },
-        recoveryPermissionId: "0x01020304",
-        rootSignature: "0x01",
-        type: "slice-wallet:recovery-root-signature",
-        version: 1
+        }
       })
     ).toThrow("reachable")
+    // The salt the handover installs the root under is whole, and required.
+    const { rootSalt: _rootSalt, ...unsalted } = response
+    expect(() =>
+      parseSliceWalletRecoveryHandoffAuthorizationResponse(unsalted)
+    ).toThrow("invalid fields")
+    expect(() =>
+      parseSliceWalletRecoveryHandoffAuthorizationResponse({
+        ...response,
+        rootSalt: `0x${"5a".repeat(31)}`
+      })
+    ).toThrow("Root salt is invalid.")
 
     const result = {
       credentialId: "credential-id-with-entropy",

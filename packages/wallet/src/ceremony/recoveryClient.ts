@@ -44,6 +44,7 @@ export const registerRecoveredSliceWalletCredential = async ({
   factoryVersion,
   recoveryGuardians,
   recoveryPermissionId,
+  rootSalt,
   signMessage,
   timeoutMs = 5 * 60_000,
   window
@@ -170,6 +171,7 @@ export const registerRecoveredSliceWalletCredential = async ({
                 nonce,
                 recoveryGuardians,
                 recoveryPermissionId,
+                rootSalt,
                 rootSignature,
                 type: "slice-wallet:recovery-root-signature",
                 version: 1
