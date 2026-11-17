@@ -308,9 +308,10 @@ export const verifySliceWalletRootSignature = ({
  * The passkey a root's typed-data signature names, as its compressed P-256
  * key, or null: the signature is in the root's one typed-data layout (as
  * `verifySliceWalletRootSignature` reads it) over `hash`, and its approval
- * was made at `idOrigin` (a `webauthn.get` of that origin, not cross-origin,
- * its authenticator data naming that origin's host, with user presence and
- * verification) with a low `s`.
+ * was made at `idOrigin` (a `webauthn.get` of that origin, on its own page or
+ * in Slice ID's dialog embedded by another site, its authenticator data
+ * naming that origin's host, with user presence and verification) with a
+ * low `s`.
  *
  * It does not check the approval's P-256 signature: that signs a challenge
  * bound to the root's configuration hash, which the signature does not
@@ -347,13 +348,12 @@ export const readSliceWalletRootSignatureKey = ({
     // The client data around a challenge: every field after it is signed.
     const clientData = JSON.parse(
       `${sliceWalletPasskeyClientDataStart}${"A".repeat(43)}${approval.clientDataTail}`
-    ) as { crossOrigin?: boolean; origin?: string; type?: string }
+    ) as { origin?: string; type?: string }
     const origin = new URL(idOrigin).origin
     const authenticatorData = hexToBytes(approval.authenticatorData)
     const flags = authenticatorData[32] ?? 0
     return clientData.type === "webauthn.get" &&
       clientData.origin === origin &&
-      clientData.crossOrigin !== true &&
       authenticatorData.length >= 37 &&
       bytesToHex(authenticatorData.slice(0, 32)) ===
         sha256(stringToHex(new URL(origin).hostname)) &&

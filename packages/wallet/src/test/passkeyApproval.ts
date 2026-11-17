@@ -27,11 +27,14 @@ const toBase64Url = (bytes: Uint8Array) => {
 export const assertTestPasskey = async ({
   challenge,
   key,
-  origin = "https://id.slice.so"
+  origin = "https://id.slice.so",
+  topOrigin
 }: {
   challenge: Hex
   key: CryptoKey
   origin?: string
+  /** The page that embeds `origin`'s frame, for a cross-origin assertion. */
+  topOrigin?: string
 }): Promise<SliceWalletPasskeyAssertion> => {
   const rpIdHash = sha256(bytesToHex(stringToBytes(new URL(origin).hostname)))
   const authenticatorData = concat([rpIdHash, "0x05", "0x00000000"])
@@ -39,7 +42,8 @@ export const assertTestPasskey = async ({
     type: "webauthn.get",
     challenge: toBase64Url(hexToBytes(challenge)),
     origin,
-    crossOrigin: false
+    crossOrigin: topOrigin !== undefined,
+    ...(topOrigin === undefined ? {} : { topOrigin })
   })
   const signature = hexToBytes(
     await signSliceWalletP256({
@@ -68,18 +72,21 @@ export const signTestPasskeyApproval = async ({
   challenge,
   key,
   origin,
-  publicKey
+  publicKey,
+  topOrigin
 }: {
   challenge: Hex
   key: CryptoKey
   origin?: string
   publicKey: Hex
+  topOrigin?: string
 }) =>
   encodeSliceWalletPasskeyApproval({
     ...(await assertTestPasskey({
       challenge,
       key,
-      ...(origin === undefined ? {} : { origin })
+      ...(origin === undefined ? {} : { origin }),
+      ...(topOrigin === undefined ? {} : { topOrigin })
     })),
     challenge,
     publicKey

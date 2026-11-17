@@ -163,8 +163,14 @@ const createFixture = async () => {
     {
       key = rootKey.privateKey,
       origin = idOrigin,
+      topOrigin,
       under = configuration
-    }: { key?: CryptoKey; origin?: string; under?: Hex } = {}
+    }: {
+      key?: CryptoKey
+      origin?: string
+      topOrigin?: string
+      under?: Hex
+    } = {}
   ) =>
     signTestPasskeyApproval({
       challenge: getSliceWalletRootMessageApprovalHash({
@@ -174,18 +180,21 @@ const createFixture = async () => {
       }),
       key,
       origin,
-      publicKey: credential.publicKey
+      publicKey: credential.publicKey,
+      ...(topOrigin === undefined ? {} : { topOrigin })
     })
   const createAccount = ({
     chain = localChain,
     deployed = true,
     key,
-    origin
+    origin,
+    topOrigin
   }: {
     chain?: typeof localChain | typeof base
     deployed?: boolean
     key?: CryptoKey
     origin?: string
+    topOrigin?: string
   } = {}) =>
     createSliceWalletRegisteredKernelAccount({
       chainId: chain.id,
@@ -198,7 +207,8 @@ const createFixture = async () => {
       rootSigner: (hash) =>
         approveOver(hash, {
           ...(key === undefined ? {} : { key }),
-          ...(origin === undefined ? {} : { origin })
+          ...(origin === undefined ? {} : { origin }),
+          ...(topOrigin === undefined ? {} : { topOrigin })
         })
     })
   const root = await createAccount()
@@ -779,6 +789,11 @@ describe("the passkey a root's typed-data signature names", () => {
     expect(
       read({ signature: await elsewhere.signTypedData(permit) })
     ).toBeNull()
+    // Made in Slice ID's dialog that another site embeds, it names its key.
+    const embedded = await createAccount({ topOrigin: "https://shop.example" })
+    expect(read({ signature: await embedded.signTypedData(permit) })).toBe(
+      compressSliceWalletP256PublicKey(publicKey)
+    )
     // It names the key the approval carries; only a chain that took the
     // signature says that key signed it.
     expect(read()).not.toBe(
