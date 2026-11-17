@@ -147,7 +147,11 @@ import {
   isSliceWalletRootOwner,
   sliceWalletRootCreationSalt
 } from "../../src/protocol/weightedRoot"
-import { signTestPasskeyApproval } from "../../src/test/passkeyApproval"
+import { createSliceWalletLocalRootSigner } from "../../src/rootValidator"
+import {
+  assertTestPasskey,
+  signTestPasskeyApproval
+} from "../../src/test/passkeyApproval"
 
 const forkRpcUrl = process.env.KERNEL_PASSKEY_FORK_RPC_URL
 const forkSubmitterPrivateKey =
@@ -219,6 +223,23 @@ const createForkWalletClient = () =>
     transport: http(rpcUrl)
   })
 
+/**
+ * The root's signer as Slice ID's root authority signs: the packed approval
+ * of Kernel's hash under the configuration the chain holds (its creation's
+ * where the account has no code).
+ */
+const createForkRootSigner = (
+  keyPair: { privateKey: CryptoKey; publicKeyHex: Hex },
+  origin = "https://id.slice.so"
+) =>
+  createSliceWalletLocalRootSigner({
+    chainId: forkChain.id,
+    client: createForkPublicClient(),
+    publicKey: keyPair.publicKeyHex,
+    sign: (challenge) =>
+      assertTestPasskey({ challenge, key: keyPair.privateKey, origin })
+  })
+
 const createForkAccount = async () => {
   accountSeed += 1
   const keyPair = await generateSliceWalletP256KeyPair()
@@ -236,15 +257,7 @@ const createForkAccount = async () => {
     client: createForkPublicClient(),
     credential,
     initConfig: recovery.initConfig,
-    rootSigner: (challenge) =>
-      encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: forkChain.id,
-        challenge,
-        key: keyPair.privateKey,
-        origin: "https://id.slice.so",
-        rpId: "id.slice.so",
-        usePrecompiled: false
-      })
+    rootSigner: createForkRootSigner(keyPair)
   })
   return { account, credential, initConfig: recovery.initConfig, keyPair }
 }
@@ -701,15 +714,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         client: publicClient,
         credential: rootCredential,
         initConfig: recoveryAtCreation ? recoveryInit.initConfig : undefined,
-        rootSigner: (challenge) =>
-          encodeSliceWalletSyntheticWebAuthnSignature({
-            chainId: forkChain.id,
-            challenge,
-            key: rootKey.privateKey,
-            origin: "https://id.slice.so",
-            rpId: "id.slice.so",
-            usePrecompiled: false
-          })
+        rootSigner: createForkRootSigner(rootKey)
       })
       await depositToEntryPoint(rootAccount.address)
       expect(
@@ -943,14 +948,12 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       client: publicClient,
       session
     })
-    const enableSignature = await encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId: forkChain.id,
-      challenge: hashTypedData(enableTypedData),
-      key: keyPair.privateKey,
-      origin: "https://id.slice.so",
-      rpId: "id.slice.so",
-      usePrecompiled: false
-    })
+    // The root approves Kernel's enable digest as a message.
+    const enableSignature = await createForkRootSigner(keyPair)(
+      hashTypedData(enableTypedData),
+      "typed_data",
+      { purpose: "typed_data", typedData: enableTypedData }
+    )
     const getProposal = ({
       callData,
       nonce,
@@ -1159,14 +1162,12 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       client: publicClient,
       session
     })
-    const enableSignature = await encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId: forkChain.id,
-      challenge: hashTypedData(enableTypedData),
-      key: keyPair.privateKey,
-      origin: "https://id.slice.so",
-      rpId: "id.slice.so",
-      usePrecompiled: false
-    })
+    // The root approves Kernel's enable digest as a message.
+    const enableSignature = await createForkRootSigner(keyPair)(
+      hashTypedData(enableTypedData),
+      "typed_data",
+      { purpose: "typed_data", typedData: enableTypedData }
+    )
     const frameClient: SliceWalletSignerFrameClient = {
       destroy: () => {},
       request: async (request) => {
@@ -1519,15 +1520,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       client: publicClient,
       credential: registeredCredential,
       initConfig: recovery.initConfig,
-      rootSigner: (challenge) =>
-        encodeSliceWalletSyntheticWebAuthnSignature({
-          chainId: forkChain.id,
-          challenge,
-          key: rootKey.privateKey,
-          origin: "https://id.slice.so",
-          rpId: "id.slice.so",
-          usePrecompiled: false
-        })
+      rootSigner: createForkRootSigner(rootKey)
     })
     const sessionKey = await generateSliceWalletP256KeyPair()
     const timestamp = Number((await publicClient.getBlock()).timestamp)
@@ -1586,14 +1579,11 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       client: publicClient,
       credential: registeredCredential,
       enableNonce: enableTypedData.message.nonce,
-      enableSignature: await encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: forkChain.id,
-        challenge: hashTypedData(enableTypedData),
-        key: rootKey.privateKey,
-        origin: "https://id.slice.so",
-        rpId: "id.slice.so",
-        usePrecompiled: false
-      }),
+      enableSignature: await createForkRootSigner(rootKey)(
+        hashTypedData(enableTypedData),
+        "typed_data",
+        { purpose: "typed_data", typedData: enableTypedData }
+      ),
       frameClient,
       getCounterfactualFactoryArgs: () =>
         rootAccount.getCounterfactualFactoryArgs(),
@@ -1780,8 +1770,12 @@ const isValidForkSignature = (account: Address, hash: Hex, signature: Hex) =>
  * Kernel envelope's typed-data hash) and answers with one assertion of the
  * root passkey over that hash.
  */
-const createRootCeremonyWindow = (key: CryptoKey) => {
+const createRootCeremonyWindow = (keyPair: {
+  privateKey: CryptoKey
+  publicKeyHex: Hex
+}) => {
   const origin = getSliceServiceOrigin("id")
+  const rootSigner = createForkRootSigner(keyPair, origin)
   const purposes: string[] = []
   const listeners = new Set<
     (event: MessageEvent<SliceWalletProtocolValue>) => void
@@ -1808,8 +1802,9 @@ const createRootCeremonyWindow = (key: CryptoKey) => {
         port.addEventListener(
           "message",
           (event: MessageEvent<SliceWalletProtocolValue>) => {
-            const { chainId, nonce, request } =
-              parseSliceWalletCeremonyRootSignRequest(event.data)
+            const { nonce, request } = parseSliceWalletCeremonyRootSignRequest(
+              event.data
+            )
             if (request.purpose === "user_operation") {
               throw new Error("The root ceremony was asked for an operation.")
             }
@@ -1817,14 +1812,7 @@ const createRootCeremonyWindow = (key: CryptoKey) => {
             const hash = hashTypedData(
               request.typedData as Parameters<typeof hashTypedData>[0]
             )
-            void encodeSliceWalletSyntheticWebAuthnSignature({
-              chainId,
-              challenge: hash,
-              key,
-              origin,
-              rpId: new URL(origin).hostname,
-              usePrecompiled: false
-            }).then((signature) =>
+            void rootSigner(hash, "typed_data", request).then((signature) =>
               port.postMessage({
                 hash,
                 nonce,
@@ -2398,7 +2386,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
       initConfig,
       keyPair
     } = await createForkAccount()
-    const ceremony = createRootCeremonyWindow(keyPair.privateKey)
+    const ceremony = createRootCeremonyWindow(keyPair)
     // The account the provider signs with: Slice ID's ceremony holds the key.
     const account = await createSliceWalletCeremonyKernelAccount({
       address: rootAccount.address,
