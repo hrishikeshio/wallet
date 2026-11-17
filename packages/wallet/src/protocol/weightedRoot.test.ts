@@ -125,14 +125,21 @@ const toBase64Url = (bytes: Uint8Array) =>
     .replaceAll("/", "_")
     .replace(/=+$/, "")
 
-/** A WebAuthn assertion of `challenge`, as a browser returns it. */
-const assert = async (privateKey: CryptoKey, challenge: Hex) => {
+/**
+ * A WebAuthn assertion of `challenge`, as a browser returns it, with
+ * `tail` as the client data after the challenge.
+ */
+const assert = async (
+  privateKey: CryptoKey,
+  challenge: Hex,
+  tail = '","origin":"https://id.slice.so","crossOrigin":false}'
+) => {
   const authenticatorData = concat([
     sha256(toHex("id.slice.so")),
     "0x1d",
     "0x00000000"
   ])
-  const clientDataJSON = `{"type":"webauthn.get","challenge":"${toBase64Url(hexToBytes(challenge))}","origin":"https://id.slice.so","crossOrigin":false}`
+  const clientDataJSON = `{"type":"webauthn.get","challenge":"${toBase64Url(hexToBytes(challenge))}${tail}`
   const message = concat([authenticatorData, sha256(toHex(clientDataJSON))])
   const signature = new Uint8Array(
     await crypto.subtle.sign(
@@ -374,6 +381,26 @@ describe("the weighted root", () => {
       s: p256Order - assertion.s
     })
     expect(high).toBe(approval)
+  })
+
+  test("reads a client data tail that starts with a BOM byte for byte", async () => {
+    const { keyPair, publicKey } = await generatePasskey()
+    const challenge = keccak256(toHex("approval"))
+    const tail = '\uFEFF","origin":"https://id.slice.so","crossOrigin":false}'
+    const assertion = await assert(keyPair.privateKey, challenge, tail)
+    const approval = encodeSliceWalletPasskeyApproval({
+      ...assertion,
+      challenge,
+      publicKey
+    })
+    // The validator hashes the tail as packed, BOM included.
+    expect(await verifyAsTheValidator(approval, challenge)).toBe(true)
+    const { clientDataTail } = decodeSliceWalletPasskeyApproval(approval)
+    expect(clientDataTail).toBe(tail)
+    expect(toHex(clientDataTail)).toBe(
+      bytesToHex(hexToBytes(approval).slice(-hexToBytes(toHex(tail)).length))
+    )
+    expect(toHex(clientDataTail).startsWith("0xefbbbf")).toBe(true)
   })
 
   test("refuses an assertion of another challenge or out of field order", async () => {

@@ -17,7 +17,7 @@ EIP-1193/EIP-5792 provider, and implements wallet recovery.
 - runtime-neutral account, permission, policy, deployment-profile, chain,
   Kernel encoding, hashing, recovery, and execution-admission behavior;
 - Kernel v4 smart-account construction and client transports;
-- WebAuthn root, device, permission, recovery, and signer-frame ceremonies;
+- passkey root, device, permission, recovery, and signer-frame ceremonies;
 - non-extractable browser P-256 session keys and permission execution;
 - the framework-neutral EIP-1193/EIP-5792 provider and low-level permission
   actions;
@@ -123,7 +123,7 @@ transports.
 
 Use `createSliceWalletProvider()` from `@slicekit/wallet/provider`. The canonical factory always uses Slice ID and fixes all account security metadata; applications may select admitted chains and override only RPC and bundler transports. The provider's second argument may hand it the app's own viem transport for each chain (`chainTransports`, which the Slice ID Wagmi connector fills from Wagmi's): the wallet reads that chain through it in place of the default RPC, unless the app names that chain's `rpcUrl`. A request may supply its own ERC-7677 paymaster URL and canonical JSON-compatible context, or ask for sponsorship with a `paymasterService` capability naming no URL: on a chain where Slice ID sponsors operations (`sliceSponsorship` below), Slice ID's own paymaster then sponsors what its policy covers. Applications using Wagmi can adapt this public provider through a custom connector.
 
-The provider exposes root-confirmed account, signature, and call methods plus Slice's versioned session-permission methods. Slice does not advertise ERC-7710 or ERC-7715 compatibility. Calls that do not match an active Slice permission are sent through the visible root ceremony.
+The provider exposes root-confirmed account, signature, and call methods plus Slice's versioned session-permission methods. Slice does not advertise ERC-7710 or ERC-7715 compatibility. Calls that do not match an active Slice permission are sent through the visible root ceremony, except calls to the account or its wallet contracts, which are refused before any ceremony.
 
 The generated manifests currently leave Ethereum, OP Mainnet, Base, and Arbitrum One **unadmitted**: the Kernel release, Slice's Staker and the earlier modules are recorded on all four, but the modules the SDK installs (`WeightedValidator`, `ScopedCallPolicy`, `TimelockPolicy`, `DevicePolicy` and, for checkout, `CosignedCheckoutSigner`) have no runtime recorded on any of them yet. Anvil is admitted only for Slice's own development against its local services. Configured chain IDs and intended address parity do not establish production support; resolve authoritative deployment inputs and regenerate/verify the profile before advertising it. Slice commerce contracts and policies remain Base-only.
 

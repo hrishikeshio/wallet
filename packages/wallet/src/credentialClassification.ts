@@ -1,6 +1,6 @@
 import {
   type Address,
-  BaseError,
+  ContractFunctionExecutionError,
   ContractFunctionZeroDataError,
   isAddressEqual
 } from "viem"
@@ -12,6 +12,7 @@ import {
   predictSliceWalletKernelAccountAddress
 } from "./protocol/index"
 import {
+  getKernelValidatorValidationId,
   kernelAccountAbi,
   kernelModuleType,
   kernelRootAbi,
@@ -128,18 +129,20 @@ export const classifySliceWalletCredentialRow = async ({
 }
 
 /**
- * Whether a view failed only because its address holds no code: the chain
- * answered, with nothing. A request that failed tells nothing of the code.
+ * Whether the account's own `root` view failed only because its address
+ * holds no code: the chain answered that call, with nothing. A request that
+ * failed, the whole batch's included, tells nothing of the code.
  */
 const answeredNothing = (error: Error) =>
-  error instanceof BaseError &&
-  error.walk((cause) => cause instanceof ContractFunctionZeroDataError) !== null
+  error instanceof ContractFunctionExecutionError &&
+  error.functionName === "root" &&
+  error.cause instanceof ContractFunctionZeroDataError
 
 /**
  * Each row's status on a chain (`classifySliceWalletCredentialRow`), read
  * from the chain through `client` in two requests: the chain id, then one
- * multicall of each account's Kernel root (whether it has code), root owners
- * and device permission.
+ * multicall of each account's Kernel root (whether it has code, and whether
+ * WeightedValidator is its root), root owners and device permission.
  */
 export const classifySliceWalletCredentialRows = async ({
   chainId,
@@ -171,15 +174,19 @@ export const classifySliceWalletCredentialRows = async ({
   }
   if (rows.length === 0) return classify([])
   // Async, so an unknown factory version refuses like a failed read.
-  const readRows = async () =>
-    getAction(
+  const readRows = async () => {
+    const rootValidators = rows.map(
+      ({ factoryVersion }) =>
+        resolveSliceWalletDeployment({ chainId, factoryVersion }).rootValidator
+    )
+    const results = await getAction(
       client,
       multicall,
       "multicall"
     )({
       allowFailure: true,
       contracts: rows.flatMap(
-        (row) =>
+        (row, index) =>
           [
             // An account without code answers nothing, which viem reports
             // as a failure to decode.
@@ -190,10 +197,7 @@ export const classifySliceWalletCredentialRows = async ({
             },
             {
               abi: sliceWalletWeightedValidatorAbi,
-              address: resolveSliceWalletDeployment({
-                chainId,
-                factoryVersion: row.factoryVersion
-              }).rootValidator,
+              address: rootValidators[index],
               args: [row.accountAddress],
               functionName: "weightedStorage"
             },
@@ -205,19 +209,28 @@ export const classifySliceWalletCredentialRows = async ({
           ] as const
       )
     })
-  const results = await readRows().catch(() => null)
-  if (results === null) return classify([])
+    return { results, rootValidators }
+  }
+  const reads = await readRows().catch(() => null)
+  if (reads === null) return classify([])
+  const { results, rootValidators } = reads
   return classify(
     rows.map((credential, index) => {
       const [code, root, device] = results.slice(index * 3, index * 3 + 3)
       if (code === undefined) return null
       if (code.status === "failure")
         return answeredNothing(code.error) ? { deployed: false as const } : null
+      // WeightedValidator's storage holds the root's owners only while
+      // Kernel's root is WeightedValidator; otherwise no passkey holds it.
+      const weightedRoot =
+        typeof code.result === "string" &&
+        code.result.toLowerCase() ===
+          getKernelValidatorValidationId(rootValidators[index])
       const read = {
         deployed: true as const,
         deviceInstalled: device?.status === "success" && device.result === true,
         rootOwner:
-          root?.status === "success"
+          weightedRoot && root?.status === "success"
             ? getSliceWalletRootSoleOwner(
                 root.result as readonly [number, number, Address]
               )
@@ -225,7 +238,8 @@ export const classifySliceWalletCredentialRows = async ({
       }
       // A failed read leaves the row unavailable, unless the other one
       // already makes it active.
-      return (root?.status === "success" && device?.status === "success") ||
+      return ((!weightedRoot || root?.status === "success") &&
+        device?.status === "success") ||
         read.deviceInstalled ||
         isSliceWalletRootOwner({
           owner: read.rootOwner,
