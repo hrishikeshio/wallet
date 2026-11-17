@@ -223,7 +223,7 @@ export const getSliceWalletAccountTargetMarkers = ({
   state,
   targetHash
 }: {
-  state: SliceWalletAccountState
+  state: Omit<SliceWalletAccountState, "digest">
   targetHash: Hex | null
 }): SliceWalletAccountTargetMarkers => {
   const version = state.installNonces.get(sliceWalletAccountTargetVersionKey)
@@ -258,7 +258,7 @@ export const isSliceWalletAccountTargetBehindChain = ({
   state,
   target
 }: {
-  state: SliceWalletAccountState
+  state: Omit<SliceWalletAccountState, "digest">
   target: SliceWalletAccountTarget | null
 }) => {
   if (!state.deployed) return false
@@ -275,7 +275,7 @@ export const isSliceWalletAccountTargetBehindChain = ({
  * it (a passkey's `getSliceWalletP256SignerId`), or null.
  */
 const rootOwnerOf = (
-  state: SliceWalletAccountState,
+  state: Omit<SliceWalletAccountState, "digest">,
   creationRoot: SliceWalletRegisteredRootCredential | undefined
 ): Address | null => {
   // Where the account has no code, its root is the one it is created with.
@@ -300,7 +300,7 @@ const isOwner = (owner: Address | null, passkey: { publicKey: Hex }) =>
  * tells how the account was created.
  */
 const rootConfigurationOf = (
-  state: SliceWalletAccountState,
+  state: Omit<SliceWalletAccountState, "digest">,
   creationRoot: SliceWalletRegisteredRootCredential | undefined
 ): Hex | null => {
   if (!state.deployed)
@@ -321,7 +321,7 @@ const rootConfigurationOf = (
  * alone and WebAuthnSigner, as a device is installed.
  */
 const heldDeviceOf = (
-  state: SliceWalletAccountState,
+  state: Omit<SliceWalletAccountState, "digest">,
   credentialIdHash: Hex
 ) => {
   if (!state.deployed) return null
@@ -356,8 +356,10 @@ const heldDeviceOf = (
 }
 
 /** Kernel's next sequence on an install-nonce key the state must cover. */
-const installSequenceOf = (state: SliceWalletAccountState, key: bigint) =>
-  state.installNonces.get(key) ?? uncovered("a device approval's key")
+const installSequenceOf = (
+  state: Omit<SliceWalletAccountState, "digest">,
+  key: bigint
+) => state.installNonces.get(key) ?? uncovered("a device approval's key")
 
 /**
  * How a passkey holds the account on the chain `state` was read from
@@ -387,7 +389,7 @@ export const getSliceWalletAccountTargetAuthority = ({
   creationRoot: SliceWalletRegisteredRootCredential
   credential: SliceWalletRegisteredRootCredential
   idOrigin: string
-  state: SliceWalletAccountState
+  state: Omit<SliceWalletAccountState, "digest">
 }): SliceWalletAccountTargetAuthority => {
   const rootOwner = rootOwnerOf(state, creationRoot)
   if (isOwner(rootOwner, credential)) return "root"
@@ -455,7 +457,7 @@ export const getSliceWalletAccountTargetRootStanding = ({
 }: {
   acting: SliceWalletRegisteredRootCredential | undefined
   creationRoot: SliceWalletRegisteredRootCredential | undefined
-  state: SliceWalletAccountState
+  state: Omit<SliceWalletAccountState, "digest">
   targetRoot: SliceWalletRegisteredRootCredential
   targetRootSalt: Hex
 }): SliceWalletAccountTargetRootStanding => {
@@ -500,7 +502,7 @@ export const canSliceWalletAccountTargetRootBeSet = (
 
 /** A removed passkey is uninstalled wherever held; every unused key is burned. */
 const removalOf = (
-  state: SliceWalletAccountState,
+  state: Omit<SliceWalletAccountState, "digest">,
   { credentialIdHash }: { credentialIdHash: Hex }
 ) => {
   const permissionId = devicePermissionIdOf({ credentialIdHash })
@@ -534,7 +536,7 @@ export const buildSliceWalletDeviceRemovalSteps = ({
 }: {
   account: Address
   removed: readonly { credentialIdHash: Hex }[]
-  state: SliceWalletAccountState
+  state: Omit<SliceWalletAccountState, "digest">
 }): (readonly SliceWalletAccountTargetCall[])[] => {
   const pending = new Map(
     removed.map((entry) => {
@@ -590,7 +592,7 @@ const recoveryPermissionOf = ({
 
 /** Whether a chain holds a recovery method: Slice's two policies and signer. */
 const holdsRecoveryMethod = (
-  state: SliceWalletAccountState,
+  state: Omit<SliceWalletAccountState, "digest">,
   permissionId: string
 ) => {
   const permission =
@@ -636,7 +638,7 @@ const stepsOf = ({
   factoryVersion: string | undefined
   installsActing?: boolean
   recoveryMethods: readonly SliceWalletAccountTargetRecovery[]
-  state: SliceWalletAccountState
+  state: Omit<SliceWalletAccountState, "digest">
   stops: readonly SliceWalletRecoveryStopRequest[]
   target: SliceWalletAccountTarget
 }) => {
@@ -787,7 +789,7 @@ export const holdsSliceWalletAccountTarget = ({
   creation?: SliceWalletAccountTargetCreation
   factoryVersion?: string
   recoveryMethods?: readonly SliceWalletAccountTargetRecovery[]
-  state: SliceWalletAccountState
+  state: Omit<SliceWalletAccountState, "digest">
   target: SliceWalletAccountTarget | null
 }) => {
   if (target === null) return true
@@ -857,7 +859,7 @@ export const resolveSliceWalletAccountTargetOnChain = ({
   recoveryMethods?: readonly SliceWalletAccountTargetRecovery[]
   /** The passkey that signed the target, when it is not `acting`'s own. */
   signer?: SliceWalletAccountTargetPasskey
-  state: SliceWalletAccountState
+  state: Omit<SliceWalletAccountState, "digest">
   target: SliceWalletAccountTarget
 }): SliceWalletAccountTargetAction => {
   const target = parseSliceWalletAccountTarget(given)
@@ -957,7 +959,7 @@ export const resolveSliceWalletAccountTargetAction = ({
   recoveryMethods?: readonly SliceWalletAccountTargetRecovery[]
   row: SliceWalletAccountTargetRow
   signerApprovals?: readonly SliceWalletDeviceApproval[]
-  state: SliceWalletAccountState
+  state: Omit<SliceWalletAccountState, "digest">
 }): SliceWalletAccountTargetAction => {
   if (!verifySliceWalletAccountTargetProof({ idOrigin, ...row }))
     return { apply: false, reason: "proof_invalid" }
@@ -997,7 +999,7 @@ export const getSliceWalletAccountTargetSettings = ({
   /** How the account is created: its settings where it has no code. */
   creation?: SliceWalletAccountTargetCreation
   recoveryMethods: readonly SliceWalletAccountTargetRecovery[]
-  state: SliceWalletAccountState
+  state: Omit<SliceWalletAccountState, "digest">
 }): {
   recovery: readonly SliceWalletAccountTargetRecovery[]
   /** The owner holding the chain's root alone (`getSliceWalletP256SignerId`). */
@@ -1108,7 +1110,7 @@ export const buildSliceWalletAccountTargetCalls = ({
   /** What the passkey was doing: its calls ride in the last operation. */
   own?: readonly SliceWalletAccountTargetCall[]
   recoveryMethods?: readonly SliceWalletAccountTargetRecovery[]
-  state: SliceWalletAccountState
+  state: Omit<SliceWalletAccountState, "digest">
   /**
    * Requests to end on this chain, from the account's stored stops
    * (`getSliceWalletRecoveryStopRequests`). The caller names only those of

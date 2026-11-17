@@ -32,7 +32,10 @@ import {
   isSliceWalletP256LowSSignature
 } from "./p256Server"
 import { buildSliceWalletPermissionEnableTypedData } from "./permission"
-import type { SliceWalletRegisteredRootCredential } from "./types/account"
+import type {
+  SliceWalletIndexedRootReader,
+  SliceWalletRegisteredRootCredential
+} from "./types/account"
 import type { SliceWalletFrameSession } from "./types/frame"
 import type { BuildSliceWalletPermissionEnableTypedDataParameters } from "./types/permission"
 import {
@@ -66,8 +69,12 @@ const assertRootCredentialShape = (
  * the root its factory data installs, which must be the credential's and
  * derive the account: its creation configuration, the passkey under the
  * creation salt (`assertSliceWalletFactoryArgs` takes no other). A deployed
- * account's is what WeightedValidator holds, read with its owner in one
- * call: a chain read, as what it authorizes no chain checks again.
+ * account's is what WeightedValidator holds with its owner.
+ *
+ * With `readIndexedRoot`, Slice's index answers whether the account is
+ * deployed and its root, in one query, while it is current, its negatives
+ * included. The chain is read only without it, or where it can't answer:
+ * the account's code, then the root and its owner in one call.
  */
 export const assertSliceWalletRootCredentialControlsAccount = async ({
   account,
@@ -76,7 +83,8 @@ export const assertSliceWalletRootCredentialControlsAccount = async ({
   accountIndex,
   chainId,
   client,
-  credential
+  credential,
+  readIndexedRoot
 }: {
   account: Address
   accountFactory?: Address
@@ -85,9 +93,18 @@ export const assertSliceWalletRootCredentialControlsAccount = async ({
   chainId: number
   client: BuildSliceWalletPermissionEnableTypedDataParameters["client"]
   credential: SliceWalletRegisteredRootCredential
+  readIndexedRoot?: SliceWalletIndexedRootReader
 }): Promise<Hex> => {
-  const code = await getCode(client, { address: account })
-  if (code === undefined || code === "0x") {
+  const indexed =
+    readIndexedRoot === undefined
+      ? null
+      : await readIndexedRoot({ account, chainId }).catch(() => null)
+  const deployed =
+    indexed?.deployed ??
+    (await getCode(client, { address: account }).then(
+      (code) => code !== undefined && code !== "0x"
+    ))
+  if (!deployed) {
     if (accountFactory === undefined || accountFactoryData === undefined) {
       throw new Error(
         "Undeployed wallet root verification requires factory data."
@@ -128,11 +145,34 @@ export const assertSliceWalletRootCredentialControlsAccount = async ({
   }
 
   assertRootCredentialShape(credential)
+  const root = indexed ?? (await readChainRoot({ account, chainId, client }))
+  if (
+    root.configuration === null ||
+    !isSliceWalletRootOwner({
+      owner: root.owner,
+      publicKey: credential.publicKey
+    })
+  ) {
+    throw new Error("The claimed credential is not the wallet's current root.")
+  }
+  return root.configuration
+}
+
+/** WeightedValidator's sole owner and configuration of a deployed account, in one call. */
+const readChainRoot = async ({
+  account,
+  chainId,
+  client
+}: {
+  account: Address
+  chainId: number
+  client: BuildSliceWalletPermissionEnableTypedDataParameters["client"]
+}) => {
   // The registry's client names no chain: the manifest names the chain's
   // Multicall3.
   const multicallAddress =
     getSliceWalletChainPolicy(chainId).chain.contracts?.multicall3?.address
-  const root = parseSliceWalletRootState(
+  return parseSliceWalletRootState(
     await multicall(client, {
       allowFailure: false,
       contracts: getSliceWalletRootStateReads({
@@ -142,15 +182,6 @@ export const assertSliceWalletRootCredentialControlsAccount = async ({
       ...(multicallAddress === undefined ? {} : { multicallAddress })
     })
   )
-  if (
-    !isSliceWalletRootOwner({
-      owner: root.owner,
-      publicKey: credential.publicKey
-    })
-  ) {
-    throw new Error("The claimed credential is not the wallet's current root.")
-  }
-  return root.configuration
 }
 
 /**
@@ -384,6 +415,7 @@ export const verifySliceWalletPermissionAuthorization = async ({
   enableNonce,
   enableSignature,
   idOrigin,
+  readIndexedRoot,
   rootCredential,
   session
 }: {
@@ -396,6 +428,8 @@ export const verifySliceWalletPermissionAuthorization = async ({
   enableNonce: string
   enableSignature: Hex
   idOrigin: string
+  /** Slice's index of the account's root, where the caller holds it. */
+  readIndexedRoot?: SliceWalletIndexedRootReader
   rootCredential: SliceWalletRegisteredRootCredential
   session: SliceWalletFrameSession
 }) => {
@@ -415,6 +449,7 @@ export const verifySliceWalletPermissionAuthorization = async ({
     challenge: hashTypedData(typedData as Parameters<typeof hashTypedData>[0]),
     client,
     idOrigin,
+    ...(readIndexedRoot === undefined ? {} : { readIndexedRoot }),
     rootCredential
   })
 }
@@ -442,6 +477,7 @@ export const verifySliceWalletRootAuthorization = async ({
   client,
   idOrigin,
   nonce,
+  readIndexedRoot,
   rootCredential
 }: {
   account: Address
@@ -455,6 +491,8 @@ export const verifySliceWalletRootAuthorization = async ({
   idOrigin: string
   /** The operation's nonce, when `challenge` is an operation's hash. */
   nonce?: bigint
+  /** Slice's index of the account's root, where the caller holds it. */
+  readIndexedRoot?: SliceWalletIndexedRootReader
   rootCredential: SliceWalletRegisteredRootCredential
 }) => {
   const configuration = await assertSliceWalletRootCredentialControlsAccount({
@@ -464,7 +502,8 @@ export const verifySliceWalletRootAuthorization = async ({
     accountIndex,
     chainId,
     client,
-    credential: rootCredential
+    credential: rootCredential,
+    ...(readIndexedRoot === undefined ? {} : { readIndexedRoot })
   })
   return verifySliceWalletPasskeyApproval({
     approval: authorizationSignature,

@@ -16,6 +16,7 @@ import {
   parseAbi,
   size,
   slice,
+  zeroAddress,
   zeroHash
 } from "viem"
 import { decodeKernelCalls } from "../kernel/execution"
@@ -926,6 +927,44 @@ export const encodeSliceWalletAccountStateRead = ({
       }
     },
     to: sliceWalletSimulationMulticall as Address
+  }
+}
+
+/**
+ * What `readSliceWalletAccountState` reads of an account without code,
+ * known without a read: nothing installed, no root, every sequence and
+ * install nonce of the scope at 0 under no raised floor, and no proposal it
+ * can run (a proposal runs only under a timelock the account installed).
+ * Its digest is left out: it depends on which of Slice's modules the chain
+ * has, which only a read tells.
+ */
+export const getSliceWalletAccountStateWithoutCode = ({
+  chainId,
+  scope
+}: {
+  chainId: number
+  scope: SliceWalletAccountChangeScope
+}): Omit<SliceWalletAccountState, "digest"> => {
+  const installNonceKeys = scope.installNonceKeys ?? []
+  return {
+    chainId,
+    deployed: false,
+    installNonceFloor: installNonceKeys.length === 0 ? null : 0n,
+    installNonces: new Map(installNonceKeys.map((key) => [key, 0n])),
+    nonces: new Map(scope.keys.map((key) => [key, 0n])),
+    pendingProposals: [],
+    permissions: new Map(
+      scope.permissionIds.map((permissionId) => [
+        permissionId.toLowerCase(),
+        {
+          installed: false,
+          policies: [],
+          publicKey: null,
+          signer: zeroAddress
+        }
+      ])
+    ),
+    root: { configuration: zeroHash, owner: null, validationId: null }
   }
 }
 

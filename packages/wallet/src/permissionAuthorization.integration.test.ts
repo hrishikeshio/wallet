@@ -403,6 +403,84 @@ describe("Slice Wallet root authorization", () => {
     ).rejects.toThrow("derive")
   })
 
+  it("takes the root from Slice's index while it answers, and reads the chain only where it can't", async () => {
+    const { configuration, input, key } = await installedRoot()
+    const authorizationSignature = await approve({
+      configuration,
+      key: key.privateKey,
+      publicKey: key.publicKeyHex
+    })
+    let chainReads = 0
+    const unread = createPublicClient({
+      transport: custom({
+        request: async ({ method }) => {
+          chainReads++
+          throw new Error(`Unexpected RPC method: ${method}`)
+        }
+      })
+    })
+    const indexed = {
+      configuration,
+      deployed: true,
+      owner: getSliceWalletP256SignerId(key.publicKeyHex)
+    }
+    const asked: { account: Address; chainId: number }[] = []
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        authorizationSignature,
+        client: unread,
+        readIndexedRoot: async (read) => {
+          asked.push(read)
+          return indexed
+        }
+      })
+    ).resolves.toBe(true)
+    expect(asked).toEqual([{ account, chainId: base.id }])
+    expect(chainReads).toBe(0)
+    // The index's word stands, a replaced root included: no chain read.
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        authorizationSignature,
+        client: unread,
+        readIndexedRoot: async () => ({
+          ...indexed,
+          owner: getSliceWalletP256SignerId(
+            (await generateSliceWalletP256KeyPair()).publicKeyHex
+          )
+        })
+      })
+    ).rejects.toThrow("current root")
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        authorizationSignature,
+        client: unread,
+        readIndexedRoot: async () => ({
+          configuration: null,
+          deployed: true,
+          owner: null
+        })
+      })
+    ).rejects.toThrow("current root")
+    expect(chainReads).toBe(0)
+    // A stale or unreachable index: the chain answers.
+    for (const readIndexedRoot of [
+      async () => null,
+      async () => {
+        throw new Error("The index can't be reached.")
+      }
+    ])
+      await expect(
+        verifySliceWalletRootAuthorization({
+          ...input,
+          authorizationSignature,
+          readIndexedRoot
+        })
+      ).resolves.toBe(true)
+  })
+
   it("refuses a high-s approval", async () => {
     const { configuration, input, key } = await installedRoot()
     const approval = decodeSliceWalletPasskeyApproval(

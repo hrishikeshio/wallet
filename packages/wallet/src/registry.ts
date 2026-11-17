@@ -205,11 +205,18 @@ export const createSliceWalletRegistryClient = ({
         })
       ),
     listCredentialAccounts: ({
+      afterBlock,
       assertionResponse,
       chainId,
       challenge,
       credentialId
     }: {
+      /**
+       * The block of the caller's own root change on `chainId` (a recovery
+       * or a promotion it just made): the registry waits for its index to
+       * reach it before answering from it.
+       */
+      afterBlock?: bigint
       assertionResponse: SliceWalletCredentialProof
       chainId: number
       challenge: Hex
@@ -223,6 +230,9 @@ export const createSliceWalletRegistryClient = ({
       readJson<readonly SliceWalletRegistryOwnCredential[]>(
         fetchImpl(url("/v1/registry/credential-accounts"), {
           body: JSON.stringify({
+            ...(afterBlock === undefined
+              ? {}
+              : { afterBlock: Number(afterBlock) }),
             assertionResponse,
             chainId,
             challenge,

@@ -87,7 +87,10 @@ import {
   getSliceWalletReplayableOperationHash,
   getSliceWalletRotationNonceKey
 } from "./rotation/operation"
-import { readSliceWalletAccountState } from "./rotation/state"
+import {
+  getSliceWalletAccountStateWithoutCode,
+  readSliceWalletAccountState
+} from "./rotation/state"
 import { createAccountChain } from "./rotation/test/accountChain"
 import { signTestPasskeyApproval } from "./test/passkeyApproval"
 import type { SliceWalletAccountTargetPasskey } from "./types/accountTarget"
@@ -343,6 +346,35 @@ const apply = async (
     if (built.final) return first
   }
 }
+
+describe("an account without code", () => {
+  test("reads, digest aside, as its state is known without a read, Slice's modules there or not", async () => {
+    const of = target({
+      removed: [{ credentialIdHash: tablet.credentialIdHash, version: 1 }]
+    })
+    const scope = getSliceWalletAccountTargetScope({
+      passkeys: [
+        { approvals: [], credential: credentialOf(phone) },
+        { approvals: [], credential: credentialOf(watch) }
+      ],
+      recoveryMethods: [firstRecovery, nextRecovery],
+      target: of
+    })
+    for (const noModules of [false, true]) {
+      const chain = chainWith([], false)
+      chain.faults.noModules = noModules
+      const { digest: _digest, ...read } = await readSliceWalletAccountState({
+        account,
+        chainId,
+        client: chain.client,
+        scope
+      })
+      expect(getSliceWalletAccountStateWithoutCode({ chainId, scope })).toEqual(
+        read
+      )
+    }
+  })
+})
 
 describe("reading a chain's markers", () => {
   test("comes with the one read an account change makes of a chain", async () => {
