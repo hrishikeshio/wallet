@@ -69,20 +69,20 @@ contract PolicyLifecycleTest is Test {
         }
 
         vm.startPrank(WALLET);
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         callPolicy.checkUserOpPolicy(ID, op);
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         timestampPolicy.checkUserOpPolicy(ID, op);
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         rateLimitPolicy.checkUserOpPolicy(ID, op);
     }
 
     function testALiveCallRuleCannotBeReplaced() public {
         _install(address(callPolicy), WALLET, ID, _callRules(SELECTOR, 10));
 
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         _install(address(callPolicy), WALLET, ID, _callRules(bytes4(keccak256("other(uint256)")), 10));
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         _install(address(callPolicy), WALLET, ID, _callRules(SELECTOR, 11));
 
         _check(SELECTOR, TARGET, 10);
@@ -93,7 +93,7 @@ contract PolicyLifecycleTest is Test {
     function testALiveValidityWindowCannotBeExtended() public {
         _install(address(timestampPolicy), WALLET, ID, abi.encode(uint48(100), uint48(200)));
 
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         _install(address(timestampPolicy), WALLET, ID, abi.encode(uint48(100), uint48(900)));
 
         (ValidAfter validAfter, ValidUntil validUntil) = timestampPolicy.timestampPolicyConfig(ID, WALLET);
@@ -110,13 +110,13 @@ contract PolicyLifecycleTest is Test {
 
         vm.startPrank(WALLET);
         assertEq(rateLimitPolicy.checkUserOpPolicy(ID, op), uint256(100) << 208);
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         rateLimitPolicy.onInstall(bytes.concat(ID, budget));
         assertEq(rateLimitPolicy.checkUserOpPolicy(ID, op), uint256(160) << 208);
         assertEq(rateLimitPolicy.checkUserOpPolicy(ID, op), 1);
 
         rateLimitPolicy.onUninstall(bytes.concat(ID));
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         rateLimitPolicy.onInstall(bytes.concat(ID, budget));
         vm.stopPrank();
     }
@@ -155,7 +155,7 @@ contract PolicyLifecycleTest is Test {
         assertEq(policy.status(ID, WALLET), LIVE);
         assertEq(policy.usedIds(WALLET), 1);
         assertTrue(policy.isInitialized(WALLET));
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         _install(address(policy), WALLET, ID, configuration);
 
         vm.prank(WALLET);
@@ -163,10 +163,10 @@ contract PolicyLifecycleTest is Test {
         assertEq(policy.status(ID, WALLET), DEPRECATED);
         assertEq(policy.usedIds(WALLET), 0);
         assertFalse(policy.isInitialized(WALLET));
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         _install(address(policy), WALLET, ID, configuration);
         vm.prank(WALLET);
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         policy.onUninstall(bytes.concat(ID));
 
         // The id ended for this account alone, and the account's other ids install.

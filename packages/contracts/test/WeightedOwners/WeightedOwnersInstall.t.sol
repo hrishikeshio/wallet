@@ -49,9 +49,9 @@ contract WeightedOwnersInstallTest is WeightedOwnersFixture {
             vm.expectRevert(WeightedSigner.NonCanonicalConfiguration.selector);
             signer.onInstall(bytes.concat(ID, refused[i]));
         }
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         validator.onInstall(abi.encode(uint256(0x60), uint256(0x60), uint256(1)));
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         validator.onInstall(
             abi.encode(
                 uint256(0x80), uint256(0xc0), uint256(1), bytes32(0), uint256(1), owners[0], uint256(1), 1 | (1 << 24)

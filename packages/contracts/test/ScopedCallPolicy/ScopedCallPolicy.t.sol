@@ -184,10 +184,10 @@ contract ScopedCallPolicyTest is Test {
 
     function testInactiveAndDeprecatedIdsFailClosed() public {
         PackedUserOperation memory op = _op(0, abi.encodePacked(address(recipient), uint256(0)));
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         policy.checkUserOpPolicy(bytes32(0), op);
         policy.onUninstall(bytes.concat(ID));
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         policy.checkUserOpPolicy(ID, op);
     }
 
@@ -201,9 +201,9 @@ contract ScopedCallPolicyTest is Test {
         // The bytes offset must stay inside this execution envelope.
         bytes memory malformed = op.callData;
         assembly ("memory-safe") { mstore(add(malformed, 68), 0xffff) }
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         policy.checkUserOpPolicy(ID, op);
-        vm.expectRevert();
+        vm.expectRevert(bytes(""));
         policy.onInstall(bytes.concat(bytes32(bytes4(0x99999999)), abi.encode(uint256(0xffff))));
     }
 }

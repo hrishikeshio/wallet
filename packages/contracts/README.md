@@ -479,6 +479,11 @@ not indexed.
   co-signer (`CosignedCheckoutSigner`'s `configuration`, read once when Slice
   activates the grant) stay chain reads. `ScopedCallPolicy` logs the same
   checkout permission's install and removal.
+- **The indexer's tests run this build.** `packages/indexer/tests/artifacts`
+  holds the code of `WeightedValidator`, `DevicePolicy`, `ScopedCallPolicy`,
+  `TimelockPolicy` and `test/utils/TimelockOperationDriver.sol`;
+  `test/Deployments/IndexerArtifacts.t.sol` fails until a changed contract's
+  artifact is refreshed from `out/`.
 
 ## App grants sign no messages
 

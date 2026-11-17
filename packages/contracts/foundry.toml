@@ -8,11 +8,14 @@ solc = "0.8.36"
 evm_version = "osaka"
 dynamic_test_linking = true
 libs = ["dependencies"]
-# Tests read the Kernel release manifest, the deployment facts and the
-# vendored upstream sources.
+# Tests read the Kernel release manifest, the deployment facts, the vendored
+# upstream sources, the deploy script's contract list and the indexer's test
+# artifacts.
 fs_permissions = [
   { access = "read", path = "./deployments" },
   { access = "read", path = "./src" },
+  { access = "read", path = "../../../scripts/deploy-wallet-contracts.sh" },
+  { access = "read", path = "../../indexer/tests/artifacts" },
 ]
 ignored_warnings_from = ["dependencies"]
 # The ERC-7562 tests check the opcodes an operation executes

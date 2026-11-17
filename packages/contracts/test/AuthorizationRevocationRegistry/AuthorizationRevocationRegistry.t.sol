@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, stdError} from "forge-std/Test.sol";
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
 import {Mock1271} from "./Mock1271.sol";
 
@@ -126,7 +126,7 @@ contract AuthorizationRevocationRegistryTest is Test {
         bytes32 epochSlot = keccak256(abi.encode(root, uint256(1)));
         vm.store(address(registry), epochSlot, bytes32(uint256(type(uint64).max)));
 
-        vm.expectRevert();
+        vm.expectRevert(stdError.arithmeticError);
         vm.prank(root);
         registry.advanceEpoch();
     }

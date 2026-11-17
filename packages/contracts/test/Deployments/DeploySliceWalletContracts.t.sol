@@ -10,7 +10,7 @@ import {DeploySliceWalletContractsScript} from "../../script/DeploySliceWalletCo
 contract DeploySliceWalletContractsTest is Test {
     function testEachMaskBitDeploysItsManifestContract() public {
         string memory deployments = vm.readFile("deployments/addresses.json");
-        // deploy-wallet-contracts.sh's `contract_keys`, in its order.
+        // deploy-wallet-contracts.sh's `contract_keys`, in its order (checked against the shell below).
         string[16] memory keys = [
             "authorizationRevocationRegistry",
             "slicerRegistryPolicy",
@@ -29,6 +29,14 @@ contract DeploySliceWalletContractsTest is Test {
             "grantSignaturePolicy",
             "devicePolicy"
         ];
+        string memory shellKeys = "contract_keys=(\n";
+        for (uint256 i; i < keys.length; i++) {
+            shellKeys = string.concat(shellKeys, "  ", keys[i], "\n");
+        }
+        assertTrue(
+            vm.contains(vm.readFile("../../../scripts/deploy-wallet-contracts.sh"), string.concat(shellKeys, ")\n")),
+            "deploy-wallet-contracts.sh's contract_keys"
+        );
         address[16] memory expected;
         for (uint256 i; i < keys.length; i++) {
             expected[i] = vm.parseJsonAddress(deployments, string.concat(".contracts.", keys[i], ".address"));
