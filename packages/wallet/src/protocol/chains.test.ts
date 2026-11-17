@@ -94,7 +94,7 @@ describe("Slice Wallet chain manifest", () => {
     // timelock have addresses but no runtime on any production chain: the
     // go-live deployment records them.
     const pendingModules = {
-      cosignedCheckoutSigner: "0x0f327eB815840BcAE91B6A724FA0f1Be2F389Ee2",
+      cosignedCheckoutSigner: "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd",
       devicePolicy: "0x7d4cC5f77a17cC3efD5BEefD798465820638295f",
       scopedCallPolicy: "0xddDcbF4e7F844a60fB29441d073dc7fD39DF8b58",
       timelockPolicy: "0xe0a3Da23878746eD230A9189674690baA75aBfd7",
@@ -259,7 +259,6 @@ describe("Slice Wallet chain manifest", () => {
     // Slice's modules that log for wallet accounts. None is deployed on a
     // production chain yet: the go-live deployment records each one's block.
     const loggingModules = [
-      "cosignedCheckoutSigner",
       "devicePolicy",
       "domainSignaturePolicy",
       "gasPolicy",

@@ -43,7 +43,6 @@ const indexedWalletContractNames = [
   "weightedSigner",
   "devicePolicy",
   "scopedCallPolicy",
-  "cosignedCheckoutSigner",
   "domainSignaturePolicy",
   "grantSignaturePolicy",
   "spendingLimitHook",

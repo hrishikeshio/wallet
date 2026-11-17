@@ -97,7 +97,7 @@
     },
     "cosignedCheckoutSigner": {
       "version": "1",
-      "address": "0x0f327eB815840BcAE91B6A724FA0f1Be2F389Ee2"
+      "address": "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd"
     },
     "grantSignaturePolicy": {
       "version": "1",
@@ -146,7 +146,6 @@
         "weightedSigner": null,
         "devicePolicy": null,
         "scopedCallPolicy": null,
-        "cosignedCheckoutSigner": null,
         "domainSignaturePolicy": null,
         "grantSignaturePolicy": null,
         "spendingLimitHook": null,
@@ -204,7 +203,6 @@
         "weightedSigner": null,
         "devicePolicy": null,
         "scopedCallPolicy": null,
-        "cosignedCheckoutSigner": null,
         "domainSignaturePolicy": null,
         "grantSignaturePolicy": null,
         "spendingLimitHook": null,
@@ -262,7 +260,6 @@
         "weightedSigner": null,
         "devicePolicy": null,
         "scopedCallPolicy": null,
-        "cosignedCheckoutSigner": null,
         "domainSignaturePolicy": null,
         "grantSignaturePolicy": null,
         "spendingLimitHook": null,
@@ -320,7 +317,6 @@
         "weightedSigner": null,
         "devicePolicy": null,
         "scopedCallPolicy": null,
-        "cosignedCheckoutSigner": null,
         "domainSignaturePolicy": null,
         "grantSignaturePolicy": null,
         "spendingLimitHook": null,

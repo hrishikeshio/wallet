@@ -146,7 +146,7 @@ const canonicalContracts = {
   },
   cosignedCheckoutSigner: {
     version: "1",
-    address: "0x0f327eB815840BcAE91B6A724FA0f1Be2F389Ee2"
+    address: "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd"
   },
   grantSignaturePolicy: {
     version: "1",
@@ -201,7 +201,6 @@ const deployments = [
       weightedSigner: null,
       devicePolicy: null,
       scopedCallPolicy: null,
-      cosignedCheckoutSigner: null,
       domainSignaturePolicy: null,
       grantSignaturePolicy: null,
       spendingLimitHook: null,
@@ -310,7 +309,6 @@ const deployments = [
       weightedSigner: null,
       devicePolicy: null,
       scopedCallPolicy: null,
-      cosignedCheckoutSigner: null,
       domainSignaturePolicy: null,
       grantSignaturePolicy: null,
       spendingLimitHook: null,
@@ -419,7 +417,6 @@ const deployments = [
       weightedSigner: null,
       devicePolicy: null,
       scopedCallPolicy: null,
-      cosignedCheckoutSigner: null,
       domainSignaturePolicy: null,
       grantSignaturePolicy: null,
       spendingLimitHook: null,
@@ -535,7 +532,6 @@ const deployments = [
       weightedSigner: null,
       devicePolicy: null,
       scopedCallPolicy: null,
-      cosignedCheckoutSigner: null,
       domainSignaturePolicy: null,
       grantSignaturePolicy: null,
       spendingLimitHook: null,
@@ -613,7 +609,6 @@ const buildContracts = (
       | "weightedSigner"
       | "devicePolicy"
       | "scopedCallPolicy"
-      | "cosignedCheckoutSigner"
       | "domainSignaturePolicy"
       | "grantSignaturePolicy"
       | "spendingLimitHook"
@@ -722,8 +717,7 @@ const buildContracts = (
     },
     cosignedCheckoutSigner: {
       ...canonicalContracts.cosignedCheckoutSigner,
-      runtimeCodeHash: runtimeCodeHashes.cosignedCheckoutSigner ?? null,
-      deploymentBlock: deploymentBlocks.cosignedCheckoutSigner
+      runtimeCodeHash: runtimeCodeHashes.cosignedCheckoutSigner ?? null
     },
     grantSignaturePolicy: {
       ...canonicalContracts.grantSignaturePolicy,
@@ -768,7 +762,6 @@ const indexedContractNames = new Set<string>([
   "weightedSigner",
   "devicePolicy",
   "scopedCallPolicy",
-  "cosignedCheckoutSigner",
   "domainSignaturePolicy",
   "grantSignaturePolicy",
   "spendingLimitHook",

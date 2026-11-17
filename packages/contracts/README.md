@@ -469,14 +469,16 @@ not indexed.
 - **What logs.** The root (`WeightedValidator`: owners, weights, threshold,
   configuration hash), devices (`DevicePolicy`), every permission with call
   rules (`ScopedCallPolicy`: app grants, store management, checkout, recovery),
-  checkout keys (`CosignedCheckoutSigner`), recovery proposals
-  (`TimelockPolicy`), and the configuration of `WeightedSigner`,
-  `DomainSignaturePolicy`, `GrantSignaturePolicy`, `SpendingLimitHook` (each
-  spend too), `ParentExecutor` and `GasPolicy`. Each records its deployment
-  block in the manifest, where the indexer starts.
+  recovery proposals (`TimelockPolicy`), and the configuration of
+  `WeightedSigner`, `DomainSignaturePolicy`, `GrantSignaturePolicy`,
+  `SpendingLimitHook` (each spend too), `ParentExecutor` and `GasPolicy`. Each
+  records its deployment block in the manifest, where the indexer starts.
 - **What doesn't.** Kernel's and EntryPoint's state (install and operation
-  nonces, code) and ZeroDev's modules (`WebAuthnSigner`, `WeightedECDSASigner`,
-  `RateLimitPolicy`, `TimestampPolicy`) stay chain reads.
+  nonces, code), ZeroDev's modules (`WebAuthnSigner`, `WeightedECDSASigner`,
+  `RateLimitPolicy`, `TimestampPolicy`) and a checkout key's session key and
+  co-signer (`CosignedCheckoutSigner`'s `configuration`, read once when Slice
+  activates the grant) stay chain reads. `ScopedCallPolicy` logs the same
+  checkout permission's install and removal.
 
 ## App grants sign no messages
 
