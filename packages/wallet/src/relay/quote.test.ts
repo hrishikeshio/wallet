@@ -159,6 +159,43 @@ const changeOn = (
   return { base, budget, charged, gas, limits, quote }
 }
 
+/**
+ * The least margin an operation leaves the relayer, whatever gas it uses,
+ * under EntryPoint 0.9's rule: unused verification gas costs nothing, and a
+ * tenth of the call gas left unused is charged once more than 40,000 is.
+ * `base` is the operation's `preVerificationGas` before Slice's top-up: what
+ * it adds the relayer never spends.
+ */
+const leastMargin = ({
+  base,
+  charged,
+  gas,
+  relayerPrice
+}: {
+  base: bigint
+  charged: bigint
+  gas: ReturnType<typeof getSliceWalletRelayOperationGas>
+  relayerPrice: bigint
+}) => {
+  const topUp = gas.preVerificationGas - base
+  const margins = [0n, gas.verificationGasLimit].flatMap((verification) =>
+    [
+      0n,
+      gas.callGasLimit - 40_001n,
+      gas.callGasLimit - 40_000n,
+      gas.callGasLimit
+    ].map((call) => {
+      const unused = gas.callGasLimit - call
+      const penalty = unused > 40_000n ? unused / 10n : 0n
+      return (
+        (base + verification + call + penalty) * (charged - relayerPrice) +
+        topUp * charged
+      )
+    })
+  )
+  return margins.reduce((left, right) => (right < left ? right : left))
+}
+
 describe("an operation's gas at a quote", () => {
   test("on Base: the shortfall below the rollups' minimum goes in preVerificationGas", () => {
     const baseFeePerGas = 5_001_473n
@@ -170,50 +207,43 @@ describe("an operation's gas at a quote", () => {
     })
     expect(gas.callGasLimit).toBe(budget.callGasLimit)
     expect(gas.verificationGasLimit).toBe(budget.verificationGasLimit)
-    // The price is the quote's: what the minimum asks fits in the gas.
-    expect(gas.maxFeePerGas).toBe(quote.maxFeePerGas)
-    expect(gas.maxPriorityFeePerGas).toBe(quote.maxPriorityFeePerGas)
+    // The price is at least the quote's: what preVerificationGas can't hold
+    // of the minimum raises both fees alike.
+    expect(gas.maxPriorityFeePerGas).toBeGreaterThanOrEqual(
+      quote.maxPriorityFeePerGas
+    )
+    expect(gas.maxFeePerGas - quote.maxFeePerGas).toBe(
+      gas.maxPriorityFeePerGas - quote.maxPriorityFeePerGas
+    )
     const relayerPrice = baseFeePerGas + tip
-    const marginPerGas = charged - relayerPrice
-    // 15% alone falls short of 0.000003 ETH: the rest is added to
-    // preVerificationGas at the charged price.
-    expect(
-      (base + budget.callGasLimit + budget.verificationGasLimit) * marginPerGas
-    ).toBeLessThan(3_000_000_000_000n)
+    // What EntryPoint charges whatever the operation uses falls short of
+    // 0.000003 ETH: the rest is added to preVerificationGas.
     expect(gas.preVerificationGas).toBeGreaterThan(base)
     expect(gas.preVerificationGas).toBeLessThanOrEqual(
       sliceWalletRelayLimits.operation.preVerificationGas
     )
-    // Every gas unit charged: the margin reaches the minimum.
-    const topUp = gas.preVerificationGas - base
-    const margin =
-      (base + budget.callGasLimit + budget.verificationGasLimit) *
-        marginPerGas +
-      topUp * charged
-    expect(margin).toBeGreaterThanOrEqual(3_000_000_000_000n)
-    // And within one gas unit's price and a wei a gas of it.
-    expect(margin - 3_000_000_000_000n).toBeLessThan(
-      charged +
-        gas.callGasLimit +
-        gas.verificationGasLimit +
-        gas.preVerificationGas
-    )
+    expect(
+      leastMargin({ base, charged, gas, relayerPrice })
+    ).toBeGreaterThanOrEqual(3_000_000_000_000n)
+    // And never above it by more than one gas unit's price at the least.
+    expect(
+      leastMargin({ base, charged, gas, relayerPrice }) - 3_000_000_000_000n
+    ).toBeLessThan(charged + gas.callGasLimit + gas.preVerificationGas)
   })
 
-  test("on Ethereum: 15% already reaches the minimum, and nothing is added", () => {
+  test("on Ethereum: the margin reaches 0.00001 ETH whatever gas the operation uses", () => {
     const baseFeePerGas = 116_701_738n
     const tip = 11_757n
-    const { base, charged, gas, limits, quote } = changeOn(1, {
+    const { base, charged, gas, quote } = changeOn(1, {
       baseFeePerGas,
       dataFeePerByteWei: 0n,
       maxPriorityFeePerGas: tip
     })
-    expect(gas.preVerificationGas).toBe(base)
     expect(gas.maxFeePerGas).toBe(quote.maxFeePerGas)
     expect(gas.maxPriorityFeePerGas).toBe(quote.maxPriorityFeePerGas)
-    expect(limits * (charged - (baseFeePerGas + tip))).toBeGreaterThanOrEqual(
-      10_000_000_000_000n
-    )
+    expect(
+      leastMargin({ base, charged, gas, relayerPrice: baseFeePerGas + tip })
+    ).toBeGreaterThanOrEqual(10_000_000_000_000n)
   })
 
   test("raises the price for what the cap on preVerificationGas leaves short", () => {
@@ -252,9 +282,9 @@ describe("an operation's gas at a quote", () => {
     const relayer = 100n
     const base = 85_000n + 20n * 1_000n
     const topUp = gas.preVerificationGas - base
+    expect(topUp).toBeGreaterThan(0n)
     expect(
-      (callGasLimit + verificationGasLimit + base) * (charged - relayer) +
-        topUp * charged
+      leastMargin({ base, charged, gas, relayerPrice: relayer })
     ).toBeGreaterThanOrEqual(3_000_000_000_000n)
   })
 

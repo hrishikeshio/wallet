@@ -138,9 +138,11 @@ type DryRunOperation = {
  *   with `readDataFee` for the chain's fee for its data): until they do, the
  *   operation repaying least for each gas unit leaves (`fee_below_cost`).
  *
- * At most one run for each operation and one more. Throws when the batch
- * reverts and EntryPoint names no operation, or an operation has no event:
- * nothing is signed for a batch that can't be told apart.
+ * A batch that reverts naming no operation runs its head alone, the rest
+ * left for the next batch (neither kept nor dropped); a head that reverts
+ * alone, or an operation that ran with no event, leaves as
+ * `validation_failed`. At most two runs for each operation. Throws only for
+ * a node that doesn't answer: nothing is signed then.
  */
 export const dryRunSliceWalletRelayBatch = async <
   Operation extends DryRunOperation
@@ -176,7 +178,7 @@ export const dryRunSliceWalletRelayBatch = async <
     refusal: SliceWalletRelayBatchRefusal
   }[] = []
   let current = [...operations]
-  for (let run = 0; run <= operations.length; run += 1) {
+  for (let run = 0; run <= 2 * operations.length; run += 1) {
     if (current.length === 0) break
     const simulated = await simulateSliceWalletRelayBatch({
       beneficiary,
@@ -185,17 +187,29 @@ export const dryRunSliceWalletRelayBatch = async <
       userOperations: current.map(({ userOperation }) => userOperation)
     })
     if (!simulated.ok) {
-      const offender =
-        simulated.failure === null
-          ? undefined
-          : current[simulated.failure.index]
-      if (offender === undefined || simulated.failure === null)
-        throw new Error(`Chain ${chainId} reverted the batch as a whole.`)
+      const { failure } = simulated
+      const offender = failure === null ? undefined : current[failure.index]
+      if (offender !== undefined && failure !== null) {
+        dropped.push({
+          operation: offender,
+          refusal: { code: failure.code, reason: "validation_failed" }
+        })
+        current = current.filter((operation) => operation !== offender)
+        continue
+      }
+      // The batch reverted naming no operation: its head runs alone, and
+      // the rest wait for the next batch. A head that reverts alone fails.
+      const [head] = current
+      if (head === undefined) break
+      if (current.length > 1) {
+        current = [head]
+        continue
+      }
       dropped.push({
-        operation: offender,
-        refusal: { code: simulated.failure.code, reason: "validation_failed" }
+        operation: head,
+        refusal: { code: "reverted", reason: "validation_failed" }
       })
-      current = current.filter((operation) => operation !== offender)
+      current = []
       continue
     }
     const kept = current.map((operation) => {
@@ -206,11 +220,26 @@ export const dryRunSliceWalletRelayBatch = async <
       const event = simulated.events.find(
         ({ userOperationHash }) => userOperationHash.toLowerCase() === hash
       )
-      if (event === undefined)
-        throw new Error(`Chain ${chainId} ran an operation without its event.`)
       return { event, operation }
     })
-    const reverted = kept.filter(({ event }) => !event.success)
+    // An operation that ran with no event of its own is no operation the
+    // relayer can account for: it leaves as EntryPoint refused it.
+    const unaccounted = kept.filter(({ event }) => event === undefined)
+    if (unaccounted.length > 0) {
+      for (const { operation } of unaccounted)
+        dropped.push({
+          operation,
+          refusal: { code: "no_event", reason: "validation_failed" }
+        })
+      current = current.filter((operation) =>
+        unaccounted.every((entry) => entry.operation !== operation)
+      )
+      continue
+    }
+    const accounted = kept.flatMap(({ event, operation }) =>
+      event === undefined ? [] : [{ event, operation }]
+    )
+    const reverted = accounted.filter(({ event }) => !event.success)
     if (reverted.length > 0) {
       for (const { operation } of reverted)
         dropped.push({ operation, refusal: { reason: "calls_reverted" } })
@@ -224,13 +253,13 @@ export const dryRunSliceWalletRelayBatch = async <
         data: simulated.data,
         dropped,
         gasUsed: simulated.gasUsed,
-        kept,
+        kept: accounted,
         worth: null
       }
     const worth = getSliceWalletRelayWorth({
       baseFeePerGas: price.baseFeePerGas,
       dataFeeWei: await readDataFee(simulated.data),
-      operations: kept.map(({ event, operation }) => ({
+      operations: accounted.map(({ event, operation }) => ({
         actualGasUsed: event.actualGasUsed,
         maxFeePerGas: operation.userOperation.maxFeePerGas,
         maxPriorityFeePerGas: operation.userOperation.maxPriorityFeePerGas
@@ -242,14 +271,14 @@ export const dryRunSliceWalletRelayBatch = async <
         data: simulated.data,
         dropped,
         gasUsed: simulated.gasUsed,
-        kept,
+        kept: accounted,
         worth
       }
     // The operation repaying least for each gas unit it was charged; the
     // later one on a tie.
     let lowest = 0
-    for (const [index, { event }] of kept.entries()) {
-      const best = kept[lowest]
+    for (const [index, { event }] of accounted.entries()) {
+      const best = accounted[lowest]
       if (best === undefined) break
       const repaid = worth.repaidWei[index] ?? 0n
       const least = worth.repaidWei[lowest] ?? 0n
@@ -259,7 +288,7 @@ export const dryRunSliceWalletRelayBatch = async <
       )
         lowest = index
     }
-    const leaving = kept[lowest]?.operation
+    const leaving = accounted[lowest]?.operation
     if (leaving === undefined) break
     dropped.push({ operation: leaving, refusal: { reason: "fee_below_cost" } })
     current = current.filter((operation) => operation !== leaving)

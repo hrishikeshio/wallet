@@ -11,6 +11,7 @@ import type {
   SliceWalletAccountState,
   SliceWalletReplayableUserOperation
 } from "./rotation"
+import type { SliceWalletRpcValue } from "./rpc"
 
 /**
  * A signed operation as a relay request carries it: who signed it, the
@@ -293,4 +294,18 @@ export type SliceWalletRelayWorth = {
   marginWei: bigint
   /** Each operation's repayment, in the batch's order. */
   repaidWei: readonly bigint[]
+}
+
+/** What a node answers one request: its result, its refusal, or nothing. */
+export type SliceWalletRelayNodeAnswer =
+  | { result: SliceWalletRpcValue }
+  | { error: { code: number; message: string } }
+  | { unreachable: true }
+
+/** A chain's node, asked one request at a time and never twice. */
+export type SliceWalletRelayNode = {
+  request: (
+    method: string,
+    params: readonly SliceWalletRpcValue[]
+  ) => Promise<SliceWalletRelayNodeAnswer>
 }

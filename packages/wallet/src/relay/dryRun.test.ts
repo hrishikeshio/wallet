@@ -349,25 +349,53 @@ describe("a batch's dry run", () => {
     expect(run.worth).toBeNull()
   })
 
-  test("throws for a revert that names no operation", async () => {
-    const operations = [operationOf(1)]
-    const { client } = nodeOf(operations, () => ({
-      revert: encodeErrorResult({
-        abi: entryPoint09Abi,
-        errorName: "Reentrancy"
-      })
-    }))
-    expect(
-      dryRunSliceWalletRelayBatch({
-        beneficiary,
-        chainId,
-        client,
-        operations: [{ repaid: true, userOperation: operationOf(1) }]
-      })
-    ).rejects.toThrow("as a whole")
+  test("runs a batch that reverts naming no operation by its head alone, and fails a head that reverts alone", async () => {
+    const reentrancy = encodeErrorResult({
+      abi: entryPoint09Abi,
+      errorName: "Reentrancy"
+    })
+    const operations = [operationOf(1), operationOf(2), operationOf(3)]
+    const head = operations[0]
+    if (head === undefined) throw new Error("No head.")
+    // The batch reverts as a whole; the head runs alone.
+    const { client, runs } = nodeOf(operations, (senders) =>
+      senders.length > 1
+        ? { revert: reentrancy }
+        : {
+            ran: () => ({ actualGasUsed: 100_000n, success: true }),
+            transactionGas: 150_000n
+          }
+    )
+    const run = await dryRunSliceWalletRelayBatch({
+      beneficiary,
+      chainId,
+      client,
+      operations: operations.map((userOperation) => ({
+        repaid: false,
+        userOperation
+      }))
+    })
+    // The head is kept; the rest are neither kept nor dropped: they wait.
+    expect(run.kept.map(({ operation }) => operation.userOperation)).toEqual([
+      head
+    ])
+    expect(run.dropped).toEqual([])
+    expect(runs.map(({ senders }) => senders.length)).toEqual([3, 1])
+    // A head that reverts alone fails, and nothing is kept.
+    const alone = nodeOf([head], () => ({ revert: reentrancy }))
+    const failed = await dryRunSliceWalletRelayBatch({
+      beneficiary,
+      chainId,
+      client: alone.client,
+      operations: [{ repaid: true, userOperation: head }]
+    })
+    expect(failed.kept).toEqual([])
+    expect(failed.dropped.map(({ refusal }) => refusal)).toEqual([
+      { code: "reverted", reason: "validation_failed" }
+    ])
   })
 
-  test("runs at most once for each operation and once more", async () => {
+  test("runs at most twice for each operation", async () => {
     const operations = [operationOf(1), operationOf(2), operationOf(3)]
     const { client, runs } = nodeOf(operations, () => ({
       failed: { code: "AA24", index: 0 }
@@ -388,6 +416,6 @@ describe("a batch's dry run", () => {
       worth: null
     })
     expect(run.dropped).toHaveLength(3)
-    expect(runs.length).toBeLessThanOrEqual(operations.length + 1)
+    expect(runs.length).toBeLessThanOrEqual(2 * operations.length)
   })
 })

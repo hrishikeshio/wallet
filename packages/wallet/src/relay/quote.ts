@@ -13,6 +13,13 @@ const ceilDiv = (numerator: bigint, denominator: bigint) =>
 
 const least = (left: bigint, right: bigint) => (left < right ? left : right)
 
+/**
+ * EntryPoint 0.9 charges this percentage of the call gas an operation
+ * leaves unused once more than the threshold is (`AccountChangeGas.t.sol`).
+ */
+const unusedGasPenaltyPercent = 10n
+const unusedGasPenaltyThreshold = 40_000n
+
 /** Slice's margin on a chain: its gas group's (`sliceWalletRelayLimits.margin`). */
 export const getSliceWalletRelayMargin = (chainId: number) =>
   sliceWalletRelayLimits.margin[
@@ -101,12 +108,14 @@ export const getSliceWalletRelayQuote = ({
  * quote (`getSliceWalletRelayQuote`), for its `callGasLimit` and
  * `verificationGasLimit` and its `size` in bytes.
  *
- * Slice's minimum (`sliceWalletRelayLimits.margin`): where the margin the
- * price leaves on every gas unit the operation may be charged comes to less
- * than the chain's `minimumWei`, the difference is added to
- * `preVerificationGas` at the signed price, up to the chain's cap on it; what
- * the cap leaves short raises both fees by as much for each gas unit, within
- * the chain's fee caps.
+ * Slice's minimum (`sliceWalletRelayLimits.margin`): the margin is counted
+ * on the gas EntryPoint charges whatever the operation uses, its
+ * `preVerificationGas` and a tenth of its call gas (EntryPoint 0.9 charges
+ * that much of what is left unused past 40,000; unused verification gas
+ * costs nothing). Where that comes to less than the chain's `minimumWei`,
+ * the difference is added to `preVerificationGas` at the signed price, up to
+ * the chain's cap on it; what the cap leaves short raises both fees by as
+ * much for each such gas unit, within the chain's fee caps.
  */
 export const getSliceWalletRelayOperationGas = ({
   callGasLimit,
@@ -135,17 +144,22 @@ export const getSliceWalletRelayOperationGas = ({
   // The relayer's expected price is the charged one less the margin on it,
   // rounded up: what is counted as kept is never more than what is.
   const marginPerGas = charged - ceilDiv(charged * 100n, 100n + percent)
-  const limited = callGasLimit + verificationGasLimit
+  // What EntryPoint charges of the call gas even when the calls use none.
+  const alwaysCharged =
+    callGasLimit > unusedGasPenaltyThreshold
+      ? (callGasLimit * unusedGasPenaltyPercent) / 100n
+      : 0n
   const cap = least(
     envelope.maxPreVerificationGas,
     sliceWalletRelayLimits.operation.preVerificationGas
   )
-  const kept = (limited + base) * marginPerGas
+  const kept = (alwaysCharged + base) * marginPerGas
   const shortfall = minimumWei > kept ? minimumWei - kept : 0n
   const topUp = least(ceilDiv(shortfall, charged), cap > base ? cap - base : 0n)
   const preVerificationGas = base + topUp > cap ? cap : base + topUp
   const left = shortfall - topUp * charged
-  const raise = left > 0n ? ceilDiv(left, limited + preVerificationGas) : 0n
+  const raise =
+    left > 0n ? ceilDiv(left, alwaysCharged + preVerificationGas) : 0n
   const maxPriorityFeePerGas = least(
     quote.maxPriorityFeePerGas + raise,
     envelope.maxPriorityFeePerGas

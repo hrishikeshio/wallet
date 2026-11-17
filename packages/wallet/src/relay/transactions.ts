@@ -1,4 +1,4 @@
-import { type Address, concat, type Hex, keccak256, pad, toHex } from "viem"
+import { type Address, pad } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
 import { encodeSliceWalletDeviceApprovalHandIn } from "../protocol/accountSignature"
 import {
@@ -15,10 +15,7 @@ import {
   getSliceWalletRelayOperationBatchGas
 } from "./batch"
 import { sliceWalletRelayLimits } from "./limits"
-
-/** `keccak256(chainId ‖ to ‖ data)`, the chain id as 32 bytes. */
-const fingerprintOf = (chainId: number, to: Address, data: Hex) =>
-  keccak256(concat([toHex(chainId, { size: 32 }), to, data]))
+import { getSliceWalletRelayFingerprint } from "./node"
 
 /**
  * The transactions the relayer's own account (`sender`) sends for a chain's
@@ -63,7 +60,7 @@ export const buildSliceWalletRelayTransactions = ({
       const { factory: to, factoryData: data } = creation.call
       return {
         data,
-        fingerprint: fingerprintOf(chainId, to, data),
+        fingerprint: getSliceWalletRelayFingerprint(chainId, to, data),
         gas: sliceWalletRelayLimits.deploymentGas,
         kind: step.kind,
         subject: pad(account, { size: 32 }),
@@ -78,7 +75,7 @@ export const buildSliceWalletRelayTransactions = ({
       })
       return {
         data,
-        fingerprint: fingerprintOf(chainId, account, data),
+        fingerprint: getSliceWalletRelayFingerprint(chainId, account, data),
         gas: sliceWalletRelayLimits.installationGas,
         kind: step.kind,
         subject: step.credential.credentialIdHash,
@@ -99,7 +96,11 @@ export const buildSliceWalletRelayTransactions = ({
     })
     return {
       data,
-      fingerprint: fingerprintOf(chainId, entryPoint09Address, data),
+      fingerprint: getSliceWalletRelayFingerprint(
+        chainId,
+        entryPoint09Address,
+        data
+      ),
       gas,
       kind: step.kind,
       subject: getSliceWalletReplayableEntryPointHash({

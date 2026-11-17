@@ -86,10 +86,8 @@ export * from "./registry"
 export {
   cutSliceWalletRelayBatch,
   encodeSliceWalletHandleOps,
-  getSliceWalletRelayOperationBatchGas,
   getSliceWalletRelayOperationSize,
   getSliceWalletRelayWorth,
-  readSliceWalletHandleOpsFailure,
   readSliceWalletUserOperationEvents
 } from "./relay/batch"
 export {
@@ -98,8 +96,7 @@ export {
 } from "./relay/dataFee"
 export {
   dryRunSliceWalletRelayBatch,
-  getSliceWalletRelayBatchGasLimit,
-  simulateSliceWalletRelayBatch
+  getSliceWalletRelayBatchGasLimit
 } from "./relay/dryRun"
 export {
   getSliceWalletRelayFees,
@@ -108,6 +105,14 @@ export {
   isSliceWalletRelayFeeWithinCaps
 } from "./relay/fees"
 export { sliceWalletRelayLimits } from "./relay/limits"
+export {
+  createSliceWalletRelayNode,
+  getSliceWalletRelayFingerprint,
+  readSliceWalletRelayFees,
+  readSliceWalletRelayNodeResult,
+  readSliceWalletRpcQuantity,
+  toSliceWalletRelayClient
+} from "./relay/node"
 export {
   getSliceWalletRelayStoredOperation,
   getSliceWalletRelayStoredStops,
@@ -127,7 +132,6 @@ export {
   planSliceWalletRelay
 } from "./relay/plan"
 export {
-  getSliceWalletRelayMargin,
   getSliceWalletRelayOperationGas,
   getSliceWalletRelayQuote
 } from "./relay/quote"
@@ -203,6 +207,8 @@ export type {
   SliceWalletRelayBatchRefusal,
   SliceWalletRelayChainRefusal,
   SliceWalletRelayCreation,
+  SliceWalletRelayNode,
+  SliceWalletRelayNodeAnswer,
   SliceWalletRelayOperation,
   SliceWalletRelayOperationCandidate,
   SliceWalletRelayOperationKind,
