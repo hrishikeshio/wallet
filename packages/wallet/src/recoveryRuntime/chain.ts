@@ -2,18 +2,17 @@ import {
   type Address,
   createPublicClient,
   createWalletClient,
-  decodeEventLog,
   formatEther,
   isAddressEqual,
   type LocalAccount,
   parseGwei
 } from "viem"
-import { entryPoint09Abi } from "viem/account-abstraction"
 import { resolveSliceWalletDeployment } from "../protocol/kernel"
 import {
   sliceWalletRecoveryOperationGas,
   submitRecoveryHandleOps
 } from "../recovery"
+import { readSliceWalletUserOperationEvents } from "../relay/batch"
 import { getSliceWalletRoot } from "../rootValidator"
 import { createSliceWalletEoaRotationPayer } from "../rotation/payers"
 import type {
@@ -142,23 +141,11 @@ export const connectSliceWalletRecoveryChain = ({
     if (receipt.status !== "success") {
       throw new Error("EntryPoint recovery transaction reverted.")
     }
-    const operation = receipt.logs
-      .map((log) => {
-        try {
-          return decodeEventLog({
-            abi: entryPoint09Abi,
-            data: log.data,
-            topics: log.topics
-          })
-        } catch {
-          return null
-        }
-      })
-      .find((event) => event?.eventName === "UserOperationEvent")
+    const [operation] = readSliceWalletUserOperationEvents(receipt.logs)
     if (
-      operation?.eventName !== "UserOperationEvent" ||
-      !operation.args.success ||
-      !isAddressEqual(operation.args.sender, account)
+      operation === undefined ||
+      !operation.success ||
+      !isAddressEqual(operation.sender, account)
     ) {
       throw new Error("EntryPoint recovery user operation failed.")
     }

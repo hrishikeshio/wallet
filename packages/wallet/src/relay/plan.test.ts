@@ -97,6 +97,7 @@ const planOn = async (
   } = {}
 ) =>
   planSliceWalletRelay({
+    sponsored: true,
     account,
     chainId,
     creation: created,
@@ -968,6 +969,7 @@ describe("the steps a request could come to on a chain", () => {
     ]
     const operation = candidate(byPhone, removalRow, removalPasskeys)
     const steps = listSliceWalletRelaySteps({
+      sponsored: true,
       account,
       chainId,
       creation,
@@ -990,6 +992,7 @@ describe("the steps a request could come to on a chain", () => {
     // A root's operation installs nobody, and no creation deploys nothing.
     expect(
       listSliceWalletRelaySteps({
+        sponsored: true,
         account,
         chainId,
         creation: null,
@@ -998,7 +1001,13 @@ describe("the steps a request could come to on a chain", () => {
       }).map(({ kind }) => kind)
     ).toEqual(["operation"])
     expect(
-      listSliceWalletRelaySteps({ account, chainId, creation: null, passkeys })
+      listSliceWalletRelaySteps({
+        account,
+        chainId,
+        creation: null,
+        passkeys,
+        sponsored: true
+      })
     ).toEqual([])
   })
 

@@ -209,15 +209,23 @@ describe("admitting an operation to the relayer", () => {
     expect(refusal({ ...admitted, chainIds: [8453, 8453] })).toBe("malformed")
   })
 
-  test("refuses a fee of 1 wei", async () => {
-    expect(refusal(await resigned({ maxFeePerGas: 1n }))).toBe("fee_not_zero")
+  test("admits a fee as a change the account pays for, and refuses a tip with no fee", async () => {
+    const paid = await resigned({ maxFeePerGas: 1n })
+    expect(parse(paid)).toMatchObject({ operation: { kind: "change" } })
     expect(refusal(await resigned({ maxPriorityFeePerGas: 1n }))).toBe(
-      "fee_not_zero"
+      "fee_above_cap"
     )
   })
 
   test("refuses each gas limit one above its cap, and takes it at the cap", async () => {
-    const limits = sliceWalletRelayLimits.operation
+    // At no fee: the gas Slice signs such an operation with, and the
+    // relay's pre-verification cap.
+    const limits = {
+      callGasLimit: sliceWalletRelayLimits.signedGas.callGasLimit,
+      preVerificationGas: sliceWalletRelayLimits.operation.preVerificationGas,
+      verificationGasLimit:
+        sliceWalletRelayLimits.signedGas.verificationGasLimit
+    }
     for (const field of [
       "callGasLimit",
       "preVerificationGas",
@@ -591,10 +599,16 @@ describe("the stored proof as an operation", () => {
     })
   })
 
-  test("is not when it is bound to a chain, has a fee or its signer was removed", async () => {
-    expect(stored({ chainId: 8453 })).toBeNull()
+  test("is a change the account pays for when it has a fee", async () => {
     const paid = await resigned({ maxFeePerGas: 1_000_000n })
-    expect(stored({ userOperation: paid.userOperation })).toBeNull()
+    expect(stored({ userOperation: paid.userOperation })).toMatchObject({
+      chainIds: [1, 8453],
+      kind: "change"
+    })
+  })
+
+  test("is not when it is bound to a chain or its signer was removed", async () => {
+    expect(stored({ chainId: 8453 })).toBeNull()
     expect(
       getSliceWalletRelayStoredOperation({
         account,

@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test"
 import { RpcRequestError } from "viem"
 import {
   isSliceIdSponsorshipPaused,
+  SliceIdSponsorshipRefusedError,
   withSliceIdSponsorship
 } from "./sliceIdSponsorship"
 
@@ -53,6 +54,27 @@ describe("withSliceIdSponsorship", () => {
     await withSliceIdSponsorship(url, run)
     expect(run.mock.calls).toEqual([[url], [undefined], [undefined]])
     expect(isSliceIdSponsorshipPaused(url)).toBe(true)
+  })
+
+  it("stops before running unsponsored when the page showed the operation as sponsored", async () => {
+    const url = "https://id.slice.so/v1/paymaster?review"
+    const run = mock(async (paymasterUrl: string | undefined) => {
+      if (paymasterUrl !== undefined) throw refusal(url)
+      return "sent"
+    })
+
+    const refused = withSliceIdSponsorship(url, run, { unsponsored: "review" })
+    await expect(refused).rejects.toBeInstanceOf(SliceIdSponsorshipRefusedError)
+    // Asked once: nothing ran unsponsored, and nothing pauses.
+    expect(run.mock.calls).toEqual([[url]])
+    expect(isSliceIdSponsorshipPaused(url)).toBe(false)
+    // Another failure is never taken for a refusal.
+    const failing = mock(async () => {
+      throw refusal("https://id.slice.so/v1/bundler/8453")
+    })
+    await expect(
+      withSliceIdSponsorship(url, failing, { unsponsored: "review" })
+    ).rejects.not.toBeInstanceOf(SliceIdSponsorshipRefusedError)
   })
 
   it("runs unsponsored without a paymaster", async () => {

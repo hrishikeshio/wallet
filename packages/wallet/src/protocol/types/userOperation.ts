@@ -32,6 +32,11 @@ export type SliceSenderAccountSnapshot = {
   code: Hex
   /** Raw 32-byte value of the ERC-1967 implementation slot. */
   erc1967Implementation: Hex
+  /**
+   * The next block's base fee, in wei, when the fetch was asked to read it
+   * and the node answered it.
+   */
+  baseFeePerGas?: bigint
 }
 export type SliceSenderAccountFetch = (
   sender: Address

@@ -63,6 +63,8 @@ import {
  * is `sliceWalletWebAuthnSignerAbi`.
  */
 const stateAbi = parseAbi([
+  "function balanceOf(address account) view returns (uint256)",
+  "function getEthBalance(address addr) view returns (uint256)",
   "function getNonce(address sender, uint192 key) view returns (uint256)",
   "function nonce(uint192 key) view returns (uint256)",
   "function root() view returns (bytes21)",
@@ -380,6 +382,8 @@ type StateRead = {
     | { type: "signerEpoch" }
     | { type: "module"; permissionId: Hex }
     | { type: "proposal"; callData: Hex; nonce: bigint; permissionId: Hex }
+    | { type: "balance" }
+    | { type: "deposit" }
   target: Address
 }
 
@@ -547,7 +551,18 @@ const planStateRead = (
               { abi: stateAbi, args: [key], functionName: "nonce" }
             )
           )
-        ])
+        ]),
+    // What the account holds to pay its own operations: never in the digest.
+    read(
+      sliceWalletSimulationMulticall,
+      { type: "balance" },
+      { abi: stateAbi, args: [account], functionName: "getEthBalance" }
+    ),
+    read(
+      kernelEntryPoint.address,
+      { type: "deposit" },
+      { abi: stateAbi, args: [account], functionName: "balanceOf" }
+    )
   ]
 }
 
@@ -623,6 +638,7 @@ export const encodeSliceWalletAccountStateRead = ({
         rootAnswer?.success === true && size(rootAnswer.returnData) > 0
       const nonces = new Map<bigint, bigint>()
       const installNonces = new Map<bigint, bigint>()
+      const funds = { balance: 0n, deposit: 0n }
       let installNonceFloor: bigint | null = null
       const pendingProposals: SliceWalletAccountState["pendingProposals"][number][] =
         []
@@ -684,6 +700,12 @@ export const encodeSliceWalletAccountStateRead = ({
         }
         try {
           switch (kind.type) {
+            case "balance":
+              funds.balance = hexToBigInt(data)
+              continue
+            case "deposit":
+              funds.deposit = hexToBigInt(data)
+              continue
             case "nonce": {
               const { key, sequence } = splitKernelNonce(hexToBigInt(data))
               if (size(data) !== 32 || key !== kind.key)
@@ -918,6 +940,7 @@ export const encodeSliceWalletAccountStateRead = ({
         chainId,
         deployed,
         digest: keccak256(encodeAbiParameters([{ type: "bytes[]" }], [parts])),
+        funds,
         installNonceFloor,
         installNonces,
         nonces,

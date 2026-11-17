@@ -287,9 +287,12 @@ const readStop = ({
     userOperation.maxPriorityFeePerGas !== 0n
   )
     throw new Error("A stop charges no fee.")
+  // Charging nothing, a stop asks for no more than what Slice signs an
+  // operation that charges no fee with.
+  const { signedGas } = sliceWalletRelayLimits
   if (
-    userOperation.verificationGasLimit > limits.verificationGasLimit ||
-    userOperation.callGasLimit > limits.callGasLimit ||
+    userOperation.verificationGasLimit > signedGas.verificationGasLimit ||
+    userOperation.callGasLimit > signedGas.callGasLimit ||
     userOperation.preVerificationGas > limits.preVerificationGas
   )
     throw new Error("A stop's gas is within the relayer's terms.")

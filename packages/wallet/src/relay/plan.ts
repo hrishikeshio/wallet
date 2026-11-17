@@ -297,6 +297,12 @@ const refused = (reason: SliceWalletRelayChainRefusal): Refused => ({
  * there. Everything is decided from that one read, the registry's rows and
  * the request. Nothing here sends: the plan is simulated first.
  *
+ * Only on a chain Slice pays for (`sponsored`) does it deploy, install or
+ * send an operation that charges no fee. Elsewhere a chain without code is
+ * `no_code`, a passkey to install is `not_sponsored`, an operation's signer
+ * the chain only approved is `signer_without_authority`, an operation with
+ * no fee is `not_sponsored`, and stored stops are passed over.
+ *
  * - **Deployment**: only where there is no code, from `creation`
  *   (`no_creation` without one). Never alone under a replaced root: where
  *   the account's target names another main passkey than the creation's,
@@ -307,8 +313,15 @@ const refused = (reason: SliceWalletRelayChainRefusal): Refused => ({
  *   the approval the chain's root signed, unused there, where it holds
  *   one; otherwise `approval_not_valid_here`, or `signer_without_authority`
  *   for a signer.
- * - **Operation** (`operation`, at most one), by its kind. **A target
- *   operation**, checked in this order. Kernel's floor is 0
+ * - **Operation** (`operation`, at most one), by its kind. **A change** the
+ *   account pays for asks three things of the chain: the account has code
+ *   there, or is deployed first where Slice pays (`no_code`); its signer
+ *   holds the chain as it signed, its root for a root's signature and a
+ *   device for a device's, installed first where Slice pays and the chain
+ *   only approved it (`signer_without_authority`); and EntryPoint's next
+ *   nonce on its key is its own (`nonce_mismatch`). What its calls do is
+ *   the account's to pay for: the simulation shows whether they ran.
+ *   **A target operation**, checked in this order. Kernel's floor is 0
  *   (`floor_raised`). The chain is not marked above the target's version,
  *   nor at it with another target (`not_above_version`): the markers are a
  *   floor there, and say nothing else. A chain marked with exactly this
@@ -373,8 +386,9 @@ export const planSliceWalletRelay = ({
   operation = null,
   passkeys,
   row,
+  sponsored,
   state,
-  stops = []
+  stops: storedStops = []
 }: {
   account: Address
   chainId: number
@@ -389,15 +403,28 @@ export const planSliceWalletRelay = ({
   passkeys: readonly SliceWalletRelayPasskey[]
   /** The account's stored target and its proof, or null for none. */
   row: SliceWalletAccountTargetRow | null
+  /**
+   * Whether Slice pays for this chain's deployment, hand-ins and
+   * operations that charge no fee.
+   */
+  sponsored: boolean
   state: SliceWalletAccountState
   /** The account's stored stops, each read and verified by the caller. */
   stops?: readonly SliceWalletRecoveryStop[]
 }): SliceWalletRelayPlan => {
-  if (stops.length > sliceWalletRelayLimits.storedStops)
+  if (storedStops.length > sliceWalletRelayLimits.storedStops)
     throw new Error("A plan considers no more stops than an account keeps.")
+  // A stored stop charges no fee: only a chain Slice pays for takes one.
+  const stops = sponsored ? storedStops : []
   /** The operation the request itself names for this chain. */
   const named =
     operation !== null && operation.source !== "stored" ? operation : null
+  if (!sponsored) {
+    if (named !== null && named.operation.kind !== "change")
+      return refused("not_sponsored")
+    if (install.length > 0) return refused("not_sponsored")
+    if (!state.deployed) return refused("no_code")
+  }
   // A stop deploys nothing: a chain the request names one for is refused
   // where the account has no code, before any deployment is considered.
   if (!state.deployed && named?.operation.kind === "stop")
@@ -608,11 +635,53 @@ export const planSliceWalletRelay = ({
     }
   }
 
+  /** A change's part of the plan: its signer, and its nonce. */
+  const planChange = (
+    relayed: Extract<SliceWalletRelayOperation, { kind: "change" }>,
+    source: SliceWalletRelayOperationCandidate["source"]
+  ): Outcome => {
+    const { signer, userOperation } = relayed
+    const hold = holdOf({
+      ...rowOf(signer.credentialIdHash),
+      credential: {
+        credentialIdHash: signer.credentialIdHash,
+        publicKey: signer.publicKey
+      }
+    })
+    // The validation the signature was made under must be how the signer
+    // holds this chain, and only Slice hands an approval in.
+    if (
+      hold === null ||
+      (signer.kind === "root") !== (hold === "root") ||
+      (!sponsored && hold !== "root" && hold !== "device")
+    )
+      return refused("signer_without_authority")
+    const { key, sequence } = splitKernelNonce(userOperation.nonce)
+    const stands = state.nonces.get(key)
+    if (stands === undefined)
+      throw new Error("The chain was read without the operation's key.")
+    if (stands !== sequence) return refused("nonce_mismatch")
+    const first = hold === "root" || hold === "device" ? null : hold
+    return {
+      status: "planned",
+      steps: [
+        ...(first === null ||
+        installed.has(first.credential.credentialIdHash.toLowerCase())
+          ? []
+          : [{ ...first, kind: "install" as const }]),
+        { kind: "operation", operation: relayed, source }
+      ]
+    }
+  }
+
   /** An operation's part of the plan, by its kind and by no other rule. */
   const planOperation = ({
     operation: relayed,
     source
   }: SliceWalletRelayOperationCandidate): Outcome => {
+    if (relayed.kind === "change") return planChange(relayed, source)
+    // Only Slice pays for an operation that charges no fee.
+    if (!sponsored) return refused("not_sponsored")
     if (relayed.kind === "target") return planTarget(relayed, source)
     if (relayed.kind === "stop") return planStop(relayed, source)
     throw new Error("The relayer plans no such operation.")
@@ -629,11 +698,18 @@ export const planSliceWalletRelay = ({
     return null
   }
 
+  // The stored proof is tried only where it is one Slice may send here: an
+  // operation the account pays for, or any where Slice pays.
+  const stored =
+    operation === null ||
+    named !== null ||
+    (!sponsored && operation.operation.kind !== "change")
+      ? null
+      : operation
   const outcome =
     named !== null
       ? planOperation(named)
-      : (planStoredStop() ??
-        (operation === null ? null : planOperation(operation)))
+      : (planStoredStop() ?? (stored === null ? null : planOperation(stored)))
   const rootReplaced =
     row !== null &&
     creation !== null &&
@@ -664,8 +740,9 @@ export const planSliceWalletRelay = ({
 
 /**
  * Every step a request could come to on one chain, whatever the chain's
- * state: its deployment, the installation of each named passkey and of the
- * operation's signer from each approval its row holds, and the operation.
+ * state: on a chain Slice pays for (`sponsored`), its deployment and the
+ * installation of each named passkey and of the operation's signer from
+ * each approval its row holds; and the operation.
  * Where the request names no operation for the chain, each stored stop
  * too, with its signer's installations unless the signer was removed.
  * Their transactions' fingerprints are how a request finds what an earlier
@@ -680,6 +757,7 @@ export const listSliceWalletRelaySteps = ({
   install = [],
   operation = null,
   passkeys,
+  sponsored,
   stops = []
 }: {
   account: Address
@@ -688,11 +766,13 @@ export const listSliceWalletRelaySteps = ({
   install?: readonly Hex[]
   operation?: SliceWalletRelayOperationCandidate | null
   passkeys: readonly SliceWalletRelayPasskey[]
+  sponsored: boolean
   stops?: readonly SliceWalletRecoveryStop[]
 }): SliceWalletRelayStep[] => {
-  // A stored stop is considered only where the request names no operation.
+  // A stored stop is considered only where the request names no operation,
+  // and only where Slice pays for it.
   const stored =
-    operation !== null && operation.source !== "stored"
+    !sponsored || (operation !== null && operation.source !== "stored")
       ? []
       : stops.filter(({ userOperation }) =>
           isAddressEqual(userOperation.sender, account)
@@ -713,8 +793,8 @@ export const listSliceWalletRelaySteps = ({
     ].map((credentialIdHash) => credentialIdHash.toLowerCase() as Hex)
   )
   return [
-    ...(creation === null ? [] : [{ kind: "deploy" as const }]),
-    ...passkeys
+    ...(creation === null || !sponsored ? [] : [{ kind: "deploy" as const }]),
+    ...(sponsored ? passkeys : [])
       .filter(({ credential }) =>
         named.includes(credential.credentialIdHash.toLowerCase() as Hex)
       )

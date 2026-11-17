@@ -13,6 +13,14 @@ import { sliceWalletRecoveryStopLimits } from "../recoveryStopLimits"
  * operation's validation.
  */
 export const sliceWalletRelayLimits = {
+  /** The operations one `handleOps` batch carries at most. */
+  batchOperations: 8,
+  /**
+   * The gas one batch asks for at most: each operation's verification and
+   * call limits and `operationOverheadGas`, summed. Under a quarter of
+   * Ethereum's block, and of every rollup's.
+   */
+  batchGas: 8_000_000n,
   /** The chains one request names. */
   chains: 8,
   /** A deployment is sent with its simulated gas and this much room. */
@@ -25,14 +33,36 @@ export const sliceWalletRelayLimits = {
   deploymentGas: 1_500_000n,
   installationGas: 900_000n,
   transactionGas: 2_000_000n,
+  /**
+   * What Slice keeps of an operation the account pays for, by gas group
+   * (`getSliceWalletRotationGroup`): the operation is priced `percent`
+   * above what the relayer expects to pay for its gas, and where that comes
+   * to less than `minimumWei` at the operation's signed limits, the
+   * difference is added to its `preVerificationGas`, which EntryPoint
+   * charges in full. Local development is priced as a rollup.
+   */
+  margin: {
+    development: { minimumWei: 3_000_000_000_000n, percent: 15n },
+    l1: { minimumWei: 10_000_000_000_000n, percent: 15n },
+    rollup: { minimumWei: 3_000_000_000_000n, percent: 15n }
+  },
   /** The signed operations one request carries, one per chain at most. */
   operations: 4,
   /** What one operation may hold and ask for. */
   operation: {
     /** Bytes of `callData`: ten calls of an account change. */
     callData: 8_192,
-    callGasLimit: 1_000_000n,
-    preVerificationGas: 100_000n,
+    /**
+     * Turning recovery on with sixteen guardians and the target's markers
+     * (1,024,696 measured), and a change from one such method to another,
+     * with room.
+     */
+    callGasLimit: 1_300_000n,
+    /**
+     * An operation the account pays for carries the chain's data fee and
+     * Slice's minimum in it: the most any chain's envelope admits.
+     */
+    preVerificationGas: 500_000n,
     /** Bytes of `signature`: a device permission's passkey assertion. */
     signature: 2_048,
     verificationGasLimit: 800_000n
@@ -45,6 +75,17 @@ export const sliceWalletRelayLimits = {
   operationOverheadGas: 200_000n,
   /** The approved passkeys one request asks to install. */
   passkeys: 4,
+  /**
+   * What an operation's `preVerificationGas` covers besides its own bytes
+   * (`perByteGas` each): the gas a `handleOps` transaction spends on it that
+   * EntryPoint doesn't measure, the transaction's 21,000 and EntryPoint's
+   * own handling of the operation, as if it were sent alone.
+   * `AccountChangeGas.t.sol` measures 110,574 for an operation of 1,760
+   * bytes, 147,817 for 3,968 and 237,624 for 8,160, all under this.
+   */
+  preVerificationGas: { fixedGas: 85_000n, perByteGas: 20n },
+  /** The operations one chain's sender holds queued at most: 8 batches. */
+  queuedOperations: 64,
   /** The gas the state read that ends a simulation takes at most. */
   readGas: 10_000_000n,
   /** Bytes of the JSON body accepted by both relay entrypoints. */

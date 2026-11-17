@@ -85,18 +85,37 @@ export const keepSliceIdSponsorshipPause = (
 }
 
 /**
+ * Slice ID's paymaster refused an operation a page showed as sponsored
+ * before preparing it: nothing was signed or sent. The page shows the fee
+ * the account pays, and asks again before it sends unsponsored.
+ */
+export class SliceIdSponsorshipRefusedError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("Slice ID doesn't cover this network fee now.", options)
+    this.name = "SliceIdSponsorshipRefusedError"
+  }
+}
+
+/**
  * Runs `run` with Slice ID's paymaster at `paymasterUrl`, and again without
  * one where that paymaster sponsors nothing (an operation its policy
- * refuses, or no provider serving the chain yet): the account then pays its
- * own gas. A paymaster answers while the operation is prepared, before it is
- * signed, so `run` prepares from scratch and may sign and send. While a
- * pause the paymaster named lasts, `run` goes unsponsored at once. Without a
- * paymaster URL, `run` goes unsponsored. Only Slice ID's paymaster is meant
- * here: an app's own paymaster is never dropped.
+ * refuses, the account's daily sponsorship spent, or no provider serving the
+ * chain yet): the account then pays its own gas. A paymaster answers while
+ * the operation is prepared, before it is signed, so `run` prepares from
+ * scratch and may sign and send. While a pause the paymaster named lasts,
+ * `run` goes unsponsored at once. Without a paymaster URL, `run` goes
+ * unsponsored. Only Slice ID's paymaster is meant here: an app's own
+ * paymaster is never dropped.
+ *
+ * A page that showed the operation as sponsored before preparing it passes
+ * `unsponsored: "review"`: a refusal then throws
+ * `SliceIdSponsorshipRefusedError` instead of running unsponsored, so the
+ * person sees the fee before any passkey prompt for it.
  */
 export const withSliceIdSponsorship = async <Result>(
   paymasterUrl: string | undefined,
-  run: (paymasterUrl: string | undefined) => Promise<Result>
+  run: (paymasterUrl: string | undefined) => Promise<Result>,
+  { unsponsored = "send" }: { unsponsored?: "review" | "send" } = {}
 ): Promise<Result> => {
   if (paymasterUrl === undefined || isSliceIdSponsorshipPaused(paymasterUrl))
     return run(undefined)
@@ -105,6 +124,8 @@ export const withSliceIdSponsorship = async <Result>(
   } catch (error) {
     if (!isSliceWalletPaymasterFailure(error, paymasterUrl)) throw error
     keepSliceIdSponsorshipPause(error, paymasterUrl)
+    if (unsponsored === "review")
+      throw new SliceIdSponsorshipRefusedError({ cause: error })
     return run(undefined)
   }
 }

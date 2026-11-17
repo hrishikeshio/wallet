@@ -166,6 +166,7 @@ const planOn = async (
   } = {}
 ) =>
   planSliceWalletRelay({
+    sponsored: true,
     account,
     chainId,
     creation,
@@ -272,9 +273,10 @@ describe("admitting a stop to the relayer", () => {
   })
 
   test("refuses a fee, gas above the terms and another account's stop by their own names", () => {
-    expect(refusal(withFields({ maxFeePerGas: 1n }))).toBe("fee_not_zero")
+    // A stop's key takes no change: a stop with a fee is no kind at all.
+    expect(refusal(withFields({ maxFeePerGas: 1n }))).toBe("not_admitted")
     expect(refusal(withFields({ maxPriorityFeePerGas: 1n }))).toBe(
-      "fee_not_zero"
+      "fee_above_cap"
     )
     expect(refusal(withFields({ callGasLimit: 1_000_001n }))).toBe(
       "gas_above_cap"
@@ -539,6 +541,7 @@ describe("the relayer's plan for a stop", () => {
     // With no creation at hand, the reason is still the stop's.
     expect(
       planSliceWalletRelay({
+        sponsored: true,
         account,
         chainId,
         creation: null,
@@ -865,6 +868,7 @@ describe("the relayer's plan with stored stops", () => {
     )
     const planWith = (stops: readonly SliceWalletRecoveryStop[]) =>
       planSliceWalletRelay({
+        sponsored: true,
         account,
         chainId,
         creation,
@@ -900,6 +904,7 @@ describe("the relayer's plan with stored stops", () => {
         chainId,
         creation: null,
         passkeys: rows,
+        sponsored: true,
         stops: [rootStop, deviceStop, tabletStop],
         ...given
       })
@@ -1009,6 +1014,7 @@ describe("simulating a stop", () => {
       stops: operation.operation.kind === "stop" ? [operation.operation] : []
     })
     const plan = planSliceWalletRelay({
+      sponsored: true,
       account,
       chainId,
       creation,

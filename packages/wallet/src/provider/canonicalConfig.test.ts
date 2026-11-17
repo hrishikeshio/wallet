@@ -58,14 +58,14 @@ describe("canonical Slice Wallet config", () => {
     })
   })
 
-  test("names Slice ID's paymaster on every chain it sponsors, never on Ethereum", async () => {
+  test("names Slice ID's paymaster on every chain it sponsors, Ethereum included", async () => {
     await withAdmittedChains([1, 10, 8453, 42161], () => {
       expect(
         resolveCanonicalSliceWalletConfig({
           chainIds: [1, 10, 8453, 42161]
         }).chains.map(({ chain, paymasterUrl }) => [chain.id, paymasterUrl])
       ).toEqual([
-        [1, undefined],
+        [1, "https://id-registry.slice.so/v1/wallet-rpc/1/paymaster"],
         [10, "https://id-registry.slice.so/v1/wallet-rpc/10/paymaster"],
         [8453, "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster"],
         [42161, "https://id-registry.slice.so/v1/wallet-rpc/42161/paymaster"]

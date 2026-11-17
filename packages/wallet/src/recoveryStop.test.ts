@@ -354,18 +354,24 @@ describe("reading a stop", () => {
   test("refuses a fee, and gas above the relayer's terms", () => {
     refuses(entryWith({ maxFeePerGas: "0x1" }))
     refuses(entryWith({ maxPriorityFeePerGas: "0x1" }))
-    const { operation } = sliceWalletRelayLimits
+    // At no fee: the gas Slice signs such an operation with, and the
+    // relay's pre-verification cap.
+    const caps = {
+      callGasLimit: sliceWalletRelayLimits.signedGas.callGasLimit,
+      preVerificationGas: sliceWalletRelayLimits.operation.preVerificationGas,
+      verificationGasLimit:
+        sliceWalletRelayLimits.signedGas.verificationGasLimit
+    }
     for (const field of [
       "callGasLimit",
       "preVerificationGas",
       "verificationGasLimit"
     ] as const) {
-      refuses(entryWith({ [field]: toHex(operation[field] + 1n) }))
+      refuses(entryWith({ [field]: toHex(caps[field] + 1n) }))
       expect(
-        parseSliceWalletRecoveryStop(
-          entryWith({ [field]: toHex(operation[field]) })
-        ).userOperation[field]
-      ).toBe(operation[field])
+        parseSliceWalletRecoveryStop(entryWith({ [field]: toHex(caps[field]) }))
+          .userOperation[field]
+      ).toBe(caps[field])
     }
   })
 

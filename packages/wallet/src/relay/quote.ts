@@ -1,0 +1,163 @@
+import { getSliceWalletExecutionSafetyEnvelope } from "../executionSafety"
+import { getSliceWalletRotationGroup } from "../rotation/operation"
+import type { SliceWalletRelayQuote } from "../types/relay"
+import type { SliceWalletRotationGas } from "../types/rotation"
+import {
+  getSliceWalletRelayFees,
+  isSliceWalletRelayFeeWithinCaps
+} from "./fees"
+import { sliceWalletRelayLimits } from "./limits"
+
+const ceilDiv = (numerator: bigint, denominator: bigint) =>
+  denominator === 0n ? 0n : (numerator + denominator - 1n) / denominator
+
+const least = (left: bigint, right: bigint) => (left < right ? left : right)
+
+/** Slice's margin on a chain: its gas group's (`sliceWalletRelayLimits.margin`). */
+export const getSliceWalletRelayMargin = (chainId: number) =>
+  sliceWalletRelayLimits.margin[
+    getSliceWalletRotationGroup(
+      chainId
+    ) as keyof typeof sliceWalletRelayLimits.margin
+  ] ?? sliceWalletRelayLimits.margin.rollup
+
+/**
+ * The price an operation the account pays for is signed at on a chain, from
+ * what the relayer reads of it: the next block's base fee, the tip its node
+ * suggests, and the chain's fee for a byte of a transaction's data (0 where
+ * the chain has none). Null when the relayer itself wouldn't send at that
+ * price (`getSliceWalletRelayFees`).
+ *
+ * The relayer expects to pay `baseFeePerGas + tip` for each gas unit. The
+ * operation's priority fee is that tip plus `percent` of that expected price
+ * (`sliceWalletRelayLimits.margin`), and its most twice the base fee plus
+ * that priority fee; where that would pass the chain's caps the margin is
+ * cut down to them. EntryPoint charges the account
+ * `min(maxFeePerGas, baseFee + maxPriorityFeePerGas)` for each gas unit it
+ * counts and repays the relayer, which paid `baseFee + tip`: the difference
+ * stays with it. Arbitrum ignores a transaction's tip, and EntryPoint still
+ * charges it, so the margin holds there too.
+ *
+ * `preVerificationGas` is `fixed + perByte × size`, `size` the operation's
+ * bytes in `handleOps` (`getSliceWalletRelayOperationSize`): `fixed` the gas
+ * EntryPoint doesn't measure (the transaction's 21,000 and its own
+ * handling), `perByte` calldata gas and the chain's data fee for a byte
+ * taken `percent` above the read and turned to gas at the operation's
+ * expected price.
+ */
+export const getSliceWalletRelayQuote = ({
+  baseFeePerGas,
+  chainId,
+  dataFeePerByteWei,
+  maxPriorityFeePerGas
+}: {
+  /** The next block's base fee. */
+  baseFeePerGas: bigint
+  chainId: number
+  /** The chain's data fee for one byte of a transaction, in wei. */
+  dataFeePerByteWei: bigint
+  /** The node's suggested tip (`eth_maxPriorityFeePerGas`). */
+  maxPriorityFeePerGas: bigint
+}): SliceWalletRelayQuote | null => {
+  const relayer = getSliceWalletRelayFees({
+    baseFeePerGas,
+    chainId,
+    maxPriorityFeePerGas
+  })
+  if (relayer === null || dataFeePerByteWei < 0n) return null
+  const { percent } = getSliceWalletRelayMargin(chainId)
+  const envelope = getSliceWalletExecutionSafetyEnvelope(chainId)
+  const expected = baseFeePerGas + relayer.maxPriorityFeePerGas
+  // Near the chain's caps the margin gives way, never the relayer's own
+  // price: what is repaid still covers what is sent (the worth check).
+  const priority = least(
+    relayer.maxPriorityFeePerGas + ceilDiv(expected * percent, 100n),
+    least(
+      envelope.maxPriorityFeePerGas,
+      envelope.maxFeePerGas - 2n * baseFeePerGas
+    )
+  )
+  const quote = {
+    maxFeePerGas: 2n * baseFeePerGas + priority,
+    maxPriorityFeePerGas: priority
+  }
+  if (!isSliceWalletRelayFeeWithinCaps({ chainId, ...quote })) return null
+  const charged = baseFeePerGas + priority
+  const { fixedGas, perByteGas } = sliceWalletRelayLimits.preVerificationGas
+  return {
+    chainId,
+    ...quote,
+    preVerificationGas: {
+      fixed: fixedGas,
+      perByte:
+        perByteGas +
+        ceilDiv(dataFeePerByteWei * (100n + percent), 100n * charged)
+    }
+  }
+}
+
+/**
+ * Every gas field of an operation the account pays for on a chain, at a
+ * quote (`getSliceWalletRelayQuote`), for its `callGasLimit` and
+ * `verificationGasLimit` and its `size` in bytes.
+ *
+ * Slice's minimum (`sliceWalletRelayLimits.margin`): where the margin the
+ * price leaves on every gas unit the operation may be charged comes to less
+ * than the chain's `minimumWei`, the difference is added to
+ * `preVerificationGas` at the signed price, up to the chain's cap on it; what
+ * the cap leaves short raises both fees by as much for each gas unit, within
+ * the chain's fee caps.
+ */
+export const getSliceWalletRelayOperationGas = ({
+  callGasLimit,
+  chainId,
+  quote,
+  size,
+  verificationGasLimit
+}: {
+  callGasLimit: bigint
+  chainId: number
+  quote: Pick<
+    SliceWalletRelayQuote,
+    "maxFeePerGas" | "maxPriorityFeePerGas" | "preVerificationGas"
+  >
+  /** The operation's bytes in `handleOps`, with a signature of its size. */
+  size: number
+  verificationGasLimit: bigint
+}): SliceWalletRotationGas => {
+  const { minimumWei, percent } = getSliceWalletRelayMargin(chainId)
+  const envelope = getSliceWalletExecutionSafetyEnvelope(chainId)
+  const base =
+    quote.preVerificationGas.fixed +
+    quote.preVerificationGas.perByte * BigInt(size)
+  const baseFeePerGas = (quote.maxFeePerGas - quote.maxPriorityFeePerGas) / 2n
+  const charged = baseFeePerGas + quote.maxPriorityFeePerGas
+  // The relayer's expected price is the charged one less the margin on it,
+  // rounded up: what is counted as kept is never more than what is.
+  const marginPerGas = charged - ceilDiv(charged * 100n, 100n + percent)
+  const limited = callGasLimit + verificationGasLimit
+  const cap = least(
+    envelope.maxPreVerificationGas,
+    sliceWalletRelayLimits.operation.preVerificationGas
+  )
+  const kept = (limited + base) * marginPerGas
+  const shortfall = minimumWei > kept ? minimumWei - kept : 0n
+  const topUp = least(ceilDiv(shortfall, charged), cap > base ? cap - base : 0n)
+  const preVerificationGas = base + topUp > cap ? cap : base + topUp
+  const left = shortfall - topUp * charged
+  const raise = left > 0n ? ceilDiv(left, limited + preVerificationGas) : 0n
+  const maxPriorityFeePerGas = least(
+    quote.maxPriorityFeePerGas + raise,
+    envelope.maxPriorityFeePerGas
+  )
+  return {
+    callGasLimit,
+    maxFeePerGas: least(
+      quote.maxFeePerGas + (maxPriorityFeePerGas - quote.maxPriorityFeePerGas),
+      envelope.maxFeePerGas
+    ),
+    maxPriorityFeePerGas,
+    preVerificationGas,
+    verificationGasLimit
+  }
+}

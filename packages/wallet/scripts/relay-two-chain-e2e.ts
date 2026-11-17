@@ -513,6 +513,7 @@ const relay = async (
     ]
   })
   const plan = planSliceWalletRelay({
+    sponsored: true,
     account,
     chainId,
     creation,

@@ -4,7 +4,8 @@ import {
   parseSliceWalletAccountTarget,
   parseSliceWalletAccountTargetProof,
   serializeSliceWalletAccountTargetProof,
-  verifySliceWalletAccountTargetProof
+  verifySliceWalletAccountTargetProof,
+  verifySliceWalletSignedOperation
 } from "../protocol/accountTarget"
 import {
   getSliceWalletAccountTargetKey,
@@ -37,6 +38,7 @@ import type {
   SliceWalletRelayOperationRequest,
   SliceWalletRelayPasskey
 } from "../types/relay"
+import { isSliceWalletRelayFeeWithinCaps } from "./fees"
 import { sliceWalletRelayLimits } from "./limits"
 
 type JsonRecord = { readonly [key: string]: unknown }
@@ -257,19 +259,27 @@ export const readSliceWalletRelayStopOperation = ({
  *    replayable mode, with no deployment and no paymaster
  *    (`not_replayable`);
  * 2. its sender is the account (`not_account_operation`);
- * 3. it charges no fee (`fee_not_zero`);
+ * 3. its fees are within the caps of every chain it names, its priority
+ *    fee no more than its most (`fee_above_cap`);
  * 4. its signed gas limits are within the relay's (`gas_above_cap`);
  * 5. it is a kind the relayer sends, each on keys of its own and read by
  *    a predicate of its own; anything else is `not_admitted`:
- *    - on a change's key (`isSliceWalletRelayChangeNonce`): every call is
- *      one an account change may make, on each chain it names
- *      (`isAcceptedSliceRotationUserOperation`), and it is a target
- *      operation (`readSliceWalletRelayTargetOperation`). A change without
- *      markers is refused, the two burns of a request on this key included;
- *    - on a stop's key (`isSliceWalletRelayStopNonce`): it is a one-prompt
- *      stop (`readSliceWalletRelayStopOperation`). A recovery request's own
- *      proposal and execution run on keys of that layout and are refused;
- *    - on any other key: nothing;
+ *    - with a fee, a change the account pays for (`change`): on a change's
+ *      key (`isSliceWalletRelayChangeNonce`), every call one an account
+ *      change may make on each chain it names
+ *      (`isAcceptedSliceRotationUserOperation`), signed by its signer
+ *      (`verifySliceWalletSignedOperation`; `signature_invalid`). Nothing
+ *      else is asked of it: the account pays, and paying is what the
+ *      target's markers and a seen request keep the relayer's money for;
+ *    - with no fee, on a change's key: every call one an account change may
+ *      make, and a target operation (`readSliceWalletRelayTargetOperation`).
+ *      A change without markers is refused, the two burns of a request on
+ *      this key included;
+ *    - with no fee, on a stop's key (`isSliceWalletRelayStopNonce`): a
+ *      one-prompt stop (`readSliceWalletRelayStopOperation`). A recovery
+ *      request's own proposal and execution run on keys of that layout and
+ *      are refused;
+ *    - anything else: nothing;
  * 6. its signer is a passkey the account's rows hold, with that key
  *    (`signer_unknown`), and not removed (`signer_removed`). A removed
  *    passkey still installed on a stale chain validates there; only the
@@ -323,21 +333,38 @@ export const parseSliceWalletRelayOperation = ({
   }
   if (!isAddressEqual(userOperation.sender, account))
     return refuse("not_account_operation")
+  const paid = userOperation.maxFeePerGas !== 0n
   if (
-    userOperation.maxFeePerGas !== 0n ||
-    userOperation.maxPriorityFeePerGas !== 0n
+    (!paid && userOperation.maxPriorityFeePerGas !== 0n) ||
+    (paid &&
+      !chainIds.every((chainId) =>
+        isSliceWalletRelayFeeWithinCaps({
+          chainId,
+          maxFeePerGas: userOperation.maxFeePerGas,
+          maxPriorityFeePerGas: userOperation.maxPriorityFeePerGas
+        })
+      ))
   )
-    return refuse("fee_not_zero")
+    return refuse("fee_above_cap")
+  // What charges no fee is paid by Slice: no more than it signs such an
+  // operation with (`signedGas`).
+  const { signedGas } = sliceWalletRelayLimits
   if (
-    userOperation.verificationGasLimit > limits.verificationGasLimit ||
-    userOperation.callGasLimit > limits.callGasLimit ||
+    userOperation.verificationGasLimit >
+      (paid ? limits.verificationGasLimit : signedGas.verificationGasLimit) ||
+    userOperation.callGasLimit >
+      (paid ? limits.callGasLimit : signedGas.callGasLimit) ||
     userOperation.preVerificationGas > limits.preVerificationGas
   )
     return refuse("gas_above_cap")
   // Each kind the relayer sends runs on keys of its own and is read on its
   // own; an operation that is none of them is refused here, before anything
   // the kinds share.
-  const readKind = () => {
+  const readKind = ():
+    | { kind: "change" }
+    | ReturnType<typeof readSliceWalletRelayTargetOperation>
+    | ReturnType<typeof readSliceWalletRelayStopOperation>
+    | { refused: SliceWalletRelayOperationRefusal } => {
     if (isSliceWalletRelayChangeNonce(userOperation.nonce)) {
       const policed = {
         callData: userOperation.callData,
@@ -353,6 +380,13 @@ export const parseSliceWalletRelayOperation = ({
         )
       )
         return refuse("not_admitted")
+      if (paid)
+        return verifySliceWalletSignedOperation({
+          idOrigin,
+          operation: { chainId: null, signer, userOperation }
+        })
+          ? { kind: "change" }
+          : refuse("signature_invalid")
       return (
         readSliceWalletRelayTargetOperation({
           account,
@@ -362,7 +396,7 @@ export const parseSliceWalletRelayOperation = ({
         }) ?? refuse("not_admitted")
       )
     }
-    if (isSliceWalletRelayStopNonce(userOperation.nonce))
+    if (!paid && isSliceWalletRelayStopNonce(userOperation.nonce))
       return (
         readSliceWalletRelayStopOperation({
           idOrigin,
@@ -372,7 +406,8 @@ export const parseSliceWalletRelayOperation = ({
     return refuse("not_admitted")
   }
   const kind = readKind()
-  if ("refused" in kind) return kind
+  if (kind === null) return refuse("not_admitted")
+  if ("refused" in kind) return { refused: kind.refused }
 
   const held = passkeys.find(({ credential }) =>
     sameHex(credential.credentialIdHash, signer.credentialIdHash)
@@ -391,9 +426,9 @@ export const parseSliceWalletRelayOperation = ({
 /**
  * The account's stored proof as an operation for `chainIds`, or null when
  * the relayer does not send it: a proof signed for one chain (a device's
- * enabling operation), one with a fee, any other
- * `parseSliceWalletRelayOperation` refuses, or one that is no target
- * operation.
+ * enabling operation), any other `parseSliceWalletRelayOperation` refuses,
+ * or one with no fee that is no target operation. One with a fee is a
+ * `change`, admitted as any other.
  */
 export const getSliceWalletRelayStoredOperation = ({
   account,
@@ -417,7 +452,8 @@ export const getSliceWalletRelayStoredOperation = ({
     passkeys,
     row
   })
-  return "operation" in parsed && parsed.operation.kind === "target"
+  return "operation" in parsed &&
+    (parsed.operation.kind === "target" || parsed.operation.kind === "change")
     ? parsed.operation
     : null
 }

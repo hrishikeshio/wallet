@@ -25,16 +25,19 @@ export type SliceWalletRelayOperationRequest = {
 
 /**
  * What an operation the relayer sends does:
- * - `target`: a change that ends with the markers of the account's stored
- *   target;
+ * - `change`: an account change the account pays for, through its signed
+ *   fees: any calls the account-change policy admits, on a change key;
+ * - `target`: a change that charges no fee and ends with the markers of the
+ *   account's stored target;
  * - `stop`: the one-prompt stop of a recovery request, the two burns of its
- *   key and nothing else, on a key of its own.
+ *   key and nothing else, on a key of its own, at no fee.
  */
-export type SliceWalletRelayOperationKind = "stop" | "target"
+export type SliceWalletRelayOperationKind = "change" | "stop" | "target"
 
 /** An operation the relayer admitted, with what it does. */
 export type SliceWalletRelayOperation = SliceWalletRelayOperationRequest &
   (
+    | { kind: "change" }
     | { kind: "target" }
     | {
         kind: "stop"
@@ -49,11 +52,12 @@ export type SliceWalletRelayOperation = SliceWalletRelayOperationRequest &
  * - `not_replayable`: not signed in Kernel's replayable mode, or it deploys
  *   or names a paymaster;
  * - `not_account_operation`: its sender is another account;
- * - `fee_not_zero`: it charges the account a fee;
+ * - `fee_above_cap`: its fees are above the chain's caps, or its priority
+ *   fee above its most;
  * - `gas_above_cap`: a signed gas limit is above the relay's;
  * - `not_admitted`: its nonce is on no key the relayer sends for, a call is
  *   outside the account-change policy, or it is no kind the relayer sends:
- *   neither a target operation nor a one-prompt stop;
+ *   neither a change, a target operation nor a one-prompt stop;
  * - `target_missing`: it names a target and the account has none stored;
  * - `target_mismatch`: it names another target than the stored one;
  * - `signature_invalid`: its signer did not sign it;
@@ -62,7 +66,7 @@ export type SliceWalletRelayOperation = SliceWalletRelayOperationRequest &
  * - `signer_removed`: its signer was removed from the account.
  */
 export type SliceWalletRelayOperationRefusal =
-  | "fee_not_zero"
+  | "fee_above_cap"
   | "gas_above_cap"
   | "malformed"
   | "not_account_operation"
@@ -142,6 +146,8 @@ export type SliceWalletRelayStep =
  * - `approval_not_valid_here`: a named passkey holds no approval the
  *   chain's root signed, unused there;
  * - `signer_without_authority`: the operation's signer has no say there;
+ * - `not_sponsored`: the chain needs a step Slice pays for (a deployment,
+ *   an approval's hand-in) and Slice pays for none there;
  * - `nonce_mismatch`: the chain does not stand at the operation's nonce
  *   (for a stop: an earlier stop on the same key has not run there, or
  *   another took its sequence and the request is not ended);
@@ -168,6 +174,7 @@ export type SliceWalletRelayChainRefusal =
   | "no_creation"
   | "nonce_mismatch"
   | "not_above_version"
+  | "not_sponsored"
   | "not_this_chains_change"
   | "signer_without_authority"
   | "stored_proof_not_relayable"
@@ -207,6 +214,11 @@ export type SliceWalletRelaySimulation =
       /** The gas each transaction used, in the plan's order. */
       gasUsed: readonly bigint[]
       ok: true
+      /**
+       * The operation's `UserOperationEvent`, where the plan has one: what
+       * EntryPoint counted and charged for it.
+       */
+      operation: SliceWalletUserOperationEvent | null
       /** The account's state after every transaction. */
       state: SliceWalletAccountState
     }
@@ -216,3 +228,69 @@ export type SliceWalletRelaySimulation =
       ok: false
       reason: "call_failed" | "effect_missing"
     }
+
+/**
+ * The price an operation the account pays for is signed at on one chain,
+ * as the relayer quotes it (`getSliceWalletRelayQuote`): its fees, Slice's
+ * margin in them, and `preVerificationGas` as `fixed + perByte × size`.
+ */
+export type SliceWalletRelayQuote = {
+  chainId: number
+  maxFeePerGas: bigint
+  maxPriorityFeePerGas: bigint
+  preVerificationGas: { fixed: bigint; perByte: bigint }
+}
+
+/** An operation's `UserOperationEvent`, as EntryPoint emitted it. */
+export type SliceWalletUserOperationEvent = {
+  /** What EntryPoint repaid the beneficiary for it. */
+  actualGasCost: bigint
+  /** The gas EntryPoint charged it for, `preVerificationGas` included. */
+  actualGasUsed: bigint
+  nonce: bigint
+  sender: Address
+  /** Whether its calls ran: false when they reverted, and it still paid. */
+  success: boolean
+  /** Its EntryPoint hash on the chain. */
+  userOperationHash: Hex
+}
+
+/** Why the relayer leaves an operation out of a batch, or refuses it. */
+export type SliceWalletRelayBatchRefusal =
+  /** EntryPoint refused its validation (`FailedOp`): its AA code. */
+  | { code: string; reason: "validation_failed" }
+  /** It validates and its calls revert: the account would pay for nothing. */
+  | { reason: "calls_reverted" }
+  /** What EntryPoint repays the relayer for it doesn't cover what it costs. */
+  | { reason: "fee_below_cost" }
+
+/**
+ * An operation waiting in a chain's queue, as a batch is cut from it
+ * (`cutSliceWalletRelayBatch`).
+ */
+export type SliceWalletRelayQueued = {
+  account: Address
+  /** Its signed verification and call gas, with EntryPoint's overhead. */
+  gas: bigint
+  /** Its EntryPoint hash on the chain. */
+  hash: Hex
+  /** Whether it charges the account: one that does pays the relayer back. */
+  repaid: boolean
+  /** Whether everything it waits for (a deployment, a hand-in) was mined. */
+  ready: boolean
+}
+
+/**
+ * What a batch's repayments come to against what it costs the relayer
+ * (`getSliceWalletRelayWorth`).
+ */
+export type SliceWalletRelayWorth = {
+  /** The transaction's gas at the relayer's price, and the data fee. */
+  costWei: bigint
+  /** Whether the repayments cover the cost. */
+  covered: boolean
+  /** Repayments less the cost: what the relayer keeps, or loses. */
+  marginWei: bigint
+  /** Each operation's repayment, in the batch's order. */
+  repaidWei: readonly bigint[]
+}

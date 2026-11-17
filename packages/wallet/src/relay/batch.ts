@@ -1,0 +1,249 @@
+import {
+  type Address,
+  decodeErrorResult,
+  decodeEventLog,
+  encodeFunctionData,
+  type Hex,
+  isAddressEqual,
+  size
+} from "viem"
+import {
+  entryPoint09Abi,
+  entryPoint09Address,
+  toPackedUserOperation
+} from "viem/account-abstraction"
+import { getSliceWalletExecutionSafetyEnvelope } from "../executionSafety"
+import {
+  adaptSliceWalletReplayableSignature,
+  toSliceWalletReplayableViemUserOperation
+} from "../rotation/operation"
+import type {
+  SliceWalletRelayQueued,
+  SliceWalletRelayWorth,
+  SliceWalletUserOperationEvent
+} from "../types/relay"
+import type { SliceWalletReplayableUserOperation } from "../types/rotation"
+import { sliceWalletRelayLimits } from "./limits"
+
+const padded = (bytes: number) => Math.ceil(bytes / 32) * 32
+
+/**
+ * An operation's bytes in a `handleOps` call: its offset in the array, its
+ * nine head words, the length words of its four byte fields and its call
+ * data and signature, padded. No deployment and no paymaster: a replayable
+ * operation names neither. What `preVerificationGas` is priced on.
+ */
+export const getSliceWalletRelayOperationSize = ({
+  callData,
+  signature
+}: Pick<SliceWalletReplayableUserOperation, "callData" | "signature">) =>
+  32 + 9 * 32 + 4 * 32 + padded(size(callData)) + padded(size(signature))
+
+/** The gas a batch counts an operation for: what EntryPoint wants on hand. */
+export const getSliceWalletRelayOperationBatchGas = (
+  userOperation: Pick<
+    SliceWalletReplayableUserOperation,
+    "callGasLimit" | "verificationGasLimit"
+  >
+) =>
+  userOperation.verificationGasLimit +
+  userOperation.callGasLimit +
+  sliceWalletRelayLimits.operationOverheadGas
+
+/**
+ * One `handleOps` of 1 to 8 operations, in order, with `beneficiary` as the
+ * account EntryPoint repays. A device's WebAuthnSigner assertion is
+ * re-encoded for the chain's P-256 verifier
+ * (`adaptSliceWalletReplayableSignature`): which verifier checks it is not
+ * part of what was signed.
+ */
+export const encodeSliceWalletHandleOps = ({
+  beneficiary,
+  chainId,
+  userOperations
+}: {
+  beneficiary: Address
+  chainId: number
+  userOperations: readonly SliceWalletReplayableUserOperation[]
+}) => {
+  if (
+    userOperations.length === 0 ||
+    userOperations.length > sliceWalletRelayLimits.batchOperations
+  )
+    throw new Error("A batch holds one to eight operations.")
+  return encodeFunctionData({
+    abi: entryPoint09Abi,
+    args: [
+      userOperations.map((userOperation) =>
+        toPackedUserOperation(
+          toSliceWalletReplayableViemUserOperation({
+            ...userOperation,
+            signature: adaptSliceWalletReplayableSignature({
+              chainId,
+              signature: userOperation.signature
+            })
+          })
+        )
+      ),
+      beneficiary
+    ],
+    functionName: "handleOps"
+  })
+}
+
+/**
+ * Every `UserOperationEvent` among a transaction's or a simulation's logs,
+ * in their order: EntryPoint's alone, any other log or event left out.
+ */
+export const readSliceWalletUserOperationEvents = (
+  logs: readonly { address: Address; data: Hex; topics: readonly Hex[] }[]
+): SliceWalletUserOperationEvent[] =>
+  logs.flatMap((log) => {
+    if (!isAddressEqual(log.address, entryPoint09Address)) return []
+    const [topic, ...topics] = log.topics
+    if (topic === undefined) return []
+    try {
+      const event = decodeEventLog({
+        abi: entryPoint09Abi,
+        data: log.data,
+        topics: [topic, ...topics]
+      })
+      if (event.eventName !== "UserOperationEvent") return []
+      return [
+        {
+          actualGasCost: event.args.actualGasCost,
+          actualGasUsed: event.args.actualGasUsed,
+          nonce: event.args.nonce,
+          sender: event.args.sender,
+          success: event.args.success,
+          userOperationHash: event.args.userOpHash
+        }
+      ]
+    } catch {
+      // A log of EntryPoint's that is no such event.
+      return []
+    }
+  })
+
+/**
+ * The operation `handleOps` refused, from its revert data: its index in the
+ * batch and the AA code EntryPoint gave (`FailedOp`, `FailedOpWithRevert`).
+ * Null for any other revert: the batch failed for a reason of its own.
+ */
+export const readSliceWalletHandleOpsFailure = (data: Hex) => {
+  try {
+    const error = decodeErrorResult({ abi: entryPoint09Abi, data })
+    if (
+      error.errorName !== "FailedOp" &&
+      error.errorName !== "FailedOpWithRevert"
+    )
+      return null
+    const [index, reason] = error.args
+    if (index > BigInt(sliceWalletRelayLimits.batchOperations)) return null
+    return { code: reason.split(" ")[0] ?? reason, index: Number(index) }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The next batch from a chain's queue, first queued first, as hashes:
+ *
+ * - only operations whose deployment and hand-ins were mined (`ready`);
+ * - one operation of an account: two would both validate before either ran;
+ * - operations that pay the relayer back, or ones that don't, never both:
+ *   the first ready operation says which, and only a batch of the first
+ *   is checked for worth;
+ * - at most `batchOperations` and `batchGas`, and its gas at `maxFeePerGas`
+ *   within the chain's `maxNativeCostWei`.
+ *
+ * An operation that doesn't fit waits for the next batch; one that fits no
+ * batch alone is never cut, and its row expires.
+ */
+export const cutSliceWalletRelayBatch = ({
+  chainId,
+  maxFeePerGas,
+  queue
+}: {
+  chainId: number
+  /** The most the relayer pays for a gas unit of the batch. */
+  maxFeePerGas: bigint
+  /** The queue, first queued first. */
+  queue: readonly SliceWalletRelayQueued[]
+}): Hex[] => {
+  const ceiling =
+    getSliceWalletExecutionSafetyEnvelope(chainId).maxNativeCostWei
+  const ready = queue.filter((operation) => operation.ready)
+  const [first] = ready
+  if (first === undefined) return []
+  const accounts = new Set<string>()
+  const batch: Hex[] = []
+  let gas = 0n
+  for (const operation of ready) {
+    if (batch.length >= sliceWalletRelayLimits.batchOperations) break
+    const account = operation.account.toLowerCase()
+    if (operation.repaid !== first.repaid || accounts.has(account)) continue
+    const next = gas + operation.gas
+    if (next > sliceWalletRelayLimits.batchGas || next * maxFeePerGas > ceiling)
+      continue
+    accounts.add(account)
+    batch.push(operation.hash)
+    gas = next
+  }
+  return batch
+}
+
+const least = (left: bigint, right: bigint) => (left < right ? left : right)
+
+/**
+ * What EntryPoint repays the relayer for a batch against what the batch
+ * costs it, at the next block's base fee:
+ *
+ * - each operation repays `actualGasUsed` (its `UserOperationEvent` in the
+ *   dry run) at `min(maxFeePerGas, baseFee + maxPriorityFeePerGas)`;
+ * - the transaction costs its gas (the dry run's) at the relayer's own
+ *   `min(maxFeePerGas, baseFee + tip)`, and the chain's fee for its data.
+ *
+ * `covered` when the repayments reach the cost. Pure arithmetic: the reads
+ * are the caller's.
+ */
+export const getSliceWalletRelayWorth = ({
+  baseFeePerGas,
+  dataFeeWei,
+  operations,
+  transaction
+}: {
+  /** The base fee of the block the batch is sent for. */
+  baseFeePerGas: bigint
+  /** The chain's fee for the transaction's data; 0 where it has none. */
+  dataFeeWei: bigint
+  operations: readonly {
+    actualGasUsed: bigint
+    maxFeePerGas: bigint
+    maxPriorityFeePerGas: bigint
+  }[]
+  transaction: {
+    gasUsed: bigint
+    maxFeePerGas: bigint
+    maxPriorityFeePerGas: bigint
+  }
+}): SliceWalletRelayWorth => {
+  const repaidWei = operations.map(
+    ({ actualGasUsed, maxFeePerGas, maxPriorityFeePerGas }) =>
+      actualGasUsed * least(maxFeePerGas, baseFeePerGas + maxPriorityFeePerGas)
+  )
+  const costWei =
+    transaction.gasUsed *
+      least(
+        transaction.maxFeePerGas,
+        baseFeePerGas + transaction.maxPriorityFeePerGas
+      ) +
+    dataFeeWei
+  const repaid = repaidWei.reduce((sum, value) => sum + value, 0n)
+  return {
+    costWei,
+    covered: repaid >= costWei,
+    marginWei: repaid - costWei,
+    repaidWei
+  }
+}

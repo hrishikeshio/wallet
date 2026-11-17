@@ -478,6 +478,7 @@ describe("simulating a chain's plan", () => {
     })
     if (!("operation" in parsed)) throw new Error("The operation is refused.")
     const plan = planSliceWalletRelay({
+      sponsored: true,
       account,
       chainId,
       creation,

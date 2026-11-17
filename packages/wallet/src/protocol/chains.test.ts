@@ -71,7 +71,7 @@ describe("Slice Wallet chain manifest", () => {
     }
   })
 
-  test("sponsors on every hosted chain but Ethereum, and never on the local chain", () => {
+  test("sponsors on every hosted chain, Ethereum included, and never on the local chain", () => {
     expect(
       [1, 10, 8453, 42161, 31337].map((chainId) => [
         chainId,
@@ -80,7 +80,7 @@ describe("Slice Wallet chain manifest", () => {
         getSliceWalletPaymasterUrl(chainId)
       ])
     ).toEqual([
-      [1, false, undefined],
+      [1, true, "https://id-registry.slice.so/v1/wallet-rpc/1/paymaster"],
       [10, true, "https://id-registry.slice.so/v1/wallet-rpc/10/paymaster"],
       [8453, true, "https://id-registry.slice.so/v1/wallet-rpc/8453/paymaster"],
       [

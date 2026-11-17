@@ -18,10 +18,16 @@ import type {
   SliceWalletAccountChangeScope,
   SliceWalletAccountState
 } from "../types/rotation"
+import { readSliceWalletUserOperationEvents } from "./batch"
 import { sliceWalletRelayLimits } from "./limits"
 import { holdsSliceWalletRelayTarget } from "./plan"
 
-type SimulatedCall = { gasUsed?: unknown; returnData?: Hex; status?: Hex }
+type SimulatedCall = {
+  gasUsed?: unknown
+  logs?: readonly { address: Address; data: Hex; topics: readonly Hex[] }[]
+  returnData?: Hex
+  status?: Hex
+}
 
 /**
  * Whether the account's state, read after a step's transaction, shows what
@@ -38,7 +44,9 @@ type SimulatedCall = { gasUsed?: unknown; returnData?: Hex; status?: Hex }
  *   is in line;
  * - a stop: the request's key stands exactly two higher than in `before`,
  *   the account's state read just before the stop's transaction. Wherever
- *   it stood, both of the request's nonces are then behind it.
+ *   it stood, both of the request's nonces are then behind it;
+ * - a change the account pays for: its `UserOperationEvent` says its calls
+ *   ran (`ran`). What they change is the account's to pay for.
  *
  * Every other step shows no effect, so it is never sent.
  */
@@ -47,6 +55,7 @@ export const showsSliceWalletRelayEffect = ({
   before = null,
   creation,
   idOrigin,
+  ran = false,
   row,
   state,
   step
@@ -56,6 +65,8 @@ export const showsSliceWalletRelayEffect = ({
   before?: SliceWalletAccountState | null
   creation: SliceWalletRelayCreation | null
   idOrigin: string
+  /** For a change: whether its `UserOperationEvent` reported success. */
+  ran?: boolean
   row: SliceWalletAccountTargetRow | null
   state: SliceWalletAccountState
   step: SliceWalletRelayStep
@@ -74,6 +85,7 @@ export const showsSliceWalletRelayEffect = ({
     )
   if (step.kind !== "operation") return false
   const { operation } = step
+  if (operation.kind === "change") return ran
   if (operation.kind === "target") {
     if (row === null) return false
     const markers = getSliceWalletAccountTargetMarkers({
@@ -111,8 +123,9 @@ export const showsSliceWalletRelayEffect = ({
  *
  * It answers `ok` only when every call succeeds and the state read after
  * each step shows that step's effect (`showsSliceWalletRelayEffect`), with
- * the gas each transaction used. The account is given no balance and no
- * deposit: a relayed operation charges none.
+ * the gas each transaction used and the operation's `UserOperationEvent`.
+ * Nothing of the chain is overridden: a change the account pays for takes
+ * its prefund from the account's own balance and deposit.
  *
  * It throws when the chain's answer is not this simulation's (another
  * number of calls, a state read that fails): nothing is sent on a chain
@@ -207,6 +220,17 @@ export const simulateSliceWalletRelay = async ({
   }
   const state = stateAt(calls.length - 1)
   const before = readsBefore ? stateAt(operationAt) : state
+  const operationTransaction = transactions[operationAt]
+  const operation =
+    operationTransaction === undefined
+      ? null
+      : (readSliceWalletUserOperationEvents(
+          results[answerAt(operationAt)]?.logs ?? []
+        ).find(
+          ({ userOperationHash }) =>
+            userOperationHash.toLowerCase() ===
+            operationTransaction.subject.toLowerCase()
+        ) ?? null)
   for (const [index, step] of steps.entries())
     if (
       !showsSliceWalletRelayEffect({
@@ -214,11 +238,12 @@ export const simulateSliceWalletRelay = async ({
         before: readsBefore ? before : null,
         creation,
         idOrigin,
+        ran: operation?.success === true,
         row,
         state: step.kind === "operation" ? state : before,
         step
       })
     )
       return { failed: index, ok: false, reason: "effect_missing" }
-  return { gasUsed, ok: true, state }
+  return { gasUsed, ok: true, operation, state }
 }

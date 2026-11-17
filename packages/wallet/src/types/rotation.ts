@@ -174,6 +174,12 @@ export type SliceWalletAccountState = {
   /** Whether the account has code. */
   deployed: boolean
   /**
+   * What the account holds to pay its own operations there: its ETH and its
+   * EntryPoint deposit. On every state a chain's read answered; absent from
+   * one known without a read.
+   */
+  funds?: { balance: bigint; deposit: bigint }
+  /**
    * keccak256 over the scope's managed configuration: Kernel's root and active
    * permissions, their keys, policies and guardians, and whether each proposal
    * can still run. Left out: what a module keeps for a permission Kernel no

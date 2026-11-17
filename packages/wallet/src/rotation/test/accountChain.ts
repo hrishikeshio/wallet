@@ -45,10 +45,7 @@ import type {
   SliceWalletReplayableUserOperation,
   SliceWalletRotationPayer
 } from "../../types/rotation"
-import {
-  SliceWalletRotationRelayRequiredError,
-  SliceWalletRotationUnfundedError
-} from "../errors"
+import { SliceWalletRotationUnfundedError } from "../errors"
 import {
   getSliceWalletReplayableEntryPointHash,
   getSliceWalletReplayableOperationHash
@@ -60,6 +57,8 @@ import {
  * reader against them.
  */
 const viewAbi = parseAbi([
+  "function balanceOf(address account) view returns (uint256)",
+  "function getEthBalance(address addr) view returns (uint256)",
   "function getNonce(address sender, uint192 key) view returns (uint256)",
   "function nonce(uint192 key) view returns (uint256)",
   "function root() view returns (bytes21)",
@@ -207,9 +206,12 @@ const createAccountModel = (account: Address) => {
   let timelockEpochs = new Map<string, bigint>()
   let callPolicies = new Map<string, number>()
   let proposals = new Map<string, { epoch: bigint; status: number }>()
+  /** The account's ETH and EntryPoint deposit: none unless a test sets them. */
+  let funds = { balance: 0n, deposit: 0n }
 
   const snapshot = () => ({
     callPolicies: new Map(callPolicies),
+    funds: { ...funds },
     configurationEpochs: new Map(configurationEpochs),
     deployed,
     deviceKeys: new Map(deviceKeys),
@@ -234,6 +236,7 @@ const createAccountModel = (account: Address) => {
   })
   const restore = (saved: ReturnType<typeof snapshot>) => {
     callPolicies = saved.callPolicies
+    funds = saved.funds
     configurationEpochs = saved.configurationEpochs
     deployed = saved.deployed
     deviceKeys = saved.deviceKeys
@@ -523,6 +526,20 @@ const createAccountModel = (account: Address) => {
     const decoded = decodeFunctionData({ abi: viewAbi, data })
     const id = (word: Hex) => slice(word, 0, 4).toLowerCase() as Hex
     switch (decoded.functionName) {
+      // The account's ETH and EntryPoint deposit: none unless a test sets
+      // them, as its payer pays.
+      case "balanceOf":
+        return encodeFunctionResult({
+          abi: viewAbi,
+          functionName: "balanceOf",
+          result: funds.deposit
+        })
+      case "getEthBalance":
+        return encodeFunctionResult({
+          abi: viewAbi,
+          functionName: "getEthBalance",
+          result: funds.balance
+        })
       case "getNonce": {
         const [, key] = decoded.args
         return encodeFunctionResult({
@@ -719,12 +736,16 @@ const createAccountModel = (account: Address) => {
           proposal: { callData: Hex; nonce: bigint; permissionId: Hex },
           record: { epoch: bigint; status: number } | null
         ) => void
+        setFunds: (held: { balance: bigint; deposit: bigint }) => void
         setRootData: (data: Hex | null) => void
       }) => void
     ) =>
       change({
         installNonces,
         nonces,
+        setFunds: (held) => {
+          funds = { ...held }
+        },
         setInstallFloor: (floor) => {
           installFloor = floor
         },
@@ -756,7 +777,8 @@ const createAccountModel = (account: Address) => {
               returnData:
                 modules ||
                 isAddressEqual(target, account) ||
-                isAddressEqual(target, entryPoint09Address)
+                isAddressEqual(target, entryPoint09Address) ||
+                isAddressEqual(target, sliceWalletSimulationMulticall)
                   ? encodeView(callData)
                   : ("0x" as Hex),
               success: true
@@ -875,7 +897,7 @@ export const createAccountChain = ({
     })
   })
   let submitted = 0
-  /** A bundler's part: the account pays, and can't deploy itself. */
+  /** A payer's part: the account pays, and can't deploy itself. */
   const payer: SliceWalletRotationPayer = {
     find: async (operation) => {
       const found = included.get(
@@ -889,11 +911,6 @@ export const createAccountChain = ({
         : { ...found, transactionHash: keccak256(toHex(`${chainId}:found`)) }
     },
     submit: async (operation) => {
-      if (operation.maxFeePerGas === 0n)
-        throw new SliceWalletRotationRelayRequiredError({
-          chainId,
-          message: "The entry charges no fee."
-        })
       if (!funded)
         throw new SliceWalletRotationUnfundedError({
           chainId,

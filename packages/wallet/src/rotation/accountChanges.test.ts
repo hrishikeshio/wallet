@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import {
-  createPublicClient,
-  custom,
   encodeFunctionData,
   getAddress,
   type Hex,
@@ -11,7 +9,6 @@ import {
   zeroAddress,
   zeroHash
 } from "viem"
-import { base } from "viem/chains"
 import { encodeKernelCalls } from "../kernel/execution"
 import { encodeSliceWalletRootValidatorData } from "../protocol/accountPrediction"
 import {
@@ -36,15 +33,9 @@ import { SliceWalletUnreadableInstallError } from "./installs"
 import {
   createSliceWalletRotationEntry,
   encodeSliceWalletChangeCallData,
-  getSliceWalletReplayableEntryPointHash,
   getSliceWalletRotationNonceKey,
-  getSliceWalletRotationOperation,
   prepareSliceWalletReplayableOperationGroups
 } from "./operation"
-import {
-  createSliceWalletBundlerRotationPayer,
-  SliceWalletRotationPayerRefusalError
-} from "./payers"
 import {
   getSliceWalletAccountChangeScope,
   readSliceWalletAccountState,
@@ -515,100 +506,6 @@ describe("the account's creation, from the registry's rows", () => {
         ]
       })
     ).toBeNull()
-  })
-})
-
-describe("a bundler's record of an operation", () => {
-  const setup = async () => {
-    const install = await signChange({
-      calls: device(0x22).install,
-      sequence: 0n,
-      signer: first
-    })
-    const operation = getSliceWalletRotationOperation({
-      chainId: 8453,
-      entry: install
-    })
-    if (operation === null) throw new Error("missing operation")
-    const asked: { method: string; params: unknown }[] = []
-    let receipt: unknown = null
-    const payer = createSliceWalletBundlerRotationPayer({
-      account,
-      chainId: 8453,
-      client: createPublicClient({
-        chain: base,
-        transport: custom({
-          request: async ({ method }) => {
-            throw new Error(`The payer reached the node: ${method}.`)
-          }
-        })
-      }),
-      transport: custom({
-        request: async ({ method, params }) => {
-          asked.push({ method, params })
-          return receipt
-        }
-      })
-    })
-    return {
-      answer: (value: unknown) => {
-        receipt = value
-      },
-      asked,
-      operation,
-      payer
-    }
-  }
-
-  test("finds a lost confirmation by the operation's hash: one request, no log", async () => {
-    const { answer, asked, operation, payer } = await setup()
-    expect(await payer.find?.(operation)).toBeNull()
-    answer({
-      receipt: {
-        blockNumber: "0x2a",
-        transactionHash: `0x${"ab".repeat(32)}`
-      },
-      success: true
-    })
-    expect(await payer.find?.(operation)).toEqual({
-      blockNumber: 42n,
-      success: true,
-      transactionHash: `0x${"ab".repeat(32)}`
-    })
-    expect(asked).toEqual([
-      {
-        method: "eth_getUserOperationReceipt",
-        params: [
-          getSliceWalletReplayableEntryPointHash({
-            chainId: 8453,
-            userOperation: operation
-          })
-        ]
-      },
-      {
-        method: "eth_getUserOperationReceipt",
-        params: [
-          getSliceWalletReplayableEntryPointHash({
-            chainId: 8453,
-            userOperation: operation
-          })
-        ]
-      }
-    ])
-  })
-
-  test("is never asked about another account's operation", async () => {
-    const { asked, operation, payer } = await setup()
-    expect(
-      payer.find?.({
-        ...operation,
-        sender: "0x2222222222222222222222222222222222222222"
-      })
-    ).rejects.toThrow(SliceWalletRotationPayerRefusalError)
-    expect(payer.find?.({ ...operation, nonce: 0n })).rejects.toThrow(
-      SliceWalletRotationPayerRefusalError
-    )
-    expect(asked).toEqual([])
   })
 })
 

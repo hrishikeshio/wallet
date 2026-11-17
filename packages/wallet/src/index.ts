@@ -46,6 +46,7 @@ export * from "./protocol/accountTargetMarkers"
 export * from "./protocol/devicePermission"
 export {
   isSliceIdSponsorshipPaused,
+  SliceIdSponsorshipRefusedError,
   withSliceIdSponsorship
 } from "./protocol/execution/utils/sliceIdSponsorship"
 export { SliceWalletOperationValidationError } from "./protocol/operationValidationError"

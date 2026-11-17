@@ -1,22 +1,17 @@
 import {
   type Account,
   type Address,
+  BaseError,
   type Chain,
-  decodeEventLog,
   formatEther,
   type Hex,
-  hexToBigInt,
   isAddressEqual,
+  isHex,
   type Transport,
+  toHex,
   type WalletClient
 } from "viem"
-import {
-  createBundlerClient,
-  entryPoint09Abi,
-  entryPoint09Address,
-  formatUserOperationRequest,
-  toPackedUserOperation
-} from "viem/account-abstraction"
+import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import {
   estimateFeesPerGas,
   getBalance,
@@ -26,6 +21,11 @@ import {
 import { getAction } from "viem/utils"
 import { assertSliceWalletExecutionSafety } from "../executionSafety"
 import { resolveSliceWalletDeployment } from "../protocol/kernel"
+import {
+  encodeSliceWalletHandleOps,
+  readSliceWalletHandleOpsFailure,
+  readSliceWalletUserOperationEvents
+} from "../relay/batch"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
   SliceWalletAccountCreation,
@@ -33,15 +33,11 @@ import type {
   SliceWalletRotationPayer
 } from "../types/rotation"
 import { assertSliceWalletAccountCreation } from "./creation"
-import {
-  SliceWalletRotationRelayRequiredError,
-  SliceWalletRotationUnfundedError
-} from "./errors"
+import { SliceWalletRotationUnfundedError } from "./errors"
 import {
   assertSliceWalletReplayableUserOperation,
   getSliceWalletReplayableEntryPointHash,
-  getSliceWalletReplayablePrefund,
-  toSliceWalletReplayableViemUserOperation
+  getSliceWalletReplayablePrefund
 } from "./operation"
 
 const readDeposit = (client: SliceWalletPublicClient, account: Address) =>
@@ -107,6 +103,28 @@ const assertCanonicalEntryPoint = (chainId: number) => {
   }
 }
 
+/** The revert data a failed call carries, wherever viem wrapped it. */
+const revertDataOf = (error: Error): Hex | null => {
+  const found =
+    error instanceof BaseError
+      ? error.walk(
+          (cause) =>
+            cause !== null &&
+            typeof cause === "object" &&
+            "data" in cause &&
+            typeof cause.data === "string" &&
+            isHex(cause.data)
+        )
+      : null
+  return found !== null &&
+    typeof found === "object" &&
+    "data" in found &&
+    typeof found.data === "string" &&
+    isHex(found.data)
+    ? found.data
+    : null
+}
+
 /**
  * An externally owned account pays for one account's changes: it sends
  * KernelFactory's deploy call, tops up the account's EntryPoint deposit to
@@ -116,6 +134,10 @@ const assertCanonicalEntryPoint = (chainId: number) => {
  * signs goes to Slice's KernelFactory or the canonical EntryPoint, for
  * `account` alone: a forged creation or operation can't direct its key
  * elsewhere.
+ *
+ * Before it sends `handleOps`, it runs it (`eth_call`, from the payer): an
+ * operation EntryPoint would refuse is never sent, and the error names its
+ * AA code.
  */
 export const createSliceWalletEoaRotationPayer = ({
   account,
@@ -204,135 +226,59 @@ export const createSliceWalletEoaRotationPayer = ({
           })
         )
       }
+      const data = encodeSliceWalletHandleOps({
+        beneficiary: payer.address,
+        chainId,
+        userOperations: [userOperation]
+      })
+      // The dry run: what a node would run, before anything is signed.
+      try {
+        await client.request({
+          method: "eth_call",
+          params: [
+            {
+              data,
+              from: payer.address,
+              gas: toHex(gas),
+              to: entryPoint09Address
+            },
+            "latest"
+          ]
+        })
+      } catch (error) {
+        const failure =
+          error instanceof Error
+            ? readSliceWalletHandleOpsFailure(revertDataOf(error) ?? "0x")
+            : null
+        throw new SliceWalletRotationPayerRefusalError(
+          failure === null
+            ? `EntryPoint would refuse the operation on chain ${chainId}.`
+            : `EntryPoint would refuse the operation on chain ${chainId}: ${failure.code}.`
+        )
+      }
       await prepareTransaction()
       const receipt = await confirm(
-        await walletClient.writeContract({
-          abi: entryPoint09Abi,
+        await walletClient.sendTransaction({
           account: payer,
-          address: entryPoint09Address,
-          args: [
-            [
-              toPackedUserOperation(
-                toSliceWalletReplayableViemUserOperation(userOperation)
-              )
-            ],
-            payer.address
-          ],
           chain: walletClient.chain,
-          functionName: "handleOps",
-          gas
+          data,
+          gas,
+          to: entryPoint09Address
         })
       )
       const hash = getSliceWalletReplayableEntryPointHash({
         chainId,
         userOperation
-      })
-      const event = receipt.logs
-        .map((log) => {
-          try {
-            return decodeEventLog({
-              abi: entryPoint09Abi,
-              data: log.data,
-              topics: log.topics
-            })
-          } catch {
-            return null
-          }
-        })
-        .find(
-          (decoded) =>
-            decoded?.eventName === "UserOperationEvent" &&
-            decoded.args.userOpHash.toLowerCase() === hash.toLowerCase()
-        )
-      if (event?.eventName !== "UserOperationEvent")
+      }).toLowerCase()
+      const event = readSliceWalletUserOperationEvents(receipt.logs).find(
+        ({ userOperationHash }) => userOperationHash.toLowerCase() === hash
+      )
+      if (event === undefined)
         throw new Error(`The operation was not included on chain ${chainId}.`)
       return {
         blockNumber: receipt.blockNumber,
-        success: event.args.success,
+        success: event.success,
         transactionHash: receipt.transactionHash
-      }
-    }
-  }
-}
-
-/**
- * The account pays its own operation through a bundler, from its balance or
- * EntryPoint deposit. It can't deploy itself: initCode is part of the signed
- * hash, so a chain without code waits for a payer that can.
- */
-export const createSliceWalletBundlerRotationPayer = ({
-  account,
-  chainId,
-  client,
-  transport
-}: {
-  /** The account that pays its own changes. */
-  account: Address
-  chainId: number
-  client: SliceWalletPublicClient
-  transport: Transport
-}): SliceWalletRotationPayer => {
-  assertCanonicalEntryPoint(chainId)
-  const bundler = createBundlerClient({ client, transport })
-  return {
-    // The bundler's own record of the operation, by its hash: one request,
-    // whatever the account's age. It keeps recent operations, which is what
-    // a lost confirmation is.
-    find: async (userOperation) => {
-      assertPayableOperation({ account, chainId, userOperation })
-      const receipt = await bundler.request({
-        method: "eth_getUserOperationReceipt",
-        params: [
-          getSliceWalletReplayableEntryPointHash({ chainId, userOperation })
-        ]
-      })
-      return receipt === null
-        ? null
-        : {
-            blockNumber: hexToBigInt(receipt.receipt.blockNumber),
-            success: receipt.success,
-            transactionHash: receipt.receipt.transactionHash
-          }
-    },
-    submit: async (userOperation) => {
-      assertPayableOperation({ account, chainId, userOperation })
-      // A bundler is paid through the operation's fee: one that charges
-      // nothing (a recovery operation) needs a payer that sends handleOps.
-      if (userOperation.maxFeePerGas === 0n)
-        throw new SliceWalletRotationRelayRequiredError({
-          chainId,
-          message: `The entry charges no fee, so a bundler won't include it on chain ${chainId}: it needs a payer that sends handleOps itself.`
-        })
-      const [balance, deposit] = await Promise.all([
-        getAction(
-          client,
-          getBalance,
-          "getBalance"
-        )({ address: userOperation.sender }),
-        readDeposit(client, userOperation.sender)
-      ])
-      const prefund = getSliceWalletReplayablePrefund(userOperation)
-      if (balance + deposit < prefund) {
-        throw new SliceWalletRotationUnfundedError({
-          chainId,
-          message: `The account needs ${formatEther(prefund - balance - deposit)} more ETH on chain ${chainId} to pay this change's network fee.`,
-          shortfall: prefund - balance - deposit
-        })
-      }
-      const hash = await bundler.request({
-        method: "eth_sendUserOperation",
-        params: [
-          formatUserOperationRequest(
-            toSliceWalletReplayableViemUserOperation(userOperation)
-          ),
-          entryPoint09Address
-        ]
-      })
-      const receipt = await bundler.waitForUserOperationReceipt({ hash })
-      return {
-        blockNumber: receipt.receipt.blockNumber,
-        success: receipt.success,
-        transactionHash: receipt.receipt.transactionHash
       }
     }
   }

@@ -1,28 +1,19 @@
-import {
-  type Address,
-  concat,
-  encodeFunctionData,
-  type Hex,
-  keccak256,
-  pad,
-  toHex
-} from "viem"
-import {
-  entryPoint09Abi,
-  entryPoint09Address,
-  toPackedUserOperation
-} from "viem/account-abstraction"
+import { type Address, concat, type Hex, keccak256, pad, toHex } from "viem"
+import { entryPoint09Address } from "viem/account-abstraction"
 import { encodeSliceWalletDeviceApprovalHandIn } from "../protocol/accountSignature"
 import {
   adaptSliceWalletReplayableSignature,
-  getSliceWalletReplayableEntryPointHash,
-  toSliceWalletReplayableViemUserOperation
+  getSliceWalletReplayableEntryPointHash
 } from "../rotation/operation"
 import type {
   SliceWalletRelayCreation,
   SliceWalletRelayStep,
   SliceWalletRelayTransaction
 } from "../types/relay"
+import {
+  encodeSliceWalletHandleOps,
+  getSliceWalletRelayOperationBatchGas
+} from "./batch"
 import { sliceWalletRelayLimits } from "./limits"
 
 /** `keccak256(chainId ‖ to ‖ data)`, the chain id as 32 bytes. */
@@ -39,8 +30,10 @@ const fingerprintOf = (chainId: number, to: Address, data: Hex) =>
  * - an installation: `installModule(true, nonce, packages, signature)` to
  *   the account, handing in the approval at the first nonce of its own key
  *   (`encodeSliceWalletDeviceApprovalHandIn`);
- * - an operation: EntryPoint's `handleOps` of that one operation, with
- *   `sender` as the beneficiary EntryPoint pays nothing.
+ * - an operation: EntryPoint's `handleOps` of that one operation
+ *   (`encodeSliceWalletHandleOps`), with `sender` as the beneficiary
+ *   EntryPoint repays the operation's `actualGasCost`: nothing for one that
+ *   charges no fee.
  *
  * A device's WebAuthnSigner assertion is re-encoded for the chain's P-256
  * verifier (`adaptSliceWalletReplayableSignature`): which verifier checks it
@@ -95,30 +88,14 @@ export const buildSliceWalletRelayTransactions = ({
     // Every shape sent is named: anything else is refused here.
     if (step.kind !== "operation")
       throw new Error("The relayer sends no such transaction.")
-    const userOperation = {
-      ...step.operation.userOperation,
-      signature: adaptSliceWalletReplayableSignature({
-        chainId,
-        signature: step.operation.userOperation.signature
-      })
-    }
-    const gas =
-      userOperation.verificationGasLimit +
-      userOperation.callGasLimit +
-      sliceWalletRelayLimits.operationOverheadGas
+    const { userOperation } = step.operation
+    const gas = getSliceWalletRelayOperationBatchGas(userOperation)
     if (gas > sliceWalletRelayLimits.transactionGas)
       throw new Error("An operation asks for more gas than a relay sends.")
-    const data = encodeFunctionData({
-      abi: entryPoint09Abi,
-      args: [
-        [
-          toPackedUserOperation(
-            toSliceWalletReplayableViemUserOperation(userOperation)
-          )
-        ],
-        sender
-      ],
-      functionName: "handleOps"
+    const data = encodeSliceWalletHandleOps({
+      beneficiary: sender,
+      chainId,
+      userOperations: [userOperation]
     })
     return {
       data,
@@ -127,7 +104,13 @@ export const buildSliceWalletRelayTransactions = ({
       kind: step.kind,
       subject: getSliceWalletReplayableEntryPointHash({
         chainId,
-        userOperation
+        userOperation: {
+          ...userOperation,
+          signature: adaptSliceWalletReplayableSignature({
+            chainId,
+            signature: userOperation.signature
+          })
+        }
       }),
       to: entryPoint09Address
     }

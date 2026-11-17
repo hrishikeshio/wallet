@@ -363,7 +363,11 @@ describe("an account without code", () => {
     for (const noModules of [false, true]) {
       const chain = chainWith([], false)
       chain.faults.noModules = noModules
-      const { digest: _digest, ...read } = await readSliceWalletAccountState({
+      const {
+        digest: _digest,
+        funds: _funds,
+        ...read
+      } = await readSliceWalletAccountState({
         account,
         chainId,
         client: chain.client,
