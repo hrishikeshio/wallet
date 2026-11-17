@@ -45,6 +45,11 @@ export type SliceWalletPermissionAuthorization = {
   accountFactoryData?: Hex
   appOrigin: string
   enableNonce: string
+  /**
+   * The root's approval of the permission's enable digest, or `0x` for a
+   * checkout or store-management permission the account installed itself
+   * (a device passkey's own operation), which Slice's API reads on chain.
+   */
   enableSignature: Hex
   executionGrant?: {
     expiresAt: number
