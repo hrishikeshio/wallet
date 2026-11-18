@@ -114,10 +114,11 @@ export const getSliceWalletRelayQuote = ({
  * that much of what is left unused past 40,000; unused verification gas
  * costs nothing). Where that comes to less than the chain's `minimumWei`,
  * the difference is added to `preVerificationGas` at the signed price, up to
- * the cap. What the cap leaves out, of the minimum and of the quoted
- * `fixed + perByte × size` (the gas and data fee it is the relayer's
- * repayment for), raises both fees by as much for each gas unit EntryPoint
- * always charges. Null when the chain's fee caps leave no room for that
+ * the cap. What the cap leaves out of the minimum raises both fees by as
+ * much for each gas unit EntryPoint always charges. Null where the quoted
+ * `fixed + perByte × size` (the gas and data fee preVerificationGas repays)
+ * is above the cap, since a raise would charge it again on every gas unit
+ * the operation uses, or where the chain's fee caps leave no room for the
  * raise: the chain is not priced, and nothing is signed for it.
  */
 export const getSliceWalletRelayOperationGas = ({
@@ -156,16 +157,13 @@ export const getSliceWalletRelayOperationGas = ({
     envelope.maxPreVerificationGas,
     sliceWalletRelayLimits.operation.preVerificationGas
   )
-  // What preVerificationGas carries of `base`: the rest is repaid by the
-  // raise below, never counted as kept.
-  const counted = least(base, cap)
-  const kept = (alwaysCharged + counted) * marginPerGas
+  if (base > cap) return null
+  const kept = (alwaysCharged + base) * marginPerGas
   const shortfall = minimumWei > kept ? minimumWei - kept : 0n
-  const topUp = least(ceilDiv(shortfall, charged), cap - counted)
-  const preVerificationGas = counted + topUp
+  const topUp = least(ceilDiv(shortfall, charged), cap - base)
+  const preVerificationGas = base + topUp
   const shortOfMinimum = shortfall - topUp * charged
-  const left =
-    (shortOfMinimum > 0n ? shortOfMinimum : 0n) + (base - counted) * charged
+  const left = shortOfMinimum > 0n ? shortOfMinimum : 0n
   const raise =
     left > 0n ? ceilDiv(left, alwaysCharged + preVerificationGas) : 0n
   const maxPriorityFeePerGas = quote.maxPriorityFeePerGas + raise

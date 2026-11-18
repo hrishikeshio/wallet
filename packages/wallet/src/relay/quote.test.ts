@@ -309,34 +309,31 @@ describe("an operation's gas at a quote", () => {
     ).toBeGreaterThanOrEqual(3_000_000_000_000n)
   })
 
-  test("repays through the price what the cap on preVerificationGas leaves out of the data fee", () => {
+  test("prices nothing where its data needs more gas than preVerificationGas may carry", () => {
     // Ethereum's data fee spikes while Base costs 0.002 gwei a gas: an
-    // operation of 3,968 bytes is quoted more preVerificationGas than the
-    // cap lets it carry.
-    const baseFeePerGas = 2_000_000n
-    const tip = 1_000_000n
-    const { base, charged, gas, quote } = changeOn(8453, {
-      baseFeePerGas,
+    // operation of this size is quoted more preVerificationGas than the cap
+    // lets it carry, and raising its fees would charge the rest again on
+    // every gas unit it uses.
+    const chainId = 8453
+    const quote = getSliceWalletRelayQuote({
+      baseFeePerGas: 2_000_000n,
+      chainId,
       dataFeePerByteWei: 1_500_000_000n,
-      maxPriorityFeePerGas: tip
+      maxPriorityFeePerGas: 1_000_000n
     })
-    const cap = sliceWalletRelayLimits.operation.preVerificationGas
-    expect(base).toBeGreaterThan(cap)
-    expect(gas.preVerificationGas).toBe(cap)
-    expect(gas.maxPriorityFeePerGas).toBeGreaterThan(quote.maxPriorityFeePerGas)
-    expect(gas.maxFeePerGas - quote.maxFeePerGas).toBe(
-      gas.maxPriorityFeePerGas - quote.maxPriorityFeePerGas
-    )
-    // Whatever gas it uses, the relayer gets back all `base` was quoted to
-    // repay, and the minimum on top.
+    if (quote === null) throw new Error("The chain can't be priced.")
+    const budget = getSliceWalletAccountChangeGas({ callCount: 4, chainId })
+    const size = getSliceWalletRelayOperationSize({
+      callData: `0x${"ab".repeat(1_300)}`,
+      signature: getSliceWalletRootDummySignature(chainId)
+    })
     expect(
-      leastMargin({
-        base,
-        charged,
-        gas,
-        relayerPrice: baseFeePerGas + tip
-      })
-    ).toBeGreaterThanOrEqual(3_000_000_000_000n)
+      quote.preVerificationGas.fixed +
+        quote.preVerificationGas.perByte * BigInt(size)
+    ).toBeGreaterThan(sliceWalletRelayLimits.operation.preVerificationGas)
+    expect(
+      getSliceWalletRelayOperationGas({ ...budget, chainId, quote, size })
+    ).toBeNull()
   })
 
   test("prices nothing where the chain's fee caps leave no room for the raise", () => {
