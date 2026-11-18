@@ -1843,6 +1843,138 @@ describe("isolated signer-frame controller", () => {
       trusted.detach()
     })
 
+    /** A key a passkey payment installs beside the committed one, still pending. */
+    const storeInstall = async (
+      store: SliceWalletSessionStore,
+      replaced: Hex,
+      passkey?: { accountIndex: number; credentialIdHash: Hex; publicKey: Hex }
+    ) => {
+      const keyPair = await generateSliceWalletP256KeyPair()
+      const policy = createSliceCheckoutPolicyDescriptor({
+        account,
+        chainId: 8453,
+        expiresAt: 1_000_000,
+        startsAt: 90
+      })
+      await store.putPending({
+        appOrigin: "https://id.slice.so",
+        privateKey: keyPair.privateKey,
+        session: {
+          account,
+          chainId: 8453,
+          checkout: {
+            allowanceUsdMicros: "100000000",
+            coSignerAddress: recipient
+          },
+          expiresAt: 1_000_000,
+          grantKind: "checkout",
+          permissionId: getWalletPermissionId(policy, keyPair.signerId),
+          policy,
+          publicKey: keyPair.publicKeyHex,
+          signerId: keyPair.signerId
+        }
+      })
+      const install = { nonce: "7", userOperationHash: nonce }
+      await store.updateCheckoutKey(sessionKey, {
+        checkoutKey: {
+          install: passkey === undefined ? install : { ...install, passkey },
+          replaces: {
+            signerId: replaced,
+            walletPermissionId: "wallet-permission-1"
+          },
+          ...(passkey === undefined
+            ? { walletPermissionId: "wallet-permission-2" }
+            : {})
+        },
+        pending: true,
+        signerId: keyPair.signerId
+      })
+      return keyPair
+    }
+
+    test("answers Slice's checkout a registered install it can finish, then the key once committed", async () => {
+      const { keyPair, store } = await storeKey()
+      const installed = await storeInstall(store, keyPair.signerId)
+      const trusted = await connect(store, "https://slice.so")
+      const key = () =>
+        trusted.request({
+          id: "key",
+          method: "getCheckoutKey",
+          params: sessionKey,
+          version: 1
+        })
+      expect(await key()).toMatchObject({
+        result: {
+          install: { userOperationHash: nonce },
+          replaces: {
+            signerId: keyPair.signerId,
+            walletPermissionId: "wallet-permission-1"
+          },
+          session: { signerId: installed.signerId },
+          walletPermissionId: "wallet-permission-2"
+        }
+      })
+      // Activated at the API: the commit keeps only its row.
+      expect(
+        await trusted.request({
+          id: "commit",
+          method: "commitSession",
+          params: sessionKey,
+          version: 1
+        })
+      ).toMatchObject({ id: "commit", result: null })
+      expect(
+        (await store.get("https://slice.so", sessionKey))?.checkoutKey
+      ).toEqual({ walletPermissionId: "wallet-permission-2" })
+      const committed = await key()
+      expect(committed).toMatchObject({
+        result: {
+          session: { signerId: installed.signerId },
+          walletPermissionId: "wallet-permission-2"
+        }
+      })
+      expect(
+        (committed as { result: { install?: object } }).result.install
+      ).toBeUndefined()
+      trusted.detach()
+    })
+
+    test("leaves a device passkey's install, which registers once final, to Slice ID", async () => {
+      const { keyPair, store } = await storeKey()
+      await storeInstall(store, keyPair.signerId, {
+        accountIndex: 0,
+        credentialIdHash: nonce,
+        publicKey: nonce
+      })
+      const trusted = await connect(store, "https://slice.so")
+      // The committed key still answers; the install isn't the frame's to finish.
+      expect(
+        await trusted.request({
+          id: "key",
+          method: "getCheckoutKey",
+          params: sessionKey,
+          version: 1
+        })
+      ).toMatchObject({
+        result: {
+          session: { signerId: keyPair.signerId },
+          walletPermissionId: "wallet-permission-1"
+        }
+      })
+      expect(
+        await trusted.request({
+          id: "commit",
+          method: "commitSession",
+          params: sessionKey,
+          version: 1
+        })
+      ).toMatchObject({
+        error: { message: "Pending checkout key is unavailable." },
+        id: "commit"
+      })
+      trusted.detach()
+    })
+
     test("journals each co-signed payment and refuses a nonce the last one can still take", async () => {
       const { store } = await storeKey()
       const trusted = await connect(store, "https://slice.so")

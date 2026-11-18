@@ -466,16 +466,41 @@ export const attachSliceWalletSignerFrame = ({
     if (request.method === "getCheckoutKey") {
       if (request.params.grantKind !== "checkout")
         throw new Error("Only checkout keys answer getCheckoutKey.")
+      const renewsBy = now() + sliceWalletCheckoutKeyRenewalSec
+      // A main passkey's install, registered and waiting for its payment to
+      // be final, comes first: it replaces the committed key once final.
+      // Slice's checkout finishes it (the API activates it, then
+      // `commitSession`); a device passkey's install, which registers only
+      // once final, is finished by Slice ID's next checkout.
+      const pending = await sessionStore.getPending(
+        parentOrigin,
+        request.params
+      )
+      const installing = pending?.checkoutKey
+      if (
+        pending !== null &&
+        installing?.walletPermissionId !== undefined &&
+        installing.install !== undefined &&
+        installing.install.passkey === undefined &&
+        pending.session.expiresAt > renewsBy
+      )
+        return {
+          install: { userOperationHash: installing.install.userOperationHash },
+          ...(installing.replaces === undefined
+            ? {}
+            : { replaces: installing.replaces }),
+          session: pending.session,
+          walletPermissionId: installing.walletPermissionId
+        }
       const record = await sessionStore.get(parentOrigin, request.params)
       const walletPermissionId = record?.checkoutKey?.walletPermissionId
-      // Live, registered and finalized: a key whose install the API hasn't
-      // activated yet is finished by Slice ID's next checkout, and one in
-      // its renewal window pays there too, whose passkey payment installs
-      // the browser's next key.
+      // Live, registered and finalized: one in its renewal window pays
+      // through Slice ID, whose passkey payment installs the browser's next
+      // key.
       return record === null ||
         walletPermissionId === undefined ||
         record.checkoutKey?.install !== undefined ||
-        record.session.expiresAt <= now() + sliceWalletCheckoutKeyRenewalSec
+        record.session.expiresAt <= renewsBy
         ? null
         : { session: record.session, walletPermissionId }
     }
@@ -507,6 +532,23 @@ export const attachSliceWalletSignerFrame = ({
       return null
     }
     if (request.method === "commitSession") {
+      // A checkout key a payment installs commits once the API activated
+      // it: its install and the key it renews are done, and only its API
+      // row stays with it.
+      const pending =
+        request.params.grantKind === "checkout"
+          ? await sessionStore.getPending(parentOrigin, request.params)
+          : null
+      if (pending?.checkoutKey?.install !== undefined) {
+        const { install, walletPermissionId } = pending.checkoutKey
+        if (walletPermissionId === undefined || install.passkey !== undefined)
+          throw new Error("Pending checkout key is unavailable.")
+        await sessionStore.updateCheckoutKey(request.params, {
+          checkoutKey: { walletPermissionId },
+          pending: true,
+          signerId: pending.session.signerId
+        })
+      }
       await sessionStore.commitPending(parentOrigin, request.params)
       return null
     }

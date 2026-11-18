@@ -974,11 +974,41 @@ export const parseSliceWalletFrameCheckoutKey = (
 ): SliceWalletFrameCheckoutKey | null => {
   if (value === null) return null
   const input = record(value, "Checkout key")
-  assertKeys(input, ["session", "walletPermissionId"])
+  assertKeys(input, ["session", "walletPermissionId"], ["install", "replaces"])
   const session = parseSliceWalletFrameSession(input.session)
   if (session.grantKind !== "checkout" || session.checkout === undefined)
     throw new Error("The frame's checkout key is invalid.")
+  const install =
+    input.install === undefined ? undefined : record(input.install, "Install")
+  if (install !== undefined) assertKeys(install, ["userOperationHash"])
+  const replaces =
+    input.replaces === undefined
+      ? undefined
+      : record(input.replaces, "Renewed key")
+  if (replaces !== undefined)
+    assertKeys(replaces, ["signerId", "walletPermissionId"])
   return {
+    ...(install === undefined
+      ? {}
+      : {
+          install: {
+            userOperationHash: hexValue(
+              install.userOperationHash,
+              "Install operation hash"
+            )
+          }
+        }),
+    ...(replaces === undefined
+      ? {}
+      : {
+          replaces: {
+            signerId: addressValue(replaces.signerId, "Renewed key signer"),
+            walletPermissionId: stringValue(
+              replaces.walletPermissionId,
+              "Renewed key's wallet permission id"
+            )
+          }
+        }),
     session,
     walletPermissionId: stringValue(
       input.walletPermissionId,

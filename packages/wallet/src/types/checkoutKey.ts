@@ -40,8 +40,16 @@ export type SliceWalletStoredCheckoutInstaller = {
   publicKey: Hex
 }
 
-/** A checkout key the frame holds for the trusted checkout, as it answers `getCheckoutKey`. */
+/**
+ * A checkout key the frame holds for the trusted checkout, as it answers
+ * `getCheckoutKey`. With `install`, a main passkey's install registered and
+ * waiting for its payment to be final: the trusted checkout has the API
+ * activate it with the key's own proof, ends the key it renews
+ * (`replaces`) there, then commits it in the frame (`commitSession`).
+ */
 export type SliceWalletFrameCheckoutKey = {
+  install?: { userOperationHash: Hex }
+  replaces?: { signerId: Address; walletPermissionId: string }
   session: SliceWalletFrameSession
   walletPermissionId: string
 }
