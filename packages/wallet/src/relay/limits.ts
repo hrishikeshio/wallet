@@ -6,11 +6,13 @@ import { sliceWalletRecoveryStopLimits } from "../recoveryStopLimits"
  * whatever the account went through.
  *
  * Each gas cap is more than 1.5 times what the two-chain Anvil run measures
- * (`scripts/relay-two-chain-e2e.ts`, which fails otherwise), and no
- * transaction is sent with more than `transactionGas`. Both chains of that
- * run measure the same gas, so its figures hold no P-256 verification in
- * Solidity: a chain that verifies so adds it to an installation and to an
- * operation's validation.
+ * (`scripts/relay-two-chain-e2e.ts`, which fails otherwise). A deployment,
+ * an installation or an operation sent alone executes with no more than
+ * `transactionGas`, and a batch with no more than `batchGas`; a chain that
+ * takes its data's cost on Ethereum out of the gas limit (Arbitrum) adds
+ * that gas on top. Both chains of that run measure the same gas, so its
+ * figures hold no P-256 verification in Solidity: a chain that verifies so
+ * adds it to an installation and to an operation's validation.
  */
 export const sliceWalletRelayLimits = {
   /** The operations one `handleOps` batch carries at most. */
@@ -23,7 +25,11 @@ export const sliceWalletRelayLimits = {
   batchGas: 8_000_000n,
   /** The chains one request names. */
   chains: 8,
-  /** A deployment is sent with its simulated gas and this much room. */
+  /**
+   * A deployment or an installation is sent with its simulated gas and this
+   * much room, and any transaction with the gas a chain takes for its data
+   * and this much room.
+   */
   gasHeadroom: { denominator: 100n, numerator: 125n },
   /**
    * The gas a transaction is sent with at most: KernelFactory's deployment
@@ -39,10 +45,9 @@ export const sliceWalletRelayLimits = {
    * above what the relayer expects to pay for its gas, and where that comes
    * to less than `minimumWei` at the operation's signed limits, the
    * difference is added to its `preVerificationGas`, which EntryPoint
-   * charges in full. Local development is priced as a rollup.
+   * charges in full. A local chain is priced as a rollup.
    */
   margin: {
-    development: { minimumWei: 3_000_000_000_000n, percent: 15n },
     l1: { minimumWei: 10_000_000_000_000n, percent: 15n },
     rollup: { minimumWei: 3_000_000_000_000n, percent: 15n }
   },
@@ -90,6 +95,10 @@ export const sliceWalletRelayLimits = {
   readGas: 10_000_000n,
   /** Bytes of the JSON body accepted by both relay entrypoints. */
   requestBodyBytes: 98_304,
+  /** Bytes of a status read's JSON body: `chains` reads of `statusSteps` ids. */
+  statusBodyBytes: 8_192,
+  /** The step ids a status read names on one chain. */
+  statusSteps: 7,
   /**
    * What a zero-fee operation is signed with: the same limits on every
    * chain, so it needs no estimate and no chain to be reachable when it is
@@ -101,5 +110,7 @@ export const sliceWalletRelayLimits = {
     verificationGasLimit: 800_000n
   },
   /** The stored stops one chain's plan considers: an account keeps as many. */
-  storedStops: sliceWalletRecoveryStopLimits.entries
+  storedStops: sliceWalletRecoveryStopLimits.entries,
+  /** Bytes of a terms read's JSON body. */
+  termsBodyBytes: 1_024
 } as const

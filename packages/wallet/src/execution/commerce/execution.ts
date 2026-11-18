@@ -1,19 +1,11 @@
 import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import { type Address, type Hex, hexToBytes, isAddress, isHex } from "viem"
-import type { SliceUserOperationPolicyFetch } from "../../protocol/execution"
 import {
-  parseSliceWalletExecutionSessionDescriptor,
   type SliceWalletExecutionSessionDescriptor,
   walletExecutionPermissionExecutionScope,
   walletExecutionPermissionStoreManagementScope
 } from "../../protocol/execution"
-import {
-  getSliceWalletCheckoutGrantTermsHash,
-  parseSliceWalletCheckoutLimits,
-  parseSliceWalletCheckoutTermsHash,
-  parseSliceWalletCheckoutTermsSalt,
-  parseSliceWalletCheckoutTermsVersion
-} from "../../protocol/execution/checkoutLimits"
+import { getSliceWalletCheckoutGrantTermsHash } from "../../protocol/execution/checkoutLimits"
 import type {
   SliceWalletCheckoutPaymentAuthorization,
   SliceWalletPermissionAuthorization
@@ -28,6 +20,13 @@ import type {
   SliceWalletManagementExecutionGrantRegistration
 } from "../../types/commerce"
 import type { SliceWalletCheckoutCoSignerClient } from "../../types/permission"
+import {
+  getGrantAuthorization,
+  isValidRegistrationLifecycle,
+  parseRegistration,
+  postExecutionGrant,
+  validateWireDescriptor
+} from "./grantRegistration"
 
 const sliceApiV1Endpoint = (path: string) =>
   new URL(path.replace(/^\/+/, ""), `${getSliceServiceOrigin("api")}/v1/`)
@@ -42,54 +41,6 @@ export class SliceWalletExecutionRequestError extends Error {
     this.name = "SliceWalletExecutionRequestError"
   }
 }
-
-/**
- * A grant's registration. One the account installed itself
- * (`installedByAccount`: it names its install operation) is sent again once,
- * two seconds later, where the API can't see the install yet
- * (`permission_not_installed`) or couldn't read the chain
- * (`verification_unavailable`): that form spends its nonce only once the
- * chain shows the permission, so the same request stands.
- */
-const postExecutionGrant = async (
-  fetchImpl: SliceUserOperationPolicyFetch,
-  installedByAccount: boolean,
-  url: URL | string,
-  init: RequestInit
-) => {
-  const response = await fetchImpl(url, init)
-  if (
-    !installedByAccount ||
-    (response.status !== 409 && response.status !== 503)
-  )
-    return response
-  const code = await (
-    response.clone().json() as Promise<{ error?: string } | null>
-  ).then(
-    (body) => body?.error,
-    () => undefined
-  )
-  if (
-    code !== "permission_not_installed" &&
-    code !== "verification_unavailable"
-  )
-    return response
-  await new Promise((resolve) => setTimeout(resolve, 2_000))
-  return fetchImpl(url, init)
-}
-
-/**
- * A grant's authorization besides a root-signed operation: the root's enable
- * approval, or the account's own operation that installed the permission.
- */
-const getGrantAuthorization = ({
-  enableNonce,
-  enableSignature,
-  installUserOperationHash
-}: SliceWalletPermissionAuthorization) =>
-  installUserOperationHash === undefined
-    ? { enableNonce, enableSignature }
-    : { enableNonce, installUserOperationHash }
 
 const readJson = async <Result>(response: Response): Promise<Result> => {
   if (!response.ok) {
@@ -198,56 +149,6 @@ const assertManagementAuthorization = (
     throw new Error("Slice management authorization is incomplete.")
   }
   return { executionGrant, session }
-}
-
-const parseRegistration = (
-  value: SliceWalletCheckoutExecutionGrantRegistration
-) => {
-  if (value.limits !== undefined) parseSliceWalletCheckoutLimits(value.limits)
-  if (value.termsVersion !== undefined)
-    parseSliceWalletCheckoutTermsVersion(value.termsVersion)
-  if (value.termsSalt !== undefined)
-    parseSliceWalletCheckoutTermsSalt(value.termsSalt)
-  if (value.termsHash !== undefined)
-    parseSliceWalletCheckoutTermsHash(value.termsHash)
-  if (
-    (value.allowanceUsdMicros !== undefined &&
-      (typeof value.allowanceUsdMicros !== "string" ||
-        !/^\d+$/.test(value.allowanceUsdMicros))) ||
-    !isAddress(value.coSignerAddress) ||
-    typeof value.walletPermissionId !== "string" ||
-    value.walletPermissionId.length === 0 ||
-    typeof value.expiresAt !== "string" ||
-    Number.isNaN(new Date(value.expiresAt).getTime()) ||
-    !isHex(value.permissionId, { strict: true }) ||
-    hexToBytes(value.permissionId).length !== 4 ||
-    !isAddress(value.signerAddress) ||
-    !isValidRegistrationLifecycle(value)
-  ) {
-    throw new Error("Slice checkout grant response is invalid.")
-  }
-  return value
-}
-
-const isValidRegistrationLifecycle = (value: {
-  previousSessions: readonly SliceWalletExecutionSessionDescriptor[]
-  requiresFinalization: boolean
-}) => {
-  if (
-    typeof value.requiresFinalization !== "boolean" ||
-    !Array.isArray(value.previousSessions)
-  ) {
-    return false
-  }
-  value.previousSessions.forEach(parseSliceWalletExecutionSessionDescriptor)
-  return true
-}
-
-const validateWireDescriptor = (
-  descriptor: SliceWalletExecutionSessionDescriptor
-) => {
-  parseSliceWalletExecutionSessionDescriptor(descriptor)
-  return descriptor
 }
 
 const stringifyUserOperation = (value: object) =>

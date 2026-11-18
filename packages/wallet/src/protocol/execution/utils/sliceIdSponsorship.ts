@@ -108,7 +108,7 @@ export class SliceIdSponsorshipRefusedError extends Error {
  * paymaster is never dropped.
  *
  * A page that showed the operation as sponsored before preparing it passes
- * `unsponsored: "review"`: a refusal then throws
+ * `unsponsored: "review"`: a refusal, or a pause that lasts, then throws
  * `SliceIdSponsorshipRefusedError` instead of running unsponsored, so the
  * person sees the fee before any passkey prompt for it.
  */
@@ -117,8 +117,12 @@ export const withSliceIdSponsorship = async <Result>(
   run: (paymasterUrl: string | undefined) => Promise<Result>,
   { unsponsored = "send" }: { unsponsored?: "review" | "send" } = {}
 ): Promise<Result> => {
-  if (paymasterUrl === undefined || isSliceIdSponsorshipPaused(paymasterUrl))
+  if (paymasterUrl === undefined) return run(undefined)
+  if (isSliceIdSponsorshipPaused(paymasterUrl)) {
+    // A page that showed the operation as sponsored shows the fee first.
+    if (unsponsored === "review") throw new SliceIdSponsorshipRefusedError()
     return run(undefined)
+  }
   try {
     return await run(paymasterUrl)
   } catch (error) {

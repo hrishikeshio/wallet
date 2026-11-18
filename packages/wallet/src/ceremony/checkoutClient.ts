@@ -42,7 +42,8 @@ export const signSliceWalletCheckout = async ({
   const nonce = createSliceWalletCeremonyNonce(window)
   const run = async (
     mode: "iframe" | "popup",
-    offer: typeof fasterCheckout = fasterCheckout
+    /** The Faster checkout offer: the app's, or null for none. */
+    offer: typeof fasterCheckout | null = fasterCheckout
   ) => {
     // Only a frame mounted in the app's own page is the embedded checkout
     // frame. Without one, the iframe is Slice ID's hosted dialog, which stays
@@ -58,7 +59,7 @@ export const signSliceWalletCheckout = async ({
       })),
       chainId,
       expiresAt,
-      ...(offer === undefined ? {} : { fasterCheckout: offer }),
+      ...(offer == null ? {} : { fasterCheckout: offer }),
       nonce,
       ...(replaces === undefined ? {} : { replaces }),
       ...(checkoutFrame ? { surface: "checkout_frame" } : {}),
@@ -168,18 +169,18 @@ export const signSliceWalletCheckout = async ({
       resume: () =>
         runSliceWalletCeremonyAttempt(() => run("popup")).catch(
           (popupError: unknown) => {
-            // A frame that can't store a key asks for Slice ID's window for
-            // Faster checkout. Where that window can't open, the frame pays
-            // with the passkey, offering no Faster checkout and no error.
+            // Only a Faster checkout offer the frame couldn't hold a key for
+            // (`capability_unsupported`) falls back: where the browser blocks
+            // Slice ID's window for it, the frame pays with the passkey and
+            // offers no Faster checkout. Any other reason, or no offer, still
+            // needs the window.
             if (
               fasterCheckout !== undefined &&
               reason === "capability_unsupported" &&
               popupError instanceof SliceWalletUserGestureRequiredError &&
               popupError.reason === "popup_blocked"
             )
-              return runSliceWalletCeremonyAttempt(() =>
-                run("iframe", undefined)
-              )
+              return runSliceWalletCeremonyAttempt(() => run("iframe", null))
             throw popupError
           }
         )

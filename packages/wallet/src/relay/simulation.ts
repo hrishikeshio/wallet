@@ -1,4 +1,4 @@
-import { type Address, type Hex, toHex } from "viem"
+import type { Address, Hex } from "viem"
 import {
   getSliceWalletAccountTargetAuthority,
   getSliceWalletAccountTargetMarkers
@@ -21,13 +21,10 @@ import type {
 import { readSliceWalletUserOperationEvents } from "./batch"
 import { sliceWalletRelayLimits } from "./limits"
 import { holdsSliceWalletRelayTarget } from "./plan"
-
-type SimulatedCall = {
-  gasUsed?: unknown
-  logs?: readonly { address: Address; data: Hex; topics: readonly Hex[] }[]
-  returnData?: Hex
-  status?: Hex
-}
+import {
+  readSliceWalletRelaySimulatedGas,
+  simulateSliceWalletRelayCalls
+} from "./simulateCalls"
 
 /**
  * Whether the account's state, read after a step's transaction, shows what
@@ -114,10 +111,10 @@ export const showsSliceWalletRelayEffect = ({
 
 /**
  * Runs a chain's plan on the chain as it stands, without sending anything:
- * one `eth_simulateV1` at the chain's head, every call from the relayer's
- * own account (`sender`: EntryPoint takes `handleOps` from no contract),
- * with the gas each transaction is capped at, and the account's state read
- * after them. The state is read twice when an operation follows other
+ * one `eth_simulateV1` at the chain's head (`simulateSliceWalletRelayCalls`),
+ * every call from the relayer's own account (`sender`: EntryPoint takes
+ * `handleOps` from no contract), with the gas each transaction executes
+ * with at most, and the account's state read after them. The state is read twice when an operation follows other
  * steps, or is a stop: before it, for the steps before it and for where
  * the stop found the request's key, and at the end.
  *
@@ -167,7 +164,7 @@ export const simulateSliceWalletRelay = async ({
   const call = (to: Address, data: Hex, gas: bigint) => ({
     data,
     from: sender,
-    gas: toHex(gas),
+    gas,
     to
   })
   const readCall = call(read.to, read.data, sliceWalletRelayLimits.readGas)
@@ -188,29 +185,18 @@ export const simulateSliceWalletRelay = async ({
   const answerAt = (index: number) =>
     readsBefore && index >= operationAt ? index + 1 : index
 
-  const request = client.request as (parameters: {
-    method: "eth_simulateV1"
-    params: readonly unknown[]
-  }) => Promise<unknown>
-  const blocks = (await request({
-    method: "eth_simulateV1",
-    params: [{ blockStateCalls: [{ calls }], validation: false }, "latest"]
-  })) as readonly { calls?: readonly SimulatedCall[] }[] | null
-  const results = blocks?.[0]?.calls
-  if (blocks?.length !== 1 || results?.length !== calls.length)
-    throw new Error(`Chain ${chainId} answered another simulation.`)
+  const results = await simulateSliceWalletRelayCalls({
+    calls,
+    chainId,
+    client
+  })
 
   const gasUsed: bigint[] = []
   for (const index of transactions.keys()) {
     const result = results[answerAt(index)]
     if (result?.status !== "0x1")
       return { failed: index, ok: false, reason: "call_failed" }
-    if (
-      typeof result.gasUsed !== "string" ||
-      !/^0x[0-9a-f]+$/i.test(result.gasUsed)
-    )
-      throw new Error(`Chain ${chainId} answered a call without its gas.`)
-    gasUsed.push(BigInt(result.gasUsed))
+    gasUsed.push(readSliceWalletRelaySimulatedGas(chainId, result))
   }
   const stateAt = (index: number) => {
     const answer = results[index]

@@ -77,6 +77,26 @@ describe("withSliceIdSponsorship", () => {
     ).rejects.not.toBeInstanceOf(SliceIdSponsorshipRefusedError)
   })
 
+  it("stops before running unsponsored while a pause lasts and the page showed the operation as sponsored", async () => {
+    const url = "https://id.slice.so/v1/paymaster?paused-review"
+    const pausing = mock(async (paymasterUrl: string | undefined) => {
+      if (paymasterUrl !== undefined) throw refusal(url, { retryAfter: 600 })
+      return "sent"
+    })
+    await withSliceIdSponsorship(url, pausing)
+    expect(isSliceIdSponsorshipPaused(url)).toBe(true)
+
+    const run = mock(async (_paymasterUrl: string | undefined) => "sent")
+    await expect(
+      withSliceIdSponsorship(url, run, { unsponsored: "review" })
+    ).rejects.toBeInstanceOf(SliceIdSponsorshipRefusedError)
+    // Nothing was prepared, signed or sent.
+    expect(run).not.toHaveBeenCalled()
+    // Without review, the pause sends unsponsored at once.
+    expect(await withSliceIdSponsorship(url, run)).toBe("sent")
+    expect(run.mock.calls).toEqual([[undefined]])
+  })
+
   it("runs unsponsored without a paymaster", async () => {
     const run = mock(async (_paymasterUrl: string | undefined) => "sent")
     expect(await withSliceIdSponsorship(undefined, run)).toBe("sent")

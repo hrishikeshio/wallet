@@ -241,13 +241,24 @@ test("reads a keyed payment's validity, never beside an install", () => {
   const prepared = {
     nonce: request.nonce,
     type: "slice-wallet:checkout-prepared",
-    userOperation,
+    userOperation: {
+      ...userOperation,
+      nonce: getKernelPermissionNonceKey({ permissionId: "0x01020304" }) << 64n
+    },
     version: 1
   } as const
   expect(
     parseSliceWalletCheckoutPrepared({ ...prepared, validUntil: 1_900_000_000 })
       .validUntil
   ).toBe(1_900_000_000)
+  // A payment the passkey signs, on the root, has no validity of a key's.
+  expect(() =>
+    parseSliceWalletCheckoutPrepared({
+      ...prepared,
+      userOperation,
+      validUntil: 1_900_000_000
+    })
+  ).toThrow("validity")
   expect(() =>
     parseSliceWalletCheckoutPrepared({ ...prepared, validUntil: 0 })
   ).toThrow("validity")
@@ -377,6 +388,14 @@ test("binds a key made under the account's held terms by their hash alone", () =
       termsVersion: 4
     })
   ).toEqual({ coSignerAddress: request.account, termsHash, termsVersion: 4 })
+  // Limits are new terms: never without their version and salt.
+  expect(() =>
+    parseSliceWalletCheckoutGrant({
+      allowanceUsdMicros: "250000000",
+      coSignerAddress: request.account,
+      limits: { monthlyUsdMicros: "250000000" }
+    })
+  ).toThrow("version and salt")
 })
 
 test("takes a passkey's payment with the account's own upkeep around the reviewed calls, and a device passkey's on its own key", () => {

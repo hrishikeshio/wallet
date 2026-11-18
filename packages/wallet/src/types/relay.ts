@@ -55,7 +55,8 @@ export type SliceWalletRelayOperation = SliceWalletRelayOperationRequest &
  * - `not_account_operation`: its sender is another account;
  * - `fee_above_cap`: its fees are above the chain's caps, or its priority
  *   fee above its most;
- * - `gas_above_cap`: a signed gas limit is above the relay's;
+ * - `gas_above_cap`: a signed gas limit is above the relay's, or its
+ *   transaction would execute with more than `transactionGas`;
  * - `not_admitted`: its nonce is on no key the relayer sends for, a call is
  *   outside the account-change policy, or it is no kind the relayer sends:
  *   neither a change, a target operation nor a one-prompt stop;
@@ -138,8 +139,9 @@ export type SliceWalletRelayStep =
 
 /**
  * Why nothing is sent on a chain, from one read of it:
- * - `no_code`: the account has no code there, and the request names a stop
- *   for the chain: a stop deploys nothing;
+ * - `no_code`: the account has no code there, and nothing deploys it: the
+ *   request names a stop for the chain (a stop deploys nothing), or Slice
+ *   pays for no deployment there;
  * - `no_creation`: the account has no code there and no row derives it;
  * - `creation_root_replaced`: it has no code there, its main passkey is no
  *   longer the one it was created with, and nothing brings the chain to
@@ -147,8 +149,9 @@ export type SliceWalletRelayStep =
  * - `approval_not_valid_here`: a named passkey holds no approval the
  *   chain's root signed, unused there;
  * - `signer_without_authority`: the operation's signer has no say there;
- * - `not_sponsored`: the chain needs a step Slice pays for (a deployment,
- *   an approval's hand-in) and Slice pays for none there;
+ * - `not_sponsored`: the request needs what only Slice pays for (an
+ *   operation that charges no fee, a passkey's installation) and Slice pays
+ *   for none there;
  * - `nonce_mismatch`: the chain does not stand at the operation's nonce
  *   (for a stop: an earlier stop on the same key has not run there, or
  *   another took its sequence and the request is not ended);
@@ -195,8 +198,10 @@ export type SliceWalletRelayTransaction = {
    */
   fingerprint: Hex
   /**
-   * The gas it is simulated with: a deployment's or an installation's cap,
-   * and for an operation the very limit it is sent with.
+   * The gas it executes with at most, and is simulated with: a
+   * deployment's or an installation's cap, and for an operation its signed
+   * limits and EntryPoint's overhead. Sent with the gas a chain takes for
+   * its data on top (`getSliceWalletRelayGasLimit`).
    */
   gas: bigint
   kind: SliceWalletRelayStep["kind"]

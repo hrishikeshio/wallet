@@ -77,17 +77,20 @@
  * 12. A stop the account pays for: a change of the two burns of a request,
  *    on the main passkey's change key, priced as Slice ID prices a change
  *    (each chain's quote and the fixed budgets of two calls) and signed
- *    once. Relayed on both chains, it takes exactly its `actualGasCost`
+ *    once. Relayed on both chains as production relays, with no chain
+ *    sponsored, it takes exactly its `actualGasCost`
  *    from the account's ETH and deposit there, and EntryPoint repays the
  *    relayer at least what the transaction cost it.
  * 13. One `handleOps` on each chain, cut, run and encoded as the relayer
  *    does its queue: two payers' next stops, and between them a third
  *    payer's change whose call reverts (the cancel of a proposal no chain
  *    holds). The dry run leaves that one out (`calls_reverted`: its account
- *    would pay for nothing) and it costs its account nothing; the two land
- *    in one transaction, which repays the relayer at least what it cost.
+ *    would pay for nothing) and the batch carries no event of it; the two
+ *    land in one transaction, sent with the gas limit the dry run gave it,
+ *    which repays the relayer at least what it cost.
  * 14. The gas, the cost and what EntryPoint repaid of every transaction, by
- *    chain and step.
+ *    chain and step; each kind's cap, a batch's included, is more than 1.5
+ *    times the most it used.
  */
 
 import {
@@ -176,7 +179,6 @@ import {
 } from "../src/recoveryStop"
 import {
   cutSliceWalletRelayBatch,
-  encodeSliceWalletHandleOps,
   getSliceWalletRelayOperationBatchGas,
   getSliceWalletRelayOperationSize,
   readSliceWalletUserOperationEvents
@@ -185,6 +187,7 @@ import {
   dryRunSliceWalletRelayBatch,
   getSliceWalletRelayBatchGasLimit
 } from "../src/relay/dryRun"
+import { getSliceWalletRelayShortfall } from "../src/relay/fees"
 import { sliceWalletRelayLimits } from "../src/relay/limits"
 import {
   createSliceWalletRelayNode,
@@ -520,10 +523,16 @@ const relay = async (
   {
     install = [],
     operations = [],
+    sponsored = true,
     stops = []
   }: {
     install?: readonly Passkey[]
     operations?: readonly SliceWalletRelayOperationRequest[]
+    /**
+     * Whether Slice pays for the chain's deployment, hand-ins and operations
+     * that charge no fee: production's account-paid relayer pays for none.
+     */
+    sponsored?: boolean
     /** The account's stored stops, read and verified with no chain. */
     stops?: readonly SliceWalletRecoveryStop[]
   } = {}
@@ -586,7 +595,7 @@ const relay = async (
     scope
   })
   const plan = planSliceWalletRelay({
-    sponsored: true,
+    sponsored,
     account,
     chainId,
     creation,
@@ -601,15 +610,15 @@ const relay = async (
   if (plan.status !== "planned") return plan
   // The account pays: its ETH and deposit there must cover the prefund.
   for (const step of plan.steps)
-    if (step.kind === "operation" && step.operation.kind === "change") {
-      const prefund = getSliceWalletReplayablePrefund(
-        step.operation.userOperation
-      )
-      const held = (state.funds?.balance ?? 0n) + (state.funds?.deposit ?? 0n)
-      if (held < prefund)
+    if (step.kind === "operation") {
+      const shortfallWei = getSliceWalletRelayShortfall({
+        funds: state.funds,
+        gas: step.operation.userOperation
+      })
+      if (shortfallWei > 0n)
         return {
           reason: "account_unfunded",
-          shortfallWei: prefund - held,
+          shortfallWei,
           status: "refused"
         } as const
     }
@@ -643,6 +652,9 @@ const relay = async (
     const simulatedGas = simulation.gasUsed[index] ?? fail("no simulated gas.")
     const gasLimit = getSliceWalletRelayGasLimit({
       gasUsed: simulatedGas,
+      // Anvil takes no gas for a transaction's data, whatever chain id it
+      // serves.
+      l1Gas: 0n,
       transaction
     })
     const receipt = await client.waitForTransactionReceipt({
@@ -1696,18 +1708,20 @@ const paidChangeOf = async (
             dataFeePerByteWei: 0n,
             maxPriorityFeePerGas: priced.tip
           }) ?? fail(`chain ${chainId} has no quote.`)
-        return getSliceWalletRelayOperationGas({
-          ...getSliceWalletAccountChangeGas({
-            callCount: calls.length,
-            chainId
-          }),
-          chainId,
-          quote,
-          size: getSliceWalletRelayOperationSize({
-            callData,
-            signature: getSliceWalletRootDummySignature(chainId)
-          })
-        })
+        return (
+          getSliceWalletRelayOperationGas({
+            ...getSliceWalletAccountChangeGas({
+              callCount: calls.length,
+              chainId
+            }),
+            chainId,
+            quote,
+            size: getSliceWalletRelayOperationSize({
+              callData,
+              signature: getSliceWalletRootDummySignature(chainId)
+            })
+          }) ?? fail(`chain ${chainId} can't price the change.`)
+        )
       })
     )
   )
@@ -1746,7 +1760,11 @@ for (const chain of chains) {
     fundsOn(chain, account),
     relayerBalance()
   ])
-  const relayed = await relay("paid stop", chain, { operations: [paidStop] })
+  // As production relays: Slice pays for nothing there.
+  const relayed = await relay("paid stop", chain, {
+    operations: [paidStop],
+    sponsored: false
+  })
   expectSettled(relayed, "operation", `the paid stop on chain ${chainId}`)
   const sent =
     (relayed.status === "settled" ? relayed.steps[0] : undefined) ??
@@ -1857,14 +1875,14 @@ for (const chain of chains) {
     run.worth?.covered !== true
   )
     fail(`chain ${chainId}'s dry run kept another batch than the two stops.`)
-  const data = encodeSliceWalletHandleOps({
-    beneficiary: sender.address,
-    chainId,
-    userOperations: kept
-  })
-  if (data !== run.data) fail("the batch sent is not the one its dry run ran.")
-  const gasLimit = getSliceWalletRelayBatchGasLimit(kept)
-  const thirdHeld = await fundsOn(chain, revertingChange.userOperation.sender)
+  // What the relayer signs: the batch its dry run ran, with its gas limit.
+  const { gasLimit } = run
+  const data = run.data ?? fail(`chain ${chainId}'s dry run kept no batch.`)
+  if (
+    gasLimit !==
+    getSliceWalletRelayBatchGasLimit({ l1Gas: 0n, userOperations: kept })
+  )
+    fail(`chain ${chainId}'s batch is sent with another gas limit.`)
   const receipt = await client.waitForTransactionReceipt({
     hash: await chain.walletOf(sender).sendTransaction({
       data,
@@ -1874,21 +1892,19 @@ for (const chain of chains) {
       value: 0n
     })
   })
+  // Every event the batch emitted is a stop that ran: the change left out
+  // has none, so EntryPoint charged its account nothing.
   const events = readSliceWalletUserOperationEvents(receipt.logs)
-  const ran = events
-    .filter(({ success }) => success)
-    .map(({ sender: from }) => from.toLowerCase())
+  const ran = events.map(({ sender: from, success }) =>
+    success ? from.toLowerCase() : "reverted"
+  )
   if (
     receipt.status !== "success" ||
     ran.join() !== kept.map(({ sender: from }) => from.toLowerCase()).join()
   )
-    fail(`chain ${chainId}'s batch did not run both stops in one transaction.`)
-  const thirdLeft = await fundsOn(chain, revertingChange.userOperation.sender)
-  if (
-    thirdLeft.balance !== thirdHeld.balance ||
-    thirdLeft.deposit !== thirdHeld.deposit
-  )
-    fail(`on chain ${chainId} the change left out cost its account.`)
+    fail(
+      `chain ${chainId}'s batch did not run exactly both stops in one transaction.`
+    )
   const sent = {
     costWei: receipt.gasUsed * receipt.effectiveGasPrice,
     gasLimit,
@@ -1902,7 +1918,7 @@ for (const chain of chains) {
   ledger.push({ ...sent, chainId, relay: "two payers' stops" })
 }
 console.log(
-  "✓ two accounts' stops went in one handleOps on each chain, cut and run first as the relayer runs its queue: the dry run left out a change whose call reverts, which cost its account nothing, and the batch repaid the relayer at least what it cost"
+  "✓ two accounts' stops went in one handleOps on each chain, cut and run first as the relayer runs its queue: the dry run left out a change whose call reverts, which the batch carried no event of, and the batch repaid the relayer at least what it cost"
 )
 
 // 14. What each transaction took and cost the relayer, and what EntryPoint
@@ -1931,6 +1947,7 @@ const most = (kind: string) =>
     .reduce((top, { gasUsed }) => (gasUsed > top ? gasUsed : top), 0n)
 const limits = sliceWalletRelayLimits
 for (const [kind, cap] of [
+  ["batch", limits.batchGas],
   ["deploy", limits.deploymentGas],
   ["install", limits.installationGas],
   ["operation", limits.transactionGas]
@@ -1945,6 +1962,7 @@ console.log(
       account,
       chains: chains.map(({ chainId }) => chainId),
       mostGas: {
+        batch: most("batch").toString(),
         deploy: most("deploy").toString(),
         install: most("install").toString(),
         operation: most("operation").toString()

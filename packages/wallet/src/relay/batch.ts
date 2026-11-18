@@ -39,7 +39,11 @@ export const getSliceWalletRelayOperationSize = ({
 }: Pick<SliceWalletReplayableUserOperation, "callData" | "signature">) =>
   32 + 9 * 32 + 4 * 32 + padded(size(callData)) + padded(size(signature))
 
-/** The gas a batch counts an operation for: what EntryPoint wants on hand. */
+/**
+ * The gas a batch counts an operation for: what EntryPoint wants on hand
+ * to run it. Its execution alone: a chain's gas for the transaction's data
+ * is on top (`getSliceWalletRelayL1Gas`).
+ */
 export const getSliceWalletRelayOperationBatchGas = (
   userOperation: Pick<
     SliceWalletReplayableUserOperation,
@@ -49,6 +53,19 @@ export const getSliceWalletRelayOperationBatchGas = (
   userOperation.verificationGasLimit +
   userOperation.callGasLimit +
   sliceWalletRelayLimits.operationOverheadGas
+
+/**
+ * The gas a transaction is sent with, beside what it executes, for a chain
+ * that takes the cost of its data on Ethereum out of its gas limit before
+ * it runs (Arbitrum; `readSliceWalletRelayDataFee`'s `l1Gas`, 0 elsewhere):
+ * that gas and a quarter more (`sliceWalletRelayLimits.gasHeadroom`), for an
+ * Ethereum price that rises before it is mined. No cap counts it: the caps
+ * bound what the transaction executes.
+ */
+export const getSliceWalletRelayL1Gas = (l1Gas: bigint) => {
+  const { denominator, numerator } = sliceWalletRelayLimits.gasHeadroom
+  return (l1Gas * numerator + denominator - 1n) / denominator
+}
 
 /**
  * One `handleOps` of 1 to 8 operations, in order, with `beneficiary` as the
@@ -139,8 +156,8 @@ export const readSliceWalletHandleOpsFailure = (data: Hex) => {
     )
       return null
     const [index, reason] = error.args
-    if (index > BigInt(sliceWalletRelayLimits.batchOperations)) return null
-    return { code: reason.split(" ")[0] ?? reason, index: Number(index) }
+    // The AA code is the reason's first word.
+    return { code: reason.replace(/ .*$/s, ""), index: Number(index) }
   } catch {
     return null
   }

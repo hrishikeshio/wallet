@@ -26,10 +26,12 @@ import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians
 } from "./protocol/index"
+import { kernelRootAbi } from "./protocol/kernel/abi"
 import {
   getKernelReplayableRootNonceKey,
   getKernelRootNonceKey
 } from "./protocol/kernel/nonce"
+import { getKernelValidatorValidationId } from "./protocol/kernel/permissionState"
 import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import {
   predictSliceWalletKernelAccountAddress,
@@ -85,11 +87,17 @@ const answerRootView = (
 
 /**
  * A chain whose WeightedValidator root, for `account` alone, is
- * `publicKey`'s passkey under `configuration`. Its client names no chain, as
- * the registry builds it: the manifest names the chain's Multicall3.
+ * `publicKey`'s passkey under `configuration`, and whose Kernel root is
+ * WeightedValidator unless `kernelRoot` names another validator. Its client
+ * names no chain, as the registry builds it: the manifest names the chain's
+ * Multicall3.
  */
-const createInstalledRootClient = (root: {
+const createInstalledRootClient = ({
+  kernelRoot = sliceWalletKernelAddresses.weightedValidator,
+  ...root
+}: {
   configuration: Hex
+  kernelRoot?: Address
   publicKey: Hex
 }) =>
   createPublicClient({
@@ -108,13 +116,23 @@ const createInstalledRootClient = (root: {
             abi: multicall3Abi,
             functionName: "aggregate3",
             result: calls.map(({ callData, target }) => {
+              // Every account here has code, and answers Kernel's root.
               if (
                 !isAddressEqual(
                   target,
                   sliceWalletKernelAddresses.weightedValidator
                 )
-              )
-                throw new Error(`Unexpected read of ${target}.`)
+              ) {
+                decodeFunctionData({ abi: kernelRootAbi, data: callData })
+                return {
+                  returnData: encodeFunctionResult({
+                    abi: kernelRootAbi,
+                    functionName: "root",
+                    result: getKernelValidatorValidationId(kernelRoot)
+                  }),
+                  success: true
+                }
+              }
               return {
                 returnData: answerRootView(callData, root),
                 success: true
@@ -216,6 +234,27 @@ describe("Slice Wallet root authorization", () => {
           credentialIdHash,
           publicKey: substituted.publicKeyHex
         }
+      })
+    ).rejects.toThrow("current root")
+  })
+
+  it("refuses WeightedValidator's sole owner where Kernel's root is another validator", async () => {
+    const { configuration, input, key } = await installedRoot()
+    const authorizationSignature = await approve({
+      configuration,
+      key: key.privateKey,
+      publicKey: key.publicKeyHex
+    })
+    const client = createInstalledRootClient({
+      configuration,
+      kernelRoot: "0x7200000000000000000000000000000000000001",
+      publicKey: key.publicKeyHex
+    })
+    await expect(
+      verifySliceWalletRootAuthorization({
+        ...input,
+        authorizationSignature,
+        client
       })
     ).rejects.toThrow("current root")
   })

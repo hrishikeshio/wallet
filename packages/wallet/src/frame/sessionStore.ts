@@ -25,8 +25,10 @@ const firstOf = async <Result>(
  * it serves, is also read from and saved to Slice ID's first-party store
  * where `firstParty` hands one over: the first-party key is preferred, so a
  * key made in any Slice ID document serves every site that reaches it.
- * Without it, or when it fails, checkout keys live in this document's own
- * partition only. Everything else stays in this document's own store.
+ * A key is committed or deleted only where a store holds that very key (its
+ * signer), never over another one of the account's. Without it, or when it
+ * fails, checkout keys live in this document's own partition only.
+ * Everything else stays in this document's own store.
  */
 export const createSliceWalletIndexedDbSessionStore = (
   indexedDb: IDBFactory = indexedDB,
@@ -66,7 +68,6 @@ export const createSliceWalletIndexedDbSessionStore = (
     store: SliceWalletSessionStore
   ): SliceWalletSessionStore => ({
     ...store,
-    commitPending: (appOrigin, key) => store.commitPending(appOrigin, key),
     delete: (appOrigin, key) =>
       store.delete(appOrigin, key).catch(() => undefined),
     deletePending: (appOrigin, key) =>
@@ -84,13 +85,35 @@ export const createSliceWalletIndexedDbSessionStore = (
   })
   const isCheckout = (key: SliceWalletFrameSessionKey) =>
     key.grantKind === "checkout"
+  /**
+   * The checkout stores whose record of `key` (`read`: committed or pending)
+   * is the same key as the first one found: the one a read answers. A store
+   * holding another browser document's key of the account keeps it.
+   */
+  const holdingFirst = async (
+    read: (
+      store: SliceWalletSessionStore
+    ) => Promise<SliceWalletStoredSession | null>
+  ) => {
+    let signerId: string | null = null
+    const holding: SliceWalletSessionStore[] = []
+    for (const store of await checkoutStores()) {
+      const record = await read(store)
+      if (record === null) continue
+      const signer = record.session.signerId.toLowerCase()
+      signerId ??= signer
+      if (signer === signerId) holding.push(store)
+    }
+    return holding
+  }
   return {
     ...own,
     commitPending: async (appOrigin, key) => {
       if (!isCheckout(key)) return own.commitPending(appOrigin, key)
       let committed: SliceWalletStoredSession | null = null
-      for (const store of await checkoutStores()) {
-        if ((await store.getPending(appOrigin, key)) === null) continue
+      for (const store of await holdingFirst((store) =>
+        store.getPending(appOrigin, key)
+      )) {
         const result = await store
           .commitPending(appOrigin, key)
           .catch(() => null)
@@ -102,12 +125,16 @@ export const createSliceWalletIndexedDbSessionStore = (
     },
     delete: async (appOrigin, key) => {
       if (!isCheckout(key)) return own.delete(appOrigin, key)
-      for (const store of await checkoutStores())
+      for (const store of await holdingFirst((store) =>
+        store.get(appOrigin, key)
+      ))
         await store.delete(appOrigin, key)
     },
     deletePending: async (appOrigin, key) => {
       if (!isCheckout(key)) return own.deletePending(appOrigin, key)
-      for (const store of await checkoutStores())
+      for (const store of await holdingFirst((store) =>
+        store.getPending(appOrigin, key)
+      ))
         await store.deletePending(appOrigin, key)
     },
     get: async (appOrigin, key) =>

@@ -1,24 +1,23 @@
 import { describe, expect, it } from "bun:test"
-import {
-  encodeAbiParameters,
-  hashTypedData,
-  keccak256,
-  recoverTypedDataAddress
-} from "viem"
-import { privateKeyToAccount } from "viem/accounts"
-import type { SliceWalletProtocolValue } from "../types/frame"
+import { encodeAbiParameters, hashTypedData, keccak256 } from "viem"
+import type {
+  SliceWalletCheckoutGrant,
+  SliceWalletFrameSession,
+  SliceWalletProtocolValue
+} from "../types/frame"
 import { maximumWalletAllowanceUsdMicrosDecimal } from "./allowance"
 import {
   createSliceWalletCheckoutTermsSalt,
   getSliceWalletCheckoutGrantTerms,
   getSliceWalletCheckoutLimitWindow,
   getSliceWalletCheckoutTermsTypedData,
-  hashSliceWalletCheckoutLimits,
   hashSliceWalletCheckoutTerms,
-  hashSliceWalletCheckoutTermsTypedData,
+  normalizeSliceWalletCheckoutGrant,
   parseSliceWalletCheckoutLimits,
-  parseSliceWalletCheckoutTerms
+  parseSliceWalletCheckoutTerms,
+  withSliceWalletCheckoutLimits
 } from "./checkoutLimits"
+import { createSliceCheckoutPolicyDescriptor } from "./commerce/policies"
 
 describe("checkout dollar limits", () => {
   it("uses real UTC calendar boundaries across midnight, leap February and December", () => {
@@ -84,27 +83,6 @@ describe("checkout dollar limits", () => {
     ]
     for (const value of invalidValues)
       expect(() => parseSliceWalletCheckoutLimits(value)).toThrow()
-  })
-  it("commits both windows and distinguishes disabling one", () => {
-    const both = hashSliceWalletCheckoutLimits({
-      dailyUsdMicros: "75000000",
-      monthlyUsdMicros: "250000000"
-    })
-    expect(both).not.toBe(
-      hashSliceWalletCheckoutLimits({
-        dailyUsdMicros: "75000001",
-        monthlyUsdMicros: "250000000"
-      })
-    )
-    expect(both).not.toBe(
-      hashSliceWalletCheckoutLimits({
-        dailyUsdMicros: "75000000",
-        monthlyUsdMicros: "250000001"
-      })
-    )
-    expect(both).not.toBe(
-      hashSliceWalletCheckoutLimits({ monthlyUsdMicros: "250000000" })
-    )
   })
 })
 
@@ -189,9 +167,102 @@ describe("checkout terms", () => {
         })
       ).toThrow("version and salt")
   })
-  it("is signed by the account as EIP-712 typed data bound to its chain", async () => {
-    const signer = privateKeyToAccount(`0x${"11".repeat(32)}`)
-    const account = signer.address
+  it("reads a grant in one of its three forms, and refuses any mix", () => {
+    const coSignerAddress = "0x2000000000000000000000000000000000000002"
+    const termsHash = `0x${"cd".repeat(32)}` as const
+    const limits = { monthlyUsdMicros: "250000000" }
+    // A connection's allowance alone; new terms beside it; the held terms'
+    // version and hash with no amounts.
+    const forms: SliceWalletCheckoutGrant[] = [
+      { allowanceUsdMicros: "250000000", coSignerAddress },
+      {
+        allowanceUsdMicros: "250000000",
+        coSignerAddress,
+        limits,
+        termsSalt: salt,
+        termsVersion: 2
+      },
+      { coSignerAddress, termsHash, termsVersion: 2 }
+    ]
+    for (const grant of forms)
+      expect(normalizeSliceWalletCheckoutGrant(grant)).toEqual(grant)
+    const mixes: SliceWalletCheckoutGrant[] = [
+      // Limits without their terms' version and salt, or with one of them.
+      { allowanceUsdMicros: "250000000", coSignerAddress, limits },
+      {
+        allowanceUsdMicros: "250000000",
+        coSignerAddress,
+        limits,
+        termsVersion: 2
+      },
+      // Terms without limits.
+      {
+        allowanceUsdMicros: "250000000",
+        coSignerAddress,
+        termsSalt: salt,
+        termsVersion: 2
+      },
+      // New terms with no allowance.
+      { coSignerAddress, limits, termsSalt: salt, termsVersion: 2 },
+      // A commitment with amounts, a salt, or no version.
+      {
+        allowanceUsdMicros: "250000000",
+        coSignerAddress,
+        termsHash,
+        termsVersion: 2
+      },
+      { coSignerAddress, limits, termsHash, termsVersion: 2 },
+      { coSignerAddress, termsHash, termsSalt: salt, termsVersion: 2 },
+      { coSignerAddress, termsHash },
+      // An allowance that is no canonical positive amount.
+      { allowanceUsdMicros: "0", coSignerAddress },
+      { allowanceUsdMicros: "0250", coSignerAddress }
+    ]
+    for (const grant of mixes)
+      expect(() => normalizeSliceWalletCheckoutGrant(grant)).toThrow()
+  })
+  it("rebuilds a session's limits as new terms only", () => {
+    const session: SliceWalletFrameSession & {
+      checkout: SliceWalletCheckoutGrant
+    } = {
+      account: "0x1000000000000000000000000000000000000001",
+      chainId: 8453,
+      checkout: {
+        coSignerAddress: "0x2000000000000000000000000000000000000002",
+        termsHash: `0x${"cd".repeat(32)}`,
+        termsVersion: 2
+      },
+      expiresAt: 1,
+      grantKind: "checkout",
+      permissionId: "0x01020304",
+      policy: createSliceCheckoutPolicyDescriptor({
+        account: "0x1000000000000000000000000000000000000001",
+        chainId: 8453,
+        expiresAt: 1
+      }),
+      publicKey: "0x04",
+      signerId: "0x3000000000000000000000000000000000000003"
+    }
+    const limits = { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+    expect(
+      withSliceWalletCheckoutLimits(session, limits, {
+        termsSalt: salt,
+        termsVersion: 3
+      }).checkout
+    ).toEqual({
+      allowanceUsdMicros: "250000000",
+      coSignerAddress: session.checkout.coSignerAddress,
+      limits,
+      termsSalt: salt,
+      termsVersion: 3
+    })
+    // The held terms, known by their hash, are no new terms to commit to.
+    expect(() =>
+      withSliceWalletCheckoutLimits(session, limits, session.checkout)
+    ).toThrow("version and salt")
+  })
+  it("is EIP-712 typed data bound to the account and its chain", () => {
+    const account = "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f"
     const typedData = getSliceWalletCheckoutTermsTypedData({
       account,
       chainId: 8453,
@@ -217,15 +288,12 @@ describe("checkout terms", () => {
         ]
       }
     })
+    // Another chain is another message: the account's own signature, checked
+    // through ERC-1271 or ERC-6492 by the API, holds on one chain alone.
     expect(
-      hashSliceWalletCheckoutTermsTypedData({ account, chainId: 8453, terms })
-    ).toBe(hashTypedData(typedData))
-    expect(
-      hashSliceWalletCheckoutTermsTypedData({ account, chainId: 1, terms })
+      hashTypedData(
+        getSliceWalletCheckoutTermsTypedData({ account, chainId: 1, terms })
+      )
     ).not.toBe(hashTypedData(typedData))
-    const signature = await signer.signTypedData(typedData)
-    expect(await recoverTypedDataAddress({ ...typedData, signature })).toBe(
-      account
-    )
   })
 })

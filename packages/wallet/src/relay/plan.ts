@@ -12,6 +12,10 @@ import {
   parseSliceWalletAccountTarget
 } from "../protocol/accountTarget"
 import {
+  getSliceWalletAccountTargetKey,
+  readSliceWalletAccountTargetMarkers
+} from "../protocol/accountTargetMarkers"
+import {
   getSliceWalletDeviceInstallNonceKey,
   getSliceWalletDevicePermissionId
 } from "../protocol/devicePermission"
@@ -320,7 +324,10 @@ const refused = (reason: SliceWalletRelayChainRefusal): Refused => ({
  *   device for a device's, installed first where Slice pays and the chain
  *   only approved it (`signer_without_authority`); and EntryPoint's next
  *   nonce on its key is its own (`nonce_mismatch`). What its calls do is
- *   the account's to pay for: the simulation shows whether they ran.
+ *   the account's to pay for: the simulation shows whether they ran. The
+ *   stored proof as a change that ends with the stored target's markers is
+ *   that target's proof: the chain's standing against the target is asked
+ *   first and its calls last, as of a target operation.
  *   **A target operation**, checked in this order. Kernel's floor is 0
  *   (`floor_raised`). The chain is not marked above the target's version,
  *   nor at it with another target (`not_above_version`): the markers are a
@@ -541,11 +548,15 @@ export const planSliceWalletRelay = ({
     throw new Error("A stop comes to no such action.")
   }
 
-  /** A target operation's part of the plan. */
-  const planTarget = (
-    relayed: Extract<SliceWalletRelayOperation, { kind: "target" }>,
-    source: SliceWalletRelayOperationCandidate["source"]
-  ): Outcome => {
+  type Relayed = Extract<
+    SliceWalletRelayOperation,
+    { kind: "change" | "target" }
+  >
+  /** The chain against the stored target: a refusal, `current`, or the target. */
+  const standOnTarget = ():
+    | Refused
+    | { status: "current" }
+    | SliceWalletAccountTarget => {
     if (row === null) throw new Error("A target operation needs the target.")
     const target = parseSliceWalletAccountTarget(row.target)
     const markers = getSliceWalletAccountTargetMarkers({
@@ -562,8 +573,27 @@ export const planSliceWalletRelay = ({
       return refused("not_above_version")
     if (marked && holdsSliceWalletRelayTarget({ creation, state, target }))
       return { status: "current" }
+    return target
+  }
 
-    const { signer, userOperation } = relayed
+  /** Whether an operation ends with the stored target's two markers. */
+  const marksStoredTarget = ({ userOperation }: Relayed) => {
+    if (row === null) return false
+    const markers = readSliceWalletAccountTargetMarkers({
+      account,
+      callData: userOperation.callData
+    })
+    const target = parseSliceWalletAccountTarget(row.target)
+    return (
+      markers !== null &&
+      markers.version === target.version &&
+      markers.targetKey ===
+        getSliceWalletAccountTargetKey(hashSliceWalletAccountTarget(target))
+    )
+  }
+
+  /** The signer's hold and the nonce: a refusal, or the approval to hand in. */
+  const standOf = ({ signer, userOperation }: Relayed) => {
     // The key that signed, with the approvals its row holds.
     const hold = holdOf({
       ...rowOf(signer.credentialIdHash),
@@ -573,16 +603,28 @@ export const planSliceWalletRelay = ({
       }
     })
     // The validation the signature was made under must be how the signer
-    // holds this chain: Kernel checks no other.
-    if (hold === null || (signer.kind === "root") !== (hold === "root"))
+    // holds this chain (Kernel checks no other), and only Slice hands an
+    // approval in.
+    if (
+      hold === null ||
+      (signer.kind === "root") !== (hold === "root") ||
+      (!sponsored && hold !== "root" && hold !== "device")
+    )
       return refused("signer_without_authority")
     const { key, sequence } = splitKernelNonce(userOperation.nonce)
     const stands = state.nonces.get(key)
     if (stands === undefined)
       throw new Error("The chain was read without the operation's key.")
     if (stands !== sequence) return refused("nonce_mismatch")
+    return { first: hold === "root" || hold === "device" ? null : hold }
+  }
 
-    const first = hold === "root" || hold === "device" ? null : hold
+  /** Whether the operation is the one change this chain needs to reach `target`. */
+  const doesTargetChange = (
+    target: SliceWalletAccountTarget,
+    { signer, userOperation }: Relayed,
+    installsActing: boolean
+  ) => {
     let calls: ReturnType<typeof decodeKernelCalls>
     let needed: ReturnType<typeof buildSliceWalletAccountTargetCalls>
     try {
@@ -596,7 +638,7 @@ export const planSliceWalletRelay = ({
         },
         chainId,
         ...targetReadingOf(creation),
-        installsActing: first !== null,
+        installsActing,
         state,
         target
       })
@@ -604,11 +646,11 @@ export const planSliceWalletRelay = ({
       // A chain whose settings no change of this signer's can be built
       // from: its root is neither the target's nor the creation's, and only
       // the target's main passkey applies anything there.
-      return refused("not_this_chains_change")
+      return false
     }
     const carries = (call: SliceWalletAccountTargetCall) =>
       calls.some((candidate) => sameCall(call, candidate))
-    if (
+    return !(
       // The operation ends with the target's markers. A chain that carries
       // them and is not in line (anyone can send it another chain's batch)
       // would revert it: its missing steps go with no markers, in a
@@ -622,46 +664,28 @@ export const planSliceWalletRelay = ({
       needed.rootLeft ||
       !needed.calls.every(carries)
     )
-      return refused("not_this_chains_change")
-    return {
-      status: "planned",
-      steps: [
-        ...(first === null ||
-        installed.has(first.credential.credentialIdHash.toLowerCase())
-          ? []
-          : [{ ...first, kind: "install" as const }]),
-        { kind: "operation", operation: relayed, source }
-      ]
-    }
   }
 
-  /** A change's part of the plan: its signer, and its nonce. */
-  const planChange = (
-    relayed: Extract<SliceWalletRelayOperation, { kind: "change" }>,
+  /**
+   * A target operation's part of the plan, or a change's. The stored proof
+   * as a change, ending with the target's markers, is checked as a target
+   * operation is; any other change's calls are the account's to pay for.
+   */
+  const planRelayed = (
+    relayed: Relayed,
     source: SliceWalletRelayOperationCandidate["source"]
   ): Outcome => {
-    const { signer, userOperation } = relayed
-    const hold = holdOf({
-      ...rowOf(signer.credentialIdHash),
-      credential: {
-        credentialIdHash: signer.credentialIdHash,
-        publicKey: signer.publicKey
-      }
-    })
-    // The validation the signature was made under must be how the signer
-    // holds this chain, and only Slice hands an approval in.
-    if (
-      hold === null ||
-      (signer.kind === "root") !== (hold === "root") ||
-      (!sponsored && hold !== "root" && hold !== "device")
-    )
-      return refused("signer_without_authority")
-    const { key, sequence } = splitKernelNonce(userOperation.nonce)
-    const stands = state.nonces.get(key)
-    if (stands === undefined)
-      throw new Error("The chain was read without the operation's key.")
-    if (stands !== sequence) return refused("nonce_mismatch")
-    const first = hold === "root" || hold === "device" ? null : hold
+    const target =
+      relayed.kind === "target" ||
+      (source === "stored" && marksStoredTarget(relayed))
+        ? standOnTarget()
+        : null
+    if (target !== null && "status" in target) return target
+    const stand = standOf(relayed)
+    if ("status" in stand) return stand
+    const { first } = stand
+    if (target !== null && !doesTargetChange(target, relayed, first !== null))
+      return refused("not_this_chains_change")
     return {
       status: "planned",
       steps: [
@@ -679,10 +703,10 @@ export const planSliceWalletRelay = ({
     operation: relayed,
     source
   }: SliceWalletRelayOperationCandidate): Outcome => {
-    if (relayed.kind === "change") return planChange(relayed, source)
+    if (relayed.kind === "change") return planRelayed(relayed, source)
     // Only Slice pays for an operation that charges no fee.
     if (!sponsored) return refused("not_sponsored")
-    if (relayed.kind === "target") return planTarget(relayed, source)
+    if (relayed.kind === "target") return planRelayed(relayed, source)
     if (relayed.kind === "stop") return planStop(relayed, source)
     throw new Error("The relayer plans no such operation.")
   }

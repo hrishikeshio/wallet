@@ -87,11 +87,13 @@ export * from "./registry"
 export {
   cutSliceWalletRelayBatch,
   encodeSliceWalletHandleOps,
+  getSliceWalletRelayOperationBatchGas,
   getSliceWalletRelayOperationSize,
   getSliceWalletRelayWorth,
   readSliceWalletUserOperationEvents
 } from "./relay/batch"
 export {
+  chargesSliceWalletRelayL1Gas,
   readSliceWalletRelayDataFee,
   readSliceWalletRelayDataFeePerByte
 } from "./relay/dataFee"
@@ -102,6 +104,7 @@ export {
 export {
   getSliceWalletRelayFees,
   getSliceWalletRelayReplacementFees,
+  getSliceWalletRelayShortfall,
   isSliceWalletRelayCostWithinCeiling,
   isSliceWalletRelayFeeWithinCaps
 } from "./relay/fees"

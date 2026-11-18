@@ -22,7 +22,9 @@ import { predictSliceWalletKernelAccountAddressFromInitConfig } from "./accountP
 import { getSliceWalletChainPolicy } from "./chains"
 import { sliceWalletKernelAddresses } from "./constants"
 import { assertSliceWalletFactoryArgs } from "./factoryValidation"
+import { kernelRootAbi } from "./kernel/abi"
 import { kernelValidationType } from "./kernel/constants"
+import { getKernelValidatorValidationId } from "./kernel/permissionState"
 import {
   getKernelTypedDataSignHash,
   readKernelTypedDataSignTail
@@ -158,7 +160,11 @@ export const assertSliceWalletRootCredentialControlsAccount = async ({
   return root.configuration
 }
 
-/** WeightedValidator's sole owner and configuration of a deployed account, in one call. */
+/**
+ * A deployed account's root, in one call: Kernel's root validation, and
+ * WeightedValidator's sole owner and configuration. They hold the root only
+ * while Kernel's root is WeightedValidator: otherwise no passkey does.
+ */
 const readChainRoot = async ({
   account,
   chainId,
@@ -172,16 +178,19 @@ const readChainRoot = async ({
   // Multicall3.
   const multicallAddress =
     getSliceWalletChainPolicy(chainId).chain.contracts?.multicall3?.address
-  return parseSliceWalletRootState(
-    await multicall(client, {
-      allowFailure: false,
-      contracts: getSliceWalletRootStateReads({
-        account,
-        validator: sliceWalletKernelAddresses.weightedValidator
-      }),
-      ...(multicallAddress === undefined ? {} : { multicallAddress })
-    })
-  )
+  const { weightedValidator } = sliceWalletKernelAddresses
+  const [kernelRoot, ...rootState] = await multicall(client, {
+    allowFailure: false,
+    contracts: [
+      { abi: kernelRootAbi, address: account, functionName: "root" },
+      ...getSliceWalletRootStateReads({ account, validator: weightedValidator })
+    ],
+    ...(multicallAddress === undefined ? {} : { multicallAddress })
+  })
+  return kernelRoot.toLowerCase() ===
+    getKernelValidatorValidationId(weightedValidator)
+    ? parseSliceWalletRootState(rootState)
+    : { configuration: null, owner: null }
 }
 
 /**

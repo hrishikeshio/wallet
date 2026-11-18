@@ -93,6 +93,19 @@ describe("Slice Wallet chain manifest", () => {
     ])
   })
 
+  test("records each chain's block time, which paces the relayer", () => {
+    expect(
+      Object.fromEntries(
+        [1, 10, 8453, 42161].map((chainId) => [
+          chainId,
+          getSliceWalletChainPolicy(chainId).chain.blockTime
+        ])
+      )
+    ).toEqual({ 1: 12_000, 10: 2_000, 8453: 200, 42161: 250 })
+    // None for the local chain, which mines on demand.
+    expect(getSliceWalletChainPolicy(31337).chain.blockTime).toBeUndefined()
+  })
+
   test("deep-freezes generated security and operational metadata", () => {
     const base = getSliceWalletChainPolicy(8453)
 

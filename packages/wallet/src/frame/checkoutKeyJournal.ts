@@ -11,10 +11,11 @@ import type {
  * Whether a checkout key may co-sign a payment at `nonce`: its last payment
  * can no longer take that nonce, because the chain moved past it (the new
  * operation's nonce, read from the chain, is above it) or its validity
- * ended. A key serves several documents and sites, so this is what keeps
- * two of its payments from racing for one nonce.
+ * ended. A best-effort local check: the record is read, checked and written
+ * in separate steps, so two documents can still race between them; the
+ * API's nonce lineage is what refuses a second payment at one nonce.
  */
-export const isSliceWalletCheckoutKeyNonceOpen = ({
+const isSliceWalletCheckoutKeyNonceOpen = ({
   checkoutKey,
   nonce,
   now

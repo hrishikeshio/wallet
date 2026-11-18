@@ -212,9 +212,8 @@ describe("an externally owned account paying for a change", () => {
       )
     )
     const refused = eoa.submit(userOperation)
-    expect(refused).rejects.toThrow(SliceWalletRotationPayerRefusalError)
-    expect(refused).rejects.toThrow("AA21")
-    await refused.catch(() => {})
+    await expect(refused).rejects.toThrow(SliceWalletRotationPayerRefusalError)
+    await expect(refused).rejects.toThrow("AA21")
     expect(
       requests.some(({ method }) => method === "eth_sendRawTransaction")
     ).toBe(false)
@@ -222,10 +221,23 @@ describe("an externally owned account paying for a change", () => {
 
   test("sends nothing for a revert that names no operation", async () => {
     const { payer: eoa, requests } = chainOf(reverting("0x"))
-    expect(eoa.submit(userOperation)).rejects.toThrow(
+    await expect(eoa.submit(userOperation)).rejects.toThrow(
       `EntryPoint would refuse the operation on chain ${chainId}.`
     )
-    await eoa.submit(userOperation).catch(() => {})
+    expect(
+      requests.some(({ method }) => method === "eth_sendRawTransaction")
+    ).toBe(false)
+  })
+
+  test("reports a node that doesn't answer the dry run as no refusal, and sends nothing", async () => {
+    const { payer: eoa, requests } = chainOf(() => {
+      throw new Error("fetch failed")
+    })
+    const failed = eoa.submit(userOperation)
+    await expect(failed).rejects.toThrow("fetch failed")
+    await expect(failed).rejects.not.toBeInstanceOf(
+      SliceWalletRotationPayerRefusalError
+    )
     expect(
       requests.some(({ method }) => method === "eth_sendRawTransaction")
     ).toBe(false)

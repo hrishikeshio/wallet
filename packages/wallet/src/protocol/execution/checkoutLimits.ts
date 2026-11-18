@@ -4,7 +4,6 @@ import {
   encodeAbiParameters,
   getAddress,
   type Hex,
-  hashTypedData,
   keccak256
 } from "viem"
 import { getWalletPolicyHash } from "../policy"
@@ -40,9 +39,10 @@ export const getSliceWalletCheckoutAllowanceUsdMicros = (
 }
 
 /**
- * The same checkout session with reviewed budgets: the terms at `terms`'
- * version and salt, the session's own when absent; key, co-signer, policy
- * and expiry stay bound.
+ * The same checkout session with reviewed budgets: new terms, the limits at
+ * `terms`' version and salt; key, co-signer, policy and expiry stay bound.
+ * Throws for terms without a salt: limits a key commits to are always new
+ * terms, never the held ones known by their hash.
  */
 export const withSliceWalletCheckoutLimits = <
   Session extends SliceWalletFrameSession & {
@@ -51,22 +51,21 @@ export const withSliceWalletCheckoutLimits = <
 >(
   session: Session,
   limits: SliceWalletCheckoutLimits,
-  terms: Pick<
-    SliceWalletCheckoutGrant,
-    "termsSalt" | "termsVersion"
-  > = session.checkout
-): Session => ({
-  ...session,
-  checkout: {
-    coSignerAddress: session.checkout.coSignerAddress,
-    allowanceUsdMicros: getSliceWalletCheckoutAllowanceUsdMicros(limits),
-    limits,
-    ...(terms.termsVersion === undefined
-      ? {}
-      : { termsVersion: terms.termsVersion }),
-    ...(terms.termsSalt === undefined ? {} : { termsSalt: terms.termsSalt })
+  terms: Pick<SliceWalletCheckoutGrant, "termsSalt" | "termsVersion">
+): Session => {
+  if (terms.termsVersion === undefined || terms.termsSalt === undefined)
+    throw new Error("Checkout limits need the version and salt of their terms.")
+  return {
+    ...session,
+    checkout: {
+      coSignerAddress: session.checkout.coSignerAddress,
+      allowanceUsdMicros: getSliceWalletCheckoutAllowanceUsdMicros(limits),
+      limits,
+      termsSalt: terms.termsSalt,
+      termsVersion: terms.termsVersion
+    }
   }
-})
+}
 
 /** Inclusive/exclusive boundaries of the UTC calendar window containing this timestamp. */
 export const getSliceWalletCheckoutLimitWindow = (
@@ -122,22 +121,6 @@ export const parseSliceWalletCheckoutLimits = (
     ...(dailyUsdMicros === undefined ? {} : { dailyUsdMicros }),
     ...(monthlyUsdMicros === undefined ? {} : { monthlyUsdMicros })
   }
-}
-
-/** A commitment to the limits alone; zero means that window is disabled. A key's install commits to the terms (`hashSliceWalletCheckoutTerms`). */
-export const hashSliceWalletCheckoutLimits = (
-  limits: SliceWalletCheckoutLimits
-) => {
-  const parsed = parseSliceWalletCheckoutLimits(limits)
-  return keccak256(
-    encodeAbiParameters(
-      [{ type: "uint128" }, { type: "uint128" }],
-      [
-        BigInt(parsed.dailyUsdMicros ?? "0"),
-        BigInt(parsed.monthlyUsdMicros ?? "0")
-      ]
-    )
-  )
 }
 
 /** A terms version: a positive safe integer, which only grows. */
@@ -254,6 +237,47 @@ export const getSliceWalletCheckoutGrantTermsHash = (
   return terms === null ? null : hashSliceWalletCheckoutTerms(terms)
 }
 
+/**
+ * A checkout grant in its canonical form, or a refusal of any other: a
+ * connection's allowance alone; a browser's new terms, its limits with their
+ * version and salt beside the allowance; or the held terms' commitment, a
+ * version and a hash with no amounts. Frame and ceremony messages, stored
+ * descriptors and new sessions are read by it alike.
+ */
+export const normalizeSliceWalletCheckoutGrant = (
+  checkout: SliceWalletCheckoutGrant
+): SliceWalletCheckoutGrant => {
+  if (checkout.termsHash !== undefined) {
+    if (checkout.allowanceUsdMicros !== undefined)
+      throw new Error("A terms commitment is a version and a hash alone.")
+    // Checks the commitment is a version and a hash alone.
+    const termsHash = getSliceWalletCheckoutGrantTermsHash(checkout)
+    if (termsHash === null) throw new Error("Checkout terms hash is missing.")
+    return {
+      coSignerAddress: checkout.coSignerAddress,
+      termsHash,
+      termsVersion: parseSliceWalletCheckoutTermsVersion(checkout.termsVersion)
+    }
+  }
+  if (checkout.allowanceUsdMicros === undefined)
+    throw new Error("A checkout grant carries its allowance.")
+  const grant = {
+    allowanceUsdMicros: parseWalletAllowanceUsdMicros(
+      checkout.allowanceUsdMicros
+    ),
+    coSignerAddress: checkout.coSignerAddress
+  }
+  // Limits without their version and salt are refused here.
+  const terms = getSliceWalletCheckoutGrantTerms(checkout)
+  if (terms === null) {
+    if (checkout.termsVersion !== undefined || checkout.termsSalt !== undefined)
+      throw new Error("Checkout terms need their limits.")
+    return grant
+  }
+  const { salt, version, ...limits } = terms
+  return { ...grant, limits, termsSalt: salt, termsVersion: version }
+}
+
 const checkoutTermsTypes = {
   FasterCheckoutTerms: [
     { name: "account", type: "address" },
@@ -293,11 +317,6 @@ export const getSliceWalletCheckoutTermsTypedData = ({
     types: checkoutTermsTypes
   }
 }
-
-/** The EIP-712 digest of `getSliceWalletCheckoutTermsTypedData`. */
-export const hashSliceWalletCheckoutTermsTypedData = (
-  input: Parameters<typeof getSliceWalletCheckoutTermsTypedData>[0]
-) => hashTypedData(getSliceWalletCheckoutTermsTypedData(input))
 
 /** Only reviewed budgets may change; account, key, policy, expiry and co-signer remain bound. */
 export const isSliceWalletCheckoutLimitUpdate = (

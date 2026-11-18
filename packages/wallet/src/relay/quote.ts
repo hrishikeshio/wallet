@@ -2,10 +2,7 @@ import { getSliceWalletExecutionSafetyEnvelope } from "../executionSafety"
 import { getSliceWalletRotationGroup } from "../rotation/operation"
 import type { SliceWalletRelayQuote } from "../types/relay"
 import type { SliceWalletRotationGas } from "../types/rotation"
-import {
-  getSliceWalletRelayFees,
-  isSliceWalletRelayFeeWithinCaps
-} from "./fees"
+import { getSliceWalletRelayFees } from "./fees"
 import { sliceWalletRelayLimits } from "./limits"
 
 const ceilDiv = (numerator: bigint, denominator: bigint) =>
@@ -20,13 +17,14 @@ const least = (left: bigint, right: bigint) => (left < right ? left : right)
 const unusedGasPenaltyPercent = 10n
 const unusedGasPenaltyThreshold = 40_000n
 
-/** Slice's margin on a chain: its gas group's (`sliceWalletRelayLimits.margin`). */
-export const getSliceWalletRelayMargin = (chainId: number) =>
+/**
+ * Slice's margin on a chain: its gas group's (`sliceWalletRelayLimits.margin`),
+ * a local chain's being a rollup's.
+ */
+const marginOf = (chainId: number) =>
   sliceWalletRelayLimits.margin[
-    getSliceWalletRotationGroup(
-      chainId
-    ) as keyof typeof sliceWalletRelayLimits.margin
-  ] ?? sliceWalletRelayLimits.margin.rollup
+    getSliceWalletRotationGroup(chainId) === "l1" ? "l1" : "rollup"
+  ]
 
 /**
  * The price an operation the account pays for is signed at on a chain, from
@@ -72,7 +70,7 @@ export const getSliceWalletRelayQuote = ({
     maxPriorityFeePerGas
   })
   if (relayer === null || dataFeePerByteWei < 0n) return null
-  const { percent } = getSliceWalletRelayMargin(chainId)
+  const { percent } = marginOf(chainId)
   const envelope = getSliceWalletExecutionSafetyEnvelope(chainId)
   const expected = baseFeePerGas + relayer.maxPriorityFeePerGas
   // Near the chain's caps the margin gives way, never the relayer's own
@@ -84,11 +82,12 @@ export const getSliceWalletRelayQuote = ({
       envelope.maxFeePerGas - 2n * baseFeePerGas
     )
   )
+  // Within the chain's caps by construction: the relayer's own fees are
+  // (`getSliceWalletRelayFees`), and the priority fee is cut to both.
   const quote = {
     maxFeePerGas: 2n * baseFeePerGas + priority,
     maxPriorityFeePerGas: priority
   }
-  if (!isSliceWalletRelayFeeWithinCaps({ chainId, ...quote })) return null
   const charged = baseFeePerGas + priority
   const { fixedGas, perByteGas } = sliceWalletRelayLimits.preVerificationGas
   return {
@@ -108,14 +107,18 @@ export const getSliceWalletRelayQuote = ({
  * quote (`getSliceWalletRelayQuote`), for its `callGasLimit` and
  * `verificationGasLimit` and its `size` in bytes.
  *
- * Slice's minimum (`sliceWalletRelayLimits.margin`): the margin is counted
- * on the gas EntryPoint charges whatever the operation uses, its
+ * `preVerificationGas` is at most the chain's cap on it, and Slice's
+ * minimum (`sliceWalletRelayLimits.margin`) is reached on top: the margin is
+ * counted on the gas EntryPoint charges whatever the operation uses, its
  * `preVerificationGas` and a tenth of its call gas (EntryPoint 0.9 charges
  * that much of what is left unused past 40,000; unused verification gas
  * costs nothing). Where that comes to less than the chain's `minimumWei`,
  * the difference is added to `preVerificationGas` at the signed price, up to
- * the chain's cap on it; what the cap leaves short raises both fees by as
- * much for each such gas unit, within the chain's fee caps.
+ * the cap. What the cap leaves out, of the minimum and of the quoted
+ * `fixed + perByte × size` (the gas and data fee it is the relayer's
+ * repayment for), raises both fees by as much for each gas unit EntryPoint
+ * always charges. Null when the chain's fee caps leave no room for that
+ * raise: the chain is not priced, and nothing is signed for it.
  */
 export const getSliceWalletRelayOperationGas = ({
   callGasLimit,
@@ -133,8 +136,8 @@ export const getSliceWalletRelayOperationGas = ({
   /** The operation's bytes in `handleOps`, with a signature of its size. */
   size: number
   verificationGasLimit: bigint
-}): SliceWalletRotationGas => {
-  const { minimumWei, percent } = getSliceWalletRelayMargin(chainId)
+}): SliceWalletRotationGas | null => {
+  const { minimumWei, percent } = marginOf(chainId)
   const envelope = getSliceWalletExecutionSafetyEnvelope(chainId)
   const base =
     quote.preVerificationGas.fixed +
@@ -153,23 +156,28 @@ export const getSliceWalletRelayOperationGas = ({
     envelope.maxPreVerificationGas,
     sliceWalletRelayLimits.operation.preVerificationGas
   )
-  const kept = (alwaysCharged + base) * marginPerGas
+  // What preVerificationGas carries of `base`: the rest is repaid by the
+  // raise below, never counted as kept.
+  const counted = least(base, cap)
+  const kept = (alwaysCharged + counted) * marginPerGas
   const shortfall = minimumWei > kept ? minimumWei - kept : 0n
-  const topUp = least(ceilDiv(shortfall, charged), cap > base ? cap - base : 0n)
-  const preVerificationGas = base + topUp > cap ? cap : base + topUp
-  const left = shortfall - topUp * charged
+  const topUp = least(ceilDiv(shortfall, charged), cap - counted)
+  const preVerificationGas = counted + topUp
+  const shortOfMinimum = shortfall - topUp * charged
+  const left =
+    (shortOfMinimum > 0n ? shortOfMinimum : 0n) + (base - counted) * charged
   const raise =
     left > 0n ? ceilDiv(left, alwaysCharged + preVerificationGas) : 0n
-  const maxPriorityFeePerGas = least(
-    quote.maxPriorityFeePerGas + raise,
-    envelope.maxPriorityFeePerGas
+  const maxPriorityFeePerGas = quote.maxPriorityFeePerGas + raise
+  const maxFeePerGas = quote.maxFeePerGas + raise
+  if (
+    maxPriorityFeePerGas > envelope.maxPriorityFeePerGas ||
+    maxFeePerGas > envelope.maxFeePerGas
   )
+    return null
   return {
     callGasLimit,
-    maxFeePerGas: least(
-      quote.maxFeePerGas + (maxPriorityFeePerGas - quote.maxPriorityFeePerGas),
-      envelope.maxFeePerGas
-    ),
+    maxFeePerGas,
     maxPriorityFeePerGas,
     preVerificationGas,
     verificationGasLimit

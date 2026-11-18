@@ -11,6 +11,7 @@ import {
 } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
 import {
+  chargesSliceWalletRelayL1Gas,
   readSliceWalletRelayDataFee,
   readSliceWalletRelayDataFeePerByte
 } from "./dataFee"
@@ -39,14 +40,15 @@ const nodeOf = (answer: (call: { data: Hex; to: Address }) => Hex) => {
 const data = toHex(new Uint8Array(1_952).fill(0xab))
 
 describe("a chain's data fee", () => {
-  test("is GasPriceOracle's upper bound for the transaction's size on OP Stack", async () => {
+  test("is GasPriceOracle's upper bound for the transaction's size on OP Stack, apart from its gas", async () => {
     for (const chainId of [8453, 10]) {
       const { calls, client } = nodeOf(() =>
         encodeAbiParameters([{ type: "uint256" }], [10_939_281_113n])
       )
-      expect(await readSliceWalletRelayDataFee({ chainId, client, data })).toBe(
-        10_939_281_113n
-      )
+      expect(
+        await readSliceWalletRelayDataFee({ chainId, client, data })
+      ).toEqual({ feeWei: 10_939_281_113n, l1Gas: 0n })
+      expect(chargesSliceWalletRelayL1Gas(chainId)).toBe(false)
       const [call] = calls
       expect(call?.to).toBe("0x420000000000000000000000000000000000000F")
       expect(call?.block).toBe("latest")
@@ -56,7 +58,7 @@ describe("a chain's data fee", () => {
     }
   })
 
-  test("is NodeInterface's gas for Ethereum at the chain's base fee on Arbitrum", async () => {
+  test("is NodeInterface's gas for Ethereum, taken from the gas limit at the chain's base fee, on Arbitrum", async () => {
     const { calls, client } = nodeOf(() =>
       encodeAbiParameters(
         [{ type: "uint64" }, { type: "uint256" }, { type: "uint256" }],
@@ -65,7 +67,8 @@ describe("a chain's data fee", () => {
     )
     expect(
       await readSliceWalletRelayDataFee({ chainId: 42_161, client, data })
-    ).toBe(634n * 20_000_000n)
+    ).toEqual({ feeWei: 634n * 20_000_000n, l1Gas: 634n })
+    expect(chargesSliceWalletRelayL1Gas(42_161)).toBe(true)
     const [call] = calls
     expect(call?.to).toBe("0x00000000000000000000000000000000000000C8")
     expect(decodeFunctionData({ abi, data: call?.data ?? "0x" }).args).toEqual([
@@ -80,9 +83,10 @@ describe("a chain's data fee", () => {
       throw new Error("Nothing is read.")
     })
     for (const chainId of [1, 31_337]) {
-      expect(await readSliceWalletRelayDataFee({ chainId, client, data })).toBe(
-        0n
-      )
+      expect(
+        await readSliceWalletRelayDataFee({ chainId, client, data })
+      ).toEqual({ feeWei: 0n, l1Gas: 0n })
+      expect(chargesSliceWalletRelayL1Gas(chainId)).toBe(false)
       expect(
         await readSliceWalletRelayDataFeePerByte({ chainId, client })
       ).toBe(0n)

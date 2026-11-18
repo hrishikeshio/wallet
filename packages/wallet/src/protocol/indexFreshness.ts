@@ -45,7 +45,7 @@ export const decodeSliceIndexCheckpoint = (checkpoint: string) => {
  */
 export const sliceIndexWaitMs = 4_000
 /** How often a reader asks the index again while it waits. */
-export const sliceIndexWaitIntervalMs = 150
+const sliceIndexWaitIntervalMs = 150
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms))

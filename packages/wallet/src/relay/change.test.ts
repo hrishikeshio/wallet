@@ -21,6 +21,7 @@ import {
 } from "../protocol/devicePermission"
 import {
   encodeKernelPermissionUninstallCalls,
+  getKernelReplayableRootNonceKey,
   splitKernelNonce
 } from "../protocol/kernel"
 import type {
@@ -54,6 +55,7 @@ import {
   credentialOf,
   idOrigin,
   main,
+  markersOf,
   type Passkey,
   phone,
   readState,
@@ -244,6 +246,26 @@ describe("admitting a change the account pays for", () => {
     expect(
       refusal(await changeOf({ fields: { preVerificationGas: cap + 1n } }))
     ).toBe("gas_above_cap")
+  })
+
+  test("refuses gas a relay's transaction can't execute with", async () => {
+    const { callGasLimit, verificationGasLimit } =
+      sliceWalletRelayLimits.operation
+    // Each limit within its cap, and with EntryPoint's 200,000 past the
+    // 2,000,000 a transaction executes with: refused before any chain.
+    expect(
+      refusal(
+        await changeOf({ fields: { callGasLimit, verificationGasLimit } })
+      )
+    ).toBe("gas_above_cap")
+    // Ten calls checked in Solidity, as the budgets sign them: 1,885,000.
+    expect(
+      refusal(
+        await changeOf({
+          fields: { callGasLimit, verificationGasLimit: 385_000n }
+        })
+      )
+    ).toBe("change")
   })
 
   test("refuses a signer the account's rows don't hold, or removed", async () => {
@@ -463,6 +485,72 @@ describe("a chain Slice doesn't pay on", () => {
       }).map(({ kind }) => kind)
     expect(list(false)).toEqual(["operation"])
     expect(list(true)).toEqual(["deploy", "install", "operation"])
+  })
+})
+
+describe("the stored proof the account pays for", async () => {
+  // The spare passkey removed: its approvals burned, and the markers.
+  const target = targetOf({
+    removed: [{ credentialIdHash: spare.credentialIdHash, version: 1 }]
+  })
+  const burns = Array.from(
+    { length: sliceWalletDeviceApprovalLimit },
+    (_, approvalIndex) =>
+      encodeSliceWalletDeviceApprovalBurnCall({
+        account,
+        approvalIndex,
+        permissionId: getSliceWalletDevicePermissionId(spare.credentialIdHash)
+      })
+  )
+  const proof = await targetOperation({
+    by: main,
+    calls: burns,
+    fields: paid,
+    target
+  })
+  const row = storedRow(target, proof)
+  const rows = [
+    ...passkeys,
+    rowOf(spare, { approvals: [await approve(main, spare)], removed: true })
+  ]
+  const operation = candidateOf(proof, { row, rows, source: "stored" })
+
+  test("is the target's proof: current on a chain already in line", async () => {
+    expect(operation.operation.kind).toBe("change")
+    // Another operation of the main passkey brought the chain to the
+    // target: the root's key moved past the proof's nonce.
+    const chain = chainWith([phone])
+    if (!chain.execute([...burns, ...markersOf(target)]))
+      throw new Error("The change reverted.")
+    chain.model.mutate(({ nonces }) =>
+      nonces.set(getKernelReplayableRootNonceKey(), 1n)
+    )
+    for (const sponsored of [false, true])
+      expect(await planOn(chain, { operation, row, rows, sponsored })).toEqual({
+        status: "current"
+      })
+  })
+
+  test("is not sent where it doesn't bring the chain to the target", async () => {
+    // The chain holds the removed passkey as a device: the target takes it
+    // off there, and the proof only burns its approvals.
+    const chain = chainWith([phone, spare])
+    for (const sponsored of [false, true])
+      expect(await planOn(chain, { operation, row, rows, sponsored })).toEqual({
+        reason: "not_this_chains_change",
+        status: "refused"
+      })
+    // Where it does, it runs.
+    expect(
+      kinds(
+        await planOn(chainWith([phone]), {
+          operation,
+          row,
+          rows,
+          sponsored: false
+        })
+      )
+    ).toEqual(["operation"])
   })
 })
 

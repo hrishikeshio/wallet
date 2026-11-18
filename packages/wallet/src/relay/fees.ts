@@ -1,4 +1,9 @@
 import { getSliceWalletExecutionSafetyEnvelope } from "../executionSafety"
+import { getSliceWalletReplayablePrefund } from "../rotation/operation"
+import type {
+  SliceWalletAccountState,
+  SliceWalletRotationGas
+} from "../types/rotation"
 
 const least = (left: bigint, right: bigint) => (left < right ? left : right)
 const most = (left: bigint, right: bigint) => (left > right ? left : right)
@@ -79,6 +84,25 @@ export const isSliceWalletRelayCostWithinCeiling = ({
   estimatedCostWei >= 0n &&
   estimatedCostWei <=
     getSliceWalletExecutionSafetyEnvelope(chainId).maxNativeCostWei
+
+/**
+ * What the account lacks on a chain to pay for an operation: its prefund
+ * (`getSliceWalletReplayablePrefund`, the most EntryPoint takes before it
+ * runs) less the account's ETH and EntryPoint deposit there, from the state
+ * read (`funds`; none read is none held). 0 when they cover it, and for an
+ * operation that charges no fee.
+ */
+export const getSliceWalletRelayShortfall = ({
+  funds,
+  gas
+}: {
+  funds?: SliceWalletAccountState["funds"]
+  gas: SliceWalletRotationGas
+}) => {
+  const prefund = getSliceWalletReplayablePrefund(gas)
+  const held = (funds?.balance ?? 0n) + (funds?.deposit ?? 0n)
+  return held < prefund ? prefund - held : 0n
+}
 
 /**
  * The fees a transaction is signed with again at its own nonce, when it has

@@ -3,6 +3,7 @@ import { getSliceWalletExecutionSafetyEnvelope } from "../executionSafety"
 import {
   getSliceWalletRelayFees,
   getSliceWalletRelayReplacementFees,
+  getSliceWalletRelayShortfall,
   isSliceWalletRelayCostWithinCeiling,
   isSliceWalletRelayFeeWithinCaps
 } from "./fees"
@@ -193,5 +194,42 @@ describe("a replacement's fees", () => {
         suggested: null
       })
     ).toBeNull()
+  })
+})
+
+describe("what an account lacks to pay for an operation", () => {
+  const gas = {
+    callGasLimit: 300_000n,
+    maxFeePerGas: 1_000n,
+    maxPriorityFeePerGas: 100n,
+    preVerificationGas: 100_000n,
+    verificationGasLimit: 200_000n
+  }
+  // Its prefund: every gas limit at its most fee.
+  const prefund = 600_000n * 1_000n
+
+  test("is its prefund less the account's ETH and EntryPoint deposit there", () => {
+    expect(
+      getSliceWalletRelayShortfall({
+        funds: { balance: 100_000_000n, deposit: 200_000_000n },
+        gas
+      })
+    ).toBe(prefund - 300_000_000n)
+    expect(
+      getSliceWalletRelayShortfall({
+        funds: { balance: prefund, deposit: 0n },
+        gas
+      })
+    ).toBe(0n)
+    // A state with no read of the account's funds holds none.
+    expect(getSliceWalletRelayShortfall({ gas })).toBe(prefund)
+  })
+
+  test("is nothing for an operation that charges no fee", () => {
+    expect(
+      getSliceWalletRelayShortfall({
+        gas: { ...gas, maxFeePerGas: 0n, maxPriorityFeePerGas: 0n }
+      })
+    ).toBe(0n)
   })
 })

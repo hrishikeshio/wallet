@@ -8,6 +8,7 @@ import {
   zeroAddress
 } from "viem"
 import {
+  normalizeSliceWalletCheckoutGrant,
   parseSliceWalletCheckoutLimits,
   parseSliceWalletCheckoutTermsHash,
   parseSliceWalletCheckoutTermsSalt,
@@ -119,48 +120,35 @@ export const parseSliceWalletCheckoutGrant = (
   if (isAddressEqual(coSignerAddress, zeroAddress)) {
     throw new Error("Checkout co-signer cannot be the zero address.")
   }
-  // A browser's key made under the account's held terms knows them by
+  // One canonical form, as every grant is read
+  // (`normalizeSliceWalletCheckoutGrant`): limits come with their terms'
+  // version and salt, and a key made under the held terms knows them by
   // their version and hash alone.
-  if (input.termsHash !== undefined) {
-    if (
-      input.allowanceUsdMicros !== undefined ||
-      input.limits !== undefined ||
-      input.termsSalt !== undefined ||
-      input.termsVersion === undefined
-    )
-      throw new Error("A terms commitment is a version and a hash alone.")
-    return {
-      coSignerAddress,
-      termsHash: parseSliceWalletCheckoutTermsHash(input.termsHash),
-      termsVersion: parseSliceWalletCheckoutTermsVersion(input.termsVersion)
-    }
-  }
-  const allowanceUsdMicros = stringValue(
-    input.allowanceUsdMicros,
-    "Checkout allowance"
-  )
-  if (!/^\d+$/.test(allowanceUsdMicros) || BigInt(allowanceUsdMicros) <= 0n) {
-    throw new Error("Checkout allowance must be a positive integer.")
-  }
-  if (
-    (input.termsVersion === undefined) !== (input.termsSalt === undefined) ||
-    (input.termsVersion !== undefined && input.limits === undefined)
-  ) {
-    throw new Error("Checkout terms are limits with their version and salt.")
-  }
-  return {
-    allowanceUsdMicros,
+  return normalizeSliceWalletCheckoutGrant({
+    coSignerAddress,
+    ...(input.allowanceUsdMicros === undefined
+      ? {}
+      : {
+          allowanceUsdMicros: stringValue(
+            input.allowanceUsdMicros,
+            "Checkout allowance"
+          )
+        }),
     ...(input.limits === undefined
       ? {}
       : { limits: parseSliceWalletCheckoutLimits(input.limits) }),
+    ...(input.termsHash === undefined
+      ? {}
+      : { termsHash: parseSliceWalletCheckoutTermsHash(input.termsHash) }),
+    ...(input.termsSalt === undefined
+      ? {}
+      : { termsSalt: parseSliceWalletCheckoutTermsSalt(input.termsSalt) }),
     ...(input.termsVersion === undefined
       ? {}
       : {
-          termsSalt: parseSliceWalletCheckoutTermsSalt(input.termsSalt),
           termsVersion: parseSliceWalletCheckoutTermsVersion(input.termsVersion)
-        }),
-    coSignerAddress
-  }
+        })
+  })
 }
 
 const arrayValue = (

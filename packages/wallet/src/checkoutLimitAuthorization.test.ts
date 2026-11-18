@@ -14,6 +14,8 @@ import { verifySliceWalletPermissionAuthorization } from "./protocol/authorizati
 import { sliceWalletKernelAddresses } from "./protocol/constants"
 import { createSliceCheckoutPolicyDescriptor } from "./protocol/execution/commerce/policies"
 import { prepareSliceWalletExecutionGrant } from "./protocol/execution/grant"
+import { kernelRootAbi } from "./protocol/kernel/abi"
+import { getKernelValidatorValidationId } from "./protocol/kernel/permissionState"
 import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import { buildSliceWalletPermissionEnableTypedData } from "./protocol/permission"
 import {
@@ -70,8 +72,18 @@ describe("checkout limit enable authorization", () => {
             return encodeFunctionResult({
               abi: multicall3Abi,
               functionName: "aggregate3",
-              result: decoded.args[0].map(({ callData }) => ({
-                returnData: answerRootView(callData),
+              result: decoded.args[0].map(({ callData, target }) => ({
+                // Kernel's root is WeightedValidator.
+                returnData:
+                  target === account
+                    ? encodeFunctionResult({
+                        abi: kernelRootAbi,
+                        functionName: "root",
+                        result: getKernelValidatorValidationId(
+                          sliceWalletKernelAddresses.weightedValidator
+                        )
+                      })
+                    : answerRootView(callData),
                 success: true
               }))
             })

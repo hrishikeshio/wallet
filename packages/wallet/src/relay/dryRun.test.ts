@@ -16,8 +16,7 @@ import { getSliceWalletReplayableEntryPointHash } from "../rotation/operation"
 import type { SliceWalletReplayableUserOperation } from "../types/rotation"
 import {
   dryRunSliceWalletRelayBatch,
-  getSliceWalletRelayBatchGasLimit,
-  simulateSliceWalletRelayBatch
+  getSliceWalletRelayBatchGasLimit
 } from "./dryRun"
 
 const chainId = 8453
@@ -40,7 +39,11 @@ const operationOf = (
 })
 
 type Outcome =
-  | { failed: { code: string; index: number } }
+  | {
+      failed: { code: string; index: number }
+      /** Its bytes in the call's error, as Anvil and geth answer them. */
+      inError?: boolean
+    }
   | { revert: Hex }
   | {
       /** By sender: whether its calls ran, and the gas it was charged. */
@@ -54,7 +57,8 @@ type Outcome =
  */
 const nodeOf = (
   operations: readonly SliceWalletReplayableUserOperation[],
-  answer: (senders: readonly Address[]) => Outcome
+  answer: (senders: readonly Address[]) => Outcome,
+  onChain = chainId
 ) => {
   const runs: { from: Address; gas: Hex; senders: Address[]; to: Address }[] =
     []
@@ -84,24 +88,33 @@ const nodeOf = (
         const senders = packed.map(({ sender }) => sender)
         runs.push({ from: call.from, gas: call.gas, senders, to: call.to })
         const outcome = answer(senders)
-        if ("failed" in outcome)
+        if ("failed" in outcome) {
+          const revert = encodeErrorResult({
+            abi: entryPoint09Abi,
+            args: [
+              BigInt(outcome.failed.index),
+              `${outcome.failed.code} refused`
+            ],
+            errorName: "FailedOp"
+          })
           return [
             {
               calls: [
-                {
-                  returnData: encodeErrorResult({
-                    abi: entryPoint09Abi,
-                    args: [
-                      BigInt(outcome.failed.index),
-                      `${outcome.failed.code} refused`
-                    ],
-                    errorName: "FailedOp"
-                  }),
-                  status: "0x0"
-                }
+                outcome.inError === true
+                  ? {
+                      error: {
+                        code: 3,
+                        data: revert,
+                        message: "execution reverted"
+                      },
+                      returnData: "0x",
+                      status: "0x0"
+                    }
+                  : { returnData: revert, status: "0x0" }
               ]
             }
           ]
+        }
         if ("revert" in outcome)
           return [{ calls: [{ returnData: outcome.revert, status: "0x0" }] }]
         return [
@@ -132,7 +145,7 @@ const nodeOf = (
                         paymaster: "0x0000000000000000000000000000000000000000",
                         sender,
                         userOpHash: getSliceWalletReplayableEntryPointHash({
-                          chainId,
+                          chainId: onChain,
                           userOperation: operation
                         })
                       },
@@ -159,74 +172,125 @@ const ran =
     success: !failing.some((address) => isAddressEqual(address, sender))
   })
 
-describe("a batch's simulation", () => {
-  test("is one handleOps from the relayer, with the batch's gas, at latest", async () => {
+const repaidBy = (operations: readonly SliceWalletReplayableUserOperation[]) =>
+  operations.map((userOperation) => ({ repaid: true, userOperation }))
+
+describe("a batch's dry run", () => {
+  test("is one handleOps from the relayer at latest, with the gas it executes with, and is sent with it", async () => {
     const operations = [operationOf(1), operationOf(2)]
     const { client, runs } = nodeOf(operations, () => ({
       ran: ran(),
       transactionGas: 700_000n
     }))
-    const simulated = await simulateSliceWalletRelayBatch({
+    const run = await dryRunSliceWalletRelayBatch({
       beneficiary,
       chainId,
       client,
-      userOperations: operations
+      operations: repaidBy(operations)
     })
-    expect(simulated.ok).toBe(true)
+    // Each operation's verification and call gas, and EntryPoint's 200,000.
+    const gas = 2n * (200_000n + 400_000n + 200_000n)
+    expect(
+      getSliceWalletRelayBatchGasLimit({
+        l1Gas: 0n,
+        userOperations: operations
+      })
+    ).toBe(gas)
     expect(runs).toEqual([
       {
         from: beneficiary,
-        gas: toHex(getSliceWalletRelayBatchGasLimit(operations)),
+        gas: toHex(gas),
         senders: operations.map(({ sender }) => sender),
         to: entryPoint09Address
       }
     ])
-    if (!simulated.ok) throw new Error("Not simulated.")
-    expect(simulated.gasUsed).toBe(700_000n)
-    expect(simulated.events.map(({ sender }) => sender)).toEqual(
+    expect(run.gasUsed).toBe(700_000n)
+    expect(run.gasLimit).toBe(gas)
+    expect(run.kept.map(({ event }) => event.sender)).toEqual(
       operations.map(({ sender }) => sender)
     )
   })
 
-  test("names the operation EntryPoint refused from the call's error where its return data is empty", async () => {
+  test("reads the operation EntryPoint refused from the call's error where its return data is empty", async () => {
     const operations = [operationOf(1), operationOf(2)]
-    // Anvil and geth answer a reverted call's bytes in its error, not in
-    // `returnData`.
-    const client = createClient({
-      transport: custom({
-        request: async () => [
-          {
-            calls: [
-              {
-                error: {
-                  code: 3,
-                  data: encodeErrorResult({
-                    abi: entryPoint09Abi,
-                    args: [1n, "AA21 didn't pay prefund"],
-                    errorName: "FailedOp"
-                  }),
-                  message: "execution reverted"
-                },
-                returnData: "0x",
-                status: "0x0"
-              }
-            ]
-          }
-        ]
-      })
+    const { client } = nodeOf(operations, (senders) =>
+      senders.length === 2
+        ? { failed: { code: "AA21", index: 1 }, inError: true }
+        : { ran: ran(), transactionGas: 300_000n }
+    )
+    const run = await dryRunSliceWalletRelayBatch({
+      beneficiary,
+      chainId,
+      client,
+      operations: repaidBy(operations)
     })
+    expect(run.dropped).toEqual([
+      {
+        operation: { repaid: true, userOperation: operations[1] },
+        refusal: { code: "AA21", reason: "validation_failed" }
+      }
+    ])
+    expect(run.kept).toHaveLength(1)
+  })
+
+  test("is sent on Arbitrum with the gas the chain takes for its data, and a quarter more, beside what it executes", async () => {
+    const arbitrum = 42_161
+    const operations = [operationOf(1), operationOf(2)]
+    const { client, runs } = nodeOf(
+      operations,
+      () => ({ ran: ran(), transactionGas: 650_000n }),
+      arbitrum
+    )
+    const reads: Hex[] = []
+    const readDataFee = async (data: Hex) => {
+      reads.push(data)
+      return { feeWei: 100_000n * 1_000n, l1Gas: 100_000n }
+    }
+    const gas = 2n * (200_000n + 400_000n + 200_000n)
+    // Slice pays for these: no worth is checked, and the gas is read.
+    const sponsored = await dryRunSliceWalletRelayBatch({
+      beneficiary,
+      chainId: arbitrum,
+      client,
+      operations: operations.map((userOperation) => ({
+        repaid: false,
+        userOperation
+      })),
+      readDataFee
+    })
+    expect(sponsored.gasLimit).toBe(gas + 125_000n)
+    expect(sponsored.worth).toBeNull()
+    expect(sponsored.data).not.toBeNull()
+    expect(reads).toEqual([sponsored.data ?? "0x"])
+    // It runs with what it executes with once mined: the data's gas is
+    // taken before it runs, and a simulation takes none.
+    expect(runs.map(({ gas }) => gas)).toEqual([toHex(gas)])
+    // The accounts pay for these: the same read prices the data's fee, once.
+    const paid = await dryRunSliceWalletRelayBatch({
+      beneficiary,
+      chainId: arbitrum,
+      client,
+      operations: repaidBy(operations),
+      price: {
+        baseFeePerGas: 1_000n,
+        maxFeePerGas: 2_100n,
+        maxPriorityFeePerGas: 100n
+      },
+      readDataFee
+    })
+    expect(paid.gasLimit).toBe(gas + 125_000n)
+    // 650,000 × 1,100 + 100,000,000; the batch gas counts nothing of the
+    // data's twice.
+    expect(paid.worth?.costWei).toBe(650_000n * 1_100n + 100_000_000n)
+    expect(reads).toHaveLength(2)
     expect(
-      await simulateSliceWalletRelayBatch({
-        beneficiary,
-        chainId,
-        client,
+      getSliceWalletRelayBatchGasLimit({
+        l1Gas: 3n,
         userOperations: operations
       })
-    ).toEqual({ failure: { code: "AA21", index: 1 }, ok: false })
+    ).toBe(gas + 4n)
   })
-})
 
-describe("a batch's dry run", () => {
   test("drops the operation EntryPoint refuses, with its AA code, and runs the rest again", async () => {
     const operations = [operationOf(1), operationOf(2), operationOf(3)]
     const offender = operations[1]?.sender
@@ -311,7 +375,7 @@ describe("a batch's dry run", () => {
       },
       readDataFee: async (data) => {
         fees.push(data)
-        return 20_000_000n
+        return { feeWei: 20_000_000n, l1Gas: 0n }
       }
     })
     // Together: 300,000 × 1,600 + 300,000 × 1,100 = 810,000,000 repaid,
@@ -345,7 +409,7 @@ describe("a batch's dry run", () => {
         maxFeePerGas: 2_100n,
         maxPriorityFeePerGas: 100n
       },
-      readDataFee: async () => 100_000_000n
+      readDataFee: async () => ({ feeWei: 100_000_000n, l1Gas: 0n })
     })
     expect(
       short.dropped.map(({ operation, refusal }) => [
@@ -432,7 +496,7 @@ describe("a batch's dry run", () => {
     ])
   })
 
-  test("runs at most twice for each operation", async () => {
+  test("runs at most once for each operation", async () => {
     const operations = [operationOf(1), operationOf(2), operationOf(3)]
     const { client, runs } = nodeOf(operations, () => ({
       failed: { code: "AA24", index: 0 }
@@ -448,11 +512,28 @@ describe("a batch's dry run", () => {
     })
     expect(run).toMatchObject({
       data: null,
+      gasLimit: 0n,
       gasUsed: 0n,
       kept: [],
       worth: null
     })
     expect(run.dropped).toHaveLength(3)
-    expect(runs.length).toBeLessThanOrEqual(2 * operations.length)
+    // Each run drops the head: one run for each operation, and no more.
+    expect(runs).toHaveLength(operations.length)
+    // A batch reverting naming none, then a head that fails alone: each run
+    // leaves the batch shorter.
+    const naming = nodeOf(operations, (senders) =>
+      senders.length === 3
+        ? { failed: { code: "AA24", index: 2 } }
+        : { revert: "0x" }
+    )
+    const shorter = await dryRunSliceWalletRelayBatch({
+      beneficiary,
+      chainId,
+      client: naming.client,
+      operations: repaidBy(operations)
+    })
+    expect(shorter.dropped).toHaveLength(2)
+    expect(naming.runs.map(({ senders }) => senders.length)).toEqual([3, 2, 1])
   })
 })

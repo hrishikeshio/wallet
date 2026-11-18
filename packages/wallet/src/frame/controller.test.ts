@@ -1708,7 +1708,7 @@ describe("isolated signer-frame controller", () => {
       return { detach, request }
     }
 
-    test("another origin can't create, read, sign with or clear the account's key", async () => {
+    test("another origin can't create, read, commit, prove, sign with or clear the account's key", async () => {
       const { keyPair, store } = await storeKey()
       const other = await connect(store, "https://other.example")
       const refusal = {
@@ -1733,6 +1733,57 @@ describe("isolated signer-frame controller", () => {
         },
         coSignRequest("co-sign", 1n),
         { id: "clear", method: "clearSession", params: sessionKey, version: 1 },
+        {
+          id: "pending",
+          method: "getPendingSession",
+          params: sessionKey,
+          version: 1
+        },
+        {
+          id: "commit",
+          method: "commitSession",
+          params: sessionKey,
+          version: 1
+        },
+        {
+          id: "discard",
+          method: "discardSession",
+          params: sessionKey,
+          version: 1
+        },
+        {
+          id: "status",
+          method: "signSessionRequest",
+          params: {
+            action: "status",
+            challenge: nonce,
+            expiresAt: 200,
+            session: sessionKey,
+            walletPermissionId: "wallet-permission-1"
+          },
+          version: 1
+        },
+        {
+          id: "grant",
+          method: "signGrantProof",
+          params: {
+            expiresAt: 1_000_000,
+            nonce,
+            scopes: ["wallet_execution"],
+            session: sessionKey
+          },
+          version: 1
+        },
+        {
+          id: "revoke",
+          method: "signGrantRevocationProof",
+          params: {
+            callData: `0x${"ab".repeat(68)}`,
+            permissionId: "0x01020304",
+            session: sessionKey
+          },
+          version: 1
+        },
         {
           id: "create",
           method: "createSession",

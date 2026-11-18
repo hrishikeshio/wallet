@@ -6,7 +6,6 @@ import { getSliceWalletRelayOperationSize } from "./batch"
 import { getSliceWalletRelayFees } from "./fees"
 import { sliceWalletRelayLimits } from "./limits"
 import {
-  getSliceWalletRelayMargin,
   getSliceWalletRelayOperationGas,
   getSliceWalletRelayQuote
 } from "./quote"
@@ -114,16 +113,36 @@ describe("a chain's quote", () => {
     ).toBeNull()
   })
 
-  test("keeps 15% and a minimum for each gas group", () => {
-    expect(getSliceWalletRelayMargin(1)).toEqual({
-      minimumWei: 10_000_000_000_000n,
-      percent: 15n
+  test("keeps 15% and a minimum for each gas group, a local chain's a rollup's", () => {
+    expect(sliceWalletRelayLimits.margin).toEqual({
+      l1: { minimumWei: 10_000_000_000_000n, percent: 15n },
+      rollup: { minimumWei: 3_000_000_000_000n, percent: 15n }
     })
-    for (const chainId of [10, 8453, 42161, 31337])
-      expect(getSliceWalletRelayMargin(chainId)).toEqual({
-        minimumWei: 3_000_000_000_000n,
-        percent: 15n
+    // At a base fee of 1 a gas the minimum is all of the margin: the local
+    // chain tops up to the rollups' 0.000003 ETH, Ethereum to 0.00001.
+    const topUpOn = (chainId: number) => {
+      const quote = getSliceWalletRelayQuote({
+        baseFeePerGas: 1n,
+        chainId,
+        dataFeePerByteWei: 0n,
+        maxPriorityFeePerGas: 0n
       })
+      if (quote === null) throw new Error("The chain can't be priced.")
+      return getSliceWalletRelayOperationGas({
+        callGasLimit: 30_000n,
+        chainId,
+        quote,
+        size: 100,
+        verificationGasLimit: 100_000n
+      })
+    }
+    for (const chainId of [8453, 31_337])
+      expect(topUpOn(chainId)?.maxPriorityFeePerGas).toBe(
+        topUpOn(8453)?.maxPriorityFeePerGas
+      )
+    expect(topUpOn(1)?.maxPriorityFeePerGas).toBeGreaterThan(
+      topUpOn(8453)?.maxPriorityFeePerGas ?? 0n
+    )
   })
 })
 
@@ -149,6 +168,7 @@ const changeOn = (
     quote,
     size
   })
+  if (gas === null) throw new Error("The operation can't be priced.")
   const base =
     quote.preVerificationGas.fixed +
     quote.preVerificationGas.perByte * BigInt(size)
@@ -174,7 +194,7 @@ const leastMargin = ({
 }: {
   base: bigint
   charged: bigint
-  gas: ReturnType<typeof getSliceWalletRelayOperationGas>
+  gas: NonNullable<ReturnType<typeof getSliceWalletRelayOperationGas>>
   relayerPrice: bigint
 }) => {
   const topUp = gas.preVerificationGas - base
@@ -265,6 +285,7 @@ describe("an operation's gas at a quote", () => {
       size: 1_000,
       verificationGasLimit
     })
+    if (gas === null) throw new Error("The operation can't be priced.")
     const cap =
       getSliceWalletExecutionSafetyEnvelope(chainId).maxPreVerificationGas <
       sliceWalletRelayLimits.operation.preVerificationGas
@@ -286,6 +307,65 @@ describe("an operation's gas at a quote", () => {
     expect(
       leastMargin({ base, charged, gas, relayerPrice: relayer })
     ).toBeGreaterThanOrEqual(3_000_000_000_000n)
+  })
+
+  test("repays through the price what the cap on preVerificationGas leaves out of the data fee", () => {
+    // Ethereum's data fee spikes while Base costs 0.002 gwei a gas: an
+    // operation of 3,968 bytes is quoted more preVerificationGas than the
+    // cap lets it carry.
+    const baseFeePerGas = 2_000_000n
+    const tip = 1_000_000n
+    const { base, charged, gas, quote } = changeOn(8453, {
+      baseFeePerGas,
+      dataFeePerByteWei: 1_500_000_000n,
+      maxPriorityFeePerGas: tip
+    })
+    const cap = sliceWalletRelayLimits.operation.preVerificationGas
+    expect(base).toBeGreaterThan(cap)
+    expect(gas.preVerificationGas).toBe(cap)
+    expect(gas.maxPriorityFeePerGas).toBeGreaterThan(quote.maxPriorityFeePerGas)
+    expect(gas.maxFeePerGas - quote.maxFeePerGas).toBe(
+      gas.maxPriorityFeePerGas - quote.maxPriorityFeePerGas
+    )
+    // Whatever gas it uses, the relayer gets back all `base` was quoted to
+    // repay, and the minimum on top.
+    expect(
+      leastMargin({
+        base,
+        charged,
+        gas,
+        relayerPrice: baseFeePerGas + tip
+      })
+    ).toBeGreaterThanOrEqual(3_000_000_000_000n)
+  })
+
+  test("prices nothing where the chain's fee caps leave no room for the raise", () => {
+    const chainId = 8453
+    const envelope = getSliceWalletExecutionSafetyEnvelope(chainId)
+    // Fees quoted at the chain's caps, and a data fee past the cap on
+    // preVerificationGas: no raise fits.
+    const quote = getSliceWalletRelayQuote({
+      baseFeePerGas: 9_000_000_000n,
+      chainId,
+      dataFeePerByteWei: 1_000_000_000_000n,
+      maxPriorityFeePerGas: 2_000_000_000n
+    })
+    if (quote === null) throw new Error("The chain can't be priced.")
+    expect(quote.maxFeePerGas).toBe(envelope.maxFeePerGas)
+    const size = 4_000
+    expect(
+      quote.preVerificationGas.fixed +
+        quote.preVerificationGas.perByte * BigInt(size)
+    ).toBeGreaterThan(sliceWalletRelayLimits.operation.preVerificationGas)
+    expect(
+      getSliceWalletRelayOperationGas({
+        callGasLimit: 300_000n,
+        chainId,
+        quote,
+        size,
+        verificationGasLimit: 170_000n
+      })
+    ).toBeNull()
   })
 
   test("adds nothing where the margin is above the minimum", () => {

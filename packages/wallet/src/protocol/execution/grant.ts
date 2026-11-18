@@ -19,17 +19,11 @@ import {
   serializeWalletPolicyDescriptor
 } from "../policy"
 import type {
-  SliceWalletCheckoutGrant,
   SliceWalletCheckoutLimits,
   SliceWalletFrameSession
 } from "../types/frame"
 import type { WalletPolicyDescriptor } from "../types/policy"
-import { parseWalletAllowanceUsdMicros } from "./allowance"
-import {
-  getSliceWalletCheckoutGrantTerms,
-  getSliceWalletCheckoutGrantTermsHash,
-  parseSliceWalletCheckoutTermsVersion
-} from "./checkoutLimits"
+import { normalizeSliceWalletCheckoutGrant } from "./checkoutLimits"
 import {
   assertSliceCheckoutPolicyDescriptor,
   assertSliceStoreManagementPolicyDescriptor
@@ -65,44 +59,6 @@ const resolveSliceWalletExecutionIdentity = ({
   }
 }
 
-/**
- * A checkout grant in its canonical form: a connection's allowance alone,
- * new terms (limits with their version and salt), or the held terms'
- * commitment (a version and a hash, no amounts).
- */
-const normalizeCheckoutGrant = (
-  checkout: SliceWalletCheckoutGrant
-): SliceWalletCheckoutGrant => {
-  if (checkout.termsHash !== undefined) {
-    if (checkout.allowanceUsdMicros !== undefined)
-      throw new Error("A terms commitment carries no allowance.")
-    // Checks the commitment is a version and a hash alone.
-    const termsHash = getSliceWalletCheckoutGrantTermsHash(checkout)
-    if (termsHash === null) throw new Error("Checkout terms hash is missing.")
-    return {
-      coSignerAddress: checkout.coSignerAddress,
-      termsHash,
-      termsVersion: parseSliceWalletCheckoutTermsVersion(checkout.termsVersion)
-    }
-  }
-  if (checkout.allowanceUsdMicros === undefined)
-    throw new Error("A checkout grant carries its allowance.")
-  const grant = {
-    allowanceUsdMicros: parseWalletAllowanceUsdMicros(
-      checkout.allowanceUsdMicros
-    ),
-    coSignerAddress: checkout.coSignerAddress
-  }
-  const terms = getSliceWalletCheckoutGrantTerms(checkout)
-  if (terms === null) {
-    if (checkout.termsVersion !== undefined || checkout.termsSalt !== undefined)
-      throw new Error("Checkout terms need their limits.")
-    return grant
-  }
-  const { salt, version, ...limits } = terms
-  return { ...grant, limits, termsSalt: salt, termsVersion: version }
-}
-
 const createSliceWalletExecutionSession = ({
   account,
   chainId,
@@ -121,7 +77,9 @@ const createSliceWalletExecutionSession = ({
   publicKey: Hex
 }): SliceWalletFrameSession => {
   const normalizedCheckout =
-    checkout === undefined ? undefined : normalizeCheckoutGrant(checkout)
+    checkout === undefined
+      ? undefined
+      : normalizeSliceWalletCheckoutGrant(checkout)
   const { permissionId, signerId } = resolveSliceWalletExecutionIdentity({
     policy,
     publicKey

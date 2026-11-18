@@ -312,17 +312,82 @@ describe("the gas a transaction is sent with", () => {
     )
       throw new Error("No transactions.")
     expect(
-      getSliceWalletRelayGasLimit({ gasUsed: 400_000n, transaction: deploy })
+      getSliceWalletRelayGasLimit({
+        gasUsed: 400_000n,
+        l1Gas: 0n,
+        transaction: deploy
+      })
     ).toBe(500_000n)
     expect(
-      getSliceWalletRelayGasLimit({ gasUsed: 1_300_000n, transaction: deploy })
+      getSliceWalletRelayGasLimit({
+        gasUsed: 1_300_000n,
+        l1Gas: 0n,
+        transaction: deploy
+      })
     ).toBe(sliceWalletRelayLimits.deploymentGas)
     expect(
-      getSliceWalletRelayGasLimit({ gasUsed: 800_000n, transaction: install })
+      getSliceWalletRelayGasLimit({
+        gasUsed: 800_000n,
+        l1Gas: 0n,
+        transaction: install
+      })
     ).toBe(sliceWalletRelayLimits.installationGas)
     // An operation's limit follows what was signed, whatever it used.
     expect(
-      getSliceWalletRelayGasLimit({ gasUsed: 90_000n, transaction: operation })
+      getSliceWalletRelayGasLimit({
+        gasUsed: 90_000n,
+        l1Gas: 0n,
+        transaction: operation
+      })
     ).toBe(2_000_000n)
+  })
+
+  test("adds the gas a chain takes for its data, and a quarter more, beside the cap", () => {
+    const [deploy, install, operation] = build(plain)
+    if (
+      deploy === undefined ||
+      install === undefined ||
+      operation === undefined
+    )
+      throw new Error("No transactions.")
+    // Arbitrum takes 3,000,000 gas for the data at a low base fee: more
+    // than any cap, and the caps bound only what the transaction executes.
+    const l1Gas = 3_000_000n
+    expect(
+      getSliceWalletRelayGasLimit({
+        gasUsed: 400_000n,
+        l1Gas,
+        transaction: deploy
+      })
+    ).toBe(500_000n + 3_750_000n)
+    expect(
+      getSliceWalletRelayGasLimit({
+        gasUsed: 1_300_000n,
+        l1Gas,
+        transaction: deploy
+      })
+    ).toBe(sliceWalletRelayLimits.deploymentGas + 3_750_000n)
+    expect(
+      getSliceWalletRelayGasLimit({
+        gasUsed: 800_000n,
+        l1Gas,
+        transaction: install
+      })
+    ).toBe(sliceWalletRelayLimits.installationGas + 3_750_000n)
+    expect(
+      getSliceWalletRelayGasLimit({
+        gasUsed: 90_000n,
+        l1Gas,
+        transaction: operation
+      })
+    ).toBe(2_000_000n + 3_750_000n)
+    // A quarter more, rounded up: 1.25 is 2.
+    expect(
+      getSliceWalletRelayGasLimit({
+        gasUsed: 90_000n,
+        l1Gas: 1n,
+        transaction: operation
+      })
+    ).toBe(2_000_002n)
   })
 })

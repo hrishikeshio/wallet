@@ -13,11 +13,20 @@ import {
 const setup = (
   mode: "valid" | "missing" | "nonce" | "hash" | "popup" | "keyed",
   {
+    fasterCheckout,
     inline = true,
+    popupBlocked = false,
+    popupReason = "capability_unsupported",
     reveal = false
   }: {
+    /** The app offers Faster checkout. */
+    fasterCheckout?: { enabled: true }
     /** The app mounts the checkout frame in its own page. */
     inline?: boolean
+    /** The browser blocks Slice ID's window. */
+    popupBlocked?: boolean
+    /** Why the frame asks for Slice ID's window, in `popup` mode. */
+    popupReason?: "capability_unsupported" | "visibility_unstable"
     /** Slice ID reveals the hosted dialog for review before signing. */
     reveal?: boolean
   } = {}
@@ -62,11 +71,12 @@ const setup = (
           (event: MessageEvent<SliceWalletProtocolValue>) => {
             const request = parseSliceWalletCheckoutRequest(event.data)
             received.push(request)
-            if (mode === "popup" && !popup) {
+            // The frame asks for the window once, for the first request.
+            if (mode === "popup" && !popup && received.length === 1) {
               port.postMessage({
                 nonce: request.nonce,
                 type: "slice-wallet:popup-required",
-                reason: "capability_unsupported",
+                reason: popupReason,
                 version: 1
               })
               return
@@ -156,6 +166,8 @@ const setup = (
   const container = Object.assign({} as HTMLElement, {
     querySelector: () => null,
     appendChild: () => {
+      // Mounted again after an earlier attempt removed it.
+      surfaceRoot.isConnected = true
       ready(embedded)
       return surfaceRoot
     }
@@ -182,6 +194,7 @@ const setup = (
       onReady = null
     },
     open: mock(() => {
+      if (popupBlocked) return null
       ready(popup)
       return popup
     })
@@ -193,6 +206,7 @@ const setup = (
     chainId: 31337,
     expiresAt: Date.now() + 60_000,
     document,
+    ...(fasterCheckout === undefined ? {} : { fasterCheckout }),
     ...(inline ? { inlineMount: { container } } : {}),
     window,
     ceremonyBroker: broker
@@ -319,3 +333,67 @@ test("uses an explicit popup continuation with the same calls when embedded WebA
     f.close()
   }
 })
+
+/** Waits for the broker to hold a pending ceremony. */
+const pendingOf = (
+  broker: ReturnType<typeof createSliceWalletCeremonyBroker>
+) =>
+  new Promise<void>((resolve) => {
+    if (broker.getPending() !== null) return resolve()
+    const unsubscribe = broker.subscribe((pending) => {
+      if (pending) {
+        unsubscribe()
+        resolve()
+      }
+    })
+  })
+
+test("pays with the passkey in the frame, offering no Faster checkout, where the browser blocks the window a key needs", async () => {
+  const f = setup("popup", {
+    fasterCheckout: { enabled: true },
+    popupBlocked: true
+  })
+  try {
+    await pendingOf(f.broker)
+    expect(f.broker.getPending()?.reason).toBe("capability_unsupported")
+    await f.broker.continueInPopup()
+    const signed = await f.result
+    expect(f.window.open).toHaveBeenCalledTimes(1)
+    // The same payment again in the frame, without the offer.
+    expect(f.received).toHaveLength(2)
+    expect(f.received[0]?.fasterCheckout).toEqual({ enabled: true })
+    expect(f.received[1]?.fasterCheckout).toBeUndefined()
+    expect(f.received[1]?.calls).toEqual(f.received[0]?.calls)
+    expect(signed.userOperation).toEqual(f.userOperation)
+  } finally {
+    f.close()
+  }
+})
+
+test.each([
+  ["no Faster checkout offered", {}],
+  [
+    "another reason for the window",
+    {
+      fasterCheckout: { enabled: true },
+      popupReason: "visibility_unstable"
+    }
+  ]
+] as const)(
+  "still needs the window where it is blocked, with %s",
+  async (_, options) => {
+    const f = setup("popup", { ...options, popupBlocked: true })
+    try {
+      await pendingOf(f.broker)
+      await f.broker.continueInPopup().catch(() => undefined)
+      // The blocked window is asked for again; nothing is paid in the frame.
+      await pendingOf(f.broker)
+      expect(f.broker.getPending()?.reason).toBe("popup_blocked")
+      expect(f.window.open).toHaveBeenCalledTimes(1)
+      expect(f.received).toHaveLength(1)
+    } finally {
+      f.close()
+      await f.result.catch(() => undefined)
+    }
+  }
+)

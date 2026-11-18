@@ -311,11 +311,13 @@ Slice commerce applications do not consume generic grants. Shop, Dashboard, API,
 
 ## Checkout, allowance, and reservations
 
-Promptless Slice checkout is a separate 2-of-2 authority: the origin-bound browser P-256 key initiates and signs each operation, and the Slice co-signer signs only after independently validating the exact sender, origin, nonce mode, calls, live product prices, payment totals, USD allowance, gas bounds, and expiry. The co-sign challenge lasts at most 120 seconds, and the weighted onchain signer enforces the resulting `validUntil` deadline with or without a paymaster.
+Faster checkout is a separate 2-of-2 authority: one non-exportable browser P-256 key per browser, keyed by account and chain, initiates and signs each operation, and the Slice co-signer signs only after independently validating the exact sender, origin, nonce mode, calls, live product prices, payment totals, USD allowance, gas bounds, and expiry. Slice ID creates, holds and uses the key; the signer frame lets only Slice's trusted checkout origin reach it. Keys of other browsers stand beside it and never cancel it. The co-sign challenge lasts at most 120 seconds, and the weighted onchain signer enforces the resulting `validUntil` deadline with or without a paymaster.
 
 ERC-20 checkout uses one atomic, deterministic batch: a fresh aggregate approval for each checkout currency in deterministic token order, then exactly one canonical `ProductsModule.buy` or `ProductsModule.pay`. The frame and co-signer reject missing, duplicate, reordered, or under-approvals. Buffered approvals above the current live requirement are allowed, and their full authorized amounts are reserved against the USD permission. If approval fails or leaves insufficient allowance, settlement reverts.
 
-Checkout allowances use canonical unsigned 128-bit micro-USD strings and either one grant-lifetime window or fixed half-open UTC daily windows. Pending variants sharing one full Kernel nonce reserve only the maximum still-viable quoted amount. A successful inclusion confirms the included quote; a reverted inclusion releases allowance but leaves the nonce consumed; only proof at the latest block that no variant was included releases the nonce for a new generation. Pending evidence remains fail-closed through RPC outages.
+Every key spends the account's one budget: a daily and a monthly limit, in canonical unsigned 128-bit micro-USD strings, over half-open UTC calendar days and months. The limits are the account's terms, kept off chain. Each key's install commits to them as `keccak256(abi.encode(uint128 daily, uint128 monthly, uint64 version, bytes32 salt))` (`hashSliceWalletCheckoutTerms`), with a random salt so the limits can't be found by trying likely values; a key made under terms already held commits by their version and hash (`termsHash`). Pending variants sharing one full Kernel nonce reserve only the maximum still-viable quoted amount. A successful inclusion confirms the included quote; a reverted inclusion releases allowance but leaves the nonce consumed; only proof at the latest block that no variant was included releases the nonce for a new generation. Pending evidence remains fail-closed through RPC outages.
+
+The account signs its terms itself, with no key's install, no gas and one prompt: the EIP-712 `FasterCheckoutTerms(address account, uint128 dailyUsdMicros, uint128 monthlyUsdMicros, uint64 version, bytes32 salt)` under the `Slice ID Faster checkout` domain, version 1, and the chain (`getSliceWalletCheckoutTermsTypedData`). It is checked as the account's own signature, through ERC-1271, or ERC-6492 where the account has no code. Slice keeps the highest version it was given; 0 disables a window.
 
 ## Recovery
 
@@ -652,46 +654,90 @@ two forms, told apart by the nonce key it runs on
 
 ### Relaying for an account
 
-`@slicekit/wallet/server` can work out, with no passkey and no session, what
-a funded account that holds none of an account's keys may send for it, and
-builds those transactions (`src/relay/`). Nothing in it sends. It takes the
-account's stored rows and one read of a chain.
+An account change signed once for every chain uses Kernel's replayable mode,
+which public bundlers drop. Slice's relayer sends it instead, with
+EntryPoint's `handleOps` from a funded account that holds none of the
+account's keys and is the operation's beneficiary. `@slicekit/wallet/server`
+holds the relayer's chain-facing code (`src/relay/`): what it admits, what it
+plans and sends on a chain, at what price, and the reads behind them. It
+needs no passkey and no session: the account's stored rows and one read of
+each chain.
 
-- **Three transactions and no other**: the account's deployment through
-  KernelFactory where it has no code, the hand-in of an approval the main
-  passkey signed, and EntryPoint's `handleOps` of one zero-fee operation a
-  passkey of the account signed once for every chain.
-- **What is admitted** (`parseSliceWalletRelayOperation`,
-  `parseSliceWalletRelayPasskey`): an operation that is replayable, the
-  account's own, with no fee, deployment or paymaster, within the gas caps,
-  whose named signer the account's rows hold and did not remove, and of one of two
-  kinds: another proof of the account's stored target, or a one-prompt stop.
-  Never a recovery request's own proposal or execution, and never a change
-  without the target's markers.
-  A chain-only request may also send a stored one-prompt stop whose signer
-  was removed from the registry: the chain still has to accept those exact
-  signed bytes. This exception admits no new operation from a removed signer.
+- **Three kinds of operation** (`parseSliceWalletRelayOperation`), each
+  replayable, the account's own, with no deployment or paymaster, signed by
+  a passkey the account's rows hold and did not remove:
+  - an account change the account pays for (`change`): fees, a change's
+    nonce key, and calls the account-change policy admits. EntryPoint repays
+    the relayer from the account's ETH and deposit in the same transaction.
+    Up to 800,000 verification gas, 1,300,000 call gas and 500,000
+    `preVerificationGas`, and with EntryPoint's 200,000 no more than the
+    2,000,000 a transaction executes with (`gas_above_cap`);
+  - a zero-fee proof of the account's stored target (`target`), ending with
+    its markers, signed with 800,000 verification gas, 1,000,000 call gas
+    and no `preVerificationGas` on every chain;
+  - a zero-fee one-prompt stop of a recovery request (`stop`). A chain-only
+    request may send a stored one-prompt stop whose signer was since
+    removed: the chain still has to accept those exact bytes.
+
+  Never a recovery request's own proposal or execution.
+- **Sponsorship**: only on a chain the caller names `sponsored` does the
+  relayer deploy the account, hand an approval in
+  (`parseSliceWalletRelayPasskey`) or send a zero-fee operation. Elsewhere a
+  chain without the account's code is `no_code`, and a passkey to install or
+  a zero-fee operation is `not_sponsored`. Slice's production relayer
+  sponsors no chain.
 - **The plan for a chain** (`getSliceWalletRelayScope`,
   `planSliceWalletRelay`): `current`, the steps to send (`deploy`,
   `install`, `operation`, in that order), or why nothing is sent there.
   Whether a chain is in line is read from its state, never from its markers.
-  A target operation is sent only where its calls are what that chain's
-  state needs for its signer, in one operation, leaving the chain with the
-  target's main passkey. An account is never deployed alone under a main
-  passkey it moved on from, and nothing is deployed for a stop. On a chain a
-  request names alone, the first stored one-prompt stop with something to do
-  there is sent, before the stored proof; the evidence of a fee-paying stop
-  is never sent.
+  A target operation, or the stored proof that ends with its markers, is
+  sent only where its calls are what that chain's state needs for its
+  signer, in one operation, leaving the chain with the target's main
+  passkey. A change asks only for the account's code, its signer's hold and
+  its nonce; where the account's ETH and EntryPoint deposit don't cover its
+  prefund, what it lacks (`getSliceWalletRelayShortfall`) refuses it before
+  any simulation. An account is
+  never deployed alone under a main passkey it moved on from, and nothing is
+  deployed for a stop. On a chain a request names alone, the first stored
+  one-prompt stop with something to do there is sent, before the stored
+  proof.
 - **The simulation** (`simulateSliceWalletRelay`): one `eth_simulateV1`, and
   a plan passes only when every call succeeds and the state read after them
-  shows each step's effect (`showsSliceWalletRelayEffect`). A call that
-  succeeds proves nothing by itself: `handleOps` succeeds when an operation
-  validates and its calls revert.
+  shows each step's effect (`showsSliceWalletRelayEffect`); a change shows it
+  when its `UserOperationEvent` says its calls ran.
+- **The price** (`getSliceWalletRelayQuote`, `getSliceWalletRelayOperationGas`):
+  a change is priced 15% above what the relayer expects to pay (the next
+  block's base fee and its tip): its priority fee is the tip and 15% of that
+  price, its most twice the base fee and that priority fee.
+  `preVerificationGas` is `fixed + perByte × size`, the chain's data fee
+  taken 15% above its read (`readSliceWalletRelayDataFeePerByte`). Where 15%
+  comes to less than 0.000003 ETH on a rollup or 0.00001 ETH on Ethereum, the
+  difference is added to `preVerificationGas`, and what its cap leaves out
+  raises both fees; a chain whose fee caps leave no room is not priced. Its
+  call and verification gas are fixed by its shape
+  (`getSliceWalletAccountChangeGas`).
+- **Batches** (`cutSliceWalletRelayBatch`, `dryRunSliceWalletRelayBatch`): a
+  chain's queue holds 64 operations, and a batch at most 8 of them, one an
+  account, within 8,000,000 gas and the chain's cost ceiling. Before it is
+  signed, the batch runs as one `eth_simulateV1` of its `handleOps`: an
+  operation EntryPoint refuses leaves with its AA code, one whose calls
+  revert leaves (`calls_reverted`), and a batch the accounts pay for is kept
+  only while their repayments cover its cost (`getSliceWalletRelayWorth`,
+  `fee_below_cost`). It runs at most once for each operation, and answers
+  the gas limit the batch is sent with.
+- **Gas limits** (`getSliceWalletRelayGasLimit`,
+  `getSliceWalletRelayBatchGasLimit`): a deployment or an installation is
+  sent with its simulated gas and a quarter more, within 1,500,000 and
+  900,000; an operation with its signed limits and EntryPoint's 200,000.
+  Arbitrum takes the cost of a transaction's data on Ethereum out of its gas
+  limit before it runs (`readSliceWalletRelayDataFee`'s `l1Gas`): that gas
+  and a quarter more go on top, outside the caps.
+- **The node** (`createSliceWalletRelayNode`, `readSliceWalletRelayFees`):
+  one HTTP request for each call, never repeated, answering the node's
+  result, its refusal, or no answer.
 - **Bounds** (`sliceWalletRelayLimits`): a 98,304-byte request body, 8
-  chains, 4 passkeys and 4 operations a request; a zero-fee operation is signed
-  with 800,000 verification gas, 1,000,000 call gas and no pre-verification
-  gas, the same on every chain; a transaction is sent with at most 1,500,000
-  gas for a deployment, 900,000 for an installation and 2,000,000 for any.
+  chains, 4 passkeys and 4 operations a request; an 8,192-byte status read
+  of 7 step ids a chain, and a 1,024-byte terms read.
 
 ## Chain-backed tests
 
@@ -701,7 +747,7 @@ part of the default `bun run test`, and each has its own script:
 | Script | Starts | Covers |
 | --- | --- | --- |
 | `test:e2e:account-changes` | Two Anvil chains, ids 10 and 8453 | Recovery by a key, by two wallets given the account's address, and of guardians set up again on one chain under their next generation, with a request stopped on both chains |
-| `test:e2e:two-chain` (monorepo only) | Two Anvil chains, ids 31337 and 10, and an Alto bundler for each | One account at the same address on both chains, its deployment through Slice's Staker, and an app grant's UserOperation; device passkeys that install themselves on each chain from one approval and bring it to the account's target; and the relay's transactions, a one-prompt stop among them, for an account that holds no ETH on either |
+| `test:e2e:two-chain` (monorepo only) | Two Anvil chains, ids 31337 and 10, and an Alto bundler for each | One account at the same address on both chains, its deployment through Slice's Staker, and an app grant's UserOperation; device passkeys that install themselves on each chain from one approval and bring it to the account's target; and the relay's transactions, a one-prompt stop among them, for an account that holds no ETH on either; then accounts that pay for their own changes, with no chain sponsored: a paid stop on both chains, and one batch of two accounts' stops whose dry run leaves out a change whose call reverts |
 | `test:fork` (monorepo only) | One Anvil fork of Base and an Alto bundler | The Kernel passkey suite against Base's state |
 
 Two chains are needed because the subject is what happens across chains: one

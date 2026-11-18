@@ -44,6 +44,7 @@ import type {
   SliceWalletAccountCreation,
   SliceWalletAccountState,
   SliceWalletAccountStateKey,
+  SliceWalletAccountStateWithoutDigest,
   SliceWalletRotationEntry
 } from "../types/rotation"
 import {
@@ -967,7 +968,7 @@ export const getSliceWalletAccountStateWithoutCode = ({
 }: {
   chainId: number
   scope: SliceWalletAccountChangeScope
-}): Omit<SliceWalletAccountState, "digest"> => {
+}): SliceWalletAccountStateWithoutDigest => {
   const installNonceKeys = scope.installNonceKeys ?? []
   return {
     chainId,

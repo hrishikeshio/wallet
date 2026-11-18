@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { createSliceWalletRelayNode } from "./node"
+import { getSliceWalletExecutionSafetyEnvelope } from "../executionSafety"
+import type { SliceWalletRelayNode } from "../types/relay"
+import type { SliceWalletRpcValue } from "../types/rpc"
+import { createSliceWalletRelayNode, readSliceWalletRelayFees } from "./node"
 
 /** A node whose HTTP answers come from `answer`, each request written down. */
 const nodeAnswering = (answer: () => Response) => {
@@ -98,5 +101,97 @@ describe("a relay node's answer", () => {
     expect(set).toHaveBeenCalledTimes(1)
     expect(cleared).toHaveBeenCalledWith(set.mock.results[0]?.value)
     expect(requests[0]?.signal?.aborted).toBe(false)
+  })
+})
+
+/** A node answering the two fee reads; every request written down. */
+const feeNode = ({
+  baseFees,
+  tip
+}: {
+  baseFees: SliceWalletRpcValue
+  tip: SliceWalletRpcValue | null
+}) => {
+  const requests: { method: string; params: readonly SliceWalletRpcValue[] }[] =
+    []
+  const node: SliceWalletRelayNode = {
+    request: async (method, params) => {
+      requests.push({ method, params })
+      if (method === "eth_feeHistory")
+        return { result: { baseFeePerGas: baseFees, oldestBlock: "0x10" } }
+      if (method === "eth_maxPriorityFeePerGas")
+        return tip === null ? { unreachable: true } : { result: tip }
+      throw new Error(`Unexpected ${method}.`)
+    }
+  }
+  return { node, requests }
+}
+
+describe("the relayer's fees on a chain", () => {
+  test("price the next block's base fee, the second of one block's history, and the node's tip", async () => {
+    const { node, requests } = feeNode({
+      baseFees: ["0x64", "0xc8"],
+      tip: "0x5"
+    })
+    expect(await readSliceWalletRelayFees(node, 8453)).toEqual({
+      baseFeePerGas: 200n,
+      fees: { maxFeePerGas: 405n, maxPriorityFeePerGas: 5n },
+      status: "priced",
+      tip: 5n
+    })
+    expect(requests).toEqual([
+      { method: "eth_feeHistory", params: ["0x1", "latest", []] },
+      { method: "eth_maxPriorityFeePerGas", params: [] }
+    ])
+  })
+
+  test("cut the tip to the chain's cap, and answer the node's own", async () => {
+    const { maxPriorityFeePerGas } = getSliceWalletExecutionSafetyEnvelope(8453)
+    const tip = maxPriorityFeePerGas + 1n
+    const { node } = feeNode({
+      baseFees: ["0x1", "0x1"],
+      tip: `0x${tip.toString(16)}`
+    })
+    expect(await readSliceWalletRelayFees(node, 8453)).toEqual({
+      baseFeePerGas: 1n,
+      fees: {
+        maxFeePerGas: 2n + maxPriorityFeePerGas,
+        maxPriorityFeePerGas
+      },
+      status: "priced",
+      tip
+    })
+  })
+
+  test("are unreadable without both answers, or another history", async () => {
+    for (const answers of [
+      { baseFees: ["0x64", "0xc8"], tip: null },
+      { baseFees: ["0x64"], tip: "0x5" },
+      { baseFees: ["0x64", "0xc8", "0x12c"], tip: "0x5" },
+      { baseFees: ["0x64", "200"], tip: "0x5" },
+      { baseFees: null, tip: "0x5" },
+      { baseFees: ["0x64", "0xc8"], tip: "5" }
+    ])
+      expect(
+        await readSliceWalletRelayFees(feeNode(answers).node, 8453)
+      ).toEqual({ status: "unreadable" })
+  })
+
+  test("are above the cap where twice the base fee and the tip pass the chain's most", async () => {
+    const { maxFeePerGas } = getSliceWalletExecutionSafetyEnvelope(8453)
+    const baseFee = maxFeePerGas / 2n
+    const hex = (value: bigint) => `0x${value.toString(16)}`
+    expect(
+      await readSliceWalletRelayFees(
+        feeNode({ baseFees: ["0x1", hex(baseFee)], tip: "0x0" }).node,
+        8453
+      )
+    ).toMatchObject({ status: "priced" })
+    expect(
+      await readSliceWalletRelayFees(
+        feeNode({ baseFees: ["0x1", hex(baseFee)], tip: "0x1" }).node,
+        8453
+      )
+    ).toEqual({ status: "above_cap" })
   })
 })

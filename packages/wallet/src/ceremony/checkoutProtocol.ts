@@ -8,6 +8,7 @@ export {
 import {
   getSliceCheckoutSpendIntent,
   getSliceWalletChainManifest,
+  isKernelPermissionValidationNonce,
   isKernelRootValidationNonce,
   parseSliceWalletCheckoutLimits,
   type SliceWalletProtocolValue
@@ -169,11 +170,13 @@ export const parseSliceWalletCheckoutPrepared = (
     input.validUntil === undefined
       ? undefined
       : integerValue(input.validUntil, "Prepared checkout validity")
-  // A keyed payment pays the reviewed calls alone: no install, no upkeep,
-  // and no passkey.
+  const userOperation = userOperationValue(input.userOperation)
+  // Only a keyed payment has a validity: the key's own permission pays the
+  // reviewed calls alone, with no install, no upkeep and no passkey.
   if (
     validUntil !== undefined &&
     (validUntil <= 0 ||
+      !isKernelPermissionValidationNonce(userOperation.nonce) ||
       input.checkoutSession !== undefined ||
       input.accountCalls !== undefined ||
       input.devicePasskey !== undefined)
@@ -200,7 +203,7 @@ export const parseSliceWalletCheckoutPrepared = (
       : {
           checkoutSession: parseSliceWalletFrameSession(input.checkoutSession)
         }),
-    userOperation: userOperationValue(input.userOperation),
+    userOperation,
     version: 1
   }
 }

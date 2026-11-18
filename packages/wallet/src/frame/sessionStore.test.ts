@@ -562,5 +562,115 @@ describe("signer-frame session store", () => {
           .signerId
       ).toBe(replacement.keyPair.signerId)
     })
+
+    it("commits and deletes only the key the first store holds, never another document's", async () => {
+      const partition = new IDBFactory()
+      const firstPartyFactory = new IDBFactory()
+      const origin = "https://othersite.example"
+      // Each store holds a key of its own document, pending and committed.
+      const partitionKey = await checkoutKey()
+      const sharedKey = await checkoutKey()
+      await save(
+        createSliceWalletIndexedDbSessionStore(partition),
+        origin,
+        partitionKey
+      )
+      await save(
+        createSliceWalletIndexedDbSessionStore(firstPartyFactory),
+        origin,
+        sharedKey
+      )
+      const signerIn = async (factory: IDBFactory, pending = false) => {
+        const store = createSliceWalletIndexedDbSessionStore(factory)
+        const record = pending
+          ? await store.getPending(origin, sessionKey)
+          : await store.get(origin, sessionKey)
+        return record?.session.signerId ?? null
+      }
+      const frame = createSliceWalletIndexedDbSessionStore(partition, {
+        firstParty: async () => firstPartyFactory
+      })
+      // The first-party key is deleted; the partition's own stays.
+      await frame.delete(origin, sessionKey)
+      expect(await signerIn(firstPartyFactory)).toBeNull()
+      expect(await signerIn(partition)).toBe(partitionKey.keyPair.signerId)
+      expect((await frame.get(origin, sessionKey))?.session.signerId).toBe(
+        partitionKey.keyPair.signerId
+      )
+
+      // Two pending keys: the first-party one is committed alone.
+      const nextShared = await checkoutKey()
+      const nextPartition = await checkoutKey()
+      for (const [factory, key] of [
+        [firstPartyFactory, nextShared],
+        [partition, nextPartition]
+      ] as const)
+        await createSliceWalletIndexedDbSessionStore(factory).putPending({
+          appOrigin: origin,
+          privateKey: key.keyPair.privateKey,
+          session: key.session
+        })
+      expect(
+        (await frame.commitPending(origin, sessionKey)).session.signerId
+      ).toBe(nextShared.keyPair.signerId)
+      expect(await signerIn(firstPartyFactory)).toBe(
+        nextShared.keyPair.signerId
+      )
+      expect(await signerIn(partition)).toBe(partitionKey.keyPair.signerId)
+      expect(await signerIn(partition, true)).toBe(
+        nextPartition.keyPair.signerId
+      )
+      // Deleting the pending key leaves the partition's own pending key.
+      await createSliceWalletIndexedDbSessionStore(
+        firstPartyFactory
+      ).putPending({
+        appOrigin: origin,
+        privateKey: nextShared.keyPair.privateKey,
+        session: nextShared.session
+      })
+      await frame.deletePending(origin, sessionKey)
+      expect(await signerIn(firstPartyFactory, true)).toBeNull()
+      expect(await signerIn(partition, true)).toBe(
+        nextPartition.keyPair.signerId
+      )
+    })
+
+    it("reads a first-party store that fails as an empty one, in every operation", async () => {
+      const partition = new IDBFactory()
+      // Storage access granted, then every request to it refused.
+      const broken = Object.assign(new IDBFactory(), {
+        open: () => {
+          throw new Error("Storage access was revoked.")
+        }
+      })
+      const frame = createSliceWalletIndexedDbSessionStore(partition, {
+        firstParty: async () => broken
+      })
+      const origin = "https://othersite.example"
+      const key = await checkoutKey()
+      expect(await frame.get(origin, sessionKey)).toBeNull()
+      expect(await frame.getPending(origin, sessionKey)).toBeNull()
+      expect((await frame.getState(origin, sessionKey)).status).toBe("missing")
+      // Saved, committed and journaled in the partition all the same.
+      await save(frame, origin, key)
+      expect((await frame.get(origin, sessionKey))?.session.signerId).toBe(
+        key.keyPair.signerId
+      )
+      expect((await frame.getState(origin, sessionKey)).status).toBe(
+        "available"
+      )
+      expect(
+        (
+          await frame.updateCheckoutKey(sessionKey, {
+            checkoutKey: { walletPermissionId: "wallet-permission-1" },
+            pending: false,
+            signerId: key.keyPair.signerId
+          })
+        )?.checkoutKey
+      ).toEqual({ walletPermissionId: "wallet-permission-1" })
+      await frame.deletePending(origin, sessionKey)
+      await frame.delete(origin, sessionKey)
+      expect(await frame.get(origin, sessionKey)).toBeNull()
+    })
   })
 })

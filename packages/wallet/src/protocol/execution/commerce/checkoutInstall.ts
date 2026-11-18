@@ -131,7 +131,7 @@ export const getSliceCheckoutPermissionInstall = (
       publicKey,
       signerId
     }
-    const limitsHash = slice(timestamp.moduleData, 96)
+    const termsHash = slice(timestamp.moduleData, 96)
     const expected = encodeSliceWalletCheckoutPermissionInstallCall(session)
     const expectedDecoded = decodeFunctionData({
       abi: kernelAccountAbi,
@@ -142,7 +142,7 @@ export const getSliceCheckoutPermissionInstall = (
     if (typeof expectedBase === "bigint") return null
     const expectedPackages = expectedBase.map((item, index) =>
       index === 1
-        ? { ...item, moduleData: concat([item.moduleData, limitsHash]) }
+        ? { ...item, moduleData: concat([item.moduleData, termsHash]) }
         : item
     )
     if (
@@ -152,7 +152,7 @@ export const getSliceCheckoutPermissionInstall = (
       return null
     return {
       coSignerAddress,
-      limitsHash,
+      termsHash,
       permissionId,
       policy,
       publicKey,

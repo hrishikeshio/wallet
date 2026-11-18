@@ -42,8 +42,9 @@ import {
 } from "./protocol/execution/grant"
 import { walletExecutionPermissionExecutionScope } from "./protocol/executionPermission"
 import { formatSliceWalletExecutionGrantMessage } from "./protocol/frame/messages"
-import { kernelAccountAbi } from "./protocol/kernel/abi"
+import { kernelAccountAbi, kernelRootAbi } from "./protocol/kernel/abi"
 import { sliceWalletCurrentDeploymentProfileId } from "./protocol/kernel/deploymentProfiles"
+import { getKernelValidatorValidationId } from "./protocol/kernel/permissionState"
 import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import { buildSliceWalletPermissionEnableTypedData } from "./protocol/permission"
 import { getWalletPermissionId } from "./protocol/policy"
@@ -120,7 +121,19 @@ const answerCall = (state: ChainState, to: Address, data: Hex): Hex => {
     })
   }
   if (state.deployed && isAddressEqual(to, state.account)) {
-    const call = decodeFunctionData({ abi: kernelAccountAbi, data })
+    const call = decodeFunctionData({
+      abi: [...kernelAccountAbi, ...kernelRootAbi],
+      data
+    })
+    // Kernel's root is WeightedValidator.
+    if (call.functionName === "root")
+      return encodeFunctionResult({
+        abi: kernelRootAbi,
+        functionName: "root",
+        result: getKernelValidatorValidationId(
+          sliceWalletKernelAddresses.weightedValidator
+        )
+      })
     if (call.functionName === "nonce") {
       return encodeFunctionResult({
         abi: kernelAccountAbi,

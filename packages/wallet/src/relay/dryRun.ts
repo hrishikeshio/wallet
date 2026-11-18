@@ -1,4 +1,4 @@
-import { type Address, type Hex, toHex } from "viem"
+import type { Address, Hex } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
 import { getSliceWalletReplayableEntryPointHash } from "../rotation/operation"
 import type { SliceWalletPublicClient } from "../types/account"
@@ -10,54 +10,51 @@ import type {
 import type { SliceWalletReplayableUserOperation } from "../types/rotation"
 import {
   encodeSliceWalletHandleOps,
+  getSliceWalletRelayL1Gas,
   getSliceWalletRelayOperationBatchGas,
   getSliceWalletRelayWorth,
   readSliceWalletHandleOpsFailure,
   readSliceWalletUserOperationEvents
 } from "./batch"
-
-type SimulatedCall = {
-  error?: { data?: string }
-  gasUsed?: string
-  logs?: readonly { address: Address; data: Hex; topics: readonly Hex[] }[]
-  returnData?: Hex
-  status?: Hex
-}
+import { chargesSliceWalletRelayL1Gas } from "./dataFee"
+import {
+  readSliceWalletRelaySimulatedGas,
+  simulateSliceWalletRelayCalls
+} from "./simulateCalls"
 
 /**
- * A reverted call's revert bytes: its `returnData`, or, where a node
- * answers none there (Anvil and geth answer `0x`), its error's `data`.
+ * The gas a batch's `handleOps` is sent with: each operation's signed
+ * verification and call gas and EntryPoint's overhead, and on a chain that
+ * takes its data's cost on Ethereum out of the gas limit, `l1Gas` with room
+ * (`getSliceWalletRelayL1Gas`; 0 elsewhere). `batchGas` bounds the first
+ * part alone.
  */
-const readRevertData = ({ error, returnData }: SimulatedCall) =>
-  returnData !== undefined && returnData !== "0x"
-    ? returnData
-    : error?.data !== undefined && /^0x[0-9a-f]*$/i.test(error.data)
-      ? (error.data as Hex)
-      : undefined
-
-/**
- * The gas a batch's `handleOps` is sent with, and simulated with: each
- * operation's signed verification and call gas and EntryPoint's overhead.
- */
-export const getSliceWalletRelayBatchGasLimit = (
+export const getSliceWalletRelayBatchGasLimit = ({
+  l1Gas,
+  userOperations
+}: {
+  /** The chain's gas for the batch's data (`readSliceWalletRelayDataFee`). */
+  l1Gas: bigint
   userOperations: readonly SliceWalletReplayableUserOperation[]
-) =>
+}) =>
   userOperations.reduce(
     (sum, userOperation) =>
       sum + getSliceWalletRelayOperationBatchGas(userOperation),
-    0n
+    getSliceWalletRelayL1Gas(l1Gas)
   )
 
 /**
  * One `handleOps` of `userOperations` run on the chain as it stands, as the
- * transaction a node would run, without sending it: one `eth_simulateV1` at
- * `latest`, from `beneficiary` (EntryPoint takes `handleOps` from no
- * contract), with no validation of fees or balance. Answers the gas the
- * transaction used and each operation's `UserOperationEvent`, or, when it
- * reverted, the operation EntryPoint refused (`readSliceWalletHandleOpsFailure`;
- * null for a revert that names none).
+ * transaction a node would run, without sending it
+ * (`simulateSliceWalletRelayCalls`, from `beneficiary`: EntryPoint takes
+ * `handleOps` from no contract), with the gas it executes with once mined.
+ * Answers the gas the transaction used and each operation's
+ * `UserOperationEvent`, or, when it reverted, the operation EntryPoint
+ * refused (`readSliceWalletHandleOpsFailure`; null for a revert that names
+ * none). A reverted call's bytes are its `returnData`, or, where a node
+ * answers none there (Anvil and geth answer `0x`), its error's `data`.
  */
-export const simulateSliceWalletRelayBatch = async ({
+const simulateBatch = async ({
   beneficiary,
   chainId,
   client,
@@ -81,51 +78,38 @@ export const simulateSliceWalletRelayBatch = async ({
     chainId,
     userOperations
   })
-  const request = client.request as (parameters: {
-    method: "eth_simulateV1"
-    params: readonly unknown[]
-  }) => Promise<unknown>
-  const blocks = (await request({
-    method: "eth_simulateV1",
-    params: [
+  const [result] = await simulateSliceWalletRelayCalls({
+    calls: [
       {
-        blockStateCalls: [
-          {
-            calls: [
-              {
-                data,
-                from: beneficiary,
-                gas: toHex(getSliceWalletRelayBatchGasLimit(userOperations)),
-                to: entryPoint09Address
-              }
-            ]
-          }
-        ],
-        validation: false
-      },
-      "latest"
-    ]
-  })) as readonly { calls?: readonly SimulatedCall[] }[] | null
-  const [result] = blocks?.[0]?.calls ?? []
-  if (blocks?.length !== 1 || result === undefined)
+        data,
+        from: beneficiary,
+        gas: getSliceWalletRelayBatchGasLimit({ l1Gas: 0n, userOperations }),
+        to: entryPoint09Address
+      }
+    ],
+    chainId,
+    client
+  })
+  if (result === undefined)
     throw new Error(`Chain ${chainId} answered another simulation.`)
   if (result.status !== "0x1") {
-    const revert = readRevertData(result)
+    const revert =
+      result.returnData !== undefined && result.returnData !== "0x"
+        ? result.returnData
+        : result.error?.data !== undefined &&
+            /^0x[0-9a-f]*$/i.test(result.error.data)
+          ? result.error.data
+          : undefined
     return {
       failure:
         revert === undefined ? null : readSliceWalletHandleOpsFailure(revert),
       ok: false
     }
   }
-  if (
-    typeof result.gasUsed !== "string" ||
-    !/^0x[0-9a-f]+$/i.test(result.gasUsed)
-  )
-    throw new Error(`Chain ${chainId} answered a call without its gas.`)
   return {
     data,
     events: readSliceWalletUserOperationEvents(result.logs ?? []),
-    gasUsed: BigInt(result.gasUsed),
+    gasUsed: readSliceWalletRelaySimulatedGas(chainId, result),
     ok: true
   }
 }
@@ -139,7 +123,8 @@ type DryRunOperation = {
 
 /**
  * The batch the relayer may sign, from the operations it was cut with, by
- * running it before anything is signed (`simulateSliceWalletRelayBatch`):
+ * running it before anything is signed, with the gas it executes with once
+ * mined:
  *
  * - an operation EntryPoint refuses (`FailedOp`) leaves the batch with its
  *   AA code, and the rest run again;
@@ -147,14 +132,21 @@ type DryRunOperation = {
  *   account would pay for nothing;
  * - with `price`, a batch of operations that pay the relayer back is kept
  *   only while their repayments cover its cost (`getSliceWalletRelayWorth`,
- *   with `readDataFee` for the chain's fee for its data): until they do, the
- *   operation repaying least for each gas unit leaves (`fee_below_cost`).
+ *   with `readDataFee`'s fee for its data): until they do, the operation
+ *   repaying least for each gas unit leaves (`fee_below_cost`).
  *
  * A batch that reverts naming no operation runs its head alone, the rest
  * left for the next batch (neither kept nor dropped); a head that reverts
  * alone, or an operation that ran with no event, leaves as
- * `validation_failed`. At most two runs for each operation. Throws only for
- * a node that doesn't answer: nothing is signed then.
+ * `validation_failed`. Every run that sends nothing leaves the batch at
+ * least one operation shorter, so it runs at most once for each operation.
+ *
+ * The batch kept is answered with the gas limit it is sent with
+ * (`getSliceWalletRelayBatchGasLimit`): `readDataFee` is asked for its
+ * data's gas where the chain takes it out of the gas limit
+ * (`chargesSliceWalletRelayL1Gas`), once a run, and its answer serves the
+ * worth check too. Throws only for a node that doesn't answer: nothing is
+ * signed then.
  */
 export const dryRunSliceWalletRelayBatch = async <
   Operation extends DryRunOperation
@@ -164,7 +156,7 @@ export const dryRunSliceWalletRelayBatch = async <
   client,
   operations,
   price,
-  readDataFee = async () => 0n
+  readDataFee = async () => ({ feeWei: 0n, l1Gas: 0n })
 }: {
   beneficiary: Address
   chainId: number
@@ -176,11 +168,13 @@ export const dryRunSliceWalletRelayBatch = async <
     maxFeePerGas: bigint
     maxPriorityFeePerGas: bigint
   }
-  /** The chain's fee for a transaction of these call data. */
-  readDataFee?: (data: Hex) => Promise<bigint>
+  /** The chain's fee and gas for a transaction of these call data. */
+  readDataFee?: (data: Hex) => Promise<{ feeWei: bigint; l1Gas: bigint }>
 }): Promise<{
   data: Hex | null
   dropped: { operation: Operation; refusal: SliceWalletRelayBatchRefusal }[]
+  /** The gas limit the batch is sent with; 0 when nothing is kept. */
+  gasLimit: bigint
   gasUsed: bigint
   kept: { event: SliceWalletUserOperationEvent; operation: Operation }[]
   worth: SliceWalletRelayWorth | null
@@ -190,9 +184,9 @@ export const dryRunSliceWalletRelayBatch = async <
     refusal: SliceWalletRelayBatchRefusal
   }[] = []
   let current = [...operations]
-  for (let run = 0; run <= 2 * operations.length; run += 1) {
+  for (let run = 0; run < operations.length; run += 1) {
     if (current.length === 0) break
-    const simulated = await simulateSliceWalletRelayBatch({
+    const simulated = await simulateBatch({
       beneficiary,
       chainId,
       client,
@@ -260,17 +254,25 @@ export const dryRunSliceWalletRelayBatch = async <
       )
       continue
     }
-    if (price === undefined || !current.every(({ repaid }) => repaid))
-      return {
-        data: simulated.data,
-        dropped,
-        gasUsed: simulated.gasUsed,
-        kept: accounted,
-        worth: null
-      }
+    const worthy = price !== undefined && current.every(({ repaid }) => repaid)
+    const dataFee =
+      worthy || chargesSliceWalletRelayL1Gas(chainId)
+        ? await readDataFee(simulated.data)
+        : { feeWei: 0n, l1Gas: 0n }
+    const sent = {
+      data: simulated.data,
+      dropped,
+      gasLimit: getSliceWalletRelayBatchGasLimit({
+        l1Gas: dataFee.l1Gas,
+        userOperations: current.map(({ userOperation }) => userOperation)
+      }),
+      gasUsed: simulated.gasUsed,
+      kept: accounted
+    }
+    if (!worthy) return { ...sent, worth: null }
     const worth = getSliceWalletRelayWorth({
       baseFeePerGas: price.baseFeePerGas,
-      dataFeeWei: await readDataFee(simulated.data),
+      dataFeeWei: dataFee.feeWei,
       operations: accounted.map(({ event, operation }) => ({
         actualGasUsed: event.actualGasUsed,
         maxFeePerGas: operation.userOperation.maxFeePerGas,
@@ -278,14 +280,7 @@ export const dryRunSliceWalletRelayBatch = async <
       })),
       transaction: { gasUsed: simulated.gasUsed, ...price }
     })
-    if (worth.covered)
-      return {
-        data: simulated.data,
-        dropped,
-        gasUsed: simulated.gasUsed,
-        kept: accounted,
-        worth
-      }
+    if (worth.covered) return { ...sent, worth }
     // The operation repaying least for each gas unit it was charged; the
     // later one on a tie.
     let lowest = 0
@@ -305,5 +300,12 @@ export const dryRunSliceWalletRelayBatch = async <
     dropped.push({ operation: leaving, refusal: { reason: "fee_below_cost" } })
     current = current.filter((operation) => operation !== leaving)
   }
-  return { data: null, dropped, gasUsed: 0n, kept: [], worth: null }
+  return {
+    data: null,
+    dropped,
+    gasLimit: 0n,
+    gasUsed: 0n,
+    kept: [],
+    worth: null
+  }
 }

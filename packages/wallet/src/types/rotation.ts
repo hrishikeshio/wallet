@@ -230,3 +230,13 @@ export type SliceWalletAccountState = {
     validationId: Hex | null
   }
 }
+
+/**
+ * An account's state on one chain without its digest: what the target's
+ * rules read, and what is known of an account with no code there without a
+ * read (`getSliceWalletAccountStateWithoutCode`).
+ */
+export type SliceWalletAccountStateWithoutDigest = Omit<
+  SliceWalletAccountState,
+  "digest"
+>

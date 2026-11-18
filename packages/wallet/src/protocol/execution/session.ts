@@ -7,7 +7,7 @@ import {
 } from "../policy"
 import type { SliceWalletExecutionSessionDescriptor } from "../types/commerce"
 import type { SliceWalletFrameSession } from "../types/frame"
-import { getSliceWalletCheckoutGrantTermsHash } from "./checkoutLimits"
+import { normalizeSliceWalletCheckoutGrant } from "./checkoutLimits"
 
 export const serializeSliceWalletExecutionSessionDescriptor = (
   session: SliceWalletFrameSession,
@@ -34,18 +34,16 @@ export const parseSliceWalletExecutionSessionDescriptor = (
   descriptor: SliceWalletExecutionSessionDescriptor
 ): SliceWalletFrameSession => {
   const policy = parseSerializedWalletPolicyDescriptor(descriptor.policy)
-  // Limits come with their terms' version, or the held terms' hash does; a
-  // connection's key has neither, and its own allowance.
-  if (
-    descriptor.checkout !== undefined &&
-    (getSliceWalletCheckoutGrantTermsHash(descriptor.checkout) === null
-      ? descriptor.checkout.termsVersion !== undefined ||
-        descriptor.checkout.termsSalt !== undefined ||
-        descriptor.checkout.allowanceUsdMicros === undefined
-      : descriptor.checkout.termsHash !== undefined &&
-        descriptor.checkout.allowanceUsdMicros !== undefined)
-  )
+  // The checkout grant in its one canonical form, as a session is made with.
+  let checkout: SliceWalletFrameSession["checkout"]
+  try {
+    checkout =
+      descriptor.checkout === undefined
+        ? undefined
+        : normalizeSliceWalletCheckoutGrant(descriptor.checkout)
+  } catch {
     throw new Error("Slice wallet predecessor descriptor is invalid.")
+  }
   if (
     !isAddress(descriptor.account) ||
     !Number.isSafeInteger(descriptor.chainId) ||
@@ -67,21 +65,15 @@ export const parseSliceWalletExecutionSessionDescriptor = (
       descriptor.signerId.toLowerCase() ||
     getWalletPermissionId(policy, descriptor.signerId).toLowerCase() !==
       descriptor.permissionId.toLowerCase() ||
-    (descriptor.grantKind === "checkout") !==
-      (descriptor.checkout !== undefined) ||
-    (descriptor.checkout !== undefined &&
-      ((descriptor.checkout.allowanceUsdMicros !== undefined &&
-        !/^\d+$/.test(descriptor.checkout.allowanceUsdMicros)) ||
-        !isAddress(descriptor.checkout.coSignerAddress)))
+    (descriptor.grantKind === "checkout") !== (checkout !== undefined) ||
+    (checkout !== undefined && !isAddress(checkout.coSignerAddress))
   ) {
     throw new Error("Slice wallet predecessor descriptor is invalid.")
   }
   return {
     account: descriptor.account,
     chainId: descriptor.chainId,
-    ...(descriptor.checkout === undefined
-      ? {}
-      : { checkout: descriptor.checkout }),
+    ...(checkout === undefined ? {} : { checkout }),
     expiresAt: descriptor.expiresAt,
     grantKind: descriptor.grantKind,
     permissionId: descriptor.permissionId,

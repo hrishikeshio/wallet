@@ -15,6 +15,7 @@ import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/Wei
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
+import {SOLADY_P256_VERIFIER} from "../utils/P256VerifierEtcher.sol";
 import {SOLADY_P256_VERIFIER_CODE} from "./SoladyP256VerifierCode.sol";
 
 interface IKernelV4Change {
@@ -64,17 +65,20 @@ contract AccountChangeGasTest is KernelV4Harness {
     uint256 private constant TIP = 0.01 gwei;
     /// @dev Slice's margin: the operation's priority fee is the tip and 15% of the expected price.
     uint256 private constant MARGIN_PERCENT = 15;
-    address private constant SOLADY_P256_VERIFIER = 0x000000000000D01eA45F9eFD5c54f037Fa57Ea1a;
     bool private constant ROOT = false;
     bool private constant DEVICE = true;
 
-    /// @dev The SDK's budgets (`sliceWalletAccountChangeGas`).
+    /// @dev The SDK's budgets (`sliceWalletAccountChangeGas`, copied from
+    ///      packages/slicekit-wallet/src/rotation/estimate.ts).
     uint256 private constant VERIFICATION_PRECOMPILE = 170_000;
     uint256 private constant VERIFICATION_SOLIDITY = 385_000;
-    /// @dev The relay's cap on an operation's call gas (`sliceWalletRelayLimits.operation`).
-    uint256 private constant RELAY_CALL_GAS_CAP = 1_000_000;
+    /// @dev The relay's cap on the call gas of an operation the account pays for
+    ///      (`sliceWalletRelayLimits.operation.callGasLimit`, copied from
+    ///      packages/slicekit-wallet/src/relay/limits.ts).
+    uint256 private constant RELAY_CALL_GAS_CAP = 1_300_000;
     /// @dev What `preVerificationGas` covers besides an operation's bytes, and each byte
-    ///      (`sliceWalletRelayLimits.preVerificationGas`).
+    ///      (`sliceWalletRelayLimits.preVerificationGas`, copied from
+    ///      packages/slicekit-wallet/src/relay/limits.ts).
     uint256 private constant PRE_VERIFICATION_FIXED = 85_000;
     uint256 private constant PRE_VERIFICATION_PER_BYTE = 20;
 
@@ -148,7 +152,7 @@ contract AccountChangeGasTest is KernelV4Harness {
 
     /// @dev Each kind of call a change makes, alone in an operation the main passkey signs. A
     ///      recovery method's install is by far the heaviest, and grows with its guardians: with
-    ///      16, it and the target's markers need more call gas than the relay lets an operation
+    ///      16, it and the target's markers still fit the call gas the relay lets an operation
     ///      ask for.
     function testWhatEachCallCosts() public {
         string[8] memory names = [
@@ -167,7 +171,7 @@ contract AccountChangeGasTest is KernelV4Harness {
             (, costs[kind],) = _limits(_batch(targets, data), ROOT, true);
             console2.log(names[kind], costs[kind]);
         }
-        assertGt(costs[1] + costs[6], RELAY_CALL_GAS_CAP);
+        assertLe(costs[1] + costs[6], RELAY_CALL_GAS_CAP);
     }
 
     // ==================== Repayment ====================
@@ -332,8 +336,8 @@ contract AccountChangeGasTest is KernelV4Harness {
     /// @dev The heaviest mix of calls a change of `count` calls makes:
     ///      - 1: a device's own install of a passkey it adds;
     ///      - 2: that install and the burn of the install key it took;
-    ///      - 3 to 5: turning recovery on with 8 guardians and the target's two markers, and up to
-    ///        two burns of a stopped request;
+    ///      - 3 to 5: turning recovery on with 16 guardians (`MAX_GUARDIANS`) and the target's two
+    ///        markers, and up to two burns of a stopped request;
     ///      - 6 to 10: changing recovery from 16 guardians to 4: the old method's three uninstalls,
     ///        the new one's install and the markers, and up to four burns.
     function _shape(uint256 count) private view returns (bytes memory) {
@@ -343,7 +347,7 @@ contract AccountChangeGasTest is KernelV4Harness {
         if (count <= 2) {
             next = _append(targets, data, next, 7, 1);
         } else if (count <= 5) {
-            next = _append(targets, data, next, 0, 8);
+            next = _append(targets, data, next, 0, MAX_GUARDIANS);
         } else {
             next = _append(targets, data, next, 2, 1);
             next = _append(targets, data, next, 0, 4);

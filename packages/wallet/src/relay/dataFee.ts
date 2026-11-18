@@ -34,13 +34,26 @@ const call = async (client: SliceWalletPublicClient, to: Address, data: Hex) =>
   client.request({ method: "eth_call", params: [{ data, to }, "latest"] })
 
 /**
+ * Whether a chain takes the cost of a transaction's data on Ethereum as gas,
+ * out of the transaction's gas limit, before it runs (Arbitrum): a gas limit
+ * there needs that gas on top of what it executes.
+ */
+export const chargesSliceWalletRelayL1Gas = (chainId: number) =>
+  dataFeeKindOf(chainId) === "arbitrum"
+
+/**
  * The fee a chain charges the relayer for a `handleOps` transaction's data,
- * beside its gas, in wei: one `eth_call` of the chain's own price.
+ * beside what it executes, in wei (`feeWei`), and the gas the chain takes
+ * for it out of the transaction's gas limit (`l1Gas`): one `eth_call` of the
+ * chain's own price.
  *
  * - OP Stack (Base, OP Mainnet): `GasPriceOracle.getL1FeeUpperBound`, the
- *   most the transaction's data can cost on Ethereum;
+ *   most the transaction's data can cost on Ethereum, charged apart from
+ *   the gas limit (`l1Gas` 0);
  * - Arbitrum: `NodeInterface.gasEstimateL1Component` for a call of these
- *   data to EntryPoint, its gas for Ethereum at the chain's base fee;
+ *   data to EntryPoint: the chain's gas for them on Ethereum (`l1Gas`),
+ *   charged at the chain's base fee. A receipt's `gasUsed` there includes
+ *   it, and a simulation's (`eth_simulateV1` at a base fee of 0) does not;
  * - Ethereum and the local chain: none, and nothing is read.
  */
 export const readSliceWalletRelayDataFee = async ({
@@ -51,23 +64,26 @@ export const readSliceWalletRelayDataFee = async ({
   chainId: number
   client: SliceWalletPublicClient
   data: Hex
-}): Promise<bigint> => {
+}): Promise<{ feeWei: bigint; l1Gas: bigint }> => {
   const kind = dataFeeKindOf(chainId)
-  if (kind === null) return 0n
+  if (kind === null) return { feeWei: 0n, l1Gas: 0n }
   if (kind === "op-stack")
-    return decodeFunctionResult({
-      abi: dataFeeAbi,
-      data: await call(
-        client,
-        gasPriceOracle,
-        encodeFunctionData({
-          abi: dataFeeAbi,
-          args: [BigInt(size(data))],
-          functionName: "getL1FeeUpperBound"
-        })
-      ),
-      functionName: "getL1FeeUpperBound"
-    })
+    return {
+      feeWei: decodeFunctionResult({
+        abi: dataFeeAbi,
+        data: await call(
+          client,
+          gasPriceOracle,
+          encodeFunctionData({
+            abi: dataFeeAbi,
+            args: [BigInt(size(data))],
+            functionName: "getL1FeeUpperBound"
+          })
+        ),
+        functionName: "getL1FeeUpperBound"
+      }),
+      l1Gas: 0n
+    }
   const [gasEstimateForL1, baseFee] = decodeFunctionResult({
     abi: dataFeeAbi,
     data: await call(
@@ -81,7 +97,7 @@ export const readSliceWalletRelayDataFee = async ({
     ),
     functionName: "gasEstimateL1Component"
   })
-  return gasEstimateForL1 * baseFee
+  return { feeWei: gasEstimateForL1 * baseFee, l1Gas: gasEstimateForL1 }
 }
 
 /** The bytes a data-fee rate is read for: about one operation's. */
@@ -105,10 +121,10 @@ export const readSliceWalletRelayDataFeePerByte = async ({
   const words = Array.from({ length: sampleBytes / 32 }, (_, index) =>
     keccak256(toHex(index, { size: 32 })).slice(2)
   )
-  const fee = await readSliceWalletRelayDataFee({
+  const { feeWei } = await readSliceWalletRelayDataFee({
     chainId,
     client,
     data: `0x${words.join("")}`
   })
-  return (fee + BigInt(sampleBytes) - 1n) / BigInt(sampleBytes)
+  return (feeWei + BigInt(sampleBytes) - 1n) / BigInt(sampleBytes)
 }

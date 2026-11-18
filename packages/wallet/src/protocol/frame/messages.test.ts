@@ -110,6 +110,52 @@ Expires At: 2026-06-27T20:26:40.000Z
 Nonce: 0x3333333333333333333333333333333333333333333333333333333333333333`)
   })
 
+  test("signs a key made under the account's held terms by their version and hash, with no amounts", () => {
+    const termsHash = `0x${"cd".repeat(32)}` as const
+    const session = createSession({
+      checkout: { coSignerAddress, termsHash, termsVersion: 4 },
+      grantKind: "checkout",
+      policy: checkoutPolicy
+    })
+    expect(
+      formatSliceWalletExecutionGrantMessage({
+        appOrigin: "https://shop.example",
+        expiresAt,
+        nonce,
+        scopes: ["wallet_execution"],
+        session
+      })
+    ).toBe(`Slice Wallet Execution Grant
+
+Authorize this origin to use the constrained wallet permission shown above.
+
+Version: 1
+Origin: https://shop.example
+Account: 0x1000000000000000000000000000000000000001
+Chain ID: 8453
+Grant Kind: checkout
+Signer Scheme: p256
+Signer ID: 0xd3a9f047ad43d7e2e4e7e491f1fe2e657a2651b6
+Public Key Hash: 0x0d08d3191a4c30523fbf7976d0e394810ed6857e564a12c873cb0e1123118bca
+${permissionLines(checkoutPolicy)}
+Policy Co-signer: 0x2000000000000000000000000000000000000002
+Terms Version: 4
+Terms Hash: 0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+Scopes: wallet_execution
+Expires At: 2026-06-27T20:26:40.000Z
+Nonce: 0x3333333333333333333333333333333333333333333333333333333333333333`)
+    // A commitment names its version.
+    expect(() =>
+      formatSliceWalletExecutionGrantMessage({
+        appOrigin: "https://shop.example",
+        expiresAt,
+        nonce,
+        scopes: ["wallet_execution"],
+        session: { ...session, checkout: { coSignerAddress, termsHash } }
+      })
+    ).toThrow("metadata is incomplete")
+  })
+
   test("signs a connection-scoped checkout grant without a daily limit", () => {
     expect(
       formatSliceWalletExecutionGrantMessage({

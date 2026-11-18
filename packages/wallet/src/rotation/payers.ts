@@ -246,10 +246,11 @@ export const createSliceWalletEoaRotationPayer = ({
           ]
         })
       } catch (error) {
-        const failure =
-          error instanceof Error
-            ? readSliceWalletHandleOpsFailure(revertDataOf(error) ?? "0x")
-            : null
+        // Only a revert is EntryPoint's refusal: a node that didn't answer
+        // says nothing of the operation, and the error stands as it is.
+        const revert = error instanceof Error ? revertDataOf(error) : null
+        if (revert === null) throw error
+        const failure = readSliceWalletHandleOpsFailure(revert)
         throw new SliceWalletRotationPayerRefusalError(
           failure === null
             ? `EntryPoint would refuse the operation on chain ${chainId}.`

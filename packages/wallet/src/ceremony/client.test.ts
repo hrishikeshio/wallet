@@ -186,7 +186,12 @@ describe("authorizeSliceWalletSession", () => {
         checkout: {
           ...session.checkout,
           allowanceUsdMicros: "250000000",
-          limits: { monthlyUsdMicros: "250000000", dailyUsdMicros: "100000000" }
+          limits: {
+            monthlyUsdMicros: "250000000",
+            dailyUsdMicros: "100000000"
+          },
+          termsSalt: `0x${"ab".repeat(32)}` as const,
+          termsVersion: 1
         }
       }
     }

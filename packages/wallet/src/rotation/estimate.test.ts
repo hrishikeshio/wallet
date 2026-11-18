@@ -18,17 +18,28 @@ describe("an account change's gas", () => {
     expect(() =>
       getSliceWalletAccountChangeGas({ callCount: 1.5, chainId: 8453 })
     ).toThrow()
-    const budgets = Array.from(
-      { length: maxAcceptedSliceCallsPerBatch },
-      (_, index) =>
-        getSliceWalletAccountChangeGas({ callCount: index + 1, chainId: 8453 })
-    )
-    for (const [index, budget] of budgets.entries()) {
-      const before = budgets[index - 1]
-      if (before !== undefined)
-        expect(budget.callGasLimit).toBeGreaterThanOrEqual(before.callGasLimit)
-      // The same verification whatever the calls.
-      expect(budget.verificationGasLimit).toBe(budgets[0]?.verificationGasLimit)
+    expect(maxAcceptedSliceCallsPerBatch).toBe(10)
+    // `AccountChangeGas.t.sol` checks each covers what it measures: one
+    // call, a device's install of a passkey; two, that and a burn; three or
+    // more, the relay's cap, which a recovery method's install of sixteen
+    // guardians and the target's markers fit.
+    const callGas: bigint[] = [
+      245_000n,
+      270_000n,
+      ...Array.from({ length: 8 }, () => 1_300_000n)
+    ]
+    const verification: [chainId: number, verificationGasLimit: bigint][] = [
+      [8453, 170_000n],
+      [31_337, 385_000n]
+    ]
+    for (const [chainId, verificationGasLimit] of verification) {
+      const budgets: { callGasLimit: bigint; verificationGasLimit: bigint }[] =
+        Array.from({ length: maxAcceptedSliceCallsPerBatch }, (_, index) =>
+          getSliceWalletAccountChangeGas({ callCount: index + 1, chainId })
+        )
+      expect(budgets).toEqual(
+        callGas.map((callGasLimit) => ({ callGasLimit, verificationGasLimit }))
+      )
     }
   })
 

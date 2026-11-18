@@ -34,7 +34,7 @@ export type SliceCheckoutPermissionInstall = Pick<
 > & {
   coSignerAddress: Address
   /** The terms the install commits to: `hashSliceWalletCheckoutTerms`. */
-  limitsHash: Hex
+  termsHash: Hex
   /** The only tokens the key may approve; absent, it may approve any token. */
   tokenAddresses?: readonly Address[]
 }

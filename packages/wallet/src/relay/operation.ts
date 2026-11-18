@@ -28,6 +28,7 @@ import type {
   SliceWalletRelayOperationRequest,
   SliceWalletRelayPasskey
 } from "../types/relay"
+import { getSliceWalletRelayOperationBatchGas } from "./batch"
 import { isSliceWalletRelayFeeWithinCaps } from "./fees"
 import { sliceWalletRelayLimits } from "./limits"
 import {
@@ -181,7 +182,9 @@ export const readSliceWalletRelayTargetOperation = ({
  * 2. its sender is the account (`not_account_operation`);
  * 3. its fees are within the caps of every chain it names, its priority
  *    fee no more than its most (`fee_above_cap`);
- * 4. its signed gas limits are within the relay's (`gas_above_cap`);
+ * 4. its signed gas limits are within the relay's, and what its
+ *    transaction executes with them (`getSliceWalletRelayOperationBatchGas`)
+ *    within `transactionGas` (`gas_above_cap`);
  * 5. it is a kind the relayer sends, each on keys of its own and read by
  *    a predicate of its own; anything else is `not_admitted`:
  *    - with a fee, a change the account pays for (`change`): on a change's
@@ -274,7 +277,10 @@ export const parseSliceWalletRelayOperation = ({
       (paid ? limits.verificationGasLimit : signedGas.verificationGasLimit) ||
     userOperation.callGasLimit >
       (paid ? limits.callGasLimit : signedGas.callGasLimit) ||
-    userOperation.preVerificationGas > limits.preVerificationGas
+    userOperation.preVerificationGas > limits.preVerificationGas ||
+    // Sent alone, its transaction executes with no more than any other.
+    getSliceWalletRelayOperationBatchGas(userOperation) >
+      sliceWalletRelayLimits.transactionGas
   )
     return refuse("gas_above_cap")
   // Each kind the relayer sends runs on keys of its own and is read on its
@@ -282,8 +288,8 @@ export const parseSliceWalletRelayOperation = ({
   // the kinds share.
   const readKind = ():
     | { kind: "change" }
-    | ReturnType<typeof readSliceWalletRelayTargetOperation>
-    | ReturnType<typeof readSliceWalletRelayStopOperation>
+    | NonNullable<ReturnType<typeof readSliceWalletRelayTargetOperation>>
+    | NonNullable<ReturnType<typeof readSliceWalletRelayStopOperation>>
     | { refused: SliceWalletRelayOperationRefusal } => {
     if (isSliceWalletRelayChangeNonce(userOperation.nonce)) {
       const policed = {
@@ -326,7 +332,6 @@ export const parseSliceWalletRelayOperation = ({
     return refuse("not_admitted")
   }
   const kind = readKind()
-  if (kind === null) return refuse("not_admitted")
   if ("refused" in kind) return { refused: kind.refused }
 
   const held = passkeys.find(({ credential }) =>

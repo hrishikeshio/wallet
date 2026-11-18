@@ -83,7 +83,7 @@ describe("checkout permission install recognition", () => {
     expect(intent?.nativeValue).toBe(10n)
     expect(intent?.permissionInstall).toEqual({
       coSignerAddress: coSigner,
-      limitsHash: hashSliceWalletCheckoutTerms({ ...limits, ...terms }),
+      termsHash: hashSliceWalletCheckoutTerms({ ...limits, ...terms }),
       permissionId: session.permissionId,
       policy,
       publicKey,
@@ -166,7 +166,7 @@ describe("checkout permission install recognition", () => {
       8453,
       account
     )
-    expect(intent?.permissionInstall?.limitsHash).toBe(
+    expect(intent?.permissionInstall?.termsHash).toBe(
       hashSliceWalletCheckoutTerms({ ...limits, ...terms })
     )
     expect(limitedInstall.data).not.toBe(
