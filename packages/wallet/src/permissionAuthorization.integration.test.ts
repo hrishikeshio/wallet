@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concat,
@@ -42,8 +43,7 @@ import {
   decodeSliceWalletPasskeyApproval,
   getSliceWalletRootApprovalHash,
   getSliceWalletRootConfigurationHash,
-  sliceWalletRootCreationSalt,
-  sliceWalletWeightedValidatorAbi
+  sliceWalletRootCreationSalt
 } from "./protocol/weightedRoot"
 import { createSliceWalletRegisteredKernelAccount } from "./rootValidator"
 import { signTestPasskeyApproval } from "./test/passkeyApproval"
@@ -65,20 +65,22 @@ const answerRootView = (
   { configuration, publicKey }: { configuration: Hex; publicKey: Hex }
 ) => {
   const view = decodeFunctionData({
-    abi: sliceWalletWeightedValidatorAbi,
+    abi: weightedValidatorAbi,
     data
   })
   const installed =
-    view.functionName !== "guardian" && isAddressEqual(view.args[0], account)
+    (view.functionName === "soleOwner" ||
+      view.functionName === "configurationHash") &&
+    isAddressEqual(view.args[0], account)
   if (view.functionName === "soleOwner")
     return encodeFunctionResult({
-      abi: sliceWalletWeightedValidatorAbi,
+      abi: weightedValidatorAbi,
       functionName: "soleOwner",
       result: installed ? getSliceWalletP256SignerId(publicKey) : zeroAddress
     })
   if (view.functionName === "configurationHash")
     return encodeFunctionResult({
-      abi: sliceWalletWeightedValidatorAbi,
+      abi: weightedValidatorAbi,
       functionName: "configurationHash",
       result: installed ? configuration : zeroHash
     })

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test"
+import { iEntryPointAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   createPublicClient,
@@ -21,11 +22,7 @@ import {
   getWalletPermissionId,
   serializeWalletPolicyDescriptor
 } from "../protocol/index"
-import {
-  decodeKernelNonce,
-  kernelAccountAbi,
-  kernelEntryPointNonceAbi
-} from "../protocol/kernel"
+import { decodeKernelNonce, kernelAccountAbi } from "../protocol/kernel"
 import { createDeviceChain } from "../test/deviceChain"
 import type {
   SliceWalletCeremonyBroker,
@@ -1718,7 +1715,7 @@ describe("generic grants at runtime", () => {
           }
           // EntryPoint getNonce(sender, key): the key's first operation.
           const { args } = decodeFunctionData({
-            abi: kernelEntryPointNonceAbi,
+            abi: iEntryPointAbi,
             data: call.data
           })
           return result(numberToHex((args[1] as bigint) << 64n, { size: 32 }))

@@ -48,25 +48,6 @@ export const kernelFactoryAbi = [
 ] as const
 
 /**
- * Slice's Erc6492BootstrapFactory: an account's creation through
- * KernelFactory, then one call to the account. It is called with its
- * calldata compressed, in an ERC-6492 signature's preparation.
- */
-export const kernelErc6492BootstrapFactoryAbi = [
-  {
-    inputs: [
-      kernelInstallAbiParameter,
-      { name: "nonce", type: "uint256" },
-      { name: "data", type: "bytes" }
-    ],
-    name: "deployAndCall",
-    outputs: [{ name: "account", type: "address" }],
-    stateMutability: "nonpayable",
-    type: "function"
-  }
-] as const
-
-/**
  * Kernel v4's install by the root's approval (c960b42): `signature` is the
  * root's over `InstallPackages(nonce, packages)`, under a domain without the
  * chain id when `replayable`. It checks no caller.
@@ -82,34 +63,6 @@ export const kernelInstallByApprovalAbi = [
     name: "installModule",
     outputs: [],
     stateMutability: "payable",
-    type: "function"
-  }
-] as const
-
-/** Upstream Kernel's Staker (c960b42), which Slice deploys with its own owner. */
-export const kernelStakerAbi = [
-  {
-    inputs: [
-      { name: "factory", type: "address" },
-      { name: "createData", type: "bytes" }
-    ],
-    name: "deployWithFactory",
-    outputs: [{ name: "", type: "address" }],
-    stateMutability: "payable",
-    type: "function"
-  },
-  {
-    inputs: [{ name: "factory", type: "address" }],
-    name: "approved",
-    outputs: [{ name: "", type: "bool" }],
-    stateMutability: "view",
-    type: "function"
-  },
-  {
-    inputs: [],
-    name: "owner",
-    outputs: [{ name: "result", type: "address" }],
-    stateMutability: "view",
     type: "function"
   }
 ] as const
@@ -236,19 +189,6 @@ export const kernelValidatorLifecycleAbi = [
     name: "onUninstall",
     outputs: [],
     stateMutability: "payable",
-    type: "function"
-  }
-] as const
-
-export const kernelEntryPointNonceAbi = [
-  {
-    inputs: [
-      { name: "sender", type: "address" },
-      { name: "key", type: "uint192" }
-    ],
-    name: "getNonce",
-    outputs: [{ name: "nonce", type: "uint256" }],
-    stateMutability: "view",
     type: "function"
   }
 ] as const

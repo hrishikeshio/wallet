@@ -1,3 +1,4 @@
+import { iEntryPointAbi, webAuthnSignerAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concat,
@@ -25,7 +26,6 @@ import {
   getKernelValidatorValidationId,
   kernelEntryPoint
 } from "./protocol/kernel"
-import { sliceWalletWebAuthnSignerAbi } from "./protocol/permission"
 import type { SliceWalletRegisteredRootCredential } from "./protocol/types/account"
 import {
   getSliceWalletRootConfigurationHash,
@@ -44,11 +44,10 @@ import type {
 
 /**
  * The views one device state read calls on the account (Kernel v4's,
- * c960b42) and EntryPoint's nonces. WebAuthnSigner's and WeightedValidator's
- * records of the account are read through their own ABIs.
+ * c960b42). EntryPoint's nonces, and WebAuthnSigner's and WeightedValidator's
+ * records of the account, are read through their own ABIs.
  */
 const deviceStateAbi = parseAbi([
-  "function getNonce(address sender, uint192 key) view returns (uint256)",
   "function nonce(uint192 key) view returns (uint256)",
   "function root() view returns (bytes21)",
   "function validNonceFrom() view returns (uint64)",
@@ -111,7 +110,7 @@ export const readSliceWalletDeviceState = async ({
   const abi = deviceStateAbi
   const entryPointNonce = (enable: boolean) =>
     ({
-      abi,
+      abi: iEntryPointAbi,
       address: kernelEntryPoint.address,
       args: [
         account,
@@ -159,7 +158,7 @@ export const readSliceWalletDeviceState = async ({
       configurationRead,
       ownerRead,
       {
-        abi: sliceWalletWebAuthnSignerAbi,
+        abi: webAuthnSignerAbi,
         address: permission.signer.address,
         args: [pad(permission.id, { dir: "right", size: 32 }), account],
         functionName: "webAuthnSignerStorage"

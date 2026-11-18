@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, mock, spyOn } from "bun:test"
 import {
+  iEntryPointAbi,
+  timelockPolicyAbi,
+  weightedEcdsaSignerAbi,
+  weightedValidatorAbi
+} from "@slicekit/abi/wallet"
+import {
   type Address,
   bytesToHex,
   custom,
@@ -19,7 +25,6 @@ import {
   nonceManager,
   numberToHex,
   pad,
-  parseAbi,
   parseTransaction,
   recoverTransactionAddress,
   recoverTypedDataAddress,
@@ -52,14 +57,12 @@ import {
   sliceRecoveryTimelockDelaySec,
   sliceRecoveryTimelockExpirationSec,
   sliceWalletKernelAddresses,
-  sliceWalletTimelockPolicyAddress,
-  weightedEcdsaSignerAbi
+  sliceWalletTimelockPolicyAddress
 } from "../protocol/index"
 import {
   getKernelPermissionValidationId,
   getKernelReplayableRootNonceKey,
   getKernelUserOperationSigningHash,
-  kernelEntryPointNonceAbi,
   kernelValidationInfoAbi,
   kernelValidatorLifecycleAbi,
   resolveSliceWalletDeployment,
@@ -70,8 +73,7 @@ import { getSliceWalletP256SignerId } from "../protocol/p256Server"
 import {
   getSliceWalletRootApprovalHash,
   getSliceWalletRootConfigurationHash,
-  sliceWalletRootCreationSalt,
-  sliceWalletWeightedValidatorAbi
+  sliceWalletRootCreationSalt
 } from "../protocol/weightedRoot"
 import {
   attachSliceWalletRecoverySignature,
@@ -186,12 +188,6 @@ const rootOwnerOf = (data: Hex) => {
   return owners.length === 1 ? (owners[0]?.toLowerCase() as Hex) : null
 }
 const signerModule = deployment.manifest.contracts.weightedEcdsaSigner.address
-const timelockAbi = parseAbi([
-  "function timelockConfig(bytes32 id, address wallet) view returns (uint48 delay, uint48 expirationPeriod, address guardian, bool initialized)",
-  "function getProposal(address account, bytes callData, uint256 nonce, bytes32 id, address wallet) view returns (uint8 status, uint256 validAfter, uint256 validUntil)",
-  "function createProposal(bytes32 id, bytes proposalCallData, uint256 proposalNonce)",
-  "function cancelProposal(bytes32 id, address account, bytes callData, uint256 nonce)"
-])
 
 const createStorage = () => {
   const values = new Map<string, string>()
@@ -433,7 +429,10 @@ const createChain = ({
         calls.length === 1 &&
         call !== undefined &&
         isAddressEqual(call.to, sliceWalletTimelockPolicyAddress)
-          ? decodeFunctionData({ abi: timelockAbi, data: call.data ?? "0x" })
+          ? decodeFunctionData({
+              abi: timelockPolicyAbi,
+              data: call.data ?? "0x"
+            })
           : null
       if (created?.functionName === "createProposal") {
         if (guardians === null) throw new Error("AA24 no recovery")
@@ -466,7 +465,7 @@ const createChain = ({
         if (!isAddressEqual(call.to, sliceWalletTimelockPolicyAddress))
           return false
         const cancelled = decodeFunctionData({
-          abi: timelockAbi,
+          abi: timelockPolicyAbi,
           data: call.data ?? "0x"
         })
         if (cancelled.functionName !== "cancelProposal") return false
@@ -501,7 +500,7 @@ const createChain = ({
           nonces.set(burned, (nonces.get(burned) ?? 0n) + 1n)
         } else if (isAddressEqual(call.to, sliceWalletTimelockPolicyAddress)) {
           const cancelled = decodeFunctionData({
-            abi: timelockAbi,
+            abi: timelockPolicyAbi,
             data: call.data ?? "0x"
           })
           if (cancelled.functionName === "cancelProposal") {
@@ -653,13 +652,15 @@ const createChain = ({
     }
     if (isAddressEqual(to, entryPoint09Address)) {
       try {
-        const { args } = decodeFunctionData({
-          abi: kernelEntryPointNonceAbi,
+        const decoded = decodeFunctionData({
+          abi: iEntryPointAbi,
           data
         })
-        const key = args[1]
+        if (decoded.functionName !== "getNonce")
+          throw new Error(`Unexpected EntryPoint call: ${decoded.functionName}`)
+        const key = decoded.args[1]
         return encodeFunctionResult({
-          abi: kernelEntryPointNonceAbi,
+          abi: iEntryPointAbi,
           functionName: "getNonce",
           result: (key << 64n) | (nonces.get(key) ?? 0n)
         })
@@ -668,10 +669,10 @@ const createChain = ({
       }
     }
     if (isAddressEqual(to, sliceWalletTimelockPolicyAddress)) {
-      const decoded = decodeFunctionData({ abi: timelockAbi, data })
+      const decoded = decodeFunctionData({ abi: timelockPolicyAbi, data })
       if (decoded.functionName === "timelockConfig")
         return encodeFunctionResult({
-          abi: timelockAbi,
+          abi: timelockPolicyAbi,
           functionName: "timelockConfig",
           result:
             deployed && guardians !== null && holds(decoded.args[0])
@@ -687,7 +688,7 @@ const createChain = ({
         const [, callData, nonce] = decoded.args
         const proposal = proposals.get(proposalKey(callData, nonce))
         return encodeFunctionResult({
-          abi: timelockAbi,
+          abi: timelockPolicyAbi,
           functionName: "getProposal",
           result: [
             proposal?.status ?? 0,
@@ -699,6 +700,12 @@ const createChain = ({
     }
     if (isAddressEqual(to, signerModule)) {
       const decoded = decodeFunctionData({ abi: weightedEcdsaSignerAbi, data })
+      if (
+        decoded.functionName !== "configurationEpoch" &&
+        decoded.functionName !== "guardian" &&
+        decoded.functionName !== "weightedStorage"
+      )
+        throw new Error(`Unexpected signer call: ${decoded.functionName}`)
       // The signer keeps a permission's guardians under its id alone.
       const held = holds(
         decoded.functionName === "guardian" ? decoded.args[1] : decoded.args[0]
@@ -731,19 +738,19 @@ const createChain = ({
     }
     if (isAddressEqual(to, deployment.rootValidator)) {
       const decoded = decodeFunctionData({
-        abi: sliceWalletWeightedValidatorAbi,
+        abi: weightedValidatorAbi,
         data
       })
       rootReads.push(decoded.functionName)
       if (decoded.functionName === "configurationHash")
         return encodeFunctionResult({
-          abi: sliceWalletWeightedValidatorAbi,
+          abi: weightedValidatorAbi,
           functionName: "configurationHash",
           result: root === null ? zeroHash : keccak256(root)
         })
       if (decoded.functionName === "weightedStorage")
         return encodeFunctionResult({
-          abi: sliceWalletWeightedValidatorAbi,
+          abi: weightedValidatorAbi,
           functionName: "weightedStorage",
           result:
             root === null
@@ -752,7 +759,7 @@ const createChain = ({
         })
       if (decoded.functionName === "soleOwner")
         return encodeFunctionResult({
-          abi: sliceWalletWeightedValidatorAbi,
+          abi: weightedValidatorAbi,
           functionName: "soleOwner",
           result:
             root === null ? zeroAddress : (rootOwnerOf(root) ?? zeroAddress)
@@ -3787,7 +3794,7 @@ const cancelProposalCall = ({
   permissionId: Hex
 }) => ({
   data: encodeFunctionData({
-    abi: timelockAbi,
+    abi: timelockPolicyAbi,
     args: [
       pad(permissionId, { dir: "right", size: 32 }),
       account,

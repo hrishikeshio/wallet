@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from "bun:test"
+import { iEntryPointAbi, timelockPolicyAbi } from "@slicekit/abi/wallet"
 import {
   custom,
   decodeFunctionData,
@@ -9,7 +10,6 @@ import {
 import { base, mainnet } from "viem/chains"
 import {
   kernelEntryPoint,
-  kernelEntryPointNonceAbi,
   sliceWalletKernelV4Ep09R1DeploymentProfileId
 } from "../protocol/kernel"
 import { getSliceWalletRecoveryNonceKey } from "../recovery"
@@ -106,32 +106,6 @@ const storageWith = (value: SliceWalletRecoverySession | null) => {
   } satisfies Storage
 }
 
-const timelockAbi = [
-  {
-    inputs: [
-      { name: "account", type: "address" },
-      { name: "callData", type: "bytes" },
-      { name: "nonce", type: "uint256" },
-      { name: "id", type: "bytes32" },
-      { name: "wallet", type: "address" }
-    ],
-    name: "getProposal",
-    outputs: [],
-    stateMutability: "view",
-    type: "function"
-  },
-  {
-    inputs: [
-      { name: "", type: "bytes32" },
-      { name: "", type: "address" }
-    ],
-    name: "timelockConfig",
-    outputs: [],
-    stateMutability: "view",
-    type: "function"
-  }
-] as const
-
 /** Where the request's own key stands on each chain: 1 once proposed. */
 const sequences = new Map<number, bigint>()
 
@@ -161,17 +135,20 @@ const connect = (chainId: number) => ({
       if (method !== "eth_call") return null
       const [call] = params as [{ data: Hex; to: Hex }]
       if (call.to.toLowerCase() === kernelEntryPoint.address.toLowerCase()) {
-        const { args } = decodeFunctionData({
-          abi: kernelEntryPointNonceAbi,
+        const decoded = decodeFunctionData({
+          abi: iEntryPointAbi,
           data: call.data
         })
+        if (decoded.functionName !== "getNonce")
+          throw new Error(`Unexpected EntryPoint call: ${decoded.functionName}`)
+        const { args } = decoded
         return encodeAbiParameters(
           [{ type: "uint256" }],
           [(args[1] << 64n) | (sequences.get(chainId) ?? 1n)]
         )
       }
       const { functionName } = decodeFunctionData({
-        abi: timelockAbi,
+        abi: timelockPolicyAbi,
         data: call.data
       })
       return functionName === "getProposal"

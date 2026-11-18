@@ -1,4 +1,9 @@
 import {
+  iEntryPointAbi,
+  webAuthnSignerAbi,
+  weightedValidatorAbi
+} from "@slicekit/abi/wallet"
+import {
   type Address,
   bytesToBigInt,
   type Chain,
@@ -7,6 +12,7 @@ import {
   custom,
   decodeFunctionData,
   encodeFunctionResult,
+  getAbiItem,
   type Hex,
   hexToBytes,
   isAddressEqual,
@@ -25,21 +31,23 @@ import {
 import type { SliceWalletPublicClient } from "../types/account"
 
 /**
- * The views a device state read calls, as the contracts declare them
- * (Kernel v4 c960b42, WeightedValidator, the WebAuthn signer, EntryPoint
- * v0.9): written
- * apart from the reader's own, so a test checks the reader against them.
+ * The views a device state read calls, as the contracts declare them: the
+ * account's as Kernel v4 (c960b42) does, written apart from the reader's
+ * own, and EntryPoint v0.9's, WeightedValidator's and the WebAuthn signer's
+ * from their ABIs.
  */
-const viewAbi = parseAbi([
-  "function getNonce(address sender, uint192 key) view returns (uint256)",
-  "function nonce(uint192 key) view returns (uint256)",
-  "function root() view returns (bytes21)",
-  "function validNonceFrom() view returns (uint64)",
-  "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
-  "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
-  "function configurationHash(address kernel) view returns (bytes32)",
-  "function soleOwner(address kernel) view returns (address owner)"
-])
+const viewAbi = [
+  getAbiItem({ abi: iEntryPointAbi, name: "getNonce" }),
+  ...parseAbi([
+    "function nonce(uint192 key) view returns (uint256)",
+    "function root() view returns (bytes21)",
+    "function validNonceFrom() view returns (uint64)",
+    "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))"
+  ]),
+  getAbiItem({ abi: webAuthnSignerAbi, name: "webAuthnSignerStorage" }),
+  getAbiItem({ abi: weightedValidatorAbi, name: "configurationHash" }),
+  getAbiItem({ abi: weightedValidatorAbi, name: "soleOwner" })
+] as const
 
 const toCoordinates = (publicKey: Hex | null) => {
   if (publicKey === null) return [0n, 0n] as const

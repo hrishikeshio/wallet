@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test"
+import { authorizationRevocationRegistryAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   bytesToBigInt,
   bytesToHex,
   encodeFunctionData,
   type Hex,
-  hexToBytes,
-  parseAbi
+  hexToBytes
 } from "viem"
 import {
   assertSliceWalletAppAccountCalls,
@@ -314,16 +314,12 @@ describe("an app's calls on the account", () => {
 
   test("refuse calls on the authorization chain's contracts: signing every app out, or revoking another app's grant", async () => {
     const setup = chain([grant], {})
-    const registry = parseAbi([
-      "function advanceEpoch()",
-      "function revoke(bytes32 id)"
-    ])
     const { authorizationRevocationRegistry, delegationVerifier } =
       sliceWalletAuthorizationContractAddresses
     const calls: readonly Call[] = [
       {
         data: encodeFunctionData({
-          abi: registry,
+          abi: authorizationRevocationRegistryAbi,
           functionName: "advanceEpoch"
         }),
         to: authorizationRevocationRegistry,
@@ -331,7 +327,7 @@ describe("an app's calls on the account", () => {
       },
       {
         data: encodeFunctionData({
-          abi: registry,
+          abi: authorizationRevocationRegistryAbi,
           args: [`0x${"12".repeat(32)}`],
           functionName: "revoke"
         }),

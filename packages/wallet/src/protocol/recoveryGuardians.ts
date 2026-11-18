@@ -1,3 +1,4 @@
+import { weightedEcdsaSignerAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   compactSignatureToSignature,
@@ -23,53 +24,6 @@ import type {
   SliceWalletRecoveryGuardianSignature,
   SliceWalletRecoveryGuardians
 } from "./types/recovery"
-
-/**
- * WeightedECDSASigner (kernel-7579-plugins PR #61, vendored in
- * packages/contracts/wallet) as recovery reads it: its guardian list, kept
- * as a linked list per permission and account, and the configuration epoch
- * every signature binds. Views only: nothing reads its events.
- */
-export const weightedEcdsaSignerAbi = [
-  {
-    inputs: [
-      { name: "id", type: "bytes32" },
-      { name: "kernel", type: "address" }
-    ],
-    name: "weightedStorage",
-    outputs: [
-      { name: "totalWeight", type: "uint24" },
-      { name: "threshold", type: "uint24" },
-      { name: "firstGuardian", type: "address" }
-    ],
-    stateMutability: "view",
-    type: "function"
-  },
-  {
-    inputs: [
-      { name: "guardian", type: "address" },
-      { name: "id", type: "bytes32" },
-      { name: "kernel", type: "address" }
-    ],
-    name: "guardian",
-    outputs: [
-      { name: "weight", type: "uint24" },
-      { name: "nextGuardian", type: "address" }
-    ],
-    stateMutability: "view",
-    type: "function"
-  },
-  {
-    inputs: [
-      { name: "id", type: "bytes32" },
-      { name: "kernel", type: "address" }
-    ],
-    name: "configurationEpoch",
-    outputs: [{ name: "", type: "uint256" }],
-    stateMutability: "view",
-    type: "function"
-  }
-] as const
 
 /** The signer's EIP-712 domain, without the chain id in replayable mode. */
 const signerDomain = { name: "WeightedECDSASigner", version: "0.0.3" } as const

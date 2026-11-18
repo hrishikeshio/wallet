@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test"
+import { iEntryPointAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concat,
   decodeAbiParameters,
   decodeFunctionData,
+  getAbiItem,
   type Hex,
   keccak256,
   pad,
@@ -53,10 +55,7 @@ const kernelAbi = parseAbi([
   "struct Install { uint256 moduleType; address module; bytes moduleData; bytes internalData; }",
   "function installModule(bool replayable, uint256 nonce, Install[] packages, bytes signature) payable"
 ])
-const entryPointAbi = parseAbi([
-  "struct PackedUserOperation { address sender; uint256 nonce; bytes initCode; bytes callData; bytes32 accountGasLimits; uint256 preVerificationGas; bytes32 gasFees; bytes paymasterAndData; bytes signature; }",
-  "function handleOps(PackedUserOperation[] ops, address beneficiary)"
-])
+const entryPointAbi = [getAbiItem({ abi: iEntryPointAbi, name: "handleOps" })]
 const assertionParameters = [
   { type: "bytes" },
   { type: "string" },

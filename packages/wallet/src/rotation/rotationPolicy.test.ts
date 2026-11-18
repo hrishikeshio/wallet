@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { timelockPolicyAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   encodeAbiParameters,
@@ -18,7 +19,6 @@ import {
   getSliceWalletDeviceInstallNonceKey
 } from "../protocol/devicePermission"
 import { sliceKernelTimelockPolicyAddress } from "../protocol/execution/utils/sliceKernelAddresses"
-import { kernelTimelockPolicyCancelAbi } from "../protocol/execution/utils/slicePaymasterAbis"
 import {
   isAcceptedSliceRecoveryCancellationUserOperation,
   isAcceptedSliceRotationUserOperation,
@@ -125,7 +125,7 @@ const install = (permission: SliceKernelPermissionData) => ({
 })
 const cancel = {
   data: encodeFunctionData({
-    abi: kernelTimelockPolicyCancelAbi,
+    abi: timelockPolicyAbi,
     args: [`0x${"ab".repeat(32)}`, sender, "0x", 1n],
     functionName: "cancelProposal"
   }),

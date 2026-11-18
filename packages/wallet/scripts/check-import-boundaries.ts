@@ -64,6 +64,8 @@ export const getSliceWalletSourceImportBoundaryViolations = ({
     ) {
       return
     }
+    // The wallet contracts' ABIs, generated from their sources.
+    if (specifier === "@slicekit/abi/wallet") return
     if (
       specifier === "react" ||
       specifier.startsWith("react/") ||

@@ -99,6 +99,10 @@ Server and infrastructure consumers should import only the explicit
 need. The package root is the client/account surface and is not an umbrella
 barrel for server runtimes.
 
+The ABIs of the wallet's contracts (Slice's modules, the vendored ZeroDev
+modules, the Kernel Staker and EntryPoint v0.9's interface) are generated from
+their sources and exported by `@slicekit/abi/wallet`.
+
 Bundler and paymaster helpers receive fully resolved upstream bundler and
 paymaster URLs. Wallet does not select or authenticate hosted providers. Given
 a `fetchSlicer`, they also admit calls to targets the Slice API recognizes as

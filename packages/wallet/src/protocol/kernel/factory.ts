@@ -1,3 +1,4 @@
+import { stakerAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concat,
@@ -14,11 +15,7 @@ import {
   toHex
 } from "viem"
 import type { SliceKernelInstall } from "../types/kernel"
-import {
-  kernelFactoryAbi,
-  kernelInstallAbiParameter,
-  kernelStakerAbi
-} from "./abi"
+import { kernelFactoryAbi, kernelInstallAbiParameter } from "./abi"
 
 const kernelErc1967ProxyPrefix = "0x603d3d8160223d3973" as const
 const kernelErc1967ProxySuffix =
@@ -127,7 +124,7 @@ export const getKernelStakerFactoryArgs = ({
 }) => ({
   factory: staker,
   factoryData: encodeFunctionData({
-    abi: kernelStakerAbi,
+    abi: stakerAbi,
     args: [factory, factoryData],
     functionName: "deployWithFactory"
   })
@@ -148,7 +145,7 @@ export const decodeKernelStakerFactoryArgs = ({
 }) => {
   if (!isAddressEqual(factory, staker)) return null
   try {
-    const call = decodeFunctionData({ abi: kernelStakerAbi, data: factoryData })
+    const call = decodeFunctionData({ abi: stakerAbi, data: factoryData })
     if (call.functionName !== "deployWithFactory") return null
     const [kernelFactory, createData] = call.args
     return { factory: kernelFactory, factoryData: createData }

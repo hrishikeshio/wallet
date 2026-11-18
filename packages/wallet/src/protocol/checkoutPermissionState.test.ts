@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { cosignedCheckoutSignerAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   createPublicClient,
@@ -7,8 +8,7 @@ import {
   encodeAbiParameters,
   type Hex,
   multicall3Abi,
-  pad,
-  parseAbi
+  pad
 } from "viem"
 import { base } from "viem/chains"
 import {
@@ -57,9 +57,6 @@ const session: SliceWalletFrameSession = {
 }
 const bool = (value: boolean) =>
   encodeAbiParameters([{ type: "bool" }], [value])
-const storageAbi = parseAbi([
-  "function configuration(bytes32 id,address kernel) view returns (uint256 sessionX,uint256 sessionY,address coSigner,bool initialized)"
-])
 const signerStorage = (values: readonly [bigint, bigint, Address, boolean]) =>
   encodeAbiParameters(
     [
@@ -148,7 +145,7 @@ describe("installed checkout permission", () => {
       manifest.contracts.cosignedCheckoutSigner.address.toLowerCase()
     )
     const signer = decodeFunctionData({
-      abi: storageAbi,
+      abi: cosignedCheckoutSignerAbi,
       data: decoded.args[0][3].callData
     })
     expect(signer.args).toEqual([

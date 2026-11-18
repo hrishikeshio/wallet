@@ -1,4 +1,8 @@
 import {
+  cosignedCheckoutSignerAbi,
+  webAuthnSignerAbi
+} from "@slicekit/abi/wallet"
+import {
   type Address,
   concat,
   decodeAbiParameters,
@@ -24,10 +28,6 @@ import {
   kernelValidationManagementAbi
 } from "./protocol/kernel"
 import { verifySliceWalletP256 } from "./protocol/p256Server"
-import {
-  sliceWalletCosignedCheckoutSignerAbi,
-  sliceWalletWebAuthnSignerAbi
-} from "./protocol/permission"
 import { isSliceWalletInfrastructureTarget } from "./protocol/walletInfrastructure"
 import type { SliceWalletPublicClient } from "./types/account"
 import type { SliceWalletGrantRevocationProof } from "./types/frame"
@@ -236,13 +236,13 @@ export const assertSliceWalletAppAccountCalls = async ({
           functionName: "validationInfo"
         },
         {
-          abi: sliceWalletWebAuthnSignerAbi,
+          abi: webAuthnSignerAbi,
           address: sliceWalletKernelAddresses.webAuthnSigner,
           args: [key, account],
           functionName: "webAuthnSignerStorage"
         },
         {
-          abi: sliceWalletCosignedCheckoutSignerAbi,
+          abi: cosignedCheckoutSignerAbi,
           address: sliceWalletKernelAddresses.cosignedCheckoutSigner,
           args: [key, account],
           functionName: "configuration"

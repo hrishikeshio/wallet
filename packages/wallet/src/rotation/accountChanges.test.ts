@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test"
+import { timelockPolicyAbi } from "@slicekit/abi/wallet"
 import {
   encodeFunctionData,
   getAddress,
   type Hex,
   keccak256,
   pad,
-  parseAbi,
   zeroAddress,
   zeroHash
 } from "viem"
@@ -116,14 +116,13 @@ const recoveryOf = (
       callData: encodeKernelCalls([
         {
           data: encodeFunctionData({
-            abi: parseAbi([
-              "function createProposal(bytes32 id, bytes proposalCallData, uint256 proposalNonce)"
-            ]),
+            abi: timelockPolicyAbi,
             args: [
               pad(recovery.permissionId, { dir: "right", size: 32 }),
               proposal.callData,
               proposal.nonce
-            ]
+            ],
+            functionName: "createProposal"
           }),
           to: sliceWalletKernelAddresses.timelockPolicy,
           value: 0n

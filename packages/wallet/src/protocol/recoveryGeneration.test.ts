@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import {
+  scopedCallPolicyAbi,
+  timelockPolicyAbi,
+  weightedEcdsaSignerAbi
+} from "@slicekit/abi/wallet"
+import {
   type Address,
   decodeFunctionData,
   encodeFunctionResult,
@@ -22,14 +27,9 @@ import {
   sliceWalletRecoveryGenerationLimit
 } from "./recovery"
 import {
-  sliceWalletCallPolicyStatusAbi,
-  sliceWalletTimelockPolicyConfigAbi
-} from "./recoveryAbi"
-import {
   readSliceWalletRecoveryGenerations,
   selectSliceWalletRecoveryGeneration
 } from "./recoveryGeneration"
-import { weightedEcdsaSignerAbi } from "./recoveryGuardians"
 import type { SliceKernelClient } from "./types/kernel"
 
 const account = "0x1111111111111111111111111111111111111111" as const
@@ -110,13 +110,16 @@ const createClient = (chain: Chain, calls: { count: number }) =>
             }
           }
           if (isAddressEqual(target, contracts.scopedCallPolicy.address)) {
-            const [id] = decodeFunctionData({
-              abi: sliceWalletCallPolicyStatusAbi,
+            const decoded = decodeFunctionData({
+              abi: scopedCallPolicyAbi,
               data: callData
-            }).args
+            })
+            if (decoded.functionName !== "status")
+              throw new Error(`Unexpected policy call: ${decoded.functionName}`)
+            const [id] = decoded.args
             return {
               returnData: encodeFunctionResult({
-                abi: sliceWalletCallPolicyStatusAbi,
+                abi: scopedCallPolicyAbi,
                 functionName: "status",
                 result: chain.policy?.[generationOf(id)] ?? 0
               }),
@@ -124,13 +127,18 @@ const createClient = (chain: Chain, calls: { count: number }) =>
             }
           }
           if (isAddressEqual(target, contracts.timelockPolicy.address)) {
-            const [id] = decodeFunctionData({
-              abi: sliceWalletTimelockPolicyConfigAbi,
+            const decoded = decodeFunctionData({
+              abi: timelockPolicyAbi,
               data: callData
-            }).args
+            })
+            if (decoded.functionName !== "timelockConfig")
+              throw new Error(
+                `Unexpected timelock call: ${decoded.functionName}`
+              )
+            const [id] = decoded.args
             return {
               returnData: encodeFunctionResult({
-                abi: sliceWalletTimelockPolicyConfigAbi,
+                abi: timelockPolicyAbi,
                 functionName: "timelockConfig",
                 result: [
                   0,

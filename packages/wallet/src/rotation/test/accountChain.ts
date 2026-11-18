@@ -1,4 +1,12 @@
 import {
+  iEntryPointAbi,
+  scopedCallPolicyAbi,
+  timelockPolicyAbi,
+  webAuthnSignerAbi,
+  weightedEcdsaSignerAbi,
+  weightedValidatorAbi
+} from "@slicekit/abi/wallet"
+import {
   type Address,
   concat,
   createPublicClient,
@@ -7,6 +15,7 @@ import {
   decodeFunctionData,
   encodeAbiParameters,
   encodeFunctionResult,
+  getAbiItem,
   type Hex,
   isAddressEqual,
   keccak256,
@@ -53,34 +62,36 @@ import {
 
 /**
  * The views a state read calls, and the root's storage, as the contracts
- * declare them: written apart from the reader's own, so a test checks the
- * reader against them.
+ * declare them: the account's as Kernel v4 (c960b42) does, written apart
+ * from the reader's own, and every other from its contract's ABI.
  */
-const viewAbi = parseAbi([
-  "function balanceOf(address account) view returns (uint256)",
-  "function getEthBalance(address addr) view returns (uint256)",
-  "function getNonce(address sender, uint192 key) view returns (uint256)",
-  "function nonce(uint192 key) view returns (uint256)",
-  "function root() view returns (bytes21)",
-  "function validNonceFrom() view returns (uint64)",
-  "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
-  "function weightedStorage(address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
-  "function soleOwner(address kernel) view returns (address owner)",
-  "function configurationHash(address kernel) view returns (bytes32)",
-  "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)",
-  "function weightedStorage(bytes32 id, address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
-  "function guardian(address guardian, bytes32 id, address kernel) view returns (uint24 weight, address nextGuardian)",
-  "function configurationEpoch(bytes32 id, address kernel) view returns (uint256)",
-  "function timelockConfig(bytes32 id, address wallet) view returns (uint48 delay, uint48 expirationPeriod, address guardian, bool initialized)",
-  "function currentEpoch(bytes32 id, address wallet) view returns (uint256)",
-  "function configuredEntryPoint(bytes32 id, address wallet) view returns (address)",
-  "function proposals(bytes32 userOpKey, bytes32 id, address wallet) view returns (uint8 status, uint48 validAfter, uint48 validUntil, uint256 epoch)",
-  "function status(bytes32 id, address wallet) view returns (uint8)"
-])
-const timelockAbi = parseAbi([
-  "function createProposal(bytes32 id, bytes proposalCallData, uint256 proposalNonce)",
-  "function cancelProposal(bytes32 id, address account, bytes callData, uint256 nonce)"
-])
+const viewAbi = [
+  ...parseAbi([
+    "function nonce(uint192 key) view returns (uint256)",
+    "function root() view returns (bytes21)",
+    "function validNonceFrom() view returns (uint64)",
+    "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))"
+  ]),
+  getAbiItem({ abi: iEntryPointAbi, name: "balanceOf" }),
+  getAbiItem({ abi: multicall3Abi, name: "getEthBalance" }),
+  getAbiItem({ abi: iEntryPointAbi, name: "getNonce" }),
+  getAbiItem({ abi: weightedValidatorAbi, name: "weightedStorage" }),
+  getAbiItem({ abi: weightedValidatorAbi, name: "soleOwner" }),
+  getAbiItem({ abi: weightedValidatorAbi, name: "configurationHash" }),
+  getAbiItem({ abi: webAuthnSignerAbi, name: "webAuthnSignerStorage" }),
+  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "weightedStorage" }),
+  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "guardian" }),
+  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "configurationEpoch" }),
+  getAbiItem({ abi: timelockPolicyAbi, name: "timelockConfig" }),
+  getAbiItem({ abi: timelockPolicyAbi, name: "currentEpoch" }),
+  getAbiItem({ abi: timelockPolicyAbi, name: "configuredEntryPoint" }),
+  getAbiItem({ abi: timelockPolicyAbi, name: "proposals" }),
+  getAbiItem({ abi: scopedCallPolicyAbi, name: "status" })
+] as const
+const timelockAbi = [
+  getAbiItem({ abi: timelockPolicyAbi, name: "createProposal" }),
+  getAbiItem({ abi: timelockPolicyAbi, name: "cancelProposal" })
+] as const
 
 type Key = { x: bigint; y: bigint }
 type Validation = {

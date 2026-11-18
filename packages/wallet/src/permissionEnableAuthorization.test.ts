@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import { Base64, P256, PublicKey, WebAuthnP256 } from "ox"
 import {
   type Address,
@@ -54,7 +55,6 @@ import {
   encodeSliceWalletPasskeyApproval,
   getSliceWalletRootApprovalHash,
   getSliceWalletRootConfigurationHash,
-  sliceWalletWeightedValidatorAbi,
   toSliceWalletRootConfiguration
 } from "./protocol/weightedRoot"
 import { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
@@ -89,7 +89,7 @@ type ChainState = {
 const answerCall = (state: ChainState, to: Address, data: Hex): Hex => {
   if (isAddressEqual(to, sliceWalletKernelAddresses.weightedValidator)) {
     const view = decodeFunctionData({
-      abi: sliceWalletWeightedValidatorAbi,
+      abi: weightedValidatorAbi,
       data
     })
     if (
@@ -102,12 +102,12 @@ const answerCall = (state: ChainState, to: Address, data: Hex): Hex => {
     const installed = state.deployed && isAddressEqual(kernel, state.account)
     if (view.functionName === "configurationHash")
       return encodeFunctionResult({
-        abi: sliceWalletWeightedValidatorAbi,
+        abi: weightedValidatorAbi,
         functionName: "configurationHash",
         result: installed ? state.configuration : zeroHash
       })
     return encodeFunctionResult({
-      abi: sliceWalletWeightedValidatorAbi,
+      abi: weightedValidatorAbi,
       functionName: "soleOwner",
       result: installed
         ? getSliceWalletP256SignerId(

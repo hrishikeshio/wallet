@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { timelockPolicyAbi, weightedValidatorAbi } from "@slicekit/abi/wallet"
 import {
   concat,
   decodeAbiParameters,
@@ -41,22 +42,6 @@ const credential = {
   publicKey:
     "0x04000000000000000000000000000000000000000000000000000000000000007b00000000000000000000000000000000000000000000000000000000000001c8"
 } as const
-const lifecycleAbi = [
-  {
-    inputs: [{ name: "data", type: "bytes" }],
-    name: "onInstall",
-    outputs: [],
-    stateMutability: "payable",
-    type: "function"
-  },
-  {
-    inputs: [{ name: "data", type: "bytes" }],
-    name: "onUninstall",
-    outputs: [],
-    stateMutability: "payable",
-    type: "function"
-  }
-] as const
 const executeAbi = [
   {
     inputs: [
@@ -66,31 +51,6 @@ const executeAbi = [
     name: "execute",
     outputs: [],
     stateMutability: "payable",
-    type: "function"
-  }
-] as const
-const timelockAbi = [
-  {
-    inputs: [
-      { name: "id", type: "bytes32" },
-      { name: "account", type: "address" },
-      { name: "callData", type: "bytes" },
-      { name: "nonce", type: "uint256" }
-    ],
-    name: "cancelProposal",
-    outputs: [],
-    stateMutability: "nonpayable",
-    type: "function"
-  },
-  {
-    inputs: [
-      { name: "id", type: "bytes32" },
-      { name: "proposalCallData", type: "bytes" },
-      { name: "proposalNonce", type: "uint256" }
-    ],
-    name: "createProposal",
-    outputs: [],
-    stateMutability: "nonpayable",
     type: "function"
   }
 ] as const
@@ -231,11 +191,11 @@ describe("Kernel v4 recovery calldata", () => {
       sliceWalletKernelAddresses.weightedValidator
     ])
     const uninstall = decodeFunctionData({
-      abi: lifecycleAbi,
+      abi: weightedValidatorAbi,
       data: calls[0]?.data ?? "0x"
     })
     const install = decodeFunctionData({
-      abi: lifecycleAbi,
+      abi: weightedValidatorAbi,
       data: calls[1]?.data ?? "0x"
     })
     expect(uninstall.functionName).toBe("onUninstall")
@@ -272,7 +232,7 @@ describe("Kernel v4 recovery calldata", () => {
     })
     expect(call.to).toBe(sliceWalletKernelAddresses.timelockPolicy)
     const decoded = decodeFunctionData({
-      abi: timelockAbi,
+      abi: timelockPolicyAbi,
       data: call.data ?? "0x"
     })
     expect(decoded.args).toEqual([
@@ -294,7 +254,7 @@ describe("Kernel v4 recovery proposals", () => {
     expect(call.to).toBe(sliceWalletKernelAddresses.timelockPolicy)
     expect(call.value).toBe(0n)
     const decoded = decodeFunctionData({
-      abi: timelockAbi,
+      abi: timelockPolicyAbi,
       data: call.data
     })
     expect(decoded.functionName).toBe("createProposal")

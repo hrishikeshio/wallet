@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { iEntryPointAbi, stakerAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concatHex,
@@ -24,11 +25,7 @@ import {
   createSliceWalletRecoveryKeyGuardians,
   predictSliceWalletKernelAccountAddress
 } from "../src/protocol/index"
-import {
-  kernelFactoryAbi,
-  kernelModuleType,
-  kernelStakerAbi
-} from "../src/protocol/kernel"
+import { kernelFactoryAbi, kernelModuleType } from "../src/protocol/kernel"
 import {
   hasAdmittedSliceStaker,
   minimumSliceStakerUnstakeDelaySec
@@ -36,19 +33,6 @@ import {
 import { installSanitizedScriptFailureHandlers } from "./lib/scriptFailure"
 
 installSanitizedScriptFailureHandlers()
-
-const entryPointNonceAbi = [
-  {
-    inputs: [
-      { name: "sender", type: "address" },
-      { name: "key", type: "uint192" }
-    ],
-    name: "getNonce",
-    outputs: [{ name: "nonce", type: "uint256" }],
-    stateMutability: "view",
-    type: "function"
-  }
-] as const
 
 const rip7212Precompile = "0x0000000000000000000000000000000000000100" as const
 const successfulP256Result = padHex("0x1", { size: 32 })
@@ -143,7 +127,7 @@ assert(
   "The admitted EntryPoint version must be 0.9."
 )
 await client.readContract({
-  abi: entryPointNonceAbi,
+  abi: iEntryPointAbi,
   address: getAddress(deployments.contracts.entryPoint.address),
   args: [zeroAddress, 0n],
   functionName: "getNonce"
@@ -229,12 +213,12 @@ if (stakerFacts.owner === null) {
   if (observedRuntimeCodeHashes.sliceStaker !== null) {
     const [owner, kernelFactoryApproved, depositInfo] = await Promise.all([
       client.readContract({
-        abi: kernelStakerAbi,
+        abi: stakerAbi,
         address: staker,
         functionName: "owner"
       }),
       client.readContract({
-        abi: kernelStakerAbi,
+        abi: stakerAbi,
         address: staker,
         args: [getAddress(deployments.contracts.kernelFactory.address)],
         functionName: "approved"

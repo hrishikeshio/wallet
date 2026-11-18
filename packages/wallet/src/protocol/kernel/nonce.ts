@@ -1,7 +1,7 @@
+import { iEntryPointAbi } from "@slicekit/abi/wallet"
 import { type Address, concat, type Hex, pad, slice, toHex } from "viem"
 import { readContract } from "viem/actions"
 import type { SliceKernelClient } from "../types/kernel"
-import { kernelEntryPointNonceAbi } from "./abi"
 import {
   kernelEntryPoint,
   kernelValidationMode,
@@ -209,7 +209,7 @@ export const getKernelEntryPointNonce = ({
   key: bigint
 }) =>
   readContract(client, {
-    abi: kernelEntryPointNonceAbi,
+    abi: iEntryPointAbi,
     address: kernelEntryPoint.address,
     args: [account, key],
     functionName: "getNonce"

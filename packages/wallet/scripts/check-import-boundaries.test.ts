@@ -38,6 +38,22 @@ describe("Slice wallet import boundaries", () => {
     ])
   })
 
+  it("takes the wallet contracts' ABIs from @slicekit/abi/wallet anywhere", () => {
+    for (const relativePath of [
+      "nested/fixture.ts",
+      "protocol/fixture.ts",
+      "protocol/execution/fixture.ts"
+    ])
+      expect(
+        getSliceWalletSourceImportBoundaryViolations({
+          filePath: resolve(sourceRoot, relativePath),
+          packageRoot,
+          sourceRoot,
+          sourceText: 'import { timelockPolicyAbi } from "@slicekit/abi/wallet"'
+        })
+      ).toEqual([])
+  })
+
   it("keeps the protocol subtree runtime-neutral and self-contained", () => {
     const filePath = resolve(sourceRoot, "protocol/execution/fixture.ts")
     expect(

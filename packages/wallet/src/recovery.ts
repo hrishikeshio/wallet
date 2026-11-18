@@ -1,3 +1,4 @@
+import { timelockPolicyAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   decodeFunctionResult,
@@ -50,11 +51,7 @@ import {
   parseKernelReplayablePermissionNonce,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
-import {
-  sliceWalletRecoveryProposalStatuses,
-  sliceWalletTimelockPolicyAbi,
-  sliceWalletTimelockPolicyConfigAbi
-} from "./protocol/recoveryAbi"
+import { sliceWalletRecoveryProposalStatuses } from "./protocol/recoveryAbi"
 import { encodeSliceWalletRootInstallData } from "./protocol/weightedRoot"
 import { createSliceWalletRootValidator } from "./rootValidator"
 import { prepareSliceWalletReplayableOperationGroups } from "./rotation/operation"
@@ -584,7 +581,7 @@ export const buildRecoveryProposalCall = ({
   permissionId: Hex
 }): SliceWalletRecoveryCall => ({
   data: encodeFunctionData({
-    abi: sliceWalletTimelockPolicyAbi,
+    abi: timelockPolicyAbi,
     args: [toTimelockPolicyId(permissionId), callData, nonce],
     functionName: "createProposal"
   }),
@@ -743,7 +740,7 @@ export const buildRecoveryCancelCall = ({
   permissionId: Hex
 }): SliceWalletRecoveryCall => ({
   data: encodeFunctionData({
-    abi: sliceWalletTimelockPolicyAbi,
+    abi: timelockPolicyAbi,
     args: [toTimelockPolicyId(permissionId), account, callData, nonce],
     functionName: "cancelProposal"
   }),
@@ -922,7 +919,7 @@ export const getRecoveryState = async ({
     readContract,
     "readContract"
   )({
-    abi: sliceWalletTimelockPolicyAbi,
+    abi: timelockPolicyAbi,
     address: sliceWalletTimelockPolicyAddress,
     args: [account, callData, nonce, toTimelockPolicyId(permissionId), account],
     functionName: "getProposal"
@@ -944,7 +941,7 @@ export const getRecoveryConfig = async ({
     readContract,
     "readContract"
   )({
-    abi: sliceWalletTimelockPolicyConfigAbi,
+    abi: timelockPolicyAbi,
     address: sliceWalletTimelockPolicyAddress,
     args: [toTimelockPolicyId(permissionId), account],
     functionName: "timelockConfig"
@@ -954,7 +951,7 @@ export const getRecoveryConfig = async ({
 
 export const decodeRecoveryStateResult = (data: Hex) => {
   const [status, validAfter, validUntil] = decodeFunctionResult({
-    abi: sliceWalletTimelockPolicyAbi,
+    abi: timelockPolicyAbi,
     data,
     functionName: "getProposal"
   })

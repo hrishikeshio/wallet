@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { stakerAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   type Chain,
@@ -44,7 +45,6 @@ import {
   getKernelPermissionNonceKey,
   kernelFactoryAbi,
   kernelInstallAbiParameter,
-  kernelStakerAbi,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import { withUndeployedSliceFactories } from "./protocol/test/undeployedSliceFactories"
@@ -347,7 +347,7 @@ describe("a device passkey's account", () => {
     const deployment = resolveSliceWalletDeployment({ chainId })
     expect(factory).toBe(deployment.staker as Address)
     const staked = decodeFunctionData({
-      abi: kernelStakerAbi,
+      abi: stakerAbi,
       data: factoryData as Hex
     })
     expect(staked.functionName).toBe("deployWithFactory")

@@ -1,3 +1,4 @@
+import { erc6492BootstrapFactoryAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concat,
@@ -5,6 +6,7 @@ import {
   decodeFunctionData,
   encodeAbiParameters,
   encodeFunctionData,
+  getAbiItem,
   type Hex,
   isAddressEqual,
   isHex,
@@ -19,11 +21,7 @@ import {
   getSliceWalletDevicePermissionData,
   readSliceWalletDeviceApprovalInstall
 } from "./devicePermission"
-import {
-  kernelErc6492BootstrapFactoryAbi,
-  kernelFactoryAbi,
-  kernelInstallByApprovalAbi
-} from "./kernel/abi"
+import { kernelFactoryAbi, kernelInstallByApprovalAbi } from "./kernel/abi"
 import {
   compressKernelErc6492BootstrapCalldata,
   decompressKernelErc6492BootstrapCalldata
@@ -55,7 +53,7 @@ const permissionSignatureType = numberToHex(kernelValidationType.permission, {
 })
 
 const deployAndCallSelector = toFunctionSelector(
-  kernelErc6492BootstrapFactoryAbi[0]
+  getAbiItem({ abi: erc6492BootstrapFactoryAbi, name: "deployAndCall" })
 )
 
 type AccountCreation = {
@@ -142,7 +140,7 @@ export const encodeSliceWalletDeviceSignInProof = ({
           sliceWalletKernelAddresses.erc6492BootstrapFactory,
           compressKernelErc6492BootstrapCalldata(
             encodeFunctionData({
-              abi: kernelErc6492BootstrapFactoryAbi,
+              abi: erc6492BootstrapFactoryAbi,
               args: [creation.packages, creation.index, handIn],
               functionName: "deployAndCall"
             })
@@ -253,14 +251,16 @@ const readPreparation = (
   if (compressKernelErc6492BootstrapCalldata(call) !== preparation) return null
   if (slice(call, 0, 4) !== deployAndCallSelector)
     return readCreation(account, call) === null ? null : { kind: "creation" }
-  const { args } = decodeFunctionData({
-    abi: kernelErc6492BootstrapFactoryAbi,
+  const decoded = decodeFunctionData({
+    abi: erc6492BootstrapFactoryAbi,
     data: call
   })
+  if (decoded.functionName !== "deployAndCall") return null
+  const { args } = decoded
   const creation = { index: args[1], packages: args[0] }
   if (
     encodeFunctionData({
-      abi: kernelErc6492BootstrapFactoryAbi,
+      abi: erc6492BootstrapFactoryAbi,
       args,
       functionName: "deployAndCall"
     }) !== call ||

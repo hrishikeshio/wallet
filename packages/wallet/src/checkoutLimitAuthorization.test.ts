@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import { P256, PublicKey, WebAuthnP256 } from "ox"
 import {
   createPublicClient,
@@ -21,8 +22,7 @@ import { buildSliceWalletPermissionEnableTypedData } from "./protocol/permission
 import {
   encodeSliceWalletPasskeyApproval,
   getSliceWalletRootApprovalHash,
-  getSliceWalletRootConfigurationHash,
-  sliceWalletWeightedValidatorAbi
+  getSliceWalletRootConfigurationHash
 } from "./protocol/weightedRoot"
 
 describe("checkout limit enable authorization", () => {
@@ -42,18 +42,18 @@ describe("checkout limit enable authorization", () => {
     // alone, under `configuration`.
     const answerRootView = (data: Hex) => {
       const view = decodeFunctionData({
-        abi: sliceWalletWeightedValidatorAbi,
+        abi: weightedValidatorAbi,
         data
       })
       if (view.functionName === "soleOwner")
         return encodeFunctionResult({
-          abi: sliceWalletWeightedValidatorAbi,
+          abi: weightedValidatorAbi,
           functionName: "soleOwner",
           result: getSliceWalletP256SignerId(rootPublicKey)
         })
       if (view.functionName === "configurationHash")
         return encodeFunctionResult({
-          abi: sliceWalletWeightedValidatorAbi,
+          abi: weightedValidatorAbi,
           functionName: "configurationHash",
           result: configuration
         })

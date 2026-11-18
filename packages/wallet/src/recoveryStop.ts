@@ -1,3 +1,4 @@
+import { timelockPolicyAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   decodeFunctionData,
@@ -29,7 +30,6 @@ import {
   parseKernelReplayablePermissionNonce,
   splitKernelNonce
 } from "./protocol/kernel"
-import { sliceWalletTimelockPolicyAbi } from "./protocol/recoveryAbi"
 import {
   buildRecoveryRequestBurnCalls,
   getSliceWalletRecoveryNonceKey
@@ -151,7 +151,7 @@ const isOwnProposalCancel = (call: SliceKernelCall, account: Address) => {
   try {
     const data = call.data ?? "0x"
     const cancel = decodeFunctionData({
-      abi: sliceWalletTimelockPolicyAbi,
+      abi: timelockPolicyAbi,
       data
     })
     return (
@@ -159,7 +159,7 @@ const isOwnProposalCancel = (call: SliceKernelCall, account: Address) => {
       isAddressEqual(cancel.args[1], account) &&
       sameHex(
         encodeFunctionData({
-          abi: sliceWalletTimelockPolicyAbi,
+          abi: timelockPolicyAbi,
           args: cancel.args,
           functionName: "cancelProposal"
         }),

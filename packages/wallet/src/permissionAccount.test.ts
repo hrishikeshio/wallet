@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test"
+import { iEntryPointAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   createPublicClient,
@@ -27,8 +28,7 @@ import {
 import {
   decodeKernelNonce,
   getKernelPermissionNonceKey,
-  kernelAccountAbi,
-  kernelEntryPointNonceAbi
+  kernelAccountAbi
 } from "./protocol/kernel"
 import type { SliceWalletSignerFrameClient } from "./types"
 
@@ -110,10 +110,13 @@ const createDeployedClient = ({
           })
         }
         reads.entryPointNonce += 1
-        const { args } = decodeFunctionData({
-          abi: kernelEntryPointNonceAbi,
+        const decoded = decodeFunctionData({
+          abi: iEntryPointAbi,
           data
         })
+        if (decoded.functionName !== "getNonce")
+          throw new Error(`Unexpected EntryPoint call: ${decoded.functionName}`)
+        const { args } = decoded
         return encodeAbiParameters(
           [{ type: "uint256" }],
           [(args[1] << 64n) | 4n]

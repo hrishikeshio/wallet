@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { iEntryPointAbi } from "@slicekit/abi/wallet"
 import {
   concat,
   createPublicClient,
@@ -37,7 +38,6 @@ import {
   getKernelValidatorNonceKey,
   kernelAccountAbi,
   kernelEntryPoint,
-  kernelEntryPointNonceAbi,
   kernelModuleType
 } from "../protocol/kernel"
 import { createKernelV4Account } from "./account"
@@ -225,10 +225,15 @@ describe("internal Kernel v4 adapter", () => {
           ) {
             throw new Error(`Unexpected adapter test RPC request: ${method}`)
           }
-          const { args } = decodeFunctionData({
-            abi: kernelEntryPointNonceAbi,
+          const decoded = decodeFunctionData({
+            abi: iEntryPointAbi,
             data: call.data
           })
+          if (decoded.functionName !== "getNonce")
+            throw new Error(
+              `Unexpected EntryPoint call: ${decoded.functionName}`
+            )
+          const { args } = decoded
           askedKeys.push(args[1])
           return encodeAbiParameters([{ type: "uint256" }], [args[1] << 64n])
         }

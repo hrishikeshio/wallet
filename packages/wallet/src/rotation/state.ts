@@ -1,8 +1,19 @@
 import {
+  iEntryPointAbi,
+  scopedCallPolicyAbi,
+  timelockPolicyAbi,
+  webAuthnSignerAbi,
+  weightedEcdsaSignerAbi,
+  weightedValidatorAbi
+} from "@slicekit/abi/wallet"
+import {
+  type Abi,
   type Address,
+  type ContractFunctionName,
   decodeAbiParameters,
   decodeFunctionData,
   decodeFunctionResult,
+  type EncodeFunctionDataParameters,
   encodeAbiParameters,
   encodeFunctionData,
   encodeFunctionResult,
@@ -35,7 +46,6 @@ import {
   kernelValidationManagementAbi,
   splitKernelNonce
 } from "../protocol/kernel"
-import { sliceWalletWebAuthnSignerAbi } from "../protocol/permission"
 import { decodeSliceWalletRecoveryGuardians } from "../protocol/recovery"
 import { getSliceWalletRootSoleOwner } from "../protocol/weightedRoot"
 import type { SliceWalletPublicClient } from "../types/account"
@@ -58,38 +68,20 @@ import {
 } from "./operation"
 
 /**
- * The views one state read calls: Kernel v4's (c960b42) on the account, and
- * each module's own record of it (WeightedValidator, WeightedECDSASigner,
- * TimelockPolicy and ScopedCallPolicy as Slice deploys them). WebAuthnSigner's
- * is `sliceWalletWebAuthnSignerAbi`.
+ * The views one state read calls on the account, Kernel v4's (c960b42). Each
+ * module's own record of it (WeightedValidator, WeightedECDSASigner,
+ * WebAuthnSigner, TimelockPolicy and ScopedCallPolicy as Slice deploys them),
+ * EntryPoint's and Multicall3's are read through their own ABIs.
  */
-const stateAbi = parseAbi([
-  "function balanceOf(address account) view returns (uint256)",
-  "function getEthBalance(address addr) view returns (uint256)",
-  "function getNonce(address sender, uint192 key) view returns (uint256)",
+const kernelStateAbi = parseAbi([
   "function nonce(uint192 key) view returns (uint256)",
   "function root() view returns (bytes21)",
   "function validNonceFrom() view returns (uint64)",
-  "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))",
-  "function soleOwner(address kernel) view returns (address owner)",
-  "function configurationHash(address kernel) view returns (bytes32)",
-  "function weightedStorage(bytes32 id, address kernel) view returns (uint24 totalWeight, uint24 threshold, address firstGuardian)",
-  "function guardian(address guardian, bytes32 id, address kernel) view returns (uint24 weight, address nextGuardian)",
-  "function configurationEpoch(bytes32 id, address kernel) view returns (uint256)",
-  "function timelockConfig(bytes32 id, address wallet) view returns (uint48 delay, uint48 expirationPeriod, address guardian, bool initialized)",
-  "function currentEpoch(bytes32 id, address wallet) view returns (uint256)",
-  "function configuredEntryPoint(bytes32 id, address wallet) view returns (address)",
-  "function proposals(bytes32 userOpKey, bytes32 id, address wallet) view returns (uint8 status, uint48 validAfter, uint48 validUntil, uint256 epoch)",
-  "function status(bytes32 id, address wallet) view returns (uint8)"
+  "function validationInfo(bytes21 vId) view returns ((uint32 nonce, bool installed, address scopedExecutionHook, address signer, address[] policies))"
 ])
 
 /** TimelockPolicy's `ProposalStatus.Pending`. */
 const timelockProposalPending = 1
-
-const timelockProposalAbi = parseAbi([
-  "function createProposal(bytes32 id, bytes proposalCallData, uint256 proposalNonce)",
-  "function cancelProposal(bytes32 id, address account, bytes callData, uint256 nonce)"
-])
 
 /**
  * The most views one state read makes. The call and its answer must fit one
@@ -307,22 +299,15 @@ export const getSliceWalletAccountChangeScope = ({
       if (!isAddressEqual(call.to, sliceWalletKernelAddresses.timelockPolicy))
         continue
       try {
-        const decoded = decodeFunctionData({ abi: timelockProposalAbi, data })
-        const [id] = decoded.args
-        proposes ||= decoded.functionName === "createProposal"
-        addProposal(
-          decoded.functionName === "createProposal"
-            ? {
-                callData: decoded.args[1],
-                nonce: decoded.args[2],
-                permissionId: slice(id, 0, 4)
-              }
-            : {
-                callData: decoded.args[2],
-                nonce: decoded.args[3],
-                permissionId: slice(id, 0, 4)
-              }
-        )
+        const decoded = decodeFunctionData({ abi: timelockPolicyAbi, data })
+        if (decoded.functionName === "createProposal") {
+          const [id, callData, nonce] = decoded.args
+          proposes = true
+          addProposal({ callData, nonce, permissionId: slice(id, 0, 4) })
+        } else if (decoded.functionName === "cancelProposal") {
+          const [id, , callData, nonce] = decoded.args
+          addProposal({ callData, nonce, permissionId: slice(id, 0, 4) })
+        }
       } catch {
         // Not a proposal's creation or cancellation.
       }
@@ -388,11 +373,18 @@ type StateRead = {
   target: Address
 }
 
-const read = (
+const read = <
+  const abi extends Abi,
+  functionName extends ContractFunctionName<abi>
+>(
   target: Address,
   kind: StateRead["kind"],
-  call: Parameters<typeof encodeFunctionData<typeof stateAbi>>[0]
-): StateRead => ({ callData: encodeFunctionData(call), kind, target })
+  call: EncodeFunctionDataParameters<abi, functionName>
+): StateRead => ({
+  callData: encodeFunctionData(call as EncodeFunctionDataParameters),
+  kind,
+  target
+})
 
 /** The views a scope takes, in the one order every chain is read in. */
 const planStateRead = (
@@ -412,12 +404,16 @@ const planStateRead = (
   const device = ids(scope.devicePermissionIds)
   const installNonceKeys = scope.installNonceKeys ?? []
   return [
-    read(account, { type: "root" }, { abi: stateAbi, functionName: "root" }),
+    read(
+      account,
+      { type: "root" },
+      { abi: kernelStateAbi, functionName: "root" }
+    ),
     read(
       account,
       { type: "rootValidation" },
       {
-        abi: stateAbi,
+        abi: kernelStateAbi,
         args: [rootValidatorValidationId],
         functionName: "validationInfo"
       }
@@ -425,44 +421,33 @@ const planStateRead = (
     read(
       weightedValidator,
       { type: "rootOwner" },
-      { abi: stateAbi, args: [account], functionName: "soleOwner" }
+      { abi: weightedValidatorAbi, args: [account], functionName: "soleOwner" }
     ),
     read(
       weightedValidator,
       { type: "rootConfiguration" },
-      { abi: stateAbi, args: [account], functionName: "configurationHash" }
+      {
+        abi: weightedValidatorAbi,
+        args: [account],
+        functionName: "configurationHash"
+      }
     ),
     ...scope.keys.map((key) =>
       read(
         kernelEntryPoint.address,
         { key, type: "nonce" },
-        { abi: stateAbi, args: [account, key], functionName: "getNonce" }
+        { abi: iEntryPointAbi, args: [account, key], functionName: "getNonce" }
       )
     ),
     ...scope.permissionIds.flatMap((permissionId) => {
       const id = policyId(permissionId)
-      const module = (
-        target: Address,
-        functionName:
-          | "configurationEpoch"
-          | "configuredEntryPoint"
-          | "currentEpoch"
-          | "status"
-          | "timelockConfig"
-          | "weightedStorage",
-        kind: StateRead["kind"] = { type: "module", permissionId }
-      ) =>
-        read(target, kind, {
-          abi: stateAbi,
-          args: [id, account],
-          functionName
-        })
+      const args = [id, account] as const
       return [
         read(
           account,
           { permissionId, type: "validation" },
           {
-            abi: stateAbi,
+            abi: kernelStateAbi,
             args: [getKernelPermissionValidationId(permissionId)],
             functionName: "validationInfo"
           }
@@ -474,33 +459,61 @@ const planStateRead = (
         ...(recovery.has(permissionId.toLowerCase())
           ? []
           : [
-              {
-                callData: encodeFunctionData({
-                  abi: sliceWalletWebAuthnSignerAbi,
-                  args: [id, account],
+              read(
+                webAuthnSigner,
+                { permissionId, type: "deviceKey" },
+                {
+                  abi: webAuthnSignerAbi,
+                  args,
                   functionName: "webAuthnSignerStorage"
-                }),
-                kind: { permissionId, type: "deviceKey" },
-                target: webAuthnSigner
-              } satisfies StateRead
+                }
+              )
             ]),
         ...(device.has(permissionId.toLowerCase())
           ? []
           : [
-              module(weightedEcdsaSigner, "weightedStorage"),
-              module(weightedEcdsaSigner, "configurationEpoch", {
-                type: "signerEpoch"
-              }),
-              module(timelockPolicy, "timelockConfig", {
-                permissionId,
-                type: "timelock"
-              }),
-              module(timelockPolicy, "currentEpoch", {
-                permissionId,
-                type: "timelockEpoch"
-              }),
-              module(timelockPolicy, "configuredEntryPoint"),
-              module(scopedCallPolicy, "status")
+              read(
+                weightedEcdsaSigner,
+                { type: "module", permissionId },
+                {
+                  abi: weightedEcdsaSignerAbi,
+                  args,
+                  functionName: "weightedStorage"
+                }
+              ),
+              read(
+                weightedEcdsaSigner,
+                { type: "signerEpoch" },
+                {
+                  abi: weightedEcdsaSignerAbi,
+                  args,
+                  functionName: "configurationEpoch"
+                }
+              ),
+              read(
+                timelockPolicy,
+                { permissionId, type: "timelock" },
+                { abi: timelockPolicyAbi, args, functionName: "timelockConfig" }
+              ),
+              read(
+                timelockPolicy,
+                { permissionId, type: "timelockEpoch" },
+                { abi: timelockPolicyAbi, args, functionName: "currentEpoch" }
+              ),
+              read(
+                timelockPolicy,
+                { type: "module", permissionId },
+                {
+                  abi: timelockPolicyAbi,
+                  args,
+                  functionName: "configuredEntryPoint"
+                }
+              ),
+              read(
+                scopedCallPolicy,
+                { type: "module", permissionId },
+                { abi: scopedCallPolicyAbi, args, functionName: "status" }
+              )
             ])
       ]
     }),
@@ -509,7 +522,7 @@ const planStateRead = (
         weightedEcdsaSigner,
         { type: "module", permissionId },
         {
-          abi: stateAbi,
+          abi: weightedEcdsaSignerAbi,
           args: [guardian, policyId(permissionId), account],
           functionName: "guardian"
         }
@@ -520,7 +533,7 @@ const planStateRead = (
         timelockPolicy,
         { callData, nonce, permissionId, type: "proposal" },
         {
-          abi: stateAbi,
+          abi: timelockPolicyAbi,
           args: [
             // TimelockPolicy's key of the operation a proposal names.
             keccak256(
@@ -543,13 +556,13 @@ const planStateRead = (
           read(
             account,
             { type: "installNonceFloor" },
-            { abi: stateAbi, functionName: "validNonceFrom" }
+            { abi: kernelStateAbi, functionName: "validNonceFrom" }
           ),
           ...installNonceKeys.map((key) =>
             read(
               account,
               { key, type: "installNonce" },
-              { abi: stateAbi, args: [key], functionName: "nonce" }
+              { abi: kernelStateAbi, args: [key], functionName: "nonce" }
             )
           )
         ]),
@@ -557,12 +570,12 @@ const planStateRead = (
     read(
       sliceWalletSimulationMulticall,
       { type: "balance" },
-      { abi: stateAbi, args: [account], functionName: "getEthBalance" }
+      { abi: multicall3Abi, args: [account], functionName: "getEthBalance" }
     ),
     read(
       kernelEntryPoint.address,
       { type: "deposit" },
-      { abi: stateAbi, args: [account], functionName: "balanceOf" }
+      { abi: iEntryPointAbi, args: [account], functionName: "balanceOf" }
     )
   ]
 }
@@ -719,7 +732,7 @@ export const encodeSliceWalletAccountStateRead = ({
               // An account without code holds no floor and no install nonce.
               installNonceFloor = deployed
                 ? decodeFunctionResult({
-                    abi: stateAbi,
+                    abi: kernelStateAbi,
                     data,
                     functionName: "validNonceFrom"
                   })
@@ -743,7 +756,7 @@ export const encodeSliceWalletAccountStateRead = ({
             case "rootOwner":
               root.owner = getSliceWalletRootSoleOwner(
                 decodeFunctionResult({
-                  abi: stateAbi,
+                  abi: weightedValidatorAbi,
                   args: [account],
                   data,
                   functionName: "soleOwner"
@@ -754,7 +767,7 @@ export const encodeSliceWalletAccountStateRead = ({
               // Configuration, not authorization context: chains holding
               // one hash share root approvals, and the digest says so.
               root.configuration = decodeFunctionResult({
-                abi: stateAbi,
+                abi: weightedValidatorAbi,
                 args: [account],
                 data,
                 functionName: "configurationHash"
@@ -763,7 +776,7 @@ export const encodeSliceWalletAccountStateRead = ({
             case "validation": {
               const info = deployed
                 ? decodeFunctionResult({
-                    abi: stateAbi,
+                    abi: kernelStateAbi,
                     data,
                     functionName: "validationInfo"
                   })
@@ -783,7 +796,7 @@ export const encodeSliceWalletAccountStateRead = ({
                 parts.push(
                   info.installed
                     ? encodeFunctionResult({
-                        abi: stateAbi,
+                        abi: kernelStateAbi,
                         functionName: "validationInfo",
                         result: { ...info, nonce: 0 }
                       })
@@ -796,13 +809,13 @@ export const encodeSliceWalletAccountStateRead = ({
             case "rootValidation": {
               if (!deployed) break
               const info = decodeFunctionResult({
-                abi: stateAbi,
+                abi: kernelStateAbi,
                 data,
                 functionName: "validationInfo"
               })
               parts.push(
                 encodeFunctionResult({
-                  abi: stateAbi,
+                  abi: kernelStateAbi,
                   functionName: "validationInfo",
                   result: { ...info, nonce: 0 }
                 })
@@ -818,14 +831,14 @@ export const encodeSliceWalletAccountStateRead = ({
             }
             case "timelock":
               timelock(kind.permissionId).installed = decodeFunctionResult({
-                abi: stateAbi,
+                abi: timelockPolicyAbi,
                 data,
                 functionName: "timelockConfig"
               })[3]
               break
             case "timelockEpoch":
               timelock(kind.permissionId).epoch = decodeFunctionResult({
-                abi: stateAbi,
+                abi: timelockPolicyAbi,
                 data,
                 functionName: "currentEpoch"
               })
@@ -833,7 +846,7 @@ export const encodeSliceWalletAccountStateRead = ({
             case "signerEpoch":
               // Decode before omitting it so malformed chain answers still fail.
               decodeFunctionResult({
-                abi: stateAbi,
+                abi: weightedEcdsaSignerAbi,
                 data,
                 functionName: "configurationEpoch"
               })
@@ -868,7 +881,7 @@ export const encodeSliceWalletAccountStateRead = ({
               //   taken on every chain, so neither chain allows more than
               //   the other.
               const [status, , , epoch] = decodeFunctionResult({
-                abi: stateAbi,
+                abi: timelockPolicyAbi,
                 data,
                 functionName: "proposals"
               })

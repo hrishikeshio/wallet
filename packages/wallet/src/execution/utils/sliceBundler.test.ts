@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test"
 import { productsModuleAbi } from "@slicekit/abi"
 import { getProductsModuleAddress } from "@slicekit/abi/deployments"
+import { timelockPolicyAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concat,
@@ -26,7 +27,6 @@ import {
   getSliceWalletChainPolicy,
   isAcceptedSliceRecoveryCancellationUserOperation,
   isAcceptedSliceWalletSenderUserOperation,
-  kernelTimelockPolicyCancelAbi,
   type SliceSenderAccountSnapshot,
   type SliceUserOperation,
   sliceKernelAddresses,
@@ -206,7 +206,7 @@ const encodeUninstallPermission = () =>
 
 const encodeCancelRecoveryProposal = (account: Address) =>
   encodeFunctionData({
-    abi: kernelTimelockPolicyCancelAbi,
+    abi: timelockPolicyAbi,
     functionName: "cancelProposal",
     args: [recoveryTimelockProposalId, account, "0x", 0n]
   })

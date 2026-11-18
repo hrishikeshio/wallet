@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test"
+import { iEntryPointAbi } from "@slicekit/abi/wallet"
 import {
   decodeFunctionData,
+  getAbiItem,
   isAddressEqual,
-  multicall3Abi,
-  parseAbi
+  multicall3Abi
 } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
 import { sliceWalletSimulationMulticall } from "../protocol/constants"
@@ -23,10 +24,10 @@ const scope = getSliceWalletRelayScope({
   passkeys: [rowOf(main)],
   row: null
 })
-const views = parseAbi([
-  "function balanceOf(address account) view returns (uint256)",
-  "function getEthBalance(address addr) view returns (uint256)"
-])
+const views = [
+  getAbiItem({ abi: iEntryPointAbi, name: "balanceOf" }),
+  getAbiItem({ abi: multicall3Abi, name: "getEthBalance" })
+]
 
 describe("what the account holds to pay its own operations", () => {
   test("is read in the same call: its ETH from Multicall3, its deposit from EntryPoint", () => {

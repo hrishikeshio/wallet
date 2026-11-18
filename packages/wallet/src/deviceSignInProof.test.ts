@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { erc6492BootstrapFactoryAbi } from "@slicekit/abi/wallet"
 import {
   decodeFunctionData,
   type Hex,
@@ -23,7 +24,6 @@ import {
 } from "./protocol/devicePermission"
 import {
   getKernelPermissionInstalls,
-  kernelErc6492BootstrapFactoryAbi,
   kernelFactoryAbi,
   kernelInstallByApprovalAbi
 } from "./protocol/kernel"
@@ -108,10 +108,11 @@ describe("a device passkey's sign-in proof", () => {
     // The device's own signature, as it was given.
     expect(proof.signature).toBe(signInDeviceSignature)
     const call = decodeFunctionData({
-      abi: kernelErc6492BootstrapFactoryAbi,
+      abi: erc6492BootstrapFactoryAbi,
       data: decompressKernelErc6492BootstrapCalldata(proof.data as Hex)
     })
-    expect(call.functionName).toBe("deployAndCall")
+    if (call.functionName !== "deployAndCall")
+      throw new Error(`Unexpected bootstrap call: ${call.functionName}.`)
     const [packages, index, handIn] = call.args
     // The creation: what KernelFactory's deploy call names.
     expect([packages, index]).toEqual(

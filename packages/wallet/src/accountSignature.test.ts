@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { erc6492BootstrapFactoryAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concat,
@@ -26,7 +27,6 @@ import {
 import {
   getKernelPermissionInstalls,
   getKernelStakerFactoryArgs,
-  kernelErc6492BootstrapFactoryAbi,
   kernelFactoryAbi,
   kernelInstallByApprovalAbi,
   resolveSliceWalletDeployment
@@ -101,7 +101,7 @@ const deployAndCall = (
   index = creationIndex
 ) =>
   encodeFunctionData({
-    abi: kernelErc6492BootstrapFactoryAbi,
+    abi: erc6492BootstrapFactoryAbi,
     args: [packages, index, data],
     functionName: "deployAndCall"
   })

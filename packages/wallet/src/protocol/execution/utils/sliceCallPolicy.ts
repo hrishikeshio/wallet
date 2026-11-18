@@ -1,3 +1,4 @@
+import { timelockPolicyAbi } from "@slicekit/abi/wallet"
 /**
  * Transport-neutral sponsorship decision core. This module performs no
  * sponsorship execution or I/O: no submission, bundler, paymaster, payer, or
@@ -51,10 +52,6 @@ import type {
 import { isSliceWalletRootInstallData } from "../../weightedRoot"
 import { getSliceCheckoutPermissionInstall } from "../commerce/checkoutInstall"
 import { sliceKernelTimelockPolicyAddress } from "./sliceKernelAddresses"
-import {
-  kernelTimelockPolicyCancelAbi,
-  kernelTimelockPolicyCreateProposalAbi
-} from "./slicePaymasterAbis"
 import { getSliceSmartAccountCalls } from "./sliceSmartAccountCalls"
 import { maxAcceptedSliceCallsPerBatch } from "./sliceUserOperationLimits"
 
@@ -359,7 +356,7 @@ const isAcceptedRecoveryTimelockCancelCall = ({
 
   try {
     const decoded = decodeFunctionData({
-      abi: kernelTimelockPolicyCancelAbi,
+      abi: timelockPolicyAbi,
       data: call.data
     })
     if (decoded.functionName !== "cancelProposal") return false
@@ -496,9 +493,10 @@ export const isAcceptedSliceRecoveryProposalCall = (
     return false
   try {
     const decoded = decodeFunctionData({
-      abi: kernelTimelockPolicyCreateProposalAbi,
+      abi: timelockPolicyAbi,
       data: call.data
     })
+    if (decoded.functionName !== "createProposal") return false
     const [id, proposalCallData, proposalNonce] = decoded.args
     if (
       id.toLowerCase() !==

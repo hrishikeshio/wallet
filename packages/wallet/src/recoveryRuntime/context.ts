@@ -1,29 +1,34 @@
+import {
+  iEntryPointAbi,
+  timelockPolicyAbi,
+  weightedEcdsaSignerAbi
+} from "@slicekit/abi/wallet"
 import type {
   ContractFunctionParameters,
   ContractFunctionReturnType,
   Hex
 } from "viem"
-import { type Address, isAddressEqual, pad, zeroAddress } from "viem"
+import {
+  type Address,
+  getAbiItem,
+  isAddressEqual,
+  pad,
+  zeroAddress
+} from "viem"
 import type { SliceWalletRecoveryGuardians } from "../protocol/index"
 import {
   getSliceWalletRecoveryPermissionGenerations,
   sliceRecoveryTimelockDelaySec,
   sliceRecoveryTimelockExpirationSec,
-  sliceWalletTimelockPolicyAddress,
-  weightedEcdsaSignerAbi
+  sliceWalletTimelockPolicyAddress
 } from "../protocol/index"
 import {
   getKernelPermissionValidationId,
   kernelEntryPoint,
-  kernelEntryPointNonceAbi,
   kernelValidationInfoAbi,
   splitKernelNonce
 } from "../protocol/kernel"
-import {
-  sliceWalletRecoveryProposalStatuses,
-  sliceWalletTimelockPolicyAbi,
-  sliceWalletTimelockPolicyConfigAbi
-} from "../protocol/recoveryAbi"
+import { sliceWalletRecoveryProposalStatuses } from "../protocol/recoveryAbi"
 import { getSliceWalletRecoveryNonceKey } from "../recovery"
 import { isSliceWalletRecoveryAuthorityActive } from "../recoveryAuthority"
 import type {
@@ -32,10 +37,13 @@ import type {
   SliceWalletRecoveryStanding
 } from "../types/recoveryRuntime"
 
+/** The views one recovery state read calls, each from its contract's ABI. */
 const recoveryStateAbi = [
-  ...sliceWalletTimelockPolicyConfigAbi,
-  ...weightedEcdsaSignerAbi,
-  ...kernelEntryPointNonceAbi,
+  getAbiItem({ abi: timelockPolicyAbi, name: "timelockConfig" }),
+  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "configurationEpoch" }),
+  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "guardian" }),
+  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "weightedStorage" }),
+  getAbiItem({ abi: iEntryPointAbi, name: "getNonce" }),
   ...kernelValidationInfoAbi
 ] as const
 
@@ -354,13 +362,13 @@ export const readSliceWalletRecoveryRequestContext = async ({
       contracts: [
         {
           address: sliceWalletTimelockPolicyAddress,
-          abi: sliceWalletTimelockPolicyAbi,
+          abi: timelockPolicyAbi,
           functionName: "getProposal",
           args: [account, callData, nonce, id, account]
         },
         {
           address: kernelEntryPoint.address,
-          abi: kernelEntryPointNonceAbi,
+          abi: iEntryPointAbi,
           functionName: "getNonce",
           args: [account, key]
         },

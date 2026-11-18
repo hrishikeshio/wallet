@@ -10,6 +10,7 @@ import {
   getSliceCoreAddress,
   sliceAnvilChain
 } from "@slicekit/abi/deployments"
+import { stakerAbi, timestampPolicyAbi } from "@slicekit/abi/wallet"
 import {
   encodeCurrencyPriceBooleans,
   encodeProductBooleans,
@@ -58,7 +59,6 @@ import {
   kernelFactoryAbi,
   kernelModuleType,
   kernelPermissionExecuteSelector,
-  kernelStakerAbi,
   kernelValidationInfoAbi
 } from "@slicekit/wallet/kernel"
 import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
@@ -422,7 +422,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     // Seeding approves KernelFactory on the Slice Staker and stakes it.
     expect(
       await client.readContract({
-        abi: kernelStakerAbi,
+        abi: stakerAbi,
         address: localStaker,
         args: [sliceWalletKernelAddresses.factory],
         functionName: "approved"
@@ -454,7 +454,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const factoryArgs = await account.getFactoryArgs()
     expect(factoryArgs.factory).toBe(localStaker)
     const staked = decodeFunctionData({
-      abi: kernelStakerAbi,
+      abi: stakerAbi,
       data: factoryArgs.factoryData ?? "0x"
     })
     if (staked.functionName !== "deployWithFactory") {
@@ -1691,9 +1691,6 @@ const kernelPolicyProbeArtifact =
 const kernelPolicyProbeAbi = parseAbi([
   "function snapshots(address account) view returns ((bool policyInstalled, bool signerInstalled, bool validationInstalled)[])"
 ])
-const kernelPolicySignatureAbi = parseAbi([
-  "function checkSignaturePolicy(bytes32 id, address sender, bytes32 hash, bytes sig) view returns (uint256)"
-])
 const kernelValidateUserOpAbi = parseAbi([
   "function validateUserOp((address sender, uint256 nonce, bytes initCode, bytes callData, bytes32 accountGasLimits, uint256 preVerificationGas, bytes32 gasFees, bytes paymasterAndData, bytes signature) userOp, bytes32 userOpHash, uint256 missingAccountFunds) payable returns (uint256 validationData)"
 ])
@@ -2345,7 +2342,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     // check returns no window, so the probe supplies one here.
     expect(
       await publicClient.readContract({
-        abi: kernelPolicySignatureAbi,
+        abi: timestampPolicyAbi,
         account: rootAccount.address,
         address: sliceWalletKernelAddresses.timestampPolicy,
         args: [

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { stakerAbi } from "@slicekit/abi/wallet"
 import {
   createPublicClient,
   custom,
@@ -19,7 +20,6 @@ import {
 } from "./protocol/index"
 import {
   kernelFactoryAbi,
-  kernelStakerAbi,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import { decompressKernelErc6492BootstrapCalldata } from "./protocol/kernel/calldataCompression"
@@ -220,7 +220,7 @@ describe("KernelUUPS v4 account prediction", () => {
       expect(factoryArgs.factory).toBe(staker)
       expect(
         decodeFunctionData({
-          abi: kernelStakerAbi,
+          abi: stakerAbi,
           data: factoryArgs.factoryData
         })
       ).toEqual({

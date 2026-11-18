@@ -1,3 +1,4 @@
+import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   ContractFunctionExecutionError,
@@ -20,8 +21,7 @@ import {
 } from "./protocol/kernel"
 import {
   getSliceWalletRootSoleOwner,
-  isSliceWalletRootOwner,
-  sliceWalletWeightedValidatorAbi
+  isSliceWalletRootOwner
 } from "./protocol/weightedRoot"
 import type { SliceWalletPublicClient } from "./types/account"
 import type {
@@ -197,7 +197,7 @@ export const classifySliceWalletCredentialRows = async ({
               functionName: "root"
             },
             {
-              abi: sliceWalletWeightedValidatorAbi,
+              abi: weightedValidatorAbi,
               address: rootValidators[index],
               args: [row.accountAddress],
               functionName: "soleOwner"

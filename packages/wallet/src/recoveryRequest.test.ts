@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test"
+import { timelockPolicyAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   decodeFunctionData,
   getAddress,
-  parseAbi,
   recoverTypedDataAddress,
   toHex
 } from "viem"
@@ -78,9 +78,6 @@ const request: SliceWalletRecoveryRequest = {
     salt: `0x${"5a".repeat(32)}`
   }
 }
-const createProposalAbi = parseAbi([
-  "function createProposal(bytes32 id, bytes proposalCallData, uint256 proposalNonce)"
-])
 const approve = (signer: typeof bob, target = request) =>
   signSliceWalletRecoveryApproval({
     guardian: signer.address,
@@ -170,7 +167,7 @@ describe("recovery request operations", () => {
       operations.creation.userOperation.callData
     )
     expect(
-      decodeFunctionData({ abi: createProposalAbi, data: create?.data ?? "0x" })
+      decodeFunctionData({ abi: timelockPolicyAbi, data: create?.data ?? "0x" })
         .args
     ).toEqual([
       `${permissionId}${"00".repeat(28)}`,

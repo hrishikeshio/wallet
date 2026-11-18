@@ -1,3 +1,8 @@
+import {
+  scopedCallPolicyAbi,
+  timelockPolicyAbi,
+  weightedEcdsaSignerAbi
+} from "@slicekit/abi/wallet"
 import { type Address, pad } from "viem"
 import { multicall } from "viem/actions"
 import { getAction } from "viem/utils"
@@ -5,11 +10,6 @@ import { kernelValidationInfoAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
 import { getKernelPermissionValidationId } from "./kernel/permissionState"
 import { getSliceWalletRecoveryPermissionGenerations } from "./recovery"
-import {
-  sliceWalletCallPolicyStatusAbi,
-  sliceWalletTimelockPolicyConfigAbi
-} from "./recoveryAbi"
-import { weightedEcdsaSignerAbi } from "./recoveryGuardians"
 import type { SliceKernelClient } from "./types/kernel"
 import type {
   SliceTimelockPolicyParameters,
@@ -80,13 +80,13 @@ export const readSliceWalletRecoveryGenerations = async ({
           functionName: "validationInfo"
         },
         {
-          abi: sliceWalletCallPolicyStatusAbi,
+          abi: scopedCallPolicyAbi,
           address: contracts.scopedCallPolicy.address,
           args: [moduleId, account],
           functionName: "status"
         },
         {
-          abi: sliceWalletTimelockPolicyConfigAbi,
+          abi: timelockPolicyAbi,
           address: contracts.timelockPolicy.address,
           args: [moduleId, account],
           functionName: "timelockConfig"

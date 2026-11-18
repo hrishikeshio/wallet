@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from "bun:test"
+import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import {
   createPublicClient,
   custom,
@@ -27,7 +28,6 @@ import {
   getSliceWalletRootConfigurationHash,
   getSliceWalletRootMessageApprovalHash,
   sliceWalletRootCreationSalt,
-  sliceWalletWeightedValidatorAbi,
   verifySliceWalletPasskeyApproval
 } from "./protocol/weightedRoot"
 import {
@@ -76,20 +76,20 @@ const createRootClient = (installed: Hex | null) =>
           functionName: "aggregate3",
           result: calls.map(({ callData }) => {
             const view = decodeFunctionData({
-              abi: sliceWalletWeightedValidatorAbi,
+              abi: weightedValidatorAbi,
               data: callData
             })
             return {
               returnData:
                 view.functionName === "configurationHash"
                   ? encodeFunctionResult({
-                      abi: sliceWalletWeightedValidatorAbi,
+                      abi: weightedValidatorAbi,
                       functionName: "configurationHash",
                       result:
                         installed === null ? zeroHash : keccak256(installed)
                     })
                   : encodeFunctionResult({
-                      abi: sliceWalletWeightedValidatorAbi,
+                      abi: weightedValidatorAbi,
                       functionName: "soleOwner",
                       // The only owner listed, whatever its weight.
                       result:

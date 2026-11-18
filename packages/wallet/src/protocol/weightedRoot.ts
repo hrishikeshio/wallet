@@ -1,3 +1,4 @@
+import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import { PublicKey, WebAuthnP256 } from "ox"
 import {
   type Address,
@@ -5,6 +6,7 @@ import {
   concat,
   decodeAbiParameters,
   encodeAbiParameters,
+  getAbiItem,
   type Hex,
   hashTypedData,
   hexToBytes,
@@ -37,46 +39,12 @@ import {
  * data accepts the same approvals. Each change of the root picks a new salt
  * (`createSliceWalletRootSalt`), carried with the change so that every chain
  * installs the same bytes; an account's creation uses the zero salt.
+ *
+ * These are its views of the root's configuration.
  */
-export const sliceWalletWeightedValidatorAbi = [
-  {
-    inputs: [{ name: "kernel", type: "address" }],
-    name: "weightedStorage",
-    outputs: [
-      { name: "totalWeight", type: "uint24" },
-      { name: "threshold", type: "uint24" },
-      { name: "firstGuardian", type: "address" }
-    ],
-    stateMutability: "view",
-    type: "function"
-  },
-  {
-    inputs: [
-      { name: "guardian", type: "address" },
-      { name: "kernel", type: "address" }
-    ],
-    name: "guardian",
-    outputs: [
-      { name: "weight", type: "uint24" },
-      { name: "nextGuardian", type: "address" }
-    ],
-    stateMutability: "view",
-    type: "function"
-  },
-  {
-    inputs: [{ name: "kernel", type: "address" }],
-    name: "configurationHash",
-    outputs: [{ name: "", type: "bytes32" }],
-    stateMutability: "view",
-    type: "function"
-  },
-  {
-    inputs: [{ name: "kernel", type: "address" }],
-    name: "soleOwner",
-    outputs: [{ name: "owner", type: "address" }],
-    stateMutability: "view",
-    type: "function"
-  }
+const rootStateAbi = [
+  getAbiItem({ abi: weightedValidatorAbi, name: "soleOwner" }),
+  getAbiItem({ abi: weightedValidatorAbi, name: "configurationHash" })
 ] as const
 
 /**
@@ -92,13 +60,13 @@ export const getSliceWalletRootStateReads = ({
 }) =>
   [
     {
-      abi: sliceWalletWeightedValidatorAbi,
+      abi: rootStateAbi,
       address: validator,
       args: [account],
       functionName: "soleOwner"
     },
     {
-      abi: sliceWalletWeightedValidatorAbi,
+      abi: rootStateAbi,
       address: validator,
       args: [account],
       functionName: "configurationHash"

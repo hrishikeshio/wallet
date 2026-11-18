@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
+import { timelockPolicyAbi } from "@slicekit/abi/wallet"
 import { type Address, encodeFunctionData, type Hex, numberToHex } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { sliceKernelTimelockPolicyAddress } from "../protocol/execution/utils/sliceKernelAddresses"
-import { kernelTimelockPolicyCancelAbi } from "../protocol/execution/utils/slicePaymasterAbis"
 import { isAcceptedSliceRotationUserOperation } from "../protocol/execution/utils/sliceUserOperationPolicy"
 import {
   getKernelPermissionNonceKey,
@@ -35,7 +35,7 @@ const burn = (
 })
 const cancel = {
   data: encodeFunctionData({
-    abi: kernelTimelockPolicyCancelAbi,
+    abi: timelockPolicyAbi,
     args: [`0x${"ab".repeat(32)}`, sender, "0x", 1n],
     functionName: "cancelProposal"
   }),

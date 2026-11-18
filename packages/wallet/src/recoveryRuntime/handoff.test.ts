@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from "bun:test"
+import { iEntryPointAbi } from "@slicekit/abi/wallet"
 import {
   type Chain,
   createPublicClient,
@@ -9,10 +10,7 @@ import {
 } from "viem"
 import { base, mainnet } from "viem/chains"
 import { encodeKernelCalls } from "../kernel/execution"
-import {
-  getKernelReplayableRootNonceKey,
-  kernelEntryPointNonceAbi
-} from "../protocol/kernel"
+import { getKernelReplayableRootNonceKey } from "../protocol/kernel"
 import { getSliceWalletP256SignerId } from "../protocol/p256Server"
 import { getSliceWalletRootConfigurationHash } from "../protocol/weightedRoot"
 import { buildRecoveryRotationCalls } from "../recovery"
@@ -56,12 +54,12 @@ const createChain = (
           throw new Error(`Unexpected method: ${method}.`)
         const [input] = params as [{ data: Hex }]
         const decoded = decodeFunctionData({
-          abi: kernelEntryPointNonceAbi,
+          abi: iEntryPointAbi,
           data: input.data
         })
         expect(decoded.args).toEqual([account, nonceKey])
         return encodeFunctionResult({
-          abi: kernelEntryPointNonceAbi,
+          abi: iEntryPointAbi,
           functionName: "getNonce",
           result: (nonceKey << 64n) | next
         })

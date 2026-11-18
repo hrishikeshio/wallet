@@ -1,3 +1,4 @@
+import { cosignedCheckoutSignerAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concat,
@@ -6,8 +7,7 @@ import {
   type Hex,
   isAddressEqual,
   keccak256,
-  pad,
-  parseAbi
+  pad
 } from "viem"
 import { multicall } from "viem/actions"
 import { getAction } from "viem/utils"
@@ -33,16 +33,6 @@ import { getWalletPermissionId, toWalletPermissionPolicies } from "./policy"
 import type { SliceWalletFrameSession } from "./types/frame"
 import type { SliceKernelPermissionData } from "./types/kernel"
 import type { BuildSliceWalletPermissionEnableTypedDataParameters } from "./types/permission"
-
-/** WebAuthnSigner's record of a permission's passkey key. */
-export const sliceWalletWebAuthnSignerAbi = parseAbi([
-  "function webAuthnSignerStorage(bytes32 id, address kernel) view returns (uint256 pubKeyX, uint256 pubKeyY)"
-])
-
-/** CosignedCheckoutSigner's record of a checkout permission's keys. */
-export const sliceWalletCosignedCheckoutSignerAbi = parseAbi([
-  "function configuration(bytes32 id,address kernel) view returns (uint256 sessionX,uint256 sessionY,address coSigner,bool initialized)"
-])
 
 /** What CosignedCheckoutSigner keeps of a checkout grant: its key and co-signer. */
 export const encodeSliceWalletCosignedCheckoutSignerData = ({
@@ -483,7 +473,7 @@ export const isSliceWalletCheckoutPermissionInstalled = async ({
         moduleRead(timestampPolicy),
         moduleRead(signer),
         {
-          abi: sliceWalletCosignedCheckoutSignerAbi,
+          abi: cosignedCheckoutSignerAbi,
           address: signer.module,
           args: [
             pad(permission.id, { dir: "right", size: 32 }),

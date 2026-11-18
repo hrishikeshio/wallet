@@ -10,6 +10,7 @@ import {
   getSliceCoreAddress,
   sliceHookAddressList
 } from "@slicekit/abi/deployments"
+import { timelockPolicyAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concat,
@@ -62,7 +63,6 @@ import {
   isAcceptedSliceRotationCall
 } from "./sliceCallPolicy"
 import { sliceKernelTimelockPolicyAddress } from "./sliceKernelAddresses"
-import { kernelTimelockPolicyCancelAbi } from "./slicePaymasterAbis"
 import { maxAcceptedSliceCallsPerBatch } from "./sliceUserOperationLimits"
 
 const sender = "0x0000000000000000000000000000000000000001" satisfies Address
@@ -700,7 +700,7 @@ describe("classifySliceSmartAccountCall", () => {
   it("binds recovery cancellation to the timelock and sender account", () => {
     const encodeCancelProposal = (account: Address) =>
       encodeFunctionData({
-        abi: kernelTimelockPolicyCancelAbi,
+        abi: timelockPolicyAbi,
         args: [recoveryProposalId, account, "0x", 0n],
         functionName: "cancelProposal"
       })
