@@ -1,4 +1,11 @@
-import type { Address, Chain, Client, Hex, Transport } from "viem"
+import type {
+  Address,
+  Chain,
+  Client,
+  Hex,
+  TransactionReceipt,
+  Transport
+} from "viem"
 import type {
   PaymasterActions,
   PrepareUserOperationParameterType,
@@ -37,6 +44,11 @@ export type SliceAccountClientSendCallsParameters = {
 
 export type SliceAccountClientExecutionResult = {
   executionId: Hex
+  /**
+   * The receipt of the transaction that included the operation, where the
+   * client already holds it; callers read it themselves otherwise.
+   */
+  receipt?: TransactionReceipt
   transactionHash: Hex
 }
 
@@ -67,6 +79,8 @@ export type SliceAccountClientExecutionReceiptRequest = {
 }
 
 export type SliceAccountClientExecutionReceipt = {
+  /** The receipt of the transaction that included the operation. */
+  receipt?: TransactionReceipt
   revertReason?: string
   success: boolean
   transactionHash: Hex
@@ -109,8 +123,8 @@ export type SliceKernelPasskeyPaymasterClient = Pick<
 
 export type SliceKernelPasskeyBundlerReceipt = Pick<
   UserOperationReceipt<"0.9">,
-  "reason" | "success"
-> & { receipt: { transactionHash: Hex } }
+  "reason" | "receipt" | "success"
+>
 
 export type SliceKernelPasskeySendUserOperationParameters = {
   account: SmartAccount

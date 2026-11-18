@@ -151,6 +151,7 @@ export const createKernelPasskeySliceAccountClient = ({
 
     return {
       executionId,
+      ...(receipt.receipt === undefined ? {} : { receipt: receipt.receipt }),
       transactionHash: receipt.transactionHash
     }
   }

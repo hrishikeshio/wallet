@@ -3,6 +3,7 @@ import type { Address, Hex } from "viem"
 import { base } from "viem/chains"
 import { sliceKernelPasskeyBackend } from "../../protocol/execution"
 import type { WalletPolicyDescriptor } from "../../protocol/index"
+import { createTestTransactionReceipt } from "../../test/transactionReceipt"
 import type { SliceAccountClientExecutionRequest } from "../../types/accountClient"
 import {
   createKernelPasskeySliceAccountClient,
@@ -36,6 +37,7 @@ const policy = {
   validUntil: 2_000_000_000,
   version: 1
 } satisfies WalletPolicyDescriptor
+const receipt = createTestTransactionReceipt(transactionHash)
 
 describe("createKernelPasskeySliceAccountClient", () => {
   it("returns the execution id and transaction hash after execution succeeds", async () => {
@@ -50,6 +52,7 @@ describe("createKernelPasskeySliceAccountClient", () => {
         waitForExecutionReceipt: async (request) => {
           expect(request).toEqual({ executionId: userOperationHash })
           return {
+            receipt,
             success: true,
             transactionHash
           }
@@ -71,6 +74,7 @@ describe("createKernelPasskeySliceAccountClient", () => {
     })
     expect(result).toEqual({
       executionId: userOperationHash,
+      receipt,
       transactionHash
     })
   })
@@ -82,6 +86,7 @@ describe("createKernelPasskeySliceAccountClient", () => {
         submitCalls: async () => ({ executionId: userOperationHash }),
         waitForExecutionReceipt: async () => ({
           revertReason: "Slice purchase reverted",
+          receipt,
           success: false,
           transactionHash
         })
@@ -103,6 +108,7 @@ describe("createKernelPasskeySliceAccountClient", () => {
     )
     expect((error as SliceAccountClientExecutionError).receipt).toEqual({
       revertReason: "Slice purchase reverted",
+      receipt,
       success: false,
       transactionHash
     })
@@ -118,6 +124,7 @@ describe("createKernelPasskeySliceAccountClient", () => {
           return { executionId: userOperationHash }
         },
         waitForExecutionReceipt: async () => ({
+          receipt,
           success: true,
           transactionHash
         })
@@ -143,6 +150,7 @@ describe("createKernelPasskeySliceAccountClient", () => {
           return { executionId: userOperationHash }
         },
         waitForExecutionReceipt: async () => ({
+          receipt,
           success: true,
           transactionHash
         })
@@ -170,6 +178,7 @@ describe("createKernelPasskeySliceAccountClient", () => {
           throw new Error("bundler unavailable")
         },
         waitForExecutionReceipt: async () => ({
+          receipt,
           success: true,
           transactionHash
         })

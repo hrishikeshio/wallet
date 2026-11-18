@@ -19,6 +19,7 @@ import {
   sliceBundlerRetryRpcCode,
   sliceKernelPasskeyBackend
 } from "../../protocol/execution"
+import { createTestTransactionReceipt } from "../../test/transactionReceipt"
 import type { SliceWalletKernelAccount } from "../../types/account"
 import type {
   SliceKernelPasskeyBundlerClient,
@@ -53,8 +54,9 @@ const paymasterData = {
 const paymasterStubData = {
   paymasterAndData: "0x"
 } satisfies GetPaymasterStubDataReturnType
+const transactionReceipt = createTestTransactionReceipt(transactionHash)
 const successfulBundlerReceipt = {
-  receipt: { transactionHash },
+  receipt: transactionReceipt,
   success: true
 } satisfies SliceKernelPasskeyBundlerReceipt
 const client = createPublicClient({
@@ -213,7 +215,7 @@ describe("createSliceKernelPasskeyTransport", () => {
           expect(hash).toBe(userOperationHash)
           return {
             reason: "Slice purchase reverted",
-            receipt: { transactionHash },
+            receipt: transactionReceipt,
             success: false
           }
         }
@@ -229,6 +231,7 @@ describe("createSliceKernelPasskeyTransport", () => {
     await expect(
       transport.waitForExecutionReceipt({ executionId: userOperationHash })
     ).resolves.toEqual({
+      receipt: transactionReceipt,
       revertReason: "Slice purchase reverted",
       success: false,
       transactionHash

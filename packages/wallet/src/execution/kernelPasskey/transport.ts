@@ -450,7 +450,7 @@ export const createSliceKernelPasskeyTransport = ({
         userOperationHash
       })
 
-      return mappedReceipt
+      return { ...mappedReceipt, receipt: receipt.receipt }
     }
   }
 }

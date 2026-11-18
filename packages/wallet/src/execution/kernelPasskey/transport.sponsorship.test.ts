@@ -10,6 +10,7 @@ import type { UserOperation } from "viem/account-abstraction"
 import { base } from "viem/chains"
 import { getSliceWalletPaymasterUrl } from "../../protocol/chains"
 import { sliceKernelPasskeyBackend } from "../../protocol/execution"
+import { createTestTransactionReceipt } from "../../test/transactionReceipt"
 import type { SliceWalletKernelAccount } from "../../types/account"
 import type {
   SliceKernelPasskeyBundlerClient,
@@ -54,7 +55,7 @@ const request = (paymasterUrl: string) => ({
   paymasterUrl
 })
 const receipt = async () => ({
-  receipt: { transactionHash: `0x${"bb".repeat(32)}` as Hex },
+  receipt: createTestTransactionReceipt(`0x${"bb".repeat(32)}`),
   success: true
 })
 
