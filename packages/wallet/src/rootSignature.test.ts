@@ -742,24 +742,24 @@ describe("a root's typed-data signature, checked with no chain", () => {
       types: { ...permit.types, EIP712Domain: domainType }
     })
     expect(asked).toBe(1)
-    // In another shape (the chain id as a string, the fields in another
-    // order) the tail's separator is not the app's: Kernel would refuse the
-    // signature, so the key is not asked for one.
-    for (const source of [
-      {
-        ...permit,
-        domain: { ...permit.domain, chainId: String(chainId) },
-        types: { ...permit.types, EIP712Domain: domainType }
-      },
-      {
+    // The chain id as a string hashes as the number, in the shown form and
+    // in Kernel's rebuild alike, so it is signed.
+    await sign({
+      ...permit,
+      domain: { ...permit.domain, chainId: String(chainId) },
+      types: { ...permit.types, EIP712Domain: domainType }
+    })
+    expect(asked).toBe(2)
+    // With the domain's fields in another order, the tail's separator is not
+    // the app's: Kernel would refuse the signature, so the key is not asked
+    // for one.
+    await expect(
+      sign({
         ...permit,
         types: { ...permit.types, EIP712Domain: [...domainType].reverse() }
-      }
-    ])
-      await expect(sign(source)).rejects.toThrow(
-        "Kernel cannot check a signature of this typed data."
-      )
-    expect(asked).toBe(1)
+      })
+    ).rejects.toThrow("Kernel cannot check a signature of this typed data.")
+    expect(asked).toBe(2)
   })
 })
 
