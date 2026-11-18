@@ -30,7 +30,7 @@ export const minimumSliceStakerUnstakeDelaySec = 86_400
  * through, the root (WeightedValidator) and the P-256 verifiers behind every
  * passkey, the bootstrap factory a device's sign-in proof goes through for an
  * account without code, recovery's modules (ScopedCallPolicy, TimelockPolicy,
- * WeightedECDSASigner), a device's (DevicePolicy, WebAuthnSigner), and the
+ * WeightedSigner), a device's (DevicePolicy, WebAuthnSigner), and the
  * validity window scoped permissions carry (TimestampPolicy). A module no SDK
  * path installs yet is not required.
  */
@@ -48,7 +48,7 @@ const requiredWalletContractNames = [
   "timelockPolicy",
   "timestampPolicy",
   "webAuthnSigner",
-  "weightedEcdsaSigner",
+  "weightedSigner",
   "weightedValidator"
 ] as const
 

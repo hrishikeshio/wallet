@@ -87,7 +87,7 @@ const createRequest = (
       account,
       accountIndex: 0,
       chainIds,
-      configurationEpoch: 1n,
+      configuration: `0x${"c0".repeat(32)}`,
       factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
       finalizer: guardianAddress,
       nonce:
@@ -97,7 +97,6 @@ const createRequest = (
     })
   return {
     chainIds: creation.chainIds,
-    configurationEpoch: "1",
     creation: serializeSliceWalletReplayableUserOperation(
       creation.userOperation
     ),
@@ -263,8 +262,7 @@ describe("recovery session checkpoints", () => {
         }) << 64n
       ),
       // Not an operation at all.
-      { ...request, creation: { callData: "0x" } },
-      { ...request, configurationEpoch: "one" }
+      { ...request, creation: { callData: "0x" } }
     ])
       expect(
         parseSliceWalletRecoverySession(
@@ -276,7 +274,7 @@ describe("recovery session checkpoints", () => {
       ).toBeNull()
   })
 
-  it("keeps one request per guardian epoch only when they are the same request", () => {
+  it("keeps one request per permission id", () => {
     const [entry] = createSession().accounts
     const parse = (requests: readonly SliceWalletRecoverySessionRequest[]) =>
       parseSliceWalletRecoverySession(
@@ -285,16 +283,16 @@ describe("recovery session checkpoints", () => {
           accounts: [{ ...entry, requests }]
         })
       )
-    // Chains at two guardian epochs: the same two operations, signed apart.
+    // Every chain holding the id takes the same approvals: one entry.
+    expect(
+      parse([createRequest(undefined, { chainIds: [1, 8453] })])
+    ).not.toBeNull()
     expect(
       parse([
         createRequest(undefined, { chainIds: [1] }),
-        {
-          ...createRequest(undefined, { chainIds: [8453] }),
-          configurationEpoch: "2"
-        }
+        createRequest(undefined, { chainIds: [8453] })
       ])
-    ).not.toBeNull()
+    ).toBeNull()
     // Never two requests: another key, or another passkey.
     expect(
       parse([

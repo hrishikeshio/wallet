@@ -129,7 +129,6 @@ import {
   getSliceWalletExecutionKeyState,
   getWalletPermissionId,
   predictSliceWalletKernelAccountAddress,
-  readSliceWalletRecoveryConfigurationEpoch,
   type SliceWalletFrameSession,
   sliceKernelConfig,
   sliceWalletKernelAddresses,
@@ -763,14 +762,6 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         address: rootAccount.address,
         chainId: forkChain.id,
         client: publicClient,
-        // Every guardian signature binds the signer's configuration epoch.
-        getConfigurationEpoch: () =>
-          readSliceWalletRecoveryConfigurationEpoch({
-            account: rootAccount.address,
-            client: publicClient,
-            permissionId: recoveryInit.permissionId,
-            signerModule: sliceWalletKernelAddresses.weightedEcdsaSigner
-          }),
         guardian: recoverySigner,
         recoveryGuardians,
         recoveryTimelock

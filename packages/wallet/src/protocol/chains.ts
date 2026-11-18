@@ -107,9 +107,6 @@ const canonicalContracts = {
   soladyP256Verifier: {
     address: "0x000000000000D01eA45F9eFD5c54f037Fa57Ea1a"
   },
-  weightedEcdsaSigner: {
-    address: "0x83453930B2e93e624341ba3AAA53c8275b9f01c7"
-  },
   timelockPolicy: {
     address: "0xe0a3Da23878746eD230A9189674690baA75aBfd7"
   },
@@ -246,8 +243,6 @@ const deployments = [
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
-      weightedEcdsaSigner:
-        "0xebe6e1d6901bd4fb6bffaed88043a65dba28c55735b798f7b515fc3754a275c7",
       timelockPolicy: null,
       slicerRegistryPolicy: null,
       weightedValidator: null,
@@ -360,8 +355,6 @@ const deployments = [
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
-      weightedEcdsaSigner:
-        "0xb9286d78ad5228e3eb7bea118a0f2b36c1305ba1d9a7df05d8875438df937ba6",
       timelockPolicy: null,
       slicerRegistryPolicy: null,
       weightedValidator: null,
@@ -474,8 +467,6 @@ const deployments = [
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
-      weightedEcdsaSigner:
-        "0x5ae11b4f14f968675065d543378ca09a9d6e0c263f99d28ce5b51a149b0b08b2",
       timelockPolicy: null,
       slicerRegistryPolicy:
         "0xcb9d0b4a2aa33c0c8dfd6159472b34ab06c6dc34cf1bd666bf2f51406256061e",
@@ -590,8 +581,6 @@ const deployments = [
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
-      weightedEcdsaSigner:
-        "0x1f36d1f8cbc3aff79bceb0b73f2716a785e1928fa61f76d145d626ab5ccc6226",
       timelockPolicy: null,
       slicerRegistryPolicy: null,
       weightedValidator: null,
@@ -677,10 +666,6 @@ const buildContracts = (
       ...canonicalContracts.soladyP256Verifier,
       runtimeCodeHash: runtimeCodeHashes.soladyP256Verifier ?? null
     },
-    weightedEcdsaSigner: {
-      ...canonicalContracts.weightedEcdsaSigner,
-      runtimeCodeHash: runtimeCodeHashes.weightedEcdsaSigner ?? null
-    },
     timelockPolicy: {
       ...canonicalContracts.timelockPolicy,
       runtimeCodeHash: runtimeCodeHashes.timelockPolicy ?? null,
@@ -762,7 +747,6 @@ const chainBoundContractNames = new Set<string>([
   "entryPoint",
   "kernelImplementation",
   "kernelImmutableEcdsa",
-  "weightedEcdsaSigner",
   "weightedValidator",
   "weightedSigner",
   "cosignedCheckoutSigner"

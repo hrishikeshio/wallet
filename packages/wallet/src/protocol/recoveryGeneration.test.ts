@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import {
   scopedCallPolicyAbi,
   timelockPolicyAbi,
-  weightedEcdsaSignerAbi
+  weightedSignerAbi
 } from "@slicekit/abi/wallet"
 import {
   type Address,
@@ -22,8 +22,10 @@ import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission,
   createSliceWalletRecoveryKeyGuardians,
+  decodeSliceWalletRecoveryGuardians,
   getSliceWalletRecoveryPermissionGeneration,
   getSliceWalletRecoveryPermissionGenerations,
+  normalizeSliceWalletRecoveryGuardians,
   sliceWalletRecoveryGenerationLimit
 } from "./recovery"
 import {
@@ -151,12 +153,12 @@ const createClient = (chain: Chain, calls: { count: number }) =>
             }
           }
           const [id] = decodeFunctionData({
-            abi: weightedEcdsaSignerAbi,
+            abi: weightedSignerAbi,
             data: callData
           }).args as readonly Hex[] as [Hex]
           return {
             returnData: encodeFunctionResult({
-              abi: weightedEcdsaSignerAbi,
+              abi: weightedSignerAbi,
               functionName: "weightedStorage",
               result: [
                 chain.signer?.includes(generationOf(id)) ? 1 : 0,
@@ -196,14 +198,22 @@ describe("a recovery permission's generations", () => {
     expect(
       createRecoveryPermission({ chainId: base.id, recoveryGuardians }).id
     ).toBe(permissions[0]?.id as Hex)
-    // Only the id moves: the modules and their data are the configuration's.
+    // The modules and policies are the configuration's; the guardians'
+    // install data takes the generation as its salt, and so moves the id
+    // and the configuration hash every approval binds.
+    expect(permissions.map(({ policies }) => policies)).toEqual(
+      permissions.map(() => permissions[0]?.policies) as never
+    )
     expect(
-      permissions.map(({ policies, signer }) => ({ policies, signer }))
+      permissions.map(({ signer }) =>
+        decodeSliceWalletRecoveryGuardians(signer.data)
+      )
     ).toEqual(
-      permissions.map(() => ({
-        policies: permissions[0]?.policies,
-        signer: permissions[0]?.signer
-      })) as never
+      permissions.map((_, generation) => ({
+        generation,
+        recoveryGuardians:
+          normalizeSliceWalletRecoveryGuardians(recoveryGuardians)
+      }))
     )
   })
 

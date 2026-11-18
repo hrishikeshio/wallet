@@ -77,7 +77,7 @@ export const connectSliceWalletRecoveryChain = ({
     transport: network.transport
   })
   const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
-  const signerModule = deployment.manifest.contracts.weightedEcdsaSigner.address
+  const signerModule = deployment.manifest.contracts.weightedSigner.address
 
   const readDeployed = async () => {
     const code = await publicClient.getCode({ address: account })

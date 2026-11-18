@@ -10,10 +10,10 @@ import {ScopedCallPolicy, ParamRule, Permission} from "../../src/policies/Scoped
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
+import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
-import {GuardianSignatures} from "../WeightedECDSASigner/GuardianSignatures.sol";
+import {GuardianSignatures} from "../WeightedOwners/GuardianSignatures.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
@@ -73,7 +73,7 @@ contract OnePromptStopTest is KernelV4Harness {
     WebAuthnSigner private webAuthnSigner;
     ScopedCallPolicy private callPolicy;
     TimelockPolicy private timelock;
-    WeightedECDSASigner private guardians;
+    WeightedSigner private guardians;
     KernelInstall[] private packages;
     address private account;
     /// @dev The same account at another index, with no code.
@@ -88,7 +88,7 @@ contract OnePromptStopTest is KernelV4Harness {
         webAuthnSigner = new WebAuthnSigner();
         callPolicy = new ScopedCallPolicy();
         timelock = new TimelockPolicy();
-        guardians = new WeightedECDSASigner();
+        guardians = new WeightedSigner();
         submitter = relayer;
         vm.deal(relayer, 1 ether);
         vm.fee(BASE_FEE);
@@ -638,14 +638,19 @@ contract OnePromptStopTest is KernelV4Harness {
         permissions[0] = _allow(address(timelock), TimelockPolicy.createProposal.selector);
         permissions[1] = _allow(address(rootValidator), WeightedValidator.onUninstall.selector);
         permissions[2] = _allow(address(rootValidator), WeightedValidator.onInstall.selector);
+        installs = new KernelInstall[](RECOVERY_POLICIES + 1);
+        installs[0] = _policyInstall(RECOVERY_ID, address(callPolicy), abi.encode(permissions));
+        installs[1] = _policyInstall(RECOVERY_ID, address(timelock), abi.encode(DELAY, EXPIRATION, address(0)));
+        installs[2] = _signerInstall(RECOVERY_ID, address(guardians), _guardianData());
+    }
+
+    /// @dev The guardian alone, under the first generation's salt.
+    function _guardianData() private pure returns (bytes memory) {
         address[] memory signers = new address[](1);
         signers[0] = vm.addr(GUARDIAN_KEY);
         uint24[] memory weights = new uint24[](1);
         weights[0] = 1;
-        installs = new KernelInstall[](RECOVERY_POLICIES + 1);
-        installs[0] = _policyInstall(RECOVERY_ID, address(callPolicy), abi.encode(permissions));
-        installs[1] = _policyInstall(RECOVERY_ID, address(timelock), abi.encode(DELAY, EXPIRATION, address(0)));
-        installs[2] = _signerInstall(RECOVERY_ID, address(guardians), abi.encode(signers, weights, uint24(1)));
+        return GuardianSignatures.config(signers, weights, 1, bytes32(0));
     }
 
     function _allow(address target, bytes4 selector) private pure returns (Permission memory) {
@@ -687,7 +692,8 @@ contract OnePromptStopTest is KernelV4Harness {
         op.signature = _permissionSignature(
             RECOVERY_POLICIES,
             GuardianSignatures.sign(
-                GUARDIAN_KEY, GuardianSignatures.finalDigest(address(guardians), _signingHash(op), 1, true)
+                GUARDIAN_KEY,
+                GuardianSignatures.finalDigest(address(guardians), _signingHash(op), keccak256(_guardianData()), true)
             )
         );
     }

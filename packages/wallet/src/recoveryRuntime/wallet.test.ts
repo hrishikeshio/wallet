@@ -68,9 +68,9 @@ describe("recovery wallet signer", () => {
     })
     const typedData = getSliceWalletRecoveryFinalizationTypedData({
       chainId: base.id,
-      configurationEpoch: 1n,
+      configuration: `0x${"11".repeat(32)}`,
       replayable: false,
-      signerModule: deployment.manifest.contracts.weightedEcdsaSigner.address,
+      signerModule: deployment.manifest.contracts.weightedSigner.address,
       userOperationHash: `0x${"ab".repeat(32)}`
     })
     const signature = await signer.account.signTypedData(typedData)
@@ -89,9 +89,9 @@ describe("recovery wallet signer", () => {
       provider: providerFor(wallet, calls)
     })
     const typedData = getSliceWalletRecoveryFinalizationTypedData({
-      configurationEpoch: 1n,
+      configuration: `0x${"11".repeat(32)}`,
       replayable: true,
-      signerModule: deployment.manifest.contracts.weightedEcdsaSigner.address,
+      signerModule: deployment.manifest.contracts.weightedSigner.address,
       userOperationHash: `0x${"cd".repeat(32)}`
     })
     expect("chainId" in typedData.domain).toBe(false)

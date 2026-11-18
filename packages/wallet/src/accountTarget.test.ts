@@ -299,7 +299,7 @@ const deviceBurns = (count = 4) =>
 const recoveryUninstall = [
   "uninstall:timelockPolicy",
   "uninstall:scopedCallPolicy",
-  "uninstall:weightedEcdsaSigner"
+  "uninstall:weightedSigner"
 ]
 const markerNames = ["setNonce:targetVersion", "setNonce:target"]
 

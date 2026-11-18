@@ -1,10 +1,12 @@
 import { timelockPolicyAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
+  concat,
   decodeFunctionResult,
   encodeFunctionData,
   type Hex,
   isAddressEqual,
+  keccak256,
   pad,
   type WalletClient,
   zeroAddress
@@ -25,6 +27,7 @@ import { encodeKernelCalls } from "./kernel/execution"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission,
+  encodeSliceWalletSecp256k1Approval,
   getSliceWalletRecoveryFinalizationTypedData,
   normalizeSliceWalletRecoveryGuardians,
   type SliceKernelAccount,
@@ -188,7 +191,6 @@ const createRecoveryGuardianPermission = ({
   chainId,
   factoryVersion,
   generation,
-  getConfigurationEpoch,
   guardian,
   recoveryGuardians,
   recoveryTimelock
@@ -197,7 +199,6 @@ const createRecoveryGuardianPermission = ({
   | "chainId"
   | "factoryVersion"
   | "generation"
-  | "getConfigurationEpoch"
   | "guardian"
   | "recoveryGuardians"
   | "recoveryTimelock"
@@ -220,6 +221,8 @@ const createRecoveryGuardianPermission = ({
     )
   }
   const signerModule = permission.signer.address
+  // Every chain holding this setup holds its install data, and so this hash.
+  const configuration = keccak256(permission.signer.data)
   return {
     ...permission,
     signer: {
@@ -227,19 +230,21 @@ const createRecoveryGuardianPermission = ({
       account: toAccount({
         address: guardian.address,
         // Kernel's permission signer signs the operation hash; this guardian
-        // finalizes it as WeightedECDSASigner reads it, under the chain-bound
-        // domain these operations use.
+        // finalizes it as WeightedSigner reads it, under the chain-bound
+        // domain these operations use, as an Ethereum key's packed approval.
         async signMessage({ message }) {
           if (typeof message === "string" || typeof message.raw !== "string")
             throw new Error("A recovery guardian signs operation hashes only.")
-          return guardian.signTypedData(
-            getSliceWalletRecoveryFinalizationTypedData({
-              chainId,
-              configurationEpoch: await getConfigurationEpoch(),
-              replayable: false,
-              signerModule,
-              userOperationHash: message.raw
-            })
+          return encodeSliceWalletSecp256k1Approval(
+            await guardian.signTypedData(
+              getSliceWalletRecoveryFinalizationTypedData({
+                chainId,
+                configuration,
+                replayable: false,
+                signerModule,
+                userOperationHash: message.raw
+              })
+            )
           )
         },
         async signTransaction() {
@@ -247,7 +252,8 @@ const createRecoveryGuardianPermission = ({
         },
         signTypedData: (typedData) => guardian.signTypedData(typedData)
       }),
-      stubSignature: kernelDummyEcdsaSignature
+      // A packed approval no key signed: the signer fails it softly.
+      stubSignature: concat(["0x00", kernelDummyEcdsaSignature])
     }
   }
 }
@@ -261,7 +267,6 @@ export const createRecoveryPermissionAccount = async ({
   enableSignature,
   factoryVersion,
   generation,
-  getConfigurationEpoch,
   getCounterfactualFactoryArgs,
   guardian,
   recoveryGuardians,
@@ -271,7 +276,6 @@ export const createRecoveryPermissionAccount = async ({
     chainId,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
     ...(generation === undefined ? {} : { generation }),
-    getConfigurationEpoch,
     guardian,
     recoveryGuardians,
     ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
@@ -303,7 +307,6 @@ export const createDeployedRecoveryPermissionAccount = async ({
   client,
   factoryVersion,
   generation,
-  getConfigurationEpoch,
   guardian,
   recoveryGuardians,
   recoveryTimelock
@@ -312,7 +315,6 @@ export const createDeployedRecoveryPermissionAccount = async ({
     chainId,
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
     ...(generation === undefined ? {} : { generation }),
-    getConfigurationEpoch,
     guardian,
     recoveryGuardians,
     ...(recoveryTimelock === undefined ? {} : { recoveryTimelock })
@@ -452,10 +454,7 @@ export const buildRecoveryPermissionUninstallCalls = async ({
 export const buildRecoveryEnableTypedData = async (
   parameters: Omit<
     CreateRecoveryPermissionAccountParameters,
-    | "enableSignature"
-    | "getConfigurationEpoch"
-    | "getCounterfactualFactoryArgs"
-    | "guardian"
+    "enableSignature" | "getCounterfactualFactoryArgs" | "guardian"
   >
 ) => {
   const permission = createRecoveryPermission({

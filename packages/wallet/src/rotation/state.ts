@@ -3,7 +3,7 @@ import {
   scopedCallPolicyAbi,
   timelockPolicyAbi,
   webAuthnSignerAbi,
-  weightedEcdsaSignerAbi,
+  weightedSignerAbi,
   weightedValidatorAbi
 } from "@slicekit/abi/wallet"
 import {
@@ -69,7 +69,7 @@ import {
 
 /**
  * The views one state read calls on the account, Kernel v4's (c960b42). Each
- * module's own record of it (WeightedValidator, WeightedECDSASigner,
+ * module's own record of it (WeightedValidator, WeightedSigner,
  * WebAuthnSigner, TimelockPolicy and ScopedCallPolicy as Slice deploys them),
  * EntryPoint's and Multicall3's are read through their own ABIs.
  */
@@ -214,7 +214,7 @@ export const getSliceWalletAccountChangeScope = ({
       const permissionId = slice(internalData, 0, 4)
       const recovery =
         moduleType === kernelModuleType.signer &&
-        isAddressEqual(module, sliceWalletKernelAddresses.weightedEcdsaSigner)
+        isAddressEqual(module, sliceWalletKernelAddresses.weightedSigner)
       addPermission(
         permissionId,
         moduleType !== kernelModuleType.signer
@@ -232,7 +232,7 @@ export const getSliceWalletAccountChangeScope = ({
       try {
         for (const { address } of decodeSliceWalletRecoveryGuardians(
           slice(moduleData, 32)
-        ).guardians)
+        ).recoveryGuardians.guardians)
           guardians.set(
             `${permissionId.toLowerCase()}:${address.toLowerCase()}`,
             {
@@ -365,7 +365,6 @@ type StateRead = {
     | { type: "deviceKey"; permissionId: Hex }
     | { type: "timelock"; permissionId: Hex }
     | { type: "timelockEpoch"; permissionId: Hex }
-    | { type: "signerEpoch" }
     | { type: "module"; permissionId: Hex }
     | { type: "proposal"; callData: Hex; nonce: bigint; permissionId: Hex }
     | { type: "balance" }
@@ -395,7 +394,7 @@ const planStateRead = (
     scopedCallPolicy,
     timelockPolicy,
     webAuthnSigner,
-    weightedEcdsaSigner,
+    weightedSigner,
     weightedValidator
   } = sliceWalletKernelAddresses
   const ids = (permissionIds: readonly Hex[]) =>
@@ -473,21 +472,12 @@ const planStateRead = (
           ? []
           : [
               read(
-                weightedEcdsaSigner,
+                weightedSigner,
                 { type: "module", permissionId },
                 {
-                  abi: weightedEcdsaSignerAbi,
+                  abi: weightedSignerAbi,
                   args,
                   functionName: "weightedStorage"
-                }
-              ),
-              read(
-                weightedEcdsaSigner,
-                { type: "signerEpoch" },
-                {
-                  abi: weightedEcdsaSignerAbi,
-                  args,
-                  functionName: "configurationEpoch"
                 }
               ),
               read(
@@ -519,12 +509,12 @@ const planStateRead = (
     }),
     ...scope.guardians.map(({ guardian, permissionId }) =>
       read(
-        weightedEcdsaSigner,
+        weightedSigner,
         { type: "module", permissionId },
         {
-          abi: weightedEcdsaSignerAbi,
+          abi: weightedSignerAbi,
           args: [guardian, policyId(permissionId), account],
-          functionName: "guardian"
+          functionName: "signers"
         }
       )
     ),
@@ -841,14 +831,6 @@ export const encodeSliceWalletAccountStateRead = ({
                 abi: timelockPolicyAbi,
                 data,
                 functionName: "currentEpoch"
-              })
-              continue
-            case "signerEpoch":
-              // Decode before omitting it so malformed chain answers still fail.
-              decodeFunctionResult({
-                abi: weightedEcdsaSignerAbi,
-                data,
-                functionName: "configurationEpoch"
               })
               continue
             case "proposal": {

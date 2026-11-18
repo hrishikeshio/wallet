@@ -37,7 +37,7 @@ describe("registry proof challenge commitment", () => {
 
   test("is deterministic for identical inputs", () => {
     expect(getSliceWalletRegistryProofChallenge(base)).toBe(
-      "0xbecd5c0d80d1eff11dbf15163d1fbe3a8327ed00afb0001d352a9450f5c4fa4d"
+      "0x2fd2d6cc01a1e3f83f8038892959669bf50d475af1bf2f7b5469dda9c49de483"
     )
   })
 

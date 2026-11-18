@@ -72,7 +72,7 @@ contract ManifestAddressesTest is Test {
 
     function testZeroDevModulesSitWhereTheirPinnedInitCodeLands() public view {
         string memory modules = vm.readFile("deployments/zerodev-modules.json");
-        string[4] memory keys = ["webAuthnSigner", "weightedEcdsaSigner", "timestampPolicy", "rateLimitPolicy"];
+        string[3] memory keys = ["webAuthnSigner", "timestampPolicy", "rateLimitPolicy"];
         assertEq(vm.parseJsonBytes32(modules, ".create2.salt"), bytes32(0));
         assertEq(vm.parseJsonAddress(modules, ".create2.factory"), CREATE2_FACTORY);
         for (uint256 i = 0; i < keys.length; i++) {
@@ -85,7 +85,7 @@ contract ManifestAddressesTest is Test {
                 vm.parseJsonAddress(deployments, string.concat(".contracts.", keys[i], ".address")), expected, keys[i]
             );
         }
-        assertFalse(vm.keyExistsJson(modules, ".contracts[4]"));
+        assertFalse(vm.keyExistsJson(modules, ".contracts[3]"));
     }
 
     function _assertManifest(string memory key, string memory saltLabel, bytes memory initCode) private view {

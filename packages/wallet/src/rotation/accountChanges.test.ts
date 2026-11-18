@@ -170,7 +170,7 @@ describe("an account's state, in one read", () => {
     )
     expect(guardians?.installed).toBe(true)
     expect(guardians?.signer.toLowerCase()).toBe(
-      sliceWalletKernelAddresses.weightedEcdsaSigner.toLowerCase()
+      sliceWalletKernelAddresses.weightedSigner.toLowerCase()
     )
   })
 
@@ -376,8 +376,8 @@ describe("an account's state, in one read", () => {
           stored.weighted.delete(id)
           stored.timelocks.delete(id)
           stored.callPolicies.set(id, 0)
-          for (const guardian of stored.guardians.keys())
-            if (guardian.startsWith(`${id}:`)) stored.guardians.delete(guardian)
+          for (const signer of stored.signers.keys())
+            if (signer.startsWith(`${id}:`)) stored.signers.delete(signer)
         }
         stored.proposals.clear()
       }

@@ -18,7 +18,7 @@ const request: SliceWalletRecoveryRequest = {
   account: getAddress("0x000000000000000000000000000000000000acc0"),
   accountIndex: 0,
   chainIds: [1, 8453],
-  configurationEpoch: 3n,
+  configuration: `0x${"c0".repeat(32)}`,
   factoryVersion: "slice-kernel-v4-ep09-r1",
   finalizer: alice.address,
   nonce:

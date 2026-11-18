@@ -60,7 +60,7 @@ const createRequest = (
       account: owner,
       accountIndex: 0,
       chainIds: [1, 8453],
-      configurationEpoch: 1n,
+      configuration: `0x${"c0".repeat(32)}`,
       factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
       finalizer: sibling,
       nonce:
@@ -77,7 +77,6 @@ const createRequest = (
     })
   return {
     chainIds: creation.chainIds,
-    configurationEpoch: "1",
     creation: serializeSliceWalletReplayableUserOperation(
       creation.userOperation
     ),

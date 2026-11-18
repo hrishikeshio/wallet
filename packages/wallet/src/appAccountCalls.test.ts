@@ -99,7 +99,7 @@ const device = permission("0xd1000001", [
 const recovery = permission(
   "0xc1000001",
   [sliceWalletKernelAddresses.timelockPolicy],
-  sliceWalletKernelAddresses.weightedEcdsaSigner
+  sliceWalletKernelAddresses.weightedSigner
 )
 
 /** A chain holding `installed`, each permission's signer keeping `keys`. */

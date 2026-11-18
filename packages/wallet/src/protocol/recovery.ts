@@ -12,6 +12,7 @@ import {
   size,
   slice,
   toFunctionSelector,
+  toHex,
   zeroAddress
 } from "viem"
 import { sliceWalletKernelAddresses } from "./constants"
@@ -134,13 +135,14 @@ export const createRecoveryCallPolicy = ({
 /** The most guardians a recovery names. */
 export const sliceWalletRecoveryGuardianLimit = 16
 
-// WeightedECDSASigner keeps weights, their total and the threshold in uint24.
+// WeightedSigner keeps weights, their total and the threshold in uint24.
 const maxRecoveryWeight = 0xffffff
 
 const recoveryGuardiansParameters = [
   { name: "guardians", type: "address[]" },
   { name: "weights", type: "uint24[]" },
-  { name: "threshold", type: "uint24" }
+  { name: "threshold", type: "uint24" },
+  { name: "salt", type: "bytes32" }
 ] as const
 
 /**
@@ -248,48 +250,83 @@ export const createSliceWalletRecoveryKeyGuardians = (
     threshold: 1
   })
 
-/** WeightedECDSASigner's install data: guardians, their weights, the threshold. */
+/**
+ * WeightedSigner's install data for a recovery: the guardians (each a key's
+ * signer id, an Ethereum key's address), their weights and the threshold,
+ * and as its salt the setup's generation (`sliceWalletRecoveryGenerationLimit`).
+ * The same setup is the same bytes on every chain, so every chain holds one
+ * configuration hash and takes the same approvals; setting the same
+ * guardians up again takes the next generation, and so another
+ * configuration hash, which no earlier approval holds.
+ */
 export const encodeSliceWalletRecoveryGuardians = (
-  recoveryGuardians: SliceWalletRecoveryGuardians
+  recoveryGuardians: SliceWalletRecoveryGuardians,
+  generation = 0
 ) => {
+  assertRecoveryGeneration(generation)
   const { guardians, threshold } =
     normalizeSliceWalletRecoveryGuardians(recoveryGuardians)
   return encodeAbiParameters(recoveryGuardiansParameters, [
     guardians.map(({ address }) => address),
     guardians.map(({ weight }) => weight),
-    threshold
+    threshold,
+    toHex(generation, { size: 32 })
   ])
 }
 
-/** Reads install data back, refusing any but the canonical encoding. */
+/**
+ * Reads install data back, refusing any but the canonical encoding of a
+ * guardian set at one of its generations.
+ */
 export const decodeSliceWalletRecoveryGuardians = (
   data: Hex
-): SliceWalletRecoveryGuardians => {
-  let recoveryGuardians: SliceWalletRecoveryGuardians
+): { generation: number; recoveryGuardians: SliceWalletRecoveryGuardians } => {
+  let decoded: {
+    generation: number
+    recoveryGuardians: SliceWalletRecoveryGuardians
+  }
   try {
-    const [addresses, weights, threshold] = decodeAbiParameters(
+    const [addresses, weights, threshold, salt] = decodeAbiParameters(
       recoveryGuardiansParameters,
       data
     )
     if (addresses.length !== weights.length) throw new Error()
-    recoveryGuardians = normalizeSliceWalletRecoveryGuardians({
-      guardians: addresses.map((address, index) => ({
-        address,
-        weight: weights[index] ?? 0
-      })),
-      threshold
-    })
+    decoded = {
+      generation: Number(hexToBigInt(salt)),
+      recoveryGuardians: normalizeSliceWalletRecoveryGuardians({
+        guardians: addresses.map((address, index) => ({
+          address,
+          weight: weights[index] ?? 0
+        })),
+        threshold
+      })
+    }
+    if (
+      encodeSliceWalletRecoveryGuardians(
+        decoded.recoveryGuardians,
+        decoded.generation
+      ).toLowerCase() !== data.toLowerCase()
+    )
+      throw new Error()
   } catch {
     throw new Error("Recovery guardian data is not canonical.")
   }
-  if (
-    encodeSliceWalletRecoveryGuardians(recoveryGuardians).toLowerCase() !==
-    data.toLowerCase()
-  ) {
-    throw new Error("Recovery guardian data is not canonical.")
-  }
-  return recoveryGuardians
+  return decoded
 }
+
+/**
+ * The configuration hash of a setup of `recoveryGuardians`: the keccak of
+ * its install data, which WeightedSigner stores and every guardian
+ * approval binds.
+ */
+export const getSliceWalletRecoveryConfigurationHash = ({
+  generation,
+  recoveryGuardians
+}: {
+  generation: number
+  recoveryGuardians: SliceWalletRecoveryGuardians
+}) =>
+  keccak256(encodeSliceWalletRecoveryGuardians(recoveryGuardians, generation))
 
 /** Whether two guardian sets are the same guardians, weights and threshold. */
 export const isSameSliceWalletRecoveryGuardians = (
@@ -343,13 +380,17 @@ const assertRecoveryGeneration = (generation: number) => {
     )
 }
 
+/**
+ * The first four bytes of the hash of the permission's modules: each policy
+ * and the signer, with its install data. The signer's carries the
+ * generation as its salt, so each setup of the same guardians has an id of
+ * its own.
+ */
 const getRecoveryPermissionId = ({
-  generation,
   policies,
   signerData,
   signerModule
 }: {
-  generation: number
   policies: readonly SliceKernelPolicy[]
   signerData: Hex
   signerModule: Address
@@ -360,14 +401,12 @@ const getRecoveryPermissionId = ({
         [
           { name: "policies", type: "bytes[]" },
           { name: "signerModule", type: "address" },
-          { name: "signerData", type: "bytes" },
-          { name: "generation", type: "uint256" }
+          { name: "signerData", type: "bytes" }
         ],
         [
           policies.map((policy) => concat([policy.address, policy.data])),
           signerModule,
-          signerData,
-          BigInt(generation)
+          signerData
         ]
       )
     ),
@@ -384,10 +423,10 @@ type RecoveryPermissionParameters = {
 
 /**
  * The recovery permission: the call policy (the root validator's rotation
- * alone), the timelock, and WeightedECDSASigner holding the guardians. Its
- * id derives from all three and the generation, so each guardian set is its
- * own permission and each new setup of the same set another one. An account
- * is created with generation 0.
+ * alone), the timelock, and WeightedSigner holding the guardians under the
+ * generation's salt. Its id derives from all three, so each guardian set is
+ * its own permission and each new setup of the same set another one. An
+ * account is created with generation 0.
  */
 export const createRecoveryPermission = ({
   chainId = 8453,
@@ -401,7 +440,7 @@ export const createRecoveryPermission = ({
 }): SliceKernelPermissionData => {
   assertRecoveryGeneration(generation)
   const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
-  const signerModule = deployment.manifest.contracts.weightedEcdsaSigner.address
+  const signerModule = deployment.manifest.contracts.weightedSigner.address
   const policies = [
     createRecoveryCallPolicy({
       chainId,
@@ -412,10 +451,12 @@ export const createRecoveryPermission = ({
       policyAddress: deployment.manifest.contracts.timelockPolicy.address
     })
   ]
-  const signerData = encodeSliceWalletRecoveryGuardians(recoveryGuardians)
+  const signerData = encodeSliceWalletRecoveryGuardians(
+    recoveryGuardians,
+    generation
+  )
   return {
     id: getRecoveryPermissionId({
-      generation,
       policies,
       signerData,
       signerModule
@@ -503,7 +544,7 @@ export const assertRecoveryPermissionInitConfig = async ({
     signer === undefined ||
     !isAddressEqual(
       signer.module,
-      deployment.manifest.contracts.weightedEcdsaSigner.address
+      deployment.manifest.contracts.weightedSigner.address
     ) ||
     size(signer.moduleData) <= 32
   ) {
@@ -513,7 +554,7 @@ export const assertRecoveryPermissionInitConfig = async ({
   try {
     recoveryGuardians = decodeSliceWalletRecoveryGuardians(
       slice(signer.moduleData, 32)
-    )
+    ).recoveryGuardians
   } catch {
     throw new Error("Wallet recovery init config is not canonical.")
   }

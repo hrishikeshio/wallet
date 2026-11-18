@@ -2,9 +2,9 @@
 
 /**
  * Recovery end to end on two chains with Slice's Kernel v4 contracts
- * (zerodevapp/kernel c960b42) and ZeroDev's PR #61 modules. Each request
- * runs on a nonce key of its own, unused on both chains, so the guardians
- * (WeightedECDSASigner, no chain in its domain) sign one proposal and one
+ * (zerodevapp/kernel c960b42) and Slice's wallet modules. Each request runs
+ * on a nonce key of its own, unused on both chains, so the guardians
+ * (WeightedSigner, no chain in its domain) sign one proposal and one
  * execution for both, whatever each chain ran before. The runtime deploys
  * the account where it is missing and pays every transaction from an
  * externally owned account.
@@ -78,6 +78,7 @@ import {
   createRecoveryPermission,
   createSliceWalletRecoveryKeyGuardians,
   encodeSliceWalletRecoveryGuardianSignature,
+  encodeSliceWalletSecp256k1Approval,
   getSliceWalletRecoveryApprovalTypedData,
   getSliceWalletRecoveryFinalizationTypedData,
   normalizeSliceWalletRecoveryGuardians,
@@ -282,15 +283,12 @@ const journalOf = (storage: Storage) => {
     parseSliceWalletRecoverySession(
       storage.getItem(sliceWalletRecoverySessionStorageKey)
     )?.accounts[0]?.requests ?? []
-  return requests.map(
-    ({ chainIds, configurationEpoch, creation, proposal }) => ({
-      chainIds,
-      configurationEpoch,
-      /** The signed proposal: public once it reached any chain. */
-      creation: parseSliceWalletReplayableUserOperation(creation),
-      proposal
-    })
-  )
+  return requests.map(({ chainIds, creation, proposal }) => ({
+    chainIds,
+    /** The signed proposal: public once it reached any chain. */
+    creation: parseSliceWalletReplayableUserOperation(creation),
+    proposal
+  }))
 }
 
 /** Where a key of the account stands on each chain. */
@@ -953,19 +951,19 @@ let keyRecovery: {
     const signerModule = resolveSliceWalletDeployment({
       chainId: request.chainIds[0] ?? 10,
       factoryVersion: request.factoryVersion
-    }).manifest.contracts.weightedEcdsaSigner.address
+    }).manifest.contracts.weightedSigner.address
     const signerSignature = async (
       group: NonNullable<typeof groups.creation>
     ) => {
       const approvalTypedData = getSliceWalletRecoveryApprovalTypedData({
-        configurationEpoch: request.configurationEpoch,
+        configuration: request.configuration,
         operation: group.userOperation,
         permissionId: request.permissionId,
         signerModule
       })
       const finalizationTypedData = getSliceWalletRecoveryFinalizationTypedData(
         {
-          configurationEpoch: request.configurationEpoch,
+          configuration: request.configuration,
           replayable: true,
           signerModule,
           userOperationHash: group.hash
@@ -975,14 +973,18 @@ let keyRecovery: {
         approvalTypedData,
         approvals: [
           {
-            guardian: approving.address,
-            signature: await approving.signTypedData(approvalTypedData)
+            approval: encodeSliceWalletSecp256k1Approval(
+              await approving.signTypedData(approvalTypedData)
+            ),
+            guardian: approving.address
           }
         ],
         // The asking wallet signs last.
         finalization: {
-          guardian: request.finalizer,
-          signature: await finalize(finalizationTypedData as never)
+          approval: encodeSliceWalletSecp256k1Approval(
+            await finalize(finalizationTypedData as never)
+          ),
+          guardian: request.finalizer
         },
         finalizationTypedData,
         recoveryGuardians: request.recoveryGuardians

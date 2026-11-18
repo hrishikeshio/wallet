@@ -5,7 +5,6 @@ import {Base64} from "solady/utils/Base64.sol";
 import {LibZip} from "solady/utils/LibZip.sol";
 import {Erc6492BootstrapFactory, KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
-import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
 import {GrantWords} from "../GrantSignaturePolicy/GrantWords.sol";
 import {ViemVerificationBytecode} from "../utils/ViemVerificationBytecode.sol";
@@ -24,7 +23,6 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture, GrantWords {
     Erc6492BootstrapFactory private bootstrap;
     ScopedCallPolicy private calls;
     TimelockPolicy private timelock;
-    WeightedECDSASigner private guardians;
 
     function setUp() public {
         _deployKernelV4();
@@ -32,11 +30,10 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture, GrantWords {
         bootstrap = new Erc6492BootstrapFactory();
         calls = new ScopedCallPolicy();
         timelock = new TimelockPolicy();
-        guardians = new WeightedECDSASigner();
     }
 
     function testUndeployedSignInProofWithRecoveryFitsTheBudget() public {
-        bytes memory typical = _proof(_creation(_unsaltedConfig(ALICE, 0)), _authenticatorData(), _clientDataTail());
+        bytes memory typical = _proof(_creation(_config(ALICE, 0)), _authenticatorData(), _clientDataTail());
         bytes memory widest =
             _proof(_creation(_sixteenGuardians()), _widestAuthenticatorData(), _widestClientDataTail());
         emit log_named_uint("typical undeployed sign-in proof bytes", typical.length);
@@ -63,7 +60,7 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture, GrantWords {
     }
 
     function testCreationCompressionChoice() public {
-        bytes memory creation = abi.encodeCall(bootstrap.deploy, (_creation(_unsaltedConfig(ALICE, 0)), 0));
+        bytes memory creation = abi.encodeCall(bootstrap.deploy, (_creation(_config(ALICE, 0)), 0));
         uint256 zeroRuns = LibZip.cdCompress(creation).length;
         uint256 lz = LibZip.flzCompress(creation).length;
         emit log_named_uint("creation bytes", creation.length);
@@ -77,7 +74,7 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture, GrantWords {
     /// @dev BOB's passkey as the root, with a recovery method held by `guardianConfig`.
     function _creation(bytes memory guardianConfig) private view returns (KernelInstall[] memory creation) {
         KernelInstall[3] memory recovery =
-            _recoveryPackages(address(calls), address(timelock), address(guardians), guardianConfig);
+            _recoveryPackages(address(calls), address(timelock), address(signer), guardianConfig);
         creation = new KernelInstall[](4);
         creation[0] = _rootInstall(address(validator), _config(BOB, 1));
         for (uint256 i; i < recovery.length; i++) {
@@ -85,7 +82,8 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture, GrantWords {
         }
     }
 
-    /// @dev WeightedECDSASigner's install data for 16 guardians at weight 1, threshold 1.
+    /// @dev WeightedSigner's install data for 16 guardians at weight 1, threshold 1, under the first
+    ///      generation's salt.
     function _sixteenGuardians() private pure returns (bytes memory) {
         address[] memory owners = new address[](16);
         uint24[] memory weights = new uint24[](16);
@@ -93,7 +91,7 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture, GrantWords {
             owners[i] = vm.addr(i + 1);
             weights[i] = 1;
         }
-        return abi.encode(owners, weights, uint24(1));
+        return abi.encode(owners, weights, uint24(1), bytes32(0));
     }
 
     /// @dev The ERC-6492 wrapper a verifier receives for the account `packages` create, after

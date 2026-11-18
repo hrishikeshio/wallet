@@ -561,7 +561,7 @@ describe("a device passkey's state on a chain", () => {
     expect(
       await held({
         publicKey: credential.publicKey,
-        signer: sliceWalletKernelAddresses.weightedEcdsaSigner
+        signer: sliceWalletKernelAddresses.weightedSigner
       })
     ).toBe(false)
   })

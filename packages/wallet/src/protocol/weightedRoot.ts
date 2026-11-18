@@ -27,6 +27,10 @@ import {
   isSliceWalletP256LowSSignature,
   normalizeSliceWalletP256Scalars
 } from "./p256Server"
+import {
+  getSliceWalletWeightedDomain,
+  getSliceWalletWeightedOperationTypedData
+} from "./weightedApproval"
 
 /**
  * WeightedValidator, the account's root: weighted key owners and a
@@ -200,9 +204,6 @@ export const toSliceWalletRootConfiguration = ({
       })
     : read
 
-const weightedValidatorName = "WeightedValidator"
-const weightedValidatorVersion = "0.0.1"
-
 /**
  * What the root's owners sign for an operation: the hash Kernel hands the
  * root (the operation's hash, or its chain-agnostic hash in replayable mode)
@@ -222,25 +223,16 @@ export const getSliceWalletRootOperationApprovalHash = ({
   userOperationHash: Hex
   validator: Address
 }) =>
-  hashTypedData({
-    domain: {
-      name: weightedValidatorName,
-      version: weightedValidatorVersion,
-      ...(replayable ? {} : { chainId }),
+  hashTypedData(
+    getSliceWalletWeightedOperationTypedData({
+      chainId,
+      configuration,
+      module: "WeightedValidator",
+      replayable,
+      userOperationHash,
       verifyingContract: validator
-    },
-    message: {
-      configurationHash: configuration,
-      userOpHash: userOperationHash
-    },
-    primaryType: "WeightedUserOperation",
-    types: {
-      WeightedUserOperation: [
-        { name: "userOpHash", type: "bytes32" },
-        { name: "configurationHash", type: "bytes32" }
-      ]
-    }
-  })
+    })
+  )
 
 /**
  * What the root's owners sign for a message, an ERC-1271 check or Kernel's
@@ -258,11 +250,10 @@ export const getSliceWalletRootMessageApprovalHash = ({
   validator: Address
 }) =>
   hashTypedData({
-    domain: {
-      name: weightedValidatorName,
-      version: weightedValidatorVersion,
+    domain: getSliceWalletWeightedDomain({
+      module: "WeightedValidator",
       verifyingContract: validator
-    },
+    }),
     message: { configurationHash: configuration, hash },
     primaryType: "WeightedMessage",
     types: {

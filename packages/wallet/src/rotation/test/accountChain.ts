@@ -3,7 +3,7 @@ import {
   scopedCallPolicyAbi,
   timelockPolicyAbi,
   webAuthnSignerAbi,
-  weightedEcdsaSignerAbi,
+  weightedSignerAbi,
   weightedValidatorAbi
 } from "@slicekit/abi/wallet"
 import {
@@ -79,9 +79,9 @@ const viewAbi = [
   getAbiItem({ abi: weightedValidatorAbi, name: "soleOwner" }),
   getAbiItem({ abi: weightedValidatorAbi, name: "configurationHash" }),
   getAbiItem({ abi: webAuthnSignerAbi, name: "webAuthnSignerStorage" }),
-  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "weightedStorage" }),
-  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "guardian" }),
-  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "configurationEpoch" }),
+  getAbiItem({ abi: weightedSignerAbi, name: "weightedStorage" }),
+  getAbiItem({ abi: weightedSignerAbi, name: "signers" }),
+  getAbiItem({ abi: weightedSignerAbi, name: "configurationHash" }),
   getAbiItem({ abi: timelockPolicyAbi, name: "timelockConfig" }),
   getAbiItem({ abi: timelockPolicyAbi, name: "currentEpoch" }),
   getAbiItem({ abi: timelockPolicyAbi, name: "configuredEntryPoint" }),
@@ -190,7 +190,7 @@ const revert = (reason: string): never => {
 /**
  * One account's state on a chain, as Kernel v4 and Slice's modules keep it,
  * and what an operation does to it: enough of EntryPoint, Kernel,
- * WeightedValidator, WebAuthnSigner, WeightedECDSASigner, TimelockPolicy and
+ * WeightedValidator, WebAuthnSigner, WeightedSigner, TimelockPolicy and
  * ScopedCallPolicy to run the calls an account change is made of.
  */
 const createAccountModel = (account: Address) => {
@@ -204,12 +204,12 @@ const createAccountModel = (account: Address) => {
   let installFloor = 0n
   let validations = new Map<string, Validation>()
   let deviceKeys = new Map<string, Key>()
+  /** WeightedSigner's storage per permission, with its install data. */
   let weighted = new Map<
     string,
-    { firstGuardian: Address; threshold: number; totalWeight: number }
+    { data: Hex; firstSigner: Address; threshold: number; totalWeight: number }
   >()
-  let guardians = new Map<string, { next: Address; weight: number }>()
-  let configurationEpochs = new Map<string, bigint>()
+  let signers = new Map<string, { next: Address; weight: number }>()
   let timelocks = new Map<
     string,
     { delay: number; expirationPeriod: number; guardian: Address }
@@ -223,10 +223,9 @@ const createAccountModel = (account: Address) => {
   const snapshot = () => ({
     callPolicies: new Map(callPolicies),
     funds: { ...funds },
-    configurationEpochs: new Map(configurationEpochs),
     deployed,
     deviceKeys: new Map(deviceKeys),
-    guardians: new Map(guardians),
+    signers: new Map(signers),
     installFloor,
     installNonces: new Map(installNonces),
     nonces: new Map(nonces),
@@ -248,10 +247,9 @@ const createAccountModel = (account: Address) => {
   const restore = (saved: ReturnType<typeof snapshot>) => {
     callPolicies = saved.callPolicies
     funds = saved.funds
-    configurationEpochs = saved.configurationEpochs
     deployed = saved.deployed
     deviceKeys = saved.deviceKeys
-    guardians = saved.guardians
+    signers = saved.signers
     installFloor = saved.installFloor
     installNonces = saved.installNonces
     nonces = saved.nonces
@@ -324,30 +322,34 @@ const createAccountModel = (account: Address) => {
         if (deviceKeys.has(permissionId)) revert("AlreadyInitialized")
         deviceKeys.set(permissionId, keyOf(data))
       }
-      if (
-        isAddressEqual(module, sliceWalletKernelAddresses.weightedEcdsaSigner)
-      ) {
+      if (isAddressEqual(module, sliceWalletKernelAddresses.weightedSigner)) {
         if (weighted.has(permissionId)) revert("AlreadyInitialized")
-        configurationEpochs.set(
-          permissionId,
-          (configurationEpochs.get(permissionId) ?? 0n) + 1n
-        )
         const [addresses, weights, threshold] = decodeAbiParameters(
-          [{ type: "address[]" }, { type: "uint24[]" }, { type: "uint24" }],
+          [
+            { type: "address[]" },
+            { type: "uint24[]" },
+            { type: "uint24" },
+            { type: "bytes32" }
+          ],
           data
         )
-        let firstGuardian: Address = account
+        let firstSigner: Address = account
         let totalWeight = 0
-        addresses.forEach((guardian, index) => {
+        addresses.forEach((signer, index) => {
           const weight = weights[index] ?? 0
-          guardians.set(`${permissionId}:${guardian.toLowerCase()}`, {
-            next: firstGuardian,
+          signers.set(`${permissionId}:${signer.toLowerCase()}`, {
+            next: firstSigner,
             weight
           })
-          firstGuardian = guardian
+          firstSigner = signer
           totalWeight += weight
         })
-        weighted.set(permissionId, { firstGuardian, threshold, totalWeight })
+        weighted.set(permissionId, {
+          data,
+          firstSigner,
+          threshold,
+          totalWeight
+        })
       }
     }
   }
@@ -377,12 +379,10 @@ const createAccountModel = (account: Address) => {
     if (isAddressEqual(module, sliceWalletKernelAddresses.webAuthnSigner)) {
       if (!deviceKeys.delete(permissionId)) revert("NotInitialized")
     }
-    if (
-      isAddressEqual(module, sliceWalletKernelAddresses.weightedEcdsaSigner)
-    ) {
+    if (isAddressEqual(module, sliceWalletKernelAddresses.weightedSigner)) {
       if (!weighted.delete(permissionId)) revert("NotInitialized")
-      for (const key of [...guardians.keys()])
-        if (key.startsWith(`${permissionId}:`)) guardians.delete(key)
+      for (const key of [...signers.keys()])
+        if (key.startsWith(`${permissionId}:`)) signers.delete(key)
     }
   }
   /** What the account's execution of `callData` does, whole or not at all. */
@@ -594,12 +594,19 @@ const createAccountModel = (account: Address) => {
           }
         })
       }
-      case "configurationHash":
+      case "configurationHash": {
+        // The root's, by the account alone; a permission's, by its id too.
+        const data =
+          decoded.args.length === 1
+            ? rootData
+            : weighted.get(id(decoded.args[0] as Hex))?.data
         return encodeFunctionResult({
           abi: viewAbi,
           functionName: "configurationHash",
-          result: rootData === null ? zeroHash : keccak256(rootData)
+          result:
+            data === null || data === undefined ? zeroHash : keccak256(data)
         })
+      }
       case "webAuthnSignerStorage": {
         const key = deviceKeys.get(id(decoded.args[0]))
         return encodeFunctionResult({
@@ -629,26 +636,20 @@ const createAccountModel = (account: Address) => {
           result: [
             stored?.totalWeight ?? 0,
             stored?.threshold ?? 0,
-            stored?.firstGuardian ?? zeroAddress
+            stored?.firstSigner ?? zeroAddress
           ]
         })
       }
-      case "guardian": {
-        const stored = guardians.get(
+      case "signers": {
+        const stored = signers.get(
           `${id(decoded.args[1])}:${decoded.args[0].toLowerCase()}`
         )
         return encodeFunctionResult({
           abi: viewAbi,
-          functionName: "guardian",
+          functionName: "signers",
           result: [stored?.weight ?? 0, stored?.next ?? zeroAddress]
         })
       }
-      case "configurationEpoch":
-        return encodeFunctionResult({
-          abi: viewAbi,
-          functionName: "configurationEpoch",
-          result: configurationEpochs.get(id(decoded.args[0])) ?? 0n
-        })
       case "timelockConfig": {
         const config = timelocks.get(id(decoded.args[0]))
         return encodeFunctionResult({

@@ -3,7 +3,7 @@ pragma solidity ^0.8.30;
 
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
+import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
@@ -18,14 +18,15 @@ contract RecoveryRemovalGasTest is KernelV4Harness {
     bytes4 private constant PERMISSION_ID = 0x7ec0ae42;
     bytes32 private constant ID = bytes32(PERMISSION_ID);
     uint256 private constant ROOT_KEY = 0xA11CE;
-    WeightedECDSASigner private signer;
+    WeightedSigner private signer;
     WeightedValidator private root;
     address private account;
     KernelInstall private signerInstall;
+    bytes private guardianData;
 
     function setUp() public {
         _deployKernelV4();
-        signer = new WeightedECDSASigner();
+        signer = new WeightedSigner();
         root = new WeightedValidator();
         // The SDK admits up to sixteen guardians. These are committed in
         // setup, so deletion costs use clean storage, as in a later transaction.
@@ -37,7 +38,8 @@ contract RecoveryRemovalGasTest is KernelV4Harness {
         }
         KernelInstall[] memory installs = new KernelInstall[](2);
         installs[0] = _rootInstall(address(root), _passkeyRootData(ROOT_KEY));
-        installs[1] = _signerInstall(PERMISSION_ID, address(signer), abi.encode(guardians, weights, uint24(1)));
+        guardianData = abi.encode(guardians, weights, uint24(1), bytes32(0));
+        installs[1] = _signerInstall(PERMISSION_ID, address(signer), guardianData);
         signerInstall = installs[1];
         account = kernelFactory.deploy(installs, 0);
     }
@@ -75,6 +77,6 @@ contract RecoveryRemovalGasTest is KernelV4Harness {
         assertTrue(
             IRecoverySignerRemoval(account).isModuleInstalled(6, address(signer), abi.encodePacked(PERMISSION_ID))
         );
-        assertEq(signer.configurationEpoch(ID, account), 2);
+        assertEq(signer.configurationHash(ID, account), keccak256(guardianData));
     }
 }

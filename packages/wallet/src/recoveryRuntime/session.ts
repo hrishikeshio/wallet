@@ -75,7 +75,6 @@ const isRequest = (
     if (
       typeof value !== "object" ||
       value === null ||
-      !/^\d+$/.test(value.configurationEpoch ?? "") ||
       value.proposal === undefined ||
       !isHex(value.proposal.callData, { strict: true }) ||
       !/^\d+$/.test(value.proposal.nonce) ||
@@ -119,14 +118,13 @@ const isRequests = (
         Array.isArray(request.chainIds) &&
         request.chainIds.length > 0 &&
         isRequest(request, account) &&
-        // One permission id, one proposal: signed once per guardian epoch.
+        // One request per permission id: its chains share its operations
+        // and the guardians' approvals of them.
         requests.every(
           (other) =>
+            other === request ||
             other.proposal.permissionId.toLowerCase() !==
-              request.proposal.permissionId.toLowerCase() ||
-            (BigInt(other.proposal.nonce) === BigInt(request.proposal.nonce) &&
-              other.proposal.callData.toLowerCase() ===
-                request.proposal.callData.toLowerCase())
+              request.proposal.permissionId.toLowerCase()
         )
     )
   )

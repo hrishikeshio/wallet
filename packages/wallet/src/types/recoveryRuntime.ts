@@ -62,17 +62,14 @@ export type SliceWalletRecoveryProposalRecord = {
  * both replayable operations as JSON (quantities as hex), prepared once on
  * the request's own nonce key, so a retry signs and sends the same hashes.
  * Each carries its signature once signed ("0x" until then). One entry
- * covers every chain the guardians recover the account on. Chains whose
- * guardians stand at another configuration epoch have an entry of their
- * own, with the same two operations under the signature that names their
- * epoch; chains that hold the guardians under another generation of the
- * recovery permission (another id) have one too, with operations of its
- * own, since both name the id.
+ * covers every chain the guardians recover the account on. Chains that hold
+ * the guardians under another generation of the recovery permission
+ * (another id, and so another configuration hash) have one too, with
+ * operations of its own, since both name the id.
  */
 export type SliceWalletRecoverySessionRequest = {
-  /** The chains that share this permission id and guardian epoch. */
+  /** The chains that share this permission id. */
   chainIds: readonly number[]
-  configurationEpoch: string
   /** Records the proposal: the account's `createProposal` of the execution. */
   creation: Record<string, string>
   /** Runs the rotation once the delay passed, on these chains. */
@@ -257,8 +254,6 @@ export type SliceWalletRecoveryStanding =
       kind: "recoverable"
       /** The account has code there; the payer deploys it otherwise. */
       deployed: boolean
-      /** The guardians' configuration epoch, which every signature names. */
-      epoch: bigint
       /** Which setup of these guardians the account holds there. */
       generation: number
       permissionId: Hex
@@ -490,14 +485,14 @@ export type SliceWalletRecoveryApprovalRequest = {
   accountIndex: number
   /**
    * The chains these signatures are for: every chain the recovery runs on,
-   * unless some hold the guardians at another epoch or under another
-   * permission id and take a request of their own.
+   * unless some hold the guardians under another permission id and take a
+   * request of their own.
    */
   chainIds: readonly number[]
   /** Every chain the recovery runs on, across all of its requests. */
   scopeChainIds?: readonly number[]
-  /** The guardian epoch every signature of this request names. */
-  configurationEpoch: bigint
+  /** The guardians' configuration hash every approval of this request binds. */
+  configuration: Hex
   factoryVersion: string
   /** The requester, who signs after the approvals. */
   finalizer: Address
@@ -579,8 +574,8 @@ export type SliceWalletRecoveryRuntime = {
    * The recovery's execution, fully signed, when this browser holds it:
    * anyone may send it on its chains once the delay passed. One for every
    * chain, unless chains hold the guardians under different permission ids
-   * (a request each, on its own key) or differ in guardian epoch (the same
-   * request, signed again): then one for each, for its own chains.
+   * (a request each, on its own key): then one for each, for its own
+   * chains.
    */
   getSignedExecutions: () => readonly {
     chainIds: readonly number[]

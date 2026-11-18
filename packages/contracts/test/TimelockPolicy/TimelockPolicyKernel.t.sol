@@ -7,10 +7,10 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {ScopedCallPolicy, ParamRule, Permission, Status} from "../../src/policies/ScopedCallPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
-import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
+import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
-import {GuardianSignatures} from "../WeightedECDSASigner/GuardianSignatures.sol";
+import {GuardianSignatures} from "../WeightedOwners/GuardianSignatures.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
@@ -27,7 +27,7 @@ interface IRecoveryModuleLifecycle {
 /// @dev Slice ID recovery through Kernel v4 (c960b42) and EntryPoint v0.9 `handleOps`: a
 ///      one-passkey WeightedValidator root and a recovery permission of ScopedCallPolicy admitting
 ///      only `createProposal` and the root's rotation, TimelockPolicy, and a 1-of-1
-///      WeightedECDSASigner. Every operation is zero-fee and sent by an EOA that pays for it.
+///      WeightedSigner. Every operation is zero-fee and sent by an EOA that pays for it.
 contract TimelockPolicyKernelTest is KernelV4Harness {
     bytes4 private constant PERMISSION_ID = 0x7ec0ae42;
     bytes32 private constant ID = bytes32(PERMISSION_ID);
@@ -43,7 +43,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
     WeightedValidator private rootValidator;
     ScopedCallPolicy private callPolicy;
     TimelockPolicy private timelock;
-    WeightedECDSASigner private signer;
+    WeightedSigner private signer;
     CallRecorder private recorder;
     KernelInstall[] private packages;
     address private account;
@@ -53,7 +53,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         rootValidator = new WeightedValidator();
         callPolicy = new ScopedCallPolicy();
         timelock = new TimelockPolicy();
-        signer = new WeightedECDSASigner();
+        signer = new WeightedSigner();
         recorder = new CallRecorder();
 
         packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
@@ -69,7 +69,8 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
     /// @dev Removing a recovery method ends its permission id for good: ScopedCallPolicy serves a
     ///      removed id never again. Returning to the same
     ///      guardians and delay installs the same modules under the id of the method's next
-    ///      generation, which the wallet SDK derives, where every module starts from fresh state.
+    ///      generation, which the wallet SDK derives, where every module starts from fresh state
+    ///      and the guardians' configuration takes the generation's salt.
     function testAReturningRecoveryMethodInstallsUnderItsNextId() public {
         (PackedUserOperation memory stale,) = _recovery(PERMISSION_ID, false, false);
         _deployAccount();
@@ -83,7 +84,9 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         vm.prank(account);
         IRecoveryModuleLifecycle(account).installModule(_method(NEXT_PERMISSION_ID));
         assertEq(uint8(callPolicy.status(bytes32(NEXT_PERMISSION_ID), account)), uint8(Status.Live));
-        assertEq(signer.configurationEpoch(bytes32(NEXT_PERMISSION_ID), account), 1);
+        assertEq(
+            signer.configurationHash(bytes32(NEXT_PERMISSION_ID), account), keccak256(_guardians(NEXT_PERMISSION_ID))
+        );
         assertEq(timelock.currentEpoch(bytes32(NEXT_PERMISSION_ID), account), 1);
 
         // What the guardians signed for the removed method serves nothing.
@@ -149,7 +152,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
             )
         );
         uint256 installNonce = IRecoveryModuleLifecycle(account).nonce(0);
-        _sign(propose, 1);
+        _sign(propose, PERMISSION_ID);
         propose.signature = _enableSignature(
             installNonce,
             method,
@@ -247,7 +250,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
             )
         );
         _withFees(propose, 1 gwei, 2 gwei);
-        _sign(propose, 1);
+        _sign(propose, PERMISSION_ID);
 
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(propose);
@@ -276,12 +279,12 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
             _initCode(packages, 0),
             _single(address(timelock), 0, _createProposal(PERMISSION_ID, _recordCall(), executionNonce))
         );
-        _sign(propose, 1);
+        _sign(propose, PERMISSION_ID);
         _submit(propose);
         vm.warp(block.timestamp + DELAY + 1);
 
         PackedUserOperation memory execute = _op(account, executionNonce, "", _recordCall());
-        _sign(execute, 1);
+        _sign(execute, PERMISSION_ID);
         vm.expectRevert(
             abi.encodeWithSelector(
                 IEntryPoint.FailedOpWithRevert.selector,
@@ -297,14 +300,20 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
 
     /// @dev Slice's recovery method under `id`: its two policies, then its guardians' signer.
     function _method(bytes4 id) private view returns (KernelInstall[] memory installs) {
+        installs = new KernelInstall[](POLICIES + 1);
+        installs[0] = _policyInstall(id, address(callPolicy), _recoveryCallPolicy());
+        installs[1] = _policyInstall(id, address(timelock), abi.encode(DELAY, EXPIRATION, address(0)));
+        installs[2] = _signerInstall(id, address(signer), _guardians(id));
+    }
+
+    /// @dev The recovery key alone, under the salt of the method's generation: the first's, or
+    ///      the next's under NEXT_PERMISSION_ID.
+    function _guardians(bytes4 id) private pure returns (bytes memory) {
         address[] memory guardians = new address[](1);
         guardians[0] = vm.addr(RECOVERY_KEY);
         uint24[] memory weights = new uint24[](1);
         weights[0] = 1;
-        installs = new KernelInstall[](POLICIES + 1);
-        installs[0] = _policyInstall(id, address(callPolicy), _recoveryCallPolicy());
-        installs[1] = _policyInstall(id, address(timelock), abi.encode(DELAY, EXPIRATION, address(0)));
-        installs[2] = _signerInstall(id, address(signer), abi.encode(guardians, weights, uint24(1)));
+        return GuardianSignatures.config(guardians, weights, 1, bytes32(uint256(id == NEXT_PERMISSION_ID ? 1 : 0)));
     }
 
     /// @dev The account removes the method: its policies, last first, then its signer, whose
@@ -387,7 +396,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
     }
 
     /// @dev The creation and the execution through the method under `id`, both signed now. The
-    ///      guardians sign for the signer's first configuration there.
+    ///      guardians sign for the configuration the method installs there.
     function _recovery(bytes4 id, bool replayable, bool deploy)
         private
         view
@@ -400,16 +409,17 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
             deploy ? _initCode(packages, 0) : bytes(""),
             _single(address(timelock), 0, _createProposal(id, execute.callData, execute.nonce))
         );
-        _sign(propose, 1);
-        _sign(execute, 1);
+        _sign(propose, id);
+        _sign(execute, id);
     }
 
-    function _sign(PackedUserOperation memory op, uint256 epoch) private view {
+    function _sign(PackedUserOperation memory op, bytes4 id) private view {
         bool replayable = GuardianSignatures.isReplayable(op.nonce);
         op.signature = _permissionSignature(
             POLICIES,
             GuardianSignatures.sign(
-                RECOVERY_KEY, GuardianSignatures.finalDigest(address(signer), _signingHash(op), epoch, replayable)
+                RECOVERY_KEY,
+                GuardianSignatures.finalDigest(address(signer), _signingHash(op), keccak256(_guardians(id)), replayable)
             )
         );
     }

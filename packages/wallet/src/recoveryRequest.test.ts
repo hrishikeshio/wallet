@@ -4,12 +4,21 @@ import {
   type Address,
   decodeFunctionData,
   getAddress,
+  type Hex,
   recoverTypedDataAddress,
-  toHex
+  slice,
+  toHex,
+  zeroHash
 } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { decodeKernelCalls } from "./kernel/execution"
-import { encodeSliceWalletRecoveryGuardianSignature } from "./protocol/index"
+import {
+  encodeSliceWalletRecoveryGuardianSignature,
+  encodeSliceWalletSecp256k1Approval,
+  getSliceWalletRecoveryConfigurationHash,
+  recoverSliceWalletRecoveryApprovalSigner,
+  splitSliceWalletWeightedApprovals
+} from "./protocol/index"
 import {
   getKernelPermissionValidationId,
   resolveSliceWalletDeployment
@@ -65,7 +74,10 @@ const request: SliceWalletRecoveryRequest = {
   account: getAddress("0x000000000000000000000000000000000000acc0"),
   accountIndex: 0,
   chainIds: [1, 8453],
-  configurationEpoch: 3n,
+  configuration: getSliceWalletRecoveryConfigurationHash({
+    generation: 0,
+    recoveryGuardians: twoOfThree
+  }),
   factoryVersion: "slice-kernel-v4-ep09-r1",
   finalizer: alice.address,
   nonce:
@@ -96,8 +108,8 @@ describe("recovery request link", () => {
       "https://id.slice.so/recover/approve"
     )
     // Short enough for a message or a QR code, the replacement's 32-byte
-    // root salt included.
-    expect(url.hash.length).toBeLessThan(360)
+    // root salt and the guardians' configuration hash included.
+    expect(url.hash.length).toBeLessThan(400)
     expect(decodeSliceWalletRecoveryRequest(url.hash)).toEqual(request)
   })
 
@@ -204,7 +216,8 @@ describe("approval codes", () => {
 
   it("carries a guardian's two approvals, recovered and checked locally", async () => {
     const code = await approve(bob)
-    expect(code).toMatch(/^SLA1-[A-Za-z0-9_-]{176}$/)
+    // Two packed approvals of an Ethereum key (66 bytes each) and a check.
+    expect(code).toMatch(/^SLA1-[A-Za-z0-9_-]{182}$/)
     const approval = await parseSliceWalletRecoveryApprovalCode({
       // Pasted from a message: spaces and line breaks don't matter.
       code: `  ${code.slice(0, 60)}\n${code.slice(60)} `,
@@ -214,12 +227,22 @@ describe("approval codes", () => {
     expect(approval.guardian).toBe(bob.address)
     expect(approval.weight).toBe(1)
     const typedData = getSliceWalletRecoveryApprovalTypedDatas(request)
+    // WeightedSigner's packed form: key type 0, then the signature.
+    expect(slice(approval.execution, 0, 1)).toBe("0x00")
     expect(
       await recoverTypedDataAddress({
         ...typedData.execution,
-        signature: approval.execution
+        signature: slice(approval.execution, 1)
       })
     ).toBe(bob.address)
+    // What the guardian signs binds the guardians' configuration.
+    expect(typedData.execution.domain).toMatchObject({
+      name: "WeightedSigner",
+      version: "0.0.1"
+    })
+    expect(typedData.execution.message.configurationHash).toBe(
+      request.configuration
+    )
   })
 
   it("refuses a code that isn't this request's, a typo, or a stranger's", async () => {
@@ -268,8 +291,12 @@ describe("approval codes", () => {
   it("refuses two wallets' signatures mixed in one code", async () => {
     const typedData = getSliceWalletRecoveryApprovalTypedDatas(request)
     const code = encodeSliceWalletRecoveryApprovalCode({
-      creation: await bob.signTypedData(typedData.creation),
-      execution: await carol.signTypedData(typedData.execution),
+      creation: encodeSliceWalletSecp256k1Approval(
+        await bob.signTypedData(typedData.creation)
+      ),
+      execution: encodeSliceWalletSecp256k1Approval(
+        await carol.signTypedData(typedData.execution)
+      ),
       request
     })
     await expect(
@@ -324,14 +351,16 @@ describe("finishing a request", () => {
       request
     })
     const finalization = getSliceWalletRecoveryFinalizationTypedDatas(request)
+    const finalize = async (typedData: typeof finalization.creation) =>
+      encodeSliceWalletSecp256k1Approval(await alice.signTypedData(typedData))
     const finalizations = {
       creation: {
-        guardian: alice.address,
-        signature: await alice.signTypedData(finalization.creation)
+        approval: await finalize(finalization.creation),
+        guardian: alice.address
       },
       execution: {
-        guardian: alice.address,
-        signature: await alice.signTypedData(finalization.execution)
+        approval: await finalize(finalization.execution),
+        guardian: alice.address
       }
     }
     const signatures = await assembleSliceWalletRecoverySignerSignatures({
@@ -345,7 +374,7 @@ describe("finishing a request", () => {
       expect(signatures[operation]).toBe(
         await encodeSliceWalletRecoveryGuardianSignature({
           approvalTypedData: approval[operation],
-          approvals: [{ guardian: bob.address, signature: bobs[operation] }],
+          approvals: [{ approval: bobs[operation], guardian: bob.address }],
           finalization: finalizations[operation],
           finalizationTypedData: finalization[operation],
           recoveryGuardians: twoOfThree
@@ -373,8 +402,10 @@ describe("finishing a request", () => {
     ).rejects.toThrow("doesn’t have enough approvals")
     // Another guardian can't sign last in the asker's place.
     const carols = {
-      guardian: carol.address,
-      signature: await carol.signTypedData(finalization.creation)
+      approval: encodeSliceWalletSecp256k1Approval(
+        await carol.signTypedData(finalization.creation)
+      ),
+      guardian: carol.address
     }
     await expect(
       assembleSliceWalletRecoverySignerSignatures({
@@ -388,12 +419,81 @@ describe("finishing a request", () => {
       assembleSliceWalletRecoverySignerSignatures({
         approvals: [bobs],
         finalizations: {
-          creation: { guardian: alice.address, signature: carols.signature }
+          creation: { approval: carols.approval, guardian: alice.address }
         },
         recoveryGuardians: twoOfThree,
         request
       })
     ).rejects.toThrow("is not this operation's")
+  })
+})
+
+describe("a threshold-2 request across two chains", () => {
+  it("signs each operation once, in WeightedSigner's packed approvals, for both chains", async () => {
+    const operations = getSliceWalletRecoveryRequestOperations(request)
+    const bobs = await parseSliceWalletRecoveryApprovalCode({
+      code: await approve(bob),
+      recoveryGuardians: twoOfThree,
+      request
+    })
+    const finalization = getSliceWalletRecoveryFinalizationTypedDatas(request)
+    const signatures = await assembleSliceWalletRecoverySignerSignatures({
+      approvals: [bobs],
+      finalizations: {
+        creation: {
+          approval: encodeSliceWalletSecp256k1Approval(
+            await alice.signTypedData(finalization.creation)
+          ),
+          guardian: alice.address
+        },
+        execution: {
+          approval: encodeSliceWalletSecp256k1Approval(
+            await alice.signTypedData(finalization.execution)
+          ),
+          guardian: alice.address
+        }
+      },
+      recoveryGuardians: twoOfThree,
+      request
+    })
+    const approval = getSliceWalletRecoveryApprovalTypedDatas(request)
+    for (const operation of ["creation", "execution"] as const) {
+      // One replayable operation for both chains: one hash, and approvals
+      // in a domain without the chain.
+      expect(operations[operation].chainIds).toEqual([1, 8453])
+      expect("chainId" in approval[operation].domain).toBe(false)
+      expect("chainId" in finalization[operation].domain).toBe(false)
+      expect(finalization[operation].message.userOpHash).toBe(
+        operations[operation].hash
+      )
+      // Bob's approval of the proposal, then Alice's of the operation:
+      // together the threshold.
+      const [first, last, ...rest] = splitSliceWalletWeightedApprovals(
+        signatures[operation] ?? "0x"
+      )
+      expect(rest).toEqual([])
+      expect(
+        await recoverSliceWalletRecoveryApprovalSigner({
+          approval: first ?? "0x",
+          typedData: approval[operation]
+        })
+      ).toBe(bob.address)
+      expect(
+        await recoverSliceWalletRecoveryApprovalSigner({
+          approval: last ?? "0x",
+          typedData: finalization[operation]
+        })
+      ).toBe(alice.address)
+    }
+    // Below the threshold, nothing is assembled.
+    await expect(
+      assembleSliceWalletRecoverySignerSignatures({
+        approvals: [],
+        finalizations: {},
+        recoveryGuardians: twoOfThree,
+        request
+      })
+    ).rejects.toThrow("doesn’t have enough approvals")
   })
 })
 
@@ -403,8 +503,8 @@ describe("a request's chain state", () => {
   /** A chain where the request's own key stands at `sequence`. */
   const chain = ({
     authority = "active",
+    configuration = request.configuration,
     delay = 259_200,
-    epoch = request.configurationEpoch,
     proposal = 0,
     sequence
   }: {
@@ -414,9 +514,10 @@ describe("a request's chain state", () => {
       | "foreignSigner"
       | "foreignPolicy"
       | "unreadable"
+    /** The configuration hash the guardians' signer holds. */
+    configuration?: Hex
     /** The timelock's delay; null when none is installed. */
     delay?: number | null
-    epoch?: bigint
     proposal?: number
     sequence: bigint
   }) =>
@@ -463,9 +564,9 @@ describe("a request's chain state", () => {
         if (functionName === "timelockConfig")
           return [delay ?? 0, 2_592_000, request.account, delay !== null]
         expect(address).toBe(signerModule)
-        if (functionName === "configurationEpoch") return epoch
+        if (functionName === "configurationHash") return configuration
         if (functionName === "weightedStorage") return [2, 1, alice.address]
-        if (functionName === "guardian") {
+        if (functionName === "signers") {
           const index = [alice, bob].findIndex(
             ({ address }) => address === args[0]
           )
@@ -502,8 +603,8 @@ describe("a request's chain state", () => {
   it("tells waiting, proposed, executed and cancelled apart", async () => {
     const waiting = await state(chain({ sequence: 0n }))
     expect(waiting).toMatchObject({
+      configurationMatches: true,
       delaySec: 259_200,
-      epochMatches: true,
       nonceMatches: true,
       proposal: "none",
       status: "requested"
@@ -530,10 +631,18 @@ describe("a request's chain state", () => {
         nonceMatches: false,
         status: "cancelled"
       })
-    // The guardians changed since the request.
-    expect((await state(chain({ epoch: 4n, sequence: 0n }))).epochMatches).toBe(
-      false
-    )
+    // The guardians changed since the request, or aren't there anymore.
+    for (const configuration of [
+      getSliceWalletRecoveryConfigurationHash({
+        generation: 1,
+        recoveryGuardians: twoOfThree
+      }),
+      zeroHash
+    ])
+      expect(
+        (await state(chain({ configuration, sequence: 0n })))
+          .configurationMatches
+      ).toBe(false)
   })
 })
 
@@ -547,8 +656,8 @@ describe("checking a request across its chains", () => {
     ) =>
     async ({ chainId }: { chainId: number }) => ({
       chainId,
+      configurationMatches: true,
       delaySec: 259_200,
-      epochMatches: true,
       nonceMatches: true,
       proposal: "none" as const,
       recoveryGuardians: twoOfThree,
@@ -584,9 +693,9 @@ describe("checking a request across its chains", () => {
     expect((await check(readAs({ 8453: { status: "executed" } }))).kind).toBe(
       "executed"
     )
-    expect((await check(readAs({ 8453: { epochMatches: false } }))).kind).toBe(
-      "stale"
-    )
+    expect(
+      (await check(readAs({ 8453: { configurationMatches: false } }))).kind
+    ).toBe("stale")
     // A chain that can't show the guardians or the waiting period, or
     // where the request's key already moved, leaves the request unchecked.
     for (const state of [
@@ -605,7 +714,7 @@ describe("checking a request across its chains", () => {
   it("reads the chains its signatures are for, and no other", async () => {
     const cohort = { ...request, chainIds: [1], scopeChainIds: [1, 8453] }
     const otherContext = {
-      epochMatches: false,
+      configurationMatches: false,
       nonceMatches: false,
       status: "proposed" as const
     }
@@ -616,7 +725,7 @@ describe("checking a request across its chains", () => {
       (await check(readAs({ 1: { nonceMatches: false } }), cohort)).kind
     ).toBe("unverifiable")
     expect(
-      (await check(readAs({ 1: { epochMatches: false } }), cohort)).kind
+      (await check(readAs({ 1: { configurationMatches: false } }), cohort)).kind
     ).toBe("stale")
     // A chain another request of the recovery covers, or one the recovery
     // was left out of, is that chain's own matter: other guardians or
@@ -643,7 +752,8 @@ describe("checking a request across its chains", () => {
         scopeChainIds: [8453, 1]
       })
     ).toBeNull()
-    // Chains at another guardian epoch take a request of their own.
+    // Chains that hold the guardians under another id take a request of
+    // their own.
     expect(
       getSliceWalletRecoveryRequestSplit({
         chainIds: [1],

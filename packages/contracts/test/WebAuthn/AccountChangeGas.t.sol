@@ -11,7 +11,7 @@ import {ScopedCallPolicy, ParamRule, Permission} from "../../src/policies/Scoped
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
 import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {WeightedECDSASigner} from "../../src/kernel-7579-plugins/src/signers/WeightedECDSASigner.sol";
+import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
@@ -87,7 +87,7 @@ contract AccountChangeGasTest is KernelV4Harness {
     WebAuthnSigner private webAuthnSigner;
     ScopedCallPolicy private callPolicy;
     TimelockPolicy private timelock;
-    WeightedECDSASigner private guardians;
+    WeightedSigner private guardians;
     KernelInstall[] private packages;
     address private account;
     address private relayer = makeAddr("Slice relayer");
@@ -105,7 +105,7 @@ contract AccountChangeGasTest is KernelV4Harness {
         webAuthnSigner = new WebAuthnSigner();
         callPolicy = new ScopedCallPolicy();
         timelock = new TimelockPolicy();
-        guardians = new WeightedECDSASigner();
+        guardians = new WeightedSigner();
         submitter = relayer;
         vm.deal(relayer, 1 ether);
         vm.fee(BASE_FEE);
@@ -455,7 +455,7 @@ contract AccountChangeGasTest is KernelV4Harness {
 
     /// @dev Slice's recovery method, as the wallet SDK builds it: ScopedCallPolicy admitting
     ///      `createProposal` and the root's rotation, TimelockPolicy, and `count` guardians of weight
-    ///      1 with a threshold of 1.
+    ///      1 with a threshold of 1, under the first generation's salt.
     function _recoveryMethod(bytes4 id, uint256 count) private view returns (KernelInstall[] memory installs) {
         Permission[] memory permissions = new Permission[](3);
         permissions[0] = _allow(address(timelock), TimelockPolicy.createProposal.selector);
@@ -470,7 +470,7 @@ contract AccountChangeGasTest is KernelV4Harness {
         installs = new KernelInstall[](3);
         installs[0] = _policyInstall(id, address(callPolicy), abi.encode(permissions));
         installs[1] = _policyInstall(id, address(timelock), abi.encode(DELAY, EXPIRATION, address(0)));
-        installs[2] = _signerInstall(id, address(guardians), abi.encode(signers, weights, uint24(1)));
+        installs[2] = _signerInstall(id, address(guardians), abi.encode(signers, weights, uint24(1), bytes32(0)));
     }
 
     function _allow(address target, bytes4 selector) private pure returns (Permission memory) {

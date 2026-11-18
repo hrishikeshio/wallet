@@ -307,13 +307,15 @@ describe("log queries through Slice's RPC", () => {
           args: { sender: account }
         })
       },
-      // One guardian's additions.
+      // One account's guardian additions.
       {
-        address: sliceWalletKernelAddresses.weightedEcdsaSigner,
+        address: sliceWalletKernelAddresses.weightedSigner,
         fromBlock: "earliest",
         toBlock: "latest",
         topics: [
-          toEventSelector("GuardianAdded(address,address,uint24)"),
+          toEventSelector("SignerAdded(bytes32,address,address,uint24)"),
+          null,
+          null,
           pad(account, { size: 32 })
         ]
       },

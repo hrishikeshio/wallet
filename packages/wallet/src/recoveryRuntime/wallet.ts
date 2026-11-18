@@ -15,7 +15,7 @@ import type {
 
 /**
  * A recovery wallet as a guardian: it signs typed data with its own key
- * (`eth_signTypedData_v4`), as WeightedECDSASigner checks guardians, and
+ * (`eth_signTypedData_v4`), as WeightedSigner checks guardians, and
  * signs the registry lookup as a personal message. It never transacts: the
  * host's payer sends every recovery transaction.
  */

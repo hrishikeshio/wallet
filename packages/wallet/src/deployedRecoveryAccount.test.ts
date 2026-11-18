@@ -26,7 +26,6 @@ describe("deployed recovery permission account", () => {
       accountIndex: 0n,
       chainId: base.id,
       client,
-      getConfigurationEpoch: async () => 1n,
       guardian: privateKeyToAccount(recoveryPrivateKey),
       recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
         privateKeyToAccount(recoveryPrivateKey).address

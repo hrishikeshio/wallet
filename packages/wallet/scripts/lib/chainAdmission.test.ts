@@ -28,7 +28,7 @@ const runtimeCodeHashes = {
   timelockPolicy: "0x1234",
   timestampPolicy: "0x1234",
   webAuthnSigner: "0x1234",
-  weightedEcdsaSigner: "0x1234",
+  weightedSigner: "0x1234",
   weightedValidator: "0x1234"
 } as const
 const sliceStaker = {
@@ -84,7 +84,7 @@ describe("Kernel v4 chain admission", () => {
       "timelockPolicy",
       "timestampPolicy",
       "webAuthnSigner",
-      "weightedEcdsaSigner",
+      "weightedSigner",
       "weightedValidator"
     ] as const) {
       expect(
@@ -205,8 +205,7 @@ describe("Kernel v4 chain admission", () => {
         gasPolicy: null,
         grantSignaturePolicy: null,
         parentExecutor: null,
-        spendingLimitHook: null,
-        weightedSigner: null
+        spendingLimitHook: null
       }
     }
     expect(

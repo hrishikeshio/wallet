@@ -605,10 +605,7 @@ const holdsRecoveryMethod = (
     otherPolicies.length === 0 &&
     isAddressEqual(callPolicy, sliceWalletKernelAddresses.scopedCallPolicy) &&
     isAddressEqual(timelockPolicy, sliceWalletKernelAddresses.timelockPolicy) &&
-    isAddressEqual(
-      permission.signer,
-      sliceWalletKernelAddresses.weightedEcdsaSigner
-    )
+    isAddressEqual(permission.signer, sliceWalletKernelAddresses.weightedSigner)
   )
 }
 

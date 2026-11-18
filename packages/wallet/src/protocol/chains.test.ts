@@ -126,14 +126,15 @@ describe("Slice Wallet chain manifest", () => {
 
   test("admits no production chain until the modules the SDK installs are deployed there", () => {
     const productionChainIds = [1, 10, 8453, 42161] as const
-    // The SDK's root, call rules, device policy, checkout signer and recovery
-    // timelock have addresses but no runtime on any production chain: the
-    // go-live deployment records them.
+    // The SDK's root, call rules, device policy, checkout signer, recovery
+    // timelock and guardians' signer have addresses but no runtime on any
+    // production chain: the go-live deployment records them.
     const pendingModules = {
       cosignedCheckoutSigner: "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd",
       devicePolicy: "0x7d4cC5f77a17cC3efD5BEefD798465820638295f",
       scopedCallPolicy: "0xddDcbF4e7F844a60fB29441d073dc7fD39DF8b58",
       timelockPolicy: "0xe0a3Da23878746eD230A9189674690baA75aBfd7",
+      weightedSigner: "0x09dD919844A360F59D6e3d386261C72a7f40F94E",
       weightedValidator: "0x8f53fB085104a67311e2B70C42B193107fb7c34a"
     } as const
     // The wallets use ZeroDev's own deployments of its modules, recorded on
@@ -141,8 +142,7 @@ describe("Slice Wallet chain manifest", () => {
     const zeroDevModules = {
       rateLimitPolicy: "0xf63d4139B25c836334edD76641356c6b74C86873",
       timestampPolicy: "0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F",
-      webAuthnSigner: "0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e",
-      weightedEcdsaSigner: "0x83453930B2e93e624341ba3AAA53c8275b9f01c7"
+      webAuthnSigner: "0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e"
     } as const
     // Slice deployed its own contracts on 2026-11-12: the Staker, the
     // bootstrap factory and DenySignaturePolicy on every production chain,

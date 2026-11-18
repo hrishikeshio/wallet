@@ -304,7 +304,7 @@ contract AccountTargetMarkerTest is KernelV4Harness {
         uint24[] memory weights = new uint24[](2);
         (weights[0], weights[1]) = (2, 1);
         bytes4 recoveryId = _recoveryPermissionId(guardians, weights, 2);
-        assertEq(recoveryId, bytes4(0xda0d3af5));
+        assertEq(recoveryId, bytes4(0xfda88fd2));
         Removed[] memory removed = new Removed[](3);
         removed[0] = Removed(0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 5);
         removed[1] = Removed(0x1111111111111111111111111111111111111111111111111111111111111111, 3);
@@ -318,15 +318,15 @@ contract AccountTargetMarkerTest is KernelV4Harness {
             keccak256(abi.encode(recoveryId, guardians, weights, uint24(2))),
             removed
         );
-        assertEq(full, 0x1cf6cd808ac067551133643897fe62ba73df3817dfdd1b32fc7963aced5bc079);
-        assertEq(_targetKey(full), 0x031cf6cd808ac067551133643897fe62ba73df3817dfdd1b);
+        assertEq(full, 0x62938fe0ae5453c224ebca87aa0c9063d045eabbf222075a2cecc1d820959f17);
+        assertEq(_targetKey(full), 0x0362938fe0ae5453c224ebca87aa0c9063d045eabbf22207);
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (VERSION_KEY, 7)),
             hex"7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007"
         );
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (_targetKey(full), 1)),
-            hex"7adc576e0000000000000000031cf6cd808ac067551133643897fe62ba73df3817dfdd1b0000000000000000000000000000000000000000000000000000000000000001"
+            hex"7adc576e00000000000000000362938fe0ae5453c224ebca87aa0c9063d045eabbf222070000000000000000000000000000000000000000000000000000000000000001"
         );
     }
 
@@ -334,8 +334,8 @@ contract AccountTargetMarkerTest is KernelV4Harness {
     ///      for a configuration's first setup: the first four bytes of the hash of its policies
     ///      (ScopedCallPolicy admitting `createProposal` and the root's rotation, then
     ///      TimelockPolicy at three days and thirty, each its address and install data), its
-    ///      signer (WeightedECDSASigner), the guardians it holds and the generation, zero. The
-    ///      modules are at the addresses Slice's manifest pins.
+    ///      signer (WeightedSigner) and the guardians it holds under the generation's salt, zero.
+    ///      The modules are at the addresses Slice's manifest pins.
     function _recoveryPermissionId(address[] memory guardians, uint24[] memory weights, uint24 threshold)
         private
         view
@@ -356,9 +356,8 @@ contract AccountTargetMarkerTest is KernelV4Harness {
             keccak256(
                 abi.encode(
                     policies,
-                    vm.parseJsonAddress(manifest, ".contracts.weightedEcdsaSigner.address"),
-                    abi.encode(guardians, weights, threshold),
-                    uint256(0)
+                    vm.parseJsonAddress(manifest, ".contracts.weightedSigner.address"),
+                    abi.encode(guardians, weights, threshold, bytes32(0))
                 )
             )
         );

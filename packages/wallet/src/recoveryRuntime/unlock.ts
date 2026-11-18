@@ -230,7 +230,7 @@ export const unlockSliceWalletRecoveryWallet = async ({
       ),
       publicClient,
       signerModule: resolveSliceWalletDeployment({ chainId, factoryVersion })
-        .manifest.contracts.weightedEcdsaSigner.address
+        .manifest.contracts.weightedSigner.address
     }
   })
   let unread = 0

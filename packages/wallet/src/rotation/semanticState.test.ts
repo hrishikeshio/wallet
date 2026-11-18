@@ -67,8 +67,11 @@ describe("current security configuration", () => {
     })
     // Actual contract-relevant fixture values changed, not merely metadata labels.
     const id = recovery.permissionId.toLowerCase()
-    expect(original.model.snapshot().configurationEpochs.get(id)).toBe(1n)
-    expect(restored.model.snapshot().configurationEpochs.get(id)).toBe(2n)
+    // The guardians' signer holds the same install data, and so the same
+    // configuration hash; the timelock counts the reinstall.
+    expect(restored.model.snapshot().weighted.get(id)?.data).toBe(
+      original.model.snapshot().weighted.get(id)?.data as never
+    )
     expect(original.model.snapshot().timelockEpochs.get(id)).toBe(1n)
     expect(restored.model.snapshot().timelockEpochs.get(id)).toBe(2n)
     expect(right.digest).toBe(left.digest)

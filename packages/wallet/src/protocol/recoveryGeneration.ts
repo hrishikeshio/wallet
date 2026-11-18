@@ -1,7 +1,7 @@
 import {
   scopedCallPolicyAbi,
   timelockPolicyAbi,
-  weightedEcdsaSignerAbi
+  weightedSignerAbi
 } from "@slicekit/abi/wallet"
 import { type Address, pad } from "viem"
 import { multicall } from "viem/actions"
@@ -31,7 +31,7 @@ const readsPerGeneration = 4
  * - `installed`: Kernel holds the permission.
  * - `fresh`: no module ever held that id for the account, so it can be
  *   installed: ScopedCallPolicy's status is unused, the timelock has no
- *   configuration and the guardians' signer no guardian.
+ *   configuration and the guardians' signer no signer.
  * - `retired`: installed once and removed, or left behind by a removal
  *   whose cleanup failed. ScopedCallPolicy refuses a removed id for good, and the
  *   timelock and the signer refuse one they still hold.
@@ -92,8 +92,8 @@ export const readSliceWalletRecoveryGenerations = async ({
           functionName: "timelockConfig"
         },
         {
-          abi: weightedEcdsaSignerAbi,
-          address: contracts.weightedEcdsaSigner.address,
+          abi: weightedSignerAbi,
+          address: contracts.weightedSigner.address,
           args: [moduleId, account],
           functionName: "weightedStorage"
         }

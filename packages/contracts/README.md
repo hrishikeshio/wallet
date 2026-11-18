@@ -191,8 +191,9 @@ CREATE2 deployer, salt zero). Their sources are vendored here without changes,
 and the tests run them:
 
 - From `zerodevapp/kernel-7579-plugins` PR #61 (the Trail of Bits remediation
-  snapshot), in `src/kernel-7579-plugins/`: `WebAuthnSigner` and
-  `WeightedECDSASigner`.
+  snapshot), in `src/kernel-7579-plugins/`: `WebAuthnSigner`. Its
+  `WeightedECDSASigner`, the source `WeightedSigner` is adapted from, is
+  vendored beside it; no Slice wallet installs it.
 - From the kernel-7579-plugins per-module projects, in
   `src/kernel-7579-plugins-v3/`: `TimestampPolicy` and `RateLimitPolicy`, which
   PR #61 drops or redesigns. They build on the Kernel v3.1 SDK base in
@@ -301,7 +302,7 @@ removal.
 
 Kernel removes a module's authority before the module's `onUninstall` and
 ignores that callback's failure, so a removed permission can leave
-configuration behind in PR #61's `WebAuthnSigner`, `WeightedECDSASigner` and
+configuration behind in PR #61's `WebAuthnSigner`, in `WeightedSigner` and in
 `TimelockPolicy`, which refuse an install over it. That configuration belongs
 to the removed id alone, and a new id never meets it.
 
@@ -339,12 +340,12 @@ bash ../scripts/build-zerodev-modules.sh          # rewrite the manifest
 bash ../scripts/build-zerodev-modules.sh --check  # verify it reproduces
 ```
 
-- The two PR #61 modules are built from a checkout of `a868ce8b` with its own
+- The PR #61 module is built from a checkout of `a868ce8b` with its own
   `foundry.toml` (solc 0.8.30, via-IR, 20,000 optimizer runs, CBOR metadata)
-  and EVM version `osaka`, Foundry's default when ZeroDev built them. solc
+  and EVM version `osaka`, Foundry's default when ZeroDev built it. solc
   0.8.30 emits the same code for `osaka` as for `prague`; only the metadata
   records it. The metadata hashes upstream's source tree, so only that tree
-  reproduces them.
+  reproduces it.
 - `RateLimitPolicy` and `TimestampPolicy` are built from the vendored copies
   with the settings ZeroDev deployed them with (solc 0.8.24, via-IR, 200
   optimizer runs, Paris, no CBOR metadata). Their bytecode carries no metadata,
@@ -426,16 +427,18 @@ queries no event log, and chains need not share a history or nonces.
   permission Kernel no longer holds gives no authority and is ignored (see
   [A permission id is installed once](#a-permission-id-is-installed-once)).
 - **The recovery method.** Its permission id commits to the call rules, the
-  timelock settings, the guardians and a generation from 0 to 7, the number of
-  the setup of that exact configuration. An account is created with
-  generation 0, and a method that returns installs under its next one.
+  timelock settings and `WeightedSigner`'s install data: the guardians, their
+  weights, the threshold, and as its salt a generation from 0 to 7, the number
+  of the setup of that exact configuration. An account is created with
+  generation 0, and a method that returns installs under its next one, so its
+  configuration hash changes too and no earlier approval holds.
   Nothing lists an account's permissions, so each read asks about all eight
   generations in one call per chain. Setting a method up reads
   `validationInfo`, `ScopedCallPolicy.status`, `TimelockPolicy.timelockConfig` and
-  `WeightedECDSASigner.weightedStorage` to find a generation the account
-  holds or never used. Recovering reads `validationInfo`, `timelockConfig`,
-  `weightedStorage`, `configurationEpoch` and each expected guardian's entry,
-  and walks the whole guardian list so an extra guardian cannot hide.
+  `WeightedSigner.weightedStorage` to find a generation the account
+  holds or never used. Recovering reads `validationInfo`, `timelockConfig` and
+  `WeightedSigner.configurationHash`, the keccak of the install data, which
+  only the exact guardians, weights, threshold and generation match.
 - **A recovery request.** Kernel's nonce for a permission has a 2-byte key
   that only separates EntryPoint sequences. A request takes a key from 1 to
   65,535 that `EntryPoint.getNonce` shows unused on every chain, and signs
@@ -484,8 +487,8 @@ not indexed.
   `SpendingLimitHook` (each spend too), `ParentExecutor` and `GasPolicy`. Each
   records its deployment block in the manifest, where the indexer starts.
 - **What doesn't.** Kernel's and EntryPoint's state (install and operation
-  nonces, code), ZeroDev's modules (`WebAuthnSigner`, `WeightedECDSASigner`,
-  `RateLimitPolicy`, `TimestampPolicy`) and a checkout key's session key and
+  nonces, code), ZeroDev's modules (`WebAuthnSigner`, `RateLimitPolicy`,
+  `TimestampPolicy`) and a checkout key's session key and
   co-signer (`CosignedCheckoutSigner`'s `configuration`, read once when Slice
   activates the grant) stay chain reads. `ScopedCallPolicy` logs the same
   checkout permission's install and removal.

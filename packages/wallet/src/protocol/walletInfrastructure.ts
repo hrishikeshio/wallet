@@ -15,7 +15,8 @@ import { sliceWalletKernelAddresses } from "./constants"
  * Every function of the wallet's own contracts, as `forge inspect
  * <contract> methodIdentifiers` lists them: Kernel's account, factory,
  * immutable ECDSA account and Staker (zerodevapp/kernel c960b42), ZeroDev's
- * modules in the manifest, and every contract in packages/contracts/wallet.
+ * modules in the manifest, and every Slice contract in
+ * packages/contracts/wallet.
  * EntryPoint v0.9's come from viem's ABI.
  */
 const walletContractFunctionSignatures = [
@@ -46,7 +47,6 @@ const walletContractFunctionSignatures = [
   "configuration(bytes32,address)",
   "configurationHash(address)",
   "configurationHash(bytes32,address)",
-  "configurationEpoch(bytes32,address)",
   "configuredEntryPoint(bytes32,address)",
   "createProposal(bytes32,bytes,uint256)",
   "currentEpoch(address)",
@@ -72,7 +72,6 @@ const walletContractFunctionSignatures = [
   "getProposal(address,bytes,uint256,bytes32,address)",
   "getProposalCreationCallData(bytes32,bytes,uint256)",
   "grantAccess(bytes21,bytes)",
-  "guardian(address,bytes32,address)",
   "hashGrant((string,string,(string,string[])[],bytes32,uint64,uint64,uint64,uint32,uint32,string,string[],bytes32))",
   "hashGrantStruct((string,string,(string,string[])[],bytes32,uint64,uint64,uint64,uint32,uint32,string,string[],bytes32))",
   "initialize((uint256,address,bytes,bytes)[])",

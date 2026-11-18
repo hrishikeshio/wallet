@@ -51,7 +51,7 @@ const operationsOf = (
     account,
     accountIndex: 0,
     chainIds,
-    configurationEpoch: 1n,
+    configuration: `0x${"c0".repeat(32)}`,
     factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
     finalizer: "0x7200000000000000000000000000000000000002",
     nonce,

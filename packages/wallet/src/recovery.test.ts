@@ -99,9 +99,10 @@ describe("Kernel v4 recovery permission", () => {
       permissionId: recovery.permissionId,
       recoveryGuardians
     })
-    // The signer is WeightedECDSASigner, its install data the guardian set.
+    // The signer is WeightedSigner, its install data the guardian set
+    // under the first generation's salt.
     const signer = recovery.initConfig[2]
-    expect(signer?.module).toBe(sliceWalletKernelAddresses.weightedEcdsaSigner)
+    expect(signer?.module).toBe(sliceWalletKernelAddresses.weightedSigner)
     expect(slice(signer?.moduleData ?? "0x", 32)).toBe(
       encodeSliceWalletRecoveryGuardians(recoveryGuardians)
     )

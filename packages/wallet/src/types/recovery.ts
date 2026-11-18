@@ -26,11 +26,6 @@ export type CreateRecoveryPermissionAccountParameters = {
   /** Which setup of the guardians' configuration the account holds; 0 at creation. */
   generation?: number
   /**
-   * The signer's configuration epoch for this permission, which every
-   * guardian signature binds: 1 for an account its first operation deploys.
-   */
-  getConfigurationEpoch: () => Promise<bigint>
-  /**
    * The root account's KernelFactory deployment (its
    * `getCounterfactualFactoryArgs`), for a root not deployed yet.
    */
@@ -53,7 +48,6 @@ export type CreateDeployedRecoveryPermissionAccountParameters = {
   factoryVersion?: string
   /** Which setup of the guardians' configuration the account holds. */
   generation?: number
-  getConfigurationEpoch: () => Promise<bigint>
   guardian: LocalAccount
   recoveryGuardians: SliceWalletRecoveryGuardians
   /** Must match the policy originally installed on the account. */

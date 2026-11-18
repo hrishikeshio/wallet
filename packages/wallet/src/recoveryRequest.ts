@@ -4,21 +4,13 @@ import {
   bytesToHex,
   bytesToString,
   type Chain,
-  compactSignatureToSignature,
   concat,
   encodeFunctionData,
   getAddress,
   type Hex,
   hexToBytes,
   isAddressEqual,
-  parseCompactSignature,
-  parseSignature,
-  recoverTypedDataAddress,
-  serializeCompactSignature,
-  serializeSignature,
-  signatureToCompactSignature,
   size,
-  slice,
   stringToBytes,
   type Transport,
   type WalletClient
@@ -33,16 +25,18 @@ import { getAction } from "viem/utils"
 import { encodeKernelCalls } from "./kernel/execution"
 import {
   encodeSliceWalletRecoveryGuardianSignature,
+  encodeSliceWalletSecp256k1Approval,
   getSliceWalletRecoveryApprovalTypedData,
   getSliceWalletRecoveryFinalizationTypedData,
   getSliceWalletRecoveryGuardianWeight,
   isSameSliceWalletRecoveryGuardians,
-  normalizeSliceWalletRecoveryGuardianSignature,
   normalizeSliceWalletRecoveryGuardians,
-  readSliceWalletRecoveryConfigurationEpoch,
+  readSliceWalletRecoveryConfigurationHash,
   readSliceWalletRecoveryGuardians,
+  recoverSliceWalletRecoveryApprovalSigner,
   type SliceKernelClient,
-  type SliceWalletRecoveryGuardians
+  type SliceWalletRecoveryGuardians,
+  splitSliceWalletWeightedApprovals
 } from "./protocol/index"
 import {
   getKernelPermissionValidationId,
@@ -95,9 +89,10 @@ import type { SliceWalletReplayableUserOperation } from "./types/rotation"
  * The guardian who asks (the finalizer) shares a link whose fragment holds
  * the request. Each approving guardian opens it, rebuilds both operations
  * from it, checks the chain, and signs two approvals: the proposal's
- * creation and its execution, each an EIP-712 `Proposal`. Its approval code
- * carries only those two signatures and a check, never the request. The
- * finalizer checks every code against its own request, then signs last.
+ * creation and its execution, each WeightedSigner's EIP-712 `Proposal`. Its
+ * approval code carries only those two approvals and a check, never the
+ * request. The finalizer checks every code against its own request, then
+ * signs last.
  */
 
 const requestVersion = 1
@@ -135,11 +130,8 @@ const assertRequest = (request: SliceWalletRecoveryRequest) => {
     throw new Error("The recovery request's consent scope is invalid.")
   if (size(request.permissionId) !== 4)
     throw new Error("The recovery request's permission is invalid.")
-  if (
-    request.configurationEpoch < 0n ||
-    request.configurationEpoch >= 1n << 64n
-  )
-    throw new Error("The recovery request's epoch is invalid.")
+  if (size(request.configuration) !== 32)
+    throw new Error("The recovery request's configuration is invalid.")
   // Sequence 0 of a key of the request's own: its proposal runs first
   // there on every chain, and its execution next.
   const key = parseSliceWalletRecoveryNonce(request.nonce)
@@ -176,7 +168,7 @@ export const encodeSliceWalletRecoveryRequest = (
     getAddress(request.account),
     uint(request.accountIndex, 1),
     request.permissionId,
-    uint(request.configurationEpoch, 8),
+    request.configuration,
     uint(request.nonce, 32),
     request.replacement.credentialIdHash,
     request.replacement.publicKey,
@@ -212,7 +204,7 @@ export const decodeSliceWalletRecoveryRequest = (
     const account = getAddress(read.hex(20))
     const accountIndex = Number(read.uint(1))
     const permissionId = read.hex(4)
-    const configurationEpoch = read.uint(8)
+    const configuration = read.hex(32)
     const nonce = read.uint(32)
     const credentialIdHash = read.hex(32)
     const publicKey = read.hex(65)
@@ -232,7 +224,7 @@ export const decodeSliceWalletRecoveryRequest = (
       account,
       accountIndex,
       chainIds,
-      configurationEpoch,
+      configuration,
       factoryVersion,
       finalizer,
       nonce,
@@ -280,7 +272,7 @@ const rebuildRotation = ({
       resolveSliceWalletDeployment({
         chainId,
         factoryVersion
-      }).manifest.contracts.weightedEcdsaSigner.address.toLowerCase()
+      }).manifest.contracts.weightedSigner.address.toLowerCase()
     )
   )
   const rotations = new Set(
@@ -353,7 +345,7 @@ export const getSliceWalletRecoveryApprovalTypedDatas = (
 ) => {
   const typedData = (operation: { callData: Hex; nonce: bigint }) =>
     getSliceWalletRecoveryApprovalTypedData({
-      configurationEpoch: request.configurationEpoch,
+      configuration: request.configuration,
       operation: { ...operation, sender: request.account },
       permissionId: request.permissionId,
       signerModule: operations.signerModule
@@ -371,7 +363,7 @@ export const getSliceWalletRecoveryFinalizationTypedDatas = (
 ) => {
   const typedData = (hash: Hex) =>
     getSliceWalletRecoveryFinalizationTypedData({
-      configurationEpoch: request.configurationEpoch,
+      configuration: request.configuration,
       replayable: true,
       signerModule: operations.signerModule,
       userOperationHash: hash
@@ -381,18 +373,6 @@ export const getSliceWalletRecoveryFinalizationTypedDatas = (
     execution: typedData(operations.execution.hash)
   }
 }
-
-const toCompact = (signature: Hex) =>
-  serializeCompactSignature(
-    signatureToCompactSignature(
-      parseSignature(normalizeSliceWalletRecoveryGuardianSignature(signature))
-    )
-  )
-
-const fromCompact = (compact: Hex) =>
-  serializeSignature(
-    compactSignatureToSignature(parseCompactSignature(compact))
-  )
 
 /**
  * What a code's check binds: the request's operations and its finalizer.
@@ -407,23 +387,25 @@ const codeCheck = (request: SliceWalletRecoveryRequest, signatures: Hex) =>
   )
 
 /**
- * The code a guardian sends back: its two approvals (EIP-2098, 64 bytes
- * each) and a check binding them to this request and its finalizer, after
- * `SLA1-`. It holds no request data; the guardian is recovered from the
- * signatures.
+ * The code a guardian sends back: its two approvals in WeightedSigner's
+ * packed form (an Ethereum key's are 66 bytes each) and a check binding them
+ * to this request and its finalizer, after `SLA1-`. It holds no request
+ * data; the guardian is recovered from the approvals.
  */
 export const encodeSliceWalletRecoveryApprovalCode = ({
   creation,
   execution,
   request
 }: {
+  /** The creation's packed approval. */
   creation: Hex
+  /** The execution's packed approval. */
   execution: Hex
   request: SliceWalletRecoveryRequest
 }) => {
-  const signatures = concat([toCompact(creation), toCompact(execution)])
+  const approvals = concat([creation, execution])
   return `${approvalCodePrefix}${toBase64Url(
-    hexToBytes(concat([signatures, codeCheck(request, signatures)]))
+    hexToBytes(concat([approvals, codeCheck(request, approvals)]))
   )}`
 }
 
@@ -449,20 +431,28 @@ export const signSliceWalletRecoveryApproval = async ({
   const typedData = getSliceWalletRecoveryApprovalTypedDatas(request)
   const sign = async (operation: "creation" | "execution") => {
     const signature = await signTypedData(typedData[operation])
-    let recovered: Address | null = null
+    let approval: Hex | null = null
     try {
-      recovered = await recoverTypedDataAddress({
-        ...typedData[operation],
-        signature: normalizeSliceWalletRecoveryGuardianSignature(signature)
-      })
+      approval = encodeSliceWalletSecp256k1Approval(signature)
     } catch {
-      recovered = null
+      approval = null
     }
-    if (recovered === null || !isAddressEqual(recovered, guardian))
+    const recovered =
+      approval === null
+        ? null
+        : await recoverSliceWalletRecoveryApprovalSigner({
+            approval,
+            typedData: typedData[operation]
+          })
+    if (
+      approval === null ||
+      recovered === null ||
+      !isAddressEqual(recovered, guardian)
+    )
       throw new Error(
         "This wallet didn’t sign with its own key, so its approval wouldn’t count."
       )
-    return signature
+    return approval
   }
   const creation = await sign("creation")
   const execution = await sign("execution")
@@ -493,32 +483,46 @@ export const parseSliceWalletRecoveryApprovalCode = async ({
   } catch {
     throw new Error("That isn’t an approval code. Paste the whole code.")
   }
-  if (bytes.length !== 128 + checkLength)
-    throw new Error("That approval code is incomplete. Paste the whole code.")
-  const signatures = bytesToHex(bytes.slice(0, 128))
+  const approvals =
+    bytes.length > checkLength ? bytesToHex(bytes.slice(0, -checkLength)) : null
+  let creation: Hex | undefined
+  let execution: Hex | undefined
+  try {
+    if (approvals !== null)
+      [creation, execution] = splitSliceWalletWeightedApprovals(approvals)
+  } catch {
+    // Not two whole approvals: read as cut short below.
+  }
   if (
-    bytesToHex(bytes.slice(128)).toLowerCase() !==
-    codeCheck(request, signatures).toLowerCase()
+    approvals === null ||
+    creation === undefined ||
+    execution === undefined ||
+    size(approvals) !== size(creation) + size(execution)
+  )
+    throw new Error("That approval code is incomplete. Paste the whole code.")
+  if (
+    bytesToHex(bytes.slice(-checkLength)).toLowerCase() !==
+    codeCheck(request, approvals).toLowerCase()
   )
     throw new Error(
       "That approval code is for another recovery request, or has a typo."
     )
-  let creation: Hex
-  let execution: Hex
-  try {
-    creation = fromCompact(slice(signatures, 0, 64))
-    execution = fromCompact(slice(signatures, 64, 128))
-  } catch {
-    throw new Error("That approval code has a typo.")
-  }
   const typedData = getSliceWalletRecoveryApprovalTypedDatas(
     request,
     operations
   )
   const [creationSigner, executionSigner] = await Promise.all([
-    recoverTypedDataAddress({ ...typedData.creation, signature: creation }),
-    recoverTypedDataAddress({ ...typedData.execution, signature: execution })
+    recoverSliceWalletRecoveryApprovalSigner({
+      approval: creation,
+      typedData: typedData.creation
+    }),
+    recoverSliceWalletRecoveryApprovalSigner({
+      approval: execution,
+      typedData: typedData.execution
+    })
   ])
+  if (creationSigner === null || executionSigner === null)
+    throw new Error("That approval code has a typo.")
   if (!isAddressEqual(creationSigner, executionSigner))
     throw new Error("That approval code mixes two wallets’ signatures.")
   const guardians = normalizeSliceWalletRecoveryGuardians(recoveryGuardians)
@@ -612,8 +616,8 @@ export const assembleSliceWalletRecoverySignerSignatures = async ({
       approvals: approvals
         .filter(({ guardian }) => !isAddressEqual(guardian, request.finalizer))
         .map((approval) => ({
-          guardian: approval.guardian,
-          signature: approval[operation]
+          approval: approval[operation],
+          guardian: approval.guardian
         })),
       finalization,
       finalizationTypedData: finalizationTypedData[operation],
@@ -632,9 +636,9 @@ export const assembleSliceWalletRecoverySignerSignatures = async ({
 
 /**
  * Where a request stands on one chain, read by a guardian before it
- * approves: the account's guardians and epoch there, and where the
- * request's own key stands. A key that moved with no proposal recorded
- * means a passkey stopped the request and burned it.
+ * approves: the account's guardians and their configuration hash there,
+ * and where the request's own key stands. A key that moved with no proposal
+ * recorded means a passkey stopped the request and burned it.
  */
 export const readSliceWalletRecoveryRequestState = async ({
   chainId,
@@ -649,7 +653,7 @@ export const readSliceWalletRecoveryRequestState = async ({
   const read = { account: request.account, client }
   const [
     recoveryGuardians,
-    configurationEpoch,
+    configuration,
     sequence,
     proposal,
     timelock,
@@ -660,7 +664,7 @@ export const readSliceWalletRecoveryRequestState = async ({
       permissionId: request.permissionId,
       signerModule: operations.signerModule
     }),
-    readSliceWalletRecoveryConfigurationEpoch({
+    readSliceWalletRecoveryConfigurationHash({
       ...read,
       permissionId: request.permissionId,
       signerModule: operations.signerModule
@@ -710,8 +714,9 @@ export const readSliceWalletRecoveryRequestState = async ({
             : "requested"
   return {
     chainId,
+    configurationMatches:
+      configuration.toLowerCase() === request.configuration.toLowerCase(),
     delaySec: timelock.initialized ? Number(timelock.delaySec) : null,
-    epochMatches: configurationEpoch === request.configurationEpoch,
     nonceMatches: sequence === request.nonce,
     proposal,
     recoveryGuardians,
@@ -738,10 +743,9 @@ export const isSliceWalletRecoveryRequestScope = (
  * split: the chains this one's signatures are for, and the chains a request
  * of their own covers. Null for the one request that covers every chain
  * the recovery runs on, which is every recovery unless chains hold the
- * guardians differently: at another configuration epoch (the same guardians,
- * set again on some), which a guardian signature names, or under another
- * id of the recovery permission (removed and set up again on some), which
- * both operations name. Those chains take a request of their own.
+ * guardians under another id of the recovery permission (removed and set up
+ * again on some), which both operations and every guardian approval name.
+ * Those chains take a request of their own.
  */
 export const getSliceWalletRecoveryRequestSplit = (
   request: Pick<SliceWalletRecoveryRequest, "chainIds" | "scopeChainIds">
@@ -757,12 +761,13 @@ export const getSliceWalletRecoveryRequestSplit = (
 /**
  * Reads the request on each chain it is for (`request.chainIds`), all of
  * which the checking page must serve: an approval is replayable, valid on
- * every chain where the account has these guardians under this permission
- * at this epoch and the request's key is unused, so it is only checked
- * where all of those are. Anything past `requested` on one of them decides:
- * the recovery started, finished or was cancelled there. Guardians and
- * waiting period must agree on all of them, each must stand at the
- * request's epoch with its key unused, or there is nothing to approve yet.
+ * every chain where the account has these guardians under this permission,
+ * at the request's configuration hash, and the request's key is unused, so
+ * it is only checked where all of those are. Anything past `requested` on
+ * one of them decides: the recovery started, finished or was cancelled
+ * there. Guardians and waiting period must agree on all of them, each must
+ * hold the request's configuration with its key unused, or there is
+ * nothing to approve yet.
  * The page's other chains aren't read: the recovery doesn't run there, or
  * another request of it does.
  */
@@ -812,7 +817,7 @@ export const checkSliceWalletRecoveryRequest = async ({
   const guardians = first.recoveryGuardians as SliceWalletRecoveryGuardians
   const delaySec = first.delaySec as number
   if (
-    states.some(({ epochMatches }) => !epochMatches) ||
+    states.some(({ configurationMatches }) => !configurationMatches) ||
     rest.some(
       (state) =>
         state.delaySec !== delaySec ||

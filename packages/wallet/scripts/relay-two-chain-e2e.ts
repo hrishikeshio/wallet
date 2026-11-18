@@ -141,6 +141,7 @@ import {
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,
+  encodeSliceWalletSecp256k1Approval,
   sliceWalletEntryPoint
 } from "../src/protocol/index"
 import {
@@ -151,7 +152,7 @@ import {
   encodeSliceWalletRecoveryGuardianSignature,
   getSliceWalletRecoveryApprovalTypedData,
   getSliceWalletRecoveryFinalizationTypedData,
-  readSliceWalletRecoveryConfigurationEpoch
+  readSliceWalletRecoveryConfigurationHash
 } from "../src/protocol/recoveryGuardians"
 import type {
   SliceWalletAccountTarget,
@@ -1290,7 +1291,7 @@ const entries: unknown[] = []
 const storedStops = () =>
   getSliceWalletRelayStoredStops({ account, entries, idOrigin })
 
-const signerModule = sliceWalletKernelAddresses.weightedEcdsaSigner
+const signerModule = sliceWalletKernelAddresses.weightedSigner
 /**
  * A recovery request the guardian signs on a request key from sequence
  * `start`: its proposal there, and the execution it proposes at the next.
@@ -1300,7 +1301,7 @@ const guardianRequest = async (
   start: bigint
 ) => {
   const key = getSliceWalletRecoveryNonceKey(request)
-  const configurationEpoch = await readSliceWalletRecoveryConfigurationEpoch({
+  const configuration = await readSliceWalletRecoveryConfigurationHash({
     account,
     client: chainA.client,
     permissionId: request.permissionId,
@@ -1314,7 +1315,7 @@ const guardianRequest = async (
     })
     if (group === undefined) return fail("no recovery operation.")
     const finalizationTypedData = getSliceWalletRecoveryFinalizationTypedData({
-      configurationEpoch,
+      configuration,
       replayable: true,
       signerModule,
       userOperationHash: group.hash
@@ -1322,15 +1323,17 @@ const guardianRequest = async (
     return attachSliceWalletRecoverySignature({
       signerSignature: await encodeSliceWalletRecoveryGuardianSignature({
         approvalTypedData: getSliceWalletRecoveryApprovalTypedData({
-          configurationEpoch,
+          configuration,
           operation: { ...operation, sender: account },
           permissionId: request.permissionId,
           signerModule
         }),
         approvals: [],
         finalization: {
-          guardian: broadcaster.address,
-          signature: await broadcaster.signTypedData(finalizationTypedData)
+          approval: encodeSliceWalletSecp256k1Approval(
+            await broadcaster.signTypedData(finalizationTypedData)
+          ),
+          guardian: broadcaster.address
         },
         finalizationTypedData,
         recoveryGuardians

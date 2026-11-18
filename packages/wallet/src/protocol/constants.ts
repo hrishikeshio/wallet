@@ -62,7 +62,7 @@ export const sliceWalletKernelAddresses = {
   timelockPolicy: baseManifest.contracts.timelockPolicy.address,
   timestampPolicy: baseManifest.contracts.timestampPolicy.address,
   webAuthnSigner: baseManifest.contracts.webAuthnSigner.address,
-  weightedEcdsaSigner: baseManifest.contracts.weightedEcdsaSigner.address,
+  weightedSigner: baseManifest.contracts.weightedSigner.address,
   weightedValidator: baseManifest.contracts.weightedValidator.address
 } as const
 

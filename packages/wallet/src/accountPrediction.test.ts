@@ -42,10 +42,10 @@ const parameters = {
 }
 
 const vectors = [
-  [0n, "0x0E204CA05267D4B059E15066eeA5b113881E8264"],
-  [1n, "0x078d6438499a7351EeF3ff84fde962d1Fc670bEc"],
-  [7n, "0xb7b5E46EdBD074979294024B7Dad609e9E52686c"],
-  [31n, "0x946cF0bCd3EBd681Ef479C022AD4607E81c183Cb"]
+  [0n, "0x36eb3D2F4b13f554c92F85090D8fBC93DA989330"],
+  [1n, "0xA6467267954ff4fC1077d32132F7e7f3D760aB44"],
+  [7n, "0xAE802B5cF431DA1bA86d80c5370D244822276110"],
+  [31n, "0xD36bFd92225E6b83381b36eC549cf4F8e15524AF"]
 ] as const
 
 const client = createPublicClient({
@@ -405,8 +405,10 @@ describe("KernelUUPS v4 account prediction", () => {
       sliceWalletKernelAddresses.erc6492BootstrapFactory
     )
     expect(factoryArgs.factory).toBe(sliceWalletKernelAddresses.factory)
-    // The creation's root install names the owner, weight, threshold and salt.
-    expect(hexToBytes(standardSignature).length).toBe(2_816)
+    // The creation's root install names the owner, weight, threshold and
+    // salt, and its recovery's the guardians, weights, threshold and the
+    // generation's salt.
+    expect(hexToBytes(standardSignature).length).toBe(2_848)
     expect(hexToBytes(compactSignature).length).toBe(672)
   })
 })

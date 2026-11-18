@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, mock, spyOn } from "bun:test"
 import {
   iEntryPointAbi,
   timelockPolicyAbi,
-  weightedEcdsaSignerAbi,
+  weightedSignerAbi,
   weightedValidatorAbi
 } from "@slicekit/abi/wallet"
 import {
@@ -27,7 +27,6 @@ import {
   pad,
   parseTransaction,
   recoverTransactionAddress,
-  recoverTypedDataAddress,
   slice,
   toHex,
   zeroAddress,
@@ -48,16 +47,21 @@ import {
   createRecoveryCallPolicy,
   createSliceWalletRecoveryKeyGuardians,
   encodeSliceWalletRecoveryGuardianSignature,
+  encodeSliceWalletSecp256k1Approval,
   getSliceWalletRecoveryApprovalTypedData,
+  getSliceWalletRecoveryConfigurationHash,
   getSliceWalletRecoveryFinalizationTypedData,
+  getSliceWalletRecoveryPermissionGeneration,
   normalizeSliceWalletRecoveryGuardians,
   predictSliceWalletKernelAccountAddress,
+  recoverSliceWalletRecoveryApprovalSigner,
   type SliceWalletProtocolValue,
   type SliceWalletRecoveryGuardians,
   sliceRecoveryTimelockDelaySec,
   sliceRecoveryTimelockExpirationSec,
   sliceWalletKernelAddresses,
-  sliceWalletTimelockPolicyAddress
+  sliceWalletTimelockPolicyAddress,
+  splitSliceWalletWeightedApprovals
 } from "../protocol/index"
 import {
   getKernelPermissionValidationId,
@@ -187,7 +191,7 @@ const rootOwnerOf = (data: Hex) => {
   )
   return owners.length === 1 ? (owners[0]?.toLowerCase() as Hex) : null
 }
-const signerModule = deployment.manifest.contracts.weightedEcdsaSigner.address
+const signerModule = deployment.manifest.contracts.weightedSigner.address
 
 const createStorage = () => {
   const values = new Map<string, string>()
@@ -247,7 +251,7 @@ const unpack = (packed: {
  * EntryPoint's nonces and `handleOps`, KernelFactory's deployment, the root
  * validator's key, TimelockPolicy's proposals and the guardian signer. It
  * validates what a recovery relies on (nonces, each key a sequence of its
- * own; the guardians' signatures at the chain's own configuration epoch; a
+ * own; the guardians' approvals of the configuration the chain holds; a
  * proposal's window; a creation that charges nothing) and bounded
  * guardian/deployment discovery. Every request must pass the policy of
  * Slice ID's RPC.
@@ -280,7 +284,26 @@ const createChain = ({
   /** The root's install data as WeightedValidator took it, or null. */
   let root: Hex | null = null
   let guardians: SliceWalletRecoveryGuardians | null = null
-  let epoch = 0n
+  /**
+   * The configuration hash WeightedSigner holds for the guardians: the
+   * keccak of their install data under the held id's generation.
+   */
+  let configuration: Hex = zeroHash
+  const configure = () => {
+    configuration =
+      guardians === null || permissionId === null
+        ? zeroHash
+        : getSliceWalletRecoveryConfigurationHash({
+            // Guardians the id isn't a setup of hold their own data.
+            generation:
+              getSliceWalletRecoveryPermissionGeneration({
+                chainId,
+                permissionId,
+                recoveryGuardians: guardians
+              }) ?? 0,
+            recoveryGuardians: guardians
+          })
+  }
   let authorizationEpoch = 1
   const nonces = new Map<bigint, bigint>()
   const proposals = new Map<string, Proposal>()
@@ -319,7 +342,7 @@ const createChain = ({
     root = encodeSliceWalletRootValidatorData(credential)
     if (creationGuardians !== null) {
       guardians = normalizeSliceWalletRecoveryGuardians(creationGuardians)
-      epoch = 1n
+      configure()
     }
     return [
       {
@@ -343,10 +366,10 @@ const createChain = ({
     )?.permissionId.toLowerCase() === permissionId.toLowerCase()
 
   /**
-   * A recovery operation's signature, as WeightedECDSASigner reads it in
-   * replayable mode: approvals over the operation, then one over its hash,
-   * every one a guardian's and naming this chain's configuration epoch,
-   * their weights reaching the threshold. Throws otherwise.
+   * A recovery operation's signature, as WeightedSigner reads it in
+   * replayable mode: packed approvals over the operation, then one over its
+   * hash, every one a guardian's and binding the configuration this chain
+   * holds, their weights reaching the threshold. Throws otherwise.
    */
   const authorize = async (
     userOperation: SliceWalletReplayableUserOperation
@@ -368,41 +391,47 @@ const createChain = ({
       [{ type: "bytes[]" }],
       userOperation.signature
     )
-    const signer = signatures.at(-1) ?? "0x"
-    const count = (signer.length - 2) / 130
-    if (count < 1 || !Number.isInteger(count)) return fail()
+    let approvals: Hex[]
+    try {
+      approvals = splitSliceWalletWeightedApprovals(signatures.at(-1) ?? "0x")
+    } catch {
+      return fail()
+    }
     const unsigned = { ...userOperation, signature: "0x" as Hex }
     const signers = await Promise.all(
-      Array.from({ length: count }, (_, index) =>
-        recoverTypedDataAddress({
-          ...(index === count - 1
-            ? getSliceWalletRecoveryFinalizationTypedData({
-                configurationEpoch: epoch,
-                replayable: true,
-                signerModule,
-                userOperationHash:
-                  getSliceWalletReplayableOperationHash(unsigned)
-              })
-            : getSliceWalletRecoveryApprovalTypedData({
-                configurationEpoch: epoch,
-                operation: unsigned,
-                permissionId: held,
-                signerModule
-              })),
-          signature: slice(signer, index * 65, (index + 1) * 65)
-        } as never)
+      approvals.map((approval, index) =>
+        recoverSliceWalletRecoveryApprovalSigner({
+          approval,
+          typedData:
+            index === approvals.length - 1
+              ? getSliceWalletRecoveryFinalizationTypedData({
+                  configuration,
+                  replayable: true,
+                  signerModule,
+                  userOperationHash:
+                    getSliceWalletReplayableOperationHash(unsigned)
+                })
+              : getSliceWalletRecoveryApprovalTypedData({
+                  configuration,
+                  operation: unsigned,
+                  permissionId: held,
+                  signerModule
+                })
+        })
       )
     )
     const weight = signers.reduce(
       (total, address) =>
         total +
-        (guardians?.guardians.find((guardian) =>
-          isAddressEqual(guardian.address, address)
-        )?.weight ?? Number.NaN),
+        (address === null
+          ? Number.NaN
+          : (guardians?.guardians.find((guardian) =>
+              isAddressEqual(guardian.address, address)
+            )?.weight ?? Number.NaN)),
       0
     )
     if (
-      new Set(signers.map((address) => address.toLowerCase())).size !==
+      new Set(signers.map((address) => address?.toLowerCase())).size !==
         signers.length ||
       !(weight >= guardians.threshold)
     )
@@ -699,27 +728,27 @@ const createChain = ({
       }
     }
     if (isAddressEqual(to, signerModule)) {
-      const decoded = decodeFunctionData({ abi: weightedEcdsaSignerAbi, data })
+      const decoded = decodeFunctionData({ abi: weightedSignerAbi, data })
       if (
-        decoded.functionName !== "configurationEpoch" &&
-        decoded.functionName !== "guardian" &&
+        decoded.functionName !== "configurationHash" &&
+        decoded.functionName !== "signers" &&
         decoded.functionName !== "weightedStorage"
       )
         throw new Error(`Unexpected signer call: ${decoded.functionName}`)
       // The signer keeps a permission's guardians under its id alone.
       const held = holds(
-        decoded.functionName === "guardian" ? decoded.args[1] : decoded.args[0]
+        decoded.functionName === "signers" ? decoded.args[1] : decoded.args[0]
       )
       const list = held ? (guardians?.guardians ?? []) : []
-      if (decoded.functionName === "configurationEpoch")
+      if (decoded.functionName === "configurationHash")
         return encodeFunctionResult({
-          abi: weightedEcdsaSignerAbi,
-          functionName: "configurationEpoch",
-          result: held ? epoch : 0n
+          abi: weightedSignerAbi,
+          functionName: "configurationHash",
+          result: held ? configuration : zeroHash
         })
       if (decoded.functionName === "weightedStorage")
         return encodeFunctionResult({
-          abi: weightedEcdsaSignerAbi,
+          abi: weightedSignerAbi,
           functionName: "weightedStorage",
           result: [
             list.reduce((total, { weight }) => total + weight, 0),
@@ -731,8 +760,8 @@ const createChain = ({
         isAddressEqual(address, decoded.args[0] as Address)
       )
       return encodeFunctionResult({
-        abi: weightedEcdsaSignerAbi,
-        functionName: "guardian",
+        abi: weightedSignerAbi,
+        functionName: "signers",
         result: [list[index]?.weight ?? 0, list[index + 1]?.address ?? account]
       })
     }
@@ -954,7 +983,8 @@ const createChain = ({
     /**
      * Sends a signed recovery operation as anyone holding its bytes could:
      * it runs only if this chain validates it (its nonce, and the
-     * guardians' signatures at this chain's epoch), and rejects otherwise.
+     * guardians' approvals of this chain's configuration), and rejects
+     * otherwise.
      */
     replay: async (userOperation: SliceWalletReplayableUserOperation) => {
       await authorize(userOperation)
@@ -964,16 +994,20 @@ const createChain = ({
       run(userOperation, transactionHash)
       blockNumber += 1n
     },
-    setEpoch: (next: bigint) => {
-      epoch = next
+    /** The configuration hash WeightedSigner holds for the guardians. */
+    configurationOf: () => configuration,
+    /** What WeightedSigner holds for the permission, whatever its guardians. */
+    setConfiguration: (next: Hex) => {
+      configuration = next
     },
     /** The guardians, set up again under another id of their permission. */
     setPermissionId: (next: Hex) => {
       permissionId = next
+      configure()
     },
     setGuardians: (next: SliceWalletRecoveryGuardians) => {
       guardians = normalizeSliceWalletRecoveryGuardians(next)
-      epoch += 1n
+      configure()
     },
     refused,
     rootReads,
@@ -1822,7 +1856,7 @@ describe("recovery runtime", () => {
       base.id
     ])
     // Ethereum answers again: the retry reads it, finds the same guardians
-    // at the same epoch, and sends it the request it already signed.
+    // under the same id, and sends it the request it already signed.
     ethereum.faults.unreachable = false
     await runtime.propose()
     expect(readSession(storage)?.accounts[0]).toMatchObject({
@@ -1913,88 +1947,58 @@ describe("recovery runtime", () => {
     expect(createReplacementCredential).toHaveBeenCalledTimes(1)
   })
 
-  it("signs the same two operations once per guardian epoch, and a chain takes only its own epoch's signature", async () => {
+  it("signs one request for every chain holding the same id, each at the same configuration", async () => {
     const chains = await createChains({
       account: keyAccount,
       creationGuardians: keyGuardians
     })
     const [ethereum, baseChain] = chains
-    ethereum.deploy()
-    baseChain.deploy()
-    // The same guardians, set again on Ethereum since: its signer stands
-    // at another configuration epoch, which every guardian signature names.
-    ethereum.setEpoch(2n)
-    baseChain.faults.unreachableSends = 1
+    for (const chain of chains) chain.deploy()
     const storage = createStorage()
     const runtime = await createSliceWalletRecoveryRuntime({
       ...runtimeOptions(chains, { storage }),
       source: keySource
     })
-    await expect(runtime.propose()).rejects.toBeInstanceOf(
-      SliceWalletRecoveryIncompleteError
+    await runtime.propose()
+    // The same guardians under the same id are the same install data, and
+    // so the same configuration hash, on every chain: one request, one
+    // signature, which both chains took.
+    expect(
+      readSession(storage)?.accounts[0]?.requests?.map(
+        ({ chainIds }) => chainIds
+      )
+    ).toEqual([[mainnet.id, base.id]])
+    expect(ethereum.operations).toEqual(baseChain.operations)
+    expect(ethereum.configurationOf()).toBe(
+      getSliceWalletRecoveryConfigurationHash({
+        generation: 0,
+        recoveryGuardians: keyGuardians
+      })
     )
-    const requests = readSession(storage)?.accounts[0]?.requests ?? []
-    expect(
-      requests.map(({ chainIds, configurationEpoch }) => [
-        chainIds,
-        configurationEpoch
-      ])
-    ).toEqual([
-      [[mainnet.id], "2"],
-      [[base.id], "1"]
+    expect(baseChain.configurationOf()).toBe(ethereum.configurationOf())
+  })
+
+  it("leaves out a chain whose signer holds another configuration under the recovery's id", async () => {
+    const chains = await createChains({
+      account: keyAccount,
+      creationGuardians: keyGuardians
+    })
+    for (const chain of chains) chain.deploy()
+    // WeightedSigner holds other install data under the id: the guardians'
+    // approvals would bind another configuration hash, so they aren't this
+    // chain's recovery, whatever its list reads.
+    chains[0].setConfiguration(keccak256(toHex("another configuration")))
+    const runtime = await createSliceWalletRecoveryRuntime({
+      ...runtimeOptions(chains),
+      source: keySource
+    })
+    const status = await runtime.getStatus()
+    expect(status.leftOut).toEqual([
+      expect.objectContaining({ chainId: mainnet.id, reason: "other-recovery" })
     ])
-    // One request, on one key: both entries hold the same two operations
-    // and differ in their signatures alone.
-    const [forEthereum, forBase] = requests
-    expect(forBase?.proposal).toEqual(forEthereum?.proposal as never)
-    for (const operation of ["creation", "execution"] as const) {
-      const { signature: left, ...ethereumOperation } =
-        forEthereum?.[operation] ?? {}
-      const { signature: right, ...baseOperation } = forBase?.[operation] ?? {}
-      expect(baseOperation).toEqual(ethereumOperation)
-      expect(left).not.toBe("0x")
-      expect(right).not.toBe(left)
-    }
-    // Ethereum's signed proposal reached Ethereum. Base stands at the same
-    // nonce and refuses those bytes: they name another epoch.
-    const [onEthereum] = ethereum.operations
-    if (onEthereum === undefined) throw new Error("Expected the proposal.")
-    expect(baseChain.operations).toHaveLength(0)
-    await expect(baseChain.replay(onEthereum)).rejects.toThrow("AA24")
-    // Base takes the signature for its own epoch.
-    const pending = await runtime.propose()
-    expect(baseChain.operations).toHaveLength(1)
-    expect(baseChain.operations[0]?.signature).not.toBe(onEthereum.signature)
-    expect(
-      pending.proposals.map(({ chainIds, nonce }) => [chainIds, nonce])
-    ).toEqual([
-      [[mainnet.id], forEthereum?.proposal.nonce],
-      [[base.id], forEthereum?.proposal.nonce]
-    ])
-    const executions = runtime.getSignedExecutions()
-    expect(executions.map(({ chainIds }) => chainIds)).toEqual([
-      [mainnet.id],
-      [base.id]
-    ])
-    expect(executions[0]?.userOperation.nonce).toBe(
-      executions[1]?.userOperation.nonce as bigint
-    )
-    advanceAll(chains, delay + 10n)
-    // Nor does either chain take the other's signed execution.
-    await expect(
-      baseChain.replay(executions[0]?.userOperation as never)
-    ).rejects.toThrow("AA24")
-    await expect(
-      ethereum.replay(executions[1]?.userOperation as never)
-    ).rejects.toThrow("AA24")
-    await runtime.execute()
-    expect(ethereum.root).toEqual(baseChain.root)
-    expect(ethereum.root).toEqual(ownerOf(replacement.publicKey))
-    // One stop covers both: the request has one key, whatever the epochs.
-    expect(
-      new Set(executions.map(({ userOperation }) => userOperation.nonce >> 64n))
-        .size
-    ).toBe(1)
+    await runtime.propose()
+    expect(chains[0].operations).toHaveLength(0)
+    expect(chains[1].operations).toHaveLength(1)
   })
 
   it("leaves out a chain whose live guardians are more than this recovery's, and recovers the others", async () => {
@@ -2036,7 +2040,7 @@ describe("recovery runtime", () => {
     expect(chains[1].operations).toHaveLength(1)
   })
 
-  it("invalidates a saved approval when that chain's guardian epoch changes", async () => {
+  it("invalidates a saved approval when that chain's signer stops holding the guardians' configuration", async () => {
     const chains = await createChains({
       account: keyAccount,
       creationGuardians: keyGuardians
@@ -2047,7 +2051,7 @@ describe("recovery runtime", () => {
       source: keySource
     })
     await runtime.propose()
-    chains[0].setEpoch(2n)
+    chains[0].setConfiguration(zeroHash)
     advanceAll(chains, delay + 10n)
     expect(
       (await runtime.getStatus()).chains.map(({ request }) => request)
@@ -2865,7 +2869,6 @@ describe("recovery runtime", () => {
           requests: [
             {
               chainIds: [mainnet.id, base.id],
-              configurationEpoch: "1",
               creation: {},
               execution: {},
               proposal: { callData: "0x1234", nonce: "2", permissionId: "0x12" }
@@ -2972,27 +2975,31 @@ const createApprove = () => {
       group: NonNullable<typeof input.groups.creation>
     ) => {
       const approvalTypedData = getSliceWalletRecoveryApprovalTypedData({
-        configurationEpoch: input.request.configurationEpoch,
+        configuration: input.request.configuration,
         operation: group.userOperation,
         permissionId: input.request.permissionId,
         signerModule
       })
       const finalizationTypedData = getSliceWalletRecoveryFinalizationTypedData(
         {
-          configurationEpoch: input.request.configurationEpoch,
+          configuration: input.request.configuration,
           replayable: true,
           signerModule,
           userOperationHash: group.hash
         }
       )
       const approval = {
-        guardian: approver.address,
-        signature: await approver.signTypedData(approvalTypedData)
+        approval: encodeSliceWalletSecp256k1Approval(
+          await approver.signTypedData(approvalTypedData)
+        ),
+        guardian: approver.address
       }
       // The requester signs last.
       const finalization = {
-        guardian: input.request.finalizer,
-        signature: await input.finalize(finalizationTypedData as never)
+        approval: encodeSliceWalletSecp256k1Approval(
+          await input.finalize(finalizationTypedData as never)
+        ),
+        guardian: input.request.finalizer
       }
       return encodeSliceWalletRecoveryGuardianSignature({
         approvalTypedData,
@@ -3336,7 +3343,10 @@ describe("recovery by several guardians", () => {
       account: walletAccount.account,
       accountIndex: 0,
       chainIds: [mainnet.id, base.id],
-      configurationEpoch: 1n,
+      configuration: getSliceWalletRecoveryConfigurationHash({
+        generation: 0,
+        recoveryGuardians: pairGuardians
+      }),
       factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
       finalizer: wallet.address,
       permissionId: await permissionIdOf(pairGuardians),

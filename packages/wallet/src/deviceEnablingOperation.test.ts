@@ -114,7 +114,7 @@ const installGrant = encodeFunctionData({
       },
       {
         internalData: concat(["0x12345678", kernelPermissionExecuteSelector]),
-        module: sliceWalletKernelAddresses.weightedEcdsaSigner,
+        module: sliceWalletKernelAddresses.weightedSigner,
         moduleData: "0x",
         moduleType: 6n
       }

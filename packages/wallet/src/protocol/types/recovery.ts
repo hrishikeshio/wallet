@@ -20,8 +20,9 @@ export type SliceTimelockPolicy = SliceKernelPolicy & {
 }
 
 /**
- * One key that can recover an account: an EOA, or an EOA delegated with
- * EIP-7702, which signs with its own key all the same. Its weight counts
+ * One key that can recover an account, by its signer id in WeightedSigner:
+ * for an Ethereum key, its address (an EOA, or an EOA delegated with
+ * EIP-7702, which signs with its own key all the same). Its weight counts
  * toward the threshold.
  */
 export type SliceWalletRecoveryGuardian = {
@@ -52,13 +53,15 @@ export type SliceWalletRecoveryGeneration = {
 }
 
 /**
- * A guardian's signature, checked against the address it should recover to.
+ * A guardian's approval, checked against the guardian it should come from.
  * Approvals sign a recovery's `Proposal`; the finalizer signs its
- * `WeightedUserOperation`.
+ * `WeightedUserOperation`. The approval is in WeightedSigner's packed form,
+ * its key type first (`encodeSliceWalletSecp256k1Approval` for an Ethereum
+ * key's signature), so a key of another type is carried the same way.
  */
 export type SliceWalletRecoveryGuardianSignature = {
+  approval: Hex
   guardian: Address
-  signature: Hex
 }
 
 /** The operation fields a guardian's approval covers: everything but gas. */

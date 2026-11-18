@@ -1,7 +1,7 @@
 import {
   iEntryPointAbi,
   timelockPolicyAbi,
-  weightedEcdsaSignerAbi
+  weightedSignerAbi
 } from "@slicekit/abi/wallet"
 import type {
   ContractFunctionParameters,
@@ -17,6 +17,7 @@ import {
 } from "viem"
 import type { SliceWalletRecoveryGuardians } from "../protocol/index"
 import {
+  getSliceWalletRecoveryConfigurationHash,
   getSliceWalletRecoveryPermissionGenerations,
   sliceRecoveryTimelockDelaySec,
   sliceRecoveryTimelockExpirationSec,
@@ -40,9 +41,7 @@ import type {
 /** The views one recovery state read calls, each from its contract's ABI. */
 const recoveryStateAbi = [
   getAbiItem({ abi: timelockPolicyAbi, name: "timelockConfig" }),
-  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "configurationEpoch" }),
-  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "guardian" }),
-  getAbiItem({ abi: weightedEcdsaSignerAbi, name: "weightedStorage" }),
+  getAbiItem({ abi: weightedSignerAbi, name: "configurationHash" }),
   getAbiItem({ abi: iEntryPointAbi, name: "getNonce" }),
   ...kernelValidationInfoAbi
 ] as const
@@ -124,8 +123,11 @@ const isStandardTimelock = (config: SliceWalletRecoveryConfig) =>
  * The recovery permission's id names its generation (which setup of these
  * guardians it is), and nothing lists a Kernel account's permissions: so
  * the read asks about every generation at once and keeps the one Kernel
- * holds with exactly these guardians and the standard timelock. For that
- * one it also answers where each of `requestKeys` stands.
+ * holds with exactly these guardians and the standard timelock. Exactly
+ * these guardians: WeightedSigner's configuration hash for the id is the
+ * keccak of the install data, which only the same guardians, weights,
+ * threshold and generation give. For that one it also answers where each
+ * of `requestKeys` stands.
  *
  * - `recoverable`: these guardians recover the account here. An account
  *   without code is, when its creation installs them (generation 0).
@@ -163,6 +165,11 @@ export const readSliceWalletRecoveryContext = async ({
     factoryVersion,
     recoveryGuardians: expectedGuardians
   })
+  const configurationOf = (generation: number) =>
+    getSliceWalletRecoveryConfigurationHash({
+      generation,
+      recoveryGuardians: expectedGuardians
+    })
   if (!deployed) {
     const [creation] = permissions
     return createdWithRecovery === null
@@ -171,17 +178,15 @@ export const readSliceWalletRecoveryContext = async ({
         ? { kind: "created-otherwise" }
         : {
             deployed: false,
-            epoch: 1n,
             generation: 0,
             kind: "recoverable",
             permissionId: creation.id,
             requestKeySequences: requestKeys.map(() => 0n)
           }
   }
-  // Each generation's calls, one after the other: four fixed reads, then
-  // the request keys, then the guardians.
-  const perGeneration =
-    4 + requestKeys.length + expectedGuardians.guardians.length
+  // Each generation's calls, one after the other: three fixed reads, then
+  // the request keys.
+  const perGeneration = 3 + requestKeys.length
   const keysOf = (permissionId: Hex) =>
     requestKeys.map((requestKey) =>
       getSliceWalletRecoveryNonceKey({ permissionId, requestKey })
@@ -199,13 +204,7 @@ export const readSliceWalletRecoveryContext = async ({
         {
           address: chain.signerModule,
           abi: recoveryStateAbi,
-          functionName: "configurationEpoch",
-          args: [id, account]
-        },
-        {
-          address: chain.signerModule,
-          abi: recoveryStateAbi,
-          functionName: "weightedStorage",
+          functionName: "configurationHash",
           args: [id, account]
         },
         {
@@ -222,15 +221,6 @@ export const readSliceWalletRecoveryContext = async ({
               functionName: "getNonce",
               args: [account, key]
             }) as const
-        ),
-        ...expectedGuardians.guardians.map(
-          ({ address }) =>
-            ({
-              address: chain.signerModule,
-              abi: recoveryStateAbi,
-              functionName: "guardian",
-              args: [address, id, account]
-            }) as const
         )
       ]
     })
@@ -241,21 +231,16 @@ export const readSliceWalletRecoveryContext = async ({
   })
   for (const [generation, { id: permissionId }] of permissions.entries()) {
     // Viem has decoded these results against their descriptors. The request
-    // keys' and guardians' calls widen the array type; each generation's
-    // first four positions have fixed ABIs.
+    // keys' calls widen the array type; each generation's first three
+    // positions have fixed ABIs.
     const at = generation * perGeneration
     const config = values[at] as ContractFunctionReturnType<
       typeof recoveryStateAbi,
       "view",
       "timelockConfig"
     >
-    const epoch = values[at + 1] as bigint
-    const weights = values[at + 2] as ContractFunctionReturnType<
-      typeof recoveryStateAbi,
-      "view",
-      "weightedStorage"
-    >
-    const validation = values[at + 3] as ContractFunctionReturnType<
+    const configuration = values[at + 1] as Hex
+    const validation = values[at + 2] as ContractFunctionReturnType<
       typeof kernelValidationInfoAbi,
       "view",
       "validationInfo"
@@ -270,57 +255,14 @@ export const readSliceWalletRecoveryContext = async ({
         expirationSec: Number(config[1]),
         guardian: config[2],
         initialized: config[3]
-      })
+      }) ||
+      configuration.toLowerCase() !== configurationOf(generation).toLowerCase()
     )
       continue
     const keys = keysOf(permissionId)
-    const nonces = values.slice(at + 4, at + 4 + keys.length) as bigint[]
-    const members = values.slice(
-      at + 4 + keys.length,
-      at + perGeneration
-    ) as readonly ContractFunctionReturnType<
-      typeof recoveryStateAbi,
-      "view",
-      "guardian"
-    >[]
-    // Check the complete linked list, not just the expected guardians'
-    // weights: an extra or cyclic guardian must not disappear from the
-    // comparison.
-    const list = new Map(
-      expectedGuardians.guardians.map(({ address, weight }, index) => {
-        const actual = members[index]
-        return [
-          address.toLowerCase(),
-          { expected: weight, weight: actual?.[0], next: actual?.[1] }
-        ]
-      })
-    )
-    const seen = new Set<string>()
-    let current = weights[2]
-    let total = 0
-    while (!isAddressEqual(current, account)) {
-      const address = current.toLowerCase()
-      const guardian = list.get(address)
-      if (
-        seen.has(address) ||
-        guardian?.weight !== guardian?.expected ||
-        guardian?.next === undefined
-      )
-        break
-      seen.add(address)
-      total += guardian.weight
-      current = guardian.next
-    }
-    if (
-      !isAddressEqual(current, account) ||
-      seen.size !== list.size ||
-      total !== weights[0] ||
-      weights[1] !== expectedGuardians.threshold
-    )
-      continue
+    const nonces = values.slice(at + 3, at + perGeneration) as bigint[]
     return {
       deployed: true,
-      epoch,
       generation,
       kind: "recoverable",
       permissionId,
@@ -336,8 +278,9 @@ export const readSliceWalletRecoveryContext = async ({
 }
 
 /**
- * Proposal validity, signer epoch and where the request's own key stands,
- * from the same bounded RPC read. `nonce` is the proposal's: its execution's.
+ * Proposal validity, the guardians' configuration hash and where the
+ * request's own key stands, from the same bounded RPC read. `nonce` is the
+ * proposal's: its execution's.
  */
 export const readSliceWalletRecoveryRequestContext = async ({
   account,
@@ -355,7 +298,7 @@ export const readSliceWalletRecoveryRequestContext = async ({
 }) => {
   const id = pad(permissionId, { dir: "right", size: 32 })
   const { key } = splitKernelNonce(nonce)
-  const [proposalRead, nonceRead, epochRead, validationRead] =
+  const [proposalRead, nonceRead, configurationRead, validationRead] =
     await chain.publicClient.multicall({
       allowFailure: true,
       batchSize: 0,
@@ -374,8 +317,8 @@ export const readSliceWalletRecoveryRequestContext = async ({
         },
         {
           address: chain.signerModule,
-          abi: weightedEcdsaSignerAbi,
-          functionName: "configurationEpoch",
+          abi: weightedSignerAbi,
+          functionName: "configurationHash",
           args: [id, account]
         },
         {
@@ -389,7 +332,7 @@ export const readSliceWalletRecoveryRequestContext = async ({
   if (
     proposalRead.status !== "success" ||
     nonceRead.status !== "success" ||
-    epochRead.status !== "success"
+    configurationRead.status !== "success"
   )
     throw new Error("The recovery request context could not be read.")
   // An undeployed account has no validation view. A failed view on an existing
@@ -398,7 +341,7 @@ export const readSliceWalletRecoveryRequestContext = async ({
     throw new Error("The recovery permission authority could not be read.")
   const proposal = proposalRead.result
   const currentNonce = nonceRead.result
-  const epoch = epochRead.result
+  const configuration = configurationRead.result
   if (currentNonce >> 64n !== key)
     throw new Error("EntryPoint returned another key's nonce.")
   const status = sliceWalletRecoveryProposalStatuses[proposal[0]]
@@ -408,7 +351,7 @@ export const readSliceWalletRecoveryRequestContext = async ({
     active:
       validationRead.status === "success" &&
       hasRecoveryAuthority(validationRead.result, chain),
-    epoch,
+    configuration,
     sequence: currentNonce & ((1n << 64n) - 1n),
     proposal: { status, validAfter: proposal[1], validUntil: proposal[2] }
   }

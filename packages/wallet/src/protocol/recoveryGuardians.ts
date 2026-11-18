@@ -1,52 +1,36 @@
-import { weightedEcdsaSignerAbi } from "@slicekit/abi/wallet"
+import { weightedSignerAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
-  compactSignatureToSignature,
   concat,
   getAddress,
   type Hex,
   hexToBigInt,
   isAddressEqual,
-  isHex,
   pad,
-  parseCompactSignature,
-  parseSignature,
   recoverTypedDataAddress,
-  serializeSignature,
-  size
+  slice
 } from "viem"
 import { readContract } from "viem/actions"
 import { getAction } from "viem/utils"
-import { normalizeSliceWalletRecoveryGuardians } from "./recovery"
+import {
+  normalizeSliceWalletRecoveryGuardians,
+  sliceWalletRecoveryGuardianLimit
+} from "./recovery"
 import type { SliceKernelClient } from "./types/kernel"
 import type {
   SliceWalletRecoveryApprovalOperation,
   SliceWalletRecoveryGuardianSignature,
   SliceWalletRecoveryGuardians
 } from "./types/recovery"
-
-/** The signer's EIP-712 domain, without the chain id in replayable mode. */
-const signerDomain = { name: "WeightedECDSASigner", version: "0.0.3" } as const
+import {
+  encodeSliceWalletSecp256k1Approval,
+  getSliceWalletWeightedOperationTypedData,
+  getSliceWalletWeightedProposalTypedData,
+  normalizeSliceWalletSecp256k1Signature
+} from "./weightedApproval"
 
 // Kernel's replayable validation mode, as the signer reads it from the nonce.
 const replayableModeMask = 0x40n << 248n
-
-const approvalTypes = {
-  Proposal: [
-    { name: "account", type: "address" },
-    { name: "id", type: "bytes32" },
-    { name: "callData", type: "bytes" },
-    { name: "nonce", type: "uint256" },
-    { name: "configurationEpoch", type: "uint256" }
-  ]
-} as const
-
-const finalizationTypes = {
-  WeightedUserOperation: [
-    { name: "userOpHash", type: "bytes32" },
-    { name: "configurationEpoch", type: "uint256" }
-  ]
-} as const
 
 const guardianProofTypes = {
   GuardianProof: [
@@ -63,117 +47,91 @@ const guardianProofStatement =
 export const isSliceWalletReplayableRecoveryNonce = (nonce: bigint) =>
   (nonce & replayableModeMask) !== 0n
 
-const getSignerDomain = ({
-  chainId,
-  replayable,
-  signerModule
-}: {
-  chainId?: number
-  replayable: boolean
-  signerModule: Address
-}) => {
-  if (replayable)
-    return { ...signerDomain, verifyingContract: getAddress(signerModule) }
-  if (chainId === undefined)
-    throw new Error("A chain-bound recovery signature needs its chain.")
-  return {
-    ...signerDomain,
-    chainId,
-    verifyingContract: getAddress(signerModule)
-  }
-}
-
 /**
- * What an approving guardian signs: the recovery operation's account,
- * permission, calls and nonce, without its gas. An approval of a replayable
- * operation holds on every chain, and doesn't change when the fees do.
+ * What an approving guardian signs: WeightedSigner's `Proposal` of the
+ * recovery operation, its account, permission, calls and nonce and the
+ * guardians' configuration hash, without its gas. An approval of a
+ * replayable operation holds on every chain that installed the same
+ * guardians, and doesn't change when the fees do.
  */
 export const getSliceWalletRecoveryApprovalTypedData = ({
   chainId,
-  configurationEpoch,
+  configuration,
   operation,
   permissionId,
   signerModule
 }: {
   /** Needed only for a chain-bound (non-replayable) operation. */
   chainId?: number
-  configurationEpoch: bigint
+  /** The configuration hash (`getSliceWalletRecoveryConfigurationHash`). */
+  configuration: Hex
   operation: SliceWalletRecoveryApprovalOperation
   permissionId: Hex
   signerModule: Address
-}) => ({
-  domain: getSignerDomain({
+}) =>
+  getSliceWalletWeightedProposalTypedData({
     ...(chainId === undefined ? {} : { chainId }),
-    replayable: isSliceWalletReplayableRecoveryNonce(operation.nonce),
-    signerModule
-  }),
-  message: {
-    account: getAddress(operation.sender),
-    callData: operation.callData,
-    configurationEpoch,
+    configuration,
     id: pad(permissionId, { dir: "right", size: 32 }),
-    nonce: operation.nonce
-  },
-  primaryType: "Proposal" as const,
-  types: approvalTypes
-})
+    module: "WeightedSigner",
+    operation,
+    replayable: isSliceWalletReplayableRecoveryNonce(operation.nonce),
+    verifyingContract: signerModule
+  })
 
 /**
- * What the finalizing guardian signs: the operation's hash as Kernel checks
- * it (chain-agnostic when replayable), binding its gas too.
+ * What the finalizing guardian signs: WeightedSigner's
+ * `WeightedUserOperation`, the operation's hash as Kernel checks it
+ * (chain-agnostic when replayable) with the configuration hash, binding its
+ * gas too.
  */
 export const getSliceWalletRecoveryFinalizationTypedData = ({
   chainId,
-  configurationEpoch,
+  configuration,
   replayable,
   signerModule,
   userOperationHash
 }: {
   chainId?: number
-  configurationEpoch: bigint
+  configuration: Hex
   replayable: boolean
   signerModule: Address
   userOperationHash: Hex
-}) => ({
-  domain: getSignerDomain({
+}) =>
+  getSliceWalletWeightedOperationTypedData({
     ...(chainId === undefined ? {} : { chainId }),
+    configuration,
+    module: "WeightedSigner",
     replayable,
-    signerModule
-  }),
-  message: { configurationEpoch, userOpHash: userOperationHash },
-  primaryType: "WeightedUserOperation" as const,
-  types: finalizationTypes
-})
+    userOperationHash,
+    verifyingContract: signerModule
+  })
 
 /**
- * A wallet's 65-byte signature as the signer's `ecrecover` reads it: `v`
- * of 27 or 28, whichever form the wallet answered with (65 bytes with a
- * y-parity `v`, or EIP-2098's 64).
+ * The key a packed approval of `typedData` comes from, or null. A
+ * recovery's guardians are Ethereum keys, so only their approvals (key type
+ * 0) recover one, and only in the form the signer's `ecrecover` reads:
+ * `v` of 27 or 28.
  */
-export const normalizeSliceWalletRecoveryGuardianSignature = (
-  signature: Hex
-): Hex => {
-  if (!isHex(signature, { strict: true }))
-    throw new Error("A guardian signature must be hex.")
-  if (size(signature) === 64)
-    return serializeSignature(
-      compactSignatureToSignature(parseCompactSignature(signature))
-    )
-  if (size(signature) !== 65)
-    throw new Error("A guardian signature must be 65 bytes.")
-  return serializeSignature(parseSignature(signature))
-}
-
-const recover = async (
+export const recoverSliceWalletRecoveryApprovalSigner = async ({
+  approval,
+  typedData
+}: {
+  approval: Hex
   typedData:
     | ReturnType<typeof getSliceWalletRecoveryApprovalTypedData>
-    | ReturnType<typeof getSliceWalletRecoveryFinalizationTypedData>,
-  signature: Hex
-) => {
+    | ReturnType<typeof getSliceWalletRecoveryFinalizationTypedData>
+}) => {
   try {
+    const signature = slice(approval, 1)
+    if (
+      approval.toLowerCase() !==
+      encodeSliceWalletSecp256k1Approval(signature).toLowerCase()
+    )
+      return null
     return await recoverTypedDataAddress({
       ...typedData,
-      signature: normalizeSliceWalletRecoveryGuardianSignature(signature)
+      signature
     } as Parameters<typeof recoverTypedDataAddress>[0])
   } catch {
     return null
@@ -220,7 +178,10 @@ export const verifySliceWalletRecoveryApproval = async ({
   recoveryGuardians: SliceWalletRecoveryGuardians
   typedData: ReturnType<typeof getSliceWalletRecoveryApprovalTypedData>
 }) => {
-  const recovered = await recover(typedData, approval.signature)
+  const recovered = await recoverSliceWalletRecoveryApprovalSigner({
+    approval: approval.approval,
+    typedData
+  })
   return (
     recovered !== null &&
     isAddressEqual(recovered, approval.guardian) &&
@@ -235,7 +196,8 @@ export const verifySliceWalletRecoveryApproval = async ({
  * guardian over the approval typed data, the finalization recovers to a
  * guardian over the finalization typed data, and together they reach the
  * threshold (a finalizer who also approved counts once). Approvals go in
- * ascending guardian order, the finalization last.
+ * ascending guardian order, the finalization last, each in WeightedSigner's
+ * packed form.
  */
 export const encodeSliceWalletRecoveryGuardianSignature = async ({
   approvalTypedData,
@@ -278,7 +240,10 @@ export const encodeSliceWalletRecoveryGuardianSignature = async ({
         `The approval from ${getAddress(approval.guardian)} is not this recovery's.`
       )
   }
-  const finalizer = await recover(finalizationTypedData, finalization.signature)
+  const finalizer = await recoverSliceWalletRecoveryApprovalSigner({
+    approval: finalization.approval,
+    typedData: finalizationTypedData
+  })
   if (
     finalizer === null ||
     !isAddressEqual(finalizer, finalization.guardian) ||
@@ -296,10 +261,8 @@ export const encodeSliceWalletRecoveryGuardianSignature = async ({
       `These guardians add up to ${weight} of the ${guardians.threshold} needed.`
     )
   return concat([
-    ...sorted.map(({ signature }) =>
-      normalizeSliceWalletRecoveryGuardianSignature(signature)
-    ),
-    normalizeSliceWalletRecoveryGuardianSignature(finalization.signature)
+    ...sorted.map(({ approval }) => approval),
+    finalization.approval
   ])
 }
 
@@ -342,7 +305,7 @@ export const verifySliceWalletRecoveryGuardianProof = async ({
   try {
     const recovered = await recoverTypedDataAddress({
       ...getSliceWalletRecoveryGuardianProofTypedData({ challenge, guardian }),
-      signature: normalizeSliceWalletRecoveryGuardianSignature(signature)
+      signature: normalizeSliceWalletSecp256k1Signature(signature)
     })
     return isAddressEqual(recovered, guardian)
   } catch {
@@ -350,8 +313,55 @@ export const verifySliceWalletRecoveryGuardianProof = async ({
   }
 }
 
-/** The configuration epoch every guardian signature of this permission binds. */
-export const readSliceWalletRecoveryConfigurationEpoch = ({
+/**
+ * The guardians a deployed account has installed for this permission, read
+ * by walking WeightedSigner's list of its signers, or null when the
+ * permission holds none.
+ */
+export const readSliceWalletRecoveryGuardians = async ({
+  account,
+  client,
+  permissionId,
+  signerModule
+}: {
+  account: Address
+  client: SliceKernelClient
+  permissionId: Hex
+  signerModule: Address
+}): Promise<SliceWalletRecoveryGuardians | null> => {
+  const id = pad(permissionId, { dir: "right", size: 32 })
+  const read = getAction(client, readContract, "readContract")
+  const [, threshold, firstSigner] = await read({
+    abi: weightedSignerAbi,
+    address: signerModule,
+    args: [id, account],
+    functionName: "weightedStorage"
+  })
+  if (threshold === 0) return null
+  const guardians: { address: Address; weight: number }[] = []
+  for (let current = firstSigner; !isAddressEqual(current, account); ) {
+    if (guardians.length === sliceWalletRecoveryGuardianLimit)
+      throw new Error(
+        "The recovery guardian list is longer than any recovery's."
+      )
+    const [weight, nextSigner] = await read({
+      abi: weightedSignerAbi,
+      address: signerModule,
+      args: [current, id, account],
+      functionName: "signers"
+    })
+    guardians.push({ address: current, weight })
+    current = nextSigner
+  }
+  return normalizeSliceWalletRecoveryGuardians({ guardians, threshold })
+}
+
+/**
+ * The configuration hash WeightedSigner holds for this permission: the
+ * keccak of its install data, which every guardian approval binds. Zero
+ * where it holds none.
+ */
+export const readSliceWalletRecoveryConfigurationHash = ({
   account,
   client,
   permissionId,
@@ -367,48 +377,8 @@ export const readSliceWalletRecoveryConfigurationEpoch = ({
     readContract,
     "readContract"
   )({
-    abi: weightedEcdsaSignerAbi,
+    abi: weightedSignerAbi,
     address: signerModule,
     args: [pad(permissionId, { dir: "right", size: 32 }), account],
-    functionName: "configurationEpoch"
+    functionName: "configurationHash"
   })
-
-/**
- * The guardians a deployed account has installed for this permission, read
- * by walking the signer's list, or null when the permission holds none.
- */
-export const readSliceWalletRecoveryGuardians = async ({
-  account,
-  client,
-  permissionId,
-  signerModule
-}: {
-  account: Address
-  client: SliceKernelClient
-  permissionId: Hex
-  signerModule: Address
-}): Promise<SliceWalletRecoveryGuardians | null> => {
-  const id = pad(permissionId, { dir: "right", size: 32 })
-  const read = getAction(client, readContract, "readContract")
-  const [, threshold, firstGuardian] = await read({
-    abi: weightedEcdsaSignerAbi,
-    address: signerModule,
-    args: [id, account],
-    functionName: "weightedStorage"
-  })
-  if (threshold === 0) return null
-  const guardians: { address: Address; weight: number }[] = []
-  for (let current = firstGuardian; !isAddressEqual(current, account); ) {
-    if (guardians.length === 64)
-      throw new Error("The recovery guardian list does not end.")
-    const [weight, nextGuardian] = await read({
-      abi: weightedEcdsaSignerAbi,
-      address: signerModule,
-      args: [current, id, account],
-      functionName: "guardian"
-    })
-    guardians.push({ address: current, weight })
-    current = nextGuardian
-  }
-  return normalizeSliceWalletRecoveryGuardians({ guardians, threshold })
-}

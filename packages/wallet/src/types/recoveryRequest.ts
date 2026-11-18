@@ -28,14 +28,17 @@ export type SliceWalletRecoveryRequest = {
   accountIndex: number
   /**
    * The chains this request's signatures are for, the authorization chain
-   * first: every chain the recovery runs on, unless some stand at another
-   * guardian epoch and take a request of their own.
+   * first: every chain the recovery runs on, unless some hold the guardians
+   * under another permission id and take a request of their own.
    */
   chainIds: readonly number[]
   /** Every chain the recovery runs on, when `chainIds` is only some of them. */
   scopeChainIds?: readonly number[]
-  /** The guardian set's epoch every signature binds. */
-  configurationEpoch: bigint
+  /**
+   * The guardians' configuration hash every approval binds: the keccak of
+   * their install data (`getSliceWalletRecoveryConfigurationHash`).
+   */
+  configuration: Hex
   factoryVersion: string
   /** The guardian that signs last: the one who asked. */
   finalizer: Address
@@ -61,7 +64,10 @@ export type SliceWalletRecoveryRequestOperations = {
   signerModule: Address
 }
 
-/** One guardian's approval of both operations, checked against the request. */
+/**
+ * One guardian's approval of both operations, checked against the request,
+ * each in WeightedSigner's packed form.
+ */
 export type SliceWalletRecoveryApproval = {
   creation: Hex
   execution: Hex
@@ -110,8 +116,8 @@ export type SliceWalletRecoveryRequestChainState = {
    * the permission has none installed there.
    */
   delaySec: number | null
-  /** Whether the chain's guardian set is at the request's epoch. */
-  epochMatches: boolean
+  /** Whether the chain holds the guardians at the request's configuration hash. */
+  configurationMatches: boolean
   /**
    * Whether the request's key is unused there, at the request's nonce: the
    * creation runs next, as approved.
@@ -193,8 +199,8 @@ export type SliceWalletRecoveryCollecting = {
  * operation for every chain of its request. It carries only what the
  * operation is rebuilt from, and its signature: never its calls, target or
  * gas, so whoever sends it pays for exactly the recovery's fixed, zero-fee
- * operation. A recovery of several requests, or signed for several guardian
- * epochs, has one finish for each (`encodeSliceWalletRecoveryFinishes`).
+ * operation. A recovery of several requests has one finish for each
+ * (`encodeSliceWalletRecoveryFinishes`).
  */
 export type SliceWalletRecoveryFinish = {
   account: Address

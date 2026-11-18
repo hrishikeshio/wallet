@@ -5,7 +5,10 @@ import {
   keccak256,
   stringToHex
 } from "viem"
-import type { SliceWalletRecoveryGuardians } from "./protocol/index"
+import {
+  encodeSliceWalletSecp256k1Approval,
+  type SliceWalletRecoveryGuardians
+} from "./protocol/index"
 import {
   assembleSliceWalletRecoverySignerSignatures,
   encodeSliceWalletRecoveryRequest,
@@ -169,12 +172,16 @@ export const createSliceWalletRecoveryApprove =
     const finalizations: SliceWalletRecoveryFinalizations = {}
     if (groups.creation !== undefined)
       finalizations.creation = {
-        guardian: request.finalizer,
-        signature: await finalize(typedData.creation)
+        approval: encodeSliceWalletSecp256k1Approval(
+          await finalize(typedData.creation)
+        ),
+        guardian: request.finalizer
       }
     finalizations.execution = {
-      guardian: request.finalizer,
-      signature: await finalize(typedData.execution)
+      approval: encodeSliceWalletSecp256k1Approval(
+        await finalize(typedData.execution)
+      ),
+      guardian: request.finalizer
     }
     const signatures = await assembleSliceWalletRecoverySignerSignatures({
       approvals: collection.approvals(),

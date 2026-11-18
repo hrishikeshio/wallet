@@ -37,7 +37,7 @@ const request = ((): SliceWalletRecoverySessionRequest => {
       account,
       accountIndex: 2,
       chainIds: [mainnet.id, base.id],
-      configurationEpoch: 1n,
+      configuration: `0x${"c0".repeat(32)}`,
       factoryVersion: sliceWalletKernelV4Ep09R1DeploymentProfileId,
       finalizer: "0x3333333333333333333333333333333333333333",
       nonce:
@@ -54,7 +54,6 @@ const request = ((): SliceWalletRecoverySessionRequest => {
     })
   return {
     chainIds: creation.chainIds,
-    configurationEpoch: "1",
     creation: serializeSliceWalletReplayableUserOperation(
       creation.userOperation
     ),
