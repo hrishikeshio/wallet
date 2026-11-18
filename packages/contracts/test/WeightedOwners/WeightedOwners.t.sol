@@ -32,9 +32,9 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
             assertEq(signer.checkSignature(ID, address(0), HASH, permissionMessage), MAGIC);
             // The stateless paths prove the bare hash against the configuration the caller supplies.
             bytes memory signature = _one(ALICE, kind, HASH);
-            assertTrue(signer.validateSignatureWithData(HASH, signature, _guardianConfig(ALICE, kind)));
+            assertTrue(signer.validateSignatureWithData(HASH, signature, _unsaltedConfig(ALICE, kind)));
             assertTrue(
-                signer.validateSignatureWithDataWithSender(address(0), HASH, signature, _guardianConfig(ALICE, kind))
+                signer.validateSignatureWithDataWithSender(address(0), HASH, signature, _unsaltedConfig(ALICE, kind))
             );
             validator.onUninstall("");
             signer.onUninstall(bytes.concat(ID));
@@ -125,7 +125,7 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         assertFalse(validator.isInitialized(address(this)));
         assertEq(validator.configurationHash(address(this)), bytes32(0));
         assertEq(signer.configurationHash(ID, address(this)), bytes32(0));
-        (uint24 weight, address next) = validator.guardian(_owner(ALICE, 0), address(this));
+        (uint24 weight, address next) = validator.owners(_owner(ALICE, 0), address(this));
         assertEq(weight, 0);
         assertEq(next, address(0));
 
@@ -287,7 +287,7 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         vm.stopPrank();
     }
 
-    function testNonGuardianMessageApprovalSoftFailsForBothAdaptersAndStatelessPaths() public {
+    function testUnknownSignerMessageApprovalSoftFailsForBothAdaptersAndStatelessPaths() public {
         bytes memory config = _config(ALICE, 0);
         validator.onInstall(config);
         signer.onInstall(bytes.concat(ID, config));
@@ -303,11 +303,11 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
             INVALID
         );
         bytes memory signature = _two(BOB, 0, ALICE, 0, HASH, HASH);
-        assertFalse(signer.validateSignatureWithData(HASH, signature, _guardianConfig(ALICE, 0)));
-        assertFalse(signer.validateSignatureWithDataWithSender(address(0), HASH, signature, _guardianConfig(ALICE, 0)));
+        assertFalse(signer.validateSignatureWithData(HASH, signature, _unsaltedConfig(ALICE, 0)));
+        assertFalse(signer.validateSignatureWithDataWithSender(address(0), HASH, signature, _unsaltedConfig(ALICE, 0)));
     }
 
-    function testNonGuardianUserOpProposalStillRevertsForBothAdapters() public {
+    function testUnknownSignerUserOpProposalStillRevertsForBothAdapters() public {
         validator.onInstall(_config(ALICE, 0));
         signer.onInstall(bytes.concat(ID, _config(ALICE, 0)));
         PackedUserOperation memory op = _op(address(this), 0, "", "");
@@ -371,13 +371,13 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
     ///      if the zero address held weight.
     function testAFinalApprovalOfNoAddressSoftFails() public {
         validator.onInstall(_mixedConfig(2));
-        // `guardian` is slot 1, and an entry's weight its low 24 bits.
+        // `owners` is slot 1, and an entry's weight its low 24 bits.
         vm.store(
             address(validator),
             keccak256(abi.encode(address(this), keccak256(abi.encode(address(0), uint256(1))))),
             bytes32(uint256(2))
         );
-        (uint24 planted,) = validator.guardian(address(0), address(this));
+        (uint24 planted,) = validator.owners(address(0), address(this));
         assertEq(planted, 2);
         bytes memory nobody = abi.encodePacked(uint8(0), bytes32(0), bytes32(0), uint8(27));
         PackedUserOperation memory op = _op(address(this), 0, "", "");
@@ -418,7 +418,7 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
             (, uint256 y) = vm.publicKeyP256(key);
             seen[y & 1] = true;
             for (uint8 kind = 1; kind < 3; kind++) {
-                assertTrue(signer.validateSignatureWithData(HASH, _one(key, kind, HASH), _guardianConfig(key, kind)));
+                assertTrue(signer.validateSignatureWithData(HASH, _one(key, kind, HASH), _unsaltedConfig(key, kind)));
             }
         }
         assertTrue(seen[0] && seen[1]);

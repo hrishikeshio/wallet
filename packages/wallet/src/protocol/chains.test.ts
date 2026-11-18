@@ -134,7 +134,7 @@ describe("Slice Wallet chain manifest", () => {
       devicePolicy: "0x7d4cC5f77a17cC3efD5BEefD798465820638295f",
       scopedCallPolicy: "0xddDcbF4e7F844a60fB29441d073dc7fD39DF8b58",
       timelockPolicy: "0xe0a3Da23878746eD230A9189674690baA75aBfd7",
-      weightedValidator: "0x1943AC98ed2f9fC45cE9B3220893aCf7aD7e9904"
+      weightedValidator: "0x8f53fB085104a67311e2B70C42B193107fb7c34a"
     } as const
     // The wallets use ZeroDev's own deployments of its modules, recorded on
     // every chain.

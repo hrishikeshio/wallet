@@ -65,8 +65,10 @@ describe("Slice wallet recovery codes", () => {
       expect(() => parseSliceWalletRecoveryCode(`${code}00000000`)).toThrow(
         "checksum"
       )
+      // Another last character, whichever the code ends in.
+      const last = code.endsWith("Z") ? "Y" : "Z"
       expect(() =>
-        parseSliceWalletRecoveryCode(`${code.slice(0, -1)}Z`)
+        parseSliceWalletRecoveryCode(`${code.slice(0, -1)}${last}`)
       ).toThrow("checksum")
     }
   })

@@ -74,9 +74,9 @@ contract WeightedOwnersInstallTest is WeightedOwnersFixture {
         owners[1] = _owner(BOB, 2);
         weights[0] = 1;
         weights[1] = 1;
-        vm.expectRevert(WeightedValidator.GuardianAlreadyEnabled.selector);
+        vm.expectRevert(WeightedValidator.OwnerAlreadyEnabled.selector);
         validator.onInstall(abi.encode(owners, weights, uint24(2), bytes32(0)));
-        vm.expectRevert(WeightedSigner.GuardianAlreadyEnabled.selector);
+        vm.expectRevert(WeightedSigner.SignerAlreadyEnabled.selector);
         signer.onInstall(bytes.concat(ID, abi.encode(owners, weights, uint24(2), bytes32(0))));
 
         address[] memory alice = new address[](1);
@@ -96,19 +96,19 @@ contract WeightedOwnersInstallTest is WeightedOwnersFixture {
         ];
         bytes4[7] memory validatorErrors = [
             WeightedValidator.LengthMismatch.selector,
-            WeightedValidator.EmptyGuardians.selector,
+            WeightedValidator.EmptyOwners.selector,
             WeightedValidator.ZeroThreshold.selector,
-            WeightedValidator.GuardianCannotBeSelf.selector,
-            WeightedValidator.ZeroAddressGuardian.selector,
+            WeightedValidator.OwnerCannotBeSelf.selector,
+            WeightedValidator.ZeroAddressOwner.selector,
             WeightedValidator.ZeroWeight.selector,
             WeightedValidator.ThresholdExceedsTotalWeight.selector
         ];
         bytes4[7] memory signerErrors = [
             WeightedSigner.LengthMismatch.selector,
-            WeightedSigner.EmptyGuardians.selector,
+            WeightedSigner.EmptySigners.selector,
             WeightedSigner.ZeroThreshold.selector,
-            WeightedSigner.GuardianCannotBeSelf.selector,
-            WeightedSigner.ZeroAddressGuardian.selector,
+            WeightedSigner.SignerCannotBeSelf.selector,
+            WeightedSigner.ZeroAddressSigner.selector,
             WeightedSigner.ZeroWeight.selector,
             WeightedSigner.ThresholdExceedsTotalWeight.selector
         ];
@@ -198,13 +198,13 @@ contract WeightedOwnersInstallTest is WeightedOwnersFixture {
         validator.onInstall(_mixedConfig(2));
 
         vm.expectEmit(address(signer));
-        emit WeightedSigner.GuardianAdded(ID, _owner(ALICE, 0), wallet, 1);
+        emit WeightedSigner.SignerAdded(ID, _owner(ALICE, 0), wallet, 1);
         vm.expectEmit(address(signer));
         emit WeightedSigner.ConfigurationInstalled(ID, wallet, keccak256(_mixedConfig(2)), 2, 3);
         signer.onInstall(bytes.concat(ID, _mixedConfig(2)));
 
         vm.expectEmit(address(signer));
-        emit WeightedSigner.GuardianRemoved(ID, _owner(CAROL, 2), wallet);
+        emit WeightedSigner.SignerRemoved(ID, _owner(CAROL, 2), wallet);
         signer.onUninstall(bytes.concat(ID));
         vm.stopPrank();
     }
@@ -230,7 +230,7 @@ contract WeightedOwnersInstallTest is WeightedOwnersFixture {
         emit WeightedValidator.ConfigurationRemoved(wallet, _configHash(ALICE, 0));
         validator.onUninstall("");
         vm.expectEmit(address(signer));
-        emit WeightedSigner.GuardianRemoved(ID, _owner(ALICE, 0), wallet);
+        emit WeightedSigner.SignerRemoved(ID, _owner(ALICE, 0), wallet);
         vm.expectEmit(address(signer));
         emit WeightedSigner.ConfigurationRemoved(ID, wallet, _configHash(ALICE, 0));
         signer.onUninstall(bytes.concat(ID));

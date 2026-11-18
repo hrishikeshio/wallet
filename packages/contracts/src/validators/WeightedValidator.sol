@@ -4,10 +4,9 @@
 // Changes: mixed-key approvals via the shared WeightedThresholdBase; every approval (operation,
 // message and install) bound to the configuration hash, a salted hash of the install data, in
 // place of upstream's configuration epoch, from canonically encoded data only; Slice module
-// name/domain; uninstalling an empty configuration is a no-op; upstream's GuardianAdded and
-// GuardianRemoved renamed OwnerAdded and OwnerRemoved, their guardian field `owner`;
-// ConfigurationInstalled and ConfigurationRemoved events; a soleOwner view. Storage layout and
-// weights stay upstream's.
+// name/domain; uninstalling an empty configuration is a no-op; ConfigurationInstalled and
+// ConfigurationRemoved events; a soleOwner view. Storage layout and weights stay upstream's.
+// Upstream's guardian names renamed for the root's owners: `owners`, `OwnerStorage`, events, errors.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/validators/WeightedECDSAValidator.sol
 // EntryPoint v0.9 only: the final approval uses the raw userOpHash.
 pragma solidity ^0.8.0;
@@ -28,12 +27,12 @@ import {SliceAccount} from "src/utils/SliceAccount.sol";
 struct WeightedValidatorStorage {
     uint24 totalWeight;
     uint24 threshold;
-    address firstGuardian;
+    address firstOwner;
 }
 
-struct GuardianStorage {
+struct OwnerStorage {
     uint24 weight;
-    address nextGuardian;
+    address nextOwner;
 }
 
 /// @title WeightedValidator
@@ -56,17 +55,17 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     error ZeroWeightSigner();
     error SignersNotSorted();
     error LengthMismatch();
-    error EmptyGuardians();
+    error EmptyOwners();
     error ZeroThreshold();
-    error GuardianCannotBeSelf();
-    error ZeroAddressGuardian();
+    error OwnerCannotBeSelf();
+    error ZeroAddressOwner();
     error ZeroWeight();
-    error GuardianAlreadyEnabled();
+    error OwnerAlreadyEnabled();
     error ThresholdExceedsTotalWeight();
     error NonCanonicalConfiguration();
 
     mapping(address kernel => WeightedValidatorStorage) public weightedStorage;
-    mapping(address guardian => mapping(address kernel => GuardianStorage)) public guardian;
+    mapping(address owner => mapping(address kernel => OwnerStorage)) public owners;
     /// @notice The installed configuration's hash: the keccak of its install data. Zero when none is.
     mapping(address kernel => bytes32) public configurationHash;
 
@@ -95,8 +94,8 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     }
 
     /// @notice Single-config weight lookup for the base aggregation (cfg is ignored).
-    function _guardianWeight(bytes32, address account, address signer) internal view override returns (uint256) {
-        return guardian[signer][account].weight;
+    function _weightOf(bytes32, address account, address signer) internal view override returns (uint256) {
+        return owners[signer][account].weight;
     }
 
     // ==================== install / uninstall ====================
@@ -104,33 +103,33 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     function onInstall(bytes calldata _data) external payable override {
         if (_isInitialized(msg.sender)) revert AlreadyInitialized(msg.sender);
 
-        (address[] memory _guardians, uint24[] memory _weights, uint24 _threshold, bytes32 _salt) =
+        (address[] memory _owners, uint24[] memory _weights, uint24 _threshold, bytes32 _salt) =
             abi.decode(_data, (address[], uint24[], uint24, bytes32));
         // Only the canonical encoding installs, so a configuration has one hash and unsalted or
         // padded data is refused rather than installed under a hash nobody chose.
         bytes32 configuration = keccak256(_data);
         require(
-            keccak256(abi.encode(_guardians, _weights, _threshold, _salt)) == configuration, NonCanonicalConfiguration()
+            keccak256(abi.encode(_owners, _weights, _threshold, _salt)) == configuration, NonCanonicalConfiguration()
         );
         configurationHash[msg.sender] = configuration;
         bool logged = SliceAccount.isProxy(msg.sender);
-        require(_guardians.length == _weights.length, LengthMismatch());
-        require(_guardians.length > 0, EmptyGuardians());
+        require(_owners.length == _weights.length, LengthMismatch());
+        require(_owners.length > 0, EmptyOwners());
         require(_threshold > 0, ZeroThreshold());
 
-        // Sentinel: firstGuardian starts as the account itself and terminates the linked list.
-        // No install-time sort is required; de-dup is enforced via GuardianAlreadyEnabled.
-        weightedStorage[msg.sender].firstGuardian = msg.sender;
-        for (uint256 i = 0; i < _guardians.length; i++) {
-            require(_guardians[i] != msg.sender, GuardianCannotBeSelf());
-            require(_guardians[i] != address(0), ZeroAddressGuardian());
+        // Sentinel: firstOwner starts as the account itself and terminates the linked list.
+        // No install-time sort is required; de-dup is enforced via OwnerAlreadyEnabled.
+        weightedStorage[msg.sender].firstOwner = msg.sender;
+        for (uint256 i = 0; i < _owners.length; i++) {
+            require(_owners[i] != msg.sender, OwnerCannotBeSelf());
+            require(_owners[i] != address(0), ZeroAddressOwner());
             require(_weights[i] != 0, ZeroWeight());
-            require(guardian[_guardians[i]][msg.sender].weight == 0, GuardianAlreadyEnabled());
-            guardian[_guardians[i]][msg.sender] =
-                GuardianStorage({weight: _weights[i], nextGuardian: weightedStorage[msg.sender].firstGuardian});
-            weightedStorage[msg.sender].firstGuardian = _guardians[i];
+            require(owners[_owners[i]][msg.sender].weight == 0, OwnerAlreadyEnabled());
+            owners[_owners[i]][msg.sender] =
+                OwnerStorage({weight: _weights[i], nextOwner: weightedStorage[msg.sender].firstOwner});
+            weightedStorage[msg.sender].firstOwner = _owners[i];
             weightedStorage[msg.sender].totalWeight += _weights[i];
-            if (logged) emit OwnerAdded(_guardians[i], msg.sender, _weights[i]);
+            if (logged) emit OwnerAdded(_owners[i], msg.sender, _weights[i]);
         }
         require(_threshold <= weightedStorage[msg.sender].totalWeight, ThresholdExceedsTotalWeight());
         weightedStorage[msg.sender].threshold = _threshold;
@@ -147,12 +146,12 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     function onUninstall(bytes calldata) external payable override {
         if (!_isInitialized(msg.sender)) return;
         bool logged = SliceAccount.isProxy(msg.sender);
-        address currentGuardian = weightedStorage[msg.sender].firstGuardian;
-        while (currentGuardian != msg.sender) {
-            address nextGuardian = guardian[currentGuardian][msg.sender].nextGuardian;
-            if (logged) emit OwnerRemoved(currentGuardian, msg.sender);
-            delete guardian[currentGuardian][msg.sender];
-            currentGuardian = nextGuardian;
+        address currentOwner = weightedStorage[msg.sender].firstOwner;
+        while (currentOwner != msg.sender) {
+            address nextOwner = owners[currentOwner][msg.sender].nextOwner;
+            if (logged) emit OwnerRemoved(currentOwner, msg.sender);
+            delete owners[currentOwner][msg.sender];
+            currentOwner = nextOwner;
         }
         delete weightedStorage[msg.sender];
         if (logged) emit ConfigurationRemoved(msg.sender, configurationHash[msg.sender]);
@@ -176,8 +175,8 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     /// @dev The list ends at the account itself (see `onInstall`), and an account with none
     ///      installed lists no owner. Two storage reads.
     function soleOwner(address kernel) external view returns (address owner) {
-        address first = weightedStorage[kernel].firstGuardian;
-        if (first != kernel && guardian[first][kernel].nextGuardian == kernel) owner = first;
+        address first = weightedStorage[kernel].firstOwner;
+        if (first != kernel && owners[first][kernel].nextOwner == kernel) owner = first;
     }
 
     // ==================== validation ====================

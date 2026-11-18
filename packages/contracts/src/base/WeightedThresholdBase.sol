@@ -2,11 +2,12 @@
 // Adapted from zerodevapp/kernel-7579-plugins at
 // a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61):
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/base/WeightedThresholdBase.sol
-// Changes: packed, typed approvals instead of fixed 65-byte ECDSA slices; P-256 owners
+// Changes: packed, typed approvals instead of fixed 65-byte ECDSA slices; P-256 signers
 // verified with the vendored helpers from compressed keys, and a passkey's client data
 // carried from its challenge on; unknown message signers soft-fail so Kernel can try its
-// replayable digest; a final approval that recovers no owner address soft-fails before
+// replayable digest; a final approval that recovers no signer address soft-fails before
 // any weight is read. Counting is unchanged.
+// Upstream's guardian names renamed neutrally: `_weightOf`, signer and weight.
 pragma solidity ^0.8.0;
 
 import {Base64} from "solady/utils/Base64.sol";
@@ -18,7 +19,7 @@ import {WebAuthnValidation} from "../kernel-7579-plugins/src/utils/WebAuthnValid
 /// @author taek <leekt216@gmail.com>
 /// @author jacopo.eth
 /// @notice Weighted-threshold approval counting shared by WeightedSigner and WeightedValidator.
-/// @dev    Weight lookups are indirected through `_guardianWeight` so each adapter can plug in
+/// @dev    Weight lookups are indirected through `_weightOf` so each adapter can plug in
 ///         its own storage layout (id-keyed for the signer, single-config for the validator)
 ///         without duplicating the aggregation invariants.
 ///
@@ -29,7 +30,7 @@ import {WebAuthnValidation} from "../kernel-7579-plugins/src/utils/WebAuthnValid
 ///           challenge; the full JSON is CLIENT_DATA_PREFIX, base64url(hash), then it, the
 ///           layout WebAuthnValidation already requires (type at 1, challenge at 23).
 ///         2 browser P-256 key: key(33) r(32) s(32) over SHA-256(hash), as WebCrypto signs.
-///         Keys are SEC1-compressed points. A P-256 owner's id is the last 20 bytes of
+///         Keys are SEC1-compressed points. A P-256 signer's id is the last 20 bytes of
 ///         keccak256(x || y), the same for both P-256 forms. Lengths are big-endian.
 abstract contract WeightedThresholdBase {
     string private constant CLIENT_DATA_PREFIX = '{"type":"webauthn.get","challenge":"';
@@ -47,10 +48,10 @@ abstract contract WeightedThresholdBase {
 
     /// @notice Returns the weight of `signer` for the given config/account.
     /// @param cfg Adapter-specific config key (permission id for the signer, bytes32(0) for the validator).
-    /// @param account The smart account the guardian set belongs to.
+    /// @param account The smart account the configuration belongs to.
     /// @param signer The recovered signer whose weight is requested.
-    /// @return weight The guardian's weight (0 if not a guardian).
-    function _guardianWeight(bytes32 cfg, address account, address signer) internal view virtual returns (uint256);
+    /// @return weight The signer's weight (0 if it holds none).
+    function _weightOf(bytes32 cfg, address account, address signer) internal view virtual returns (uint256);
 
     /// @notice Verifies a weighted-threshold signature over a single hash (ERC-1271).
     /// @dev Signers must be in strictly ascending order; a zero-weight signer returns false so Kernel can try
@@ -85,12 +86,12 @@ abstract contract WeightedThresholdBase {
             }
             lastSigner = signer;
 
-            uint256 guardianWeight = _guardianWeight(cfg, account, signer);
-            // A different ERC-7739 digest may recover a non-guardian before Kernel's fallback.
-            if (guardianWeight == 0) {
+            uint256 weight = _weightOf(cfg, account, signer);
+            // A different ERC-7739 digest may recover a signer without weight before Kernel's fallback.
+            if (weight == 0) {
                 return false;
             }
-            totalWeight += guardianWeight;
+            totalWeight += weight;
             if (totalWeight >= threshold) {
                 return true;
             }
@@ -101,7 +102,7 @@ abstract contract WeightedThresholdBase {
         if (signer <= lastSigner) {
             return false;
         }
-        uint256 lastWeight = _guardianWeight(cfg, account, signer);
+        uint256 lastWeight = _weightOf(cfg, account, signer);
         // If last signer has zero weight, return false (don't revert)
         if (lastWeight == 0) {
             return false;
@@ -156,12 +157,12 @@ abstract contract WeightedThresholdBase {
             lastSigner = signer;
             proposalSigners[i] = signer;
 
-            uint256 guardianWeight = _guardianWeight(cfg, account, signer);
+            uint256 weight = _weightOf(cfg, account, signer);
             // Revert if non-last signer has zero weight (prevents gas griefing)
-            if (guardianWeight == 0) {
+            if (weight == 0) {
                 _revertZeroWeightSigner();
             }
-            totalWeight += guardianWeight;
+            totalWeight += weight;
         }
 
         // The last signature must verify finalHash, which binds the full operation.
@@ -170,7 +171,7 @@ abstract contract WeightedThresholdBase {
             return false;
         }
 
-        uint256 lastWeight = _guardianWeight(cfg, account, signer);
+        uint256 lastWeight = _weightOf(cfg, account, signer);
         // If last signer has zero weight, return false (don't revert)
         if (lastWeight == 0) {
             return false;

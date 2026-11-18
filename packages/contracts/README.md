@@ -44,25 +44,28 @@ wallet manifests record their addresses, and no runtime until they are deployed:
   passkey and raw P-256 approvals. P-256 keys arrive compressed and a passkey
   approval carries only the client data after its challenge, which keeps
   counterfactual sign-in proofs small. The wire format is documented in
-  [`WeightedThresholdBase.sol`](./src/base/WeightedThresholdBase.sol). Install data is
-  `abi.encode(address[] owners, uint24[] weights, uint24 threshold, bytes32 salt)`, and
-  every approval (operation, message and Kernel install) signs the configuration hash,
+  [`WeightedThresholdBase.sol`](./src/base/WeightedThresholdBase.sol). Their members
+  are the account's owners (`WeightedValidator`, the root) and each permission's signers
+  (`WeightedSigner`, per permission id and account); `WeightedValidator.owners(owner, account)`
+  and `WeightedSigner.signers(signer, id, account)` read a member's weight and the next in its list. Install
+  data is `abi.encode(address[] members, uint24[] weights, uint24 threshold, bytes32 salt)`,
+  and every approval (operation, message and Kernel install) signs the configuration hash,
   the keccak of that data, in place of upstream's configuration epoch (message approvals
   wrap Kernel's hash, and for `WeightedSigner` the permission id). Installing other
-  data, even the same owners under a new salt, voids every earlier approval, while
+  data, even the same members under a new salt, voids every earlier approval, while
   every chain that installed the same data accepts the same approvals however it got
   there, so a chain synced straight to an account's latest configuration shares its
   approvals. Only the canonical encoding installs, so a configuration has one hash.
   Reinstalling byte-identical data keeps approvals: whoever installs picks a new salt
   for each change. Operation proposals don't cover gas or paymaster
-  fields: the owner who gives the final approval chooses them, as in ZeroDev's
-  weighted validator, so a fee change never sends the other owners back to approve.
+  fields: the member who gives the final approval chooses them, as in ZeroDev's
+  weighted validator, so a fee change never sends the other members back to approve.
   Uninstalling an empty configuration is a no-op, so recovery's fixed
   `[onUninstall, onInstall]` batch also restores a root left empty. Each install
-  emits its owners and weights (`OwnerAdded` on `WeightedValidator`, upstream's
-  `GuardianAdded` on `WeightedSigner`, with the permission id), then
+  emits its members and weights (`OwnerAdded` on `WeightedValidator`, `SignerAdded`
+  on `WeightedSigner`, with the permission id), then
   `ConfigurationInstalled` with its hash, threshold and total weight; each
-  removal emits its owners (`OwnerRemoved`, `GuardianRemoved`), then
+  removal emits its members (`OwnerRemoved`, `SignerRemoved`), then
   `ConfigurationRemoved` (which clears the hash). `WeightedValidator.soleOwner(account)` names the owner that holds a root
   alone, whatever its weight, and zero for several owners or none: a chain read of the
   root's owner in one call, beside its `configurationHash`. `WeightedSigner` refuses an id Kernel can't reach: Kernel passes

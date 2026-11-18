@@ -52,7 +52,7 @@ contract DomainSignaturePolicyKernelTest is SignedMessageFixture, GrantWords {
     }
 
     function testMixedECDSAAndPasskeyMessagesReachReplayableFallback() public {
-        // Put ECDSA first: a signature for the other digest recovers a non-guardian,
+        // Put ECDSA first: a signature for the other digest recovers a non-owner,
         // rather than WebAuthn simply returning an invalid signature before it is reached.
         uint256 key = 1;
         while (key < 256 && _owner(key, 0) >= _owner(BOB, 1)) key++;

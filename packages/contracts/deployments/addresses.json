@@ -68,10 +68,10 @@
       "address": "0x1414dC8A04a403aa24794e515d9b5F25ed83b44e"
     },
     "weightedValidator": {
-      "address": "0x1943AC98ed2f9fC45cE9B3220893aCf7aD7e9904"
+      "address": "0x8f53fB085104a67311e2B70C42B193107fb7c34a"
     },
     "weightedSigner": {
-      "address": "0x5c1244C10edE3AdDb3FBdc21f2D8BF93B3a4D465"
+      "address": "0x09dD919844A360F59D6e3d386261C72a7f40F94E"
     },
     "domainSignaturePolicy": {
       "address": "0x015f01B7944C936Da3b5a6b34Cf33769C129652a"

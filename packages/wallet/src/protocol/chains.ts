@@ -117,10 +117,10 @@ const canonicalContracts = {
     address: "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
   },
   weightedValidator: {
-    address: "0x1943AC98ed2f9fC45cE9B3220893aCf7aD7e9904"
+    address: "0x8f53fB085104a67311e2B70C42B193107fb7c34a"
   },
   weightedSigner: {
-    address: "0x5c1244C10edE3AdDb3FBdc21f2D8BF93B3a4D465"
+    address: "0x09dD919844A360F59D6e3d386261C72a7f40F94E"
   },
   domainSignaturePolicy: {
     address: "0x015f01B7944C936Da3b5a6b34Cf33769C129652a"

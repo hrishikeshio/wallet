@@ -40,7 +40,7 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
 
     /// @dev ZeroDev's WeightedECDSASigner's install data, which carries no salt, and WeightedSigner's
     ///      stateless data: one owner at weight 1 and threshold 1.
-    function _guardianConfig(uint256 key, uint8 kind) internal pure returns (bytes memory) {
+    function _unsaltedConfig(uint256 key, uint8 kind) internal pure returns (bytes memory) {
         address[] memory owners = new address[](1);
         uint24[] memory weights = new uint24[](1);
         owners[0] = _owner(key, kind);

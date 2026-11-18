@@ -59,8 +59,8 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
             vm.chainId(chains[i]);
             _submit(op);
             assertEq(validator.configurationHash(account), _configHash(ALICE, 0));
-            (uint24 oldWeight,) = validator.guardian(_owner(BOB, 1), account);
-            (uint24 newWeight,) = validator.guardian(_owner(ALICE, 0), account);
+            (uint24 oldWeight,) = validator.owners(_owner(BOB, 1), account);
+            (uint24 newWeight,) = validator.owners(_owner(ALICE, 0), account);
             assertEq(oldWeight, 0);
             assertEq(newWeight, 1);
             PackedUserOperation memory next = _op(account, _rootNonce(0, false), "", _record());
@@ -213,7 +213,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
             vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         }
         _submit(unsent);
-        (uint24 aliceWeight,) = validator.guardian(_owner(ALICE, 0), account);
+        (uint24 aliceWeight,) = validator.owners(_owner(ALICE, 0), account);
         assertEq(aliceWeight, sameBytes ? 1 : 0);
     }
 

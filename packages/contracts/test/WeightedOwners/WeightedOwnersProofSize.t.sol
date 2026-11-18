@@ -36,7 +36,7 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture, GrantWords {
     }
 
     function testUndeployedSignInProofWithRecoveryFitsTheBudget() public {
-        bytes memory typical = _proof(_creation(_guardianConfig(ALICE, 0)), _authenticatorData(), _clientDataTail());
+        bytes memory typical = _proof(_creation(_unsaltedConfig(ALICE, 0)), _authenticatorData(), _clientDataTail());
         bytes memory widest =
             _proof(_creation(_sixteenGuardians()), _widestAuthenticatorData(), _widestClientDataTail());
         emit log_named_uint("typical undeployed sign-in proof bytes", typical.length);
@@ -63,7 +63,7 @@ contract WeightedOwnersProofSizeTest is WeightedOwnersFixture, GrantWords {
     }
 
     function testCreationCompressionChoice() public {
-        bytes memory creation = abi.encodeCall(bootstrap.deploy, (_creation(_guardianConfig(ALICE, 0)), 0));
+        bytes memory creation = abi.encodeCall(bootstrap.deploy, (_creation(_unsaltedConfig(ALICE, 0)), 0));
         uint256 zeroRuns = LibZip.cdCompress(creation).length;
         uint256 lz = LibZip.flzCompress(creation).length;
         emit log_named_uint("creation bytes", creation.length);

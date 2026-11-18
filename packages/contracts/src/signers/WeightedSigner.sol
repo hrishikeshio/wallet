@@ -6,8 +6,9 @@
 // epoch, from canonically encoded data only, message approvals also to the permission id;
 // Slice module name/domain; soft-fail unknown stateless message signers, matching
 // the shared message verifier; uninstalling an empty configuration is a no-op; ids must have
-// Kernel's permission-id shape; the permission id in GuardianAdded/GuardianRemoved, and
+// Kernel's permission-id shape; the permission id in SignerAdded/SignerRemoved, and
 // ConfigurationInstalled/ConfigurationRemoved events. Storage layout and weights stay upstream's.
+// Upstream's guardian names renamed for the permission's signers: `signers`, `SignerStorage`, events, errors.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/signers/WeightedECDSASigner.sol
 pragma solidity ^0.8.0;
 
@@ -34,22 +35,22 @@ import {SliceAccount} from "src/utils/SliceAccount.sol";
 struct WeightedSignerStorage {
     uint24 totalWeight;
     uint24 threshold;
-    address firstGuardian;
+    address firstSigner;
 }
 
-struct GuardianStorage {
+struct SignerStorage {
     uint24 weight;
-    address nextGuardian;
+    address nextSigner;
 }
 
 /// @title WeightedSigner
 /// @author jacopo.eth
-/// @notice Weighted key owners of one permission for Kernel v4 / EntryPoint v0.9.
-/// @dev Install data is `abi.encode(address[] owners, uint24[] weights, uint24 threshold, bytes32 salt)`.
+/// @notice Weighted key signers of one permission for Kernel v4 / EntryPoint v0.9.
+/// @dev Install data is `abi.encode(address[] signers, uint24[] weights, uint24 threshold, bytes32 salt)`.
 ///      Every approval signs the configuration hash, the keccak of that data, as WeightedValidator's
 ///      do: other data voids earlier approvals, and the same data is accepted on every chain.
 ///      Reinstalling byte-identical data keeps them, so whoever installs picks a new salt for each
-///      change. The stateless paths take the owners, weights and threshold the caller supplies.
+///      change. The stateless paths take the signers, weights and threshold the caller supplies.
 contract WeightedSigner is
     EIP712,
     SignerBase,
@@ -69,12 +70,12 @@ contract WeightedSigner is
     error ZeroWeightSigner();
     error SignersNotSorted();
     error LengthMismatch();
-    error EmptyGuardians();
+    error EmptySigners();
     error ZeroThreshold();
-    error GuardianCannotBeSelf();
-    error ZeroAddressGuardian();
+    error SignerCannotBeSelf();
+    error ZeroAddressSigner();
     error ZeroWeight();
-    error GuardianAlreadyEnabled();
+    error SignerAlreadyEnabled();
     error ThresholdExceedsTotalWeight();
     error NonCanonicalConfiguration();
     error InvalidPermissionId(bytes32 id);
@@ -88,18 +89,20 @@ contract WeightedSigner is
     }
 
     mapping(bytes32 id => mapping(address kernel => WeightedSignerStorage)) public weightedStorage;
-    mapping(address guardian => mapping(bytes32 id => mapping(address kernel => GuardianStorage))) public guardian;
+    mapping(address signer => mapping(bytes32 id => mapping(address kernel => SignerStorage))) public signers;
     /// @notice The installed configuration's hash: the keccak of its install data. Zero when none is.
     mapping(bytes32 id => mapping(address kernel => bytes32)) public configurationHash;
 
-    event GuardianAdded(bytes32 indexed id, address indexed guardian, address indexed kernel, uint24 weight);
-    event GuardianRemoved(bytes32 indexed id, address indexed guardian, address indexed kernel);
-    /// @notice A permission's configuration installed: after its owners' `GuardianAdded`, its
+    /// @notice A signer of permission `id`'s configuration on `kernel` installed, with its weight.
+    event SignerAdded(bytes32 indexed id, address indexed signer, address indexed kernel, uint24 weight);
+    /// @notice A signer of permission `id`'s configuration on `kernel` removed with it.
+    event SignerRemoved(bytes32 indexed id, address indexed signer, address indexed kernel);
+    /// @notice A permission's configuration installed: after its signers' `SignerAdded`, its
     ///         hash, threshold and total weight.
     event ConfigurationInstalled(
         bytes32 indexed id, address indexed kernel, bytes32 configurationHash, uint24 threshold, uint24 totalWeight
     );
-    /// @notice A permission's configuration removed, after its owners' `GuardianRemoved`.
+    /// @notice A permission's configuration removed, after its signers' `SignerRemoved`.
     event ConfigurationRemoved(bytes32 indexed id, address indexed kernel, bytes32 configurationHash);
 
     function _domainNameAndVersion() internal pure override returns (string memory, string memory) {
@@ -110,34 +113,34 @@ contract WeightedSigner is
     ///      any of its low 28 bytes set could never be used and is refused.
     function _signerOninstall(bytes32 id, bytes calldata _data) internal override {
         if (uint256(id) << 32 != 0) revert InvalidPermissionId(id);
-        // Prevent reinstall without uninstall (would orphan old guardians and corrupt totalWeight)
+        // Prevent reinstall without uninstall (would orphan old signers and corrupt totalWeight)
         if (_isInitialized(id, msg.sender)) revert AlreadyInitialized(msg.sender);
 
-        (address[] memory _guardians, uint24[] memory _weights, uint24 _threshold, bytes32 _salt) =
+        (address[] memory _signers, uint24[] memory _weights, uint24 _threshold, bytes32 _salt) =
             abi.decode(_data, (address[], uint24[], uint24, bytes32));
         // Only the canonical encoding installs, so a configuration has one hash and unsalted or
         // padded data is refused rather than installed under a hash nobody chose.
         bytes32 configuration = keccak256(_data);
         require(
-            keccak256(abi.encode(_guardians, _weights, _threshold, _salt)) == configuration, NonCanonicalConfiguration()
+            keccak256(abi.encode(_signers, _weights, _threshold, _salt)) == configuration, NonCanonicalConfiguration()
         );
         configurationHash[id][msg.sender] = configuration;
-        require(_guardians.length == _weights.length, LengthMismatch());
-        require(_guardians.length > 0, EmptyGuardians());
+        require(_signers.length == _weights.length, LengthMismatch());
+        require(_signers.length > 0, EmptySigners());
         require(_threshold > 0, ZeroThreshold());
 
-        weightedStorage[id][msg.sender].firstGuardian = msg.sender;
+        weightedStorage[id][msg.sender].firstSigner = msg.sender;
         bool logged = SliceAccount.isProxy(msg.sender);
-        for (uint256 i = 0; i < _guardians.length; i++) {
-            require(_guardians[i] != msg.sender, GuardianCannotBeSelf());
-            require(_guardians[i] != address(0), ZeroAddressGuardian());
+        for (uint256 i = 0; i < _signers.length; i++) {
+            require(_signers[i] != msg.sender, SignerCannotBeSelf());
+            require(_signers[i] != address(0), ZeroAddressSigner());
             require(_weights[i] != 0, ZeroWeight());
-            require(guardian[_guardians[i]][id][msg.sender].weight == 0, GuardianAlreadyEnabled());
-            guardian[_guardians[i]][id][msg.sender] =
-                GuardianStorage({weight: _weights[i], nextGuardian: weightedStorage[id][msg.sender].firstGuardian});
-            weightedStorage[id][msg.sender].firstGuardian = _guardians[i];
+            require(signers[_signers[i]][id][msg.sender].weight == 0, SignerAlreadyEnabled());
+            signers[_signers[i]][id][msg.sender] =
+                SignerStorage({weight: _weights[i], nextSigner: weightedStorage[id][msg.sender].firstSigner});
+            weightedStorage[id][msg.sender].firstSigner = _signers[i];
             weightedStorage[id][msg.sender].totalWeight += _weights[i];
-            if (logged) emit GuardianAdded(id, _guardians[i], msg.sender, _weights[i]);
+            if (logged) emit SignerAdded(id, _signers[i], msg.sender, _weights[i]);
         }
         require(_threshold <= weightedStorage[id][msg.sender].totalWeight, ThresholdExceedsTotalWeight());
         weightedStorage[id][msg.sender].threshold = _threshold;
@@ -156,12 +159,12 @@ contract WeightedSigner is
     function _signerOnUninstall(bytes32 id, bytes calldata) internal override {
         if (!_isInitialized(id, msg.sender)) return;
         bool logged = SliceAccount.isProxy(msg.sender);
-        address currentGuardian = weightedStorage[id][msg.sender].firstGuardian;
-        while (currentGuardian != msg.sender) {
-            address nextGuardian = guardian[currentGuardian][id][msg.sender].nextGuardian;
-            if (logged) emit GuardianRemoved(id, currentGuardian, msg.sender);
-            delete guardian[currentGuardian][id][msg.sender];
-            currentGuardian = nextGuardian;
+        address currentSigner = weightedStorage[id][msg.sender].firstSigner;
+        while (currentSigner != msg.sender) {
+            address nextSigner = signers[currentSigner][id][msg.sender].nextSigner;
+            if (logged) emit SignerRemoved(id, currentSigner, msg.sender);
+            delete signers[currentSigner][id][msg.sender];
+            currentSigner = nextSigner;
         }
         delete weightedStorage[id][msg.sender];
         if (logged) emit ConfigurationRemoved(id, msg.sender, configurationHash[id][msg.sender]);
@@ -178,8 +181,8 @@ contract WeightedSigner is
     }
 
     /// @notice Weight lookup for the base aggregation logic (cfg == permission id).
-    function _guardianWeight(bytes32 cfg, address account, address signer) internal view override returns (uint256) {
-        return guardian[signer][cfg][account].weight;
+    function _weightOf(bytes32 cfg, address account, address signer) internal view override returns (uint256) {
+        return signers[signer][cfg][account].weight;
     }
 
     function checkUserOpSignature(bytes32 id, PackedUserOperation calldata userOp, bytes32 userOpHash)
@@ -208,10 +211,10 @@ contract WeightedSigner is
     }
 
     /// @notice Validates an ERC-1271 signature.
-    /// @dev Owners sign Kernel's hash wrapped with the permission id and its configuration hash,
+    /// @dev Signers sign Kernel's hash wrapped with the permission id and its configuration hash,
     ///      so installing other data voids earlier message approvals as it voids operation approvals.
     ///      The wrapper leaves out the chain: Kernel's hash already binds it unless replayable.
-    ///      The requester (`sender`) is not checked: the signature authenticates the owners, not
+    ///      The requester (`sender`) is not checked: the signature authenticates the signers, not
     ///      who asks. A permission that must answer only some requesters needs a policy for it.
     function checkSignature(bytes32 id, address, bytes32 hash, bytes calldata sig)
         external
@@ -232,9 +235,9 @@ contract WeightedSigner is
         override(IStatelessValidator)
         returns (bool)
     {
-        (address[] memory guardians, uint24[] memory weights, uint24 threshold) =
+        (address[] memory signerList, uint24[] memory weights, uint24 threshold) =
             abi.decode(data, (address[], uint24[], uint24));
-        return _validateStatelessSignature(hash, signature, guardians, weights, threshold);
+        return _validateStatelessSignature(hash, signature, signerList, weights, threshold);
     }
 
     function validateSignatureWithDataWithSender(address, bytes32 hash, bytes calldata signature, bytes calldata data)
@@ -243,24 +246,24 @@ contract WeightedSigner is
         override(IStatelessValidatorWithSender)
         returns (bool)
     {
-        (address[] memory guardians, uint24[] memory weights, uint24 threshold) =
+        (address[] memory signerList, uint24[] memory weights, uint24 threshold) =
             abi.decode(data, (address[], uint24[], uint24));
-        return _validateStatelessSignature(hash, signature, guardians, weights, threshold);
+        return _validateStatelessSignature(hash, signature, signerList, weights, threshold);
     }
 
     // ==================== Stateless (memory-config) validation ====================
     // The installed/storage-backed paths (checkUserOpSignature / checkSignature) delegate to
-    // WeightedThresholdBase. The stateless paths below use caller-provided memory guardians, which
-    // the base's storage-keyed _guardianWeight cannot serve, so they keep their own implementation.
+    // WeightedThresholdBase. The stateless paths below use caller-provided memory signers, which
+    // the base's storage-keyed _weightOf cannot serve, so they keep their own implementation.
 
     function _validateStatelessSignature(
         bytes32 hash,
         bytes calldata sig,
-        address[] memory guardians,
+        address[] memory signerList,
         uint24[] memory weights,
         uint24 threshold
     ) internal view returns (bool) {
-        if (threshold == 0 || guardians.length != weights.length) {
+        if (threshold == 0 || signerList.length != weights.length) {
             return false;
         }
 
@@ -283,11 +286,11 @@ contract WeightedSigner is
             }
             lastSigner = signer;
 
-            uint24 guardianWeight = _memoryGuardianWeight(signer, guardians, weights);
-            if (guardianWeight == 0) {
+            uint24 weight = _memoryWeightOf(signer, signerList, weights);
+            if (weight == 0) {
                 return false;
             }
-            totalWeight += guardianWeight;
+            totalWeight += weight;
             if (totalWeight >= threshold) {
                 return true;
             }
@@ -298,12 +301,12 @@ contract WeightedSigner is
         if (signer <= lastSigner) {
             return false;
         }
-        uint24 lastGuardianWeight = _memoryGuardianWeight(signer, guardians, weights);
+        uint24 lastWeight = _memoryWeightOf(signer, signerList, weights);
         // If last signer has zero weight, return false (don't revert)
-        if (lastGuardianWeight == 0) {
+        if (lastWeight == 0) {
             return false;
         }
-        totalWeight += lastGuardianWeight;
+        totalWeight += lastWeight;
         if (totalWeight >= threshold) {
             return true;
         }
@@ -311,13 +314,13 @@ contract WeightedSigner is
         return false;
     }
 
-    function _memoryGuardianWeight(address signer, address[] memory guardians, uint24[] memory weights)
+    function _memoryWeightOf(address signer, address[] memory signerList, uint24[] memory weights)
         internal
         pure
         returns (uint24)
     {
-        for (uint256 i = 0; i < guardians.length; i++) {
-            if (guardians[i] == signer) {
+        for (uint256 i = 0; i < signerList.length; i++) {
+            if (signerList[i] == signer) {
                 return weights[i];
             }
         }
