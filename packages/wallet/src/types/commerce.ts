@@ -116,4 +116,11 @@ export type SliceWalletManagementExecutionClient = {
 export type SliceWalletOwnerPermissionDescriptor = {
   kind: "p256"
   session: SliceWalletExecutionSessionDescriptor
+  /**
+   * The key was installed by an operation of the account, never by an
+   * approval: it is revoked once uninstalled, and its removal burns no
+   * approval. Absent, the session's `enableNonce` names the approval its
+   * removal must burn while unspent.
+   */
+  withoutApproval?: true
 }
