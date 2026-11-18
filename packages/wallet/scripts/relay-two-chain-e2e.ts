@@ -4,8 +4,9 @@
  * The Slice relayer's chain-facing code end to end on two chains with
  * Slice's Kernel v4 contracts (zerodevapp/kernel c960b42). A funded account
  * that holds none of the account's keys sends every transaction itself: no
- * bundler, no paymaster, and the account never holds ETH or an EntryPoint
- * deposit on either chain.
+ * bundler and no paymaster. Through step 11 the account never holds ETH or
+ * an EntryPoint deposit on either chain; steps 12 and 13 take three more
+ * accounts, funded to pay for their own operations.
  *
  *   bun --conditions=development scripts/relay-two-chain-e2e.ts <rpcA> <rpcB>
  *
@@ -14,7 +15,8 @@
  * encoded for the Solidity verifier; chain B is chain 10, whose manifest
  * names one. Each relay below is what the Slice API does for one chain: the
  * account's rows (kept here as the ID registry keeps them), one read of the
- * chain, the plan, its transactions, one simulation, and then the sends,
+ * chain, the plan, the funds of an account that pays against its
+ * operation's prefund, its transactions, one simulation, and then the sends,
  * each from Anvil's account #8 with the gas the simulation gave it.
  *
  * 1. An account with a main passkey and one guardian, created on chain A
@@ -32,8 +34,10 @@
  *    before, the stored proof alone does the same with no operation in the
  *    request.
  * 4. Nothing is sent for: the removed spare's installation; the same change
- *    with the burn left out; an operation with a fee; a guardian's recovery
- *    proposal; an operation the removed spare signed.
+ *    with the burn left out; an operation with a fee, from an account that
+ *    can't pay it (`account_unfunded`, the whole prefund short, before any
+ *    simulation); a guardian's recovery proposal; an operation the removed
+ *    spare signed.
  * 5. The phone, installed on chain B and only approved on chain A, removes
  *    a second passkey: the account's second target, signed once. On chain A
  *    the relay installs the phone first.
@@ -64,9 +68,26 @@
  *    as it stood before step 7 that stop waits for the stored first one,
  *    then runs.
  * 11. Nothing is sent for: three burns; a cancel beside the burns; a nonce
- *    key that is not the burned request's; a fee; a stop signed by a
- *    passkey the account removed.
- * 12. The gas and the cost of every transaction, by chain and step.
+ *    key that is not the burned request's; a fee, which only a change
+ *    takes; a stop signed by a passkey the account removed.
+ *
+ * Then operations the account pays for, on three accounts created on both
+ * chains and funded there, the only ones that hold anything.
+ *
+ * 12. A stop the account pays for: a change of the two burns of a request,
+ *    on the main passkey's change key, priced as Slice ID prices a change
+ *    (each chain's quote and the fixed budgets of two calls) and signed
+ *    once. Relayed on both chains, it takes exactly its `actualGasCost`
+ *    from the account's ETH and deposit there, and EntryPoint repays the
+ *    relayer at least what the transaction cost it.
+ * 13. One `handleOps` on each chain, cut, run and encoded as the relayer
+ *    does its queue: two payers' next stops, and between them a third
+ *    payer's change whose call reverts (the cancel of a proposal no chain
+ *    holds). The dry run leaves that one out (`calls_reverted`: its account
+ *    would pay for nothing) and it costs its account nothing; the two land
+ *    in one transaction, which repays the relayer at least what it cost.
+ * 14. The gas, the cost and what EntryPoint repaid of every transaction, by
+ *    chain and step.
  */
 
 import {
@@ -78,7 +99,8 @@ import {
   encodeFunctionData,
   type Hex,
   http,
-  isAddressEqual
+  isAddressEqual,
+  parseEther
 } from "viem"
 import {
   entryPoint09Abi,
@@ -152,7 +174,22 @@ import {
   buildSliceWalletRecoveryStop,
   getSliceWalletRecoveryStopNonceKey
 } from "../src/recoveryStop"
+import {
+  cutSliceWalletRelayBatch,
+  encodeSliceWalletHandleOps,
+  getSliceWalletRelayOperationBatchGas,
+  getSliceWalletRelayOperationSize,
+  readSliceWalletUserOperationEvents
+} from "../src/relay/batch"
+import {
+  dryRunSliceWalletRelayBatch,
+  getSliceWalletRelayBatchGasLimit
+} from "../src/relay/dryRun"
 import { sliceWalletRelayLimits } from "../src/relay/limits"
+import {
+  createSliceWalletRelayNode,
+  readSliceWalletRelayFees
+} from "../src/relay/node"
 import {
   getSliceWalletRelayStoredOperation,
   getSliceWalletRelayStoredStops,
@@ -165,22 +202,34 @@ import {
   getSliceWalletRelayScope,
   planSliceWalletRelay
 } from "../src/relay/plan"
+import {
+  getSliceWalletRelayOperationGas,
+  getSliceWalletRelayQuote
+} from "../src/relay/quote"
 import { simulateSliceWalletRelay } from "../src/relay/simulation"
 import {
   buildSliceWalletRelayTransactions,
   getSliceWalletRelayGasLimit
 } from "../src/relay/transactions"
-import { getSliceWalletRoot } from "../src/rootValidator"
+import {
+  getSliceWalletRoot,
+  getSliceWalletRootDummySignature
+} from "../src/rootValidator"
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
+import { getSliceWalletAccountChangeGas } from "../src/rotation/estimate"
 import {
   adaptSliceWalletReplayableSignature,
+  combineSliceWalletRotationGas,
+  getSliceWalletReplayableEntryPointHash,
   getSliceWalletReplayableOperationHash,
+  getSliceWalletReplayablePrefund,
   getSliceWalletRotationNonceKey,
   toSliceWalletReplayableViemUserOperation
 } from "../src/rotation/operation"
 import { readSliceWalletAccountState } from "../src/rotation/state"
 import { signTestPasskeyApproval } from "../src/test/passkeyApproval"
 import type { SliceWalletDeviceApproval } from "../src/types/device"
+import type { SliceWalletRecoveryCall } from "../src/types/recovery"
 import type {
   SliceWalletRecoveryStop,
   SliceWalletRecoveryStopRequest
@@ -233,6 +282,8 @@ const connect = async (chainId: number, rpcUrl: string) => {
   return {
     chainId,
     client,
+    /** The node as the relayer reads its fees. */
+    node: createSliceWalletRelayNode({ url: rpcUrl }),
     test: createTestClient({ chain, mode: "anvil", transport: http(rpcUrl) }),
     walletOf: (account: typeof sender) =>
       createWalletClient({ account, chain, transport: http(rpcUrl) })
@@ -372,21 +423,30 @@ await chainA.client.waitForTransactionReceipt({
   })
 })
 
-/** The account pays nothing: no ETH and no EntryPoint deposit, anywhere. */
-const expectUnfunded = async (after: string) => {
-  for (const { chainId, client } of chains) {
-    const [balance, deposit] = await Promise.all([
-      client.getBalance({ address: account }),
-      client.readContract({
-        abi: entryPoint09Abi,
-        address: sliceWalletEntryPoint.address,
-        args: [account],
-        functionName: "balanceOf"
-      })
-    ])
+/** What `holder` pays its operations with on a chain: ETH and its deposit. */
+const fundsOn = async ({ client }: Chain, holder: Address) => {
+  const [balance, deposit] = await Promise.all([
+    client.getBalance({ address: holder }),
+    client.readContract({
+      abi: entryPoint09Abi,
+      address: sliceWalletEntryPoint.address,
+      args: [holder],
+      functionName: "balanceOf"
+    })
+  ])
+  return { balance, deposit }
+}
+/**
+ * The account pays nothing: no ETH and no EntryPoint deposit, anywhere.
+ * Every account holds nothing but the three of steps 12 and 13, funded to
+ * pay for their own operations.
+ */
+const expectUnfunded = async (after: string, holder = account) => {
+  for (const chain of chains) {
+    const { balance, deposit } = await fundsOn(chain, holder)
     if (balance !== 0n || deposit !== 0n)
       fail(
-        `after ${after}, the account holds ${balance} wei and a deposit of ${deposit} wei on chain ${chainId}.`
+        `after ${after}, the account holds ${balance} wei and a deposit of ${deposit} wei on chain ${chain.chainId}.`
       )
   }
 }
@@ -436,14 +496,21 @@ type Sent = {
   gasLimit: bigint
   gasUsed: bigint
   kind: string
+  /** What EntryPoint repaid the relayer: its operations' `actualGasCost`. */
+  repaidWei: bigint
   simulatedGas: bigint
 }
 /** Every transaction the relayer sent, for the figures printed at the end. */
 const ledger: (Sent & { chainId: number; relay: string })[] = []
+/** What a transaction's operations repaid, from their `UserOperationEvent`s. */
+const repaidBy = (events: readonly { actualGasCost: bigint }[]) =>
+  events.reduce((sum, { actualGasCost }) => sum + actualGasCost, 0n)
 
 /**
  * One chain's relay, as the Slice API runs it: the request is admitted with
- * no chain read, the chain is read once, the plan is simulated once, and
+ * no chain read, the chain is read once, and an operation the account pays
+ * for is refused when its ETH and deposit there don't cover its prefund
+ * (`account_unfunded`, with the shortfall). The plan is simulated once, and
  * each transaction is sent by the relayer's own account with the gas its
  * simulation used and a quarter more.
  */
@@ -512,6 +579,12 @@ const relay = async (
       ...stops
     ]
   })
+  const state = await readSliceWalletAccountState({
+    account,
+    chainId,
+    client,
+    scope
+  })
   const plan = planSliceWalletRelay({
     sponsored: true,
     account,
@@ -522,15 +595,24 @@ const relay = async (
     operation,
     passkeys: rows,
     row,
-    state: await readSliceWalletAccountState({
-      account,
-      chainId,
-      client,
-      scope
-    }),
+    state,
     stops
   })
   if (plan.status !== "planned") return plan
+  // The account pays: its ETH and deposit there must cover the prefund.
+  for (const step of plan.steps)
+    if (step.kind === "operation" && step.operation.kind === "change") {
+      const prefund = getSliceWalletReplayablePrefund(
+        step.operation.userOperation
+      )
+      const held = (state.funds?.balance ?? 0n) + (state.funds?.deposit ?? 0n)
+      if (held < prefund)
+        return {
+          reason: "account_unfunded",
+          shortfallWei: prefund - held,
+          status: "refused"
+        } as const
+    }
   const transactions = buildSliceWalletRelayTransactions({
     account,
     chainId,
@@ -578,6 +660,7 @@ const relay = async (
       gasLimit,
       gasUsed: receipt.gasUsed,
       kind: transaction.kind,
+      repaidWei: repaidBy(readSliceWalletUserOperationEvents(receipt.logs)),
       simulatedGas
     }
     steps.push(sent)
@@ -886,11 +969,16 @@ await expectNothingSent(async () => {
     "not_this_chains_change",
     "the removal without its burn"
   )
-  expectRefused(
-    await relay("fee", chainB, { operations: [withFee] }),
-    "fee_not_zero",
-    "an operation with a fee"
+  // A change the account pays for, and it holds nothing: the whole prefund
+  // is short, and nothing is simulated.
+  const unfunded = await relay("fee", chainB, { operations: [withFee] })
+  expectRefused(unfunded, "account_unfunded", "an operation with a fee")
+  if (
+    !("shortfallWei" in unfunded) ||
+    unfunded.shortfallWei !==
+      getSliceWalletReplayablePrefund(withFee.userOperation)
   )
+    fail("the shortfall is not the whole prefund of an account with nothing.")
   // A guardian's proposal, on its recovery request's own key.
   const requestKey = getSliceWalletRecoveryNonceKey({
     permissionId: recoveryMethod.permissionId,
@@ -946,7 +1034,7 @@ for (const chain of chains) {
     fail(`chain ${chain.chainId} is ${settled.status} at its target.`)
 }
 console.log(
-  "✓ a removal signed once with no fee reached both chains through the relayer, and chain B again from the stored proof alone; a removed passkey's installation and operation, a change lacking a call the chain needs, an operation with a fee and a recovery proposal were refused with nothing sent"
+  "✓ a removal signed once with no fee reached both chains through the relayer, and chain B again from the stored proof alone; a removed passkey's installation and operation, a change lacking a call the chain needs, an operation with a fee its account can't pay and a recovery proposal were refused with nothing sent"
 )
 
 // 5. The phone removes a second passkey: the account's second target.
@@ -1008,11 +1096,15 @@ console.log(
 
 // 6. The one-prompt stop, on a second account whose chains stand
 // differently. Every helper above acts for it from here on.
+/** Makes the account `by` creates the one every helper acts for. */
+const actFor = async (by: Passkey) => {
+  account = await accountOf(by)
+  creationRow = creationRowOf(by)
+  rows = [{ approvals: [], credential: by.credential, removed: false }]
+  row = null
+}
 const owner = await newPasskey(0xb5)
-account = await accountOf(owner)
-creationRow = creationRowOf(owner)
-rows = [{ approvals: [], credential: owner.credential, removed: false }]
-row = null
+await actFor(owner)
 /** The account's creation on a chain, sent as anyone may send it. */
 const createOn = async (chain: Chain) => {
   const creation =
@@ -1110,7 +1202,7 @@ const expectNonceRefused = async (
       `${what} should be refused for its nonce on chain ${chain.chainId}: ${refusal ?? "it would run"}.`
     )
 }
-/** A zero-fee operation of the account, signed once for every chain. */
+/** An operation of the account, signed once for every chain. */
 const signedBy = async (
   by: Passkey,
   kind: "device" | "root",
@@ -1523,7 +1615,9 @@ await expectNothingSent(async () => {
           }) << 64n
       })
     ],
-    ["fee_not_zero", "a stop with a fee", await widened({ maxFeePerGas: 1n })],
+    // A fee is a change's alone: on a stop's key it is no kind the relayer
+    // sends, before anyone asks whether the account could pay it.
+    ["not_admitted", "a stop with a fee", await widened({ maxFeePerGas: 1n })],
     [
       "signer_removed",
       "a stop of a removed passkey",
@@ -1549,24 +1643,287 @@ console.log(
   "✓ three burns, a cancel beside the burns, a nonce key that is not the request's, a fee and a removed passkey's stop were refused with nothing sent"
 )
 
-// 12. What each transaction took and cost the relayer.
+// 12. Accounts that pay for their own operations: the only ones funded.
+/** The relayer's fees on a chain now, read as it reads them. */
+const feesOn = async ({ chainId, node }: Chain) => {
+  const priced = await readSliceWalletRelayFees(node, chainId)
+  return priced.status === "priced"
+    ? priced
+    : fail(`chain ${chainId}'s fees can't be read.`)
+}
+/**
+ * Makes the account `by` creates the one every helper acts for, created on
+ * both chains and funded there: its recovery method.
+ */
+const payerOf = async (by: Passkey) => {
+  await actFor(by)
+  const [recovery] = await Promise.all(
+    chains.map(async (chain) => {
+      const creation = await createOn(chain)
+      await chain.test.setBalance({
+        address: account,
+        value: parseEther("0.01")
+      })
+      return creation.recovery
+    })
+  )
+  return recovery ?? fail("the payer's account has no recovery.")
+}
+/**
+ * A change of `calls` the account pays for, on the main passkey's change key
+ * at `sequence`, priced as Slice ID prices one: each chain's quote from the
+ * relayer's reads of it, the fixed budgets of a change of that many calls
+ * with Slice's margin, and each field the most either chain asks. One
+ * signature for both.
+ */
+const paidChangeOf = async (
+  by: Passkey,
+  calls: readonly SliceWalletRecoveryCall[],
+  sequence: bigint
+) => {
+  const callData = encodeKernelCalls(calls)
+  const gas = combineSliceWalletRotationGas(
+    await Promise.all(
+      chains.map(async (chain) => {
+        const { chainId } = chain
+        const priced = await feesOn(chain)
+        const quote =
+          getSliceWalletRelayQuote({
+            baseFeePerGas: priced.baseFeePerGas,
+            chainId,
+            // Anvil charges nothing for a transaction's data, whatever chain
+            // id it serves, and holds no oracle to ask.
+            dataFeePerByteWei: 0n,
+            maxPriorityFeePerGas: priced.tip
+          }) ?? fail(`chain ${chainId} has no quote.`)
+        return getSliceWalletRelayOperationGas({
+          ...getSliceWalletAccountChangeGas({
+            callCount: calls.length,
+            chainId
+          }),
+          chainId,
+          quote,
+          size: getSliceWalletRelayOperationSize({
+            callData,
+            signature: getSliceWalletRootDummySignature(chainId)
+          })
+        })
+      })
+    )
+  )
+  return asOperation({
+    signer: {
+      ...by.credential,
+      configuration: await rootConfigurationOf(by),
+      kind: "root"
+    },
+    userOperation: await signedBy(by, "root", {
+      ...gas,
+      callData,
+      nonce: (changeKey << 64n) | sequence,
+      sender: account,
+      signature: "0x"
+    })
+  })
+}
+
+// The stop of a request the account pays for: its two burns, as a change.
+const payer = await newPasskey(0xc5)
+const payerRequest = {
+  permissionId: (await payerOf(payer)).permissionId,
+  requestKey: 0x5ce1n
+}
+const paidStop = await paidChangeOf(
+  payer,
+  buildRecoveryRequestBurnCalls(payerRequest),
+  0n
+)
+for (const chain of chains) {
+  const { chainId } = chain
+  const relayerBalance = () =>
+    chain.client.getBalance({ address: sender.address })
+  const [held, relayerHeld] = await Promise.all([
+    fundsOn(chain, account),
+    relayerBalance()
+  ])
+  const relayed = await relay("paid stop", chain, { operations: [paidStop] })
+  expectSettled(relayed, "operation", `the paid stop on chain ${chainId}`)
+  const sent =
+    (relayed.status === "settled" ? relayed.steps[0] : undefined) ??
+    fail("no transaction.")
+  const [left, relayerLeft] = await Promise.all([
+    fundsOn(chain, account),
+    relayerBalance()
+  ])
+  // EntryPoint took the prefund and refunded what the operation didn't use.
+  const paid = held.balance + held.deposit - (left.balance + left.deposit)
+  if (sent.repaidWei === 0n || paid !== sent.repaidWei)
+    fail(
+      `on chain ${chainId} the account paid ${paid} wei, not its operation's actualGasCost of ${sent.repaidWei}.`
+    )
+  // The relayer paid for the transaction, and EntryPoint repaid it.
+  if (
+    relayerLeft - relayerHeld !== sent.repaidWei - sent.costWei ||
+    relayerLeft < relayerHeld
+  )
+    fail(
+      `on chain ${chainId} the relayer went from ${relayerHeld} to ${relayerLeft} wei, paying ${sent.costWei} and repaid ${sent.repaidWei}.`
+    )
+}
+await expectSequences(
+  "the paid stop's request key",
+  getSliceWalletRecoveryNonceKey(payerRequest),
+  [2n, 2n]
+)
+console.log(
+  "✓ a stop the account pays for, priced from each chain's quote and the fixed budgets of its two calls and signed once, ran on both chains: each took exactly its actualGasCost from the account's ETH and deposit, and EntryPoint repaid the relayer at least what it paid"
+)
+
+// 13. One batch on each chain, cut and run before it is sent as the
+// relayer runs its queue: two payers' next stops, and between them a third
+// payer's change whose call reverts.
+const payerNext = await paidChangeOf(
+  payer,
+  buildRecoveryRequestBurnCalls({ ...payerRequest, requestKey: 0x5ce2n }),
+  1n
+)
+const other = await newPasskey(0xc6)
+const otherStop = await paidChangeOf(
+  other,
+  buildRecoveryRequestBurnCalls({
+    permissionId: (await payerOf(other)).permissionId,
+    requestKey: 0x5ce1n
+  }),
+  0n
+)
+// The cancel of a proposal no chain holds for the account: TimelockPolicy
+// reverts it, and EntryPoint would still charge the account.
+const third = await newPasskey(0xc7)
+const thirdRecovery = await payerOf(third)
+const revertingChange = await paidChangeOf(
+  third,
+  [
+    buildRecoveryCancelCall({
+      account,
+      callData: secondAttempt.execution.callData,
+      nonce: secondAttempt.execution.nonce,
+      permissionId: thirdRecovery.permissionId
+    })
+  ],
+  0n
+)
+for (const chain of chains) {
+  const { chainId, client } = chain
+  const priced = await feesOn(chain)
+  const queue = [payerNext, revertingChange, otherStop].map(
+    ({ userOperation }) => ({
+      account: userOperation.sender,
+      gas: getSliceWalletRelayOperationBatchGas(userOperation),
+      hash: getSliceWalletReplayableEntryPointHash({ chainId, userOperation }),
+      ready: true,
+      repaid: true,
+      userOperation
+    })
+  )
+  const cut = cutSliceWalletRelayBatch({
+    chainId,
+    maxFeePerGas: priced.fees.maxFeePerGas,
+    queue
+  })
+  const batch = queue.filter(({ hash }) => cut.includes(hash))
+  if (batch.length !== queue.length)
+    fail(`chain ${chainId}'s batch was cut without an operation.`)
+  const run = await dryRunSliceWalletRelayBatch({
+    beneficiary: sender.address,
+    chainId,
+    client,
+    operations: batch,
+    price: { baseFeePerGas: priced.baseFeePerGas, ...priced.fees }
+  })
+  const [dropped, ...more] = run.dropped
+  if (
+    dropped?.operation !== queue[1] ||
+    dropped.refusal.reason !== "calls_reverted" ||
+    more.length > 0
+  )
+    fail(
+      `chain ${chainId}'s dry run should leave out the reverting change alone, and left out ${run.dropped.map(({ refusal }) => refusal.reason).join(", ") || "nothing"}.`
+    )
+  const kept = run.kept.map(({ operation }) => operation.userOperation)
+  if (
+    kept.length !== 2 ||
+    kept[0] !== payerNext.userOperation ||
+    kept[1] !== otherStop.userOperation ||
+    run.worth?.covered !== true
+  )
+    fail(`chain ${chainId}'s dry run kept another batch than the two stops.`)
+  const data = encodeSliceWalletHandleOps({
+    beneficiary: sender.address,
+    chainId,
+    userOperations: kept
+  })
+  if (data !== run.data) fail("the batch sent is not the one its dry run ran.")
+  const gasLimit = getSliceWalletRelayBatchGasLimit(kept)
+  const thirdHeld = await fundsOn(chain, revertingChange.userOperation.sender)
+  const receipt = await client.waitForTransactionReceipt({
+    hash: await chain.walletOf(sender).sendTransaction({
+      data,
+      gas: gasLimit,
+      ...priced.fees,
+      to: sliceWalletEntryPoint.address,
+      value: 0n
+    })
+  })
+  const events = readSliceWalletUserOperationEvents(receipt.logs)
+  const ran = events
+    .filter(({ success }) => success)
+    .map(({ sender: from }) => from.toLowerCase())
+  if (
+    receipt.status !== "success" ||
+    ran.join() !== kept.map(({ sender: from }) => from.toLowerCase()).join()
+  )
+    fail(`chain ${chainId}'s batch did not run both stops in one transaction.`)
+  const thirdLeft = await fundsOn(chain, revertingChange.userOperation.sender)
+  if (
+    thirdLeft.balance !== thirdHeld.balance ||
+    thirdLeft.deposit !== thirdHeld.deposit
+  )
+    fail(`on chain ${chainId} the change left out cost its account.`)
+  const sent = {
+    costWei: receipt.gasUsed * receipt.effectiveGasPrice,
+    gasLimit,
+    gasUsed: receipt.gasUsed,
+    kind: "batch",
+    repaidWei: repaidBy(events),
+    simulatedGas: run.gasUsed
+  }
+  if (sent.repaidWei < sent.costWei)
+    fail(`chain ${chainId}'s batch repaid the relayer less than it cost.`)
+  ledger.push({ ...sent, chainId, relay: "two payers' stops" })
+}
+console.log(
+  "✓ two accounts' stops went in one handleOps on each chain, cut and run first as the relayer runs its queue: the dry run left out a change whose call reverts, which cost its account nothing, and the batch repaid the relayer at least what it cost"
+)
+
+// 14. What each transaction took and cost the relayer, and what EntryPoint
+// repaid it.
 const wide = (value: bigint | number | string, width: number) =>
   String(value).padStart(width)
 console.log(
-  `\n${"relay".padEnd(24)}${"chain".padStart(7)}  ${"step".padEnd(10)}${wide("simulated", 11)}${wide("limit", 11)}${wide("used", 11)}${wide("cost (wei)", 20)}`
+  `\n${"relay".padEnd(24)}${"chain".padStart(7)}  ${"step".padEnd(10)}${wide("simulated", 11)}${wide("limit", 11)}${wide("used", 11)}${wide("cost (wei)", 20)}${wide("repaid (wei)", 20)}`
 )
 for (const entry of ledger)
   console.log(
-    `${entry.relay.padEnd(24)}${wide(entry.chainId, 7)}  ${entry.kind.padEnd(10)}${wide(entry.simulatedGas, 11)}${wide(entry.gasLimit, 11)}${wide(entry.gasUsed, 11)}${wide(entry.costWei, 20)}`
+    `${entry.relay.padEnd(24)}${wide(entry.chainId, 7)}  ${entry.kind.padEnd(10)}${wide(entry.simulatedGas, 11)}${wide(entry.gasLimit, 11)}${wide(entry.gasUsed, 11)}${wide(entry.costWei, 20)}${wide(entry.repaidWei, 20)}`
   )
-for (const { chainId } of chains)
+for (const { chainId } of chains) {
+  const entries = ledger.filter((entry) => entry.chainId === chainId)
+  const sum = (field: "costWei" | "repaidWei") =>
+    entries.reduce((total, entry) => total + entry[field], 0n)
   console.log(
-    `chain ${chainId}: ${ledger
-      .filter((entry) => entry.chainId === chainId)
-      .reduce((sum, { costWei }) => sum + costWei, 0n)} wei over ${
-      ledger.filter((entry) => entry.chainId === chainId).length
-    } transactions`
+    `chain ${chainId}: ${sum("costWei")} wei over ${entries.length} transactions, ${sum("repaidWei")} wei repaid`
   )
+}
 /** The most gas each kind of transaction used, for the relay's limits. */
 const most = (kind: string) =>
   ledger
