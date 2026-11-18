@@ -1,8 +1,8 @@
 import {
   type Address,
-  createNonceManager,
   getAddress,
   type Hex,
+  type NonceManager,
   type SignableMessage,
   type TypedDataDefinition
 } from "viem"
@@ -41,6 +41,21 @@ import {
   signKernelPermissionTypedData,
   signKernelTypedData
 } from "./signatures"
+
+/**
+ * viem's smart account asks its nonce key manager for a key on every
+ * `getNonce` called without one. Kernel's key names the validation, so that
+ * key is always 0 and `getNonce` picks the root's or the permission's own.
+ * viem's `createNonceManager` can't stand in: it hands out one more than the
+ * key it last handed out, 0 included, so an account's second operation would
+ * land on key 1 and Kernel would validate it as the root.
+ */
+const kernelNonceKeyManager: NonceManager = {
+  consume: async () => 0,
+  get: async () => 0,
+  increment: () => {},
+  reset: () => {}
+}
 
 const getEffectiveChainId = async (client: SliceKernelClient) =>
   client.chain?.id ?? getAction(client, getChainId, "getChainId")({})
@@ -267,9 +282,7 @@ export const createKernelV4Account = async ({
         signature
       })
     },
-    nonceKeyManager: createNonceManager({
-      source: { get: () => 0, set: () => {} }
-    }),
+    nonceKeyManager: kernelNonceKeyManager,
     sign,
     signMessage,
     signTypedData: (source) => signTypedData(source as TypedDataDefinition),

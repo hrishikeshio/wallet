@@ -33,9 +33,11 @@ import {
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
   getKernelReplayableRootNonceKey,
+  getKernelRootNonceKey,
   getKernelValidatorNonceKey,
   kernelAccountAbi,
   kernelEntryPoint,
+  kernelEntryPointNonceAbi,
   kernelModuleType
 } from "../protocol/kernel"
 import { createKernelV4Account } from "./account"
@@ -208,6 +210,68 @@ describe("internal Kernel v4 adapter", () => {
       validationType: 1,
       validator: validatorAddress
     })
+  })
+
+  test("reads the root's and the permission's own nonce key for every operation", async () => {
+    const askedKeys: bigint[] = []
+    const nonceClient = createPublicClient({
+      chain: base,
+      transport: custom({
+        async request({ method, params }) {
+          const [call] = params as [{ data: Hex; to: Hex }]
+          if (
+            method !== "eth_call" ||
+            call.to.toLowerCase() !== kernelEntryPoint.address.toLowerCase()
+          ) {
+            throw new Error(`Unexpected adapter test RPC request: ${method}`)
+          }
+          const { args } = decodeFunctionData({
+            abi: kernelEntryPointNonceAbi,
+            data: call.data
+          })
+          askedKeys.push(args[1])
+          return encodeAbiParameters([{ type: "uint256" }], [args[1] << 64n])
+        }
+      })
+    })
+    const permissionSigner = privateKeyToAccount(`0x${"77".repeat(32)}`)
+    const permission = {
+      id: "0x12345678",
+      policies: [],
+      signer: {
+        account: permissionSigner,
+        address: permissionSigner.address,
+        data: "0x",
+        stubSignature: "0x1234"
+      }
+    } as const satisfies SliceKernelPermission
+    const accountParameters = {
+      address: accountAddress,
+      client: nonceClient,
+      factory: sliceWalletKernelAddresses.factory,
+      implementation: sliceWalletKernelAddresses.implementation,
+      rootValidator: createValidator(),
+      staker: null
+    } as const
+    const rootAccount = await createKernelV4Account(accountParameters)
+    const permissionAccount = await createKernelV4Account({
+      ...accountParameters,
+      permission,
+      permissionPreinstalled: true
+    })
+
+    for (const account of [rootAccount, permissionAccount]) {
+      await account.getNonce()
+      await account.getNonce()
+    }
+    const rootKey = getKernelRootNonceKey()
+    const permissionKey = getKernelPermissionNonceKey({
+      permissionId: permission.id
+    })
+    expect(askedKeys).toEqual([rootKey, rootKey, permissionKey, permissionKey])
+    // A key the caller names is the one asked.
+    await rootAccount.getNonce({ key: 7n })
+    expect(askedKeys.at(-1)).toBe(7n)
   })
 
   test("installs policies before the signer and uninstalls them LIFO", () => {
