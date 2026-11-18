@@ -57,7 +57,9 @@ export const createSliceWalletAccountBundler = ({
           chain,
           client,
           paymaster: createPaymasterClient({
-            transport: transportForUrl(paymasterUrl)
+            // A refusal is the answer: asking again changes nothing.
+            transport: (parameters) =>
+              transportForUrl(paymasterUrl)({ ...parameters, retryCount: 0 })
           }),
           ...(paymasterService?.context === undefined
             ? {}

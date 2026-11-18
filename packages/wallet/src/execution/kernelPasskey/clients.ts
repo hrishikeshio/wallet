@@ -79,7 +79,8 @@ export const createDefaultSliceKernelPasskeyBundlerClient: CreateSliceKernelPass
 export const createDefaultSliceKernelPasskeyPaymasterClient: CreateSliceKernelPasskeyPaymasterClient =
   ({ paymasterUrl }) => {
     const paymasterClient = createPaymasterClient({
-      transport: http(paymasterUrl)
+      // A refusal is the answer: asking again changes nothing.
+      transport: http(paymasterUrl, { retryCount: 0 })
     })
 
     return {
