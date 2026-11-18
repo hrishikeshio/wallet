@@ -1,6 +1,7 @@
 import type {
   CreateSliceWalletCheckoutSignerParameters,
   SliceWalletCheckoutPrepared,
+  SliceWalletCheckoutUpkeep,
   SliceWalletSignedCheckout
 } from "../types"
 import { toSliceWalletCeremonyError } from "../userRejectedRequest"
@@ -39,7 +40,10 @@ export const signSliceWalletCheckout = async ({
   window
 }: CreateSliceWalletCheckoutSignerParameters): Promise<SliceWalletSignedCheckout> => {
   const nonce = createSliceWalletCeremonyNonce(window)
-  const run = async (mode: "iframe" | "popup") => {
+  const run = async (
+    mode: "iframe" | "popup",
+    offer: typeof fasterCheckout = fasterCheckout
+  ) => {
     // Only a frame mounted in the app's own page is the embedded checkout
     // frame. Without one, the iframe is Slice ID's hosted dialog, which stays
     // hidden until Slice ID reveals it: a trusted checkout it approves without
@@ -54,7 +58,7 @@ export const signSliceWalletCheckout = async ({
       })),
       chainId,
       expiresAt,
-      ...(fasterCheckout === undefined ? {} : { fasterCheckout }),
+      ...(offer === undefined ? {} : { fasterCheckout: offer }),
       nonce,
       ...(replaces === undefined ? {} : { replaces }),
       ...(checkoutFrame ? { surface: "checkout_frame" } : {}),
@@ -80,6 +84,7 @@ export const signSliceWalletCheckout = async ({
     // signature must be the last one's.
     let prepared: SliceWalletSignedCheckout["userOperation"] | null = null
     let checkoutSession: SliceWalletCheckoutPrepared["checkoutSession"]
+    let upkeep: SliceWalletCheckoutUpkeep = {}
     let validUntil: SliceWalletCheckoutPrepared["validUntil"]
     port.postMessage(request)
     const response = await waitForSliceWalletCeremonyMessage({
@@ -99,13 +104,23 @@ export const signSliceWalletCheckout = async ({
           const message = parseSliceWalletCheckoutPrepared(value)
           if (message.nonce !== nonce)
             throw new Error("Checkout preparation nonce does not match.")
+          const signedBy = {
+            ...(message.accountCalls === undefined
+              ? {}
+              : { accountCalls: message.accountCalls }),
+            ...(message.devicePasskey === undefined
+              ? {}
+              : { devicePasskey: message.devicePasskey })
+          }
           assertSliceWalletPreparedCheckout(
             request,
             message.userOperation,
-            message.checkoutSession
+            message.checkoutSession,
+            signedBy
           )
           prepared = message.userOperation
           checkoutSession = message.checkoutSession
+          upkeep = signedBy
           validUntil = message.validUntil
           return true
         }
@@ -129,7 +144,8 @@ export const signSliceWalletCheckout = async ({
     const hash = assertSliceWalletPreparedCheckout(
       request,
       prepared,
-      checkoutSession
+      checkoutSession,
+      upkeep
     )
     if (response.hash.toLowerCase() !== hash.toLowerCase())
       throw new Error("Slice ID signed a different checkout.")
@@ -144,11 +160,29 @@ export const signSliceWalletCheckout = async ({
     return await runSliceWalletCeremonyAttempt(() => run("iframe"))
   } catch (error) {
     if (!(error instanceof SliceWalletUserGestureRequiredError)) throw error
+    const { reason } = error
     return requireSliceWalletPopupGesture({
       broker: ceremonyBroker,
       kind: "root_sign",
-      reason: error.reason,
-      resume: () => runSliceWalletCeremonyAttempt(() => run("popup"))
+      reason,
+      resume: () =>
+        runSliceWalletCeremonyAttempt(() => run("popup")).catch(
+          (popupError: unknown) => {
+            // A frame that can't store a key asks for Slice ID's window for
+            // Faster checkout. Where that window can't open, the frame pays
+            // with the passkey, offering no Faster checkout and no error.
+            if (
+              fasterCheckout !== undefined &&
+              reason === "capability_unsupported" &&
+              popupError instanceof SliceWalletUserGestureRequiredError &&
+              popupError.reason === "popup_blocked"
+            )
+              return runSliceWalletCeremonyAttempt(() =>
+                run("iframe", undefined)
+              )
+            throw popupError
+          }
+        )
     })
   }
 }

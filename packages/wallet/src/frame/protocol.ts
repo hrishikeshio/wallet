@@ -9,6 +9,7 @@ import {
 } from "viem"
 import {
   parseSliceWalletCheckoutLimits,
+  parseSliceWalletCheckoutTermsHash,
   parseSliceWalletCheckoutTermsSalt,
   parseSliceWalletCheckoutTermsVersion
 } from "../protocol/execution/checkoutLimits"
@@ -108,22 +109,38 @@ export const parseSliceWalletCheckoutGrant = (
   const input = record(value, "Checkout grant")
   assertKeys(
     input,
-    ["allowanceUsdMicros", "coSignerAddress"],
-    ["limits", "termsSalt", "termsVersion"]
+    ["coSignerAddress"],
+    ["allowanceUsdMicros", "limits", "termsHash", "termsSalt", "termsVersion"]
   )
-  const allowanceUsdMicros = stringValue(
-    input.allowanceUsdMicros,
-    "Checkout allowance"
-  )
-  if (!/^\d+$/.test(allowanceUsdMicros) || BigInt(allowanceUsdMicros) <= 0n) {
-    throw new Error("Checkout allowance must be a positive integer.")
-  }
   const coSignerAddress = addressValue(
     input.coSignerAddress,
     "Checkout co-signer"
   )
   if (isAddressEqual(coSignerAddress, zeroAddress)) {
     throw new Error("Checkout co-signer cannot be the zero address.")
+  }
+  // A browser's key made under the account's held terms knows them by
+  // their version and hash alone.
+  if (input.termsHash !== undefined) {
+    if (
+      input.allowanceUsdMicros !== undefined ||
+      input.limits !== undefined ||
+      input.termsSalt !== undefined ||
+      input.termsVersion === undefined
+    )
+      throw new Error("A terms commitment is a version and a hash alone.")
+    return {
+      coSignerAddress,
+      termsHash: parseSliceWalletCheckoutTermsHash(input.termsHash),
+      termsVersion: parseSliceWalletCheckoutTermsVersion(input.termsVersion)
+    }
+  }
+  const allowanceUsdMicros = stringValue(
+    input.allowanceUsdMicros,
+    "Checkout allowance"
+  )
+  if (!/^\d+$/.test(allowanceUsdMicros) || BigInt(allowanceUsdMicros) <= 0n) {
+    throw new Error("Checkout allowance must be a positive integer.")
   }
   if (
     (input.termsVersion === undefined) !== (input.termsSalt === undefined) ||
@@ -336,31 +353,6 @@ export const parseSliceWalletFrameRequest = (
       params: {
         ...(checkout === undefined ? {} : { checkout }),
         policy
-      },
-      version: 1
-    }
-  }
-  if (method === "updatePendingCheckoutLimits") {
-    assertKeys(params, ["session", "limits"], ["termsSalt", "termsVersion"])
-    if (
-      (params.termsVersion === undefined) !==
-      (params.termsSalt === undefined)
-    )
-      throw new Error("Checkout terms come with their version and salt.")
-    return {
-      id,
-      method,
-      params: {
-        session: parseSessionKey(params.session),
-        limits: parseSliceWalletCheckoutLimits(params.limits),
-        ...(params.termsVersion === undefined
-          ? {}
-          : {
-              termsSalt: parseSliceWalletCheckoutTermsSalt(params.termsSalt),
-              termsVersion: parseSliceWalletCheckoutTermsVersion(
-                params.termsVersion
-              )
-            })
       },
       version: 1
     }

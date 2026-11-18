@@ -7,11 +7,6 @@ import {
   stringToBytes
 } from "viem"
 import { getSliceWalletGrantRevocationProofMessage } from "../appAccountCalls"
-import {
-  checkoutBridgeRequestId,
-  isSliceWalletBridgeCheckoutLimitsRequest,
-  parseSliceWalletBridgeCheckoutLimitsRequest
-} from "../ceremony/bridgeCheckout"
 import { parseSliceWalletFrameSession } from "../ceremony/protocol"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
@@ -21,8 +16,7 @@ import {
 import {
   assertSliceCheckoutPolicyDescriptor,
   assertSliceStoreManagementPolicyDescriptor,
-  isSliceWalletCheckoutLimitUpdate,
-  withSliceWalletCheckoutLimits
+  sliceWalletCheckoutKeyRenewalSec
 } from "../protocol/execution"
 import {
   maximumBrowserGenericGrantTtlSec,
@@ -40,7 +34,6 @@ import {
 import { signSliceWalletScopedUserOperation } from "../scopedSigning"
 import type {
   SliceWalletBridgeChallenge,
-  SliceWalletBridgeCheckoutLimitsResponse,
   SliceWalletBridgeGrantProofRequest,
   SliceWalletBridgeGrantProofResponse,
   SliceWalletBridgeRecord,
@@ -407,39 +400,6 @@ export const attachSliceWalletSignerFrame = ({
     return { ...pending, session }
   }
 
-  const updatePendingCheckoutLimits = async (
-    origin: string,
-    params: Extract<
-      SliceWalletFrameRequest,
-      { method: "updatePendingCheckoutLimits" }
-    >["params"],
-    expected?: SliceWalletFrameSession
-  ) => {
-    const stored = await sessionStore.getPending(origin, params.session)
-    if (
-      stored === null ||
-      stored.session.grantKind !== "checkout" ||
-      stored.session.checkout === undefined
-    )
-      throw new Error("Pending checkout session is unavailable.")
-    if (stored.session.expiresAt <= now())
-      throw new Error("Pending checkout session has expired.")
-    const session = withSliceWalletCheckoutLimits(
-      { ...stored.session, checkout: stored.session.checkout },
-      params.limits,
-      params.termsVersion === undefined ? undefined : params
-    )
-    if (
-      expected !== undefined &&
-      !isSliceWalletCheckoutLimitUpdate(session, expected)
-    )
-      throw new Error(
-        "The pending checkout key or policy changed. Review the new request."
-      )
-    await sessionStore.putPending({ ...stored, session })
-    return session
-  }
-
   const handleRequest = async (request: SliceWalletFrameRequest) => {
     if (parentOrigin === null) throw new Error("Wallet frame is not connected.")
     const grantKind = requestGrantKind(request)
@@ -492,8 +452,6 @@ export const attachSliceWalletSignerFrame = ({
       onSessionCreated?.(session, parentOrigin)
       return session
     }
-    if (request.method === "updatePendingCheckoutLimits")
-      return updatePendingCheckoutLimits(parentOrigin, request.params)
     if (request.method === "getSession") {
       return (
         (await sessionStore.get(parentOrigin, request.params))?.session ?? null
@@ -511,11 +469,13 @@ export const attachSliceWalletSignerFrame = ({
       const record = await sessionStore.get(parentOrigin, request.params)
       const walletPermissionId = record?.checkoutKey?.walletPermissionId
       // Live, registered and finalized: a key whose install the API hasn't
-      // activated yet is finished by Slice ID's next checkout.
+      // activated yet is finished by Slice ID's next checkout, and one in
+      // its renewal window pays there too, whose passkey payment installs
+      // the browser's next key.
       return record === null ||
         walletPermissionId === undefined ||
         record.checkoutKey?.install !== undefined ||
-        record.session.expiresAt <= now()
+        record.session.expiresAt <= now() + sliceWalletCheckoutKeyRenewalSec
         ? null
         : { session: record.session, walletPermissionId }
     }
@@ -828,18 +788,15 @@ export const attachSliceWalletSignerFrame = ({
     }
 
     if (!isBridgeChallenge(event.data)) return
-    if (
-      event.data.grantKind === "checkout" &&
-      !reachesCheckoutKeys(bridgedParentOrigin)
-    )
-      return
+    // No grant bridges a checkout key: Slice ID's checkout makes it.
+    if (event.data.grantKind === "checkout") return
 
     const pendingBridgeSession = await sessionStore.getPending(
       bridgedParentOrigin,
       event.data
     )
     if (pendingBridgeSession === null) return
-    let session = pendingBridgeSession
+    const session = pendingBridgeSession
     const port = event.ports[0]
     const record: SliceWalletBridgeRecord = {
       nonce: event.data.nonce,
@@ -855,56 +812,12 @@ export const attachSliceWalletSignerFrame = ({
       port.close()
     }
     const timeout = setTimeout(close, 5 * 60_000)
-    // Messages are handled one at a time so a limits update in flight never drops the next request.
+    // Messages are handled one at a time so a request in flight never drops the next one.
     let handling = Promise.resolve()
     const handleMessage = async (
       messageEvent: MessageEvent<SliceWalletProtocolValue>
     ) => {
       if (closed) return
-      if (isSliceWalletBridgeCheckoutLimitsRequest(messageEvent.data)) {
-        const requestId = checkoutBridgeRequestId(messageEvent.data)
-        if (requestId === null) {
-          close()
-          return
-        }
-        let response: SliceWalletBridgeCheckoutLimitsResponse
-        try {
-          const request = parseSliceWalletBridgeCheckoutLimitsRequest(
-            messageEvent.data
-          )
-          if (
-            request.session.account.toLowerCase() !==
-              session.session.account.toLowerCase() ||
-            request.session.chainId !== session.session.chainId ||
-            session.session.grantKind !== "checkout"
-          )
-            throw new Error("Checkout limits do not match this bridge.")
-          const updated = await updatePendingCheckoutLimits(
-            bridgedParentOrigin,
-            request,
-            session.session
-          )
-          session = { ...session, session: updated }
-          response = {
-            requestId,
-            session: updated,
-            type: "slice-wallet:bridge-checkout-limits",
-            version: 1
-          }
-        } catch (error) {
-          response = {
-            requestId,
-            error:
-              error instanceof Error
-                ? error.message
-                : "Checkout limits update failed.",
-            type: "slice-wallet:bridge-error",
-            version: 1
-          }
-        }
-        if (!closed) port.postMessage(response)
-        return
-      }
       let response:
         | SliceWalletBridgeGrantProofResponse
         | SliceWalletBridgeRegistrationProofResponse

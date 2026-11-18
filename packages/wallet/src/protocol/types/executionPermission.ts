@@ -21,12 +21,14 @@ export type WalletExecutionPermissionPolicy = {
   coSignerAddress?: string
   /**
    * A browser's checkout key: the terms its install committed to, `limits`
-   * at `termsVersion` with `termsSalt`. They rebuild its install and set no
-   * budget: the account's terms do.
+   * at `termsVersion` with `termsSalt`, or the held terms' `termsHash` at
+   * `termsVersion`. They rebuild its install and set no budget: the
+   * account's terms do.
    */
   limits?: SliceWalletCheckoutLimits
   termsVersion?: number
   termsSalt?: Hex
+  termsHash?: Hex
   checkoutInstall?: { userOperationHash: Hex; grantNonce: Hex }
   /**
    * The account installed the permission with its own operation, a device

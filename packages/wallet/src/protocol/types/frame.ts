@@ -28,16 +28,25 @@ export type SliceWalletCheckoutTerms = SliceWalletCheckoutLimits & {
   version: number
 }
 
+/**
+ * A checkout key's spending authority, in one of three forms:
+ *
+ * - a connection's key: its own `allowanceUsdMicros`, and no terms;
+ * - a browser's key that authorizes new terms of the account: `limits` at
+ *   `termsVersion` with `termsSalt`, and the allowance they set;
+ * - a browser's key that commits to the terms the account already holds,
+ *   known only by their version and salted hash (`termsVersion` and
+ *   `termsHash`): no amounts and no allowance.
+ *
+ * A browser key's install commits to its terms' hash either way
+ * (`getSliceWalletCheckoutGrantTermsHash`).
+ */
 export type SliceWalletCheckoutGrant = {
   limits?: SliceWalletCheckoutLimits
-  /**
-   * With `limits`, the version and salt of the account's terms the key's
-   * install commits to (`hashSliceWalletCheckoutTerms`). A key with no
-   * limits, a connection's, has its own allowance and no terms.
-   */
   termsVersion?: number
   termsSalt?: Hex
-  allowanceUsdMicros: string
+  termsHash?: Hex
+  allowanceUsdMicros?: string
   coSignerAddress: Address
 }
 
@@ -82,6 +91,8 @@ export type SliceWalletPermissionAuthorization = {
    * approval.
    */
   installUserOperationHash?: Hex
+  /** A browser's checkout key: a short label of the browser that holds it. */
+  deviceLabel?: string
   rootCredential: {
     credentialIdHash: Hex
     publicKey: Hex

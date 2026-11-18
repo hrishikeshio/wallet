@@ -25,6 +25,42 @@ import {
   userOperationValue
 } from "./validation"
 
+const checkoutCallValue = (value: SliceWalletProtocolValue) => {
+  const call = record(value, "Checkout call")
+  assertKeys(call, ["to", "data", "value"])
+  if (
+    typeof call.value !== "bigint" ||
+    call.value < 0n ||
+    call.value >= 1n << 256n
+  )
+    throw new Error("Checkout call value is invalid.")
+  const data = hexValue(call.data, "Checkout calldata")
+  if (data.length % 2 !== 0 || data.length > 131_074)
+    throw new Error("Checkout calldata has an invalid length.")
+  return {
+    to: addressValue(call.to, "Checkout destination"),
+    data,
+    value: call.value
+  }
+}
+
+/** The account's upkeep around a passkey's payment: at most 64 calls in all. */
+const accountCallsValue = (value: SliceWalletProtocolValue) => {
+  const input = record(value, "Account calls")
+  assertKeys(input, ["after", "before"])
+  if (
+    !Array.isArray(input.after) ||
+    !Array.isArray(input.before) ||
+    input.after.length + input.before.length === 0 ||
+    input.after.length + input.before.length > 64
+  )
+    throw new Error("Account calls are invalid.")
+  return {
+    after: input.after.map(checkoutCallValue),
+    before: input.before.map(checkoutCallValue)
+  }
+}
+
 export const parseSliceWalletCheckoutRequest = (
   value: SliceWalletProtocolValue
 ): SliceWalletCheckoutRequest => {
@@ -49,24 +85,7 @@ export const parseSliceWalletCheckoutRequest = (
     input.calls.length > 64
   )
     throw new Error("Checkout calls are invalid.")
-  const calls = input.calls.map((value) => {
-    const call = record(value, "Checkout call")
-    assertKeys(call, ["to", "data", "value"])
-    if (
-      typeof call.value !== "bigint" ||
-      call.value < 0n ||
-      call.value >= 1n << 256n
-    )
-      throw new Error("Checkout call value is invalid.")
-    const data = hexValue(call.data, "Checkout calldata")
-    if (data.length % 2 !== 0 || data.length > 131_074)
-      throw new Error("Checkout calldata has an invalid length.")
-    return {
-      to: addressValue(call.to, "Checkout destination"),
-      data,
-      value: call.value
-    }
-  })
+  const calls = input.calls.map(checkoutCallValue)
   // A permission install only ever comes from the reviewed faster-checkout offer, never from the app's calls.
   const intent = getSliceCheckoutSpendIntent(calls, chainId, account)
   if (!intent || intent.permissionInstall !== undefined)
@@ -142,7 +161,7 @@ export const parseSliceWalletCheckoutPrepared = (
   assertKeys(
     input,
     ["nonce", "type", "userOperation", "version"],
-    ["checkoutSession", "validUntil"]
+    ["accountCalls", "checkoutSession", "devicePasskey", "validUntil"]
   )
   if (input.type !== "slice-wallet:checkout-prepared" || input.version !== 1)
     throw new Error("Prepared checkout is invalid.")
@@ -150,13 +169,30 @@ export const parseSliceWalletCheckoutPrepared = (
     input.validUntil === undefined
       ? undefined
       : integerValue(input.validUntil, "Prepared checkout validity")
+  // A keyed payment pays the reviewed calls alone: no install, no upkeep,
+  // and no passkey.
   if (
     validUntil !== undefined &&
-    (validUntil <= 0 || input.checkoutSession !== undefined)
+    (validUntil <= 0 ||
+      input.checkoutSession !== undefined ||
+      input.accountCalls !== undefined ||
+      input.devicePasskey !== undefined)
   )
     throw new Error("Prepared checkout validity is invalid.")
   return {
     ...(validUntil === undefined ? {} : { validUntil }),
+    ...(input.accountCalls === undefined
+      ? {}
+      : { accountCalls: accountCallsValue(input.accountCalls) }),
+    ...(input.devicePasskey === undefined
+      ? {}
+      : {
+          devicePasskey: hexValue(
+            input.devicePasskey,
+            "Checkout device passkey",
+            32
+          )
+        }),
     nonce: hexValue(input.nonce, "Checkout nonce", 32),
     type: input.type,
     ...(input.checkoutSession === undefined

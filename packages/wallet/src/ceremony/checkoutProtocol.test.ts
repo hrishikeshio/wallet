@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test"
 import { zeroAddress } from "viem"
 import { checkoutCeremonyFixture } from "../execution/test/checkoutCeremonyFixture"
+import { parseSliceWalletCheckoutGrant } from "../frame/protocol"
 import { encodeKernelCalls } from "../kernel/execution"
-import { createSliceCheckoutPolicyDescriptor } from "../protocol/execution"
+import { buildSliceWalletAccountTargetMarkerCalls } from "../protocol/accountTargetMarkers"
+import { getSliceWalletDevicePermissionId } from "../protocol/devicePermission"
+import {
+  createSliceCheckoutPolicyDescriptor,
+  hashSliceWalletCheckoutTerms
+} from "../protocol/execution"
 import { getKernelPermissionNonceKey } from "../protocol/kernel/nonce"
 import { SliceWalletOperationValidationError } from "../protocol/operationValidationError"
 import { getSliceWalletP256SignerId } from "../protocol/p256Server"
@@ -302,4 +308,141 @@ test("rejects a malformed replacement", () => {
       replaces: { ...replaces, extra: 1n }
     })
   ).toThrow()
+})
+
+test("binds a key made under the account's held terms by their hash alone", () => {
+  const { request, userOperation } = checkoutCeremonyFixture()
+  const expiresAt = Math.floor(Date.now() / 1000) + 3600
+  const publicKey = `0x04${"12".repeat(64)}` as const
+  const policy = createSliceCheckoutPolicyDescriptor({
+    account: request.account,
+    chainId: request.chainId,
+    expiresAt
+  })
+  const signerId = getSliceWalletP256SignerId(publicKey)
+  const termsHash = hashSliceWalletCheckoutTerms({
+    monthlyUsdMicros: "250000000",
+    salt: `0x${"ab".repeat(32)}`,
+    version: 4
+  })
+  const session: SliceWalletFrameSession = {
+    account: request.account,
+    chainId: request.chainId,
+    checkout: { coSignerAddress: request.account, termsHash, termsVersion: 4 },
+    expiresAt,
+    grantKind: "checkout",
+    permissionId: getWalletPermissionId(policy, signerId),
+    policy,
+    publicKey,
+    signerId
+  }
+  const offered = { ...request, fasterCheckout: {} }
+  const install = encodeSliceWalletCheckoutPermissionInstallCall(session)
+  expect(
+    assertSliceWalletPreparedCheckout(
+      offered,
+      {
+        ...userOperation,
+        callData: encodeKernelCalls([...request.calls, install])
+      },
+      session
+    )
+  ).toMatch(/^0x[0-9a-f]{64}$/)
+  // The same install as a key at those very terms, amounts and salt known.
+  expect(install).toEqual(
+    encodeSliceWalletCheckoutPermissionInstallCall({
+      ...session,
+      checkout: {
+        allowanceUsdMicros: "250000000",
+        coSignerAddress: request.account,
+        limits: { monthlyUsdMicros: "250000000" },
+        termsSalt: `0x${"ab".repeat(32)}`,
+        termsVersion: 4
+      }
+    })
+  )
+  // A commitment carries no amounts, and comes with its version.
+  expect(() =>
+    parseSliceWalletCheckoutGrant({
+      allowanceUsdMicros: "1",
+      coSignerAddress: request.account,
+      termsHash,
+      termsVersion: 4
+    })
+  ).toThrow("version and a hash alone")
+  expect(
+    parseSliceWalletCheckoutGrant({
+      coSignerAddress: request.account,
+      termsHash,
+      termsVersion: 4
+    })
+  ).toEqual({ coSignerAddress: request.account, termsHash, termsVersion: 4 })
+})
+
+test("takes a passkey's payment with the account's own upkeep around the reviewed calls, and a device passkey's on its own key", () => {
+  const { request, userOperation } = checkoutCeremonyFixture()
+  const [version, target] = buildSliceWalletAccountTargetMarkerCalls({
+    account: request.account,
+    targetHash: `0x${"7e".repeat(32)}`,
+    version: 3
+  })
+  const accountCalls = { after: [version, target], before: [] }
+  const upkept = {
+    ...userOperation,
+    callData: encodeKernelCalls([...request.calls, version, target])
+  }
+  expect(
+    assertSliceWalletPreparedCheckout(request, upkept, undefined, {
+      accountCalls
+    })
+  ).toMatch(/^0x[0-9a-f]{64}$/)
+  // Upkeep is only the account's own administration: never a payment.
+  expect(() =>
+    assertSliceWalletPreparedCheckout(
+      request,
+      {
+        ...userOperation,
+        callData: encodeKernelCalls([...request.calls, ...request.calls])
+      },
+      undefined,
+      { accountCalls: { after: request.calls, before: [] } }
+    )
+  ).toThrow("account's own upkeep")
+  // A device passkey's payment runs on that passkey's permission.
+  const devicePasskey = `0x${"d1".repeat(32)}` as const
+  const signedByDevice = {
+    ...upkept,
+    nonce:
+      getKernelPermissionNonceKey({
+        permissionId: getSliceWalletDevicePermissionId(devicePasskey)
+      }) << 64n
+  }
+  expect(
+    assertSliceWalletPreparedCheckout(request, signedByDevice, undefined, {
+      accountCalls,
+      devicePasskey
+    })
+  ).toMatch(/^0x[0-9a-f]{64}$/)
+  expect(() =>
+    assertSliceWalletPreparedCheckout(request, signedByDevice, undefined, {
+      accountCalls,
+      devicePasskey: `0x${"d2".repeat(32)}`
+    })
+  ).toThrow("device passkey it names")
+  // Without naming it, the same operation reads as a key's: upkeep refused.
+  expect(() =>
+    assertSliceWalletPreparedCheckout(request, signedByDevice, undefined, {
+      accountCalls
+    })
+  ).toThrow("reviewed calls alone")
+  expect(
+    parseSliceWalletCheckoutPrepared({
+      accountCalls,
+      devicePasskey,
+      nonce: request.nonce,
+      type: "slice-wallet:checkout-prepared",
+      userOperation: signedByDevice,
+      version: 1
+    })
+  ).toMatchObject({ accountCalls, devicePasskey })
 })

@@ -7,7 +7,7 @@ import {
 } from "../policy"
 import type { SliceWalletExecutionSessionDescriptor } from "../types/commerce"
 import type { SliceWalletFrameSession } from "../types/frame"
-import { getSliceWalletCheckoutGrantTerms } from "./checkoutLimits"
+import { getSliceWalletCheckoutGrantTermsHash } from "./checkoutLimits"
 
 export const serializeSliceWalletExecutionSessionDescriptor = (
   session: SliceWalletFrameSession,
@@ -34,12 +34,16 @@ export const parseSliceWalletExecutionSessionDescriptor = (
   descriptor: SliceWalletExecutionSessionDescriptor
 ): SliceWalletFrameSession => {
   const policy = parseSerializedWalletPolicyDescriptor(descriptor.policy)
-  // Limits come with their terms' version; a connection's key has neither.
+  // Limits come with their terms' version, or the held terms' hash does; a
+  // connection's key has neither, and its own allowance.
   if (
     descriptor.checkout !== undefined &&
-    getSliceWalletCheckoutGrantTerms(descriptor.checkout) === null &&
-    (descriptor.checkout.termsVersion !== undefined ||
-      descriptor.checkout.termsSalt !== undefined)
+    (getSliceWalletCheckoutGrantTermsHash(descriptor.checkout) === null
+      ? descriptor.checkout.termsVersion !== undefined ||
+        descriptor.checkout.termsSalt !== undefined ||
+        descriptor.checkout.allowanceUsdMicros === undefined
+      : descriptor.checkout.termsHash !== undefined &&
+        descriptor.checkout.allowanceUsdMicros !== undefined)
   )
     throw new Error("Slice wallet predecessor descriptor is invalid.")
   if (
@@ -66,7 +70,8 @@ export const parseSliceWalletExecutionSessionDescriptor = (
     (descriptor.grantKind === "checkout") !==
       (descriptor.checkout !== undefined) ||
     (descriptor.checkout !== undefined &&
-      (!/^\d+$/.test(descriptor.checkout.allowanceUsdMicros) ||
+      ((descriptor.checkout.allowanceUsdMicros !== undefined &&
+        !/^\d+$/.test(descriptor.checkout.allowanceUsdMicros)) ||
         !isAddress(descriptor.checkout.coSignerAddress)))
   ) {
     throw new Error("Slice wallet predecessor descriptor is invalid.")

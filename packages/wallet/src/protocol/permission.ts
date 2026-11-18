@@ -15,10 +15,7 @@ import {
   encodeSliceWalletWebAuthnSignerData,
   parseSliceWalletUncompressedPublicKey
 } from "./devicePermission"
-import {
-  getSliceWalletCheckoutGrantTerms,
-  hashSliceWalletCheckoutTerms
-} from "./execution/checkoutLimits"
+import { getSliceWalletCheckoutGrantTermsHash } from "./execution/checkoutLimits"
 import { kernelAccountAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
 import {
@@ -91,17 +88,16 @@ const createPermissionData = (
             publicKey: session.publicKey
           })
         }
-  // A key with limits commits to the account's terms it was made under.
-  const terms =
-    checkout === undefined ? null : getSliceWalletCheckoutGrantTerms(checkout)
+  // A browser's key commits to the account's terms it was made under.
+  const termsHash =
+    checkout === undefined
+      ? null
+      : getSliceWalletCheckoutGrantTermsHash(checkout)
   return {
     id: getWalletPermissionId(session.policy, session.signerId),
     policies: toWalletPermissionPolicies(session.policy).map((policy) =>
-      terms !== null && policy.kind === "timestamp"
-        ? {
-            ...policy,
-            data: concat([policy.data, hashSliceWalletCheckoutTerms(terms)])
-          }
+      termsHash !== null && policy.kind === "timestamp"
+        ? { ...policy, data: concat([policy.data, termsHash]) }
         : policy
     ),
     signer
@@ -131,6 +127,19 @@ export const buildSliceWalletPermissionEnableTypedData = async ({
     packages: getKernelPermissionInstalls(permission)
   })
 }
+
+/**
+ * The calls that uninstall a session's permission, for one the chain is
+ * known to hold: no read. A call for a permission the chain doesn't hold
+ * reverts its batch.
+ */
+export const encodeSliceWalletPermissionUninstallCalls = (
+  session: SliceWalletFrameSession
+) =>
+  encodeKernelPermissionUninstallCalls(
+    session.account,
+    createPermissionData(session)
+  )
 
 export const buildSliceWalletPermissionUninstallCalls = async ({
   account,
@@ -237,6 +246,9 @@ const buildInstallNonceCheckpoint = ({
  * the install-nonce checkpoint while the approval is still unspent. `calls`
  * revokes it alone; `alternatives` are what an operation revoking several
  * permissions may use for it (see `areSliceWalletPermissionRevocationCalls`).
+ * A permission the account installed itself (`enableNonce` absent), as every
+ * Faster checkout key is, has no approval: it is revoked once uninstalled,
+ * and never needs the checkpoint.
  */
 export const buildSliceWalletPermissionRevocationCalls = async ({
   account,
@@ -248,7 +260,7 @@ export const buildSliceWalletPermissionRevocationCalls = async ({
   account: Address
   blockNumber?: bigint
   client: BuildSliceWalletPermissionEnableTypedDataParameters["client"]
-  enableNonce: bigint
+  enableNonce?: bigint
   session: SliceWalletFrameSession
 }) => {
   const permission = createPermissionData(session)
@@ -256,7 +268,7 @@ export const buildSliceWalletPermissionRevocationCalls = async ({
     account,
     ...(blockNumber === undefined ? {} : { blockNumber }),
     client,
-    enableNonce,
+    ...(enableNonce === undefined ? {} : { enableNonce }),
     permission
   })
   const installed = state.status === "installed"
@@ -269,13 +281,19 @@ export const buildSliceWalletPermissionRevocationCalls = async ({
     checkpoint: [checkpoint],
     uninstall
   } as const
-  if (!installed && state.installNonce < enableNonce) {
+  if (
+    enableNonce !== undefined &&
+    !installed &&
+    state.installNonce < enableNonce
+  ) {
     throw new Error(
       "Kernel permission enable nonce is ahead of the account install nonce."
     )
   }
-  // An install through the approval spends it; a root install doesn't.
-  const approvalSpent = state.installNonce > enableNonce
+  // An install through the approval spends it; a root install doesn't. A
+  // permission the account installed itself has none to spend.
+  const approvalSpent =
+    enableNonce === undefined || state.installNonce > enableNonce
   const revoked = state.status === "removed"
   return {
     alternatives,

@@ -189,6 +189,7 @@ export type {
   SliceWalletAccountTargetPasskey,
   SliceWalletAccountTargetRootStanding
 } from "./types/accountTarget"
+export type { SliceWalletCheckoutUpkeep } from "./types/checkoutPayment"
 export type { SliceWalletDeviceApproval } from "./types/device"
 export type {
   CreateSliceWalletPermissionAccountParameters,

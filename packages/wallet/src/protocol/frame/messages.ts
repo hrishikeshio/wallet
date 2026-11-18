@@ -182,7 +182,7 @@ export const hashSliceWalletAppPermissionRegistrationFields = (
   )
 
 const missingTerms = () => {
-  throw new Error("Checkout limits need the version and salt of their terms.")
+  throw new Error("Checkout grant metadata is incomplete.")
 }
 
 export const formatSliceWalletExecutionGrantMessage = ({
@@ -209,9 +209,16 @@ export const formatSliceWalletExecutionGrantMessage = ({
           if (session.checkout === undefined) {
             throw new Error("Checkout grant metadata is missing.")
           }
+          // A key made under the held terms knows them by version and hash.
+          if (session.checkout.termsHash !== undefined)
+            return [
+              `Policy Co-signer: ${session.checkout.coSignerAddress.toLowerCase()}`,
+              `Terms Version: ${session.checkout.termsVersion ?? missingTerms()}`,
+              `Terms Hash: ${session.checkout.termsHash}`
+            ]
           return [
             `Policy Co-signer: ${session.checkout.coSignerAddress.toLowerCase()}`,
-            `Allowance USD Micros: ${session.checkout.allowanceUsdMicros}`,
+            `Allowance USD Micros: ${session.checkout.allowanceUsdMicros ?? missingTerms()}`,
             ...(session.checkout.limits === undefined
               ? []
               : [

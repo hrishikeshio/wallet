@@ -138,7 +138,13 @@ describe("Slice checkout execution client", () => {
       ...fields,
       session: {
         ...fields.session,
-        checkout: { ...fields.session.checkout, limits }
+        // A browser's key: new terms of the account, with their version and salt.
+        checkout: {
+          ...fields.session.checkout,
+          limits,
+          termsSalt: `0x${"ab".repeat(32)}`,
+          termsVersion: 2
+        }
       },
       rootUserOperation: {
         sender: account,
@@ -154,6 +160,8 @@ describe("Slice checkout execution client", () => {
           allowanceUsdMicros: "100000000",
           coSignerAddress: coSigner,
           limits,
+          termsSalt: `0x${"ab".repeat(32)}`,
+          termsVersion: 2,
           walletPermissionId: "pending-install",
           expiresAt: new Date(policy.validUntil * 1_000).toISOString(),
           permissionId,

@@ -25,7 +25,11 @@ import type {
 } from "../types/frame"
 import type { WalletPolicyDescriptor } from "../types/policy"
 import { parseWalletAllowanceUsdMicros } from "./allowance"
-import { getSliceWalletCheckoutGrantTerms } from "./checkoutLimits"
+import {
+  getSliceWalletCheckoutGrantTerms,
+  getSliceWalletCheckoutGrantTermsHash,
+  parseSliceWalletCheckoutTermsVersion
+} from "./checkoutLimits"
 import {
   assertSliceCheckoutPolicyDescriptor,
   assertSliceStoreManagementPolicyDescriptor
@@ -61,10 +65,28 @@ const resolveSliceWalletExecutionIdentity = ({
   }
 }
 
-/** Limits come with the version of the terms they are; a connection's key has neither. */
+/**
+ * A checkout grant in its canonical form: a connection's allowance alone,
+ * new terms (limits with their version and salt), or the held terms'
+ * commitment (a version and a hash, no amounts).
+ */
 const normalizeCheckoutGrant = (
   checkout: SliceWalletCheckoutGrant
 ): SliceWalletCheckoutGrant => {
+  if (checkout.termsHash !== undefined) {
+    if (checkout.allowanceUsdMicros !== undefined)
+      throw new Error("A terms commitment carries no allowance.")
+    // Checks the commitment is a version and a hash alone.
+    const termsHash = getSliceWalletCheckoutGrantTermsHash(checkout)
+    if (termsHash === null) throw new Error("Checkout terms hash is missing.")
+    return {
+      coSignerAddress: checkout.coSignerAddress,
+      termsHash,
+      termsVersion: parseSliceWalletCheckoutTermsVersion(checkout.termsVersion)
+    }
+  }
+  if (checkout.allowanceUsdMicros === undefined)
+    throw new Error("A checkout grant carries its allowance.")
   const grant = {
     allowanceUsdMicros: parseWalletAllowanceUsdMicros(
       checkout.allowanceUsdMicros
@@ -283,11 +305,12 @@ export const resolveStoredSliceWalletCheckoutSession = ({
   publicKey,
   serializedPolicy,
   signerId,
+  termsHash,
   termsSalt,
   termsVersion
 }: {
   account: Address
-  allowanceUsdMicros: string
+  allowanceUsdMicros?: string
   chainId: number
   coSignerAddress: Address
   expiresAt: number
@@ -296,6 +319,7 @@ export const resolveStoredSliceWalletCheckoutSession = ({
   publicKey: Hex
   serializedPolicy: Parameters<typeof parseSerializedWalletPolicyDescriptor>[0]
   signerId: Address
+  termsHash?: Hex
   termsSalt?: Hex
   termsVersion?: number
 }): SliceWalletFrameSession | null => {
@@ -308,11 +332,12 @@ export const resolveStoredSliceWalletCheckoutSession = ({
       account,
       chainId,
       checkout: {
-        allowanceUsdMicros,
+        ...(allowanceUsdMicros === undefined ? {} : { allowanceUsdMicros }),
         coSignerAddress,
         ...(limits === undefined ? {} : { limits }),
         ...(termsVersion === undefined ? {} : { termsVersion }),
-        ...(termsSalt === undefined ? {} : { termsSalt })
+        ...(termsSalt === undefined ? {} : { termsSalt }),
+        ...(termsHash === undefined ? {} : { termsHash })
       },
       expiresAt,
       grantKind: "checkout",

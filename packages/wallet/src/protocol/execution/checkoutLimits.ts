@@ -17,6 +17,13 @@ import type {
 } from "../types/frame"
 import { parseWalletAllowanceUsdMicros } from "./allowance"
 
+/**
+ * How long before its expiry a Faster checkout key is renewed: from then,
+ * the next payment uses the passkey and installs the browser's next key,
+ * which uninstalls this one in the same operation.
+ */
+export const sliceWalletCheckoutKeyRenewalSec = 3 * 86_400
+
 /** What an app offers when it names no Faster checkout budget: $250 a month. */
 export const sliceWalletDefaultCheckoutLimits: SliceWalletCheckoutLimits = {
   monthlyUsdMicros: "250000000"
@@ -171,9 +178,19 @@ export const parseSliceWalletCheckoutTerms = (
   }
 }
 
+/** A terms commitment: 32 bytes, canonical lowercase hex. */
+export const parseSliceWalletCheckoutTermsHash = (
+  value: SliceWalletProtocolValue | undefined
+): Hex => {
+  if (typeof value !== "string" || !/^0x[0-9a-f]{64}$/.test(value))
+    throw new Error("Checkout terms hash must be 32 bytes of lowercase hex.")
+  return value as Hex
+}
+
 /**
  * A checkout key's terms, from its grant: `limits` at `termsVersion` with
- * `termsSalt`. Null for a key with no limits.
+ * `termsSalt`. Null for a key with no limits: a connection's, or a browser's
+ * that commits to the held terms by their hash alone.
  */
 export const getSliceWalletCheckoutGrantTerms = (
   checkout: SliceWalletCheckoutGrant
@@ -214,6 +231,27 @@ export const hashSliceWalletCheckoutTerms = (
       ]
     )
   )
+}
+
+/**
+ * What a browser key's install commits to: the hash of the new terms it
+ * authorizes, or of the held terms it was made under (`termsHash`). Null for
+ * a connection's key, which commits to no terms.
+ */
+export const getSliceWalletCheckoutGrantTermsHash = (
+  checkout: SliceWalletCheckoutGrant
+): Hex | null => {
+  if (checkout.termsHash !== undefined) {
+    if (
+      checkout.limits !== undefined ||
+      checkout.termsSalt !== undefined ||
+      checkout.termsVersion === undefined
+    )
+      throw new Error("A terms commitment is a version and a hash alone.")
+    return parseSliceWalletCheckoutTermsHash(checkout.termsHash)
+  }
+  const terms = getSliceWalletCheckoutGrantTerms(checkout)
+  return terms === null ? null : hashSliceWalletCheckoutTerms(terms)
 }
 
 const checkoutTermsTypes = {

@@ -5,7 +5,10 @@ import type {
   SliceWalletFrameSession
 } from "../protocol/types/frame"
 import type { CreateSliceWalletCeremonyRootSignerParameters } from "./ceremony"
-import type { SliceWalletCheckoutReplacement } from "./checkoutPayment"
+import type {
+  SliceWalletCheckoutReplacement,
+  SliceWalletCheckoutUpkeep
+} from "./checkoutPayment"
 import type { SliceWalletUnsignedUserOperation } from "./frame"
 
 export type SliceWalletCheckoutRequest = {
@@ -28,9 +31,9 @@ export type SliceWalletCheckoutRequest = {
   version: 1
 }
 
-export type SliceWalletCheckoutPrepared = {
+export type SliceWalletCheckoutPrepared = SliceWalletCheckoutUpkeep & {
   nonce: Hex
-  /** The Faster checkout key Slice ID installs with this payment: its install is the last call. */
+  /** The Faster checkout key Slice ID installs with this payment: its install follows the reviewed calls. */
   checkoutSession?: SliceWalletFrameSession
   type: "slice-wallet:checkout-prepared"
   userOperation: SliceWalletUnsignedUserOperation

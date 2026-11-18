@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { type Address, type Hex, hexToBytes, stringToBytes } from "viem"
+import { type Address, type Hex, hexToBytes } from "viem"
 import { getSliceWalletGrantRevocationProofMessage } from "../appAccountCalls"
-import { parseSliceWalletBridgeGrantProofResponse } from "../ceremony/protocol"
 import { generateSliceWalletP256KeyPair } from "../p256"
 import {
   createSliceCheckoutPolicyDescriptor,
@@ -15,7 +14,6 @@ import {
   verifySliceWalletP256
 } from "../protocol/index"
 import {
-  formatSliceWalletExecutionGrantMessage,
   hashSliceWalletAppPermissionRegistrationFields,
   hashSliceWalletAppPermissionRequestFields,
   hashSliceWalletSessionRequest
@@ -392,7 +390,7 @@ describe("isolated signer-frame controller", () => {
     })
   })
 
-  test("updates only pending checkout budgets over a persistent bridge before signing the exact grant", async () => {
+  test("bridges no checkout key: Slice ID's checkout makes it", async () => {
     const parent = new MessageChannel()
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
@@ -433,12 +431,9 @@ describe("isolated signer-frame controller", () => {
       version: 1
     } satisfies SliceWalletProtocolValue)
     await created
-    const original = [...store.pending.values()][0]
-    expect(original).toBeDefined()
-    if (original === undefined)
-      throw new Error("Missing created checkout fixture")
+    expect(store.pending.size).toBe(1)
     const bridge = new MessageChannel()
-    const record = receive(bridge.port1)
+    const record = receive(bridge.port1, 25)
     window.dispatch({
       data: {
         account,
@@ -452,104 +447,7 @@ describe("isolated signer-frame controller", () => {
       ports: [bridge.port2],
       source: parent.port1
     })
-    expect(await record).toMatchObject({ type: "slice-wallet:bridge-record" })
-    const sessionKey = {
-      account,
-      chainId: 8453,
-      grantKind: "checkout"
-    } as const
-    const requestId = `0x${"44".repeat(32)}` as Hex
-    const rejected = receive(bridge.port1)
-    bridge.port1.postMessage({
-      requestId,
-      session: { ...sessionKey, account: recipient },
-      limits: { monthlyUsdMicros: "250000000" },
-      type: "slice-wallet:bridge-update-checkout-limits",
-      version: 1
-    })
-    expect(await rejected).toMatchObject({
-      requestId,
-      type: "slice-wallet:bridge-error"
-    })
-    expect(
-      (await store.getPending("https://app.example", sessionKey))?.session
-        .checkout?.allowanceUsdMicros
-    ).toBe("100000000")
-    for (const monthlyUsdMicros of ["250000000", "500000000"]) {
-      const updated = receive(bridge.port1)
-      bridge.port1.postMessage({
-        requestId,
-        session: sessionKey,
-        limits: { monthlyUsdMicros, dailyUsdMicros: "100000000" },
-        termsSalt: `0x${"ab".repeat(32)}`,
-        termsVersion: 2,
-        type: "slice-wallet:bridge-update-checkout-limits",
-        version: 1
-      })
-      expect(await updated).toMatchObject({
-        requestId,
-        type: "slice-wallet:bridge-checkout-limits",
-        session: {
-          checkout: {
-            allowanceUsdMicros: monthlyUsdMicros,
-            limits: { monthlyUsdMicros, dailyUsdMicros: "100000000" },
-            termsSalt: `0x${"ab".repeat(32)}`,
-            termsVersion: 2
-          }
-        }
-      })
-    }
-    const updated = await store.getPending("https://app.example", sessionKey)
-    expect(updated?.privateKey).toBe(original.privateKey)
-    expect(updated?.session.publicKey).toBe(original.session.publicKey)
-    expect(updated?.session.permissionId).toBe(original.session.permissionId)
-    expect(updated?.session.policy).toEqual(original.session.policy)
-    expect(store.records.size).toBe(0)
-    if (updated === null) throw new Error("Missing updated checkout fixture")
-    const signed = receive(bridge.port1)
-    bridge.port1.postMessage({
-      expiresAt: 1000,
-      nonce,
-      scopes: ["wallet_execution"],
-      session: sessionKey,
-      type: "slice-wallet:bridge-sign-grant",
-      version: 1
-    })
-    const proof = parseSliceWalletBridgeGrantProofResponse(
-      (await signed) as SliceWalletProtocolValue
-    )
-    if (proof.type !== "slice-wallet:bridge-grant-proof")
-      throw new Error(proof.error)
-    expect(
-      await verifySliceWalletP256({
-        publicKey: updated.session.publicKey,
-        signature: proof.signature,
-        message: stringToBytes(
-          formatSliceWalletExecutionGrantMessage({
-            appOrigin: "https://app.example",
-            expiresAt: 1000,
-            nonce,
-            scopes: ["wallet_execution"],
-            session: updated.session
-          })
-        )
-      })
-    ).toBe(true)
-    expect(
-      await verifySliceWalletP256({
-        publicKey: updated.session.publicKey,
-        signature: proof.signature,
-        message: stringToBytes(
-          formatSliceWalletExecutionGrantMessage({
-            appOrigin: "https://app.example",
-            expiresAt: 1000,
-            nonce,
-            scopes: ["wallet_execution"],
-            session: original.session
-          })
-        )
-      })
-    ).toBe(false)
+    expect(await record).toBeNull()
     detach()
   })
 
@@ -1134,7 +1032,7 @@ describe("isolated signer-frame controller", () => {
   })
 
   test.each(["finalize_replacement", "revoke"] as const)(
-    "signs %s with the pending checkout key and preserves its identity when limits change",
+    "signs %s with the pending checkout key, not the committed one",
     async (action) => {
       const parent = new MessageChannel()
       const window = new MockMessageWindow(parent.port1)
@@ -1191,35 +1089,7 @@ describe("isolated signer-frame controller", () => {
         version: 1
       } satisfies SliceWalletProtocolValue)
       await committed
-      const originalPendingSession = await create("new")
-      const originalPendingKey = [...store.pending.values()][0]?.privateKey
-      const updating = receive(connection.port1)
-      const limits = {
-        dailyUsdMicros: "75000000",
-        monthlyUsdMicros: "250000000"
-      }
-      connection.port1.postMessage({
-        id: "update",
-        method: "updatePendingCheckoutLimits",
-        params: {
-          session: { account, chainId: 8453, grantKind: "checkout" },
-          limits
-        },
-        version: 1
-      } satisfies SliceWalletProtocolValue)
-      await updating
-      const pendingSession = [...store.pending.values()][0]?.session
-      if (pendingSession === undefined)
-        throw new Error("Pending session disappeared.")
-      expect(pendingSession.checkout?.limits).toEqual(limits)
-      expect(pendingSession.checkout?.allowanceUsdMicros).toBe("250000000")
-      expect(pendingSession.publicKey).toBe(originalPendingSession.publicKey)
-      expect(pendingSession.permissionId).toBe(
-        originalPendingSession.permissionId
-      )
-      expect([...store.pending.values()][0]?.privateKey).toBe(
-        originalPendingKey
-      )
+      const pendingSession = await create("new")
       expect([...store.records.values()][0]?.session).toEqual(committedSession)
       const signed = receive(connection.port1)
       connection.port1.postMessage({
@@ -1772,13 +1642,13 @@ describe("isolated signer-frame controller", () => {
         version: 1
       }) satisfies SliceWalletProtocolValue
     /** The account's key, as a Slice ID ceremony left it: committed and registered. */
-    const storeKey = async () => {
+    const storeKey = async (expiresAt = 1_000_000) => {
       const store = createSliceWalletMemorySessionStore()
       const keyPair = await generateSliceWalletP256KeyPair()
       const policy = createSliceCheckoutPolicyDescriptor({
         account,
         chainId: 8453,
-        expiresAt: 1_000,
+        expiresAt,
         startsAt: 90
       })
       await store.putPending({
@@ -1791,7 +1661,7 @@ describe("isolated signer-frame controller", () => {
             allowanceUsdMicros: "100000000",
             coSignerAddress: recipient
           },
-          expiresAt: 1_000,
+          expiresAt,
           grantKind: "checkout",
           permissionId: getWalletPermissionId(policy, keyPair.signerId),
           policy,
@@ -1905,6 +1775,20 @@ describe("isolated signer-frame controller", () => {
           walletPermissionId: "wallet-permission-1"
         }
       })
+      trusted.detach()
+    })
+
+    test("answers Slice's checkout no key in its renewal window: its next payment goes through Slice ID, which renews it", async () => {
+      const { store } = await storeKey(100 + 3 * 86_400)
+      const trusted = await connect(store, "https://slice.so")
+      expect(
+        await trusted.request({
+          id: "key",
+          method: "getCheckoutKey",
+          params: sessionKey,
+          version: 1
+        })
+      ).toMatchObject({ id: "key", result: null })
       trusted.detach()
     })
 

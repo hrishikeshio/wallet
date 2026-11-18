@@ -1,11 +1,15 @@
 import { type Address, type Hex, isAddressEqual } from "viem"
 import { getUserOperationHash } from "viem/account-abstraction"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
-import { getSliceWalletCheckoutGrantTerms } from "./protocol/execution/checkoutLimits"
+import { getSliceWalletCheckoutGrantTermsHash } from "./protocol/execution/checkoutLimits"
 import {
   assertSliceCheckoutPolicyDescriptor,
+  classifySliceSmartAccountCall,
   decodeSliceWalletRootUserOperationCalls,
   encodeSliceWalletCheckoutPermissionInstallCall,
+  getKernelNonceValidation,
+  getSliceWalletDevicePermissionId,
+  isAcceptedSliceRotationCall,
   isKernelPermissionValidationNonce,
   isKernelRootValidationNonce,
   type SliceWalletCheckoutLimits,
@@ -18,7 +22,10 @@ import {
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
-import type { SliceWalletCheckoutReplacement } from "./types/checkoutPayment"
+import type {
+  SliceWalletCheckoutReplacement,
+  SliceWalletCheckoutUpkeep
+} from "./types/checkoutPayment"
 import type { SliceWalletUnsignedUserOperation } from "./types/frame"
 
 /** The least fees a replacement takes: 10% over the replaced operation's, rounded up, as bundlers require. */
@@ -71,7 +78,7 @@ const assertSliceWalletInstalledCheckoutKey = (
     session.checkout === undefined ||
     !isAddressEqual(session.account, request.account) ||
     session.chainId !== request.chainId ||
-    getSliceWalletCheckoutGrantTerms(session.checkout) === null
+    getSliceWalletCheckoutGrantTermsHash(session.checkout) === null
   )
     throw new SliceWalletOperationValidationError(
       "Prepared checkout installs a key that isn't this account's Faster checkout."
@@ -80,10 +87,38 @@ const assertSliceWalletInstalledCheckoutKey = (
 }
 
 /**
+ * A call the account makes on itself for its own upkeep: its accepted
+ * administration (installs and uninstalls of Slice modules, its root, its
+ * recovery, a stopped request's burns, the target's markers). Never a
+ * transfer, a payment or a call elsewhere.
+ */
+const isSliceWalletAccountUpkeepCall = (
+  call: WalletCall,
+  { account, chainId }: { account: Address; chainId: number }
+) => {
+  const classified = {
+    data: call.data ?? "0x",
+    target: call.to,
+    value: call.value ?? 0n
+  }
+  return (
+    isAcceptedSliceRotationCall(classified, { chainId, sender: account }) ||
+    classifySliceSmartAccountCall(classified, {
+      allowAccountAdministration: true,
+      chainId,
+      sender: account
+    }) === "account"
+  )
+}
+
+/**
  * Shared browser/server check for the exact operation the native ceremony
  * reviews: the passkey's payment, with the Faster checkout key Slice ID
  * installs (`checkoutSession`) when the site offered it, or the same calls
- * signed with the account's key.
+ * signed with the account's key. A passkey's payment may carry the
+ * account's own upkeep around them (`accountCalls`), and a device
+ * passkey's names it (`devicePasskey`): its nonce is that passkey's
+ * permission's.
  */
 export const assertSliceWalletPreparedCheckout = (
   request: {
@@ -95,7 +130,8 @@ export const assertSliceWalletPreparedCheckout = (
     replaces?: SliceWalletCheckoutReplacement
   },
   userOperation: SliceWalletUnsignedUserOperation,
-  checkoutSession?: SliceWalletFrameSession
+  checkoutSession?: SliceWalletFrameSession,
+  { accountCalls, devicePasskey }: SliceWalletCheckoutUpkeep = {}
 ) => {
   if (Date.now() >= request.expiresAt)
     throw new SliceWalletOperationValidationError(
@@ -105,22 +141,55 @@ export const assertSliceWalletPreparedCheckout = (
     throw new SliceWalletOperationValidationError(
       "Checkout sender does not match the connected account."
     )
+  // A device passkey's payment runs on its own permission, enabled by that
+  // operation where the chain doesn't hold it yet, and never replaces one.
+  if (devicePasskey !== undefined) {
+    const { permissionId } = getKernelNonceValidation(userOperation.nonce)
+    if (
+      permissionId?.toLowerCase() !==
+        getSliceWalletDevicePermissionId(devicePasskey).toLowerCase() ||
+      request.replaces !== undefined
+    )
+      throw new SliceWalletOperationValidationError(
+        "Checkout isn't signed by the device passkey it names."
+      )
+  }
   // A payment Slice ID signed with the account's Faster checkout key pays
   // the reviewed calls alone, from a deployed account, and never replaces a
   // payment.
-  const keyed = isKernelPermissionValidationNonce(userOperation.nonce)
+  const keyed =
+    devicePasskey === undefined &&
+    isKernelPermissionValidationNonce(userOperation.nonce)
   if (
     keyed &&
     (checkoutSession !== undefined ||
+      accountCalls !== undefined ||
       request.replaces !== undefined ||
       userOperation.factory !== undefined)
   )
     throw new SliceWalletOperationValidationError(
       "A Faster checkout payment pays the reviewed calls alone."
     )
-  if (!keyed && !isKernelRootValidationNonce(userOperation.nonce))
+  if (
+    !keyed &&
+    devicePasskey === undefined &&
+    !isKernelRootValidationNonce(userOperation.nonce)
+  )
     throw new SliceWalletOperationValidationError(
       "Checkout requires a root-validation nonce."
+    )
+  if (
+    accountCalls !== undefined &&
+    [...accountCalls.before, ...accountCalls.after].some(
+      (call) =>
+        !isSliceWalletAccountUpkeepCall(call, {
+          account: request.account,
+          chainId: request.chainId
+        })
+    )
+  )
+    throw new SliceWalletOperationValidationError(
+      "Prepared checkout calls more than the reviewed payment and the account's own upkeep."
     )
   if (request.replaces !== undefined) {
     const least = getSliceWalletCheckoutReplacementFees(request.replaces)
@@ -169,13 +238,14 @@ export const assertSliceWalletPreparedCheckout = (
       )
     assertSliceWalletInstalledCheckoutKey(request, checkoutSession)
   }
-  const expectedCalls =
-    checkoutSession === undefined
-      ? request.calls
-      : [
-          ...request.calls,
-          encodeSliceWalletCheckoutPermissionInstallCall(checkoutSession)
-        ]
+  const expectedCalls = [
+    ...(accountCalls?.before ?? []),
+    ...request.calls,
+    ...(checkoutSession === undefined
+      ? []
+      : [encodeSliceWalletCheckoutPermissionInstallCall(checkoutSession)]),
+    ...(accountCalls?.after ?? [])
+  ]
   const calls = decodeSliceWalletRootUserOperationCalls({
     account: request.account,
     callData: userOperation.callData

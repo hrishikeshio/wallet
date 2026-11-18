@@ -8,7 +8,9 @@ import {
   walletExecutionPermissionStoreManagementScope
 } from "../../protocol/execution"
 import {
+  getSliceWalletCheckoutGrantTermsHash,
   parseSliceWalletCheckoutLimits,
+  parseSliceWalletCheckoutTermsHash,
   parseSliceWalletCheckoutTermsSalt,
   parseSliceWalletCheckoutTermsVersion
 } from "../../protocol/execution/checkoutLimits"
@@ -171,8 +173,9 @@ const assertCheckoutAuthorization = (
     session.grantKind !== "checkout" ||
     session.checkout === undefined ||
     executionGrant === undefined ||
+    // A browser's key commits to the account's terms, new or held.
     ("rootUserOperation" in authorization &&
-      session.checkout.limits === undefined) ||
+      getSliceWalletCheckoutGrantTermsHash(session.checkout) === null) ||
     executionGrant.scopes.length !== 1 ||
     executionGrant.scopes[0] !== walletExecutionPermissionExecutionScope
   ) {
@@ -205,9 +208,12 @@ const parseRegistration = (
     parseSliceWalletCheckoutTermsVersion(value.termsVersion)
   if (value.termsSalt !== undefined)
     parseSliceWalletCheckoutTermsSalt(value.termsSalt)
+  if (value.termsHash !== undefined)
+    parseSliceWalletCheckoutTermsHash(value.termsHash)
   if (
-    typeof value.allowanceUsdMicros !== "string" ||
-    !/^\d+$/.test(value.allowanceUsdMicros) ||
+    (value.allowanceUsdMicros !== undefined &&
+      (typeof value.allowanceUsdMicros !== "string" ||
+        !/^\d+$/.test(value.allowanceUsdMicros))) ||
     !isAddress(value.coSignerAddress) ||
     typeof value.walletPermissionId !== "string" ||
     value.walletPermissionId.length === 0 ||
@@ -451,7 +457,9 @@ export const createSliceWalletCheckoutExecutionClient = ({
                 ...(authorization.accountFactoryData === undefined
                   ? {}
                   : { accountFactoryData: authorization.accountFactoryData }),
-                allowanceUsdMicros: checkout.allowanceUsdMicros,
+                ...(checkout.allowanceUsdMicros === undefined
+                  ? {}
+                  : { allowanceUsdMicros: checkout.allowanceUsdMicros }),
                 ...(checkout.limits === undefined
                   ? {}
                   : { limits: checkout.limits }),
@@ -461,9 +469,15 @@ export const createSliceWalletCheckoutExecutionClient = ({
                 ...(checkout.termsSalt === undefined
                   ? {}
                   : { termsSalt: checkout.termsSalt }),
+                ...(checkout.termsHash === undefined
+                  ? {}
+                  : { termsHash: checkout.termsHash }),
                 appOrigin: authorization.appOrigin,
                 chainId: session.chainId,
                 coSignerAddress: checkout.coSignerAddress,
+                ...(authorization.deviceLabel === undefined
+                  ? {}
+                  : { deviceLabel: authorization.deviceLabel }),
                 expiresAt: new Date(session.expiresAt * 1_000).toISOString(),
                 grantKind: "checkout",
                 nonce: executionGrant.nonce,
@@ -497,6 +511,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
           checkout.limits?.monthlyUsdMicros ||
         registration.termsVersion !== checkout.termsVersion ||
         registration.termsSalt !== checkout.termsSalt ||
+        registration.termsHash !== checkout.termsHash ||
         registration.coSignerAddress.toLowerCase() !==
           checkout.coSignerAddress.toLowerCase() ||
         registration.permissionId.toLowerCase() !==

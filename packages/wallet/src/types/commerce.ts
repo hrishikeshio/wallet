@@ -12,10 +12,12 @@ import type {
 import type { SliceWalletCheckoutCoSignerClient } from "./permission"
 
 export type SliceWalletCheckoutExecutionGrantRegistration = {
-  allowanceUsdMicros: string
+  /** Absent for a browser's key made under the held terms (`termsHash`). */
+  allowanceUsdMicros?: string
   limits?: SliceWalletCheckoutLimits
   termsVersion?: number
   termsSalt?: Hex
+  termsHash?: Hex
   coSignerAddress: Address
   walletPermissionId: string
   expiresAt: string

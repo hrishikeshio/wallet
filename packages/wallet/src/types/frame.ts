@@ -1,7 +1,6 @@
 import type { Address, Hex } from "viem"
 import type {
   SliceWalletCheckoutGrant,
-  SliceWalletCheckoutLimits,
   SliceWalletFrameSession,
   SliceWalletFrameSessionKey,
   SliceWalletPermissionAuthorization,
@@ -19,15 +18,34 @@ export type SliceWalletStoredCheckoutKey = {
   /** The API's row for the key, once it registered. */
   walletPermissionId?: string
   /**
-   * The payment that installs the key, at its root nonce, until the API
-   * activates the key once that payment is final.
+   * The payment that installs the key, at its nonce, until the API
+   * activates the key once that payment is final. A device passkey's
+   * payment names it (`passkey`): the key registers through that operation
+   * once it is final, as the account's own install.
    */
-  install?: { nonce: string; userOperationHash: Hex }
+  install?: {
+    nonce: string
+    passkey?: SliceWalletStoredCheckoutInstaller
+    userOperationHash: Hex
+  }
+  /**
+   * The key this one renews, this browser's previous, by its signer and
+   * the API's row: it ends there once this one is live, its own proof
+   * signing that (the install uninstalled it on chain).
+   */
+  replaces?: { signerId: Address; walletPermissionId: string }
   /**
    * The key's last co-signed payment: no other is signed at its nonce or
    * below until the chain moves past it or `validUntil` passes.
    */
   payment?: { nonce: string; userOperationHash: Hex; validUntil: number }
+}
+
+/** The device passkey whose payment installed a checkout key. */
+export type SliceWalletStoredCheckoutInstaller = {
+  accountIndex: number
+  credentialIdHash: Hex
+  publicKey: Hex
 }
 
 /** Frame-internal record. It must never cross the parent protocol. */
@@ -199,18 +217,6 @@ export type SliceWalletFrameRequest =
       id: string
       method: "consumeAuthorization"
       params: SliceWalletFrameSessionKey
-      version: 1
-    }
-  | {
-      id: string
-      method: "updatePendingCheckoutLimits"
-      params: {
-        session: SliceWalletFrameSessionKey
-        limits: SliceWalletCheckoutLimits
-        /** The version and salt of the terms these limits are; the session's own when absent. */
-        termsVersion?: number
-        termsSalt?: Hex
-      }
       version: 1
     }
   | {
@@ -423,31 +429,6 @@ export type SliceWalletBridgeRecord = {
   type: "slice-wallet:bridge-record"
   version: 1
 }
-
-export type SliceWalletBridgeCheckoutLimitsRequest = {
-  requestId: Hex
-  session: SliceWalletFrameSessionKey & { grantKind: "checkout" }
-  limits: SliceWalletCheckoutLimits
-  /** The version and salt of the terms these limits are; the session's own when absent. */
-  termsVersion?: number
-  termsSalt?: Hex
-  type: "slice-wallet:bridge-update-checkout-limits"
-  version: 1
-}
-
-export type SliceWalletBridgeCheckoutLimitsResponse =
-  | {
-      requestId: Hex
-      session: SliceWalletFrameSession
-      type: "slice-wallet:bridge-checkout-limits"
-      version: 1
-    }
-  | {
-      requestId: Hex
-      error: string
-      type: "slice-wallet:bridge-error"
-      version: 1
-    }
 
 export type SliceWalletBridgeGrantProofRequest = {
   expiresAt: number
