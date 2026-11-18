@@ -183,6 +183,8 @@ const entries = chainIds.map((chainId) => {
           url: policyChain.chain.blockExplorerUrl
         }
       },
+      // A client's default polling and cache times follow it.
+      blockTime: policyChain.chain.blockTime,
       id: deployment.chainId,
       name: policyChain.chain.name,
       nativeCurrency: policyChain.chain.nativeCurrency,

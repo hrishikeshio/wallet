@@ -4,6 +4,7 @@
     "1": {
       "chain": {
         "blockExplorerUrl": "https://etherscan.io",
+        "blockTime": 12000,
         "name": "Ethereum",
         "nativeCurrency": {
           "decimals": 18,
@@ -46,6 +47,7 @@
     "10": {
       "chain": {
         "blockExplorerUrl": "https://optimistic.etherscan.io",
+        "blockTime": 2000,
         "name": "OP Mainnet",
         "nativeCurrency": {
           "decimals": 18,
@@ -88,6 +90,7 @@
     "8453": {
       "chain": {
         "blockExplorerUrl": "https://basescan.org",
+        "blockTime": 200,
         "name": "Base",
         "nativeCurrency": {
           "decimals": 18,
@@ -130,6 +133,7 @@
     "42161": {
       "chain": {
         "blockExplorerUrl": "https://arbiscan.io",
+        "blockTime": 250,
         "name": "Arbitrum One",
         "nativeCurrency": {
           "decimals": 18,

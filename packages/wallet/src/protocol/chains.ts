@@ -168,6 +168,7 @@ const deployments = [
           url: "https://etherscan.io"
         }
       },
+      blockTime: 12000,
       id: 1,
       name: "Ethereum",
       nativeCurrency: {
@@ -281,6 +282,7 @@ const deployments = [
           url: "https://optimistic.etherscan.io"
         }
       },
+      blockTime: 2000,
       id: 10,
       name: "OP Mainnet",
       nativeCurrency: {
@@ -394,6 +396,7 @@ const deployments = [
           url: "https://basescan.org"
         }
       },
+      blockTime: 200,
       id: 8453,
       name: "Base",
       nativeCurrency: {
@@ -508,6 +511,7 @@ const deployments = [
           url: "https://arbiscan.io"
         }
       },
+      blockTime: 250,
       id: 42161,
       name: "Arbitrum One",
       nativeCurrency: {
