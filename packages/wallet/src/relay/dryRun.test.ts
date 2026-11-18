@@ -187,6 +187,43 @@ describe("a batch's simulation", () => {
       operations.map(({ sender }) => sender)
     )
   })
+
+  test("names the operation EntryPoint refused from the call's error where its return data is empty", async () => {
+    const operations = [operationOf(1), operationOf(2)]
+    // Anvil and geth answer a reverted call's bytes in its error, not in
+    // `returnData`.
+    const client = createClient({
+      transport: custom({
+        request: async () => [
+          {
+            calls: [
+              {
+                error: {
+                  code: 3,
+                  data: encodeErrorResult({
+                    abi: entryPoint09Abi,
+                    args: [1n, "AA21 didn't pay prefund"],
+                    errorName: "FailedOp"
+                  }),
+                  message: "execution reverted"
+                },
+                returnData: "0x",
+                status: "0x0"
+              }
+            ]
+          }
+        ]
+      })
+    })
+    expect(
+      await simulateSliceWalletRelayBatch({
+        beneficiary,
+        chainId,
+        client,
+        userOperations: operations
+      })
+    ).toEqual({ failure: { code: "AA21", index: 1 }, ok: false })
+  })
 })
 
 describe("a batch's dry run", () => {

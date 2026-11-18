@@ -17,11 +17,23 @@ import {
 } from "./batch"
 
 type SimulatedCall = {
+  error?: { data?: string }
   gasUsed?: string
   logs?: readonly { address: Address; data: Hex; topics: readonly Hex[] }[]
   returnData?: Hex
   status?: Hex
 }
+
+/**
+ * A reverted call's revert bytes: its `returnData`, or, where a node
+ * answers none there (Anvil and geth answer `0x`), its error's `data`.
+ */
+const readRevertData = ({ error, returnData }: SimulatedCall) =>
+  returnData !== undefined && returnData !== "0x"
+    ? returnData
+    : error?.data !== undefined && /^0x[0-9a-f]*$/i.test(error.data)
+      ? (error.data as Hex)
+      : undefined
 
 /**
  * The gas a batch's `handleOps` is sent with, and simulated with: each
@@ -97,14 +109,14 @@ export const simulateSliceWalletRelayBatch = async ({
   const [result] = blocks?.[0]?.calls ?? []
   if (blocks?.length !== 1 || result === undefined)
     throw new Error(`Chain ${chainId} answered another simulation.`)
-  if (result.status !== "0x1")
+  if (result.status !== "0x1") {
+    const revert = readRevertData(result)
     return {
       failure:
-        result.returnData === undefined
-          ? null
-          : readSliceWalletHandleOpsFailure(result.returnData),
+        revert === undefined ? null : readSliceWalletHandleOpsFailure(revert),
       ok: false
     }
+  }
   if (
     typeof result.gasUsed !== "string" ||
     !/^0x[0-9a-f]+$/i.test(result.gasUsed)
