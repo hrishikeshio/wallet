@@ -36,9 +36,7 @@ import {
   getSliceWalletRelayStoredOperation,
   getSliceWalletRelayStoredStops,
   isSliceWalletRelayChangeNonce,
-  isSliceWalletRelayStopNonce,
-  parseSliceWalletRelayOperation,
-  readSliceWalletRelayStopOperation
+  parseSliceWalletRelayOperation
 } from "./operation"
 import {
   getSliceWalletRelayScope,
@@ -49,6 +47,10 @@ import {
   showsSliceWalletRelayEffect,
   simulateSliceWalletRelay
 } from "./simulation"
+import {
+  isSliceWalletRelayStopNonce,
+  readSliceWalletRelayStopOperation
+} from "./stop"
 import {
   account,
   approve,

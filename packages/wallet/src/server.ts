@@ -117,10 +117,8 @@ export {
   getSliceWalletRelayStoredOperation,
   getSliceWalletRelayStoredStops,
   isSliceWalletRelayChangeNonce,
-  isSliceWalletRelayStopNonce,
   parseSliceWalletRelayOperation,
   readSliceWalletRelayOperation,
-  readSliceWalletRelayStopOperation,
   readSliceWalletRelayTargetOperation
 } from "./relay/operation"
 export { parseSliceWalletRelayPasskey } from "./relay/passkey"
@@ -139,6 +137,10 @@ export {
   showsSliceWalletRelayEffect,
   simulateSliceWalletRelay
 } from "./relay/simulation"
+export {
+  isSliceWalletRelayStopNonce,
+  readSliceWalletRelayStopOperation
+} from "./relay/stop"
 export {
   buildSliceWalletRelayTransactions,
   getSliceWalletRelayGasLimit
