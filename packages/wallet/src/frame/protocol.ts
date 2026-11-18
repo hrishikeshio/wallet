@@ -368,6 +368,7 @@ export const parseSliceWalletFrameRequest = (
   if (
     method === "getSession" ||
     method === "getPendingSession" ||
+    method === "getCheckoutKey" ||
     method === "clearSession" ||
     method === "commitSession" ||
     method === "discardSession" ||

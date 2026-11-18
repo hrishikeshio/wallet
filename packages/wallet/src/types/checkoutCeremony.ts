@@ -1,6 +1,9 @@
 import type { Hex } from "viem"
 import type { WalletCall } from "../protocol/index"
-import type { SliceWalletFrameSession } from "../protocol/types/frame"
+import type {
+  SliceWalletCheckoutLimits,
+  SliceWalletFrameSession
+} from "../protocol/types/frame"
 import type { CreateSliceWalletCeremonyRootSignerParameters } from "./ceremony"
 import type { SliceWalletCheckoutReplacement } from "./checkoutPayment"
 import type { SliceWalletUnsignedUserOperation } from "./frame"
@@ -10,7 +13,14 @@ export type SliceWalletCheckoutRequest = {
   calls: readonly WalletCall[]
   chainId: number
   expiresAt: number
-  fasterCheckout?: { session: SliceWalletFrameSession; enabled?: true }
+  /**
+   * The site offers Faster checkout with this payment. Slice ID holds the
+   * account's key, makes it when the person turns Faster checkout on, and
+   * decides whether the passkey or the key signs. `enabled` turns it on
+   * from Slice's own checkout, whose cart is where its buyer chose; any
+   * other site's is the sheet's switch. `limits` are proposed for a new key.
+   */
+  fasterCheckout?: { enabled?: true; limits?: SliceWalletCheckoutLimits }
   nonce: Hex
   replaces?: SliceWalletCheckoutReplacement
   surface?: "checkout_frame"
@@ -20,17 +30,24 @@ export type SliceWalletCheckoutRequest = {
 
 export type SliceWalletCheckoutPrepared = {
   nonce: Hex
+  /** The Faster checkout key Slice ID installs with this payment: its install is the last call. */
   checkoutSession?: SliceWalletFrameSession
   type: "slice-wallet:checkout-prepared"
   userOperation: SliceWalletUnsignedUserOperation
+  /**
+   * A payment Slice ID signed with the account's Faster checkout key: its
+   * co-signature's last valid second, after which it can never run.
+   */
+  validUntil?: number
   version: 1
 }
 
 export type SliceWalletSignedCheckout = {
-  checkoutSession?: SliceWalletFrameSession
   hash: Hex
   signature: Hex
   userOperation: SliceWalletUnsignedUserOperation
+  /** Signed with the account's Faster checkout key: the last second it can run. */
+  validUntil?: number
 }
 
 export type CreateSliceWalletCheckoutSignerParameters = Omit<

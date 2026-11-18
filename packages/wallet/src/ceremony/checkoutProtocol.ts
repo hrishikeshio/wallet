@@ -6,10 +6,10 @@ export {
 } from "../checkoutValidation"
 
 import {
-  assertSliceCheckoutPolicyDescriptor,
   getSliceCheckoutSpendIntent,
   getSliceWalletChainManifest,
   isKernelRootValidationNonce,
+  parseSliceWalletCheckoutLimits,
   type SliceWalletProtocolValue
 } from "../protocol/index"
 import type {
@@ -73,29 +73,21 @@ export const parseSliceWalletCheckoutRequest = (
     throw new Error(
       "The Slice checkout frame accepts only canonical checkout requests."
     )
+  // The site offers Faster checkout and names no key: Slice ID holds the
+  // account's, and makes one when the person turns it on.
   const fasterCheckout =
     input.fasterCheckout === undefined
       ? undefined
       : (() => {
           const offer = record(input.fasterCheckout, "Faster checkout offer")
-          assertKeys(offer, ["session"], ["enabled"])
+          assertKeys(offer, [], ["enabled", "limits"])
           if (offer.enabled !== undefined && offer.enabled !== true)
             throw new Error("Faster checkout selection is invalid.")
-          const session = parseSliceWalletFrameSession(offer.session)
-          if (
-            session.grantKind !== "checkout" ||
-            session.account.toLowerCase() !== account.toLowerCase() ||
-            session.chainId !== chainId ||
-            session.checkout?.limits === undefined
-          )
-            throw new Error(
-              "Faster checkout session does not match this payment."
-            )
-          // Only the canonical checkout authority may ride along with a payment.
-          assertSliceCheckoutPolicyDescriptor(session.policy)
           return {
-            session,
-            ...(offer.enabled === true ? { enabled: true as const } : {})
+            ...(offer.enabled === true ? { enabled: true as const } : {}),
+            ...(offer.limits === undefined
+              ? {}
+              : { limits: parseSliceWalletCheckoutLimits(offer.limits) })
           }
         })()
   const replaces =
@@ -150,11 +142,21 @@ export const parseSliceWalletCheckoutPrepared = (
   assertKeys(
     input,
     ["nonce", "type", "userOperation", "version"],
-    ["checkoutSession"]
+    ["checkoutSession", "validUntil"]
   )
   if (input.type !== "slice-wallet:checkout-prepared" || input.version !== 1)
     throw new Error("Prepared checkout is invalid.")
+  const validUntil =
+    input.validUntil === undefined
+      ? undefined
+      : integerValue(input.validUntil, "Prepared checkout validity")
+  if (
+    validUntil !== undefined &&
+    (validUntil <= 0 || input.checkoutSession !== undefined)
+  )
+    throw new Error("Prepared checkout validity is invalid.")
   return {
+    ...(validUntil === undefined ? {} : { validUntil }),
     nonce: hexValue(input.nonce, "Checkout nonce", 32),
     type: input.type,
     ...(input.checkoutSession === undefined

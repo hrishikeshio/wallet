@@ -2,12 +2,11 @@ import { describe, expect, it, spyOn } from "bun:test"
 import { IDBDatabase as FakeIDBDatabase, IDBFactory } from "fake-indexeddb"
 import type { Address } from "viem"
 import { generateSliceWalletP256KeyPair } from "../p256"
+import { createSliceCheckoutPolicyDescriptor } from "../protocol/execution"
 import type { SliceWalletFrameSession } from "../protocol/index"
 import { getWalletPermissionId } from "../protocol/index"
-import {
-  createSliceWalletIndexedDbSessionStore,
-  createSliceWalletMemorySessionStore
-} from "./sessionStore"
+import { createSliceWalletMemorySessionStore } from "./memorySessionStore"
+import { createSliceWalletIndexedDbSessionStore } from "./sessionStore"
 
 const account = "0x1000000000000000000000000000000000000001" as Address
 // A policy rule may not target the account itself.
@@ -408,5 +407,160 @@ describe("signer-frame session store", () => {
     expect(await store.isAccountUnlocked("https://shop.example", account)).toBe(
       false
     )
+  })
+
+  describe("checkout keys", () => {
+    const sessionKey = {
+      account,
+      chainId: 8453,
+      grantKind: "checkout"
+    } as const
+    const checkoutKey = async () => {
+      const keyPair = await generateSliceWalletP256KeyPair()
+      const policy = createSliceCheckoutPolicyDescriptor({
+        account,
+        chainId: 8453,
+        expiresAt: 4_000_000_000,
+        startsAt: 100
+      })
+      return {
+        keyPair,
+        session: {
+          account,
+          chainId: 8453,
+          checkout: {
+            allowanceUsdMicros: "250000000",
+            coSignerAddress: recipient
+          },
+          expiresAt: policy.validUntil,
+          grantKind: "checkout",
+          permissionId: getWalletPermissionId(policy, keyPair.signerId),
+          policy,
+          publicKey: keyPair.publicKeyHex,
+          signerId: keyPair.signerId
+        } satisfies SliceWalletFrameSession
+      }
+    }
+    const save = async (
+      store: ReturnType<typeof createSliceWalletIndexedDbSessionStore>,
+      appOrigin: string,
+      key: Awaited<ReturnType<typeof checkoutKey>>
+    ) => {
+      await store.putPending({
+        appOrigin,
+        privateKey: key.keyPair.privateKey,
+        session: key.session
+      })
+      await store.commitPending(appOrigin, key.session)
+    }
+
+    it("keys the record by account and chain, whatever site it serves", async () => {
+      const store = createSliceWalletIndexedDbSessionStore(new IDBFactory())
+      const key = await checkoutKey()
+      await save(store, "https://shop.example", key)
+      for (const origin of ["https://shop.example", "https://other.example"])
+        expect((await store.get(origin, sessionKey))?.session.signerId).toBe(
+          key.keyPair.signerId
+        )
+      // Another app's generic key stays its own.
+      expect(
+        await store.get("https://other.example", {
+          ...sessionKey,
+          grantKind: "generic"
+        })
+      ).toBeNull()
+    })
+
+    it("keeps the key in its own partition where no first-party store is handed over, as WebKit's frames are", async () => {
+      const partition = new IDBFactory()
+      const firstPartyFactory = new IDBFactory()
+      const frame = createSliceWalletIndexedDbSessionStore(partition, {
+        firstParty: async () => null
+      })
+      const key = await checkoutKey()
+      await save(frame, "https://slice.so", key)
+      expect(
+        (await frame.get("https://slice.so", sessionKey))?.session.signerId
+      ).toBe(key.keyPair.signerId)
+      // Slice ID's own windows, first-party, hold no key from this partition.
+      const window = createSliceWalletIndexedDbSessionStore(firstPartyFactory)
+      expect(await window.get("https://slice.so", sessionKey)).toBeNull()
+    })
+
+    it("prefers the first-party key, saves new keys to both stores, and keeps working when the first-party store fails", async () => {
+      const partition = new IDBFactory()
+      const firstPartyFactory = new IDBFactory()
+      // A key this partition made before the browser handed the first-party store over.
+      const partitionKey = await checkoutKey()
+      await save(
+        createSliceWalletIndexedDbSessionStore(partition),
+        "https://othersite.example",
+        partitionKey
+      )
+      // The key Slice ID's own window made, first-party.
+      const sharedKey = await checkoutKey()
+      await save(
+        createSliceWalletIndexedDbSessionStore(firstPartyFactory),
+        "https://id.slice.so",
+        sharedKey
+      )
+      const frame = createSliceWalletIndexedDbSessionStore(partition, {
+        firstParty: async () => firstPartyFactory
+      })
+      expect(
+        (await frame.get("https://othersite.example", sessionKey))?.session
+          .signerId
+      ).toBe(sharedKey.keyPair.signerId)
+      expect(
+        (await frame.getState("https://othersite.example", sessionKey)).status
+      ).toBe("available")
+
+      // A new key goes to both, so either document finds it later.
+      await frame.delete("https://othersite.example", sessionKey)
+      const replacement = await checkoutKey()
+      await save(frame, "https://othersite.example", replacement)
+      for (const factory of [partition, firstPartyFactory])
+        expect(
+          (
+            await createSliceWalletIndexedDbSessionStore(factory).get(
+              "https://othersite.example",
+              sessionKey
+            )
+          )?.session.signerId
+        ).toBe(replacement.keyPair.signerId)
+      // Its journal follows it into both copies.
+      await frame.updateCheckoutKey(sessionKey, {
+        checkoutKey: { walletPermissionId: "wallet-permission-1" },
+        pending: false,
+        signerId: replacement.keyPair.signerId
+      })
+      for (const factory of [partition, firstPartyFactory])
+        expect(
+          (
+            await createSliceWalletIndexedDbSessionStore(factory).get(
+              "https://othersite.example",
+              sessionKey
+            )
+          )?.checkoutKey
+        ).toEqual({ walletPermissionId: "wallet-permission-1" })
+      // Another key's signer writes nothing.
+      expect(
+        await frame.updateCheckoutKey(sessionKey, {
+          checkoutKey: { walletPermissionId: "wallet-permission-2" },
+          pending: false,
+          signerId: partitionKey.keyPair.signerId
+        })
+      ).toBeNull()
+
+      const failing = createSliceWalletIndexedDbSessionStore(partition, {
+        firstParty: async () => {
+          throw new Error("Storage access was revoked.")
+        }
+      })
+      expect(
+        (await failing.get("https://othersite.example", sessionKey))?.session
+          .signerId
+      ).toBe(replacement.keyPair.signerId)
+    })
   })
 })

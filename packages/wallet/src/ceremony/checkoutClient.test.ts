@@ -2,6 +2,7 @@ import { expect, mock, test } from "bun:test"
 import { zeroHash } from "viem"
 import { checkoutCeremonyFixture } from "../execution/test/checkoutCeremonyFixture"
 import type { SliceWalletProtocolValue } from "../protocol/index"
+import { getKernelPermissionNonceKey } from "../protocol/kernel/nonce"
 import { createSliceWalletCeremonyBroker } from "./broker"
 import { signSliceWalletCheckout } from "./checkoutClient"
 import {
@@ -10,7 +11,7 @@ import {
 } from "./checkoutProtocol"
 
 const setup = (
-  mode: "valid" | "missing" | "nonce" | "hash" | "popup",
+  mode: "valid" | "missing" | "nonce" | "hash" | "popup" | "keyed",
   {
     inline = true,
     reveal = false
@@ -25,6 +26,11 @@ const setup = (
     request: { account, calls },
     userOperation
   } = checkoutCeremonyFixture()
+  // The same calls, as Slice ID signs them with the account's Faster checkout key.
+  const keyedOperation = {
+    ...userOperation,
+    nonce: getKernelPermissionNonceKey({ permissionId: "0x01020304" }) << 64n
+  }
   const received: ReturnType<typeof parseSliceWalletCheckoutRequest>[] = []
   let onReady:
     | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
@@ -78,9 +84,17 @@ const setup = (
                 userOperation,
                 version: 1
               })
+            if (mode === "keyed")
+              port.postMessage({
+                nonce: request.nonce,
+                type: "slice-wallet:checkout-prepared",
+                userOperation: keyedOperation,
+                validUntil: 1_900_000_000,
+                version: 1
+              })
             const hash = assertSliceWalletPreparedCheckout(
               request,
-              userOperation
+              mode === "keyed" ? keyedOperation : userOperation
             )
             port.postMessage({
               nonce: request.nonce,
@@ -187,6 +201,7 @@ const setup = (
     broker,
     calls,
     iframe,
+    keyedOperation,
     received,
     result,
     sandboxTokens,
@@ -245,6 +260,22 @@ test("Slice ID reveals the hosted dialog for a checkout it reviews", async () =>
     expect(f.received[0].surface).toBeUndefined()
     expect(f.visibility).toContain("visible")
     expect(signed.signature).toBe("0x1234")
+  } finally {
+    f.close()
+  }
+})
+
+test("returns the payment Slice ID signed with the account's key last, with its validity", async () => {
+  const f = setup("keyed")
+  try {
+    const signed = await f.result
+    // The reviewed payment was prepared first; the keyed one replaced it.
+    expect(signed.userOperation).toEqual(f.keyedOperation)
+    expect(signed.validUntil).toBe(1_900_000_000)
+    expect(signed.hash).toBe(
+      assertSliceWalletPreparedCheckout(f.received[0], f.keyedOperation)
+    )
+    expect(f.received[0].fasterCheckout).toBeUndefined()
   } finally {
     f.close()
   }

@@ -13,7 +13,6 @@ import {
   parseSliceWalletBridgeCheckoutLimitsRequest
 } from "../ceremony/bridgeCheckout"
 import { parseSliceWalletFrameSession } from "../ceremony/protocol"
-import { createSliceWalletCheckoutSigner } from "../checkoutSigning"
 import {
   encodeSliceWalletSyntheticWebAuthnSignature,
   generateSliceWalletP256KeyPair,
@@ -57,6 +56,7 @@ import type {
   SliceWalletWindowMessage
 } from "../types"
 import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
+import { createSliceWalletStoredCheckoutSigner } from "./checkoutKeyJournal"
 import { parseSliceWalletFrameRequest } from "./protocol"
 
 const isConnectRequest = (
@@ -283,6 +283,7 @@ export const attachSliceWalletSignerFrame = ({
   rpId = sliceWalletDefaultRpId,
   selfOrigin,
   sessionStore,
+  trustedCheckoutOrigin,
   usePrecompiled,
   validateCheckoutCalls,
   window
@@ -301,8 +302,50 @@ export const attachSliceWalletSignerFrame = ({
     ceremonyOrigin ?? selfOrigin
   )
   const normalizedSelfOrigin = normalizeFrameOrigin(selfOrigin)
+  const normalizedTrustedCheckoutOrigin =
+    trustedCheckoutOrigin === undefined || trustedCheckoutOrigin === null
+      ? null
+      : normalizeFrameOrigin(trustedCheckoutOrigin)
   let parentOrigin: string | null = null
   let parentPort: MessagePort | null = null
+
+  /**
+   * A checkout key is the account's, shared by every site that reaches this
+   * frame's storage: only Slice's own checkout may create, read, sign with
+   * or clear one. Every other site pays through Slice ID's ceremony.
+   */
+  const reachesCheckoutKeys = (origin: string) =>
+    normalizedTrustedCheckoutOrigin !== null &&
+    origin === normalizedTrustedCheckoutOrigin
+  const assertCheckoutParent = (
+    origin: string,
+    grantKind: SliceWalletFrameSessionKey["grantKind"]
+  ) => {
+    if (grantKind === "checkout" && !reachesCheckoutKeys(origin))
+      throw new Error(
+        "Checkout keys answer only Slice's checkout. Pay through Slice ID."
+      )
+  }
+  /** The grant kind a request's checkout rule applies to, if it names one. */
+  const requestGrantKind = (request: SliceWalletFrameRequest) => {
+    switch (request.method) {
+      case "createSession":
+        return request.params.policy.grantKind
+      case "lockAccount":
+      case "getAccountLockState":
+        return null
+      case "clearSession":
+      case "commitSession":
+      case "consumeAuthorization":
+      case "discardSession":
+      case "getCheckoutKey":
+      case "getPendingSession":
+      case "getSession":
+        return request.params.grantKind
+      default:
+        return request.params.session.grantKind
+    }
+  }
 
   const getStoredSession = async (
     key: SliceWalletFrameSessionKey
@@ -399,6 +442,8 @@ export const attachSliceWalletSignerFrame = ({
 
   const handleRequest = async (request: SliceWalletFrameRequest) => {
     if (parentOrigin === null) throw new Error("Wallet frame is not connected.")
+    const grantKind = requestGrantKind(request)
+    if (grantKind !== null) assertCheckoutParent(parentOrigin, grantKind)
 
     if (request.method === "createSession") {
       const requestedPolicy = request.params.policy
@@ -459,6 +504,20 @@ export const attachSliceWalletSignerFrame = ({
         (await sessionStore.getPending(parentOrigin, request.params))
           ?.session ?? null
       )
+    }
+    if (request.method === "getCheckoutKey") {
+      if (request.params.grantKind !== "checkout")
+        throw new Error("Only checkout keys answer getCheckoutKey.")
+      const record = await sessionStore.get(parentOrigin, request.params)
+      const walletPermissionId = record?.checkoutKey?.walletPermissionId
+      // Live, registered and finalized: a key whose install the API hasn't
+      // activated yet is finished by Slice ID's next checkout.
+      return record === null ||
+        walletPermissionId === undefined ||
+        record.checkoutKey?.install !== undefined ||
+        record.session.expiresAt <= now()
+        ? null
+        : { session: record.session, walletPermissionId }
     }
     if (request.method === "consumeAuthorization") {
       return (await consumeAuthorization?.(request.params)) ?? null
@@ -558,10 +617,10 @@ export const attachSliceWalletSignerFrame = ({
       request.method === "signCheckoutProposal" ||
       request.method === "signCoSignRequest"
     ) {
-      const signer = createSliceWalletCheckoutSigner({
+      const signer = createSliceWalletStoredCheckoutSigner({
         appOrigin: parentOrigin,
-        privateKey: stored.privateKey,
-        session: stored.session,
+        record: stored,
+        sessionStore,
         cryptoImpl,
         now,
         decodeScopedCalls,
@@ -769,6 +828,11 @@ export const attachSliceWalletSignerFrame = ({
     }
 
     if (!isBridgeChallenge(event.data)) return
+    if (
+      event.data.grantKind === "checkout" &&
+      !reachesCheckoutKeys(bridgedParentOrigin)
+    )
+      return
 
     const pendingBridgeSession = await sessionStore.getPending(
       bridgedParentOrigin,

@@ -1,11 +1,14 @@
 import { type Address, type Hex, isAddressEqual } from "viem"
 import { getUserOperationHash } from "viem/account-abstraction"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
+import { getSliceWalletCheckoutGrantTerms } from "./protocol/execution/checkoutLimits"
 import {
+  assertSliceCheckoutPolicyDescriptor,
   decodeSliceWalletRootUserOperationCalls,
   encodeSliceWalletCheckoutPermissionInstallCall,
+  isKernelPermissionValidationNonce,
   isKernelRootValidationNonce,
-  isSliceWalletCheckoutLimitUpdate,
+  type SliceWalletCheckoutLimits,
   type SliceWalletFrameSession,
   sliceWalletEntryPoint,
   type WalletCall
@@ -55,14 +58,40 @@ const isPinnedSliceWalletDeployment = ({
   )
 }
 
-/** Shared browser/server check for the exact operation the native ceremony reviews. */
+/**
+ * The Faster checkout key Slice ID installs with a payment: the account's
+ * canonical checkout authority on the payment's chain, committing to terms.
+ */
+const assertSliceWalletInstalledCheckoutKey = (
+  request: { account: Address; chainId: number },
+  session: SliceWalletFrameSession
+) => {
+  if (
+    session.grantKind !== "checkout" ||
+    session.checkout === undefined ||
+    !isAddressEqual(session.account, request.account) ||
+    session.chainId !== request.chainId ||
+    getSliceWalletCheckoutGrantTerms(session.checkout) === null
+  )
+    throw new SliceWalletOperationValidationError(
+      "Prepared checkout installs a key that isn't this account's Faster checkout."
+    )
+  assertSliceCheckoutPolicyDescriptor(session.policy)
+}
+
+/**
+ * Shared browser/server check for the exact operation the native ceremony
+ * reviews: the passkey's payment, with the Faster checkout key Slice ID
+ * installs (`checkoutSession`) when the site offered it, or the same calls
+ * signed with the account's key.
+ */
 export const assertSliceWalletPreparedCheckout = (
   request: {
     account: Address
     chainId: number
     calls: readonly WalletCall[]
     expiresAt: number
-    fasterCheckout?: { session: SliceWalletFrameSession; enabled?: true }
+    fasterCheckout?: { enabled?: true; limits?: SliceWalletCheckoutLimits }
     replaces?: SliceWalletCheckoutReplacement
   },
   userOperation: SliceWalletUnsignedUserOperation,
@@ -76,7 +105,20 @@ export const assertSliceWalletPreparedCheckout = (
     throw new SliceWalletOperationValidationError(
       "Checkout sender does not match the connected account."
     )
-  if (!isKernelRootValidationNonce(userOperation.nonce))
+  // A payment Slice ID signed with the account's Faster checkout key pays
+  // the reviewed calls alone, from a deployed account, and never replaces a
+  // payment.
+  const keyed = isKernelPermissionValidationNonce(userOperation.nonce)
+  if (
+    keyed &&
+    (checkoutSession !== undefined ||
+      request.replaces !== undefined ||
+      userOperation.factory !== undefined)
+  )
+    throw new SliceWalletOperationValidationError(
+      "A Faster checkout payment pays the reviewed calls alone."
+    )
+  if (!keyed && !isKernelRootValidationNonce(userOperation.nonce))
     throw new SliceWalletOperationValidationError(
       "Checkout requires a root-validation nonce."
     )
@@ -120,15 +162,13 @@ export const assertSliceWalletPreparedCheckout = (
       "Checkout requires the pinned Slice wallet factory."
     )
   assertSliceWalletExecutionSafety({ chainId: request.chainId, userOperation })
-  const offered = request.fasterCheckout?.session
-  if (
-    checkoutSession !== undefined &&
-    (offered === undefined ||
-      !isSliceWalletCheckoutLimitUpdate(checkoutSession, offered))
-  )
-    throw new SliceWalletOperationValidationError(
-      "Prepared checkout changed its offered permission."
-    )
+  if (checkoutSession !== undefined) {
+    if (request.fasterCheckout === undefined)
+      throw new SliceWalletOperationValidationError(
+        "Prepared checkout installs a key this payment didn't offer."
+      )
+    assertSliceWalletInstalledCheckoutKey(request, checkoutSession)
+  }
   const expectedCalls =
     checkoutSession === undefined
       ? request.calls

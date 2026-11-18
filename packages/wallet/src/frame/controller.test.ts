@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test"
 import { type Address, type Hex, hexToBytes, stringToBytes } from "viem"
 import { getSliceWalletGrantRevocationProofMessage } from "../appAccountCalls"
 import { parseSliceWalletBridgeGrantProofResponse } from "../ceremony/protocol"
+import { generateSliceWalletP256KeyPair } from "../p256"
 import {
   createSliceCheckoutPolicyDescriptor,
   createSliceStoreManagementPolicyDescriptor
 } from "../protocol/execution"
 import {
   createNativeTransferCallRule,
+  getWalletPermissionId,
   getWalletPolicyHash,
   type SliceWalletProtocolValue,
   verifySliceWalletP256
@@ -26,6 +28,7 @@ import type {
   SliceWalletWindowMessage
 } from "../types/frame"
 import { attachSliceWalletSignerFrame } from "./controller"
+import { createSliceWalletMemorySessionStore } from "./memorySessionStore"
 
 const account = "0x1000000000000000000000000000000000000001" as Address
 const recipient = "0x2000000000000000000000000000000000000002" as Address
@@ -140,6 +143,29 @@ class MemorySessionStore implements SliceWalletSessionStore {
     this.pending.delete(id)
     return record
   }
+
+  async updateCheckoutKey(
+    session: Parameters<MemorySessionStore["key"]>[1],
+    {
+      checkoutKey,
+      pending,
+      signerId
+    }: Parameters<SliceWalletSessionStore["updateCheckoutKey"]>[1]
+  ) {
+    const records = pending ? this.pending : this.records
+    for (const [id, record] of records)
+      if (
+        record.session.account === session.account &&
+        record.session.chainId === session.chainId &&
+        record.session.grantKind === "checkout" &&
+        record.session.signerId === signerId
+      ) {
+        const updated = { ...record, checkoutKey }
+        records.set(id, updated)
+        return updated
+      }
+    return null
+  }
 }
 
 const receive = (port: MessagePort, timeoutMs = 100) =>
@@ -201,6 +227,7 @@ describe("isolated signer-frame controller", () => {
     const extensionOrigin =
       "chrome-extension://jdcifdpmfidcblbghgolnhdilgkccfeo"
     const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       allowParentAppOrigin: true,
       ceremonyOrigin: "https://id.slice.so",
       decodeScopedCalls: () => [],
@@ -269,6 +296,7 @@ describe("isolated signer-frame controller", () => {
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
     const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       selfOrigin: "https://id.slice.so",
       sessionStore: store,
@@ -328,6 +356,7 @@ describe("isolated signer-frame controller", () => {
       const parent = new MessageChannel()
       const window = new MockMessageWindow(parent.port1)
       const detach = attachSliceWalletSignerFrame({
+        trustedCheckoutOrigin: "https://app.example",
         allowParentAppOrigin,
         decodeScopedCalls: () => [],
         selfOrigin: "chrome-extension://jdcifdpmfidcblbghgolnhdilgkccfeo",
@@ -368,6 +397,7 @@ describe("isolated signer-frame controller", () => {
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
     const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       now: () => 100,
       selfOrigin: "https://id.slice.so",
@@ -528,6 +558,7 @@ describe("isolated signer-frame controller", () => {
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
     const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       now: () => 100,
       selfOrigin: "https://id.slice.so",
@@ -584,6 +615,7 @@ describe("isolated signer-frame controller", () => {
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
     const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       selfOrigin: "https://id.slice.so",
       sessionStore: store,
@@ -793,6 +825,7 @@ describe("isolated signer-frame controller", () => {
     const restartedParent = new MessageChannel()
     const restartedWindow = new MockMessageWindow(restartedParent.port1)
     const detachRestarted = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       selfOrigin: "https://id.slice.so",
       sessionStore: store,
@@ -829,6 +862,7 @@ describe("isolated signer-frame controller", () => {
     const secondParent = new MessageChannel()
     const secondWindow = new MockMessageWindow(secondParent.port1)
     const detachFirst = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       now: () => 100,
       selfOrigin: "https://id.slice.so",
@@ -837,6 +871,7 @@ describe("isolated signer-frame controller", () => {
       window: firstWindow
     })
     const detachSecond = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       now: () => 100,
       selfOrigin: "https://id.slice.so",
@@ -952,6 +987,7 @@ describe("isolated signer-frame controller", () => {
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
     const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       selfOrigin: "https://id.slice.so",
       sessionStore: store,
@@ -1028,6 +1064,7 @@ describe("isolated signer-frame controller", () => {
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
     const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       now: () => 100,
       selfOrigin: "https://id.slice.so",
@@ -1103,6 +1140,7 @@ describe("isolated signer-frame controller", () => {
       const window = new MockMessageWindow(parent.port1)
       const store = new MemorySessionStore()
       const detach = attachSliceWalletSignerFrame({
+        trustedCheckoutOrigin: "https://app.example",
         decodeScopedCalls: () => [],
         now: () => 100,
         selfOrigin: "https://id.slice.so",
@@ -1300,6 +1338,7 @@ describe("isolated signer-frame controller", () => {
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
     const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       now: () => 100,
       selfOrigin: "https://id.slice.so",
@@ -1397,6 +1436,7 @@ describe("isolated signer-frame controller", () => {
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
     const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       now: () => 100,
       selfOrigin: "https://id.slice.so",
@@ -1492,6 +1532,7 @@ describe("isolated signer-frame controller", () => {
     const otherParent = new MessageChannel()
     const otherWindow = new MockMessageWindow(otherParent.port1)
     const detachOther = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       now: () => 100,
       selfOrigin: "https://id.slice.so",
@@ -1531,6 +1572,7 @@ describe("isolated signer-frame controller", () => {
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
     const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [],
       now: () => 100,
       selfOrigin: "https://id.slice.so",
@@ -1620,6 +1662,7 @@ describe("isolated signer-frame controller", () => {
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
     const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
       decodeScopedCalls: () => [{ to: recipient, value: 1n }],
       now: () => 100,
       selfOrigin: "https://id.slice.so",
@@ -1692,5 +1735,215 @@ describe("isolated signer-frame controller", () => {
       id: "scoped-sign"
     })
     detach()
+  })
+
+  describe("checkout keys", () => {
+    const sessionKey = {
+      account,
+      chainId: 8453,
+      grantKind: "checkout"
+    } as const
+    const userOperation = (operationNonce: bigint) => ({
+      callData: "0x" as Hex,
+      callGasLimit: 1n,
+      maxFeePerGas: 1n,
+      maxPriorityFeePerGas: 1n,
+      nonce: operationNonce,
+      preVerificationGas: 1n,
+      sender: account,
+      verificationGasLimit: 1n
+    })
+    const coSignRequest = (id: string, operationNonce: bigint) =>
+      ({
+        id,
+        method: "signCoSignRequest",
+        params: {
+          challenge: nonce,
+          challengeExpiresAt: 200,
+          challengeIssuedAt: 100,
+          walletPermissionId: "wallet-permission-1",
+          session: sessionKey,
+          userOperation: userOperation(operationNonce),
+          validUntil: 150,
+          windowEndExclusive: 2_000_000_001,
+          windowId: "utc-month:2026-11",
+          windowStart: 0
+        },
+        version: 1
+      }) satisfies SliceWalletProtocolValue
+    /** The account's key, as a Slice ID ceremony left it: committed and registered. */
+    const storeKey = async () => {
+      const store = createSliceWalletMemorySessionStore()
+      const keyPair = await generateSliceWalletP256KeyPair()
+      const policy = createSliceCheckoutPolicyDescriptor({
+        account,
+        chainId: 8453,
+        expiresAt: 1_000,
+        startsAt: 90
+      })
+      await store.putPending({
+        appOrigin: "https://id.slice.so",
+        privateKey: keyPair.privateKey,
+        session: {
+          account,
+          chainId: 8453,
+          checkout: {
+            allowanceUsdMicros: "100000000",
+            coSignerAddress: recipient
+          },
+          expiresAt: 1_000,
+          grantKind: "checkout",
+          permissionId: getWalletPermissionId(policy, keyPair.signerId),
+          policy,
+          publicKey: keyPair.publicKeyHex,
+          signerId: keyPair.signerId
+        }
+      })
+      await store.commitPending("https://id.slice.so", sessionKey)
+      await store.updateCheckoutKey(sessionKey, {
+        checkoutKey: { walletPermissionId: "wallet-permission-1" },
+        pending: false,
+        signerId: keyPair.signerId
+      })
+      for (const origin of ["https://slice.so", "https://other.example"])
+        await store.setAccountUnlocked(origin, account, true)
+      return { keyPair, store }
+    }
+    const connect = async (store: SliceWalletSessionStore, origin: string) => {
+      const parent = new MessageChannel()
+      const window = new MockMessageWindow(parent.port1)
+      const detach = attachSliceWalletSignerFrame({
+        decodeScopedCalls: () => [],
+        now: () => 100,
+        selfOrigin: "https://id.slice.so",
+        sessionStore: store,
+        trustedCheckoutOrigin: "https://slice.so",
+        validateCheckoutCalls: () => {},
+        window
+      })
+      const connection = new MessageChannel()
+      const connected = receive(connection.port1)
+      window.dispatch({
+        data: { id: "connect", method: "connect", version: 1 },
+        origin,
+        ports: [connection.port2],
+        source: parent.port1
+      })
+      await connected
+      const request = (message: SliceWalletProtocolValue) => {
+        const response = receive(connection.port1)
+        connection.port1.postMessage(message)
+        return response
+      }
+      return { detach, request }
+    }
+
+    test("another origin can't create, read, sign with or clear the account's key", async () => {
+      const { keyPair, store } = await storeKey()
+      const other = await connect(store, "https://other.example")
+      const refusal = {
+        code: "invalid_request",
+        message:
+          "Checkout keys answer only Slice's checkout. Pay through Slice ID."
+      }
+      const messages: readonly (SliceWalletProtocolValue & { id: string })[] = [
+        { id: "get", method: "getSession", params: sessionKey, version: 1 },
+        { id: "key", method: "getCheckoutKey", params: sessionKey, version: 1 },
+        {
+          id: "propose",
+          method: "signCheckoutProposal",
+          params: {
+            callData: "0x",
+            nonce: 1n,
+            sender: account,
+            session: sessionKey,
+            validUntil: 150
+          },
+          version: 1
+        },
+        coSignRequest("co-sign", 1n),
+        { id: "clear", method: "clearSession", params: sessionKey, version: 1 },
+        {
+          id: "create",
+          method: "createSession",
+          params: {
+            checkout: {
+              allowanceUsdMicros: "100000000",
+              coSignerAddress: recipient
+            },
+            policy: createSliceCheckoutPolicyDescriptor({
+              account,
+              chainId: 8453,
+              expiresAt: 1_000,
+              startsAt: 90
+            })
+          },
+          version: 1
+        }
+      ]
+      for (const message of messages)
+        expect(await other.request(message)).toMatchObject({
+          error: refusal,
+          id: message.id
+        })
+      other.detach()
+      // The key is untouched, and Slice's checkout reaches it.
+      expect(
+        (await store.get("https://slice.so", sessionKey))?.checkoutKey
+      ).toEqual({ walletPermissionId: "wallet-permission-1" })
+      const trusted = await connect(store, "https://slice.so")
+      expect(
+        await trusted.request({
+          id: "key",
+          method: "getCheckoutKey",
+          params: sessionKey,
+          version: 1
+        })
+      ).toMatchObject({
+        result: {
+          session: { signerId: keyPair.signerId },
+          walletPermissionId: "wallet-permission-1"
+        }
+      })
+      trusted.detach()
+    })
+
+    test("journals each co-signed payment and refuses a nonce the last one can still take", async () => {
+      const { store } = await storeKey()
+      const trusted = await connect(store, "https://slice.so")
+      const first = await trusted.request(coSignRequest("first", 5n))
+      expect(first).toMatchObject({
+        id: "first",
+        result: { signature: expect.any(String) }
+      })
+      const journal = (await store.get("https://slice.so", sessionKey))
+        ?.checkoutKey
+      expect(journal).toEqual({
+        payment: {
+          nonce: "5",
+          userOperationHash: (first as { result: { userOperationHash: Hex } })
+            .result.userOperationHash,
+          validUntil: 150
+        },
+        walletPermissionId: "wallet-permission-1"
+      })
+      expect(await trusted.request(coSignRequest("again", 5n))).toMatchObject({
+        error: {
+          message:
+            "This checkout key's last payment is still pending. Pay with your passkey."
+        },
+        id: "again"
+      })
+      // The chain moved past it: the next nonce signs, and is journaled.
+      expect(await trusted.request(coSignRequest("next", 6n))).toMatchObject({
+        id: "next",
+        result: { signature: expect.any(String) }
+      })
+      expect(
+        (await store.get("https://slice.so", sessionKey))?.checkoutKey?.payment
+          ?.nonce
+      ).toBe("6")
+      trusted.detach()
+    })
   })
 })

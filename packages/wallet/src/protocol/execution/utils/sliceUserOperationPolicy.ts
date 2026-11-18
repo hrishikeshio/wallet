@@ -860,6 +860,17 @@ export const isKernelRootValidationNonce = (nonce: bigint) => {
 }
 
 /**
+ * A permission's own operation in Kernel's ordinary mode, its key installed
+ * already: how a Faster checkout key pays.
+ */
+export const isKernelPermissionValidationNonce = (nonce: bigint) => {
+  const { validationMode, validationType } = getKernelNonceValidation(nonce)
+  return (
+    validationMode === 0 && validationType === kernelValidationType.permission
+  )
+}
+
+/**
  * The root's replayable rotation key, exactly: Kernel checks the
  * chain-agnostic hash (mode 0x40), so the signature serves every chain. Root
  * ignores the validator bytes, so only the canonical all-zero key is taken.

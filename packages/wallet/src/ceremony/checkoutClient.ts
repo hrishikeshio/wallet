@@ -1,5 +1,6 @@
 import type {
   CreateSliceWalletCheckoutSignerParameters,
+  SliceWalletCheckoutPrepared,
   SliceWalletSignedCheckout
 } from "../types"
 import { toSliceWalletCeremonyError } from "../userRejectedRequest"
@@ -74,8 +75,12 @@ export const signSliceWalletCheckout = async ({
       revealOnReady: checkoutFrame,
       window
     })
+    // Slice ID may prepare the payment again: the person changed Faster
+    // checkout, or it pays with the account's key. Each is checked, and the
+    // signature must be the last one's.
     let prepared: SliceWalletSignedCheckout["userOperation"] | null = null
-    let checkoutSession: SliceWalletSignedCheckout["checkoutSession"]
+    let checkoutSession: SliceWalletCheckoutPrepared["checkoutSession"]
+    let validUntil: SliceWalletCheckoutPrepared["validUntil"]
     port.postMessage(request)
     const response = await waitForSliceWalletCeremonyMessage({
       port,
@@ -91,8 +96,6 @@ export const signSliceWalletCheckout = async ({
         )
           return false
         if (value.type === "slice-wallet:checkout-prepared") {
-          if (prepared !== null && request.fasterCheckout === undefined)
-            throw new Error("Checkout was prepared more than once.")
           const message = parseSliceWalletCheckoutPrepared(value)
           if (message.nonce !== nonce)
             throw new Error("Checkout preparation nonce does not match.")
@@ -103,6 +106,7 @@ export const signSliceWalletCheckout = async ({
           )
           prepared = message.userOperation
           checkoutSession = message.checkoutSession
+          validUntil = message.validUntil
           return true
         }
         if (value.type === "slice-wallet:ceremony-reveal") {
@@ -130,10 +134,10 @@ export const signSliceWalletCheckout = async ({
     if (response.hash.toLowerCase() !== hash.toLowerCase())
       throw new Error("Slice ID signed a different checkout.")
     return {
-      ...(checkoutSession === undefined ? {} : { checkoutSession }),
       hash,
       signature: response.signature,
-      userOperation: prepared
+      userOperation: prepared,
+      ...(validUntil === undefined ? {} : { validUntil })
     }
   }
   try {

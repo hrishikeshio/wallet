@@ -3,11 +3,15 @@ import { zeroAddress } from "viem"
 import { checkoutCeremonyFixture } from "../execution/test/checkoutCeremonyFixture"
 import { encodeKernelCalls } from "../kernel/execution"
 import { createSliceCheckoutPolicyDescriptor } from "../protocol/execution"
+import { getKernelPermissionNonceKey } from "../protocol/kernel/nonce"
 import { SliceWalletOperationValidationError } from "../protocol/operationValidationError"
 import { getSliceWalletP256SignerId } from "../protocol/p256Server"
 import { encodeSliceWalletCheckoutPermissionInstallCall } from "../protocol/permission"
 import { getWalletPermissionId } from "../protocol/policy"
-import type { SliceWalletFrameSession } from "../protocol/types/frame"
+import type {
+  SliceWalletFrameSession,
+  SliceWalletProtocolValue
+} from "../protocol/types/frame"
 import {
   assertSliceWalletPreparedCheckout,
   parseSliceWalletCheckoutPrepared,
@@ -92,7 +96,31 @@ test.each(["sender", "calls", "expiry", "gas"])(
   }
 )
 
-test("binds the selected faster checkout session and both limits to the exact payment operation", () => {
+test("offers Faster checkout with proposed limits and never a key", () => {
+  const { request } = checkoutCeremonyFixture()
+  const limits = { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+  expect(
+    parseSliceWalletCheckoutRequest({
+      ...request,
+      fasterCheckout: { enabled: true, limits }
+    }).fasterCheckout
+  ).toEqual({ enabled: true, limits })
+  expect(
+    parseSliceWalletCheckoutRequest({ ...request, fasterCheckout: {} })
+      .fasterCheckout
+  ).toEqual({})
+  const invalid: readonly SliceWalletProtocolValue[] = [
+    { session: {} },
+    { enabled: false },
+    { limits: { annualUsdMicros: "1" } }
+  ]
+  for (const fasterCheckout of invalid)
+    expect(() =>
+      parseSliceWalletCheckoutRequest({ ...request, fasterCheckout })
+    ).toThrow()
+})
+
+test("binds the key Slice ID installs, with its terms, to the exact payment operation", () => {
   const { request, userOperation } = checkoutCeremonyFixture()
   const expiresAt = Math.floor(Date.now() / 1000) + 3600
   const publicKey = `0x04${"11".repeat(64)}` as const
@@ -119,11 +147,7 @@ test("binds the selected faster checkout session and both limits to the exact pa
       termsSalt: `0x${"ab".repeat(32)}` as const
     }
   }
-  const offered = { ...request, fasterCheckout: { session } }
-  expect(
-    parseSliceWalletCheckoutRequest(offered).fasterCheckout?.session.checkout
-      ?.limits
-  ).toEqual({ dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" })
+  const offered = { ...request, fasterCheckout: {} }
   const prepared = {
     ...userOperation,
     callData: encodeKernelCalls([
@@ -134,11 +158,13 @@ test("binds the selected faster checkout session and both limits to the exact pa
   expect(assertSliceWalletPreparedCheckout(offered, prepared, session)).toMatch(
     /^0x[0-9a-f]{64}$/
   )
-  const changed = {
+  // The person may change the limits on the sheet: the calls bind them.
+  const changed: SliceWalletFrameSession = {
     ...session,
     checkout: {
-      ...session.checkout,
       coSignerAddress: request.account,
+      termsVersion: 1,
+      termsSalt: `0x${"ab".repeat(32)}`,
       allowanceUsdMicros: "250000001",
       limits: { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000001" }
     }
@@ -146,22 +172,84 @@ test("binds the selected faster checkout session and both limits to the exact pa
   expect(() =>
     assertSliceWalletPreparedCheckout(offered, prepared, changed)
   ).toThrow("reviewed calls")
+  // A payment that didn't offer it installs nothing.
   expect(() =>
     assertSliceWalletPreparedCheckout(request, prepared, session)
-  ).toThrow("offered permission")
+  ).toThrow("didn't offer")
   expect(() => assertSliceWalletPreparedCheckout(offered, prepared)).toThrow(
     "reviewed calls"
   )
-  expect(
-    assertSliceWalletPreparedCheckout(
-      { ...offered, fasterCheckout: { session, enabled: true } },
-      userOperation
-    )
-  ).toMatch(/^0x[0-9a-f]{64}$/)
+  // Only the account's canonical checkout authority, committing to terms.
+  for (const key of [
+    { ...session, account: zeroAddress },
+    { ...session, chainId: 1 },
+    {
+      ...session,
+      checkout: {
+        allowanceUsdMicros: "250000000",
+        coSignerAddress: request.account
+      }
+    }
+  ] satisfies SliceWalletFrameSession[])
+    expect(() =>
+      assertSliceWalletPreparedCheckout(offered, prepared, key)
+    ).toThrow("Faster checkout")
+})
+
+test("takes a payment the account's key signed for the reviewed calls alone", () => {
+  const { request, userOperation } = checkoutCeremonyFixture()
+  const keyed = {
+    ...userOperation,
+    nonce: getKernelPermissionNonceKey({ permissionId: "0x01020304" }) << 64n
+  }
+  expect(assertSliceWalletPreparedCheckout(request, keyed)).toMatch(
+    /^0x[0-9a-f]{64}$/
+  )
   expect(() =>
-    parseSliceWalletCheckoutRequest({
-      ...offered,
-      fasterCheckout: { session: { ...session, account: zeroAddress } }
+    assertSliceWalletPreparedCheckout(request, {
+      ...keyed,
+      nonce:
+        getKernelPermissionNonceKey({
+          enable: true,
+          permissionId: "0x01020304"
+        }) << 64n
+    })
+  ).toThrow("root-validation nonce")
+  expect(() =>
+    assertSliceWalletPreparedCheckout(
+      {
+        ...request,
+        replaces: {
+          maxFeePerGas: 1n,
+          maxPriorityFeePerGas: 1n,
+          nonce: userOperation.nonce
+        }
+      },
+      keyed
+    )
+  ).toThrow("reviewed calls alone")
+})
+
+test("reads a keyed payment's validity, never beside an install", () => {
+  const { request, userOperation } = checkoutCeremonyFixture()
+  const prepared = {
+    nonce: request.nonce,
+    type: "slice-wallet:checkout-prepared",
+    userOperation,
+    version: 1
+  } as const
+  expect(
+    parseSliceWalletCheckoutPrepared({ ...prepared, validUntil: 1_900_000_000 })
+      .validUntil
+  ).toBe(1_900_000_000)
+  expect(() =>
+    parseSliceWalletCheckoutPrepared({ ...prepared, validUntil: 0 })
+  ).toThrow("validity")
+  expect(() =>
+    parseSliceWalletCheckoutPrepared({
+      ...prepared,
+      checkoutSession: {},
+      validUntil: 1_900_000_000
     })
   ).toThrow()
 })

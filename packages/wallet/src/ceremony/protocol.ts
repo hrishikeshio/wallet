@@ -31,6 +31,7 @@ import type {
   SliceWalletCeremonyRootSignRequest,
   SliceWalletCeremonyWalletListBackMessage,
   SliceWalletCeremonyWalletListMessage,
+  SliceWalletFrameCheckoutKey,
   SliceWalletRootSignatureRequest,
   SliceWalletSheetBounds
 } from "../types"
@@ -964,5 +965,24 @@ export const parseSliceWalletBridgeRegistrationProofResponse = (
     error: stringValue(input.error, "Signer registration-proof error"),
     type: "slice-wallet:bridge-error",
     version: 1
+  }
+}
+
+/** The frame's answer to `getCheckoutKey`: the key's session and API row, or null. */
+export const parseSliceWalletFrameCheckoutKey = (
+  value: SliceWalletProtocolValue
+): SliceWalletFrameCheckoutKey | null => {
+  if (value === null) return null
+  const input = record(value, "Checkout key")
+  assertKeys(input, ["session", "walletPermissionId"])
+  const session = parseSliceWalletFrameSession(input.session)
+  if (session.grantKind !== "checkout" || session.checkout === undefined)
+    throw new Error("The frame's checkout key is invalid.")
+  return {
+    session,
+    walletPermissionId: stringValue(
+      input.walletPermissionId,
+      "Wallet permission id"
+    )
   }
 }

@@ -10,11 +10,39 @@ import type {
 } from "../protocol/index"
 import type { WalletCall, WalletPolicyDescriptor } from "../protocol/policy"
 
+/**
+ * What a checkout key's record keeps beside the key, so it moves with it
+ * between the Slice ID documents that share the record: the signer frame and
+ * Slice ID's own windows and dialogs.
+ */
+export type SliceWalletStoredCheckoutKey = {
+  /** The API's row for the key, once it registered. */
+  walletPermissionId?: string
+  /**
+   * The payment that installs the key, at its root nonce, until the API
+   * activates the key once that payment is final.
+   */
+  install?: { nonce: string; userOperationHash: Hex }
+  /**
+   * The key's last co-signed payment: no other is signed at its nonce or
+   * below until the chain moves past it or `validUntil` passes.
+   */
+  payment?: { nonce: string; userOperationHash: Hex; validUntil: number }
+}
+
 /** Frame-internal record. It must never cross the parent protocol. */
 export type SliceWalletStoredSession = {
+  /** The origin it was created for; a checkout key's is the site it was added on. */
   appOrigin: string
+  checkoutKey?: SliceWalletStoredCheckoutKey
   privateKey: CryptoKey
   session: SliceWalletFrameSession
+}
+
+/** A checkout key the frame holds for the trusted checkout, as it answers `getCheckoutKey`. */
+export type SliceWalletFrameCheckoutKey = {
+  session: SliceWalletFrameSession
+  walletPermissionId: string
 }
 
 export type SliceWalletStoredGrantMetadata = {
@@ -59,6 +87,18 @@ export type SliceWalletSessionStore = {
   ) => Promise<SliceWalletSessionState>
   isAccountUnlocked: (appOrigin: string, account: Address) => Promise<boolean>
   putPending: (record: SliceWalletStoredSession) => Promise<void>
+  /**
+   * Writes a checkout key's journal on its record (`pending` or committed)
+   * wherever that record is the key `signerId` names. Null when none is.
+   */
+  updateCheckoutKey: (
+    key: SliceWalletFrameSessionKey,
+    update: {
+      checkoutKey: SliceWalletStoredCheckoutKey
+      pending: boolean
+      signerId: Address
+    }
+  ) => Promise<SliceWalletStoredSession | null>
   setAccountUnlocked: (
     appOrigin: string,
     account: Address,
@@ -102,6 +142,13 @@ export type SliceWalletSignerFrameControllerOptions = {
   rpId?: string
   selfOrigin: string
   sessionStore: SliceWalletSessionStore
+  /**
+   * The one parent origin whose requests reach checkout keys: Slice's own
+   * checkout, which pays with no sheet. Checkout keys are the account's,
+   * shared by every site, so no other parent may create, read, sign with or
+   * clear one. None when absent.
+   */
+  trustedCheckoutOrigin?: string | null
   usePrecompiled?: boolean
   validateCheckoutCalls: (
     calls: readonly WalletCall[],
@@ -184,6 +231,17 @@ export type SliceWalletFrameRequest =
   | {
       id: string
       method: "getPendingSession"
+      params: SliceWalletFrameSessionKey
+      version: 1
+    }
+  | {
+      id: string
+      /**
+       * The trusted checkout's live checkout key and its API row, once it
+       * registered and its install was finalized: `SliceWalletFrameCheckoutKey`
+       * or null.
+       */
+      method: "getCheckoutKey"
       params: SliceWalletFrameSessionKey
       version: 1
     }
@@ -314,6 +372,7 @@ export type SliceWalletFrameResponse =
         | "unlocked"
         | SliceWalletPermissionAuthorization
         | SliceWalletFrameSession
+        | SliceWalletFrameCheckoutKey
         | {
             proposalHash: Hex
             signature: Hex
