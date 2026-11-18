@@ -10,6 +10,12 @@ import { getSliceWalletRelayFees } from "./fees"
 /** A node is given this long to answer one request. */
 const nodeTimeoutMs = 8_000
 
+/**
+ * JSON-RPC's internal error: the node failed, and says nothing of the
+ * chain. A transaction it answers so may have been taken.
+ */
+const internalErrorCode = -32_603
+
 const isRecord = (
   value: SliceWalletRpcValue | undefined
 ): value is { readonly [key: string]: SliceWalletRpcValue } =>
@@ -34,8 +40,11 @@ export const getSliceWalletRelayFingerprint = (
  * A chain's node as the relayer asks it: one HTTP request for each call,
  * never repeated, so what a relay costs in requests is what it makes. An
  * answer is the node's result, the node's own refusal (`error`), or
- * `unreachable` when nothing came back in time: a transaction the node
- * refused was not sent, and one that got no answer may have been.
+ * `unreachable` when no answer of the chain's came back in time: nothing at
+ * all, an HTTP error (a provider's 429 or 5xx, whatever its body says) or
+ * the node's internal error (-32603). A transaction the node refused was not
+ * sent, and one that got no answer may have been. Each request's timer is
+ * cleared once its answer is read, so no request outlives its answer.
  */
 export const createSliceWalletRelayNode = ({
   fetch: fetchNode = (input, init) => fetch(input, init),
@@ -50,30 +59,41 @@ export const createSliceWalletRelayNode = ({
   let id = 0
   return {
     request: async (method, params): Promise<SliceWalletRelayNodeAnswer> => {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), nodeTimeoutMs)
       try {
         const response = await fetchNode(url, {
           body: JSON.stringify({ id: ++id, jsonrpc: "2.0", method, params }),
           headers: { "content-type": "application/json", ...headers },
           method: "POST",
           redirect: "manual",
-          signal: AbortSignal.timeout(nodeTimeoutMs)
+          signal: controller.signal
         })
+        if (!response.ok) {
+          await response.body?.cancel()
+          return { unreachable: true }
+        }
         const answer = (await response.json()) as SliceWalletRpcValue
         if (!isRecord(answer)) return { unreachable: true }
         const { error } = answer
-        if (isRecord(error))
+        if (isRecord(error)) {
+          const code = typeof error.code === "number" ? error.code : 0
+          if (code === internalErrorCode) return { unreachable: true }
           return {
             error: {
-              code: typeof error.code === "number" ? error.code : 0,
+              code,
               message: typeof error.message === "string" ? error.message : ""
             }
           }
+        }
         return "result" in answer
           ? { result: answer.result ?? null }
           : { unreachable: true }
       } catch {
         // No answer: a timeout, a dropped connection, a body that is none.
         return { unreachable: true }
+      } finally {
+        clearTimeout(timer)
       }
     }
   }

@@ -271,6 +271,12 @@ export type SliceWalletRelayBatchRefusal =
  */
 export type SliceWalletRelayQueued = {
   account: Address
+  /**
+   * Whether a batch already carried it and was mined (or lost its nonce)
+   * without it: such an operation goes alone, so a batch that reverts on
+   * chain costs no more than its own gas when its operations go again.
+   */
+  carried?: boolean
   /** Its signed verification and call gas, with EntryPoint's overhead. */
   gas: bigint
   /** Its EntryPoint hash on the chain. */

@@ -323,6 +323,24 @@ describe("the next batch", () => {
     expect(cut([queued(1, { gas: 3_000_000n })], maxFeePerGas)).toEqual([])
   })
 
+  test("sends an operation a batch already carried alone: first in line it is the batch, behind it waits", () => {
+    expect(cut([queued(1, { carried: true }), queued(2), queued(3)])).toEqual([
+      queued(1).hash
+    ])
+    expect(cut([queued(1), queued(2, { carried: true }), queued(3)])).toEqual([
+      queued(1).hash,
+      queued(3).hash
+    ])
+    // Alone, it still fits the chain's ceiling or is never cut.
+    const { maxNativeCostWei } = getSliceWalletExecutionSafetyEnvelope(8453)
+    expect(
+      cut(
+        [queued(1, { carried: true, gas: 3_000_000n }), queued(2)],
+        maxNativeCostWei / 2_000_000n
+      )
+    ).toEqual([])
+  })
+
   test("is nothing while nothing is ready", () => {
     expect(cut([])).toEqual([])
     expect(cut([queued(1, { ready: false })])).toEqual([])
