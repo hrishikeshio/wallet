@@ -333,6 +333,7 @@ export const attachSliceWalletSignerFrame = ({
       case "discardSession":
       case "getCheckoutKey":
       case "getPendingSession":
+      case "isCheckoutKeyRemoved":
       case "getSession":
         return request.params.grantKind
       default:
@@ -503,6 +504,19 @@ export const attachSliceWalletSignerFrame = ({
         record.session.expiresAt <= renewsBy
         ? null
         : { session: record.session, walletPermissionId }
+    }
+    if (request.method === "isCheckoutKeyRemoved") {
+      if (request.params.grantKind !== "checkout")
+        throw new Error("Only checkout keys answer isCheckoutKeyRemoved.")
+      const [record, pending] = await Promise.all([
+        sessionStore.get(parentOrigin, request.params),
+        sessionStore.getPending(parentOrigin, request.params)
+      ])
+      return record === null &&
+        pending === null &&
+        (await sessionStore.isCheckoutKeyRemoved(request.params))
+        ? "removed"
+        : null
     }
     if (request.method === "consumeAuthorization") {
       return (await consumeAuthorization?.(request.params)) ?? null

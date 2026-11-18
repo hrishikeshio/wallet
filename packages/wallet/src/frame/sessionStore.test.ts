@@ -487,6 +487,44 @@ describe("signer-frame session store", () => {
       ).toBeNull()
     })
 
+    it("remembers a deleted key as removed, in each store that held it, until another key commits", async () => {
+      const partition = new IDBFactory()
+      const firstPartyFactory = new IDBFactory()
+      const frame = createSliceWalletIndexedDbSessionStore(partition, {
+        firstParty: async () => firstPartyFactory
+      })
+      // Deleting where no key is marks nothing.
+      await frame.delete("https://slice.so", sessionKey)
+      expect(await frame.isCheckoutKeyRemoved(sessionKey)).toBe(false)
+      await save(frame, "https://slice.so", await checkoutKey())
+      await frame.delete("https://slice.so", sessionKey)
+      expect(await frame.isCheckoutKeyRemoved(sessionKey)).toBe(true)
+      for (const factory of [partition, firstPartyFactory])
+        expect(
+          await createSliceWalletIndexedDbSessionStore(
+            factory
+          ).isCheckoutKeyRemoved(sessionKey)
+        ).toBe(true)
+      // Another account's key, and a generic key, are never marked.
+      expect(
+        await frame.isCheckoutKeyRemoved({ ...sessionKey, chainId: 1 })
+      ).toBe(false)
+      expect(
+        await frame.isCheckoutKeyRemoved({
+          ...sessionKey,
+          grantKind: "generic"
+        })
+      ).toBe(false)
+      // A key that installs here and commits ends it in both.
+      await save(frame, "https://slice.so", await checkoutKey())
+      expect(await frame.isCheckoutKeyRemoved(sessionKey)).toBe(false)
+      expect(
+        await createSliceWalletIndexedDbSessionStore(
+          partition
+        ).isCheckoutKeyRemoved(sessionKey)
+      ).toBe(false)
+    })
+
     it("keeps the key in its own partition where no first-party store is handed over, as WebKit's frames are", async () => {
       const partition = new IDBFactory()
       const firstPartyFactory = new IDBFactory()

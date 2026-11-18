@@ -79,6 +79,8 @@ export const createSliceWalletIndexedDbSessionStore = (
       store
         .getState(appOrigin, key)
         .catch((): SliceWalletSessionState => ({ status: "missing" })),
+    isCheckoutKeyRemoved: (key) =>
+      store.isCheckoutKeyRemoved(key).catch(() => false),
     putPending: (record) => store.putPending(record).catch(() => undefined),
     updateCheckoutKey: (key, update) =>
       store.updateCheckoutKey(key, update).catch(() => null)
@@ -170,6 +172,14 @@ export const createSliceWalletIndexedDbSessionStore = (
         }
       )
     },
+    isCheckoutKeyRemoved: async (key) =>
+      isCheckout(key) &&
+      firstOf(
+        await checkoutStores(),
+        (store) => store.isCheckoutKeyRemoved(key),
+        (removed) => removed,
+        false
+      ),
     putPending: async (record) => {
       if (!isCheckout(record.session)) return own.putPending(record)
       // Saved wherever this document reaches, so a later document finds it

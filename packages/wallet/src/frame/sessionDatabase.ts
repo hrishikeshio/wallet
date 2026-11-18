@@ -12,6 +12,7 @@ import {
   getGrantRecordKey,
   getPendingRecordKey,
   getRecordKey,
+  getRemovedCheckoutRecordKey,
   grantMetadata,
   normalizeOrigin
 } from "./sessionRecords"
@@ -36,6 +37,12 @@ type PersistedAccountUnlock = {
   recordType: "unlock"
   schemaVersion: typeof recordSchemaVersion
   unlocked: true
+}
+/** This browser's checkout key of an account was removed. */
+type PersistedCheckoutKeyRemoval = {
+  id: string
+  recordType: "removed"
+  schemaVersion: typeof recordSchemaVersion
 }
 
 const requestResult = <T>(request: IDBRequest<T>) =>
@@ -205,6 +212,7 @@ const deleteExpiredSessions = async (database: IDBDatabase) => {
       }
       const value = cursor.value as
         | PersistedAccountUnlock
+        | PersistedCheckoutKeyRemoval
         | PersistedGrant
         | PersistedSession
       const expiresAt =
@@ -299,6 +307,9 @@ export const createDatabaseSessionStore = (
         schemaVersion: recordSchemaVersion
       } satisfies PersistedGrant)
       store.delete(getPendingRecordKey(appOrigin, key))
+      // A key of the account is here again.
+      if (key.grantKind === "checkout")
+        store.delete(getRemovedCheckoutRecordKey(key))
       await transactionComplete(transaction)
       closeSessionDatabase(database)
       return committed
@@ -307,6 +318,16 @@ export const createDatabaseSessionStore = (
       const database = await openSessionDatabase()
       const transaction = database.transaction(objectStoreName, "readwrite")
       const store = transaction.objectStore(objectStoreName)
+      if (
+        key.grantKind === "checkout" &&
+        (await requestResult(store.getKey(getRecordKey(appOrigin, key)))) !==
+          undefined
+      )
+        store.put({
+          id: getRemovedCheckoutRecordKey(key),
+          recordType: "removed",
+          schemaVersion: recordSchemaVersion
+        } satisfies PersistedCheckoutKeyRemoval)
       store.delete(getRecordKey(appOrigin, key))
       store.delete(getPendingRecordKey(appOrigin, key))
       store.delete(getGrantRecordKey(appOrigin, key))
@@ -353,6 +374,22 @@ export const createDatabaseSessionStore = (
         record?.recordType === "unlock" &&
         record.schemaVersion === recordSchemaVersion &&
         record.unlocked
+      )
+    },
+    isCheckoutKeyRemoved: async (key) => {
+      if (key.grantKind !== "checkout") return false
+      const database = await openSessionDatabase()
+      const transaction = database.transaction(objectStoreName, "readonly")
+      const record = (await requestResult(
+        transaction
+          .objectStore(objectStoreName)
+          .get(getRemovedCheckoutRecordKey(key))
+      )) as PersistedCheckoutKeyRemoval | undefined
+      await transactionComplete(transaction)
+      closeSessionDatabase(database)
+      return (
+        record?.recordType === "removed" &&
+        record.schemaVersion === recordSchemaVersion
       )
     },
     putPending: async (record) => {

@@ -12,6 +12,9 @@ export const normalizeOrigin = (origin: string) => new URL(origin).origin
  */
 export const getCheckoutRecordKey = (key: SliceWalletFrameSessionKey) =>
   ["checkout", key.account.toLowerCase(), key.chainId].join(":")
+/** The mark that this browser's checkout key of the account was removed. */
+export const getRemovedCheckoutRecordKey = (key: SliceWalletFrameSessionKey) =>
+  `removed:${getCheckoutRecordKey(key)}`
 export const getRecordKey = (
   appOrigin: string,
   key: SliceWalletFrameSessionKey

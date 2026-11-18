@@ -60,6 +60,7 @@ class MemorySessionStore implements SliceWalletSessionStore {
   readonly records = new Map<string, SliceWalletStoredSession>()
   readonly pending = new Map<string, SliceWalletStoredSession>()
   readonly unlockedAccounts = new Set<string>()
+  readonly removedCheckoutKeys = new Set<string>()
 
   private key(
     origin: string,
@@ -78,8 +79,21 @@ class MemorySessionStore implements SliceWalletSessionStore {
     origin: string,
     session: Parameters<MemorySessionStore["key"]>[1]
   ) {
+    if (
+      session.grantKind === "checkout" &&
+      this.records.has(this.key(origin, session))
+    )
+      this.removedCheckoutKeys.add(this.key(origin, session))
     this.records.delete(this.key(origin, session))
     this.pending.delete(this.key(origin, session))
+  }
+
+  async isCheckoutKeyRemoved(
+    session: Parameters<MemorySessionStore["key"]>[1]
+  ) {
+    return [...this.removedCheckoutKeys].some((id) =>
+      id.endsWith(this.key("", session))
+    )
   }
 
   async deletePending(
@@ -139,6 +153,7 @@ class MemorySessionStore implements SliceWalletSessionStore {
     if (record === undefined) throw new Error("Missing pending session.")
     this.records.set(id, record)
     this.pending.delete(id)
+    this.removedCheckoutKeys.delete(id)
     return record
   }
 
@@ -1720,6 +1735,12 @@ describe("isolated signer-frame controller", () => {
         { id: "get", method: "getSession", params: sessionKey, version: 1 },
         { id: "key", method: "getCheckoutKey", params: sessionKey, version: 1 },
         {
+          id: "removed",
+          method: "isCheckoutKeyRemoved",
+          params: sessionKey,
+          version: 1
+        },
+        {
           id: "propose",
           method: "signCheckoutProposal",
           params: {
@@ -1840,6 +1861,38 @@ describe("isolated signer-frame controller", () => {
           version: 1
         })
       ).toMatchObject({ id: "key", result: null })
+      trusted.detach()
+    })
+
+    test("tells Slice's checkout the account removed this browser's key until another key is here", async () => {
+      const { store } = await storeKey()
+      const record = await store.get("https://slice.so", sessionKey)
+      const trusted = await connect(store, "https://slice.so")
+      const removed = async () =>
+        (
+          (await trusted.request({
+            id: "removed",
+            method: "isCheckoutKeyRemoved",
+            params: sessionKey,
+            version: 1
+          })) as { result: string | null }
+        ).result
+      expect(await removed()).toBeNull()
+      // The key is cleared once its account no longer holds it.
+      await trusted.request({
+        id: "clear",
+        method: "clearSession",
+        params: sessionKey,
+        version: 1
+      })
+      expect(await removed()).toBe("removed")
+      // A key installing here, then committed, ends that.
+      if (record === null) throw new Error("No key.")
+      await store.putPending(record)
+      expect(await removed()).toBeNull()
+      await store.commitPending("https://id.slice.so", sessionKey)
+      expect(await store.isCheckoutKeyRemoved(sessionKey)).toBe(false)
+      expect(await removed()).toBeNull()
       trusted.detach()
     })
 

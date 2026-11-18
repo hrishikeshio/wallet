@@ -45,6 +45,12 @@ export type SliceWalletSessionStore = {
     appOrigin: string,
     key: SliceWalletFrameSessionKey
   ) => Promise<SliceWalletStoredSession>
+  /**
+   * Deletes a key's records. A checkout key is deleted only once its
+   * account no longer holds it (removed in Slice ID, or Faster checkout
+   * turned off): the store remembers that this browser's key was removed
+   * (`isCheckoutKeyRemoved`) until another key of the account commits here.
+   */
   delete: (appOrigin: string, key: SliceWalletFrameSessionKey) => Promise<void>
   deletePending: (
     appOrigin: string,
@@ -63,6 +69,11 @@ export type SliceWalletSessionStore = {
     key: SliceWalletFrameSessionKey
   ) => Promise<SliceWalletSessionState>
   isAccountUnlocked: (appOrigin: string, account: Address) => Promise<boolean>
+  /**
+   * Whether this browser's checkout key of the account on the chain was
+   * deleted, and no other key of the account committed here since.
+   */
+  isCheckoutKeyRemoved: (key: SliceWalletFrameSessionKey) => Promise<boolean>
   putPending: (record: SliceWalletStoredSession) => Promise<void>
   /**
    * Writes a checkout key's journal on its record (`pending` or committed)
@@ -212,6 +223,19 @@ export type SliceWalletFrameRequest =
     }
   | {
       id: string
+      /**
+       * Whether the account removed this browser's checkout key (in Slice
+       * ID, or by turning Faster checkout off) and no key of the account,
+       * committed or installing, is here since: a payment adds one again
+       * only where the person turns Faster checkout on. `"removed"`, or
+       * null.
+       */
+      method: "isCheckoutKeyRemoved"
+      params: SliceWalletFrameSessionKey
+      version: 1
+    }
+  | {
+      id: string
       method: "signCheckoutProposal"
       params: {
         callData: Hex
@@ -334,6 +358,7 @@ export type SliceWalletFrameResponse =
       result:
         | Hex
         | "locked"
+        | "removed"
         | "unlocked"
         | SliceWalletPermissionAuthorization
         | SliceWalletFrameSession

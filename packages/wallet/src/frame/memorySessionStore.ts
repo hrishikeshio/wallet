@@ -10,6 +10,7 @@ import {
   getGrantRecordKey,
   getPendingRecordKey,
   getRecordKey,
+  getRemovedCheckoutRecordKey,
   grantMetadata
 } from "./sessionRecords"
 
@@ -18,6 +19,7 @@ export const createSliceWalletMemorySessionStore =
     const records = new Map<string, SliceWalletStoredSession>()
     const grants = new Map<string, SliceWalletStoredGrantMetadata>()
     const unlockedAccounts = new Set<string>()
+    const removedCheckoutKeys = new Set<string>()
     const read = (
       appOrigin: string,
       key: SliceWalletFrameSessionKey,
@@ -41,9 +43,13 @@ export const createSliceWalletMemorySessionStore =
           getGrantRecordKey(appOrigin, key),
           grantMetadata(pending, true)
         )
+        if (key.grantKind === "checkout")
+          removedCheckoutKeys.delete(getRemovedCheckoutRecordKey(key))
         return pending
       },
       delete: async (appOrigin, key) => {
+        if (key.grantKind === "checkout" && read(appOrigin, key, false))
+          removedCheckoutKeys.add(getRemovedCheckoutRecordKey(key))
         records.delete(getRecordKey(appOrigin, key))
         records.delete(getPendingRecordKey(appOrigin, key))
         grants.delete(getGrantRecordKey(appOrigin, key))
@@ -63,6 +69,9 @@ export const createSliceWalletMemorySessionStore =
       },
       isAccountUnlocked: async (appOrigin, account) =>
         unlockedAccounts.has(getAccountUnlockKey(appOrigin, account)),
+      isCheckoutKeyRemoved: async (key) =>
+        key.grantKind === "checkout" &&
+        removedCheckoutKeys.has(getRemovedCheckoutRecordKey(key)),
       putPending: async (record) => {
         records.set(
           getPendingRecordKey(record.appOrigin, record.session),
