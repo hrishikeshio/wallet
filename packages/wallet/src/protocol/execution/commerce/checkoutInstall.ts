@@ -79,7 +79,8 @@ export const getSliceCheckoutPermissionInstall = (
       )
     )
       return null
-    // The install must commit to its dollar limits (timestamp data plus a 32-byte limits hash).
+    // The install must commit to the account's terms (timestamp data plus
+    // the 32-byte `hashSliceWalletCheckoutTerms`).
     if (size(timestamp.moduleData) !== 128) return null
     const [validAfter, validUntil] = decodeAbiParameters(
       [{ type: "uint48" }, { type: "uint48" }],

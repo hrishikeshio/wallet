@@ -7,7 +7,11 @@ import {
   isHex,
   zeroAddress
 } from "viem"
-import { parseSliceWalletCheckoutLimits } from "../protocol/execution/checkoutLimits"
+import {
+  parseSliceWalletCheckoutLimits,
+  parseSliceWalletCheckoutTermsSalt,
+  parseSliceWalletCheckoutTermsVersion
+} from "../protocol/execution/checkoutLimits"
 import {
   assertSliceWalletGrantScope,
   type SliceWalletCheckoutGrant,
@@ -102,7 +106,11 @@ export const parseSliceWalletCheckoutGrant = (
   value: SliceWalletProtocolValue
 ): SliceWalletCheckoutGrant => {
   const input = record(value, "Checkout grant")
-  assertKeys(input, ["allowanceUsdMicros", "coSignerAddress"], ["limits"])
+  assertKeys(
+    input,
+    ["allowanceUsdMicros", "coSignerAddress"],
+    ["limits", "termsSalt", "termsVersion"]
+  )
   const allowanceUsdMicros = stringValue(
     input.allowanceUsdMicros,
     "Checkout allowance"
@@ -117,11 +125,23 @@ export const parseSliceWalletCheckoutGrant = (
   if (isAddressEqual(coSignerAddress, zeroAddress)) {
     throw new Error("Checkout co-signer cannot be the zero address.")
   }
+  if (
+    (input.termsVersion === undefined) !== (input.termsSalt === undefined) ||
+    (input.termsVersion !== undefined && input.limits === undefined)
+  ) {
+    throw new Error("Checkout terms are limits with their version and salt.")
+  }
   return {
     allowanceUsdMicros,
     ...(input.limits === undefined
       ? {}
       : { limits: parseSliceWalletCheckoutLimits(input.limits) }),
+    ...(input.termsVersion === undefined
+      ? {}
+      : {
+          termsSalt: parseSliceWalletCheckoutTermsSalt(input.termsSalt),
+          termsVersion: parseSliceWalletCheckoutTermsVersion(input.termsVersion)
+        }),
     coSignerAddress
   }
 }
@@ -321,13 +341,26 @@ export const parseSliceWalletFrameRequest = (
     }
   }
   if (method === "updatePendingCheckoutLimits") {
-    assertKeys(params, ["session", "limits"])
+    assertKeys(params, ["session", "limits"], ["termsSalt", "termsVersion"])
+    if (
+      (params.termsVersion === undefined) !==
+      (params.termsSalt === undefined)
+    )
+      throw new Error("Checkout terms come with their version and salt.")
     return {
       id,
       method,
       params: {
         session: parseSessionKey(params.session),
-        limits: parseSliceWalletCheckoutLimits(params.limits)
+        limits: parseSliceWalletCheckoutLimits(params.limits),
+        ...(params.termsVersion === undefined
+          ? {}
+          : {
+              termsSalt: parseSliceWalletCheckoutTermsSalt(params.termsSalt),
+              termsVersion: parseSliceWalletCheckoutTermsVersion(
+                params.termsVersion
+              )
+            })
       },
       version: 1
     }

@@ -383,7 +383,8 @@ export const attachSliceWalletSignerFrame = ({
       throw new Error("Pending checkout session has expired.")
     const session = withSliceWalletCheckoutLimits(
       { ...stored.session, checkout: stored.session.checkout },
-      params.limits
+      params.limits,
+      params.termsVersion === undefined ? undefined : params
     )
     if (
       expected !== undefined &&

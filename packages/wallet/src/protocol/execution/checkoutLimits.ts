@@ -1,8 +1,17 @@
-import { encodeAbiParameters, keccak256 } from "viem"
+import {
+  type Address,
+  bytesToHex,
+  encodeAbiParameters,
+  getAddress,
+  type Hex,
+  hashTypedData,
+  keccak256
+} from "viem"
 import { getWalletPolicyHash } from "../policy"
 import type {
   SliceWalletCheckoutGrant,
   SliceWalletCheckoutLimits,
+  SliceWalletCheckoutTerms,
   SliceWalletFrameSession,
   SliceWalletProtocolValue
 } from "../types/frame"
@@ -23,20 +32,32 @@ export const getSliceWalletCheckoutAllowanceUsdMicros = (
   return allowance
 }
 
-/** The same checkout session with reviewed budgets; key, co-signer, policy and expiry stay bound. */
+/**
+ * The same checkout session with reviewed budgets: the terms at `terms`'
+ * version and salt, the session's own when absent; key, co-signer, policy
+ * and expiry stay bound.
+ */
 export const withSliceWalletCheckoutLimits = <
   Session extends SliceWalletFrameSession & {
     checkout: SliceWalletCheckoutGrant
   }
 >(
   session: Session,
-  limits: SliceWalletCheckoutLimits
+  limits: SliceWalletCheckoutLimits,
+  terms: Pick<
+    SliceWalletCheckoutGrant,
+    "termsSalt" | "termsVersion"
+  > = session.checkout
 ): Session => ({
   ...session,
   checkout: {
     coSignerAddress: session.checkout.coSignerAddress,
     allowanceUsdMicros: getSliceWalletCheckoutAllowanceUsdMicros(limits),
-    limits
+    limits,
+    ...(terms.termsVersion === undefined
+      ? {}
+      : { termsVersion: terms.termsVersion }),
+    ...(terms.termsSalt === undefined ? {} : { termsSalt: terms.termsSalt })
   }
 })
 
@@ -96,7 +117,7 @@ export const parseSliceWalletCheckoutLimits = (
   }
 }
 
-/** Full-width commitment in the root-signed install calldata; zero means that window is disabled. */
+/** A commitment to the limits alone; zero means that window is disabled. A key's install commits to the terms (`hashSliceWalletCheckoutTerms`). */
 export const hashSliceWalletCheckoutLimits = (
   limits: SliceWalletCheckoutLimits
 ) => {
@@ -111,6 +132,134 @@ export const hashSliceWalletCheckoutLimits = (
     )
   )
 }
+
+/** A terms version: a positive safe integer, which only grows. */
+export const parseSliceWalletCheckoutTermsVersion = (
+  value: SliceWalletProtocolValue | undefined
+) => {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    throw new Error("Checkout terms version must be a positive integer.")
+  return value
+}
+
+/** A terms salt: 32 bytes, canonical lowercase hex. */
+export const parseSliceWalletCheckoutTermsSalt = (
+  value: SliceWalletProtocolValue | undefined
+): Hex => {
+  if (typeof value !== "string" || !/^0x[0-9a-f]{64}$/.test(value))
+    throw new Error("Checkout terms salt must be 32 bytes of lowercase hex.")
+  return value as Hex
+}
+
+/** New terms' salt, made with them: 32 random bytes. */
+export const createSliceWalletCheckoutTermsSalt = () =>
+  bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
+
+/** An account's terms: a daily or monthly limit, or both, at a version, with its salt. */
+export const parseSliceWalletCheckoutTerms = (
+  value: SliceWalletProtocolValue
+): SliceWalletCheckoutTerms => {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("Checkout terms must be an object.")
+  const { salt, version, ...limits } = value as {
+    readonly [key: string]: SliceWalletProtocolValue
+  }
+  return {
+    ...parseSliceWalletCheckoutLimits(limits),
+    salt: parseSliceWalletCheckoutTermsSalt(salt),
+    version: parseSliceWalletCheckoutTermsVersion(version)
+  }
+}
+
+/**
+ * A checkout key's terms, from its grant: `limits` at `termsVersion` with
+ * `termsSalt`. Null for a key with no limits.
+ */
+export const getSliceWalletCheckoutGrantTerms = (
+  checkout: SliceWalletCheckoutGrant
+): SliceWalletCheckoutTerms | null => {
+  if (checkout.limits === undefined) return null
+  if (checkout.termsVersion === undefined || checkout.termsSalt === undefined)
+    throw new Error("Checkout limits need the version and salt of their terms.")
+  return parseSliceWalletCheckoutTerms({
+    ...checkout.limits,
+    salt: checkout.termsSalt,
+    version: checkout.termsVersion
+  })
+}
+
+/**
+ * `keccak256(abi.encode(uint128 daily, uint128 monthly, uint64 version,
+ * bytes32 salt))`: what a checkout key's install commits to, appended to
+ * its TimestampPolicy data. Zero means that window is disabled. The salt
+ * keeps the limits from being found by trying likely values.
+ */
+export const hashSliceWalletCheckoutTerms = (
+  terms: SliceWalletCheckoutTerms
+) => {
+  const parsed = parseSliceWalletCheckoutTerms(terms)
+  return keccak256(
+    encodeAbiParameters(
+      [
+        { type: "uint128" },
+        { type: "uint128" },
+        { type: "uint64" },
+        { type: "bytes32" }
+      ],
+      [
+        BigInt(parsed.dailyUsdMicros ?? "0"),
+        BigInt(parsed.monthlyUsdMicros ?? "0"),
+        BigInt(parsed.version),
+        parsed.salt
+      ]
+    )
+  )
+}
+
+const checkoutTermsTypes = {
+  FasterCheckoutTerms: [
+    { name: "account", type: "address" },
+    { name: "dailyUsdMicros", type: "uint128" },
+    { name: "monthlyUsdMicros", type: "uint128" },
+    { name: "version", type: "uint64" },
+    { name: "salt", type: "bytes32" }
+  ]
+} as const
+
+/**
+ * The EIP-712 message an account signs to set its terms on a chain without a
+ * key's install: the dashboard's limits change, one prompt and no gas. Its
+ * own signature, checked through ERC-1271 (ERC-6492 for an account without
+ * code). Zero means that window is disabled.
+ */
+export const getSliceWalletCheckoutTermsTypedData = ({
+  account,
+  chainId,
+  terms
+}: {
+  account: Address
+  chainId: number
+  terms: SliceWalletCheckoutTerms
+}) => {
+  const parsed = parseSliceWalletCheckoutTerms(terms)
+  return {
+    domain: { chainId, name: "Slice ID Faster checkout", version: "1" },
+    message: {
+      account: getAddress(account),
+      dailyUsdMicros: BigInt(parsed.dailyUsdMicros ?? "0"),
+      monthlyUsdMicros: BigInt(parsed.monthlyUsdMicros ?? "0"),
+      version: BigInt(parsed.version),
+      salt: parsed.salt
+    },
+    primaryType: "FasterCheckoutTerms" as const,
+    types: checkoutTermsTypes
+  }
+}
+
+/** The EIP-712 digest of `getSliceWalletCheckoutTermsTypedData`. */
+export const hashSliceWalletCheckoutTermsTypedData = (
+  input: Parameters<typeof getSliceWalletCheckoutTermsTypedData>[0]
+) => hashTypedData(getSliceWalletCheckoutTermsTypedData(input))
 
 /** Only reviewed budgets may change; account, key, policy, expiry and co-signer remain bound. */
 export const isSliceWalletCheckoutLimitUpdate = (

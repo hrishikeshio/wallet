@@ -7,7 +7,7 @@ import {
 } from "../policy"
 import type { SliceWalletExecutionSessionDescriptor } from "../types/commerce"
 import type { SliceWalletFrameSession } from "../types/frame"
-import { parseSliceWalletCheckoutLimits } from "./checkoutLimits"
+import { getSliceWalletCheckoutGrantTerms } from "./checkoutLimits"
 
 export const serializeSliceWalletExecutionSessionDescriptor = (
   session: SliceWalletFrameSession,
@@ -34,8 +34,14 @@ export const parseSliceWalletExecutionSessionDescriptor = (
   descriptor: SliceWalletExecutionSessionDescriptor
 ): SliceWalletFrameSession => {
   const policy = parseSerializedWalletPolicyDescriptor(descriptor.policy)
-  if (descriptor.checkout?.limits !== undefined)
-    parseSliceWalletCheckoutLimits(descriptor.checkout.limits)
+  // Limits come with their terms' version; a connection's key has neither.
+  if (
+    descriptor.checkout !== undefined &&
+    getSliceWalletCheckoutGrantTerms(descriptor.checkout) === null &&
+    (descriptor.checkout.termsVersion !== undefined ||
+      descriptor.checkout.termsSalt !== undefined)
+  )
+    throw new Error("Slice wallet predecessor descriptor is invalid.")
   if (
     !isAddress(descriptor.account) ||
     !Number.isSafeInteger(descriptor.chainId) ||

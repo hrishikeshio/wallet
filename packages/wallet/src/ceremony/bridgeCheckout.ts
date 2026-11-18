@@ -19,7 +19,11 @@ export const parseSliceWalletBridgeCheckoutLimitsRequest = (
   value: SliceWalletProtocolValue
 ): SliceWalletBridgeCheckoutLimitsRequest => {
   const input = record(value, "Checkout bridge limits request")
-  assertKeys(input, ["requestId", "session", "limits", "type", "version"])
+  assertKeys(
+    input,
+    ["requestId", "session", "limits", "type", "version"],
+    ["termsSalt", "termsVersion"]
+  )
   if (
     input.type !== "slice-wallet:bridge-update-checkout-limits" ||
     input.version !== 1
@@ -29,7 +33,14 @@ export const parseSliceWalletBridgeCheckoutLimitsRequest = (
   const parsed = parseSliceWalletFrameRequest({
     id: requestId,
     method: "updatePendingCheckoutLimits",
-    params: { session: input.session, limits: input.limits },
+    params: {
+      session: input.session,
+      limits: input.limits,
+      ...(input.termsVersion === undefined
+        ? {}
+        : { termsVersion: input.termsVersion }),
+      ...(input.termsSalt === undefined ? {} : { termsSalt: input.termsSalt })
+    },
     version: 1
   })
   if (
@@ -72,6 +83,10 @@ export const parseSliceWalletBridgeCheckoutLimitsResponse = (
     !isSliceWalletCheckoutLimitUpdate(session, expected) ||
     session.checkout?.limits?.dailyUsdMicros !== limits.dailyUsdMicros ||
     session.checkout?.limits?.monthlyUsdMicros !== limits.monthlyUsdMicros ||
+    session.checkout?.termsVersion !==
+      (request.termsVersion ?? expected.checkout?.termsVersion) ||
+    session.checkout?.termsSalt !==
+      (request.termsSalt ?? expected.checkout?.termsSalt) ||
     session.account.toLowerCase() !== request.session.account.toLowerCase() ||
     session.chainId !== request.session.chainId
   )

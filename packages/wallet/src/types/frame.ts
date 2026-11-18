@@ -160,6 +160,9 @@ export type SliceWalletFrameRequest =
       params: {
         session: SliceWalletFrameSessionKey
         limits: SliceWalletCheckoutLimits
+        /** The version and salt of the terms these limits are; the session's own when absent. */
+        termsVersion?: number
+        termsSalt?: Hex
       }
       version: 1
     }
@@ -366,6 +369,9 @@ export type SliceWalletBridgeCheckoutLimitsRequest = {
   requestId: Hex
   session: SliceWalletFrameSessionKey & { grantKind: "checkout" }
   limits: SliceWalletCheckoutLimits
+  /** The version and salt of the terms these limits are; the session's own when absent. */
+  termsVersion?: number
+  termsSalt?: Hex
   type: "slice-wallet:bridge-update-checkout-limits"
   version: 1
 }

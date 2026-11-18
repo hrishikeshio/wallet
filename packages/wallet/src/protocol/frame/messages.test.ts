@@ -78,7 +78,9 @@ describe("execution grant message", () => {
             limits: {
               dailyUsdMicros: "75000000",
               monthlyUsdMicros: "250000000"
-            }
+            },
+            termsVersion: 3,
+            termsSalt: `0x${"ab".repeat(32)}` as const
           },
           grantKind: "checkout",
           policy: checkoutPolicy
@@ -101,6 +103,8 @@ Policy Co-signer: 0x2000000000000000000000000000000000000002
 Allowance USD Micros: 250000000
 Daily USD Micros: 75000000
 Monthly USD Micros: 250000000
+Terms Version: 3
+Terms Salt: 0xabababababababababababababababababababababababababababababababab
 Scopes: wallet_execution
 Expires At: 2026-06-27T20:26:40.000Z
 Nonce: 0x3333333333333333333333333333333333333333333333333333333333333333`)
@@ -118,7 +122,9 @@ Nonce: 0x3333333333333333333333333333333333333333333333333333333333333333`)
           checkout: {
             allowanceUsdMicros: "100000000",
             coSignerAddress,
-            limits: { monthlyUsdMicros: "100000000" }
+            limits: { monthlyUsdMicros: "100000000" },
+            termsVersion: 1,
+            termsSalt: `0x${"ab".repeat(32)}` as const
           },
           grantKind: "checkout",
           policy: checkoutPolicy
@@ -142,6 +148,8 @@ Policy Co-signer: 0x2000000000000000000000000000000000000002
 Allowance USD Micros: 100000000
 Daily USD Micros: none
 Monthly USD Micros: 100000000
+Terms Version: 1
+Terms Salt: 0xabababababababababababababababababababababababababababababababab
 Scopes: wallet_execution
 Expires At: 2026-06-27T20:26:40.000Z
 Nonce: 0x3333333333333333333333333333333333333333333333333333333333333333`)

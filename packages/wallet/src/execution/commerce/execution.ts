@@ -7,7 +7,11 @@ import {
   walletExecutionPermissionExecutionScope,
   walletExecutionPermissionStoreManagementScope
 } from "../../protocol/execution"
-import { parseSliceWalletCheckoutLimits } from "../../protocol/execution/checkoutLimits"
+import {
+  parseSliceWalletCheckoutLimits,
+  parseSliceWalletCheckoutTermsSalt,
+  parseSliceWalletCheckoutTermsVersion
+} from "../../protocol/execution/checkoutLimits"
 import type {
   SliceWalletCheckoutPaymentAuthorization,
   SliceWalletPermissionAuthorization
@@ -197,6 +201,10 @@ const parseRegistration = (
   value: SliceWalletCheckoutExecutionGrantRegistration
 ) => {
   if (value.limits !== undefined) parseSliceWalletCheckoutLimits(value.limits)
+  if (value.termsVersion !== undefined)
+    parseSliceWalletCheckoutTermsVersion(value.termsVersion)
+  if (value.termsSalt !== undefined)
+    parseSliceWalletCheckoutTermsSalt(value.termsSalt)
   if (
     typeof value.allowanceUsdMicros !== "string" ||
     !/^\d+$/.test(value.allowanceUsdMicros) ||
@@ -447,6 +455,12 @@ export const createSliceWalletCheckoutExecutionClient = ({
                 ...(checkout.limits === undefined
                   ? {}
                   : { limits: checkout.limits }),
+                ...(checkout.termsVersion === undefined
+                  ? {}
+                  : { termsVersion: checkout.termsVersion }),
+                ...(checkout.termsSalt === undefined
+                  ? {}
+                  : { termsSalt: checkout.termsSalt }),
                 appOrigin: authorization.appOrigin,
                 chainId: session.chainId,
                 coSignerAddress: checkout.coSignerAddress,
@@ -481,6 +495,8 @@ export const createSliceWalletCheckoutExecutionClient = ({
           checkout.limits?.dailyUsdMicros ||
         registration.limits?.monthlyUsdMicros !==
           checkout.limits?.monthlyUsdMicros ||
+        registration.termsVersion !== checkout.termsVersion ||
+        registration.termsSalt !== checkout.termsSalt ||
         registration.coSignerAddress.toLowerCase() !==
           checkout.coSignerAddress.toLowerCase() ||
         registration.permissionId.toLowerCase() !==

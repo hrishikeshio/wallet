@@ -7,7 +7,7 @@ import { getSliceWalletP256SignerId } from "../../p256Server"
 import { encodeSliceWalletCheckoutPermissionInstallCall } from "../../permission"
 import { getWalletPermissionId } from "../../policy"
 import type { SliceWalletFrameSession } from "../../types/frame"
-import { hashSliceWalletCheckoutLimits } from "../checkoutLimits"
+import { hashSliceWalletCheckoutTerms } from "../checkoutLimits"
 import {
   assertSliceCheckoutCalls,
   getSliceCheckoutSpendIntent
@@ -58,6 +58,7 @@ const payment = {
   value: 10n
 }
 const limits = { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+const terms = { salt: `0x${"ab".repeat(32)}` as const, version: 4 }
 const limitedSession: SliceWalletFrameSession & {
   checkout: NonNullable<SliceWalletFrameSession["checkout"]>
 } = {
@@ -65,7 +66,9 @@ const limitedSession: SliceWalletFrameSession & {
   checkout: {
     allowanceUsdMicros: "100000000",
     coSignerAddress: coSigner,
-    limits
+    limits,
+    termsVersion: 4,
+    termsSalt: `0x${"ab".repeat(32)}` as const
   }
 }
 const install = encodeSliceWalletCheckoutPermissionInstallCall(limitedSession)
@@ -80,7 +83,7 @@ describe("checkout permission install recognition", () => {
     expect(intent?.nativeValue).toBe(10n)
     expect(intent?.permissionInstall).toEqual({
       coSignerAddress: coSigner,
-      limitsHash: hashSliceWalletCheckoutLimits(limits),
+      limitsHash: hashSliceWalletCheckoutTerms({ ...limits, ...terms }),
       permissionId: session.permissionId,
       policy,
       publicKey,
@@ -156,7 +159,7 @@ describe("checkout permission install recognition", () => {
       getSliceCheckoutSpendIntent([payment, zeroCoSigner], 8453, account)
     ).toBeNull()
   })
-  it("binds both dollar limits in the exact root-signed install calldata", () => {
+  it("binds both dollar limits and the terms' version in the exact root-signed install calldata", () => {
     const limitedInstall = install
     const intent = getSliceCheckoutSpendIntent(
       [payment, limitedInstall],
@@ -164,7 +167,7 @@ describe("checkout permission install recognition", () => {
       account
     )
     expect(intent?.permissionInstall?.limitsHash).toBe(
-      hashSliceWalletCheckoutLimits(limits)
+      hashSliceWalletCheckoutTerms({ ...limits, ...terms })
     )
     expect(limitedInstall.data).not.toBe(
       encodeSliceWalletCheckoutPermissionInstallCall(session).data
@@ -175,6 +178,21 @@ describe("checkout permission install recognition", () => {
         checkout: {
           ...limitedSession.checkout,
           limits: { ...limits, dailyUsdMicros: "100000000" }
+        }
+      }).data
+    )
+    expect(limitedInstall.data).not.toBe(
+      encodeSliceWalletCheckoutPermissionInstallCall({
+        ...limitedSession,
+        checkout: { ...limitedSession.checkout, termsVersion: 5 }
+      }).data
+    )
+    expect(limitedInstall.data).not.toBe(
+      encodeSliceWalletCheckoutPermissionInstallCall({
+        ...limitedSession,
+        checkout: {
+          ...limitedSession.checkout,
+          termsSalt: `0x${"cd".repeat(32)}`
         }
       }).data
     )

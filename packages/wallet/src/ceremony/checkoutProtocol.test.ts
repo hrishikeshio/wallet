@@ -114,7 +114,9 @@ test("binds the selected faster checkout session and both limits to the exact pa
     checkout: {
       allowanceUsdMicros: "250000000",
       coSignerAddress: request.account,
-      limits: { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+      limits: { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" },
+      termsVersion: 1,
+      termsSalt: `0x${"ab".repeat(32)}` as const
     }
   }
   const offered = { ...request, fasterCheckout: { session } }

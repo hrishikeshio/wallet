@@ -451,6 +451,8 @@ describe("isolated signer-frame controller", () => {
         requestId,
         session: sessionKey,
         limits: { monthlyUsdMicros, dailyUsdMicros: "100000000" },
+        termsSalt: `0x${"ab".repeat(32)}`,
+        termsVersion: 2,
         type: "slice-wallet:bridge-update-checkout-limits",
         version: 1
       })
@@ -460,7 +462,9 @@ describe("isolated signer-frame controller", () => {
         session: {
           checkout: {
             allowanceUsdMicros: monthlyUsdMicros,
-            limits: { monthlyUsdMicros, dailyUsdMicros: "100000000" }
+            limits: { monthlyUsdMicros, dailyUsdMicros: "100000000" },
+            termsSalt: `0x${"ab".repeat(32)}`,
+            termsVersion: 2
           }
         }
       })

@@ -19,12 +19,13 @@ import {
   serializeWalletPolicyDescriptor
 } from "../policy"
 import type {
+  SliceWalletCheckoutGrant,
   SliceWalletCheckoutLimits,
   SliceWalletFrameSession
 } from "../types/frame"
 import type { WalletPolicyDescriptor } from "../types/policy"
 import { parseWalletAllowanceUsdMicros } from "./allowance"
-import { parseSliceWalletCheckoutLimits } from "./checkoutLimits"
+import { getSliceWalletCheckoutGrantTerms } from "./checkoutLimits"
 import {
   assertSliceCheckoutPolicyDescriptor,
   assertSliceStoreManagementPolicyDescriptor
@@ -60,6 +61,26 @@ const resolveSliceWalletExecutionIdentity = ({
   }
 }
 
+/** Limits come with the version of the terms they are; a connection's key has neither. */
+const normalizeCheckoutGrant = (
+  checkout: SliceWalletCheckoutGrant
+): SliceWalletCheckoutGrant => {
+  const grant = {
+    allowanceUsdMicros: parseWalletAllowanceUsdMicros(
+      checkout.allowanceUsdMicros
+    ),
+    coSignerAddress: checkout.coSignerAddress
+  }
+  const terms = getSliceWalletCheckoutGrantTerms(checkout)
+  if (terms === null) {
+    if (checkout.termsVersion !== undefined || checkout.termsSalt !== undefined)
+      throw new Error("Checkout terms need their limits.")
+    return grant
+  }
+  const { salt, version, ...limits } = terms
+  return { ...grant, limits, termsSalt: salt, termsVersion: version }
+}
+
 const createSliceWalletExecutionSession = ({
   account,
   chainId,
@@ -78,17 +99,7 @@ const createSliceWalletExecutionSession = ({
   publicKey: Hex
 }): SliceWalletFrameSession => {
   const normalizedCheckout =
-    checkout === undefined
-      ? undefined
-      : {
-          ...checkout,
-          ...(checkout.limits === undefined
-            ? {}
-            : { limits: parseSliceWalletCheckoutLimits(checkout.limits) }),
-          allowanceUsdMicros: parseWalletAllowanceUsdMicros(
-            checkout.allowanceUsdMicros
-          )
-        }
+    checkout === undefined ? undefined : normalizeCheckoutGrant(checkout)
   const { permissionId, signerId } = resolveSliceWalletExecutionIdentity({
     policy,
     publicKey
@@ -271,7 +282,9 @@ export const resolveStoredSliceWalletCheckoutSession = ({
   permissionId,
   publicKey,
   serializedPolicy,
-  signerId
+  signerId,
+  termsSalt,
+  termsVersion
 }: {
   account: Address
   allowanceUsdMicros: string
@@ -283,6 +296,8 @@ export const resolveStoredSliceWalletCheckoutSession = ({
   publicKey: Hex
   serializedPolicy: Parameters<typeof parseSerializedWalletPolicyDescriptor>[0]
   signerId: Address
+  termsSalt?: Hex
+  termsVersion?: number
 }): SliceWalletFrameSession | null => {
   try {
     const policy = resolveSliceWalletExecutionPolicy({
@@ -295,7 +310,9 @@ export const resolveStoredSliceWalletCheckoutSession = ({
       checkout: {
         allowanceUsdMicros,
         coSignerAddress,
-        ...(limits === undefined ? {} : { limits })
+        ...(limits === undefined ? {} : { limits }),
+        ...(termsVersion === undefined ? {} : { termsVersion }),
+        ...(termsSalt === undefined ? {} : { termsSalt })
       },
       expiresAt,
       grantKind: "checkout",

@@ -16,8 +16,27 @@ export type SliceWalletCheckoutLimits = {
   monthlyUsdMicros?: string
 }
 
+/**
+ * An account's Faster checkout terms on one chain: its limits, a version
+ * that only grows, and a random 32-byte salt made with them, which keeps the
+ * limits out of the commitment a key's install puts on chain. One set per
+ * account and chain; every key of the account spends from the budget they
+ * set.
+ */
+export type SliceWalletCheckoutTerms = SliceWalletCheckoutLimits & {
+  salt: Hex
+  version: number
+}
+
 export type SliceWalletCheckoutGrant = {
   limits?: SliceWalletCheckoutLimits
+  /**
+   * With `limits`, the version and salt of the account's terms the key's
+   * install commits to (`hashSliceWalletCheckoutTerms`). A key with no
+   * limits, a connection's, has its own allowance and no terms.
+   */
+  termsVersion?: number
+  termsSalt?: Hex
   allowanceUsdMicros: string
   coSignerAddress: Address
 }

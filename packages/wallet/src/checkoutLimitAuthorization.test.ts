@@ -87,7 +87,9 @@ describe("checkout limit enable authorization", () => {
       checkout: {
         allowanceUsdMicros: "25000000",
         coSignerAddress: "0x3333333333333333333333333333333333333333",
-        limits: { dailyUsdMicros: "25000000", monthlyUsdMicros: "100000000" }
+        limits: { dailyUsdMicros: "25000000", monthlyUsdMicros: "100000000" },
+        termsVersion: 1,
+        termsSalt: `0x${"ab".repeat(32)}` as const
       },
       expiresAt: 2_000_000_000,
       grantKind: "checkout",
@@ -153,5 +155,15 @@ describe("checkout limit enable authorization", () => {
       expect(changed.permissionId).toBe(session.permissionId)
       expect(await verify(changed)).toBe(false)
     }
+    // The terms' version and salt are bound with the limits.
+    expect(
+      await verify({ ...session, checkout: { ...checkout, termsVersion: 2 } })
+    ).toBe(false)
+    expect(
+      await verify({
+        ...session,
+        checkout: { ...checkout, termsSalt: `0x${"cd".repeat(32)}` }
+      })
+    ).toBe(false)
   })
 })

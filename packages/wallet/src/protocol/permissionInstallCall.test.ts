@@ -63,7 +63,9 @@ const checkout = toSession(checkoutPolicy, `0x04${"66".repeat(64)}`, {
 const limitedCheckout = toSession(checkoutPolicy, `0x04${"66".repeat(64)}`, {
   allowanceUsdMicros: "100000000",
   coSignerAddress: coSigner,
-  limits: { monthlyUsdMicros: "100000000" }
+  limits: { monthlyUsdMicros: "100000000" },
+  termsVersion: 1,
+  termsSalt: `0x${"ab".repeat(32)}` as const
 })
 
 const undeployedClient = createPublicClient({
@@ -113,12 +115,27 @@ describe("canonical permission install call", () => {
     expect(
       isSliceWalletPermissionInstallCall({ call: install, session: otherKey })
     ).toBe(false)
-    // The limits hash is outside the four-byte permission ID, so only the full calldata binds it.
+    // The terms hash is outside the four-byte permission ID, so only the full calldata binds it.
     expect(limitedCheckout.permissionId).toBe(checkout.permissionId)
     expect(
       isSliceWalletPermissionInstallCall({
         call: encodeSliceWalletPermissionInstallCall(checkout),
         session: limitedCheckout
+      })
+    ).toBe(false)
+    expect(
+      isSliceWalletPermissionInstallCall({
+        call: encodeSliceWalletPermissionInstallCall(limitedCheckout),
+        session: {
+          ...limitedCheckout,
+          checkout: {
+            allowanceUsdMicros: "100000000",
+            coSignerAddress: coSigner,
+            limits: { monthlyUsdMicros: "100000000" },
+            termsVersion: 2,
+            termsSalt: `0x${"ab".repeat(32)}` as const
+          }
+        }
       })
     ).toBe(false)
     expect(

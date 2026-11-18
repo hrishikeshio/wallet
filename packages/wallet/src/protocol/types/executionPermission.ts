@@ -19,7 +19,14 @@ export type WalletExecutionPermissionStatus =
 export type WalletExecutionPermissionPolicy = {
   allowanceUsdMicros?: string
   coSignerAddress?: string
+  /**
+   * A browser's checkout key: the terms its install committed to, `limits`
+   * at `termsVersion` with `termsSalt`. They rebuild its install and set no
+   * budget: the account's terms do.
+   */
   limits?: SliceWalletCheckoutLimits
+  termsVersion?: number
+  termsSalt?: Hex
   checkoutInstall?: { userOperationHash: Hex; grantNonce: Hex }
   /**
    * The account installed the permission with its own operation, a device

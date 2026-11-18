@@ -181,6 +181,10 @@ export const hashSliceWalletAppPermissionRegistrationFields = (
     input
   )
 
+const missingTerms = () => {
+  throw new Error("Checkout limits need the version and salt of their terms.")
+}
+
 export const formatSliceWalletExecutionGrantMessage = ({
   appOrigin,
   connectionScope,
@@ -212,7 +216,9 @@ export const formatSliceWalletExecutionGrantMessage = ({
               ? []
               : [
                   `Daily USD Micros: ${session.checkout.limits.dailyUsdMicros ?? "none"}`,
-                  `Monthly USD Micros: ${session.checkout.limits.monthlyUsdMicros ?? "none"}`
+                  `Monthly USD Micros: ${session.checkout.limits.monthlyUsdMicros ?? "none"}`,
+                  `Terms Version: ${session.checkout.termsVersion ?? missingTerms()}`,
+                  `Terms Salt: ${session.checkout.termsSalt ?? missingTerms()}`
                 ])
           ]
         })()

@@ -15,7 +15,10 @@ import {
   encodeSliceWalletWebAuthnSignerData,
   parseSliceWalletUncompressedPublicKey
 } from "./devicePermission"
-import { hashSliceWalletCheckoutLimits } from "./execution/checkoutLimits"
+import {
+  getSliceWalletCheckoutGrantTerms,
+  hashSliceWalletCheckoutTerms
+} from "./execution/checkoutLimits"
 import { kernelAccountAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
 import {
@@ -88,16 +91,16 @@ const createPermissionData = (
             publicKey: session.publicKey
           })
         }
+  // A key with limits commits to the account's terms it was made under.
+  const terms =
+    checkout === undefined ? null : getSliceWalletCheckoutGrantTerms(checkout)
   return {
     id: getWalletPermissionId(session.policy, session.signerId),
     policies: toWalletPermissionPolicies(session.policy).map((policy) =>
-      checkout?.limits !== undefined && policy.kind === "timestamp"
+      terms !== null && policy.kind === "timestamp"
         ? {
             ...policy,
-            data: concat([
-              policy.data,
-              hashSliceWalletCheckoutLimits(checkout.limits)
-            ])
+            data: concat([policy.data, hashSliceWalletCheckoutTerms(terms)])
           }
         : policy
     ),

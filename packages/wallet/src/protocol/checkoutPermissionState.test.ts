@@ -45,7 +45,9 @@ const session: SliceWalletFrameSession = {
   checkout: {
     allowanceUsdMicros: "250000000",
     coSignerAddress: coSigner,
-    limits: { monthlyUsdMicros: "250000000" }
+    limits: { monthlyUsdMicros: "250000000" },
+    termsVersion: 1,
+    termsSalt: `0x${"ab".repeat(32)}` as const
   },
   expiresAt: policy.validUntil,
   grantKind: "checkout",
