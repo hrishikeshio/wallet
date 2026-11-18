@@ -59,9 +59,11 @@ wallet manifests record their addresses, and no runtime until they are deployed:
   weighted validator, so a fee change never sends the other owners back to approve.
   Uninstalling an empty configuration is a no-op, so recovery's fixed
   `[onUninstall, onInstall]` batch also restores a root left empty. Each install
-  emits `ConfigurationInstalled` with its hash, threshold and total weight, each
-  removal `ConfigurationRemoved` (which clears the hash), and `WeightedSigner`'s owner events carry the
-  permission id. `WeightedValidator.soleOwner(account)` names the owner that holds a root
+  emits its owners and weights (`OwnerAdded` on `WeightedValidator`, upstream's
+  `GuardianAdded` on `WeightedSigner`, with the permission id), then
+  `ConfigurationInstalled` with its hash, threshold and total weight; each
+  removal emits its owners (`OwnerRemoved`, `GuardianRemoved`), then
+  `ConfigurationRemoved` (which clears the hash). `WeightedValidator.soleOwner(account)` names the owner that holds a root
   alone, whatever its weight, and zero for several owners or none: a chain read of the
   root's owner in one call, beside its `configurationHash`. `WeightedSigner` refuses an id Kernel can't reach: Kernel passes
   `bytes32(bytes4 permissionId)`, so an id with any of its low 28 bytes set is refused.
@@ -485,10 +487,10 @@ not indexed.
   activates the grant) stay chain reads. `ScopedCallPolicy` logs the same
   checkout permission's install and removal.
 - **The indexer's tests run this build.** `packages/indexer/tests/artifacts`
-  holds the code of `WeightedValidator`, `DevicePolicy`, `ScopedCallPolicy`,
-  `TimelockPolicy` and `test/utils/TimelockOperationDriver.sol`;
-  `test/Deployments/IndexerArtifacts.t.sol` fails until a changed contract's
-  artifact is refreshed from `out/`.
+  holds the code of every logging module above and of the two drivers that play
+  Kernel's part on a local chain (`test/utils/TimelockOperationDriver.sol`,
+  `test/utils/ScopedHookCheckDriver.sol`); `test/Deployments/IndexerArtifacts.t.sol`
+  fails until a changed contract's artifact is refreshed from `out/`.
 
 ## App grants sign no messages
 

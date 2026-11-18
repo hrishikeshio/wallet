@@ -188,11 +188,11 @@ contract WeightedOwnersInstallTest is WeightedOwnersFixture {
         address wallet = WalletAccountCode.give(makeAddr("wallet"));
         vm.startPrank(wallet);
         vm.expectEmit(address(validator));
-        emit WeightedValidator.GuardianAdded(_owner(ALICE, 0), wallet, 1);
+        emit WeightedValidator.OwnerAdded(_owner(ALICE, 0), wallet, 1);
         vm.expectEmit(address(validator));
-        emit WeightedValidator.GuardianAdded(_owner(BOB, 1), wallet, 1);
+        emit WeightedValidator.OwnerAdded(_owner(BOB, 1), wallet, 1);
         vm.expectEmit(address(validator));
-        emit WeightedValidator.GuardianAdded(_owner(CAROL, 2), wallet, 1);
+        emit WeightedValidator.OwnerAdded(_owner(CAROL, 2), wallet, 1);
         vm.expectEmit(address(validator));
         emit WeightedValidator.ConfigurationInstalled(wallet, keccak256(_mixedConfig(2)), 2, 3);
         validator.onInstall(_mixedConfig(2));
@@ -225,7 +225,7 @@ contract WeightedOwnersInstallTest is WeightedOwnersFixture {
         validator.onInstall(_config(ALICE, 0));
         signer.onInstall(bytes.concat(ID, _config(ALICE, 0)));
         vm.expectEmit(address(validator));
-        emit WeightedValidator.GuardianRemoved(_owner(ALICE, 0), wallet);
+        emit WeightedValidator.OwnerRemoved(_owner(ALICE, 0), wallet);
         vm.expectEmit(address(validator));
         emit WeightedValidator.ConfigurationRemoved(wallet, _configHash(ALICE, 0));
         validator.onUninstall("");

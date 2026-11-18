@@ -4,9 +4,10 @@
 // Changes: mixed-key approvals via the shared WeightedThresholdBase; every approval (operation,
 // message and install) bound to the configuration hash, a salted hash of the install data, in
 // place of upstream's configuration epoch, from canonically encoded data only; Slice module
-// name/domain; uninstalling an empty configuration is a no-op; ConfigurationInstalled and
-// ConfigurationRemoved events; a soleOwner view. Storage layout, weights and upstream's events
-// stay upstream's.
+// name/domain; uninstalling an empty configuration is a no-op; upstream's GuardianAdded and
+// GuardianRemoved renamed OwnerAdded and OwnerRemoved, their guardian field `owner`;
+// ConfigurationInstalled and ConfigurationRemoved events; a soleOwner view. Storage layout and
+// weights stay upstream's.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/validators/WeightedECDSAValidator.sol
 // EntryPoint v0.9 only: the final approval uses the raw userOpHash.
 pragma solidity ^0.8.0;
@@ -69,14 +70,16 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     /// @notice The installed configuration's hash: the keccak of its install data. Zero when none is.
     mapping(address kernel => bytes32) public configurationHash;
 
-    event GuardianAdded(address indexed guardian, address indexed kernel, uint24 weight);
-    event GuardianRemoved(address indexed guardian, address indexed kernel);
-    /// @notice A configuration installed: after its owners' `GuardianAdded`, its hash,
+    /// @notice An owner of `kernel`'s configuration installed, with its weight.
+    event OwnerAdded(address indexed owner, address indexed kernel, uint24 weight);
+    /// @notice An owner of `kernel`'s configuration removed with it.
+    event OwnerRemoved(address indexed owner, address indexed kernel);
+    /// @notice A configuration installed: after its owners' `OwnerAdded`, its hash,
     ///         threshold and total weight.
     event ConfigurationInstalled(
         address indexed kernel, bytes32 indexed configurationHash, uint24 threshold, uint24 totalWeight
     );
-    /// @notice A configuration removed, after its owners' `GuardianRemoved`.
+    /// @notice A configuration removed, after its owners' `OwnerRemoved`.
     event ConfigurationRemoved(address indexed kernel, bytes32 indexed configurationHash);
 
     function _domainNameAndVersion() internal pure override returns (string memory, string memory) {
@@ -127,7 +130,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
                 GuardianStorage({weight: _weights[i], nextGuardian: weightedStorage[msg.sender].firstGuardian});
             weightedStorage[msg.sender].firstGuardian = _guardians[i];
             weightedStorage[msg.sender].totalWeight += _weights[i];
-            if (logged) emit GuardianAdded(_guardians[i], msg.sender, _weights[i]);
+            if (logged) emit OwnerAdded(_guardians[i], msg.sender, _weights[i]);
         }
         require(_threshold <= weightedStorage[msg.sender].totalWeight, ThresholdExceedsTotalWeight());
         weightedStorage[msg.sender].threshold = _threshold;
@@ -147,7 +150,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         address currentGuardian = weightedStorage[msg.sender].firstGuardian;
         while (currentGuardian != msg.sender) {
             address nextGuardian = guardian[currentGuardian][msg.sender].nextGuardian;
-            if (logged) emit GuardianRemoved(currentGuardian, msg.sender);
+            if (logged) emit OwnerRemoved(currentGuardian, msg.sender);
             delete guardian[currentGuardian][msg.sender];
             currentGuardian = nextGuardian;
         }
