@@ -87,6 +87,7 @@ export * from "./registry"
 export {
   cutSliceWalletRelayBatch,
   encodeSliceWalletHandleOps,
+  getSliceWalletRelayL1Gas,
   getSliceWalletRelayOperationBatchGas,
   getSliceWalletRelayOperationSize,
   getSliceWalletRelayWorth,
