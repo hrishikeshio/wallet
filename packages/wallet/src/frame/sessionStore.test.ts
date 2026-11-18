@@ -1,5 +1,9 @@
 import { describe, expect, it, spyOn } from "bun:test"
-import { IDBDatabase as FakeIDBDatabase, IDBFactory } from "fake-indexeddb"
+import {
+  IDBDatabase as FakeIDBDatabase,
+  IDBObjectStore as FakeIDBObjectStore,
+  IDBFactory
+} from "fake-indexeddb"
 import type { Address } from "viem"
 import { generateSliceWalletP256KeyPair } from "../p256"
 import { createSliceCheckoutPolicyDescriptor } from "../protocol/execution"
@@ -313,26 +317,38 @@ describe("signer-frame session store", () => {
     persistenceGranted = true
     await store.commitPending("https://shop.example", session)
 
-    await new Promise((resolve) => setTimeout(resolve, 75))
-    const transactionModes: IDBTransactionMode[] = []
-    const transaction = FakeIDBDatabase.prototype.transaction
-    const transactionSpy = spyOn(
-      FakeIDBDatabase.prototype,
-      "transaction"
+    // Reading a key's state writes nothing. (The store's one cleanup of
+    // expired records may run meanwhile; it deletes none of these.)
+    const writes: string[] = []
+    const { delete: remove, put } = FakeIDBObjectStore.prototype
+    const putSpy = spyOn(
+      FakeIDBObjectStore.prototype,
+      "put"
     ).mockImplementation(function (
-      this: IDBDatabase,
-      ...parameters: Parameters<IDBDatabase["transaction"]>
+      this: IDBObjectStore,
+      ...parameters: Parameters<IDBObjectStore["put"]>
     ) {
-      transactionModes.push(parameters[1] ?? "readonly")
-      return transaction.apply(this, parameters)
+      writes.push("put")
+      return put.apply(this, parameters)
+    })
+    const deleteSpy = spyOn(
+      FakeIDBObjectStore.prototype,
+      "delete"
+    ).mockImplementation(function (
+      this: IDBObjectStore,
+      ...parameters: Parameters<IDBObjectStore["delete"]>
+    ) {
+      writes.push("delete")
+      return remove.apply(this, parameters)
     })
     try {
       await expect(
         store.getState("https://shop.example", session)
       ).resolves.toMatchObject({ status: "available" })
-      expect(transactionModes).toEqual(["readonly"])
+      expect(writes).toEqual([])
     } finally {
-      transactionSpy.mockRestore()
+      putSpy.mockRestore()
+      deleteSpy.mockRestore()
     }
 
     await new Promise<void>((resolve, reject) => {
