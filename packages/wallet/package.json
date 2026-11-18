@@ -184,10 +184,10 @@
     "test:e2e:two-chain": "bash ./scripts/run-wallet-two-chain-e2e.sh",
     "test:e2e:account-changes": "bash ./scripts/run-rotation-two-chain-e2e.sh",
     "verify:chains": "bun scripts/verify-chain-deployments.ts",
-    "type-check": "bun run generate:chains:check && tsc -p tsconfig.json --noEmit",
+    "type-check": "bun run generate:chains:check && bun check -p tsconfig.json",
     "format": "biome format --write",
     "lint": "biome lint --write && bun scripts/check-import-boundaries.ts",
-    "check": "biome check --write --unsafe && bun scripts/check-import-boundaries.ts"
+    "fix": "biome check --write --unsafe && bun scripts/check-import-boundaries.ts"
   },
   "publishConfig": {
     "access": "public"
