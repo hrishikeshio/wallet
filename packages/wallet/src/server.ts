@@ -72,6 +72,7 @@ export {
   getSliceWalletRecoveryStopNonceKey,
   getSliceWalletRecoveryStopRequests,
   hashSliceWalletRecoveryStopEntry,
+  isSliceWalletRecoveryStopCalls,
   parseSliceWalletRecoveryStop,
   parseSliceWalletRecoveryStopEntry,
   parseSliceWalletRecoveryStopEvidence,

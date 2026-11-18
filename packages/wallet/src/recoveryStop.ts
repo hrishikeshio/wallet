@@ -173,6 +173,35 @@ const isOwnProposalCancel = (call: SliceKernelCall, account: Address) => {
 }
 
 /**
+ * Whether an operation does nothing but stop recoveries, read from its call
+ * data alone: the account's batch, in its one encoding, of at least one
+ * call, each a burn of a recovery request's key or the account's own cancel
+ * of a proposal on its TimelockPolicy. A change mixing in any other call is
+ * no stop. It says nothing of who signed it, nor of the requests it ends
+ * (`getSliceWalletRecoveryStopRequests`).
+ */
+export const isSliceWalletRecoveryStopCalls = ({
+  userOperation: { callData, sender }
+}: {
+  userOperation: Pick<SliceWalletReplayableUserOperation, "callData" | "sender">
+}) => {
+  let calls: readonly SliceKernelCall[]
+  try {
+    calls = decodeKernelCalls(callData)
+  } catch {
+    return false
+  }
+  return (
+    calls.length > 0 &&
+    sameHex(encodeKernelCalls(calls), callData) &&
+    calls.every(
+      (call) =>
+        readRequestBurn(call) !== null || isOwnProposalCancel(call, sender)
+    )
+  )
+}
+
+/**
  * The recovery requests an entry of an account's stored stops ends, read
  * from its call data and from nothing else: each recovery request's key
  * its batch burns at least twice, in the order the batch first names them.
@@ -502,15 +531,7 @@ const readEvidence = ({
     throw new Error(
       "The evidence of a stop runs on its signer's own change key."
     )
-  const calls = decodeKernelCalls(userOperation.callData)
-  if (
-    !sameHex(encodeKernelCalls(calls), userOperation.callData) ||
-    !calls.every(
-      (call) =>
-        readRequestBurn(call) !== null ||
-        isOwnProposalCancel(call, userOperation.sender)
-    )
-  )
+  if (!isSliceWalletRecoveryStopCalls({ userOperation }))
     throw new Error(
       "The evidence of a stop only cancels the account's proposals and burns recovery requests' keys."
     )

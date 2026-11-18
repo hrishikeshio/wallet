@@ -17,6 +17,7 @@ import {
 import {
   buildSliceWalletRecoveryStop,
   getSliceWalletRecoveryStopNonceKey,
+  isSliceWalletRecoveryStopCalls,
   parseSliceWalletRecoveryStop,
   resolveSliceWalletRecoveryStopAction,
   verifySliceWalletRecoveryStop
@@ -159,6 +160,47 @@ describe("a stop's own key", () => {
         signer: { ...signer, kind: "guardian" as never }
       })
     ).toThrow()
+  })
+})
+
+describe("a stop's calls", () => {
+  const burns = buildRecoveryRequestBurnCalls(foundryRequest)
+  const [burn] = burns
+  if (burn === undefined) throw new Error("A request has burns.")
+  const cancelOf = (of: Hex) =>
+    buildRecoveryCancelCall({
+      account: of,
+      callData: "0x",
+      nonce: 1n,
+      permissionId: foundry.recoveryId
+    })
+  const stops = (
+    calls: Parameters<typeof encodeKernelCalls>[0],
+    callData?: Hex
+  ) =>
+    isSliceWalletRecoveryStopCalls({
+      userOperation: {
+        callData: callData ?? encodeKernelCalls(calls),
+        sender: account
+      }
+    })
+
+  test("are burns of requests' keys and the account's own cancels, and nothing else", () => {
+    expect(stops([], foundryCallData)).toBe(true)
+    expect(stops(burns)).toBe(true)
+    expect(stops([...burns, cancelOf(account)])).toBe(true)
+    expect(stops([cancelOf(account)])).toBe(true)
+    // Anything else mixed in makes it a change like any other.
+    expect(stops([...burns, { data: "0x", to: account, value: 0n }])).toBe(
+      false
+    )
+    expect(stops([...burns, { ...burn, value: 1n }])).toBe(false)
+    // Another account's cancel, no call at all, and no batch at all.
+    expect(
+      stops([cancelOf("0x00000000000000000000000000000000000000aa")])
+    ).toBe(false)
+    expect(stops([], "0x")).toBe(false)
+    expect(stops([], "0x1234")).toBe(false)
   })
 })
 
