@@ -128,7 +128,7 @@ describe("Slice checkout execution client", () => {
   })
   it("registers the full root payment operation and both signed budgets", async () => {
     let body = ""
-    const limits = { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+    const limits = { currency: "EUR", daily: 75, monthly: 250 } as const
     const {
       enableNonce: _enableNonce,
       enableSignature: _enableSignature,
@@ -140,7 +140,7 @@ describe("Slice checkout execution client", () => {
         ...fields.session,
         // A browser's key: new terms of the account, with their version and salt.
         checkout: {
-          ...fields.session.checkout,
+          coSignerAddress: coSigner,
           limits,
           termsSalt: `0x${"ab".repeat(32)}`,
           termsVersion: 2
@@ -157,7 +157,6 @@ describe("Slice checkout execution client", () => {
       fetch: async (_input, init) => {
         body = String(init?.body)
         return Response.json({
-          allowanceUsdMicros: "100000000",
           coSignerAddress: coSigner,
           limits,
           termsSalt: `0x${"ab".repeat(32)}`,
@@ -254,8 +253,9 @@ describe("Slice checkout execution client", () => {
       bodies.push(String(init?.body ?? ""))
       return Response.json({
         coSignature: `0x${"66".repeat(65)}`,
+        currency: "USD",
         proposalHash: `0x${"77".repeat(32)}`,
-        remainingUsdMicros: "99000000",
+        remainingMicros: "99000000",
         userOperationHash: `0x${"88".repeat(32)}`,
         validUntil: now + 120
       })

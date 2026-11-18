@@ -104,13 +104,20 @@ test.each(["sender", "calls", "expiry", "gas"])(
 
 test("offers Faster checkout with proposed limits and never a key", () => {
   const { request } = checkoutCeremonyFixture()
-  const limits = { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+  const limits = { currency: "EUR", daily: 75, monthly: 250 } as const
   expect(
     parseSliceWalletCheckoutRequest({
       ...request,
       fasterCheckout: { enabled: true, limits }
     }).fasterCheckout
   ).toEqual({ enabled: true, limits })
+  // Without a currency, the person's: Slice ID resolves it.
+  expect(
+    parseSliceWalletCheckoutRequest({
+      ...request,
+      fasterCheckout: { limits: { monthly: 300 } }
+    }).fasterCheckout
+  ).toEqual({ limits: { monthly: 300 } })
   expect(
     parseSliceWalletCheckoutRequest({ ...request, fasterCheckout: {} })
       .fasterCheckout
@@ -118,7 +125,9 @@ test("offers Faster checkout with proposed limits and never a key", () => {
   const invalid: readonly SliceWalletProtocolValue[] = [
     { session: {} },
     { enabled: false },
-    { limits: { annualUsdMicros: "1" } }
+    { limits: { annual: 1 } },
+    { limits: { monthly: 12.5 } },
+    { limits: { currency: "XYZ", monthly: 300 } }
   ]
   for (const fasterCheckout of invalid)
     expect(() =>
@@ -146,9 +155,8 @@ test("binds the key Slice ID installs, with its terms, to the exact payment oper
     signerId,
     permissionId: getWalletPermissionId(policy, signerId),
     checkout: {
-      allowanceUsdMicros: "250000000",
       coSignerAddress: request.account,
-      limits: { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" },
+      limits: { currency: "EUR", daily: 75, monthly: 250 },
       termsVersion: 1,
       termsSalt: `0x${"ab".repeat(32)}` as const
     }
@@ -171,8 +179,7 @@ test("binds the key Slice ID installs, with its terms, to the exact payment oper
       coSignerAddress: request.account,
       termsVersion: 1,
       termsSalt: `0x${"ab".repeat(32)}`,
-      allowanceUsdMicros: "250000001",
-      limits: { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000001" }
+      limits: { currency: "EUR", daily: 75, monthly: 251 }
     }
   }
   expect(() =>
@@ -332,7 +339,8 @@ test("binds a key made under the account's held terms by their hash alone", () =
   })
   const signerId = getSliceWalletP256SignerId(publicKey)
   const termsHash = hashSliceWalletCheckoutTerms({
-    monthlyUsdMicros: "250000000",
+    currency: "USD",
+    monthly: 250,
     salt: `0x${"ab".repeat(32)}`,
     version: 4
   })
@@ -364,9 +372,8 @@ test("binds a key made under the account's held terms by their hash alone", () =
     encodeSliceWalletCheckoutPermissionInstallCall({
       ...session,
       checkout: {
-        allowanceUsdMicros: "250000000",
         coSignerAddress: request.account,
-        limits: { monthlyUsdMicros: "250000000" },
+        limits: { currency: "USD", monthly: 250 },
         termsSalt: `0x${"ab".repeat(32)}`,
         termsVersion: 4
       }
@@ -391,9 +398,8 @@ test("binds a key made under the account's held terms by their hash alone", () =
   // Limits are new terms: never without their version and salt.
   expect(() =>
     parseSliceWalletCheckoutGrant({
-      allowanceUsdMicros: "250000000",
       coSignerAddress: request.account,
-      limits: { monthlyUsdMicros: "250000000" }
+      limits: { currency: "USD", monthly: 250 }
     })
   ).toThrow("version and salt")
 })

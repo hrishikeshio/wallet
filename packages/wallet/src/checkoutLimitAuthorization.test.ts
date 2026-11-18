@@ -97,9 +97,8 @@ describe("checkout limit enable authorization", () => {
       appOrigin: "https://shop.example",
       chainId: base.id,
       checkout: {
-        allowanceUsdMicros: "25000000",
         coSignerAddress: "0x3333333333333333333333333333333333333333",
-        limits: { dailyUsdMicros: "25000000", monthlyUsdMicros: "100000000" },
+        limits: { currency: "EUR", daily: 25, monthly: 100 },
         termsVersion: 1,
         termsSalt: `0x${"ab".repeat(32)}` as const
       },
@@ -160,8 +159,9 @@ describe("checkout limit enable authorization", () => {
     const checkout = session.checkout
     if (checkout?.limits === undefined) throw new Error("Missing signed limits")
     for (const limits of [
-      { ...checkout.limits, dailyUsdMicros: "25000001" },
-      { ...checkout.limits, monthlyUsdMicros: "100000001" }
+      { ...checkout.limits, daily: 26 },
+      { ...checkout.limits, monthly: 101 },
+      { ...checkout.limits, currency: "USD" as const }
     ]) {
       const changed = { ...session, checkout: { ...checkout, limits } }
       expect(changed.permissionId).toBe(session.permissionId)

@@ -3,7 +3,10 @@ import type {
   WalletExecutionPermissionPolicy,
   WalletExecutionPermissionStatus
 } from "./executionPermission"
-import type { SliceWalletCheckoutLimits } from "./frame"
+import type {
+  SliceWalletCheckoutCurrency,
+  SliceWalletCheckoutLimits
+} from "./frame"
 
 export type SliceWalletOwnerListRequest = {
   action: "list_permissions"
@@ -71,12 +74,13 @@ export type SliceWalletOwnerSpendingUsagePeriod =
   | { kind: "utc_day"; resetsAt: string; startsAt: string }
   | { kind: "utc_month"; resetsAt: string; startsAt: string }
 
+/** One budget window's totals, in micros of the usage's `currency`. */
 export type SliceWalletOwnerSpendingUsageWindow = {
-  allowanceUsdMicros: string
-  confirmedUsdMicros: string
-  pendingUsdMicros: string
+  allowanceMicros: string
+  confirmedMicros: string
+  pendingMicros: string
   period: SliceWalletOwnerSpendingUsagePeriod
-  remainingUsdMicros: string
+  remainingMicros: string
   windowId: string
 }
 
@@ -91,15 +95,20 @@ export type SliceWalletOwnerSpendingUsage =
     (
       | {
           availability: "available"
-          /** Canonical raw micro-USD integer strings; formatting is a UI concern. */
-          allowanceUsdMicros: string
-          confirmedUsdMicros: string
+          /**
+           * Canonical raw integer strings in micros of `currency`: the
+           * terms' for a browser's key, USD for a connection's. Formatting
+           * is a UI concern.
+           */
+          allowanceMicros: string
+          confirmedMicros: string
+          currency: SliceWalletCheckoutCurrency
           expiresAt: string
-          pendingUsdMicros: string
+          pendingMicros: string
           period: SliceWalletOwnerSpendingUsagePeriod
           permissionId: Hex
           policyHash: Hex
-          remainingUsdMicros: string
+          remainingMicros: string
           windowId: string
           limits?: SliceWalletCheckoutLimits
           windows?: readonly SliceWalletOwnerSpendingUsageWindow[]

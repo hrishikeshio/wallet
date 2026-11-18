@@ -216,14 +216,17 @@ export const formatSliceWalletExecutionGrantMessage = ({
               `Terms Version: ${session.checkout.termsVersion ?? missingTerms()}`,
               `Terms Hash: ${session.checkout.termsHash}`
             ]
+          // A browser's new terms, else a connection's own allowance.
           return [
             `Policy Co-signer: ${session.checkout.coSignerAddress.toLowerCase()}`,
-            `Allowance USD Micros: ${session.checkout.allowanceUsdMicros ?? missingTerms()}`,
             ...(session.checkout.limits === undefined
-              ? []
+              ? [
+                  `Allowance USD Micros: ${session.checkout.allowanceUsdMicros ?? missingTerms()}`
+                ]
               : [
-                  `Daily USD Micros: ${session.checkout.limits.dailyUsdMicros ?? "none"}`,
-                  `Monthly USD Micros: ${session.checkout.limits.monthlyUsdMicros ?? "none"}`,
+                  `Limits Currency: ${session.checkout.limits.currency}`,
+                  `Daily Limit: ${session.checkout.limits.daily ?? "none"}`,
+                  `Monthly Limit: ${session.checkout.limits.monthly ?? "none"}`,
                   `Terms Version: ${session.checkout.termsVersion ?? missingTerms()}`,
                   `Terms Salt: ${session.checkout.termsSalt ?? missingTerms()}`
                 ])

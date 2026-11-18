@@ -1,7 +1,7 @@
 import type { Hex } from "viem"
 import type { WalletCall } from "../protocol/index"
 import type {
-  SliceWalletCheckoutLimits,
+  SliceWalletCheckoutLimitsProposal,
   SliceWalletFrameSession
 } from "../protocol/types/frame"
 import type { CreateSliceWalletCeremonyRootSignerParameters } from "./ceremony"
@@ -21,9 +21,13 @@ export type SliceWalletCheckoutRequest = {
    * account's key, makes it when the person turns Faster checkout on, and
    * decides whether the passkey or the key signs. `enabled` turns it on
    * from Slice's own checkout, whose cart is where its buyer chose; any
-   * other site's is the sheet's switch. `limits` are proposed for a new key.
+   * other site's is the sheet's switch. `limits` are proposed for new
+   * terms, in whole units of their currency, else of the person's.
    */
-  fasterCheckout?: { enabled?: true; limits?: SliceWalletCheckoutLimits }
+  fasterCheckout?: {
+    enabled?: true
+    limits?: SliceWalletCheckoutLimitsProposal
+  }
   nonce: Hex
   replaces?: SliceWalletCheckoutReplacement
   surface?: "checkout_frame"

@@ -43,9 +43,8 @@ const session: SliceWalletFrameSession = {
   account,
   chainId: 8453,
   checkout: {
-    allowanceUsdMicros: "250000000",
     coSignerAddress: coSigner,
-    limits: { monthlyUsdMicros: "250000000" },
+    limits: { currency: "USD", monthly: 250 },
     termsVersion: 1,
     termsSalt: `0x${"ab".repeat(32)}` as const
   },

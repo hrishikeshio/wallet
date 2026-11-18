@@ -1,4 +1,5 @@
 import type { Address, Hex } from "viem"
+import type { sliceWalletCheckoutCurrencies } from "../execution/checkoutLimits"
 import type { WalletGrantKind, WalletPolicyDescriptor } from "./policy"
 import type { SliceUserOperation } from "./userOperation"
 
@@ -11,10 +12,26 @@ export type SliceWalletProtocolValue =
   | readonly SliceWalletProtocolValue[]
   | { readonly [key: string]: SliceWalletProtocolValue }
 
+/** A fiat currency Faster checkout limits are set in. */
+export type SliceWalletCheckoutCurrency =
+  (typeof sliceWalletCheckoutCurrencies)[number]
+
+/**
+ * Faster checkout limits: whole units of `currency` per UTC day and per UTC
+ * month, at least one of the two. Payments count against them at the rate
+ * of the time of each payment.
+ */
 export type SliceWalletCheckoutLimits = {
-  dailyUsdMicros?: string
-  monthlyUsdMicros?: string
+  currency: SliceWalletCheckoutCurrency
+  daily?: number
+  monthly?: number
 }
+
+/** A site's proposal of limits: without a currency, the person's. */
+export type SliceWalletCheckoutLimitsProposal = Omit<
+  SliceWalletCheckoutLimits,
+  "currency"
+> & { currency?: SliceWalletCheckoutCurrency }
 
 /**
  * An account's Faster checkout terms on one chain: its limits, a version
@@ -31,9 +48,10 @@ export type SliceWalletCheckoutTerms = SliceWalletCheckoutLimits & {
 /**
  * A checkout key's spending authority, in one of three forms:
  *
- * - a connection's key: its own `allowanceUsdMicros`, and no terms;
+ * - a connection's key: its own `allowanceUsdMicros` for its lifetime, and
+ *   no terms;
  * - a browser's key that authorizes new terms of the account: `limits` at
- *   `termsVersion` with `termsSalt`, and the allowance they set;
+ *   `termsVersion` with `termsSalt`, and no allowance;
  * - a browser's key that commits to the terms the account already holds,
  *   known only by their version and salted hash (`termsVersion` and
  *   `termsHash`): no amounts and no allowance.

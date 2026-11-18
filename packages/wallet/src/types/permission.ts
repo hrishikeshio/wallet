@@ -1,6 +1,7 @@
 import type { Address, Hex } from "viem"
 import type {
   SliceKernelFactoryArgs,
+  SliceWalletCheckoutCurrency,
   SliceWalletExecutionKeyState,
   SliceWalletFrameSession,
   SliceWalletRegisteredRootCredential
@@ -43,8 +44,11 @@ export type SliceWalletCheckoutCoSignChallenge = {
 
 export type SliceWalletCheckoutCoSignResult = {
   coSignature: Hex
+  /** The currency of the key's budget: the terms', or USD for a connection's key. */
+  currency: SliceWalletCheckoutCurrency
   proposalHash: Hex
-  remainingUsdMicros: string
+  /** What is left of the budget after this payment, in micros of `currency`. */
+  remainingMicros: string
   userOperationHash: Hex
   validUntil: number
 }

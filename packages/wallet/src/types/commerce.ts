@@ -5,6 +5,7 @@ import type {
 } from "../protocol/execution"
 import type {
   SerializedWalletPolicyDescriptor,
+  SliceWalletCheckoutCurrency,
   SliceWalletCheckoutLimits,
   SliceWalletCheckoutPaymentAuthorization,
   SliceWalletPermissionAuthorization
@@ -12,7 +13,7 @@ import type {
 import type { SliceWalletCheckoutCoSignerClient } from "./permission"
 
 export type SliceWalletCheckoutExecutionGrantRegistration = {
-  /** Absent for a browser's key made under the held terms (`termsHash`). */
+  /** A connection's key alone: its lifetime allowance in USD micros. */
   allowanceUsdMicros?: string
   limits?: SliceWalletCheckoutLimits
   termsVersion?: number
@@ -27,14 +28,17 @@ export type SliceWalletCheckoutExecutionGrantRegistration = {
   signerAddress: Address
 }
 export type SliceWalletCheckoutExecutionPermissionSnapshot = {
-  allowanceUsdMicros: string
+  /** The budget with the least remaining, in micros of `currency`. */
+  allowanceMicros: string
+  /** The terms' currency for a browser's key, USD for a connection's. */
+  currency: SliceWalletCheckoutCurrency
   /** A browser's key: the account's terms, which every key of the account spends from. */
   limits?: SliceWalletCheckoutLimits
   termsVersion?: number
   coSignerAddress: Address
   walletPermissionId: string
   expiresAt: string
-  remainingUsdMicros: string
+  remainingMicros: string
   signerAddress: Address
   signerScheme: "p256"
   permissionId: Hex

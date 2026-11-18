@@ -61,9 +61,8 @@ const checkout = toSession(checkoutPolicy, `0x04${"66".repeat(64)}`, {
   coSignerAddress: coSigner
 })
 const limitedCheckout = toSession(checkoutPolicy, `0x04${"66".repeat(64)}`, {
-  allowanceUsdMicros: "100000000",
   coSignerAddress: coSigner,
-  limits: { monthlyUsdMicros: "100000000" },
+  limits: { currency: "USD", monthly: 100 },
   termsVersion: 1,
   termsSalt: `0x${"ab".repeat(32)}` as const
 })
@@ -129,9 +128,8 @@ describe("canonical permission install call", () => {
         session: {
           ...limitedCheckout,
           checkout: {
-            allowanceUsdMicros: "100000000",
             coSignerAddress: coSigner,
-            limits: { monthlyUsdMicros: "100000000" },
+            limits: { currency: "USD", monthly: 100 },
             termsVersion: 2,
             termsSalt: `0x${"ab".repeat(32)}` as const
           }

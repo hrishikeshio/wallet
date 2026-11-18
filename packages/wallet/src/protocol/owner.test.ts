@@ -11,14 +11,15 @@ describe("wallet owner spending usage contracts", () => {
       walletPermissionId: "permission-1"
     } as const satisfies SliceWalletOwnerRequest
     const usage = {
-      allowanceUsdMicros: "10000000",
+      allowanceMicros: "10000000",
       availability: "available",
       chainId: 8453,
       checkedAt: "2027-01-15T08:00:00.000Z",
-      confirmedUsdMicros: "2500000",
+      confirmedMicros: "2500000",
+      currency: "EUR",
       walletPermissionId: request.walletPermissionId,
       expiresAt: "2030-01-01T00:00:00.000Z",
-      pendingUsdMicros: "1500000",
+      pendingMicros: "1500000",
       period: {
         kind: "utc_day",
         resetsAt: "2027-01-16T00:00:00.000Z",
@@ -27,16 +28,16 @@ describe("wallet owner spending usage contracts", () => {
       permissionId: "0x12345678",
       policyHash:
         "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      remainingUsdMicros: "6000000",
-      windowId: "permission-1:utc-day:20833:10000000:1893456000"
+      remainingMicros: "6000000",
+      windowId: "utc-day:20833:EUR"
     } as const satisfies SliceWalletOwnerSpendingUsage
 
     expect(request.action).toBe("get_spending_usage")
     expect(
-      BigInt(usage.confirmedUsdMicros) +
-        BigInt(usage.pendingUsdMicros) +
-        BigInt(usage.remainingUsdMicros)
-    ).toBe(BigInt(usage.allowanceUsdMicros))
+      BigInt(usage.confirmedMicros) +
+        BigInt(usage.pendingMicros) +
+        BigInt(usage.remainingMicros)
+    ).toBe(BigInt(usage.allowanceMicros))
     expect(usage.period.kind).toBe("utc_day")
   })
 
@@ -49,7 +50,7 @@ describe("wallet owner spending usage contracts", () => {
       reason: "accounting_unavailable"
     } as const satisfies SliceWalletOwnerSpendingUsage
 
-    expect(usage).not.toHaveProperty("allowanceUsdMicros")
-    expect(usage).not.toHaveProperty("remainingUsdMicros")
+    expect(usage).not.toHaveProperty("allowanceMicros")
+    expect(usage).not.toHaveProperty("remainingMicros")
   })
 })

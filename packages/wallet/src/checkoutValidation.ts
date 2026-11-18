@@ -12,7 +12,7 @@ import {
   isAcceptedSliceRotationCall,
   isKernelPermissionValidationNonce,
   isKernelRootValidationNonce,
-  type SliceWalletCheckoutLimits,
+  type SliceWalletCheckoutLimitsProposal,
   type SliceWalletFrameSession,
   sliceWalletEntryPoint,
   type WalletCall
@@ -126,7 +126,10 @@ export const assertSliceWalletPreparedCheckout = (
     chainId: number
     calls: readonly WalletCall[]
     expiresAt: number
-    fasterCheckout?: { enabled?: true; limits?: SliceWalletCheckoutLimits }
+    fasterCheckout?: {
+      enabled?: true
+      limits?: SliceWalletCheckoutLimitsProposal
+    }
     replaces?: SliceWalletCheckoutReplacement
   },
   userOperation: SliceWalletUnsignedUserOperation,

@@ -73,12 +73,8 @@ describe("execution grant message", () => {
         scopes: ["wallet_execution"],
         session: createSession({
           checkout: {
-            allowanceUsdMicros: "250000000",
             coSignerAddress,
-            limits: {
-              dailyUsdMicros: "75000000",
-              monthlyUsdMicros: "250000000"
-            },
+            limits: { currency: "EUR", daily: 75, monthly: 250 },
             termsVersion: 3,
             termsSalt: `0x${"ab".repeat(32)}` as const
           },
@@ -100,9 +96,9 @@ Signer ID: 0xd3a9f047ad43d7e2e4e7e491f1fe2e657a2651b6
 Public Key Hash: 0x0d08d3191a4c30523fbf7976d0e394810ed6857e564a12c873cb0e1123118bca
 ${permissionLines(checkoutPolicy)}
 Policy Co-signer: 0x2000000000000000000000000000000000000002
-Allowance USD Micros: 250000000
-Daily USD Micros: 75000000
-Monthly USD Micros: 250000000
+Limits Currency: EUR
+Daily Limit: 75
+Monthly Limit: 250
 Terms Version: 3
 Terms Salt: 0xabababababababababababababababababababababababababababababababab
 Scopes: wallet_execution
@@ -166,9 +162,8 @@ Nonce: 0x3333333333333333333333333333333333333333333333333333333333333333`)
         scopes: ["wallet_execution"],
         session: createSession({
           checkout: {
-            allowanceUsdMicros: "100000000",
             coSignerAddress,
-            limits: { monthlyUsdMicros: "100000000" },
+            limits: { currency: "USD", monthly: 100 },
             termsVersion: 1,
             termsSalt: `0x${"ab".repeat(32)}` as const
           },
@@ -191,9 +186,9 @@ Signer ID: 0xd3a9f047ad43d7e2e4e7e491f1fe2e657a2651b6
 Public Key Hash: 0x0d08d3191a4c30523fbf7976d0e394810ed6857e564a12c873cb0e1123118bca
 ${permissionLines(checkoutPolicy)}
 Policy Co-signer: 0x2000000000000000000000000000000000000002
-Allowance USD Micros: 100000000
-Daily USD Micros: none
-Monthly USD Micros: 100000000
+Limits Currency: USD
+Daily Limit: none
+Monthly Limit: 100
 Terms Version: 1
 Terms Salt: 0xabababababababababababababababababababababababababababababababab
 Scopes: wallet_execution

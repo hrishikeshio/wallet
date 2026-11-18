@@ -280,8 +280,9 @@ describe("Kernel v4 permission lifecycle", () => {
       }))
       const coSign = mock(async () => ({
         coSignature: `0x${"bb".repeat(64)}` as Hex,
+        currency: "USD" as const,
         proposalHash,
-        remainingUsdMicros: "90000000",
+        remainingMicros: "90000000",
         userOperationHash,
         validUntil: 1_999_999_970
       }))

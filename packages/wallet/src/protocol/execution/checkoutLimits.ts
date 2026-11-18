@@ -8,8 +8,10 @@ import {
 } from "viem"
 import { getWalletPolicyHash } from "../policy"
 import type {
+  SliceWalletCheckoutCurrency,
   SliceWalletCheckoutGrant,
   SliceWalletCheckoutLimits,
+  SliceWalletCheckoutLimitsProposal,
   SliceWalletCheckoutTerms,
   SliceWalletFrameSession,
   SliceWalletProtocolValue
@@ -23,20 +25,160 @@ import { parseWalletAllowanceUsdMicros } from "./allowance"
  */
 export const sliceWalletCheckoutKeyRenewalSec = 3 * 86_400
 
-/** What an app offers when it names no Faster checkout budget: $250 a month. */
-export const sliceWalletDefaultCheckoutLimits: SliceWalletCheckoutLimits = {
-  monthlyUsdMicros: "250000000"
+/**
+ * The fiat currencies Faster checkout limits are set in: those Slice's
+ * commerce supports (`fiatCurrencies` in `@slicekit/commerce`, kept equal by
+ * a test).
+ */
+export const sliceWalletCheckoutCurrencies = [
+  "USD",
+  "EUR",
+  "GBP",
+  "JPY",
+  "CAD",
+  "AUD",
+  "CNY",
+  "INR",
+  "CHF",
+  "ARS"
+] as const
+
+/** The largest limit, in whole units of its currency. */
+export const sliceWalletCheckoutLimitMaximum = 1_000_000_000
+
+/**
+ * What a round amount of each currency is multiplied by to stand near the
+ * same in dollars: 1 for the currencies close to the dollar, else a power
+ * of ten.
+ */
+const checkoutCurrencyScales: Record<SliceWalletCheckoutCurrency, number> = {
+  ARS: 1_000,
+  AUD: 1,
+  CAD: 1,
+  CHF: 1,
+  CNY: 10,
+  EUR: 1,
+  GBP: 1,
+  INR: 100,
+  JPY: 100,
+  USD: 1
 }
 
-/** The allowance every checkout grant carries; with limits, the monthly budget, else the daily one. */
-export const getSliceWalletCheckoutAllowanceUsdMicros = (
-  limits: SliceWalletCheckoutLimits
-) => {
-  const allowance = limits.monthlyUsdMicros ?? limits.dailyUsdMicros
-  if (allowance === undefined)
-    throw new Error("Select a daily or monthly checkout limit.")
-  return allowance
+/** A currency Faster checkout limits are set in, or a refusal. */
+export const parseSliceWalletCheckoutCurrency = (
+  value: SliceWalletProtocolValue | undefined
+): SliceWalletCheckoutCurrency => {
+  const currency = sliceWalletCheckoutCurrencies.find(
+    (supported) => supported === value
+  )
+  if (currency === undefined)
+    throw new Error("Checkout limits name an unsupported currency.")
+  return currency
 }
+
+/**
+ * The amounts a limit control offers in a currency, smallest first: 100,
+ * 250, 500 and 1,000 in dollars, euros or pounds, and as many round units
+ * of a currency worth less.
+ */
+export const getSliceWalletCheckoutLimitPresets = (
+  currency: SliceWalletCheckoutCurrency
+) =>
+  [100, 250, 500, 1_000].map(
+    (amount) => amount * checkoutCurrencyScales[currency]
+  )
+
+/**
+ * What Slice ID offers when nothing names a budget: the second preset a
+ * month, $250 in dollars.
+ */
+export const getSliceWalletDefaultCheckoutLimits = (
+  currency: SliceWalletCheckoutCurrency
+): SliceWalletCheckoutLimits => ({
+  currency,
+  monthly: 250 * checkoutCurrencyScales[currency]
+})
+
+/** A limit: a positive whole number of its currency, at most the maximum. */
+const parseLimitAmount = (amount: SliceWalletProtocolValue | undefined) => {
+  if (amount === undefined) return undefined
+  if (
+    typeof amount !== "number" ||
+    !Number.isSafeInteger(amount) ||
+    amount < 1 ||
+    amount > sliceWalletCheckoutLimitMaximum
+  )
+    throw new Error(
+      "A checkout limit is a positive whole number of its currency."
+    )
+  return amount
+}
+
+/** A limits object's keys: a currency, and a daily or monthly limit or both. */
+const readLimits = (
+  value: SliceWalletProtocolValue,
+  currencyRequired: boolean
+) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("Checkout limits must be an object.")
+  const input = value as { readonly [key: string]: SliceWalletProtocolValue }
+  if (
+    Object.keys(input).some(
+      (key) => key !== "currency" && key !== "daily" && key !== "monthly"
+    ) ||
+    (input.daily === undefined && input.monthly === undefined)
+  )
+    throw new Error("Select a daily or monthly checkout limit.")
+  const daily = parseLimitAmount(input.daily)
+  const monthly = parseLimitAmount(input.monthly)
+  const currency =
+    input.currency === undefined && !currencyRequired
+      ? undefined
+      : parseSliceWalletCheckoutCurrency(input.currency)
+  return {
+    ...(currency === undefined ? {} : { currency }),
+    ...(daily === undefined ? {} : { daily }),
+    ...(monthly === undefined ? {} : { monthly })
+  }
+}
+
+/**
+ * Limits in whole units of a currency, per UTC calendar day and per UTC
+ * calendar month. Both apply where both are set.
+ */
+export const parseSliceWalletCheckoutLimits = (
+  value: SliceWalletProtocolValue
+): SliceWalletCheckoutLimits => {
+  const { currency, ...limits } = readLimits(value, true)
+  if (currency === undefined)
+    throw new Error("Checkout limits name an unsupported currency.")
+  return { currency, ...limits }
+}
+
+/** A site's proposal of limits: the same form, its currency optional. */
+export const parseSliceWalletCheckoutLimitsProposal = (
+  value: SliceWalletProtocolValue
+): SliceWalletCheckoutLimitsProposal => readLimits(value, false)
+
+/** A proposal's limits: in its own currency, else in the person's. */
+export const resolveSliceWalletCheckoutLimits = (
+  proposal: SliceWalletCheckoutLimitsProposal,
+  currency: SliceWalletCheckoutCurrency
+): SliceWalletCheckoutLimits => ({
+  ...proposal,
+  currency: proposal.currency ?? currency
+})
+
+/** The same limits: currency, daily and monthly alike, or both absent. */
+export const isSameSliceWalletCheckoutLimits = (
+  left: SliceWalletCheckoutLimits | undefined,
+  right: SliceWalletCheckoutLimits | undefined
+) =>
+  left === undefined || right === undefined
+    ? left === right
+    : left.currency === right.currency &&
+      left.daily === right.daily &&
+      left.monthly === right.monthly
 
 /**
  * The same checkout session with reviewed budgets: new terms, the limits at
@@ -59,7 +201,6 @@ export const withSliceWalletCheckoutLimits = <
     ...session,
     checkout: {
       coSignerAddress: session.checkout.coSignerAddress,
-      allowanceUsdMicros: getSliceWalletCheckoutAllowanceUsdMicros(limits),
       limits,
       termsSalt: terms.termsSalt,
       termsVersion: terms.termsVersion
@@ -95,34 +236,6 @@ export const getSliceWalletCheckoutLimitWindow = (
   return { windowStart, windowEndExclusive }
 }
 
-/** Dollar budgets use UTC calendar days and UTC calendar months. Both constraints apply. */
-export const parseSliceWalletCheckoutLimits = (
-  value: SliceWalletProtocolValue
-): SliceWalletCheckoutLimits => {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error("Checkout limits must be an object.")
-  const input = value as { readonly [key: string]: SliceWalletProtocolValue }
-  if (
-    Object.keys(input).some(
-      (key) => key !== "dailyUsdMicros" && key !== "monthlyUsdMicros"
-    ) ||
-    (input.dailyUsdMicros === undefined && input.monthlyUsdMicros === undefined)
-  )
-    throw new Error("Select a daily or monthly checkout limit.")
-  const parse = (amount: SliceWalletProtocolValue | undefined) => {
-    if (amount === undefined) return undefined
-    if (typeof amount !== "string")
-      throw new Error("Checkout limit must be a decimal string.")
-    return parseWalletAllowanceUsdMicros(amount)
-  }
-  const dailyUsdMicros = parse(input.dailyUsdMicros)
-  const monthlyUsdMicros = parse(input.monthlyUsdMicros)
-  return {
-    ...(dailyUsdMicros === undefined ? {} : { dailyUsdMicros }),
-    ...(monthlyUsdMicros === undefined ? {} : { monthlyUsdMicros })
-  }
-}
-
 /** A terms version: a positive safe integer, which only grows. */
 export const parseSliceWalletCheckoutTermsVersion = (
   value: SliceWalletProtocolValue | undefined
@@ -145,7 +258,10 @@ export const parseSliceWalletCheckoutTermsSalt = (
 export const createSliceWalletCheckoutTermsSalt = () =>
   bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
 
-/** An account's terms: a daily or monthly limit, or both, at a version, with its salt. */
+/**
+ * An account's terms: a daily or monthly limit or both, in a currency, at a
+ * version, with its salt.
+ */
 export const parseSliceWalletCheckoutTerms = (
   value: SliceWalletProtocolValue
 ): SliceWalletCheckoutTerms => {
@@ -189,10 +305,11 @@ export const getSliceWalletCheckoutGrantTerms = (
 }
 
 /**
- * `keccak256(abi.encode(uint128 daily, uint128 monthly, uint64 version,
- * bytes32 salt))`: what a checkout key's install commits to, appended to
- * its TimestampPolicy data. Zero means that window is disabled. The salt
- * keeps the limits from being found by trying likely values.
+ * `keccak256(abi.encode(string currency, uint64 daily, uint64 monthly,
+ * uint64 version, bytes32 salt))`: what a checkout key's install commits
+ * to, appended to its TimestampPolicy data. Limits are whole units of the
+ * currency; zero means that window is disabled. The salt keeps the limits
+ * from being found by trying likely values.
  */
 export const hashSliceWalletCheckoutTerms = (
   terms: SliceWalletCheckoutTerms
@@ -201,14 +318,16 @@ export const hashSliceWalletCheckoutTerms = (
   return keccak256(
     encodeAbiParameters(
       [
-        { type: "uint128" },
-        { type: "uint128" },
+        { type: "string" },
+        { type: "uint64" },
+        { type: "uint64" },
         { type: "uint64" },
         { type: "bytes32" }
       ],
       [
-        BigInt(parsed.dailyUsdMicros ?? "0"),
-        BigInt(parsed.monthlyUsdMicros ?? "0"),
+        parsed.currency,
+        BigInt(parsed.daily ?? 0),
+        BigInt(parsed.monthly ?? 0),
         BigInt(parsed.version),
         parsed.salt
       ]
@@ -239,14 +358,16 @@ export const getSliceWalletCheckoutGrantTermsHash = (
 
 /**
  * A checkout grant in its canonical form, or a refusal of any other: a
- * connection's allowance alone; a browser's new terms, its limits with their
- * version and salt beside the allowance; or the held terms' commitment, a
- * version and a hash with no amounts. Frame and ceremony messages, stored
- * descriptors and new sessions are read by it alike.
+ * connection's allowance alone, in USD micros, for the key's lifetime; a
+ * browser's new terms, its limits with their version and salt; or the held
+ * terms' commitment, a version and a hash with no amounts. Frame and
+ * ceremony messages, stored descriptors and new sessions are read by it
+ * alike.
  */
 export const normalizeSliceWalletCheckoutGrant = (
   checkout: SliceWalletCheckoutGrant
 ): SliceWalletCheckoutGrant => {
+  const { coSignerAddress } = checkout
   if (checkout.termsHash !== undefined) {
     if (checkout.allowanceUsdMicros !== undefined)
       throw new Error("A terms commitment is a version and a hash alone.")
@@ -254,35 +375,37 @@ export const normalizeSliceWalletCheckoutGrant = (
     const termsHash = getSliceWalletCheckoutGrantTermsHash(checkout)
     if (termsHash === null) throw new Error("Checkout terms hash is missing.")
     return {
-      coSignerAddress: checkout.coSignerAddress,
+      coSignerAddress,
       termsHash,
       termsVersion: parseSliceWalletCheckoutTermsVersion(checkout.termsVersion)
     }
   }
+  // Limits without their version and salt are refused here.
+  const terms = getSliceWalletCheckoutGrantTerms(checkout)
+  if (terms !== null) {
+    if (checkout.allowanceUsdMicros !== undefined)
+      throw new Error("A browser's checkout terms carry no allowance.")
+    const { salt, version, ...limits } = terms
+    return { coSignerAddress, limits, termsSalt: salt, termsVersion: version }
+  }
+  if (checkout.termsVersion !== undefined || checkout.termsSalt !== undefined)
+    throw new Error("Checkout terms need their limits.")
   if (checkout.allowanceUsdMicros === undefined)
     throw new Error("A checkout grant carries its allowance.")
-  const grant = {
+  return {
     allowanceUsdMicros: parseWalletAllowanceUsdMicros(
       checkout.allowanceUsdMicros
     ),
-    coSignerAddress: checkout.coSignerAddress
+    coSignerAddress
   }
-  // Limits without their version and salt are refused here.
-  const terms = getSliceWalletCheckoutGrantTerms(checkout)
-  if (terms === null) {
-    if (checkout.termsVersion !== undefined || checkout.termsSalt !== undefined)
-      throw new Error("Checkout terms need their limits.")
-    return grant
-  }
-  const { salt, version, ...limits } = terms
-  return { ...grant, limits, termsSalt: salt, termsVersion: version }
 }
 
 const checkoutTermsTypes = {
   FasterCheckoutTerms: [
     { name: "account", type: "address" },
-    { name: "dailyUsdMicros", type: "uint128" },
-    { name: "monthlyUsdMicros", type: "uint128" },
+    { name: "currency", type: "string" },
+    { name: "daily", type: "uint64" },
+    { name: "monthly", type: "uint64" },
     { name: "version", type: "uint64" },
     { name: "salt", type: "bytes32" }
   ]
@@ -292,7 +415,8 @@ const checkoutTermsTypes = {
  * The EIP-712 message an account signs to set its terms on a chain without a
  * key's install: the dashboard's limits change, one prompt and no gas. Its
  * own signature, checked through ERC-1271 (ERC-6492 for an account without
- * code). Zero means that window is disabled.
+ * code). Limits are whole units of the currency; zero means that window is
+ * disabled.
  */
 export const getSliceWalletCheckoutTermsTypedData = ({
   account,
@@ -308,8 +432,9 @@ export const getSliceWalletCheckoutTermsTypedData = ({
     domain: { chainId, name: "Slice ID Faster checkout", version: "1" },
     message: {
       account: getAddress(account),
-      dailyUsdMicros: BigInt(parsed.dailyUsdMicros ?? "0"),
-      monthlyUsdMicros: BigInt(parsed.monthlyUsdMicros ?? "0"),
+      currency: parsed.currency,
+      daily: BigInt(parsed.daily ?? 0),
+      monthly: BigInt(parsed.monthly ?? 0),
       version: BigInt(parsed.version),
       salt: parsed.salt
     },
@@ -330,7 +455,7 @@ export const isSliceWalletCheckoutLimitUpdate = (
     expected.checkout === undefined
   )
     return false
-  const limits = parseSliceWalletCheckoutLimits(session.checkout.limits)
+  parseSliceWalletCheckoutLimits(session.checkout.limits)
   return (
     session.account.toLowerCase() === expected.account.toLowerCase() &&
     session.chainId === expected.chainId &&
@@ -343,7 +468,7 @@ export const isSliceWalletCheckoutLimitUpdate = (
       getWalletPolicyHash(expected.policy) &&
     session.checkout.coSignerAddress.toLowerCase() ===
       expected.checkout.coSignerAddress.toLowerCase() &&
-    session.checkout.allowanceUsdMicros ===
-      getSliceWalletCheckoutAllowanceUsdMicros(limits)
+    session.checkout.allowanceUsdMicros === undefined &&
+    session.checkout.termsHash === undefined
   )
 }

@@ -1,5 +1,8 @@
 import { bytesToHex } from "viem"
-import { isSliceWalletCheckoutLimitUpdate } from "../protocol/execution/checkoutLimits"
+import {
+  isSameSliceWalletCheckoutLimits,
+  isSliceWalletCheckoutLimitUpdate
+} from "../protocol/execution/checkoutLimits"
 import type {
   SliceWalletFrameSession,
   SliceWalletPermissionAuthorization,
@@ -35,9 +38,16 @@ const batchPolicyFingerprint = (session: SliceWalletFrameSession) =>
       session.checkout === undefined
         ? null
         : {
-            allowanceUsdMicros: session.checkout.allowanceUsdMicros,
+            allowanceUsdMicros: session.checkout.allowanceUsdMicros ?? null,
             coSignerAddress: session.checkout.coSignerAddress.toLowerCase(),
-            limits: session.checkout.limits ?? null
+            limits:
+              session.checkout.limits === undefined
+                ? null
+                : {
+                    currency: session.checkout.limits.currency,
+                    daily: session.checkout.limits.daily ?? null,
+                    monthly: session.checkout.limits.monthly ?? null
+                  }
           },
     expiresAt: session.expiresAt,
     policy: {
@@ -120,10 +130,10 @@ const isMatchingAuthorization = (
         (session.checkout !== undefined &&
           session.checkout.allowanceUsdMicros ===
             expected.checkout.allowanceUsdMicros &&
-          session.checkout.limits?.dailyUsdMicros ===
-            expected.checkout.limits?.dailyUsdMicros &&
-          session.checkout.limits?.monthlyUsdMicros ===
-            expected.checkout.limits?.monthlyUsdMicros &&
+          isSameSliceWalletCheckoutLimits(
+            session.checkout.limits,
+            expected.checkout.limits
+          ) &&
           session.checkout.coSignerAddress.toLowerCase() ===
             expected.checkout.coSignerAddress.toLowerCase())
   const executionGrantValid =

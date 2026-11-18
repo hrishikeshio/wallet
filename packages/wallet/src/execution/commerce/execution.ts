@@ -5,7 +5,11 @@ import {
   walletExecutionPermissionExecutionScope,
   walletExecutionPermissionStoreManagementScope
 } from "../../protocol/execution"
-import { getSliceWalletCheckoutGrantTermsHash } from "../../protocol/execution/checkoutLimits"
+import {
+  getSliceWalletCheckoutGrantTermsHash,
+  isSameSliceWalletCheckoutLimits,
+  sliceWalletCheckoutCurrencies
+} from "../../protocol/execution/checkoutLimits"
 import type {
   SliceWalletCheckoutPaymentAuthorization,
   SliceWalletPermissionAuthorization
@@ -177,8 +181,9 @@ export const createSliceWalletCheckoutExecutionClient = ({
   const coSign: SliceWalletCheckoutCoSignerClient["coSign"] = async (input) => {
     const body = await readJson<{
       coSignature: string
+      currency: string
       proposalHash: string
-      remainingUsdMicros: string
+      remainingMicros: string
       userOperationHash: string
       validUntil: number
     }>(
@@ -203,10 +208,14 @@ export const createSliceWalletCheckoutExecutionClient = ({
         }
       )
     )
+    const currency = sliceWalletCheckoutCurrencies.find(
+      (supported) => supported === body.currency
+    )
     if (
       !isHex(body.coSignature, { strict: true }) ||
+      currency === undefined ||
       !isBytes32(body.proposalHash) ||
-      !/^\d+$/.test(body.remainingUsdMicros) ||
+      !/^\d+$/.test(body.remainingMicros) ||
       !isBytes32(body.userOperationHash) ||
       !Number.isSafeInteger(body.validUntil) ||
       body.validUntil !== input.validUntil
@@ -215,8 +224,9 @@ export const createSliceWalletCheckoutExecutionClient = ({
     }
     return {
       coSignature: body.coSignature,
+      currency,
       proposalHash: body.proposalHash,
-      remainingUsdMicros: body.remainingUsdMicros,
+      remainingMicros: body.remainingMicros,
       userOperationHash: body.userOperationHash,
       validUntil: body.validUntil
     }
@@ -406,10 +416,10 @@ export const createSliceWalletCheckoutExecutionClient = ({
       const registration = parseRegistration(response)
       if (
         registration.allowanceUsdMicros !== checkout.allowanceUsdMicros ||
-        registration.limits?.dailyUsdMicros !==
-          checkout.limits?.dailyUsdMicros ||
-        registration.limits?.monthlyUsdMicros !==
-          checkout.limits?.monthlyUsdMicros ||
+        !isSameSliceWalletCheckoutLimits(
+          registration.limits,
+          checkout.limits
+        ) ||
         registration.termsVersion !== checkout.termsVersion ||
         registration.termsSalt !== checkout.termsSalt ||
         registration.termsHash !== checkout.termsHash ||

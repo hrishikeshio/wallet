@@ -1027,7 +1027,8 @@ runForkTests("KernelUUPS v4 Base fork", () => {
               })
             }),
             proposalHash,
-            remainingUsdMicros: "999877",
+            currency: "USD" as const,
+            remainingMicros: "999877",
             userOperationHash,
             validUntil: input.validUntil
           }

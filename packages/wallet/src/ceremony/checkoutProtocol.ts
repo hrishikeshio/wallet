@@ -10,7 +10,7 @@ import {
   getSliceWalletChainManifest,
   isKernelPermissionValidationNonce,
   isKernelRootValidationNonce,
-  parseSliceWalletCheckoutLimits,
+  parseSliceWalletCheckoutLimitsProposal,
   type SliceWalletProtocolValue
 } from "../protocol/index"
 import type {
@@ -107,7 +107,9 @@ export const parseSliceWalletCheckoutRequest = (
             ...(offer.enabled === true ? { enabled: true as const } : {}),
             ...(offer.limits === undefined
               ? {}
-              : { limits: parseSliceWalletCheckoutLimits(offer.limits) })
+              : {
+                  limits: parseSliceWalletCheckoutLimitsProposal(offer.limits)
+                })
           }
         })()
   const replaces =

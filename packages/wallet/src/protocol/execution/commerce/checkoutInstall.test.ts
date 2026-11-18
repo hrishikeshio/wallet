@@ -57,14 +57,13 @@ const payment = {
   to: getProductsModuleAddress(8453),
   value: 10n
 }
-const limits = { dailyUsdMicros: "75000000", monthlyUsdMicros: "250000000" }
+const limits = { currency: "EUR", daily: 75, monthly: 250 } as const
 const terms = { salt: `0x${"ab".repeat(32)}` as const, version: 4 }
 const limitedSession: SliceWalletFrameSession & {
   checkout: NonNullable<SliceWalletFrameSession["checkout"]>
 } = {
   ...session,
   checkout: {
-    allowanceUsdMicros: "100000000",
     coSignerAddress: coSigner,
     limits,
     termsVersion: 4,
@@ -159,7 +158,7 @@ describe("checkout permission install recognition", () => {
       getSliceCheckoutSpendIntent([payment, zeroCoSigner], 8453, account)
     ).toBeNull()
   })
-  it("binds both dollar limits and the terms' version in the exact root-signed install calldata", () => {
+  it("binds the currency, both limits and the terms' version in the exact root-signed install calldata", () => {
     const limitedInstall = install
     const intent = getSliceCheckoutSpendIntent(
       [payment, limitedInstall],
@@ -177,7 +176,16 @@ describe("checkout permission install recognition", () => {
         ...limitedSession,
         checkout: {
           ...limitedSession.checkout,
-          limits: { ...limits, dailyUsdMicros: "100000000" }
+          limits: { ...limits, daily: 100 }
+        }
+      }).data
+    )
+    expect(limitedInstall.data).not.toBe(
+      encodeSliceWalletCheckoutPermissionInstallCall({
+        ...limitedSession,
+        checkout: {
+          ...limitedSession.checkout,
+          limits: { ...limits, currency: "USD" }
         }
       }).data
     )
