@@ -11,7 +11,8 @@ import {
   getWalletPermissionId,
   getWalletPolicyHash,
   type SliceWalletProtocolValue,
-  verifySliceWalletP256
+  verifySliceWalletP256,
+  type WalletPolicyDescriptor
 } from "../protocol/index"
 import {
   hashSliceWalletAppPermissionRegistrationFields,
@@ -523,6 +524,81 @@ describe("isolated signer-frame controller", () => {
     detach()
   })
 
+  test("refuses a grant that runs past its kind's lifetime or starts before it was asked for", async () => {
+    const parent = new MessageChannel()
+    const window = new MockMessageWindow(parent.port1)
+    const store = new MemorySessionStore()
+    const now = 1_000_000_000
+    const detach = attachSliceWalletSignerFrame({
+      trustedCheckoutOrigin: "https://app.example",
+      decodeScopedCalls: () => [],
+      now: () => now,
+      selfOrigin: "https://id.slice.so",
+      sessionStore: store,
+      validateCheckoutCalls: () => {},
+      window
+    })
+    const connection = new MessageChannel()
+    const connected = receive(connection.port1)
+    window.dispatch({
+      data: { id: "connect", method: "connect", version: 1 },
+      origin: "https://app.example",
+      ports: [connection.port2],
+      source: parent.port1
+    })
+    await connected
+    const create = async (id: string, policy: WalletPolicyDescriptor) => {
+      const response = receive(connection.port1)
+      connection.port1.postMessage({
+        id,
+        method: "createSession",
+        params: { policy },
+        version: 1
+      } satisfies SliceWalletProtocolValue)
+      return response
+    }
+
+    // A store-management grant runs at most 30 days, as a generic one.
+    expect(
+      await create(
+        "management",
+        createSliceStoreManagementPolicyDescriptor({
+          account,
+          chainId: 8453,
+          expiresAt: now + 30 * 86_400 + 1,
+          startsAt: now - 300
+        })
+      )
+    ).toMatchObject({
+      error: { message: "Wallet policy exceeds the maximum lifetime." },
+      id: "management"
+    })
+
+    // A rate-limited grant starting days back would release its operations
+    // at once; the SDK's own five minutes and the consent's ten pass.
+    const generic = {
+      account,
+      calls: [createNativeTransferCallRule({ maximumValue: 1n, recipient })],
+      chainId: 8453,
+      grantKind: "generic",
+      rateLimit: { count: 30, intervalSec: 86_400 },
+      validAfter: now - 15 * 86_400,
+      validUntil: now + 15 * 86_400,
+      version: 1
+    } as const
+    expect(await create("backdated", generic)).toMatchObject({
+      error: {
+        message: "This permission request is out of date. Ask for it again."
+      },
+      id: "backdated"
+    })
+    expect(store.pending.size).toBe(0)
+    expect(
+      await create("current", { ...generic, validAfter: now - 900 })
+    ).toMatchObject({ id: "current", result: { grantKind: "generic" } })
+    detach()
+  })
+
   test("unlocks a committed session only through the pinned id bridge", async () => {
     const parent = new MessageChannel()
     const window = new MockMessageWindow(parent.port1)
@@ -924,7 +1000,7 @@ describe("isolated signer-frame controller", () => {
         policy: createSliceStoreManagementPolicyDescriptor({
           account,
           chainId: 8453,
-          expiresAt: 2_000_000_000,
+          expiresAt: Math.floor(Date.now() / 1_000) + 86_400,
           startsAt: 100
         })
       },

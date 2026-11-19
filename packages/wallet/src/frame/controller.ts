@@ -19,13 +19,17 @@ import {
   sliceWalletCheckoutKeyRenewalSec
 } from "../protocol/execution"
 import {
-  maximumBrowserGenericGrantTtlSec,
   type SliceWalletFrameSession,
   type SliceWalletFrameSessionKey,
   type SliceWalletProtocolValue,
   sliceWalletDefaultRpId
 } from "../protocol/index"
-import { getWalletPermissionId, getWalletPolicyHash } from "../protocol/policy"
+import {
+  assertWalletPolicyStartsAtApproval,
+  getWalletGrantMaximumLifetimeSeconds,
+  getWalletPermissionId,
+  getWalletPolicyHash
+} from "../protocol/policy"
 import {
   formatSliceWalletExecutionGrantMessage,
   hashSliceWalletAppPermissionRegistrationFields,
@@ -295,6 +299,15 @@ export const attachSliceWalletSignerFrame = ({
     ceremonyOrigin ?? selfOrigin
   )
   const normalizedSelfOrigin = normalizeFrameOrigin(selfOrigin)
+  // An app's generic or store-management grant runs at most its kind's
+  // lifetime from now; a checkout key renews on its own terms.
+  const exceedsGrantLifetime = (
+    grantKind: SliceWalletFrameSession["grantKind"],
+    expiresAt: number
+  ) => {
+    const maximum = getWalletGrantMaximumLifetimeSeconds(grantKind)
+    return maximum !== null && expiresAt - now() > maximum
+  }
   const normalizedTrustedCheckoutOrigin =
     trustedCheckoutOrigin === undefined || trustedCheckoutOrigin === null
       ? null
@@ -363,12 +376,8 @@ export const attachSliceWalletSignerFrame = ({
     const session = parseSliceWalletFrameSession(stored.session)
     if (session.expiresAt <= now())
       throw new Error("Wallet session has expired.")
-    if (
-      session.grantKind === "generic" &&
-      session.expiresAt - now() > maximumBrowserGenericGrantTtlSec
-    ) {
-      throw new Error("Generic wallet session exceeds the maximum lifetime.")
-    }
+    if (exceedsGrantLifetime(session.grantKind, session.expiresAt))
+      throw new Error("Wallet session exceeds the maximum lifetime.")
     if (
       !(await sessionStore.isAccountUnlocked(parentOrigin, session.account))
     ) {
@@ -392,12 +401,8 @@ export const attachSliceWalletSignerFrame = ({
     if (session.expiresAt <= now()) {
       throw new Error("Wallet session has expired.")
     }
-    if (
-      session.grantKind === "generic" &&
-      session.expiresAt - now() > maximumBrowserGenericGrantTtlSec
-    ) {
-      throw new Error("Generic wallet session exceeds the maximum lifetime.")
-    }
+    if (exceedsGrantLifetime(session.grantKind, session.expiresAt))
+      throw new Error("Wallet session exceeds the maximum lifetime.")
     return { ...pending, session }
   }
 
@@ -411,11 +416,13 @@ export const attachSliceWalletSignerFrame = ({
       if (requestedPolicy.validUntil <= now())
         throw new Error("Wallet policy is already expired.")
       if (
-        requestedPolicy.grantKind === "generic" &&
-        requestedPolicy.validUntil - now() > maximumBrowserGenericGrantTtlSec
-      ) {
-        throw new Error("Generic wallet policy exceeds the maximum lifetime.")
-      }
+        exceedsGrantLifetime(
+          requestedPolicy.grantKind,
+          requestedPolicy.validUntil
+        )
+      )
+        throw new Error("Wallet policy exceeds the maximum lifetime.")
+      assertWalletPolicyStartsAtApproval(requestedPolicy, now())
       const existing = await sessionStore.getState(
         parentOrigin,
         requestedPolicy

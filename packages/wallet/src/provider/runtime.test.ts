@@ -1614,7 +1614,10 @@ describe("generic grants at runtime", () => {
   }: {
     credential: StoredGrant["credential"]
     fetch: typeof globalThis.fetch
-    frame: (method: string) => Promise<StoredGrant["session"] | null>
+    frame: (
+      method: string,
+      params?: { policy?: { validAfter: number } }
+    ) => Promise<StoredGrant["session"] | null>
   }) =>
     createSliceWalletProviderRuntime(
       {
@@ -1626,7 +1629,8 @@ describe("generic grants at runtime", () => {
       {
         acquireFrame: async () => ({
           destroy: () => undefined,
-          request: async ({ method }) => frame(method)
+          request: async ({ method, params }) =>
+            frame(method, params as { policy?: { validAfter: number } })
         }),
         connectAccount: async () => credential,
         createRootSurface: () => ({
@@ -1818,6 +1822,40 @@ describe("generic grants at runtime", () => {
       expect(
         readStoredSliceWalletGrant(storage, chain.id, grant.account)
       ).toBeNull()
+    } finally {
+      runtime.destroy()
+    }
+  })
+
+  test("asks for a key with a fresh start, never a stored policy's first one", async () => {
+    const { credential, permissions, policy } = await storeGrant("0")
+    const now = Math.floor(Date.now() / 1_000)
+    let asked: number | undefined
+    const runtime = createGrantRuntime({
+      credential,
+      fetch: Object.assign(
+        async () => {
+          throw new Error("Asking for a key reads no chain.")
+        },
+        { preconnect: () => {} }
+      ),
+      frame: async (method, params) => {
+        if (method === "createSession") asked = params?.policy?.validAfter
+        return null
+      }
+    })
+    try {
+      await runtime.connect()
+      await expect(
+        runtime.createGrant({
+          permissions,
+          policy: { ...policy, validAfter: now - 3 * 86_400 }
+        })
+      ).rejects.toThrow(
+        "Slice signer frame did not create a permission session."
+      )
+      expect(asked).toBeGreaterThanOrEqual(now - 300)
+      expect(asked).toBeLessThanOrEqual(Math.floor(Date.now() / 1_000) - 300)
     } finally {
       runtime.destroy()
     }

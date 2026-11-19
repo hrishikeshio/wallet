@@ -47,6 +47,7 @@ import {
   assertWalletCallsMatchPolicy,
   deserializeWalletPolicyDescriptor,
   getWalletPermissionId,
+  getWalletPermissionValidAfter,
   getWalletPolicyHash,
   serializeWalletPolicyDescriptor
 } from "../protocol/policy"
@@ -1531,9 +1532,20 @@ const createSliceWalletChainRuntime = (
         }
       })
     }
+    // A grant starts when it is asked for, a rotation's too (its stored
+    // policy keeps the first start): the signer frame refuses a rate-limited
+    // grant that starts earlier (`assertWalletPolicyStartsAtApproval`).
     const result = await frame.request({
       method: "createSession",
-      params: { policy }
+      params: {
+        policy: {
+          ...policy,
+          validAfter: Math.max(
+            policy.validAfter,
+            getWalletPermissionValidAfter()
+          )
+        }
+      }
     })
     if (result === null || typeof result !== "object") {
       throw new Error("Slice signer frame did not create a permission session.")

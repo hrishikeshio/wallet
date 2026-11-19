@@ -16,6 +16,7 @@ import {
   maximumBrowserGenericGrantTtlSec,
   sliceWalletKernelAddresses
 } from "./constants"
+import { walletExecutionPermissionMaxDurationMs } from "./executionPermission"
 import { kernelCallPolicyPermissionsAbiParameter } from "./kernel/abi"
 import type { SliceKernelPolicy } from "./types/kernel"
 import type {
@@ -61,6 +62,40 @@ export const walletPolicyWildcardTarget = zeroAddress
 
 export const getWalletPermissionValidAfter = (nowMs = Date.now()) =>
   Math.max(0, Math.floor(nowMs / 1_000) - walletPermissionActivationSkewSeconds)
+
+/**
+ * How long before its approval a rate-limited grant may start: the SDK's own
+ * backdating (`getWalletPermissionValidAfter`) and ten minutes for the
+ * consent. RateLimitPolicy releases the k-th operation at start + (k - 1) ×
+ * interval, so an earlier start would release at approval what the consent
+ * shows spread over time.
+ */
+const walletPermissionStartToleranceSeconds =
+  walletPermissionActivationSkewSeconds + 600
+
+export const assertWalletPolicyStartsAtApproval = (
+  policy: Pick<WalletPolicyDescriptor, "rateLimit" | "validAfter">,
+  nowSeconds = Math.floor(Date.now() / 1_000)
+) => {
+  if (
+    policy.rateLimit !== undefined &&
+    policy.validAfter < nowSeconds - walletPermissionStartToleranceSeconds
+  )
+    throw new Error("This permission request is out of date. Ask for it again.")
+}
+
+/**
+ * The longest an app's grant may run, in seconds: 30 days for a generic or
+ * store-management grant. A checkout key renews on its own terms.
+ */
+export const getWalletGrantMaximumLifetimeSeconds = (
+  grantKind: WalletGrantKind
+) =>
+  grantKind === "generic"
+    ? maximumBrowserGenericGrantTtlSec
+    : grantKind === "management"
+      ? walletExecutionPermissionMaxDurationMs / 1_000
+      : null
 
 const isWalletPolicyJsonRecord = (
   value: WalletPolicyJsonValue | undefined
