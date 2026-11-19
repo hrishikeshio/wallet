@@ -306,9 +306,9 @@ export const resolveSliceWalletDeviceAction = ({
  * already spent or burned there, where the same call would revert.
  *
  * A removal sends it beside the device's uninstall, and alone where the
- * device was never installed. It runs inside an operation of the account, so
- * on a chain where the account has no code it burns nothing until an
- * operation deploys the account there. A device installed without its
+ * device was never installed. It runs inside an operation of the account;
+ * where the account has no code, the operation that deploys it carries the
+ * burn. A device installed without its
  * approval (by the account itself) leaves the approval unused: its removal
  * needs both the uninstall and this.
  */

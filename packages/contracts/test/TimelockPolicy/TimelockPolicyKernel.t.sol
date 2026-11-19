@@ -235,8 +235,8 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         _submit(execute);
     }
 
-    /// @dev ToB plugins #13: a proposal must not charge the account, or a recovery key could drain
-    ///      it through fees. A fee without a paymaster fails validation.
+    /// @dev A proposal's creation must not charge the account: a fee without a paymaster fails
+    ///      validation.
     function testACreationThatChargesTheAccountIsRefused() public {
         vm.deal(account, 1 ether);
         PackedUserOperation memory propose = _op(
@@ -256,7 +256,7 @@ contract TimelockPolicyKernelTest is KernelV4Harness {
         _submit(propose);
     }
 
-    /// @dev ToB plugins #5: the proposal is inside the signed calldata, so a relayer cannot swap it.
+    /// @dev The proposal is inside the signed calldata, so a relayer cannot swap it.
     function testATamperedProposalFailsTheSignature() public {
         (PackedUserOperation memory propose,) = _recovery(PERMISSION_ID, false, true);
         propose.callData = _single(

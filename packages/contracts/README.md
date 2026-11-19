@@ -25,9 +25,8 @@ The deployed Slice-owned contracts are:
 - `DelegationVerifier`: stateless verification of ERC-8395 grant proofs, with
   its own notes in [`src/verification/README.md`](./src/verification/README.md).
 
-The contracts below, the weighted-owner modules among them, are implemented
-beside the vendored sources and still under review, so not deployed yet: the
-wallet manifests record their addresses, and no runtime until they are deployed:
+The contracts below, the weighted-owner modules among them, are not deployed
+yet; the wallet manifests record their addresses only:
 
 - `TimelockPolicy`: delayed, guardian-cancellable recovery proposals and
   execution windows. It is kernel-7579-plugins PR #61's TimelockPolicy, adapted
@@ -57,9 +56,8 @@ wallet manifests record their addresses, and no runtime until they are deployed:
   there, so a chain synced straight to an account's latest configuration shares its
   approvals. Only the canonical encoding installs, so a configuration has one hash.
   Reinstalling byte-identical data keeps approvals: whoever installs picks a new salt
-  for each change. Operation proposals don't cover gas or paymaster
-  fields: the member who gives the final approval chooses them, as in ZeroDev's
-  weighted validator, so a fee change never sends the other members back to approve.
+  for each change. Approvals before the last cover the operation's account, calls,
+  nonce and configuration hash; the last covers the whole operation.
   Uninstalling an empty configuration is a no-op, so recovery's fixed
   `[onUninstall, onInstall]` batch also restores a root left empty. Each install
   emits its members and weights (`OwnerAdded` on `WeightedValidator`, `SignerAdded`
@@ -110,9 +108,7 @@ wallet manifests record their addresses, and no runtime until they are deployed:
   carries the hook also carries `GasPolicy`.
   Only standard ERC-20 semantics are supported: exclude fee-on-transfer/rebasing
   tokens, indirect approval mechanisms and arbitrary token mutation. Compose with
-  explicit call rules, `GasPolicy` and `DenySignaturePolicy`; existing allowances
-  remain authority that can be exercised later, including after a permission is
-  revoked. Installs emit the limits, removals the id, and each nonzero charge
+  explicit call rules, `GasPolicy` and `DenySignaturePolicy`. Installs emit the limits, removals the id, and each nonzero charge
   emits `Spent` with the period's running total.
 - `GasPolicy`: PR #61's policy, with one local inlined so it compiles without
   via-IR. Each operation's maximum cost (every gas limit, the paymaster's
@@ -123,11 +119,7 @@ wallet manifests record their addresses, and no runtime until they are deployed:
   refuses every signature.
   - Size budgets on gas limits times maximum fee: that is what each operation is
     charged, sponsored or not, and it is well above what operations usually cost.
-  - A token paymaster bills the account in tokens, outside the hook's token budget.
-    The ETH cost behind the bill stays within this budget, at the paymaster's rate.
-    A permission meant to be sponsored names its sponsor.
-  - Nothing on chain checks the composition: the builder of these permissions must
-    refuse `SpendingLimitHook` without `GasPolicy`.
+  - A permission meant to be sponsored names its sponsor.
 - `ScopedCallPolicy`: the vendored call policy adapted to unwrap Kernel v4's
   `executeUserOp` prefix, required for permissions with scoped execution hooks.
   It uses bounded decoding, requires a live policy ID and accepts only supported
@@ -138,20 +130,15 @@ wallet manifests record their addresses, and no runtime until they are deployed:
   the rules and removals the id. No rule may name the account itself or
   delegatecall, and no call to the account passes, through a wildcard rule
   either: a call to the account reaches its configuration (`installModule`,
-  `setRoot`) and a delegatecall runs its target's code as the account. Rules for the account's modules (recovery calls
-  `WeightedValidator` directly) stay the builder's to refuse.
+  `setRoot`) and a delegatecall runs its target's code as the account.
+  `@slicekit/wallet` refuses rules that reach the wallet's modules; recovery's
+  `WeightedValidator` rotation is built separately.
 - `ParentExecutor`: the configured parent executes through a child's installed
   executor, including changes to the child's owners. Install data is
-  `abi.encode(parent, generation)`: the child's link generation, zero in a
-  creation configuration. Every uninstall moves it to a hash of the chain, the
-  child and the previous generation, so no root approval of the link signed
-  before a removal can restore it, on that chain or, signed chain-agnostic, on
-  another; an approval for a new link names the current generation
-  (`generation(child)`). A link in a creation configuration is part
-  of the child's address, so it holds on every chain where the child has no
-  code, whatever was removed elsewhere: removing a parent link creates the child
-  and uninstalls the link on every supported chain, as root rotations and device
-  removals do.
+  `abi.encode(parent, generation)`: zero in a creation configuration, otherwise
+  the child's current generation (`generation(child)`). Every uninstall moves it
+  to a hash of the chain, the child and the previous generation. Removing a
+  parent link deploys the child and uninstalls the link on every supported chain.
 
 `script/DeploySliceWalletContracts.s.sol` deploys every Slice-owned contract above
 (see [Deploying to a chain](#deploying-to-a-chain)). It and the single-contract
@@ -170,10 +157,9 @@ For indexers, the Slice modules that log (see
 removals keyed by account (and id), and `SpendingLimitHook` its charges. Index
 those events from the modules' own addresses only. Kernel's
 `ModuleInstalled`/`ModuleUninstalled` are the standard ERC-7579 events, unindexed
-and emitted by every modular account on a chain, so they are not indexed. A module event records what the calling account told the
-module: any address can call a module's `onInstall`, and a module can't see
-whether it is the account's root or which other modules the account holds. Read
-those from the account itself when a decision depends on them.
+and emitted by every modular account on a chain, so they are not indexed. A
+module event records what the calling account reported. Read root and module
+state from the account when a decision depends on them.
 
 Message verification soft-fails for an unknown signer, allowing Kernel’s ordinary
 then replayable ERC-7739 attempts; malformed encodings can still revert. Equal
@@ -190,8 +176,8 @@ addresses ZeroDev deployed them to on every supported chain (the canonical
 CREATE2 deployer, salt zero). Their sources are vendored here without changes,
 and the tests run them:
 
-- From `zerodevapp/kernel-7579-plugins` PR #61 (the Trail of Bits remediation
-  snapshot), in `src/kernel-7579-plugins/`: `WebAuthnSigner`. Its
+- From `zerodevapp/kernel-7579-plugins` PR #61 (`a868ce8b`), in
+  `src/kernel-7579-plugins/`: `WebAuthnSigner`. Its
   `WeightedECDSASigner`, the source `WeightedSigner` is adapted from, is
   vendored beside it; no Slice wallet installs it.
 - From the kernel-7579-plugins per-module projects, in
@@ -312,8 +298,7 @@ and EntryPoint v0.9.
 
 ## Kernel release artifacts
 
-Upstream's `releases/v0.4.0.json` predates the audit fixes and does not match
-the pinned commit, so Slice builds the Kernel contracts it deploys
+Upstream's `releases/v0.4.0.json` does not match the pinned commit, so Slice builds the Kernel contracts it deploys
 (`KernelUUPS`, `KernelImmutableECDSA` and `KernelFactory`) itself:
 
 ```bash
@@ -502,11 +487,8 @@ not indexed.
 
 Kernel answers ERC-1271 for any installed permission: it asks each of the
 permission's policies (`checkSignaturePolicy`), then its signer, and the
-signature is valid when all of them agree (Trail of Bits' kernel-7579-plugins
-finding 8). The call-rule policy, `TimestampPolicy` and `RateLimitPolicy` agree to
-every signature, so on those alone the session key of an app grant would sign
-any message for the account, a token permit or an off-chain order, outside the
-grant's call rules and its validity window, until the grant is revoked.
+signature is valid when all of them agree. The call-rule policy,
+`TimestampPolicy` and `RateLimitPolicy` agree to every signature.
 
 Every app grant therefore ends with `DenySignaturePolicy`. The policy passes
 every user operation and refuses every signature, so the grant's key still

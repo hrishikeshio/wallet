@@ -101,8 +101,8 @@ const proposalTypes = {
 /**
  * Every approval of an operation but the last: its account, the
  * permission's 32-byte id (zero for the root), its calls and nonce, and the
- * configuration hash, never its gas. The last approver alone chooses the
- * fees, so a fee change sends no one back to approve again.
+ * configuration hash. The last approval is
+ * `getSliceWalletWeightedOperationTypedData`.
  */
 export const getSliceWalletWeightedProposalTypedData = ({
   chainId,

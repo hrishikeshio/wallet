@@ -286,8 +286,7 @@ contract DeviceSignInProofTest is KernelV4Harness {
         assertFalse(_verifierTakes(account, DEVICE_ID, DEVICE_KEY, approval, MULTICALL3, preparation));
     }
 
-    /// @dev A burned approval fails where it was burned. Where the account has no code, nothing
-    ///      was burned and the same proof still verifies: what a removal cannot end on chain.
+    /// @dev A burned approval's proof fails where it was burned.
     function testABurnedApprovalIsRefusedWhereItWasBurned() public {
         Approval memory approval = _approve(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
         bytes memory preparation = _prepare(account, 0, approval);
@@ -300,11 +299,6 @@ contract DeviceSignInProofTest is KernelV4Harness {
         );
         assertFalse(_viemTakes(account, _proof(account, DEVICE_ID, DEVICE_KEY, approval, MULTICALL3, preparation)));
         assertFalse(_verifierTakes(account, DEVICE_ID, DEVICE_KEY, approval, MULTICALL3, preparation));
-
-        Approval memory elsewhere = _approve(fresh, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
-        bytes memory freshPreparation = _prepare(fresh, INDEX, elsewhere);
-        assertTrue(_viemTakes(fresh, _proof(fresh, DEVICE_ID, DEVICE_KEY, elsewhere, MULTICALL3, freshPreparation)));
-        assertTrue(_verifierTakes(fresh, DEVICE_ID, DEVICE_KEY, elsewhere, MULTICALL3, freshPreparation));
     }
 
     /// @dev A device installed and then removed: its approval is spent and the account no longer

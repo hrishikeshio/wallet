@@ -54,7 +54,7 @@ contract OnePromptStopTest is KernelV4Harness {
     uint256 private constant GUARDIAN_KEY = 0xC0FFEE;
     uint256 private constant RECOVERY_POLICIES = 2;
     uint256 private constant BASE_FEE = 30 gwei;
-    /// @dev What the relayer's terms have a stop signed with (RELAYER-SPEC §4.3).
+    /// @dev The verification gas a stop is signed with.
     uint256 private constant VERIFICATION_GAS = 800_000;
     uint256 private constant CALL_GAS = 1_000_000;
     bool private constant ROOT = false;

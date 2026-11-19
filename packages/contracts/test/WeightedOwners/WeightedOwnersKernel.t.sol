@@ -160,9 +160,8 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         );
     }
 
-    /// @dev Moving the root back to byte-identical data brings back what was signed under it:
-    ///      a replayable rotation never sent and an install approval never handed in, both
-    ///      refused while 2FA held, count again. This is why every change takes a new salt.
+    /// @dev Byte-identical root data has the same configuration hash, so approvals signed under
+    ///      it count again; each change takes a new salt (next test).
     function testIdenticalRootDataBringsEarlierApprovalsBack() public {
         _returnToFirstRoot(true);
     }

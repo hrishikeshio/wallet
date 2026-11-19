@@ -60,25 +60,17 @@ import {
   sliceWalletInfrastructureSelectors
 } from "./protocol/walletInfrastructure"
 
-// ToB kernel-7579-plugins findings 15, 21 and 22: Kernel c960b42 does not bind
-// a module's own permission id to the permission that installed it, so any
-// permission that can make the account call a module could rewrite another
-// permission's module state. ZeroDev's mitigation (DefaultSecurityHook) cannot
-// install on Kernel v4, so the guard is Slice's: no call rule may reach the
-// wallet's contracts or the account itself. `normalizeWalletPolicyDescriptor`
-// refuses one for every grant (the generic grants apps request included), and
-// these tests run every permission builder against the same rule.
+// Kernel c960b42 does not bind a module's permission id to the permission that
+// installed it, so no call rule may reach the wallet's contracts or the account
+// itself. `normalizeWalletPolicyDescriptor` refuses one for every grant, and
+// these tests run every permission builder against that rule.
 //
-// ToB kernel-7579-plugins finding 8: Kernel c960b42 takes an ERC-1271
-// signature from any installed permission whose policies and signer let it
-// through, and CallPolicy, TimestampPolicy and RateLimitPolicy let every one
-// through. On those alone an app grant's key would sign any message for the
-// account (a token permit, an off-chain order), outside its call rules and
-// its validity window. The guard is `assertWalletPermissionSignsNoMessages`:
-// `toWalletPermissionPolicies` ends every app grant with DenySignaturePolicy,
-// which takes no configuration, and refuses to build a grant whose key could
-// sign. The last tests run every permission builder through it: only a
-// device passkey's permission signs messages for the account.
+// Kernel c960b42 accepts an ERC-1271 signature from any installed permission
+// whose policies and signer accept it. `toWalletPermissionPolicies` ends every
+// app grant with DenySignaturePolicy, and `assertWalletPermissionSignsNoMessages`
+// refuses a grant whose key could sign. The last tests run every permission
+// builder through it: only a device passkey's permission signs messages for the
+// account.
 
 const chainId = 8453
 const account = "0x2222222222222222222222222222222222222222" as Address

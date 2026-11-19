@@ -11,8 +11,7 @@ import {Test} from "forge-std/Test.sol";
 contract UpstreamSourcesTest is Test {
     string private constant KERNEL_COMMIT = "c960b42d2ed4adb0d5328f6e762962debdf8e57a";
     string private constant ACCOUNT_ABSTRACTION_COMMIT = "86fcd84cf7263fe384d61d078ee747b16e69a496";
-    /// @dev zerodevapp/kernel-7579-plugins PR #61 (feat/batch2): the Trail of Bits
-    /// remediation snapshot of the plugin modules.
+    /// @dev zerodevapp/kernel-7579-plugins PR #61 (feat/batch2).
     string private constant KERNEL_7579_PLUGINS_COMMIT = "a868ce8b83ec7022bed7e959453a17a12b2d4c4d";
     /// @dev A kernel-7579-plugins master commit carrying the per-module projects that ZeroDev's
     /// RateLimitPolicy and TimestampPolicy come from. Upstream did not change the two files again

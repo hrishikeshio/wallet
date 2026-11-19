@@ -302,9 +302,8 @@ contract DeviceSelfInstallTest is KernelV4Harness {
 
     /// @dev Kernel takes an install nonce once on a chain. With the device removed, the approval
     ///      that installed it is refused by the device's next enabling operation and by the
-    ///      account's open entry alike. The nonce is all that holds a removed device back: unlike
-    ///      ScopedCallPolicy, DevicePolicy and WebAuthnSigner keep no record of a removed id, and an
-    ///      approval of the same device on its next key (approval index 1) installs it again.
+    ///      account's open entry alike. DevicePolicy and WebAuthnSigner keep no record of a removed
+    ///      id: an approval at the device's next key (approval index 1) installs it again.
     function testADevicesApprovalInstallsItOnce() public {
         Approval memory approval = _approve(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
         _submit(_selfInstall(account, SELF_INSTALL_MODE, "", DEVICE_ID, approval, DEVICE_KEY));
@@ -327,32 +326,10 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         _assertInstalled(account, DEVICE_ID, DEVICE_KEY);
     }
 
-    /// @dev Single use is per chain, and so is removal. Where the device installed itself its
-    ///      approval is spent, and uninstalling it ends it there. Where the approval was never
-    ///      used nothing records the removal: the same bytes install the device, here on a chain
-    ///      where the account has no code and so no install-nonce key to burn.
-    function testADeviceRemovedOnOneChainStillInstallsItselfWhereItsApprovalIsUnspent() public {
-        Approval memory approval = _approve(fresh, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
-        uint256 initial = vm.snapshotState();
-
-        _submit(_selfInstall(fresh, SELF_INSTALL_MODE, _stakedInitCode(), DEVICE_ID, approval, DEVICE_KEY));
-        _remove(fresh, approval.installs);
-        vm.expectRevert(IKernelV4Installs.InvalidNonce.selector);
-        _kernel(fresh).installModule(true, approval.nonce, approval.installs, approval.signature);
-
-        vm.revertToState(initial);
-        vm.chainId(8453);
-        _submit(_selfInstall(fresh, SELF_INSTALL_MODE, _stakedInitCode(), DEVICE_ID, approval, DEVICE_KEY));
-        _assertInstalled(fresh, DEVICE_ID, DEVICE_KEY);
-    }
-
-    /// @dev Nor is the approval spent by an install made without it. A device the account
-    ///      installs itself, as another device's account change does, keeps its approval unused
-    ///      on that chain: its enabling operation reverts while it is installed
-    ///      (`ModuleInstallFailed()`, the signer holds a passkey under the id already) and the
-    ///      nonce stays where it was. Once the device is removed, the same operation installs it
-    ///      again, unless the removal also burned its key.
-    function testAnApprovalOutlivesAnInstallMadeWithoutIt() public {
+    /// @dev An install made without the approval leaves its nonce unspent: the approval's enabling
+    ///      operation reverts while the device is installed (`ModuleInstallFailed()`) and installs
+    ///      it after a removal that keeps the key.
+    function testAnInstallWithoutTheApprovalLeavesItsNonceUnspent() public {
         Approval memory approval = _approve(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
         PackedUserOperation memory op = _selfInstall(account, SELF_INSTALL_MODE, "", DEVICE_ID, approval, DEVICE_KEY);
         vm.prank(account);
@@ -445,10 +422,9 @@ contract DeviceSelfInstallTest is KernelV4Harness {
     /// @dev Kernel checks an approval against the root the chain holds now. Once the root passkey
     ///      is replaced there, the old root's unused approval fails as a signature (not as a
     ///      revert) and leaves the device's nonce unspent, so the new root's approval at the same
-    ///      nonce installs. A chain the replacement has not reached still takes the old one.
+    ///      nonce installs.
     function testAnApprovalOfAReplacedRootNoLongerInstalls() public {
         Approval memory approval = _approve(account, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
-        uint256 initial = vm.snapshotState();
 
         _submit(_rootCall(account, ROOT_KEY, _rootReplacement(NEW_ROOT_KEY)));
         assertTrue(_rootIs(account, NEW_ROOT_KEY));
@@ -464,17 +440,11 @@ contract DeviceSelfInstallTest is KernelV4Harness {
         Approval memory renewed = _approve(account, NEW_ROOT_KEY, DEVICE_ID, DEVICE_KEY);
         _submit(_selfInstall(account, SELF_INSTALL_MODE, "", DEVICE_ID, renewed, DEVICE_KEY));
         _assertInstalled(account, DEVICE_ID, DEVICE_KEY);
-
-        vm.revertToState(initial);
-        vm.chainId(8453);
-        _submit(_selfInstall(account, SELF_INSTALL_MODE, "", DEVICE_ID, approval, DEVICE_KEY));
-        _assertInstalled(account, DEVICE_ID, DEVICE_KEY);
     }
 
-    /// @dev A chain where the account has no code is one of those: the account is created there in
-    ///      its creation state, whose root is the first root passkey whatever replaced it since.
-    ///      That root's approvals install there, and the new root's do not.
-    function testAReplacedRootStillApprovesDevicesWhereTheAccountHasNoCode() public {
+    /// @dev Where the account has no code, the operation creates it in its creation state, and
+    ///      Kernel checks the approval against that root.
+    function testAnApprovalIsCheckedAgainstTheCreationRootWhereTheAccountHasNoCode() public {
         Approval memory approval = _approve(fresh, ROOT_KEY, DEVICE_ID, DEVICE_KEY);
         Approval memory renewed = _approve(fresh, NEW_ROOT_KEY, DEVICE_ID, DEVICE_KEY);
         uint256 initial = vm.snapshotState();

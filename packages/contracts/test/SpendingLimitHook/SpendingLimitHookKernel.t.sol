@@ -551,7 +551,7 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         return op;
     }
 
-    /// @dev The audit's reproduction: about 9.2 ETH of the account's 10 ETH without the policy.
+    /// @dev Fees of about 9.2 ETH from an account holding 10 ETH.
     function _costly(PackedUserOperation memory op) private pure returns (PackedUserOperation memory) {
         op = _withFees(op, 1000 gwei, 1000 gwei);
         op.accountGasLimits = bytes32(uint256(2_000_000) << 128 | 200_000);

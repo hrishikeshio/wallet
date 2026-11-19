@@ -34,14 +34,12 @@ interface IKernelV4Validation {
 }
 
 /// @dev An app grant's key signs no message for the account. Kernel v4 (c960b42) takes an ERC-1271
-///      signature from any installed permission whose policies and signer let it through, and the
-///      policies of an app grant (ScopedCallPolicy, TimestampPolicy, RateLimitPolicy) let every one
-///      through: without more, a grant's session key would sign a token permit or an off-chain
-///      order for the account, outside its call rules and its validity window. The wallet SDK
-///      therefore ends every app grant with Slice's DenySignaturePolicy: it passes every user
+///      signature from any installed permission whose policies and signer accept it, and the
+///      policies of an app grant (ScopedCallPolicy, TimestampPolicy, RateLimitPolicy) accept every
+///      one. The wallet SDK therefore ends every app grant with Slice's DenySignaturePolicy: it passes every user
 ///      operation and refuses every signature. The grant here is the one
 ///      `toWalletPermissionPolicies` builds, through EntryPoint v0.9 `handleOps`; the same key on
-///      the same policies without DenySignaturePolicy shows what it removes.
+///      the same policies without DenySignaturePolicy is the comparison.
 contract DenySignaturePolicyKernelTest is KernelV4Harness {
     enum Form {
         PersonalSign,
@@ -160,7 +158,7 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
 
     /// @dev Every form Kernel takes a permission's signature in: its nested EIP-712 `PersonalSign`
     ///      and `TypedDataSign`, the chain-agnostic `TypedDataSign`, and each inside an ERC-6492
-    ///      wrapper. Without DenySignaturePolicy the key signs all of them for the account.
+    ///      wrapper. The same grant without the policy is the comparison.
     function testTheGrantsKeySignsNoMessageInAnyFormKernelTakes() public view {
         for (uint256 form = 0; form < 3; form++) {
             Message memory message = _message(account, Form(form));
@@ -187,9 +185,9 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
         }
     }
 
-    /// @dev TimestampPolicy bounds operations, not signatures: without DenySignaturePolicy the
-    ///      key signs for the account after the grant has expired.
-    function testWithoutThePolicyTheKeySignsPastTheGrantsWindow() public {
+    /// @dev TimestampPolicy bounds operations only; DenySignaturePolicy refuses signatures after
+    ///      the window as before it.
+    function testThePolicyRefusesSignaturesPastTheGrantsWindow() public {
         vm.warp(uint256(validUntil) + 1);
         Message memory message = _message(account, Form.TypedDataSign);
 

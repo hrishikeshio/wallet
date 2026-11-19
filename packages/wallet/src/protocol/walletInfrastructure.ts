@@ -192,9 +192,8 @@ export const isSliceWalletInfrastructureTarget = ({
 /**
  * Whether a call rule could reach the wallet itself: a target that is the
  * account or one of its contracts, or any target (`wildcard`) with a
- * selector those contracts answer to. A permission that may call a module
- * could change another permission's module state, which Kernel does not bind
- * to the permission that installed it.
+ * selector those contracts answer to. Kernel does not bind a module's state to
+ * the permission that installed it.
  */
 export const isSliceWalletInfrastructureCall = ({
   account,

@@ -131,19 +131,17 @@ The provider exposes root-confirmed account, signature, and call methods plus Sl
 
 The generated manifests currently leave Ethereum, OP Mainnet, Base, and Arbitrum One **unadmitted**: the Kernel release, Slice's Staker and the earlier modules are recorded on all four, but the modules the SDK installs (`WeightedValidator`, `ScopedCallPolicy`, `TimelockPolicy`, `WeightedSigner`, `DevicePolicy` and, for checkout, `CosignedCheckoutSigner`) have no runtime recorded on any of them yet. Anvil is admitted only for Slice's own development against its local services. Configured chain IDs and intended address parity do not establish production support; resolve authoritative deployment inputs and regenerate/verify the profile before advertising it. Slice commerce contracts and policies remain Base-only.
 
-The public provider remains a beta surface until the signer contract audit, Base deployment canary, real-browser bridge matrix, API security review, and external-origin rollout gate are complete.
-
 ## Deployment profiles
 
 The retained `factoryVersion` field is a deployment-profile selector, not only a Kernel version label. The current profile is `slice-kernel-v4-ep09-r1`: Kernel `0.4.0` behind its pinned ERC-1967 proxy and factory, EntryPoint `0.9`, and `WeightedValidator` as the root validator. Only the exact profile ID is accepted; raw Kernel version labels and unknown values are rejected.
 
 The Kernel contracts are built from `zerodevapp/kernel` commit `c960b42d2ed4adb0d5328f6e762962debdf8e57a` by `packages/contracts/scripts/build-kernel-release.sh`; see the wallet contracts README. Against that release, a permission's signer install data is `permissionId ‖ execute`, which grants the permission the ERC-7579 `execute` selector alone. ERC-1271 signatures lead with the one-byte validation type: `0x00 ‖ signature` for the passkey root and `0x02 ‖ permissionId ‖ signatures` for a permission, before any ERC-7739 appendix. Kernel and EntryPoint `0.9` accept a validity window strictly after `validAfter` and through `validUntil`, and the session signers refuse to sign at `validAfter`.
 
-Until launch the profile is edited in place: a replaced contract changes `slice-kernel-v4-ep09-r1` itself, and earlier contracts are not supported. New credentials store the canonical profile ID. Recovery codes have no selector field and therefore default to the current profile; this is defaulting, not alias resolution.
+The profile is edited in place: a replaced contract changes `slice-kernel-v4-ep09-r1` itself, and earlier contracts are not supported. New credentials store the canonical profile ID. Recovery codes have no selector field and therefore default to the current profile; this is defaulting, not alias resolution.
 
-Recovery restores passkey root authority (the recovered passkey as WeightedValidator's sole owner, under the recovery's own salt) through the existing timelocked uninstall/install lifecycle. It does not authorize account self-calls, arbitrary module administration, or implementation upgrades. Any future implementation upgrade requires a separate root-authorized ceremony and an independently audited, code-hash-pinned admission target.
+Recovery restores passkey root authority (the recovered passkey as WeightedValidator's sole owner, under the recovery's own salt) through the existing timelocked uninstall/install lifecycle. It does not authorize account self-calls, arbitrary module administration, or implementation upgrades.
 
-A recovery proposal is the account's own call to TimelockPolicy's `createProposal` (`buildRecoveryProposalCall`), inside the calldata the recovery signer signs, and its delay starts when the operation runs. Both the proposal and its execution carry no fee and fixed gas limits (`sliceWalletRecoveryOperationGas`): they charge the account nothing, which TimelockPolicy requires of a proposal without a paymaster, and whoever sends them to EntryPoint pays for the transaction, so an execution signed with its proposal can be sent by anyone once the delay passes. The recovery permission's ScopedCallPolicy admits only that proposal and the root validator's uninstall and install.
+A recovery proposal is the account's own call to TimelockPolicy's `createProposal` (`buildRecoveryProposalCall`), inside the calldata the recovery signer signs, and its delay starts when the operation runs. Both the proposal and its execution carry no fee and fixed gas limits (`sliceWalletRecoveryOperationGas`): they charge the account nothing, and whoever sends them to EntryPoint pays for the transaction, so an execution signed with its proposal can be sent by anyone once the delay passes. The recovery permission's ScopedCallPolicy admits only that proposal and the root validator's uninstall and install.
 
 `createSliceKernelPasskeyAccount` intentionally remains a current-profile convenience surface for `SliceAccountClient`. Durable credential reconstruction uses the registered-account APIs and passes the persisted `factoryVersion` selector explicitly.
 
@@ -357,9 +355,7 @@ reproducible, checksummed release artifact and served from localhost: it
 recovers the account on the RPCs its user enters, without `id.slice.so`, which
 it needs only to hand the recovered account to a Slice ID passkey. It is for
 someone who would rather not enter a recovery key on a hosted page, which can
-read what is typed into it, or for when that page is unavailable. Production
-releases that change the root ceremony, signer frame, co-signer, or recovery
-application require independent two-person approval.
+read what is typed into it, or for when that page is unavailable.
 
 ## Passkeys and account changes
 
@@ -423,8 +419,7 @@ transaction.
   one can hand it to the account (`encodeSliceWalletDeviceApprovalHandIn`),
   after which the device sends plain operations. The account's own
   `setNonce` on the approval's key ends it unused
-  (`encodeSliceWalletDeviceApprovalBurnCall`); nothing ends it where the
-  account has no code. A removal spends all four approval keys, so that
+  (`encodeSliceWalletDeviceApprovalBurnCall`). A removal spends all four approval keys, so that
   passkey cannot be approved again. Kernel's install-nonce floor
   (`setValidNonceFrom`) is never raised: it would end every unused approval
   of the account at once.
@@ -478,9 +473,8 @@ passkey is needed. An entry stays in the target
 until every home chain holds no such device and has spent all four keys,
 except that overflow drops the oldest entries held back only by chains
 without the account, retaining the current write's entries.
-Where the account has no code, nothing can be burned; approvals signed by
-the creation's main passkey stay usable until the operation that sets the
-account up applies the target.
+Where the account has no code, the operation that deploys it applies the
+target.
 
 **It costs no prompt.** A change already is an operation a passkey signs.
 The target is bound into that operation by the last two calls of its batch,

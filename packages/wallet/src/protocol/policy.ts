@@ -579,12 +579,10 @@ const noConfiguration = "0x"
 
 /**
  * Whether these policies keep their permission's key from signing messages
- * for the account. Kernel takes an ERC-1271 signature from any installed
- * permission whose policies and signer let it through (ToB
- * kernel-7579-plugins finding 8), and ScopedCallPolicy, TimestampPolicy and
- * RateLimitPolicy let every one through: on those alone a grant's key would
- * sign a token permit or an off-chain order for the account, outside its
- * call rules and its validity window. One policy that refuses is enough:
+ * for the account. Kernel accepts an ERC-1271 signature from any installed
+ * permission whose policies and signer accept it, and ScopedCallPolicy,
+ * TimestampPolicy and RateLimitPolicy accept every one. One policy that
+ * refuses is enough:
  * DenySignaturePolicy as the SDK installs it, or SlicerRegistryPolicy or
  * TimelockPolicy, which revert.
  */

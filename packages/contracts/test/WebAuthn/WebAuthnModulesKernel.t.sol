@@ -135,7 +135,7 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
 
     // ==================== Installation ====================
 
-    /// @dev ToB plugins #19: keys must be points on P-256.
+    /// @dev Keys must be points on P-256.
     function testOffCurveKeysAreNotInstalled() public {
         bytes memory offCurve = abi.encode(uint256(1), uint256(2), bytes32(0));
 

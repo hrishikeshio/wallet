@@ -22,8 +22,7 @@
  *    account. The phone's second operation on each chain is a plain one.
  * 2. A tablet whose approval is burned on chain B before it is used (the
  *    phone, a device like any other, burns it): the tablet cannot act there,
- *    Kernel refuses the enabling operation all the same, and chain A, where
- *    nothing was burned, would still take the approval.
+ *    Kernel refuses the enabling operation all the same.
  * 3. A laptop whose approval a stranger hands to the account. On chain B it
  *    happens after the laptop signed its enabling operation: the bundler
  *    refuses that operation, and the one the laptop prepares next is a plain
