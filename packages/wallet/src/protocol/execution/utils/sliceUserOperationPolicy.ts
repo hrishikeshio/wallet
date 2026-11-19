@@ -739,6 +739,7 @@ const getSliceUserOperationCalls = ({
 }
 
 export const isAcceptedSliceUserOperation = async ({
+  acceptPermissionAccountChanges = false,
   acceptedSenderCode = defaultAcceptedSenderCode,
   acceptedChainIds = [defaultSliceChainId],
   acceptedTokenApprovalSpenders = [],
@@ -746,11 +747,18 @@ export const isAcceptedSliceUserOperation = async ({
   eip7702DelegateAllowlist = [],
   entryPoint,
   fetchSenderAccount,
-  isDevicePermission,
   isSlicerAddress = () => false,
   requireVerifiedSender = false,
   userOperation
 }: {
+  /**
+   * Takes an installed permission's changes of the account as the root's:
+   * a device passkey's payment that turns Faster checkout on, say. The
+   * chain refuses whatever the permission may not run, so this decides only
+   * what is sponsored. Off, only the root and a device installing itself
+   * change the account here.
+   */
+  acceptPermissionAccountChanges?: boolean
   acceptedSenderCode?: readonly SliceAcceptedSenderCode[]
   acceptedChainIds?: readonly number[]
   acceptedTokenApprovalSpenders?: readonly Address[]
@@ -758,15 +766,6 @@ export const isAcceptedSliceUserOperation = async ({
   eip7702DelegateAllowlist?: readonly Address[]
   entryPoint: Address
   fetchSenderAccount?: SliceSenderAccountFetch
-  /**
-   * Whether a permission of the sender is one of its device passkeys, which
-   * administer the account as its root does (DevicePolicy). Asked only of an
-   * operation an installed permission signs that isn't accepted otherwise.
-   */
-  isDevicePermission?: (permission: {
-    account: Address
-    permissionId: Hex
-  }) => Promise<boolean>
   isSlicerAddress?: SliceSlicerAddressResolver
   /**
    * Rejects operations whose sender account cannot be verified. Enable only
@@ -807,38 +806,22 @@ export const isAcceptedSliceUserOperation = async ({
   if (nonce === null) return false
   if (!isAcceptedSliceEnableApprovalNonce(userOperation)) return false
   const isRootValidation = isKernelRootValidationNonce(nonce)
-  const calls = getSliceUserOperationCalls({
-    allowDirectAccountAdministration: isRootValidation,
-    userOperation
-  })
-  if (calls === null) return false
   // A device passkey's enabling operation installs, by its own payload, a
   // permission with DevicePolicy that the account's root approved: Kernel runs
   // it with the root's authority over the account or not at all. So its
   // calls are judged as the root's are, through `execute` (Kernel takes no
   // direct self-call from a permission). An installed permission's nonce
-  // alone tells nothing of its policy: it administers only once the caller
-  // knows it for one of the account's device passkeys, asked only of an
-  // operation that changes the account (turning Faster checkout on, say).
-  const { permissionId } = getKernelNonceValidation(nonce)
+  // alone tells nothing of its policy: it administers here only where the
+  // caller takes its account changes (`acceptPermissionAccountChanges`).
   const administers =
     isRootValidation ||
     parseSliceWalletDeviceEnablingUserOperation(userOperation) !== null ||
-    (isDevicePermission !== undefined &&
-      isKernelPermissionValidationNonce(nonce) &&
-      permissionId !== undefined &&
-      calls.some(
-        (call) =>
-          classifySliceSmartAccountCall(call, {
-            allowAccountAdministration: true,
-            chainId: parsedChainId,
-            sender: userOperation.sender
-          }) === "account"
-      ) &&
-      (await isDevicePermission({
-        account: userOperation.sender,
-        permissionId
-      })))
+    (acceptPermissionAccountChanges && isKernelPermissionValidationNonce(nonce))
+  const calls = getSliceUserOperationCalls({
+    allowDirectAccountAdministration: isRootValidation,
+    userOperation
+  })
+  if (calls === null) return false
   const batch = classifySliceSmartAccountCallsBatch(calls, {
     acceptedTokenApprovalSpenders,
     allowAccountAdministration: administers,
