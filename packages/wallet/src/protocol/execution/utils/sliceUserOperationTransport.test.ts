@@ -1,5 +1,13 @@
 import { describe, expect, it, mock } from "bun:test"
-import { pad } from "viem"
+import { type Hex, keccak256, pad } from "viem"
+import { entryPoint09Address } from "viem/account-abstraction"
+import { base } from "viem/chains"
+import { getSliceWalletChainPolicy } from "../../chains"
+import {
+  getSliceWalletAccountSnapshot,
+  isAcceptedSliceWalletSenderUserOperation,
+  sliceKernelSenderCode
+} from "./sliceUserOperationPolicy"
 import {
   createSliceProxyResponse,
   createSliceSenderAccountFetch,
@@ -88,5 +96,32 @@ describe("Slice user-operation transport", () => {
     expect(response.headers.get("content-type")).toBe("application/json")
     expect(response.headers.get("x-upstream-secret")).toBeNull()
     expect(await response.text()).toBe("upstream")
+  })
+})
+
+describe("a Slice account's state without a read", () => {
+  it("is the Kernel proxy's code over Slice's Kernel implementation, which the sender check takes as the chain's", async () => {
+    const snapshot = getSliceWalletAccountSnapshot(base.id)
+    if (snapshot === null) throw new Error("Expected Base's Slice account.")
+    expect(keccak256(snapshot.code)).toBe(sliceKernelSenderCode.codeHash)
+    expect(snapshot.erc1967Implementation).toBe(
+      pad(
+        getSliceWalletChainPolicy(
+          base.id
+        ).contracts.kernelImplementation.address.toLowerCase() as Hex,
+        { size: 32 }
+      )
+    )
+    expect(
+      await isAcceptedSliceWalletSenderUserOperation({
+        acceptedChainIds: [base.id],
+        chainId: base.id,
+        entryPoint: entryPoint09Address,
+        fetchSenderAccount: async () => snapshot,
+        userOperation: { callData: "0x", nonce: "0x0", sender }
+      })
+    ).toBe(true)
+    // A chain with no Slice deployment has no such account.
+    expect(getSliceWalletAccountSnapshot(137)).toBeNull()
   })
 })

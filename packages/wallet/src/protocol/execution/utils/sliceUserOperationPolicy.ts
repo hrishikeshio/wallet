@@ -14,6 +14,7 @@ import {
   isAddressEqual,
   isHex,
   keccak256,
+  pad,
   sliceHex
 } from "viem"
 import {
@@ -30,7 +31,10 @@ import {
   sliceWalletDeploymentProfiles,
   sliceWalletKernelV4Ep09R1DeploymentProfileId
 } from "../../kernel/deploymentProfiles"
-import { decodeKernelStakerFactoryArgs } from "../../kernel/factory"
+import {
+  decodeKernelStakerFactoryArgs,
+  kernelErc1967ProxyRuntimeCode
+} from "../../kernel/factory"
 import {
   decodeKernelNonce,
   getKernelReplayableRootNonceKey,
@@ -169,6 +173,31 @@ export const sliceKernelSenderCode = {
   codeHash: currentSliceDeploymentAdmission.codeHash,
   erc1967Implementation: currentSliceDeploymentAdmission.implementation
 } as const satisfies SliceAcceptedSenderCode
+
+/**
+ * A deployed Slice account's state on `chainId` as the sender checks read
+ * it: the Kernel proxy's code, delegating to Slice's Kernel implementation.
+ * For a reader that knows an address holds one without reading the chain,
+ * as Slice's index admits it. Null on a chain with no Slice deployment.
+ */
+export const getSliceWalletAccountSnapshot = (
+  chainId: number
+): SliceSenderAccountSnapshot | null => {
+  const admission = sliceDeploymentAdmissions.find(
+    (candidate) =>
+      candidate.chainId === chainId &&
+      candidate.profileId === sliceWalletKernelV4Ep09R1DeploymentProfileId
+  )
+  return admission === undefined
+    ? null
+    : {
+        code: kernelErc1967ProxyRuntimeCode,
+        erc1967Implementation: pad(
+          admission.implementation.toLowerCase() as Address,
+          { size: 32 }
+        )
+      }
+}
 
 const defaultAcceptedSenderCode = Object.freeze(
   uniqueBy(

@@ -18,8 +18,16 @@ import type { SliceKernelInstall } from "../types/kernel"
 import { kernelFactoryAbi, kernelInstallAbiParameter } from "./abi"
 
 const kernelErc1967ProxyPrefix = "0x603d3d8160223d3973" as const
-const kernelErc1967ProxySuffix =
-  "0x60095155f3363d3d373d3d363d7f360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc545af43d6000803e6038573d6000fd5b3d6000f3" as const
+/**
+ * A deployed Kernel account's code: the ERC-1967 proxy the factory creates,
+ * which delegates to the implementation its slot holds.
+ */
+export const kernelErc1967ProxyRuntimeCode =
+  "0x363d3d373d3d363d7f360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc545af43d6000803e6038573d6000fd5b3d6000f3" as const
+const kernelErc1967ProxySuffix = concatHex([
+  "0x60095155f3",
+  kernelErc1967ProxyRuntimeCode
+])
 
 export const encodeKernelInstall = (install: SliceKernelInstall) =>
   encodeAbiParameters(
