@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { custom, numberToHex } from "viem"
 import { anvil, base } from "viem/chains"
-import { withAdmittedChains } from "../protocol/test/admittedChains"
 import { createSliceWalletProvider } from "./canonicalProvider"
 
 const serviceOriginsHook = Symbol.for("slice.serviceOrigins")
@@ -98,46 +97,43 @@ describe("canonical Slice Wallet provider", () => {
       },
       { preconnect: () => {} }
     )
-    // Base reads as admitted, as the go-live deployment admits it.
-    await withAdmittedChains([base.id], async () => {
-      const withAppTransport = createSliceWalletProvider(
-        { chainIds: [base.id] },
-        { chainTransports: { [base.id]: appTransport }, fetch: fetchImpl }
-      )
-      const withNamedRpc = createSliceWalletProvider(
-        {
-          chainIds: [anvil.id],
-          transports: {
-            [anvil.id]: {
-              rpcUrl: "http://localhost:8545",
-              bundlerUrl: "http://localhost:4337"
-            }
+    const withAppTransport = createSliceWalletProvider(
+      { chainIds: [base.id] },
+      { chainTransports: { [base.id]: appTransport }, fetch: fetchImpl }
+    )
+    const withNamedRpc = createSliceWalletProvider(
+      {
+        chainIds: [anvil.id],
+        transports: {
+          [anvil.id]: {
+            rpcUrl: "http://localhost:8545",
+            bundlerUrl: "http://localhost:4337"
           }
-        },
-        { chainTransports: { [anvil.id]: appTransport }, fetch: fetchImpl }
+        }
+      },
+      { chainTransports: { [anvil.id]: appTransport }, fetch: fetchImpl }
+    )
+    try {
+      expect(
+        await withAppTransport.request({ method: "eth_blockNumber" })
+      ).toBe("0x7")
+      expect(transportMethods).toEqual(["eth_blockNumber"])
+      expect(fetchedUrls).toEqual([])
+      expect(await withNamedRpc.request({ method: "eth_blockNumber" })).toBe(
+        "0x2a"
       )
-      try {
-        expect(
-          await withAppTransport.request({ method: "eth_blockNumber" })
-        ).toBe("0x7")
-        expect(transportMethods).toEqual(["eth_blockNumber"])
-        expect(fetchedUrls).toEqual([])
-        expect(await withNamedRpc.request({ method: "eth_blockNumber" })).toBe(
-          "0x2a"
-        )
-        expect(transportMethods).toEqual(["eth_blockNumber"])
-        expect(fetchedUrls).toEqual(["http://localhost:8545/"])
-      } finally {
-        withAppTransport.destroy()
-        withNamedRpc.destroy()
-        if (previousWindow)
-          Object.defineProperty(globalThis, "window", previousWindow)
-        else Reflect.deleteProperty(globalThis, "window")
-        if (previousDocument)
-          Object.defineProperty(globalThis, "document", previousDocument)
-        else Reflect.deleteProperty(globalThis, "document")
-      }
-    })
+      expect(transportMethods).toEqual(["eth_blockNumber"])
+      expect(fetchedUrls).toEqual(["http://localhost:8545/"])
+    } finally {
+      withAppTransport.destroy()
+      withNamedRpc.destroy()
+      if (previousWindow)
+        Object.defineProperty(globalThis, "window", previousWindow)
+      else Reflect.deleteProperty(globalThis, "window")
+      if (previousDocument)
+        Object.defineProperty(globalThis, "document", previousDocument)
+      else Reflect.deleteProperty(globalThis, "document")
+    }
   })
   test("creates the provider with the resolved canonical chain config", async () => {
     const provider = createSliceWalletProvider({

@@ -1,9 +1,9 @@
-import { describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, spyOn, test } from "bun:test"
 import { type Address, numberToHex } from "viem"
 import { base, optimism } from "viem/chains"
+import * as chains from "../protocol/chains"
 import { sliceWalletKernelAddresses } from "../protocol/constants"
 import type { SliceWalletProtocolValue } from "../protocol/index"
-import { withAdmittedChains } from "../protocol/test/admittedChains"
 import type {
   SliceWalletCeremonyExtensionInput,
   SliceWalletProviderValue
@@ -526,7 +526,7 @@ describe("Slice Wallet provider dispatch", () => {
 
   test("offers generic permissions on admitted chains and withholds them from de-admitted ones", async () => {
     const { provider } = createProvider()
-    const chains = [numberToHex(base.id), numberToHex(optimism.id)]
+    const chainIds = [numberToHex(base.id), numberToHex(optimism.id)]
     const capabilities = {
       atomic: { status: "supported" },
       paymasterService: { supported: true }
@@ -541,21 +541,40 @@ describe("Slice Wallet provider dispatch", () => {
       version: "1"
     }
 
-    // No production chain has generic authority until it is admitted.
     expect(
-      await request(provider, "wallet_getCapabilities", [account, chains])
+      await request(provider, "wallet_getCapabilities", [account, chainIds])
     ).toEqual({
-      [numberToHex(base.id)]: capabilities,
-      [numberToHex(optimism.id)]: capabilities
+      [numberToHex(base.id)]: { ...capabilities, slicePermissions },
+      [numberToHex(optimism.id)]: { ...capabilities, slicePermissions }
     })
-    await withAdmittedChains([base.id], async () => {
+    // A manifest that withdraws a chain's generic authority withdraws them.
+    const lookup = chains.getSliceWalletChainPolicy
+    const policy = spyOn(
+      chains,
+      "getSliceWalletChainPolicy"
+    ).mockImplementation((chainId: number) =>
+      chainId === optimism.id
+        ? {
+            ...lookup(chainId),
+            admitted: false,
+            authorityAdmission: {
+              checkout: false,
+              generic: false,
+              management: false
+            }
+          }
+        : lookup(chainId)
+    )
+    try {
       expect(
-        await request(provider, "wallet_getCapabilities", [account, chains])
+        await request(provider, "wallet_getCapabilities", [account, chainIds])
       ).toEqual({
         [numberToHex(base.id)]: { ...capabilities, slicePermissions },
         [numberToHex(optimism.id)]: capabilities
       })
-    })
+    } finally {
+      policy.mockRestore()
+    }
     // Ethereum isn't one of this provider's chains.
     expect(
       await request(provider, "wallet_getCapabilities", [account, ["0x1"]])
