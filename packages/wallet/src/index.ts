@@ -78,6 +78,7 @@ export * from "./rotation/payers"
 export * from "./rotation/serialization"
 export * from "./rotation/state"
 export * from "./simulation"
+export { parseSliceWalletTokenSymbol } from "./tokenMetadata"
 export * from "./transfer"
 export {
   decodeSliceWalletTransferCall,
