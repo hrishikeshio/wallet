@@ -146,10 +146,10 @@ const canonicalContracts = {
 } as const
 const deployments = [
   {
-    admitted: false,
+    admitted: true,
     authorityAdmission: {
       checkout: false,
-      generic: false,
+      generic: true,
       management: false
     },
     chain: {
@@ -185,16 +185,16 @@ const deployments = [
       rpcUrl: "https://eth.merkle.io"
     },
     deploymentBlocks: {
-      timelockPolicy: null,
-      weightedValidator: null,
-      weightedSigner: null,
-      devicePolicy: null,
-      scopedCallPolicy: null,
-      domainSignaturePolicy: null,
-      grantSignaturePolicy: null,
-      spendingLimitHook: null,
-      parentExecutor: null,
-      gasPolicy: null
+      timelockPolicy: 26445924,
+      weightedValidator: 26445925,
+      weightedSigner: 26445926,
+      devicePolicy: 26445937,
+      scopedCallPolicy: 26445932,
+      domainSignaturePolicy: 26445927,
+      grantSignaturePolicy: 26445936,
+      spendingLimitHook: 26445928,
+      parentExecutor: 26445930,
+      gasPolicy: 26445933
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -243,25 +243,35 @@ const deployments = [
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
-      timelockPolicy: null,
+      timelockPolicy:
+        "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryPolicy: null,
-      weightedValidator: null,
-      weightedSigner: null,
-      domainSignaturePolicy: null,
-      spendingLimitHook: null,
-      parentExecutor: null,
-      scopedCallPolicy: null,
-      gasPolicy: null,
+      weightedValidator:
+        "0xb46ba4fa37e1d7d19123754920e19af1e4dcbfcde4ed64b14f006302176b51a4",
+      weightedSigner:
+        "0xafdf49c55800964a868845ecf0dd8be4a0b96d91fa2b6ef3a2e65d02a86d22cf",
+      domainSignaturePolicy:
+        "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
+      spendingLimitHook:
+        "0x1bbbc350d8ba740b7f090e8481b967f8a22e55a42a231a8aec9edb18e51799e4",
+      parentExecutor:
+        "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
+      scopedCallPolicy:
+        "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
+      gasPolicy:
+        "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
       cosignedCheckoutSigner: null,
-      grantSignaturePolicy: null,
-      devicePolicy: null
+      grantSignaturePolicy:
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+      devicePolicy:
+        "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
     }
   },
   {
-    admitted: false,
+    admitted: true,
     authorityAdmission: {
       checkout: false,
-      generic: false,
+      generic: true,
       management: false
     },
     chain: {
@@ -297,16 +307,16 @@ const deployments = [
       rpcUrl: "https://mainnet.optimism.io"
     },
     deploymentBlocks: {
-      timelockPolicy: null,
-      weightedValidator: null,
-      weightedSigner: null,
-      devicePolicy: null,
-      scopedCallPolicy: null,
-      domainSignaturePolicy: null,
-      grantSignaturePolicy: null,
-      spendingLimitHook: null,
-      parentExecutor: null,
-      gasPolicy: null
+      timelockPolicy: 159727194,
+      weightedValidator: 159727195,
+      weightedSigner: 159727196,
+      devicePolicy: 159727203,
+      scopedCallPolicy: 159727200,
+      domainSignaturePolicy: 159727197,
+      grantSignaturePolicy: 159727202,
+      spendingLimitHook: 159727198,
+      parentExecutor: 159727199,
+      gasPolicy: 159727201
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -355,25 +365,35 @@ const deployments = [
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
-      timelockPolicy: null,
+      timelockPolicy:
+        "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryPolicy: null,
-      weightedValidator: null,
-      weightedSigner: null,
-      domainSignaturePolicy: null,
-      spendingLimitHook: null,
-      parentExecutor: null,
-      scopedCallPolicy: null,
-      gasPolicy: null,
+      weightedValidator:
+        "0x3835b7676d744ee683d79c1bbd2bfcea20b7a17682b13d1e1a6914e819814a4f",
+      weightedSigner:
+        "0x15b43c3e84b4133a14f98e3461ef09554437945e499287b88687e69abf1d966a",
+      domainSignaturePolicy:
+        "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
+      spendingLimitHook:
+        "0x1bbbc350d8ba740b7f090e8481b967f8a22e55a42a231a8aec9edb18e51799e4",
+      parentExecutor:
+        "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
+      scopedCallPolicy:
+        "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
+      gasPolicy:
+        "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
       cosignedCheckoutSigner: null,
-      grantSignaturePolicy: null,
-      devicePolicy: null
+      grantSignaturePolicy:
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+      devicePolicy:
+        "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
     }
   },
   {
-    admitted: false,
+    admitted: true,
     authorityAdmission: {
-      checkout: false,
-      generic: false,
+      checkout: true,
+      generic: true,
       management: false
     },
     chain: {
@@ -409,16 +429,16 @@ const deployments = [
       rpcUrl: "https://mainnet.base.org"
     },
     deploymentBlocks: {
-      timelockPolicy: null,
-      weightedValidator: null,
-      weightedSigner: null,
-      devicePolicy: null,
-      scopedCallPolicy: null,
-      domainSignaturePolicy: null,
-      grantSignaturePolicy: null,
-      spendingLimitHook: null,
-      parentExecutor: null,
-      gasPolicy: null
+      timelockPolicy: 59314172,
+      weightedValidator: 59314178,
+      weightedSigner: 59314190,
+      devicePolicy: 59314263,
+      scopedCallPolicy: 59314228,
+      domainSignaturePolicy: 59314201,
+      grantSignaturePolicy: 59314256,
+      spendingLimitHook: 59314209,
+      parentExecutor: 59314221,
+      gasPolicy: 59314236
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -467,26 +487,37 @@ const deployments = [
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
-      timelockPolicy: null,
+      timelockPolicy:
+        "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryPolicy:
         "0xcb9d0b4a2aa33c0c8dfd6159472b34ab06c6dc34cf1bd666bf2f51406256061e",
-      weightedValidator: null,
-      weightedSigner: null,
-      domainSignaturePolicy: null,
-      spendingLimitHook: null,
-      parentExecutor: null,
-      scopedCallPolicy: null,
-      gasPolicy: null,
-      cosignedCheckoutSigner: null,
-      grantSignaturePolicy: null,
-      devicePolicy: null
+      weightedValidator:
+        "0xfe47d0c8a376209f4f3fa273ca8335ccc85281b4b4417fcceb1d242489947404",
+      weightedSigner:
+        "0x90f9f55576bb5deb50cda4c8182692459ac5f38610d5e85e7d50a4d4190f147b",
+      domainSignaturePolicy:
+        "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
+      spendingLimitHook:
+        "0x1bbbc350d8ba740b7f090e8481b967f8a22e55a42a231a8aec9edb18e51799e4",
+      parentExecutor:
+        "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
+      scopedCallPolicy:
+        "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
+      gasPolicy:
+        "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
+      cosignedCheckoutSigner:
+        "0xa20d7932ce7ce72ca51ea3fb354cccc38c0288b99b0507d2a358673d95ffa955",
+      grantSignaturePolicy:
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+      devicePolicy:
+        "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
     }
   },
   {
-    admitted: false,
+    admitted: true,
     authorityAdmission: {
       checkout: false,
-      generic: false,
+      generic: true,
       management: false
     },
     chain: {
@@ -523,16 +554,16 @@ const deployments = [
       rpcUrl: "https://arb1.arbitrum.io/rpc"
     },
     deploymentBlocks: {
-      timelockPolicy: null,
-      weightedValidator: null,
-      weightedSigner: null,
-      devicePolicy: null,
-      scopedCallPolicy: null,
-      domainSignaturePolicy: null,
-      grantSignaturePolicy: null,
-      spendingLimitHook: null,
-      parentExecutor: null,
-      gasPolicy: null
+      timelockPolicy: 525487131,
+      weightedValidator: 525487134,
+      weightedSigner: 525487143,
+      devicePolicy: 525487158,
+      scopedCallPolicy: 525487151,
+      domainSignaturePolicy: 525487146,
+      grantSignaturePolicy: 525487156,
+      spendingLimitHook: 525487147,
+      parentExecutor: 525487149,
+      gasPolicy: 525487153
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -581,18 +612,28 @@ const deployments = [
         "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
       soladyP256Verifier:
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
-      timelockPolicy: null,
+      timelockPolicy:
+        "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryPolicy: null,
-      weightedValidator: null,
-      weightedSigner: null,
-      domainSignaturePolicy: null,
-      spendingLimitHook: null,
-      parentExecutor: null,
-      scopedCallPolicy: null,
-      gasPolicy: null,
+      weightedValidator:
+        "0x9c488aa846da160242ccce3522de395d997124d067cf2c1315701ae4eec818c9",
+      weightedSigner:
+        "0x62d13da1012797aceafa8250352b0291dbe86976610876a5acfbe245a83b3634",
+      domainSignaturePolicy:
+        "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
+      spendingLimitHook:
+        "0x1bbbc350d8ba740b7f090e8481b967f8a22e55a42a231a8aec9edb18e51799e4",
+      parentExecutor:
+        "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
+      scopedCallPolicy:
+        "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
+      gasPolicy:
+        "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
       cosignedCheckoutSigner: null,
-      grantSignaturePolicy: null,
-      devicePolicy: null
+      grantSignaturePolicy:
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+      devicePolicy:
+        "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
     }
   }
 ] as const
