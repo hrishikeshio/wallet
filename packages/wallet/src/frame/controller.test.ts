@@ -1992,6 +1992,42 @@ describe("isolated signer-frame controller", () => {
       trusted.detach()
     })
 
+    test("answers an install a replacement payment carries with the payments it replaced", async () => {
+      const { keyPair, store } = await storeKey()
+      const installed = await storeInstall(store, keyPair.signerId)
+      const replacement = `0x${"5b".repeat(32)}` as const
+      const pending = await store.getPending("https://slice.so", sessionKey)
+      const journal = pending?.checkoutKey
+      if (journal?.install === undefined) throw new Error("Missing install.")
+      await store.updateCheckoutKey(sessionKey, {
+        checkoutKey: {
+          ...journal,
+          install: {
+            ...journal.install,
+            replaced: [journal.install.userOperationHash],
+            userOperationHash: replacement
+          }
+        },
+        pending: true,
+        signerId: installed.signerId
+      })
+      const trusted = await connect(store, "https://slice.so")
+      expect(
+        await trusted.request({
+          id: "key",
+          method: "getCheckoutKey",
+          params: sessionKey,
+          version: 1
+        })
+      ).toMatchObject({
+        result: {
+          install: { replaced: [nonce], userOperationHash: replacement },
+          session: { signerId: installed.signerId }
+        }
+      })
+      trusted.detach()
+    })
+
     test("leaves a device passkey's install, which registers once final, to Slice ID", async () => {
       const { keyPair, store } = await storeKey()
       await storeInstall(store, keyPair.signerId, {

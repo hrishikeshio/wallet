@@ -980,7 +980,18 @@ export const parseSliceWalletFrameCheckoutKey = (
     throw new Error("The frame's checkout key is invalid.")
   const install =
     input.install === undefined ? undefined : record(input.install, "Install")
-  if (install !== undefined) assertKeys(install, ["userOperationHash"])
+  if (install !== undefined)
+    assertKeys(install, ["userOperationHash"], ["replaced"])
+  const replaced =
+    install?.replaced === undefined
+      ? undefined
+      : Array.isArray(install.replaced)
+        ? install.replaced.map((hash) =>
+            hexValue(hash, "Replaced install operation hash", 32)
+          )
+        : (() => {
+            throw new Error("Replaced install operations are invalid.")
+          })()
   const replaces =
     input.replaces === undefined
       ? undefined
@@ -992,6 +1003,7 @@ export const parseSliceWalletFrameCheckoutKey = (
       ? {}
       : {
           install: {
+            ...(replaced === undefined ? {} : { replaced }),
             userOperationHash: hexValue(
               install.userOperationHash,
               "Install operation hash"

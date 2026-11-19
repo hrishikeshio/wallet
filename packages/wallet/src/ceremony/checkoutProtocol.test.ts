@@ -303,6 +303,14 @@ test("binds a replacement to the replaced payment's nonce and outbids its fees",
   }
   const replacing = parseSliceWalletCheckoutRequest({ ...request, replaces })
   expect(replacing.replaces).toEqual(replaces)
+  // A replacement offers Faster checkout as any other payment.
+  expect(
+    parseSliceWalletCheckoutRequest({
+      ...request,
+      fasterCheckout: { enabled: true },
+      replaces
+    })
+  ).toMatchObject({ fasterCheckout: { enabled: true }, replaces })
   const outbid = {
     ...userOperation,
     maxFeePerGas: (userOperation.maxFeePerGas * 11n + 9n) / 10n,
@@ -379,6 +387,25 @@ test("binds a key made under the account's held terms by their hash alone", () =
       {
         ...userOperation,
         callData: encodeKernelCalls([...request.calls, install])
+      },
+      session
+    )
+  ).toMatch(/^0x[0-9a-f]{64}$/)
+  // A replacement installs it as well, at the replaced payment's nonce.
+  const replaces = {
+    maxFeePerGas: userOperation.maxFeePerGas,
+    maxPriorityFeePerGas: userOperation.maxPriorityFeePerGas,
+    nonce: userOperation.nonce
+  }
+  expect(
+    assertSliceWalletPreparedCheckout(
+      parseSliceWalletCheckoutRequest({ ...offered, replaces }),
+      {
+        ...userOperation,
+        callData: encodeKernelCalls([...request.calls, install]),
+        maxFeePerGas: (userOperation.maxFeePerGas * 11n + 9n) / 10n,
+        maxPriorityFeePerGas:
+          (userOperation.maxPriorityFeePerGas * 11n + 9n) / 10n
       },
       session
     )

@@ -13,11 +13,15 @@ export type SliceWalletStoredCheckoutKey = {
    * The payment that installs the key, at its nonce, until the API
    * activates the key once that payment is final. A device passkey's
    * payment names it (`passkey`): the key registers through that operation
-   * once it is final, as the account's own install.
+   * once it is final, as the account's own install. A main passkey's
+   * payment that replaced another at its nonce, installing this same key,
+   * names the payments it replaced (`replaced`): any of them may be the one
+   * that lands.
    */
   install?: {
     nonce: string
     passkey?: SliceWalletStoredCheckoutInstaller
+    replaced?: Hex[]
     userOperationHash: Hex
   }
   /**
@@ -45,10 +49,12 @@ export type SliceWalletStoredCheckoutInstaller = {
  * `getCheckoutKey`. With `install`, a main passkey's install registered and
  * waiting for its payment to be final: the trusted checkout has the API
  * activate it with the key's own proof, ends the key it renews
- * (`replaces`) there, then commits it in the frame (`commitSession`).
+ * (`replaces`) there, then commits it in the frame (`commitSession`). The
+ * payment that installs it may be any of `install`'s: the last one signed,
+ * or one it replaced at that nonce (`replaced`).
  */
 export type SliceWalletFrameCheckoutKey = {
-  install?: { userOperationHash: Hex }
+  install?: { replaced?: Hex[]; userOperationHash: Hex }
   replaces?: { signerId: Address; walletPermissionId: string }
   session: SliceWalletFrameSession
   walletPermissionId: string

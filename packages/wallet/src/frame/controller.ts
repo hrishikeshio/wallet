@@ -486,7 +486,12 @@ export const attachSliceWalletSignerFrame = ({
         pending.session.expiresAt > renewsBy
       )
         return {
-          install: { userOperationHash: installing.install.userOperationHash },
+          install: {
+            ...(installing.install.replaced === undefined
+              ? {}
+              : { replaced: installing.install.replaced }),
+            userOperationHash: installing.install.userOperationHash
+          },
           ...(installing.replaces === undefined
             ? {}
             : { replaces: installing.replaces }),

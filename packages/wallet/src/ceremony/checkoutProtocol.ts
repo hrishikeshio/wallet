@@ -136,11 +136,8 @@ export const parseSliceWalletCheckoutRequest = (
             maxFeePerGas >= 1n << 128n
           )
             throw new Error("Replaced payment is invalid.")
-          // Replacing a payment never installs Faster checkout alongside it.
-          if (fasterCheckout !== undefined)
-            throw new Error(
-              "A replacement payment can't offer Faster checkout."
-            )
+          // A replacement offers Faster checkout as any passkey payment
+          // does: only one of the two lands, with whatever key it installs.
           return { maxFeePerGas, maxPriorityFeePerGas, nonce }
         })()
   return {
