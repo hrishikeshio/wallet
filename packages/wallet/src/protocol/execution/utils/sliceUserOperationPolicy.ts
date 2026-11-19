@@ -746,6 +746,7 @@ export const isAcceptedSliceUserOperation = async ({
   eip7702DelegateAllowlist = [],
   entryPoint,
   fetchSenderAccount,
+  isDevicePermission,
   isSlicerAddress = () => false,
   requireVerifiedSender = false,
   userOperation
@@ -757,6 +758,15 @@ export const isAcceptedSliceUserOperation = async ({
   eip7702DelegateAllowlist?: readonly Address[]
   entryPoint: Address
   fetchSenderAccount?: SliceSenderAccountFetch
+  /**
+   * Whether a permission of the sender is one of its device passkeys, which
+   * administer the account as its root does (DevicePolicy). Asked only of an
+   * operation an installed permission signs that isn't accepted otherwise.
+   */
+  isDevicePermission?: (permission: {
+    account: Address
+    permissionId: Hex
+  }) => Promise<boolean>
   isSlicerAddress?: SliceSlicerAddressResolver
   /**
    * Rejects operations whose sender account cannot be verified. Enable only
@@ -797,20 +807,38 @@ export const isAcceptedSliceUserOperation = async ({
   if (nonce === null) return false
   if (!isAcceptedSliceEnableApprovalNonce(userOperation)) return false
   const isRootValidation = isKernelRootValidationNonce(nonce)
-  // A device passkey's enabling operation installs, by its own payload, a
-  // permission with DevicePolicy that the account's root approved: Kernel runs
-  // it with the root's authority over the account or not at all. So its
-  // calls are judged as the root's are, through `execute` (Kernel takes no
-  // direct self-call from a permission). An installed permission's nonce
-  // alone tells nothing of its policy, so it administers nothing here.
-  const administers =
-    isRootValidation ||
-    parseSliceWalletDeviceEnablingUserOperation(userOperation) !== null
   const calls = getSliceUserOperationCalls({
     allowDirectAccountAdministration: isRootValidation,
     userOperation
   })
   if (calls === null) return false
+  // A device passkey's enabling operation installs, by its own payload, a
+  // permission with DevicePolicy that the account's root approved: Kernel runs
+  // it with the root's authority over the account or not at all. So its
+  // calls are judged as the root's are, through `execute` (Kernel takes no
+  // direct self-call from a permission). An installed permission's nonce
+  // alone tells nothing of its policy: it administers only once the caller
+  // knows it for one of the account's device passkeys, asked only of an
+  // operation that changes the account (turning Faster checkout on, say).
+  const { permissionId } = getKernelNonceValidation(nonce)
+  const administers =
+    isRootValidation ||
+    parseSliceWalletDeviceEnablingUserOperation(userOperation) !== null ||
+    (isDevicePermission !== undefined &&
+      isKernelPermissionValidationNonce(nonce) &&
+      permissionId !== undefined &&
+      calls.some(
+        (call) =>
+          classifySliceSmartAccountCall(call, {
+            allowAccountAdministration: true,
+            chainId: parsedChainId,
+            sender: userOperation.sender
+          }) === "account"
+      ) &&
+      (await isDevicePermission({
+        account: userOperation.sender,
+        permissionId
+      })))
   const batch = classifySliceSmartAccountCallsBatch(calls, {
     acceptedTokenApprovalSpenders,
     allowAccountAdministration: administers,

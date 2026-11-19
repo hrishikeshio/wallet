@@ -602,6 +602,56 @@ describe("the sponsorship policy", () => {
       )
     ).toBe(false)
   })
+
+  test("takes an installed device passkey's account change once the caller knows its permission for one of the account's devices", async () => {
+    // Signed by the device's installed permission (mode 0x00), as its
+    // payments are once the chain holds it: turning Faster checkout on, say.
+    const installed = (callData: Hex = administration) =>
+      operation({
+        callData,
+        nonce: numberToHex(
+          getKernelPermissionNonceKey({ permissionId: permission.id }) << 64n
+        ),
+        signature: deviceSignature
+      })
+    const asked: Hex[] = []
+    const knowing = (known: boolean, userOperation = installed()) =>
+      isAcceptedSliceUserOperation({
+        acceptedChainIds: [base.id],
+        chainId: base.id,
+        entryPoint: entryPoint09Address,
+        fetchSenderAccount: async () => deployed,
+        isDevicePermission: async ({ account, permissionId }) => {
+          expect(account).toBe(sender)
+          asked.push(permissionId.toLowerCase() as Hex)
+          return known
+        },
+        requireVerifiedSender: true,
+        userOperation
+      })
+    // A permission's nonce alone says nothing of its policy.
+    expect(await sponsors(installed())).toBe(false)
+    expect(await knowing(false)).toBe(false)
+    expect(await knowing(true)).toBe(true)
+    expect(asked).toEqual([
+      permission.id.toLowerCase() as Hex,
+      permission.id.toLowerCase() as Hex
+    ])
+    // A device's calls elsewhere stay as unsponsored as anyone's.
+    expect(
+      await knowing(
+        true,
+        installed(
+          encodeKernelCalls([
+            {
+              data: "0x1234",
+              to: other.credentialIdHash.slice(0, 42) as Address
+            }
+          ])
+        )
+      )
+    ).toBe(false)
+  })
 })
 
 describe("simulating a device's enabling operation", () => {
