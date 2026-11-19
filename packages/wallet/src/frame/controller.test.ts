@@ -11,6 +11,7 @@ import {
   getWalletPermissionId,
   getWalletPolicyHash,
   type SliceWalletProtocolValue,
+  sliceWalletGrantLatestEndSec,
   verifySliceWalletP256,
   type WalletPolicyDescriptor
 } from "../protocol/index"
@@ -524,7 +525,7 @@ describe("isolated signer-frame controller", () => {
     detach()
   })
 
-  test("refuses a grant that runs past its kind's lifetime or starts before it was asked for", async () => {
+  test("refuses a grant that ends after year 9999 or starts before it was asked for", async () => {
     const parent = new MessageChannel()
     const window = new MockMessageWindow(parent.port1)
     const store = new MemorySessionStore()
@@ -558,20 +559,23 @@ describe("isolated signer-frame controller", () => {
       return response
     }
 
-    // A store-management grant runs at most 30 days, as a generic one.
+    // A grant may last past 30 days, until a date the consent can show.
+    const management = (expiresAt: number) =>
+      createSliceStoreManagementPolicyDescriptor({
+        account,
+        chainId: 8453,
+        expiresAt,
+        startsAt: now - 300
+      })
     expect(
-      await create(
-        "management",
-        createSliceStoreManagementPolicyDescriptor({
-          account,
-          chainId: 8453,
-          expiresAt: now + 30 * 86_400 + 1,
-          startsAt: now - 300
-        })
-      )
+      await create("management", management(sliceWalletGrantLatestEndSec + 1))
     ).toMatchObject({
-      error: { message: "Wallet policy exceeds the maximum lifetime." },
+      error: { message: "Wallet policy ends after year 9999." },
       id: "management"
+    })
+    expect(await create("year", management(now + 365 * 86_400))).toMatchObject({
+      id: "year",
+      result: { grantKind: "management" }
     })
 
     // A rate-limited grant starting days back would release its operations
@@ -592,7 +596,7 @@ describe("isolated signer-frame controller", () => {
       },
       id: "backdated"
     })
-    expect(store.pending.size).toBe(0)
+    expect(store.pending.size).toBe(1)
     expect(
       await create("current", { ...generic, validAfter: now - 900 })
     ).toMatchObject({ id: "current", result: { grantKind: "generic" } })

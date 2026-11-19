@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { type Address, encodeFunctionData, type Hex, numberToHex } from "viem"
-import { assertWalletCallsMatchPolicy } from "../protocol/index"
+import {
+  assertWalletCallsMatchPolicy,
+  sliceWalletGrantLatestEndSec
+} from "../protocol/index"
 import type { SliceWalletProviderValue } from "../types"
 import { SliceWalletProviderRpcError } from "./errors"
 import {
@@ -244,8 +247,13 @@ describe("portable wallet provider protocol", () => {
         params: [{ expiry, permissions }]
       })
 
-    expect(() => parse([permission], now + 30 * 24 * 60 * 60 + 1)).toThrow(
-      "within the next 30 days"
+    // A grant may last past 30 days, up to the end of year 9999.
+    expect(() => parse([permission], now + 365 * 24 * 60 * 60)).not.toThrow()
+    expect(() =>
+      parse([permission], sliceWalletGrantLatestEndSec)
+    ).not.toThrow()
+    expect(() => parse([permission], sliceWalletGrantLatestEndSec + 1)).toThrow(
+      "no later than year 9999"
     )
     expect(() => parse(Array.from({ length: 17 }, () => permission))).toThrow(
       "between 1 and 16"

@@ -8,7 +8,7 @@ import {
   numberToHex
 } from "viem"
 import {
-  maximumBrowserGenericGrantTtlSec,
+  sliceWalletGrantLatestEndSec,
   type WalletPolicyDescriptor
 } from "../protocol/index"
 import {
@@ -596,9 +596,9 @@ export const parseSliceWalletGrantPermissions = ({
     )
   }
   const expiresAt = integer(input.expiry, "Permission expiry")
-  if (expiresAt <= now || expiresAt - now > maximumBrowserGenericGrantTtlSec) {
+  if (expiresAt <= now || expiresAt > sliceWalletGrantLatestEndSec) {
     throw invalidProviderRequest(
-      "Permission expiry must be within the next 30 days."
+      "Permission expiry must be in the future, and no later than year 9999."
     )
   }
   const requested = array(input.permissions, "Permissions")

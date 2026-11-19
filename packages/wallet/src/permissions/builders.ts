@@ -5,7 +5,7 @@ import {
   maxUint256,
   numberToHex
 } from "viem"
-import { maximumBrowserGenericGrantTtlSec } from "../protocol/index"
+import { sliceWalletGrantLatestEndSec } from "../protocol/index"
 import type {
   SliceWalletGenericPermission,
   SliceWalletGenericPermissionRule,
@@ -104,9 +104,11 @@ export const createSliceWalletPermissionRequest = (
   if (
     !Number.isSafeInteger(expiry) ||
     expiry <= now ||
-    expiry - now > maximumBrowserGenericGrantTtlSec
+    expiry > sliceWalletGrantLatestEndSec
   ) {
-    throw new Error("Permission expiry must be within the next 30 days.")
+    throw new Error(
+      "Permission expiry must be in the future, and no later than year 9999."
+    )
   }
   if (rules.length < 1 || rules.length > 16) {
     throw new Error("A permission request requires between 1 and 16 rules.")

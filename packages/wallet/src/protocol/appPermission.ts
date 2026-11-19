@@ -1,6 +1,6 @@
 import { type Address, type Hex, isAddress, isAddressEqual, isHex } from "viem"
 import { assertSliceWalletAccountIndex } from "./accountIndex"
-import { maximumBrowserGenericGrantTtlSec } from "./constants"
+import { sliceWalletGrantLatestEndSec } from "./constants"
 import {
   hashSliceWalletAppPermissionRegistrationFields,
   hashSliceWalletAppPermissionRequestFields,
@@ -139,8 +139,7 @@ export const normalizeSliceWalletAppPermissionIdentity = (
     policy.grantKind !== "generic" ||
     !isAddressEqual(policy.account, accountAddress) ||
     policy.chainId !== identity.chainId ||
-    policy.validUntil - policy.validAfter >
-      maximumBrowserGenericGrantTtlSec + 300
+    policy.validUntil > sliceWalletGrantLatestEndSec
   ) {
     throw new Error("Generic permission policy identity is inconsistent.")
   }

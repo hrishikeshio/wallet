@@ -12,11 +12,7 @@ import {
   toFunctionSelector,
   zeroAddress
 } from "viem"
-import {
-  maximumBrowserGenericGrantTtlSec,
-  sliceWalletKernelAddresses
-} from "./constants"
-import { walletExecutionPermissionMaxDurationMs } from "./executionPermission"
+import { sliceWalletKernelAddresses } from "./constants"
 import { kernelCallPolicyPermissionsAbiParameter } from "./kernel/abi"
 import type { SliceKernelPolicy } from "./types/kernel"
 import type {
@@ -83,19 +79,6 @@ export const assertWalletPolicyStartsAtApproval = (
   )
     throw new Error("This permission request is out of date. Ask for it again.")
 }
-
-/**
- * The longest an app's grant may run, in seconds: 30 days for a generic or
- * store-management grant. A checkout key renews on its own terms.
- */
-export const getWalletGrantMaximumLifetimeSeconds = (
-  grantKind: WalletGrantKind
-) =>
-  grantKind === "generic"
-    ? maximumBrowserGenericGrantTtlSec
-    : grantKind === "management"
-      ? walletExecutionPermissionMaxDurationMs / 1_000
-      : null
 
 const isWalletPolicyJsonRecord = (
   value: WalletPolicyJsonValue | undefined
@@ -486,13 +469,6 @@ export const normalizeWalletPolicyDescriptor = (
           descriptor.validUntil - descriptor.validAfter))
   ) {
     throw new Error("Wallet policy call-count limit is invalid.")
-  }
-  if (
-    descriptor.grantKind === "generic" &&
-    descriptor.validUntil - descriptor.validAfter >
-      maximumBrowserGenericGrantTtlSec + 300
-  ) {
-    throw new Error("Generic wallet policy exceeds the maximum lifetime.")
   }
 
   const calls = descriptor.calls

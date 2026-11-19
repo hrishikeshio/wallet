@@ -11,9 +11,9 @@ import { accountNameValue } from "../ceremony/validation"
 import {
   assertSliceWalletAccountIndex,
   getSliceWalletP256SignerId,
-  maximumBrowserGenericGrantTtlSec,
   parseSliceWalletRecoveryGuardians,
   type SliceWalletRecoveryGuardians,
+  sliceWalletGrantLatestEndSec,
   type WalletPolicyJsonValue
 } from "../protocol/index"
 import { resolveSliceWalletDeploymentProfileId } from "../protocol/kernel"
@@ -239,7 +239,7 @@ const parseStoredSliceWalletGrant = (
     typeof value.expiresAt !== "number" ||
     !Number.isSafeInteger(value.expiresAt) ||
     value.expiresAt <= now ||
-    value.expiresAt - value.createdAt > maximumBrowserGenericGrantTtlSec ||
+    value.expiresAt > sliceWalletGrantLatestEndSec ||
     typeof value.permissionId !== "string" ||
     !/^0x[0-9a-fA-F]{8}$/.test(value.permissionId) ||
     typeof value.publicKey !== "string" ||

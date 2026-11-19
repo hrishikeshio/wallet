@@ -17,5 +17,4 @@ export const walletExecutionPermissionStatusValues = [
 
 export const walletExecutionPermissionExecutionScope = "wallet_execution"
 export const walletExecutionPermissionStoreManagementScope = "store_management"
-export const walletExecutionPermissionMaxDurationMs = 30 * 24 * 60 * 60 * 1_000
 export const sliceAllowanceExceededCode = "SLICE_ALLOWANCE_EXCEEDED"

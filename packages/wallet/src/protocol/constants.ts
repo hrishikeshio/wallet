@@ -2,7 +2,13 @@ import { entryPoint09Abi } from "viem/account-abstraction"
 import { getSliceWalletChainPolicy } from "./chains"
 import { sliceWalletCurrentDeploymentProfileId } from "./kernel/deploymentProfiles"
 
-export const maximumBrowserGenericGrantTtlSec = 30 * 24 * 60 * 60
+/**
+ * The latest end a grant may have: the last second of year 9999, the last
+ * date every format shows (a consent's "Until", ISO strings, the API's
+ * records). A grant may last until then; Slice ID's consent says when it
+ * lasts more than 30 days.
+ */
+export const sliceWalletGrantLatestEndSec = 253_402_300_799
 
 const baseManifest = getSliceWalletChainPolicy(8453)
 
