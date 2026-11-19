@@ -12,6 +12,7 @@ import {
   hexToBytes,
   keccak256,
   multicall3Abi,
+  size,
   toHex,
   zeroAddress,
   zeroHash
@@ -132,6 +133,12 @@ describe("Slice wallet root validator state", () => {
       "0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763"
     )
     expect(developmentClientData).toContain('"origin":"http://localhost"')
+    // An embedded prompt's client data, with Chrome's extra key: the device
+    // signs no more than its operation was estimated with.
+    for (const clientData of [productionClientData, developmentClientData]) {
+      expect(clientData).toContain('"crossOrigin":true,"topOrigin":')
+      expect(clientData).toContain('"other_keys_can_be_added_here"')
+    }
   })
 
   it("estimates the root with a packed approval at a real one's size, for the chain's origin", () => {
@@ -153,6 +160,14 @@ describe("Slice wallet root validator state", () => {
       expect(stub.authenticatorData).toStartWith(rpIdHash)
       expect(hexToBytes(stub.authenticatorData)).toHaveLength(37)
       expect(stub.clientDataTail).toContain(`"origin":"${origin}"`)
+      // No smaller than a real one at its largest: Slice ID's dialog embedded
+      // on slice.so, with the key Chrome adds to some assertions (331 bytes
+      // on Base).
+      expect(stub.clientDataTail).toContain('"crossOrigin":true,"topOrigin":')
+      expect(stub.clientDataTail).toContain('"other_keys_can_be_added_here"')
+      expect(
+        size(getSliceWalletRootDummySignature(chainId))
+      ).toBeGreaterThanOrEqual(331)
       // A valid key and a low s: the validator verifies it, and it fails.
       expect(stub.publicKey).toStartWith("0x03")
       expect(stub.s <= p256Order / 2n).toBe(true)

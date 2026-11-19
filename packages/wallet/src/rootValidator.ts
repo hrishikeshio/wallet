@@ -68,6 +68,17 @@ export const getSliceWalletRoot = async ({
   return parseSliceWalletRootState([owner, configuration])
 }
 
+/**
+ * The client data after the challenge in an estimation approval, at the
+ * longest a prompt makes it: in a dialog another site embeds
+ * (`crossOrigin`, with a top origin up to 64 characters long), and with
+ * the key Chrome adds to some assertions. The signed operation is then
+ * never larger than the one its gas was estimated for, whose
+ * preVerificationGas grows with every byte.
+ */
+const getSliceWalletEstimationClientDataTail = (origin: string) =>
+  `","origin":"${origin}","crossOrigin":true,"topOrigin":"https://${"0".repeat(56)}","other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex"}`
+
 // The fixed coordinates are deliberately invalid for authorization but
 // preserve realistic P-256 verification gas during bundler estimation.
 const sliceWalletWebAuthnDummySignatureParameters = [
@@ -80,15 +91,15 @@ const sliceWalletWebAuthnDummySignatureParameters = [
 ] as const
 
 const encodeSliceWalletWebAuthnDummySignature = ({
-  clientDataJSON,
+  origin,
   rpIdHash
 }: {
-  clientDataJSON: string
+  origin: string
   rpIdHash: Hex
 }) =>
   encodeAbiParameters(sliceWalletWebAuthnDummySignatureParameters, [
     `${rpIdHash}1d00000000`,
-    clientDataJSON,
+    `{"type":"webauthn.get","challenge":"tbxXNFS9X_4Byr1cMwqKrIGB-_30a0QhZ6y7ucM0BOE${getSliceWalletEstimationClientDataTail(origin)}`,
     1n,
     44941127272049826721201904734628716258498742255959991581049806490182030242267n,
     9910254599581058084911561569808925251374718953855182016200087235935345969636n,
@@ -97,16 +108,14 @@ const encodeSliceWalletWebAuthnDummySignature = ({
 
 export const sliceWalletWebAuthnDummySignature =
   encodeSliceWalletWebAuthnDummySignature({
-    clientDataJSON:
-      '{"type":"webauthn.get","challenge":"tbxXNFS9X_4Byr1cMwqKrIGB-_30a0QhZ6y7ucM0BOE","origin":"https://id.slice.so","crossOrigin":false}',
+    origin: "https://id.slice.so",
     rpIdHash:
       "0x13085a59125258551c2c6c1a9a2dfe55b47f15da2771433e9280f0083916e2a4"
   })
 
 const sliceWalletDevelopmentWebAuthnDummySignature =
   encodeSliceWalletWebAuthnDummySignature({
-    clientDataJSON:
-      '{"type":"webauthn.get","challenge":"tbxXNFS9X_4Byr1cMwqKrIGB-_30a0QhZ6y7ucM0BOE","origin":"http://localhost","crossOrigin":false}',
+    origin: "http://localhost",
     rpIdHash:
       "0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763"
   })
@@ -120,11 +129,12 @@ export const getSliceWalletWebAuthnDummySignature = (chainId: number) =>
 
 /**
  * A root approval for estimation: a passkey approval in the packed form, at
- * the size a real assertion has, from a valid key whose signature fails, so
- * the validator spends what a real approval costs and soft-fails.
+ * the largest size a real assertion has, from a valid key whose signature
+ * fails, so the validator spends what a real approval costs and soft-fails.
  */
-const encodeSliceWalletRootDummySignature = (origin: string, rpIdHash: Hex) =>
-  concat([
+const encodeSliceWalletRootDummySignature = (origin: string, rpIdHash: Hex) => {
+  const clientDataTail = toHex(getSliceWalletEstimationClientDataTail(origin))
+  return concat([
     "0x01",
     "0x036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
     numberToHex(
@@ -137,11 +147,10 @@ const encodeSliceWalletRootDummySignature = (origin: string, rpIdHash: Hex) =>
     ),
     numberToHex(37, { size: 2 }),
     `${rpIdHash}1d00000000`,
-    numberToHex(size(toHex(`","origin":"${origin}","crossOrigin":false}`)), {
-      size: 2
-    }),
-    toHex(`","origin":"${origin}","crossOrigin":false}`)
+    numberToHex(size(clientDataTail), { size: 2 }),
+    clientDataTail
   ])
+}
 
 const sliceWalletRootDummySignature = encodeSliceWalletRootDummySignature(
   "https://id.slice.so",
