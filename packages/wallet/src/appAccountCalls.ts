@@ -90,8 +90,8 @@ export const getSliceWalletGrantRevocationProofMessage = ({
  * The grants an operation's calls on the account and its wallet contracts
  * revoke, read from the calls alone, or null when any of them is something
  * else: only whole-permission uninstalls (each permission's modules in one
- * block, its signer last). Calls to anything else are not read; with none on
- * the account, the list is empty.
+ * block, its signer last). Calls to anything else are not read, but never
+ * fall inside a block; with none on the account, the list is empty.
  *
  * What the calls name still has to be checked against the chain and the
  * grants' keys: `assertSliceWalletAppAccountCalls`.
@@ -105,8 +105,14 @@ export const readSliceWalletGrantRevocation = ({
 }): readonly { id: Hex; uninstalls: readonly Uninstall[] }[] | null => {
   const uninstalls: Uninstall[] = []
   for (const call of calls) {
-    if (!isSliceWalletInfrastructureTarget({ account, target: call.to }))
+    if (!isSliceWalletInfrastructureTarget({ account, target: call.to })) {
+      // Kernel keeps a permission until its signer goes, and its policy
+      // refusing message signatures goes first: nothing runs in between.
+      const open = uninstalls.at(-1)
+      if (open !== undefined && open.moduleType !== kernelModuleType.signer)
+        return null
       continue
+    }
     if (!isAddressEqual(call.to, account) || (call.value ?? 0n) !== 0n)
       return null
     let decoded: ReturnType<

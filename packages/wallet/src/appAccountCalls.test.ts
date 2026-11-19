@@ -231,6 +231,28 @@ describe("an app's calls on the account", () => {
     expect(setup.state.reads).toBe(1)
   })
 
+  test("nothing else runs between a grant's first uninstall and its signer's", async () => {
+    const key = await sessionKey()
+    const setup = chain([grant], { [grant.id]: key.coordinates })
+    const [firstPolicy, ...rest] = uninstallsOf(grant)
+    if (firstPolicy === undefined) throw new Error("Expected the uninstalls.")
+    const elsewhere = { data: "0x" as Hex, to: recipient, value: 0n }
+    const interleaved = [firstPolicy, elsewhere, ...rest]
+    expect(
+      readSliceWalletGrantRevocation({ account, calls: interleaved })
+    ).toBeNull()
+    await refused(
+      check(await operation(interleaved, { [grant.id]: key }), setup)
+    )
+    // Before the first uninstall and after the signer's, as any call.
+    expect(
+      readSliceWalletGrantRevocation({
+        account,
+        calls: [elsewhere, ...uninstallsOf(grant), elsewhere]
+      })?.map(({ id }) => id)
+    ).toEqual([grant.id])
+  })
+
   test("no proof, another key's, or a proof of other calls is refused", async () => {
     const [held, stranger] = await Promise.all([sessionKey(), sessionKey()])
     const setup = chain([grant], { [grant.id]: held.coordinates })
