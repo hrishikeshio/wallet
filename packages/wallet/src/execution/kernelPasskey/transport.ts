@@ -229,19 +229,20 @@ export const createSliceKernelPasskeyTransport = ({
         )
       }
 
-      // Slice-controlled sponsorship is selected by the caller's chain
-      // configuration. An explicit request-scoped ERC-7677 service remains
-      // usable on every provisioned chain.
+      // Slice ID's paymaster is asked unless the request names its own: an
+      // explicit request-scoped ERC-7677 service remains usable on every
+      // provisioned chain.
       const sliceIdPaymasterUrl = getSliceWalletPaymasterUrl(chain.id)
+      const requestedPaymasterUrl = request.paymasterUrl ?? sliceIdPaymasterUrl
       // While Slice ID's paymaster says it sponsors nothing on this chain,
       // the operation goes unsponsored at once.
       const sliceIdSponsorshipPaused =
-        request.paymasterUrl !== undefined &&
-        request.paymasterUrl === sliceIdPaymasterUrl &&
-        isSliceIdSponsorshipPaused(request.paymasterUrl)
+        requestedPaymasterUrl !== undefined &&
+        requestedPaymasterUrl === sliceIdPaymasterUrl &&
+        isSliceIdSponsorshipPaused(requestedPaymasterUrl)
       let paymasterUrl = sliceIdSponsorshipPaused
         ? undefined
-        : request.paymasterUrl
+        : requestedPaymasterUrl
       let paymaster =
         paymasterUrl === undefined
           ? undefined

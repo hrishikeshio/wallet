@@ -40,6 +40,22 @@ test("accepts canonical checkout calls and exactly matching preparation", () => 
   ).toEqual(userOperation)
 })
 
+test("accepts a payment whose gas a paymaster pays, bound to that paymaster", () => {
+  const { request, userOperation } = checkoutCeremonyFixture()
+  const sponsored = {
+    ...userOperation,
+    paymaster: "0x4000000000000000000000000000000000000004" as const,
+    paymasterData: "0xabcd" as const,
+    paymasterPostOpGasLimit: 1n,
+    paymasterVerificationGasLimit: 1n
+  }
+  const hash = assertSliceWalletPreparedCheckout(request, sponsored)
+  expect(hash).toMatch(/^0x[0-9a-f]{64}$/)
+  expect(hash).not.toBe(
+    assertSliceWalletPreparedCheckout(request, userOperation)
+  )
+})
+
 test.each([
   "unknown",
   "version",

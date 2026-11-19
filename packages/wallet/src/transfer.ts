@@ -96,14 +96,9 @@ export const createSliceWalletTransferIdentity = ({
   }
   const amount = parsePositiveRawAmount(amountRaw)
   const unsigned = toSliceWalletUnsignedUserOperation(userOperation)
-  if (
-    !isAddressEqual(unsigned.sender, normalizedAccount) ||
-    unsigned.paymaster !== undefined ||
-    unsigned.paymasterData !== undefined ||
-    unsigned.paymasterPostOpGasLimit !== undefined ||
-    unsigned.paymasterVerificationGasLimit !== undefined
-  ) {
-    throw new Error("Transfer must be self-funded by the reviewed account.")
+  // A paymaster may pay the gas; the calls are checked below either way.
+  if (!isAddressEqual(unsigned.sender, normalizedAccount)) {
+    throw new Error("Transfer must be sent by the reviewed account.")
   }
   if ((unsigned.factory !== undefined) !== deploysAccount) {
     throw new Error(
@@ -262,6 +257,10 @@ export const reconcileSliceWalletTransferReceipt = ({
   const result: SliceWalletTransferMinedReceipt = {
     actualFeeRaw: receipt.actualGasCost.toString(),
     blockNumberRaw: receipt.receipt.blockNumber.toString(),
+    ...(receipt.paymaster === undefined ||
+    isAddressEqual(receipt.paymaster, zeroAddress)
+      ? {}
+      : { sponsored: true as const }),
     status: succeeded ? "confirmed" : "reverted",
     transactionHash,
     userOperationHash: receipt.userOpHash,

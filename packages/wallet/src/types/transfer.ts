@@ -53,6 +53,8 @@ export type SliceWalletPreparedTransferIdentity = {
 export type SliceWalletTransferMinedReceipt = {
   actualFeeRaw: string
   blockNumberRaw: string
+  /** A paymaster paid the fee, not the account. */
+  sponsored?: true
   status: "confirmed" | "reverted"
   transactionHash: Hex
   userOperationHash: Hex

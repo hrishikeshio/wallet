@@ -149,6 +149,41 @@ describe("Slice account sponsorship", () => {
     expect(sendPreparedUserOperation).toHaveBeenCalledTimes(1)
   })
 
+  it("asks Slice ID's paymaster when the request names none", async () => {
+    const sendUserOperation = mock(
+      async (
+        _parameters: SliceKernelPasskeySendUserOperationParameters
+      ): Promise<Hex> => userOperationHash
+    )
+    const createPaymasterClient = mock(
+      (_parameters: { paymasterUrl: string }) => paymaster
+    )
+    const transport = createSliceKernelPasskeyTransport({
+      account,
+      bundlerUrl: "https://shop.test/api/bundler",
+      client,
+      createBundlerClient: () =>
+        ({
+          sendUserOperation,
+          waitForUserOperationReceipt: receipt
+        }) satisfies SliceKernelPasskeyBundlerClient,
+      createPaymasterClient
+    })
+
+    const { paymasterUrl: _named, ...unnamed } = request(sliceIdPaymasterUrl)
+    expect(await transport.submitCalls(unnamed)).toEqual({
+      executionId: userOperationHash
+    })
+    expect(createPaymasterClient.mock.calls).toEqual([
+      [{ paymasterUrl: sliceIdPaymasterUrl }]
+    ])
+    expect(sendUserOperation.mock.calls[0]?.[0]).toEqual({
+      account,
+      calls: [call],
+      paymaster
+    })
+  })
+
   it("never drops a paymaster the app names", async () => {
     const sendUserOperation = mock(async (): Promise<Hex> => {
       throw refusedBy(appPaymasterUrl)

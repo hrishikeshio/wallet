@@ -7,7 +7,8 @@ import {
   erc20Abi,
   getAddress,
   type Hex,
-  maxUint256
+  maxUint256,
+  zeroAddress
 } from "viem"
 import {
   getUserOperationHash,
@@ -88,6 +89,34 @@ describe("transfer identity", () => {
     expect(identity.reviewHash).toMatch(/^0x[0-9a-f]{64}$/)
   })
 
+  it("reviews a sponsored operation, bound to its paymaster", () => {
+    const sponsored = operation({
+      paymaster: "0x4000000000000000000000000000000000000004",
+      paymasterData: "0xabcd",
+      paymasterPostOpGasLimit: 1n,
+      paymasterVerificationGasLimit: 1n
+    })
+    const identity = createSliceWalletTransferIdentity({
+      account,
+      amountRaw: "25",
+      chainId: 31337,
+      deploysAccount: false,
+      expiresAt: 301_000,
+      preparedAt: 1_000,
+      recipient,
+      userOperation: sponsored
+    })
+    expect(identity.review.recipient).toBe(recipient)
+    expect(identity.userOperationHash).toBe(
+      getUserOperationHash({
+        chainId: 31337,
+        entryPointAddress: sliceWalletEntryPoint.address,
+        entryPointVersion: "0.9",
+        userOperation: { ...sponsored, signature: "0x" }
+      })
+    )
+  })
+
   it.each([
     ["zero value", { amountRaw: "0" }],
     ["imprecise raw value", { amountRaw: "01" }],
@@ -100,17 +129,6 @@ describe("transfer identity", () => {
           callData: encodeKernelCalls([
             { data: "0x1234", to: recipient, value: 25n }
           ])
-        })
-      }
-    ],
-    [
-      "paymaster",
-      {
-        userOperation: operation({
-          paymaster: "0x4000000000000000000000000000000000000004",
-          paymasterData: "0x",
-          paymasterPostOpGasLimit: 1n,
-          paymasterVerificationGasLimit: 1n
         })
       }
     ],
@@ -192,6 +210,23 @@ describe("transfer receipt", () => {
       transactionHash,
       userOperationHash: identity.userOperationHash
     })
+  })
+
+  it("marks a fee its paymaster paid", () => {
+    expect(
+      reconcileSliceWalletTransferReceipt({
+        identity,
+        receipt: receipt({
+          paymaster: "0x4000000000000000000000000000000000000004"
+        })
+      })
+    ).toMatchObject({ actualFeeRaw: "123", sponsored: true })
+    expect(
+      reconcileSliceWalletTransferReceipt({
+        identity,
+        receipt: receipt({ paymaster: zeroAddress })
+      })
+    ).not.toHaveProperty("sponsored")
   })
 
   it("distinguishes a reverted operation", () => {

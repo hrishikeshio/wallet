@@ -205,15 +205,8 @@ export const assertSliceWalletPreparedCheckout = (
         "Prepared checkout does not replace the pending payment."
       )
   }
-  if (
-    userOperation.paymaster !== undefined ||
-    userOperation.paymasterData !== undefined ||
-    userOperation.paymasterPostOpGasLimit !== undefined ||
-    userOperation.paymasterVerificationGasLimit !== undefined
-  )
-    throw new SliceWalletOperationValidationError(
-      "Checkout requires a canonical self-funded operation."
-    )
+  // A paymaster may pay the gas (Slice ID asks its own for every payment);
+  // the calls are the reviewed ones either way.
   if (
     (userOperation.factory === undefined) !==
     (userOperation.factoryData === undefined)
