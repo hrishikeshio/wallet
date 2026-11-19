@@ -8,15 +8,18 @@ import {
   encodeAbiParameters,
   encodeFunctionData,
   type Hex,
+  keccak256,
   multicall3Abi,
   serializeErc6492Signature,
-  toFunctionSelector
+  toFunctionSelector,
+  toHex
 } from "viem"
 import { buildSliceWalletDeviceSignInProof } from "./deviceSignInProof"
 import { serializeKernelErc6492Signature } from "./kernel/erc6492Bootstrap"
 import {
   encodeSliceWalletDeviceSignInProof,
-  parseSliceWalletAccountSignature
+  parseSliceWalletAccountSignature,
+  readSliceWalletRootSignaturePasskeys
 } from "./protocol/accountSignature"
 import { sliceWalletKernelAddresses } from "./protocol/constants"
 import {
@@ -651,5 +654,49 @@ describe("the bootstrap factory's compressed calls", () => {
         `0x${(~Number(selector) >>> 0).toString(16).padStart(8, "0")}`
     )
     for (const selector of negated) expect(selectors).not.toContain(selector)
+  })
+})
+
+describe("the passkeys a root signature names", () => {
+  const key = `0x02${"11".repeat(32)}` as const
+  const other = `0x03${"22".repeat(32)}` as const
+  const approval = (publicKey: Hex) =>
+    concat([
+      "0x01",
+      publicKey,
+      `0x${"33".repeat(64)}`,
+      "0x0025",
+      `0x${"44".repeat(37)}`,
+      "0x0002",
+      "0x7d7d"
+    ])
+  // A secp256k1 approval (type 0) names no passkey.
+  const ecdsa = concat(["0x00", `0x${"55".repeat(65)}`])
+  const tail = concat([
+    keccak256(toHex("an app")),
+    keccak256(toHex("its contents")),
+    toHex("Grant(bytes32 id)"),
+    "0x0011"
+  ])
+
+  test("reads every passkey approval, with a TypedDataSign tail or without", () => {
+    const root = concat(["0x00", approval(key), ecdsa, approval(other)])
+    expect(readSliceWalletRootSignaturePasskeys(root)).toEqual([key, other])
+    expect(readSliceWalletRootSignaturePasskeys(concat([root, tail]))).toEqual([
+      key,
+      other
+    ])
+  })
+
+  test("names nothing for another kind of signature", () => {
+    expect(
+      readSliceWalletRootSignaturePasskeys(
+        concat(["0x02", "0x12345678", approval(key)])
+      )
+    ).toEqual([])
+    expect(readSliceWalletRootSignaturePasskeys("0x00")).toEqual([])
+    expect(
+      readSliceWalletRootSignaturePasskeys(concat(["0x00", "0xdead"]))
+    ).toEqual([])
   })
 })

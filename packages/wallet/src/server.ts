@@ -33,7 +33,10 @@ export {
 } from "./p256"
 export { getSliceWalletPasskeyCode } from "./passkeyCode"
 export { createSliceWalletPermissionAccount } from "./permissionAccount"
-export { parseSliceWalletAccountSignature } from "./protocol/accountSignature"
+export {
+  parseSliceWalletAccountSignature,
+  readSliceWalletRootSignaturePasskeys
+} from "./protocol/accountSignature"
 export {
   hashSliceWalletAccountTarget,
   parseSliceWalletAccountTarget,

@@ -29,12 +29,15 @@ import {
 import { kernelValidationType } from "./kernel/constants"
 import { predictKernelAddress } from "./kernel/factory"
 import { getKernelPermissionInstalls } from "./kernel/permission"
+import { readKernelTypedDataSignTail } from "./kernel/typedDataSign"
 import type { SliceWalletRegisteredRootCredential } from "./types/account"
 import type {
   SliceWalletAccountSignature,
   SliceWalletDeviceSignInProof
 } from "./types/device"
 import type { SliceKernelInstall } from "./types/kernel"
+import { splitSliceWalletWeightedApprovals } from "./weightedApproval"
+import { decodeSliceWalletPasskeyApproval } from "./weightedRoot"
 
 /** ERC-6492: a signature that ends with these bytes carries a preparation. */
 const erc6492Suffix =
@@ -384,4 +387,43 @@ export const parseSliceWalletAccountSignature = ({
     // Bytes that decode as none of the above name no passkey.
     return null
   }
+}
+
+/**
+ * The passkeys a root signature's approvals name, as compressed keys, in
+ * either layout Kernel takes for a message: with a `TypedDataSign` tail, or
+ * without one (`PersonalSign`). `signature` is the account's own, out of any
+ * ERC-6492 wrapper (`parseSliceWalletAccountSignature`).
+ *
+ * It checks nothing: a key named here is only one the account's root would
+ * check, so a verifier can refuse a passkey it knows was removed before the
+ * chain answers. Empty for anything else.
+ */
+export const readSliceWalletRootSignaturePasskeys = (signature: Hex): Hex[] => {
+  const keys = new Set<Hex>()
+  const tail = readKernelTypedDataSignTail(signature)
+  for (const candidate of tail === null
+    ? [signature]
+    : [signature, tail.signature]) {
+    if (size(candidate) < 2 || slice(candidate, 0, 1) !== rootSignatureType)
+      continue
+    let approvals: Hex[]
+    try {
+      approvals = splitSliceWalletWeightedApprovals(slice(candidate, 1))
+    } catch {
+      continue
+    }
+    for (const approval of approvals) {
+      try {
+        keys.add(
+          decodeSliceWalletPasskeyApproval(
+            approval
+          ).publicKey.toLowerCase() as Hex
+        )
+      } catch {
+        // Another kind of key: no passkey of the account.
+      }
+    }
+  }
+  return [...keys]
 }
