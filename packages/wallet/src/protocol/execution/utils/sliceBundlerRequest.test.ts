@@ -52,6 +52,23 @@ describe("Slice bundler request protocol", () => {
         params: [entryPoint07Address]
       })
     ).toBeNull()
+    // The fees the bundler suggests: a read with no parameters.
+    expect(
+      parseSliceBundlerRequest({
+        id: 2,
+        jsonrpc: "2.0",
+        method: "rundler_getUserOperationGasPrice",
+        params: []
+      })
+    ).toMatchObject({ method: "rundler_getUserOperationGasPrice", params: [] })
+    expect(
+      parseSliceBundlerRequest({
+        id: 2,
+        jsonrpc: "2.0",
+        method: "rundler_getUserOperationGasPrice",
+        params: [entryPoint07Address]
+      })
+    ).toBeNull()
   })
 
   it("allows HTTPS and local HTTP bundlers only", () => {

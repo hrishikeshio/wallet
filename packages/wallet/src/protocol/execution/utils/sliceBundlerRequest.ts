@@ -20,7 +20,8 @@ const supportedBundlerMethods = [
   "eth_estimateUserOperationGas",
   "eth_getUserOperationReceipt",
   "eth_getUserOperationByHash",
-  "eth_supportedEntryPoints"
+  "eth_supportedEntryPoints",
+  "rundler_getUserOperationGasPrice"
 ] as const
 const userOperationBundlerMethods = [
   "eth_sendUserOperation",
@@ -76,7 +77,10 @@ export const parseSliceBundlerRequest = (
   ) {
     return null
   }
-  if (body.method === "eth_supportedEntryPoints") {
+  if (
+    body.method === "eth_supportedEntryPoints" ||
+    body.method === "rundler_getUserOperationGasPrice"
+  ) {
     return body.params.length === 0
       ? {
           jsonrpc: "2.0",

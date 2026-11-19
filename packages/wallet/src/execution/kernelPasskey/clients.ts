@@ -5,6 +5,7 @@ import {
   formatUserOperationRequest,
   type UserOperation
 } from "viem/account-abstraction"
+import { createSliceWalletUserOperationFees } from "../../protocol/execution/utils/userOperationFees"
 import { sliceKernelConfig } from "../../protocol/index"
 import type {
   CreateSliceKernelPasskeyBundlerClient,
@@ -17,7 +18,8 @@ export const createDefaultSliceKernelPasskeyBundlerClient: CreateSliceKernelPass
     const bundlerClient = createBundlerClient({
       chain,
       client,
-      transport: http(bundlerUrl)
+      transport: http(bundlerUrl),
+      userOperation: createSliceWalletUserOperationFees(client)
     })
 
     return {

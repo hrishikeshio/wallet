@@ -14,6 +14,7 @@ import {
 } from "viem/account-abstraction"
 import { normalizeSliceWalletUserOperation } from "../protocol/execution/utils/normalizeUserOperation"
 import { withSliceIdSponsorship } from "../protocol/execution/utils/sliceIdSponsorship"
+import { createSliceWalletUserOperationFees } from "../protocol/execution/utils/userOperationFees"
 import type { SliceWalletRequestPaymasterService } from "../types/bundler"
 
 export const createSliceWalletAccountBundler = ({
@@ -42,11 +43,14 @@ export const createSliceWalletAccountBundler = ({
   // Slice ID's own paymaster, when the request names none of its own.
   const sliceIdPaymasterUrl =
     paymasterService?.url === undefined ? defaultPaymasterUrl : undefined
+  // The bundler's own suggested fees (`createSliceWalletUserOperationFees`).
+  const userOperation = createSliceWalletUserOperationFees(client)
   const unsponsored = createBundlerClient({
     account,
     chain,
     client,
-    transport: transportForUrl(bundlerUrl)
+    transport: transportForUrl(bundlerUrl),
+    userOperation
   })
   const paymasterUrl = paymasterService?.url ?? sliceIdPaymasterUrl
   const bundler =
@@ -64,7 +68,8 @@ export const createSliceWalletAccountBundler = ({
           ...(paymasterService?.context === undefined
             ? {}
             : { paymasterContext: paymasterService.context.value }),
-          transport: transportForUrl(bundlerUrl)
+          transport: transportForUrl(bundlerUrl),
+          userOperation
         })
   // Slice ID sponsors what it can and the account pays the rest
   // (`withSliceIdSponsorship`); an app's own paymaster is used as named.

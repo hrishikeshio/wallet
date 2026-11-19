@@ -12,11 +12,14 @@ export type SliceBundlerSendMethod =
 export type SliceBundlerHashMethod =
   | "eth_getUserOperationReceipt"
   | "eth_getUserOperationByHash"
-export type SliceBundlerSupportedEntryPointsMethod = "eth_supportedEntryPoints"
+/** A read with no parameters: the entry points it serves, or the fees it suggests. */
+export type SliceBundlerReadMethod =
+  | "eth_supportedEntryPoints"
+  | "rundler_getUserOperationGasPrice"
 export type SliceBundlerMethod =
   | SliceBundlerSendMethod
   | SliceBundlerHashMethod
-  | SliceBundlerSupportedEntryPointsMethod
+  | SliceBundlerReadMethod
 
 export type SliceBundlerUserOperationRequest = {
   jsonrpc: "2.0"
@@ -32,16 +35,16 @@ export type SliceBundlerHashRequest = {
   params: [Hex]
   raw: JsonObject
 }
-export type SliceBundlerSupportedEntryPointsRequest = {
+export type SliceBundlerReadRequest = {
   jsonrpc: "2.0"
   id?: SliceJsonRpcId
-  method: SliceBundlerSupportedEntryPointsMethod
+  method: SliceBundlerReadMethod
   params: []
   raw: JsonObject
 }
 export type SliceBundlerRequest =
   | SliceBundlerHashRequest
-  | SliceBundlerSupportedEntryPointsRequest
+  | SliceBundlerReadRequest
   | SliceBundlerUserOperationRequest
 
 export type SliceBundlerUserOperationAuthorizationInput = {
