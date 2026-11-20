@@ -154,6 +154,44 @@ describe("Kernel permission key state", () => {
     ).resolves.toEqual(expected)
   })
 
+  test("a key with a scoped hook is installed when Kernel finds the hook by its target", async () => {
+    const hooked = {
+      ...permission,
+      hook: {
+        address: "0x4444444444444444444444444444444444444444",
+        data: "0x"
+      }
+    } as const satisfies SliceKernelPermission
+    const asked: (readonly unknown[])[] = []
+    const client = {
+      getCode: async () => "0x01",
+      multicall: async ({
+        contracts
+      }: {
+        contracts: readonly { args?: readonly unknown[] }[]
+      }) =>
+        contracts.map(({ args = [] }, index) => {
+          if (index === 0) return 4n
+          asked.push(args)
+          // Kernel looks a validation's hook up by `[scope | ValidationId]`,
+          // any other module of the permission by its id.
+          const [moduleType, , context] = args
+          return moduleType === 11n
+            ? context === `0x0102${hooked.id.slice(2)}${"00".repeat(16)}`
+            : context === hooked.id
+        })
+    } as unknown as SliceKernelClient
+    await expect(
+      getKernelPermissionKeyState({
+        account,
+        client,
+        enableNonce: 3n,
+        permission: hooked
+      })
+    ).resolves.toEqual({ installNonce: 4n, status: "installed" })
+    expect(asked.map(([moduleType]) => moduleType)).toEqual([5n, 6n, 11n])
+  })
+
   test("an undeployed account holds no key, so only an approval at nonce zero enables one", async () => {
     const { blocks, client } = accountState("undeployed")
     await expect(

@@ -16,7 +16,10 @@ import type {
 import type { SliceWalletExecutionKeyState } from "../types/permission"
 import { kernelAccountAbi } from "./abi"
 import { kernelValidationType } from "./constants"
-import { getKernelPermissionInstalls } from "./permission"
+import {
+  getKernelPermissionInstallContext,
+  getKernelPermissionInstalls
+} from "./permission"
 
 /** `bytes32(uint256(keccak256("kernel.v4.validation")) - 1)` */
 const kernelValidationStorageSlot =
@@ -95,7 +98,11 @@ export const getKernelPermissionInstallState = async ({
     ...packages.map((install) => ({
       abi: kernelAccountAbi,
       address: account,
-      args: [install.moduleType, install.module, permission.id] as const,
+      args: [
+        install.moduleType,
+        install.module,
+        getKernelPermissionInstallContext(permission.id, install)
+      ] as const,
       functionName: "isModuleInstalled" as const
     }))
   ]
@@ -188,7 +195,11 @@ export const getKernelPermissionKeyStates = async ({
       (packages[index] ?? []).map((install) => ({
         abi: kernelAccountAbi,
         address: account,
-        args: [install.moduleType, install.module, permission.id] as const,
+        args: [
+          install.moduleType,
+          install.module,
+          getKernelPermissionInstallContext(permission.id, install)
+        ] as const,
         functionName: "isModuleInstalled" as const
       }))
     )

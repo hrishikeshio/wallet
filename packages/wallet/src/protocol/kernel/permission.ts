@@ -79,6 +79,18 @@ const toPermissionHookInstall = (
   }
 }
 
+/**
+ * What Kernel's `isModuleInstalled` looks one of a permission's installs up
+ * by: the permission's id, or, for its scoped hook, the hook's target.
+ */
+export const getKernelPermissionInstallContext = (
+  permissionId: Hex,
+  install: SliceKernelInstall
+) =>
+  install.moduleType === kernelModuleType.hook
+    ? install.internalData
+    : permissionId
+
 export const getKernelPermissionInstalls = (
   permission: SliceKernelPermissionData
 ): readonly SliceKernelInstall[] => {
