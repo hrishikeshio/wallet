@@ -101,8 +101,8 @@ describe("Slice Wallet chain manifest", () => {
         ])
       )
     ).toEqual({ 1: 12_000, 10: 2_000, 8453: 200, 42161: 250 })
-    // None for the local chain, which mines on demand.
-    expect(getSliceWalletChainPolicy(31337).chain.blockTime).toBeUndefined()
+    // The local chain mines at Base's pace.
+    expect(getSliceWalletChainPolicy(31337).chain.blockTime).toBe(200)
   })
 
   test("deep-freezes generated security and operational metadata", () => {
