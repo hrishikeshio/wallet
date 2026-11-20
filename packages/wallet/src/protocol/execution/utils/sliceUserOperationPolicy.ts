@@ -622,6 +622,18 @@ const hasDeploymentArgs = (userOperation: SliceUserOperation) =>
   (userOperation.initCode !== undefined && userOperation.initCode !== "0x")
 
 /**
+ * Whether the operation creates its sender through a factory, not EIP-7702.
+ * Its sender's code needs no read: where the account already has code, the
+ * EntryPoint refuses the operation (AA10), and its factory call is checked
+ * on its own.
+ */
+const createsSender = (
+  userOperation: SliceUserOperation
+): userOperation is SliceUserOperation & { factory: Address } =>
+  userOperation.factory !== undefined &&
+  userOperation.factory !== eip7702FactoryMarker
+
+/**
  * Verifies the sender is an account whose execution semantics are known:
  * a deployed account matching an accepted code hash (and pinned ERC-1967
  * implementation where required), an undeployed account carrying canonical
@@ -641,6 +653,7 @@ const verifySliceSenderAccount = async ({
   fetchSenderAccount: SliceSenderAccountFetch
   userOperation: SliceUserOperation
 }): Promise<SliceSenderVerification> => {
+  if (createsSender(userOperation)) return "verified"
   const snapshot = await fetchSenderAccount(userOperation.sender)
   if (!snapshot) return "unknown"
 
@@ -706,12 +719,10 @@ export const isAcceptedSliceWalletSenderUserOperation = async ({
     return false
   }
 
-  const snapshot = await fetchSenderAccount(userOperation.sender)
-  if (!snapshot) return false
-
-  if (snapshot.code === "0x") {
+  // An operation that creates its sender is taken on its factory call alone
+  // (`createsSender`); any other sender must already be Slice's Kernel.
+  if (createsSender(userOperation))
     return (
-      userOperation.factory !== undefined &&
       userOperation.factoryData !== undefined &&
       isCanonicalSliceWalletFactoryData({
         chainId: parseSliceChainId(chainId) ?? -1,
@@ -721,9 +732,12 @@ export const isAcceptedSliceWalletSenderUserOperation = async ({
         profileId: sliceWalletKernelV4Ep09R1DeploymentProfileId
       })
     )
-  }
-
-  return matchesAcceptedSenderCode(snapshot, [sliceKernelSenderCode])
+  const snapshot = await fetchSenderAccount(userOperation.sender)
+  return (
+    snapshot !== null &&
+    snapshot.code !== "0x" &&
+    matchesAcceptedSenderCode(snapshot, [sliceKernelSenderCode])
+  )
 }
 
 export const isSupportedSliceEntryPointRequest = ({

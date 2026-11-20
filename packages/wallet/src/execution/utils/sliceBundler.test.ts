@@ -814,16 +814,19 @@ describe("slice bundler", () => {
       "0x12345678",
       canonicalStakerFactoryArgs
     )
+    // An operation that creates its sender is taken on its factory call,
+    // without reading the sender: the EntryPoint refuses it where the
+    // account already has code.
+    const unread = createSenderAccountFetch(kernelSenderAccountSnapshot)
     await expect(
       isAcceptedSliceWalletSenderUserOperation({
         ...localChain,
         entryPoint: entryPoint09Address,
-        fetchSenderAccount: createSenderAccountFetch(
-          undeployedSenderAccountSnapshot
-        ),
+        fetchSenderAccount: unread,
         userOperation: undeployedOperation
       })
     ).resolves.toBe(true)
+    expect(unread).not.toHaveBeenCalled()
     // Base deploys only through its own Slice Staker, not Anvil's.
     await expect(
       isAcceptedSliceWalletSenderUserOperation({

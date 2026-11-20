@@ -1267,6 +1267,8 @@ describe("slice paymaster", () => {
       }
     )
 
+    // The operation creates its sender: no read of it is needed.
+    const fetchSenderAccount = mock(async () => undeployedSenderAccountSnapshot)
     const response = await handleTestPaymasterRequest(
       new Request("https://shop.test/api/paymaster", {
         body: JSON.stringify(body),
@@ -1276,13 +1278,14 @@ describe("slice paymaster", () => {
         acceptedChainIds: [anvil.id],
         paymasterRpcUrl: paymasterUrl,
         fetchPaymaster,
-        fetchSenderAccount: mock(async () => undeployedSenderAccountSnapshot),
+        fetchSenderAccount,
         requireVerifiedSender: true
       }
     )
 
     expect(response.status).toBe(200)
     expect(fetchPaymaster).toHaveBeenCalledTimes(1)
+    expect(fetchSenderAccount).not.toHaveBeenCalled()
   })
 
   it("rejects deployments that skip the chain's Slice Staker", async () => {
