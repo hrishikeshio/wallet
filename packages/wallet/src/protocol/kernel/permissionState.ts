@@ -5,8 +5,7 @@ import {
   encodeAbiParameters,
   type Hex,
   keccak256,
-  numberToHex,
-  pad
+  numberToHex
 } from "viem"
 import { getCode, multicall } from "viem/actions"
 import { getAction } from "viem/utils"
@@ -17,10 +16,7 @@ import type {
 import type { SliceWalletExecutionKeyState } from "../types/permission"
 import { kernelAccountAbi } from "./abi"
 import { kernelValidationType } from "./constants"
-import {
-  getKernelPermissionInstalls,
-  getKernelPermissionValidationId
-} from "./permission"
+import { getKernelPermissionInstalls } from "./permission"
 
 /** `bytes32(uint256(keccak256("kernel.v4.validation")) - 1)` */
 const kernelValidationStorageSlot =
