@@ -16,6 +16,22 @@ contract MockSlicerIdentity {
     }
 }
 
+/// @dev Answers every call with `size` zero bytes.
+contract OversizedAnswer {
+    uint256 private immutable size;
+
+    constructor(uint256 size_) {
+        size = size_;
+    }
+
+    fallback() external {
+        uint256 length = size;
+        assembly ("memory-safe") {
+            return(0, length)
+        }
+    }
+}
+
 /// @dev SlicerRegistryHook called directly, as Kernel calls it from the account: `preCheck` gets the
 ///      `execute` calldata of the operation, without `executeUserOp`'s selector. SliceCore is mocked to
 ///      register `slicer` under id 7, which `impostor` claims too. The Kernel composition is in
@@ -29,7 +45,7 @@ contract SlicerRegistryHookTest is Test {
 
     address internal constant ACCOUNT = address(0x1234);
     address internal constant SLICE_CORE = 0x5Cef0380cE0aD3DAEefef8bDb85dBDeD7965adf9;
-    address internal constant PINNED_CREATE2_ADDRESS = 0xB4543072F0F3B46C5cD371A62C27d74bB5851be2;
+    address internal constant PINNED_CREATE2_ADDRESS = 0xaf2D796b4F8FC40d1c7B3F725904CF480E1D2e16;
     /// @dev Kernel's id for a hook scoped to permission 0x11223344.
     bytes32 internal constant HOOK_ID = bytes32(abi.encodePacked(hex"0102", bytes4(0x11223344), bytes16(0)));
     bytes32 internal constant OTHER_HOOK_ID = bytes32(abi.encodePacked(hex"0102", bytes4(0x11223355), bytes16(0)));
@@ -108,6 +124,18 @@ contract SlicerRegistryHookTest is Test {
     function testRejectsWhenRegistryReadReverts() public {
         vm.mockCallRevert(SLICE_CORE, abi.encodeCall(ISliceCoreRegistry.slicers, (uint256(7))), "");
         _assertRefused(singleExecution(address(slicer), abi.encodePacked(ADD_CURRENCIES_SELECTOR)));
+    }
+
+    /// @dev A 1 MiB answer costs the target itself about 2.2M gas; the hook copies at most one word of it, where
+    ///      copying it whole would cost that again.
+    function testRefusesAnOversizedIdentityWithoutCopyingIt() public {
+        OversizedAnswer oversized = new OversizedAnswer(1 << 20);
+        bytes memory execution = singleExecution(address(oversized), abi.encodePacked(RELEASE_SELECTOR));
+        vm.prank(ACCOUNT);
+        vm.expectRevert(SlicerRegistryHook.InvalidExecution.selector);
+        uint256 before = gasleft();
+        hook.preCheck(HOOK_ID, address(0), 0, execution);
+        assertLt(before - gasleft(), 3_000_000);
     }
 
     /// @dev The registry is asked for the id the target reports, not for one the caller names.

@@ -111,7 +111,7 @@ const canonicalContracts = {
     address: "0xe0a3Da23878746eD230A9189674690baA75aBfd7"
   },
   slicerRegistryHook: {
-    address: "0xB4543072F0F3B46C5cD371A62C27d74bB5851be2"
+    address: "0xaf2D796b4F8FC40d1c7B3F725904CF480E1D2e16"
   },
   weightedValidator: {
     address: "0x8f53fB085104a67311e2B70C42B193107fb7c34a"

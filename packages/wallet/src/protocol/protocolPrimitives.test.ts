@@ -64,10 +64,10 @@ const expectedPermissionVectors = {
       // DenySignaturePolicy, then the signer, then SlicerRegistryHook.
       "0x986aa4948cf4913e872873cdf888f21473e8183ed05ec13006d1b389d81bf3fd",
       "0xa2cb81d084eede3a1b1b11f0570192fd07f50a23bf04a96742cadb8aec401f8e",
-      "0xe36d49a0106cdc9adf95579c829925bb37037790649c6525e0ee5915e6333173"
+      "0x5c9448438bee374ade83818fbe3670a2a8db0072d58d966133036aca15c67c55"
     ],
     typedDataHash:
-      "0x734cf86d120f413bd191e30d19949294985f53afc2aff2383dc27a28df9da103"
+      "0x6a749351344f2f934aa763e02d9dcc412b8c3dbf575f1d47b99b7c3e843c00eb"
   }
 } as const satisfies Record<
   WalletGrantKind,

@@ -149,7 +149,7 @@ describe("Slice Wallet chain manifest", () => {
       sliceStaker: "0x6A050D4D492735F8CDec62fdB118FDbeA59daAff"
     } as const
     expect(sliceKernelSlicerRegistryHookAddress).toBe(
-      "0xB4543072F0F3B46C5cD371A62C27d74bB5851be2"
+      "0xaf2D796b4F8FC40d1c7B3F725904CF480E1D2e16"
     )
     for (const chainId of productionChainIds) {
       const manifest = getSliceWalletChainPolicy(chainId)

@@ -146,16 +146,20 @@ contract SlicerRegistryHook is IScopedExecutionHook {
 
     /// @dev Whether `target` reports a slicer id, as one ABI word, under which SliceCore registers `target` itself.
     function _isCanonicalSlicer(address target) private view returns (bool) {
-        (bool identityRead, bytes memory identityData) = target.staticcall(abi.encodeCall(ISlicerIdentity.slicerId, ()));
-        if (!identityRead || identityData.length != 32) return false;
+        (bool identityRead, bytes32 slicerId) = _readWord(target, abi.encodeCall(ISlicerIdentity.slicerId, ()));
+        if (!identityRead) return false;
+        (bool registryRead, bytes32 registered) =
+            _readWord(address(SLICE_CORE), abi.encodeCall(ISliceCoreRegistry.slicers, (uint256(slicerId))));
+        return registryRead && address(uint160(uint256(registered))) == target;
+    }
 
-        // Safe after the exact 32-byte ABI-word check above.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        uint256 slicerId = uint256(bytes32(identityData));
-        (bool registryRead, bytes memory registryData) =
-            address(SLICE_CORE).staticcall(abi.encodeCall(ISliceCoreRegistry.slicers, (slicerId)));
-        // Safe after the exact 32-byte ABI-word check below.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        return registryRead && registryData.length == 32 && address(uint160(uint256(bytes32(registryData)))) == target;
+    /// @dev `target`'s answer to `data` when it is exactly one ABI word. Only that word is copied, whatever the
+    ///      answer's length.
+    function _readWord(address target, bytes memory data) private view returns (bool read, bytes32 word) {
+        assembly ("memory-safe") {
+            read := staticcall(gas(), target, add(data, 0x20), mload(data), 0x00, 0x20)
+            read := and(read, eq(returndatasize(), 0x20))
+            word := mload(0x00)
+        }
     }
 }
