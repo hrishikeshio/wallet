@@ -10,7 +10,10 @@ import {
 } from "viem"
 import { entryPoint09Abi } from "viem/account-abstraction"
 import { base } from "viem/chains"
-import { isCheckoutPaymentUnincludable } from "./checkoutPaymentInclusion"
+import {
+  isSliceUserOperationUnincludable,
+  resolveSliceUserOperations
+} from "./userOperationSettlement"
 
 const account: Address = "0x00000000000000000000000000000000000000a1"
 const head = 1_000n
@@ -64,13 +67,13 @@ const chain = ({
   return { client, reads }
 }
 
-describe("isCheckoutPaymentUnincludable", () => {
+describe("isSliceUserOperationUnincludable", () => {
   test("reads the nonce at the block the bundler has had time to index", async () => {
     const { client, reads } = chain({ nonceAt: () => nonce + 1n })
     expect(
-      await isCheckoutPaymentUnincludable({
+      await isSliceUserOperationUnincludable({
         client,
-        payment: { account, nonce: nonce.toString() }
+        operation: { nonce, sender: account }
       })
     ).toBe(true)
     expect(reads).toEqual([
@@ -85,9 +88,9 @@ describe("isCheckoutPaymentUnincludable", () => {
       nonceAt: (block) => (block > settled ? nonce + 1n : nonce)
     })
     expect(
-      await isCheckoutPaymentUnincludable({
+      await isSliceUserOperationUnincludable({
         client,
-        payment: { account, nonce: nonce.toString() }
+        operation: { nonce, sender: account }
       })
     ).toBe(false)
   })
@@ -99,9 +102,9 @@ describe("isCheckoutPaymentUnincludable", () => {
       timestampAt: (block) => block / 5n
     })
     expect(
-      await isCheckoutPaymentUnincludable({
+      await isSliceUserOperationUnincludable({
         client,
-        payment: { account, nonce: nonce.toString() }
+        operation: { nonce, sender: account }
       })
     ).toBe(true)
     expect(reads).toEqual([
@@ -112,39 +115,95 @@ describe("isCheckoutPaymentUnincludable", () => {
     ])
   })
 
-  test("leaves the payment pending when no block is old enough", async () => {
+  test("leaves the operation pending when no block is old enough", async () => {
     const { client, reads } = chain({
       nonceAt: () => nonce + 1n,
       timestampAt: () => head * 2n
     })
     expect(
-      await isCheckoutPaymentUnincludable({
+      await isSliceUserOperationUnincludable({
         client,
-        payment: { account, nonce: nonce.toString() }
+        operation: { nonce, sender: account }
       })
     ).toBe(false)
     expect(reads.some((read) => read.startsWith("nonce:"))).toBe(false)
   })
 
   test("rules out an expired operation once its expiry is behind that block", async () => {
-    const payment = (validUntil: bigint) => ({
-      account,
-      nonce: nonce.toString(),
+    const operation = (validUntil: bigint) => ({
+      nonce,
+      sender: account,
       validUntil: Number(validUntil)
     })
     const { client } = chain({ nonceAt: () => nonce })
     // Past its expiry at the latest block, not yet at the settled one.
     expect(
-      await isCheckoutPaymentUnincludable({
+      await isSliceUserOperationUnincludable({
         client,
-        payment: payment(settled * 2n)
+        operation: operation(settled * 2n)
       })
     ).toBe(false)
     expect(
-      await isCheckoutPaymentUnincludable({
+      await isSliceUserOperationUnincludable({
         client,
-        payment: payment(settled * 2n - 1n)
+        operation: operation(settled * 2n - 1n)
       })
     ).toBe(true)
+  })
+})
+
+describe("resolveSliceUserOperations", () => {
+  const first = `0x${"01".repeat(32)}` as Hex
+  const second = `0x${"02".repeat(32)}` as Hex
+
+  test("reports whichever operation at the nonce ran", async () => {
+    expect(
+      await resolveSliceUserOperations({
+        hashes: [first, second],
+        isUnincludable: async () => {
+          throw new Error("No proof is read once a receipt shows.")
+        },
+        readReceipt: async (hash) =>
+          hash === second ? { success: true } : null
+      })
+    ).toEqual({
+      receipt: { success: true },
+      status: "included",
+      userOperationHash: second
+    })
+  })
+
+  test("reads receipts again after the proof, which a late one may follow", async () => {
+    let proven = false
+    expect(
+      await resolveSliceUserOperations({
+        hashes: [first],
+        isUnincludable: async () => {
+          proven = true
+          return true
+        },
+        readReceipt: async () => (proven ? { success: true } : null)
+      })
+    ).toEqual({
+      receipt: { success: true },
+      status: "included",
+      userOperationHash: first
+    })
+  })
+
+  test("drops operations only on the chain's proof, and keeps them pending without it", async () => {
+    const resolve = (isUnincludable: () => Promise<boolean>) =>
+      resolveSliceUserOperations({
+        hashes: [first],
+        isUnincludable,
+        readReceipt: async () => null
+      })
+    expect(await resolve(async () => true)).toEqual({ status: "dropped" })
+    expect(await resolve(async () => false)).toEqual({ status: "pending" })
+    expect(
+      await resolve(async () => {
+        throw new Error("The chain is unavailable.")
+      })
+    ).toEqual({ status: "pending" })
   })
 })

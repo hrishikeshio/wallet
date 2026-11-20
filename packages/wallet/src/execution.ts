@@ -5,6 +5,7 @@ export * from "./execution/utils/sliceAccountClient"
 export * from "./execution/utils/sliceBundler"
 export * from "./execution/utils/slicePaymaster"
 export * from "./execution/utils/slicePermissionErrors"
+export * from "./execution/utils/userOperationSettlement"
 export * from "./protocol/execution"
 export type {
   CreateSliceKernelPasskeyAccountParameters,

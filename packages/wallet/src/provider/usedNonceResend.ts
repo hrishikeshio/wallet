@@ -1,48 +1,65 @@
-import type { Hex } from "viem"
+import type { Address, Client, Hex } from "viem"
 import {
   getUserOperationHash,
   type SmartAccount
 } from "viem/account-abstraction"
 import { isSliceBundlerNonceUsedRejection } from "../execution/utils/bundlerRejection"
+import {
+  isSliceUserOperationUnincludable,
+  resolveSliceUserOperations,
+  sliceUserOperationReceiptVisibilityMs
+} from "../execution/utils/userOperationSettlement"
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /**
- * Sends an account's operation (`send` builds, signs and submits it) and,
- * when the bundler refuses it because another operation at its nonce ran
- * first, builds and signs it once more on the account's next nonce: the
- * passkey prompts again. That happens when the account sends from another
- * page while this one's prompt is open.
+ * Sends an account's operation (`send` builds, signs and submits it). When
+ * the bundler refuses it at a used nonce, the refusal doesn't say which
+ * operation used it: this one may have, through a bundler whose answer was
+ * lost before a fallback refused it again. So the refused operation stays the
+ * call's until a settled block decides (`resolveSliceUserOperations`). Only
+ * once it provably never ran, because another operation ran at its nonce
+ * (one the account sent from another page while this one's prompt was open,
+ * say), is it built and signed once more on the next nonce.
  *
- * The refused operation can never run, unless it is the one that ran: a
- * fallback bundler refuses as used an operation the first bundler took and
- * mined. Its receipt is read first, and where it can't be read the refusal
- * stands.
+ * A nonce used in the last blocks can't be settled yet: the check waits out
+ * the receipt window once. Where the refused operation ran, or the chain
+ * still can't say, the call answers with its hash, whose status tells.
  */
 export const sendAgainOnUsedNonce = async ({
   account,
   chainId,
-  hasReceipt,
-  send
+  client,
+  readReceipt,
+  send,
+  wait = sleep
 }: {
   account: SmartAccount
   chainId: number
-  hasReceipt: (hash: Hex) => Promise<boolean>
+  /** Reads the chain the operation runs on. */
+  client: Client
+  /** Null while the operation has no receipt. */
+  readReceipt: (hash: Hex) => Promise<object | null>
   send: (account: SmartAccount) => Promise<Hex>
+  wait?: (ms: number) => Promise<void>
 }) => {
-  let signed: Hex | null = null
+  const signed: { hash: Hex; nonce: bigint; sender: Address }[] = []
   const observed: SmartAccount = {
     ...account,
     signUserOperation: async (parameters) => {
       const signature = await account.signUserOperation(parameters)
+      const sender = parameters.sender ?? account.address
       // Slice accounts run on EntryPoint 0.9 (`createSliceWalletAccountBundler`).
-      signed = getUserOperationHash({
-        chainId,
-        entryPointAddress: account.entryPoint.address,
-        entryPointVersion: "0.9",
-        userOperation: {
-          ...parameters,
-          sender: parameters.sender ?? account.address,
-          signature
-        }
+      signed.push({
+        hash: getUserOperationHash({
+          chainId,
+          entryPointAddress: account.entryPoint.address,
+          entryPointVersion: "0.9",
+          userOperation: { ...parameters, sender, signature }
+        }),
+        nonce: parameters.nonce,
+        sender
       })
       return signature
     }
@@ -50,16 +67,27 @@ export const sendAgainOnUsedNonce = async ({
   try {
     return await send(observed)
   } catch (error) {
-    const refused = signed
-    if (refused === null || !isSliceBundlerNonceUsedRejection(error))
+    // The last operation signed is the one the bundler refused.
+    const refused = signed.at(-1)
+    if (refused === undefined || !isSliceBundlerNonceUsedRejection(error))
       throw error
-    let ran: boolean
+    const resolve = () =>
+      resolveSliceUserOperations({
+        hashes: [refused.hash],
+        isUnincludable: () =>
+          isSliceUserOperationUnincludable({ client, operation: refused }),
+        readReceipt
+      })
     try {
-      ran = await hasReceipt(refused)
+      let resolution = await resolve()
+      if (resolution.status === "pending") {
+        await wait(sliceUserOperationReceiptVisibilityMs)
+        resolution = await resolve()
+      }
+      if (resolution.status === "dropped") return send(account)
     } catch {
-      throw error
+      // Its receipt couldn't be read: it may still have run.
     }
-    if (ran) return refused
-    return send(account)
+    return refused.hash
   }
 }

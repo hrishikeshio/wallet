@@ -650,18 +650,16 @@ const createSliceWalletChainRuntime = (
       ...(paymasterService === undefined ? {} : { paymasterService })
     })
 
-  const hasUserOperationReceipt = (hash: Hex) =>
-    receiptClient.getUserOperationReceipt({ hash }).then(
-      () => true,
-      (error) => {
-        if (
-          error instanceof Error &&
-          error.name === "UserOperationReceiptNotFoundError"
-        )
-          return false
-        throw error
-      }
-    )
+  /** Null while the operation has no receipt. */
+  const readUserOperationReceipt = (hash: Hex) =>
+    receiptClient.getUserOperationReceipt({ hash }).catch((error) => {
+      if (
+        error instanceof Error &&
+        error.name === "UserOperationReceiptNotFoundError"
+      )
+        return null
+      throw error
+    })
 
   const waitForSuccessfulUserOperation = async (hash: Hex) => {
     const receipt = await receiptClient.waitForUserOperationReceipt({ hash })
@@ -922,7 +920,8 @@ const createSliceWalletChainRuntime = (
       sendAgainOnUsedNonce({
         account,
         chainId: config.chain.id,
-        hasReceipt: hasUserOperationReceipt,
+        client: publicClient,
+        readReceipt: readUserOperationReceipt,
         send: (signer) =>
           createAccountBundler(signer, paymasterService).sendUserOperation({
             calls

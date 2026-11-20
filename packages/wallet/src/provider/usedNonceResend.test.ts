@@ -2,10 +2,13 @@ import { describe, expect, it } from "bun:test"
 import {
   createPublicClient,
   custom,
+  encodeFunctionResult,
   type Hex,
   http,
+  numberToHex,
   type RpcUserOperation,
-  zeroAddress
+  zeroAddress,
+  zeroHash
 } from "viem"
 import {
   entryPoint09Abi,
@@ -20,7 +23,7 @@ import { createSliceWalletAccountBundler } from "./accountBundler"
 import { sendAgainOnUsedNonce } from "./usedNonceResend"
 
 const usedNonce = "AA25 invalid account nonce"
-const operationHash = `0x${"11".repeat(32)}` as Hex
+const acceptedHash = `0x${"11".repeat(32)}` as Hex
 const gas = {
   callGasLimit: 1n,
   maxFeePerGas: 2n,
@@ -38,18 +41,41 @@ const hashOf = (operation: RpcUserOperation<"0.9">) =>
   })
 
 /**
- * An account whose first passkey prompt stays open while another page's
- * operation runs at its nonce, and a bundler that refuses an operation at a
- * nonce that has run with `refusal`: the used-nonce answer unless given.
+ * A Base-like chain on a clock (a block every 2 seconds) where the account's
+ * nonce 0 is used at `usedAt`, and a bundler in front of it. A signature is
+ * the account's: a passkey prompt for a root account, none for a permission
+ * account's key, which is why a second one must never follow an operation
+ * that ran.
+ *
+ * - `otherRunsBeforeRefusal`: another operation of the account runs at the
+ *   nonce while the first signature is pending, that many seconds before the
+ *   bundler refuses the first.
+ * - `lostAnswer`: the first operation runs, its bundler's answer is lost, and
+ *   the fallback refuses it at its now used nonce. Its receipt shows
+ *   `receiptDelay` seconds after it ran.
  */
 const setup = async ({
+  lostAnswer = false,
+  otherRunsBeforeRefusal,
+  readableChain = true,
+  receiptDelay = 20n,
   refusal = { code: -32500, message: usedNonce }
 }: {
+  lostAnswer?: boolean
+  otherRunsBeforeRefusal?: bigint
+  readableChain?: boolean
+  receiptDelay?: bigint
   refusal?: { code: number; message: string }
 } = {}) => {
-  let accountNonce = 0n
-  let prompts = 0
+  let now = 10_000n
+  let usedAt: bigint | null = null
+  let ran: { hash: Hex; at: bigint } | null = null
+  const nonceAt = (time: bigint) =>
+    usedAt !== null && time >= usedAt ? 1n : 0n
   const sent: RpcUserOperation<"0.9">[] = []
+  const waits: number[] = []
+  let signatures = 0
+
   const fetchFn: typeof fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const body = (await new Request(input, init).json()) as {
@@ -61,25 +87,59 @@ const setup = async ({
         throw new Error(`Unexpected bundler RPC: ${body.method}`)
       const [operation] = body.params
       sent.push(operation)
-      return Response.json(
-        BigInt(operation.nonce) < accountNonce
-          ? { error: refusal, id: body.id, jsonrpc: "2.0" }
-          : { id: body.id, jsonrpc: "2.0", result: operationHash }
-      )
+      const refuse = () =>
+        Response.json({ error: refusal, id: body.id, jsonrpc: "2.0" })
+      if (lostAnswer && sent.length === 1) {
+        usedAt = now
+        ran = { at: now, hash: hashOf(operation) }
+        return refuse()
+      }
+      if (BigInt(operation.nonce) < nonceAt(now)) return refuse()
+      return Response.json({
+        id: body.id,
+        jsonrpc: "2.0",
+        result: acceptedHash
+      })
     },
     { preconnect: () => {} }
   )
-  const publicClient = createPublicClient({
+  const client = createPublicClient({
     chain: base,
-    transport: custom({
-      request: async ({ method }) => {
-        if (method === "eth_getCode") return "0x01"
-        throw new Error(`Unexpected node RPC: ${method}`)
-      }
-    })
+    transport: custom(
+      {
+        request: async ({
+          method,
+          params
+        }: {
+          method: string
+          params: readonly unknown[]
+        }) => {
+          if (method === "eth_getCode") return "0x01"
+          if (!readableChain) throw new Error("The chain is unavailable.")
+          if (method === "eth_getBlockByNumber") {
+            const tag = params[0] as Hex | "latest"
+            const number = tag === "latest" ? now / 2n : BigInt(tag)
+            return {
+              hash: zeroHash,
+              number: numberToHex(number),
+              timestamp: numberToHex(number * 2n),
+              transactions: []
+            }
+          }
+          if (method === "eth_call")
+            return encodeFunctionResult({
+              abi: entryPoint09Abi,
+              functionName: "getNonce",
+              result: nonceAt(BigInt(params[1] as Hex) * 2n)
+            })
+          throw new Error(`Unexpected node RPC: ${method}`)
+        }
+      },
+      { retryCount: 0 }
+    )
   })
   const account = await toSmartAccount({
-    client: publicClient,
+    client,
     encodeCalls: async () => "0x",
     entryPoint: {
       abi: entryPoint09Abi,
@@ -88,101 +148,115 @@ const setup = async ({
     },
     getAddress: async () => zeroAddress,
     getFactoryArgs: async () => ({}),
-    getNonce: async () => accountNonce,
+    getNonce: async () => nonceAt(now),
     getStubSignature: async () => "0x",
     signMessage: async () => "0x",
     signTypedData: async () => "0x",
     signUserOperation: async () => {
-      prompts += 1
-      // The other page's operation runs while the first prompt is open.
-      if (prompts === 1) accountNonce = 1n
+      signatures += 1
+      if (signatures === 1 && otherRunsBeforeRefusal !== undefined) {
+        // The first prompt stays open a minute.
+        now += 60n
+        usedAt = now - otherRunsBeforeRefusal
+      }
       return "0x1234"
     }
   })
-  const send = (signer: SmartAccount) =>
-    createSliceWalletAccountBundler({
-      account: signer,
-      bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
-      chain: base,
-      client: publicClient,
-      transportForUrl: (url) => http(url, { fetchFn })
-    }).sendUserOperation({
-      calls: [{ to: zeroAddress, value: 0n }],
-      ...gas
+  const send = () =>
+    sendAgainOnUsedNonce({
+      account,
+      chainId: base.id,
+      client,
+      readReceipt: async (hash) =>
+        ran !== null && ran.hash === hash && now >= ran.at + receiptDelay
+          ? { success: true }
+          : null,
+      send: (signer: SmartAccount) =>
+        createSliceWalletAccountBundler({
+          account: signer,
+          bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
+          chain: base,
+          client,
+          transportForUrl: (url) => http(url, { fetchFn })
+        }).sendUserOperation({
+          calls: [{ to: zeroAddress, value: 0n }],
+          ...gas
+        }),
+      wait: async (ms) => {
+        waits.push(ms)
+        now += BigInt(ms / 1_000)
+      }
     })
-  return { account, prompts: () => prompts, send, sent }
+  return { send, sent, signatures: () => signatures, waits }
 }
 
 describe("sending again on a used nonce", () => {
-  it("signs again on the next nonce when another operation ran at the first's", async () => {
-    const { account, prompts, send, sent } = await setup()
-    const receiptReads: Hex[] = []
+  it("keeps an operation that ran though its answer was lost, never signing another", async () => {
+    // The bundler took and ran the operation, its answer was lost, and the
+    // fallback refused it at the nonce it had used. Its receipt shows late.
+    const { send, sent, signatures, waits } = await setup({ lostAnswer: true })
 
-    const hash = await sendAgainOnUsedNonce({
-      account,
-      chainId: base.id,
-      hasReceipt: async (candidate) => {
-        receiptReads.push(candidate)
-        return false
-      },
-      send
-    })
-
-    expect(hash).toBe(operationHash)
-    expect(prompts()).toBe(2)
-    expect(sent.map((operation) => BigInt(operation.nonce))).toEqual([0n, 1n])
-    // The refused operation's own receipt is read before the second prompt.
-    expect(receiptReads).toEqual([hashOf(sent[0] as RpcUserOperation<"0.9">)])
-  })
-
-  it("answers with the refused operation where its receipt shows it ran", async () => {
-    const { account, prompts, send, sent } = await setup()
-
-    const hash = await sendAgainOnUsedNonce({
-      account,
-      chainId: base.id,
-      hasReceipt: async () => true,
-      send
-    })
+    const hash = await send()
 
     expect(hash).toBe(hashOf(sent[0] as RpcUserOperation<"0.9">))
-    expect(prompts()).toBe(1)
+    expect(signatures()).toBe(1)
     expect(sent).toHaveLength(1)
+    // Its nonce was used in the last blocks: the receipt window was waited
+    // out once before the receipt showed.
+    expect(waits).toEqual([30_000])
   })
 
-  it("leaves the refusal standing where the receipt can't be read", async () => {
-    const { account, prompts, send } = await setup()
+  it("answers with the refused operation while nothing settles it", async () => {
+    const { send, sent, signatures, waits } = await setup({
+      lostAnswer: true,
+      readableChain: false,
+      receiptDelay: 10_000n
+    })
 
-    await expect(
-      sendAgainOnUsedNonce({
-        account,
-        chainId: base.id,
-        hasReceipt: async () => {
-          throw new Error("offline")
-        },
-        send
-      })
-    ).rejects.toThrow("Invalid Smart Account nonce used for User Operation.")
-    expect(prompts()).toBe(1)
+    const hash = await send()
+
+    // Its status tells whether it ran: no other operation is signed for it.
+    expect(hash).toBe(hashOf(sent[0] as RpcUserOperation<"0.9">))
+    expect(signatures()).toBe(1)
+    expect(sent).toHaveLength(1)
+    expect(waits).toEqual([30_000])
+  })
+
+  it("signs again on the next nonce once a settled block shows another operation used it", async () => {
+    const { send, sent, signatures, waits } = await setup({
+      otherRunsBeforeRefusal: 45n
+    })
+
+    const hash = await send()
+
+    expect(hash).toBe(acceptedHash)
+    expect(signatures()).toBe(2)
+    expect(sent.map((operation) => BigInt(operation.nonce))).toEqual([0n, 1n])
+    expect(waits).toEqual([])
+  })
+
+  it("waits out the receipt window for a nonce another operation used moments before", async () => {
+    const { send, sent, signatures, waits } = await setup({
+      otherRunsBeforeRefusal: 5n
+    })
+
+    expect(await send()).toBe(acceptedHash)
+    expect(waits).toEqual([30_000])
+    expect(signatures()).toBe(2)
+    expect(sent.map((operation) => BigInt(operation.nonce))).toEqual([0n, 1n])
   })
 
   it("never signs again for an operation still in the mempool at the nonce", async () => {
-    const { account, prompts, send, sent } = await setup({
+    const { send, sent, signatures } = await setup({
+      otherRunsBeforeRefusal: 45n,
       refusal: {
         code: -32602,
         message: `${usedNonce}: User operation already present in mempool, bump the gas price by minimum 10%`
       }
     })
 
-    await expect(
-      sendAgainOnUsedNonce({
-        account,
-        chainId: base.id,
-        hasReceipt: async () => false,
-        send
-      })
-    ).rejects.toThrow()
-    expect(prompts()).toBe(1)
+    await expect(send()).rejects.toThrow()
+    expect(signatures()).toBe(1)
     expect(sent).toHaveLength(1)
   })
 })
