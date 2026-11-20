@@ -195,6 +195,17 @@ export const createSliceCheckoutPolicyDescriptor = (
 ) => buildSliceCheckoutPolicyDescriptor(parameters, false)
 
 /**
+ * Every rule set a checkout key may hold for these parameters: the current
+ * one, then that of keys made before zero approvals, which stay valid.
+ */
+export const getSliceCheckoutPolicyDescriptors = (
+  parameters: CreateSliceCheckoutPolicyParameters
+) =>
+  [false, true].map((positiveApprovalsOnly) =>
+    buildSliceCheckoutPolicyDescriptor(parameters, positiveApprovalsOnly)
+  )
+
+/**
  * The tokens a checkout policy's rules let Slice Products take: undefined for
  * any token (the wildcard approval), else exactly these. Native payments are
  * always allowed.
@@ -235,11 +246,8 @@ export const assertSliceCheckoutPolicyDescriptor = (
   }
   let expectedHashes: ReturnType<typeof getWalletPolicyHash>[]
   try {
-    expectedHashes = [false, true].map((positiveApprovalsOnly) =>
-      getWalletPolicyHash(
-        buildSliceCheckoutPolicyDescriptor(parameters, positiveApprovalsOnly)
-      )
-    )
+    expectedHashes =
+      getSliceCheckoutPolicyDescriptors(parameters).map(getWalletPolicyHash)
   } catch {
     throw new Error("Checkout wallet policy contains unsupported authority.")
   }

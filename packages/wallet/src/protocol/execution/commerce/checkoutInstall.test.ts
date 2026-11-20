@@ -1,12 +1,19 @@
 import { describe, expect, it } from "bun:test"
 import { productsModuleAbi } from "@slicekit/abi"
 import { getProductsModuleAddress } from "@slicekit/abi/deployments"
-import { encodeFunctionData, zeroAddress } from "viem"
+import {
+  encodeFunctionData,
+  isAddressEqual,
+  pad,
+  toHex,
+  zeroAddress
+} from "viem"
 import { kernelAccountAbi } from "../../kernel/abi"
 import { getSliceWalletP256SignerId } from "../../p256Server"
 import { encodeSliceWalletCheckoutPermissionInstallCall } from "../../permission"
-import { getWalletPermissionId } from "../../policy"
+import { createPositiveAmountRule, getWalletPermissionId } from "../../policy"
 import type { SliceWalletFrameSession } from "../../types/frame"
+import type { WalletPolicyDescriptor } from "../../types/policy"
 import { hashSliceWalletCheckoutTerms } from "../checkoutLimits"
 import {
   assertSliceCheckoutCalls,
@@ -114,6 +121,52 @@ describe("checkout permission install recognition", () => {
       )
       expect(intent?.permissionInstall?.tokenAddresses).toEqual(tokenAddresses)
     }
+  })
+  it("extracts the install of a key made before zero approvals, as a replacement payment installs it again", () => {
+    const withAmountRule = (
+      rule: WalletPolicyDescriptor["calls"][number]["parameterRules"][number]
+    ) => ({
+      ...policy,
+      calls: policy.calls.map((call) =>
+        isAddressEqual(call.target, getProductsModuleAddress(8453))
+          ? call
+          : { ...call, parameterRules: [...call.parameterRules, rule] }
+      )
+    })
+    const installOf = (keyPolicy: WalletPolicyDescriptor) =>
+      encodeSliceWalletCheckoutPermissionInstallCall({
+        ...limitedSession,
+        permissionId: getWalletPermissionId(keyPolicy, signerId),
+        policy: keyPolicy
+      })
+    const positiveOnly = withAmountRule(createPositiveAmountRule(32))
+    const intent = getSliceCheckoutSpendIntent(
+      [payment, installOf(positiveOnly)],
+      8453,
+      account
+    )
+    expect(intent?.permissionInstall).toMatchObject({
+      permissionId: getWalletPermissionId(positiveOnly, signerId),
+      policy: positiveOnly,
+      signerId
+    })
+    // Any other amount rule is no checkout key's.
+    expect(
+      getSliceCheckoutSpendIntent(
+        [
+          payment,
+          installOf(
+            withAmountRule({
+              condition: "less_than_or_equal",
+              offset: 32,
+              params: [pad(toHex(5n), { size: 32 })]
+            })
+          )
+        ],
+        8453,
+        account
+      )
+    ).toBeNull()
   })
   it("refuses an install whose call policy is not a canonical checkout", () => {
     const mixedPolicy = createSliceCheckoutPolicyDescriptor({

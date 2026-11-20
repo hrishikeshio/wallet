@@ -24,7 +24,7 @@ import { getWalletPermissionId } from "../../policy"
 import type { SliceCheckoutPermissionInstall } from "../../types/commerce"
 import type { SliceWalletFrameSession } from "../../types/frame"
 import {
-  createSliceCheckoutPolicyDescriptor,
+  getSliceCheckoutPolicyDescriptors,
   getSliceCheckoutPolicyTokenAddresses
 } from "./policies"
 
@@ -112,53 +112,56 @@ export const getSliceCheckoutPermissionInstall = (
       })),
       chainId
     })
-    const policy = createSliceCheckoutPolicyDescriptor({
+    const termsHash = slice(timestamp.moduleData, 96)
+    // A key made before zero approvals is installed again by a payment that
+    // replaces the one installing it: its install is as canonical.
+    for (const policy of getSliceCheckoutPolicyDescriptors({
       account: call.target,
       chainId,
       expiresAt: validUntil,
       startsAt: validAfter,
       ...(tokenAddresses === undefined ? {} : { tokenAddresses })
-    })
-    const permissionId = getWalletPermissionId(policy, signerId)
-    const session: SliceWalletFrameSession = {
-      account: call.target,
-      chainId,
-      checkout: { allowanceUsdMicros: "1", coSignerAddress },
-      expiresAt: validUntil,
-      grantKind: "checkout",
-      permissionId,
-      policy,
-      publicKey,
-      signerId
+    })) {
+      const permissionId = getWalletPermissionId(policy, signerId)
+      const session: SliceWalletFrameSession = {
+        account: call.target,
+        chainId,
+        checkout: { allowanceUsdMicros: "1", coSignerAddress },
+        expiresAt: validUntil,
+        grantKind: "checkout",
+        permissionId,
+        policy,
+        publicKey,
+        signerId
+      }
+      const expected = encodeSliceWalletCheckoutPermissionInstallCall(session)
+      const expectedDecoded = decodeFunctionData({
+        abi: kernelAccountAbi,
+        data: expected.data
+      })
+      if (expectedDecoded.functionName !== "installModule") return null
+      const expectedBase = expectedDecoded.args[0]
+      if (typeof expectedBase === "bigint") return null
+      const expectedPackages = expectedBase.map((item, index) =>
+        index === 1
+          ? { ...item, moduleData: concat([item.moduleData, termsHash]) }
+          : item
+      )
+      if (
+        encodeKernelInstallPackagesCall(expectedPackages).toLowerCase() ===
+        call.data.toLowerCase()
+      )
+        return {
+          coSignerAddress,
+          termsHash,
+          permissionId,
+          policy,
+          publicKey,
+          signerId,
+          ...(tokenAddresses === undefined ? {} : { tokenAddresses })
+        }
     }
-    const termsHash = slice(timestamp.moduleData, 96)
-    const expected = encodeSliceWalletCheckoutPermissionInstallCall(session)
-    const expectedDecoded = decodeFunctionData({
-      abi: kernelAccountAbi,
-      data: expected.data
-    })
-    if (expectedDecoded.functionName !== "installModule") return null
-    const expectedBase = expectedDecoded.args[0]
-    if (typeof expectedBase === "bigint") return null
-    const expectedPackages = expectedBase.map((item, index) =>
-      index === 1
-        ? { ...item, moduleData: concat([item.moduleData, termsHash]) }
-        : item
-    )
-    if (
-      encodeKernelInstallPackagesCall(expectedPackages).toLowerCase() !==
-      call.data.toLowerCase()
-    )
-      return null
-    return {
-      coSignerAddress,
-      termsHash,
-      permissionId,
-      policy,
-      publicKey,
-      signerId,
-      ...(tokenAddresses === undefined ? {} : { tokenAddresses })
-    }
+    return null
   } catch {
     return null
   }
