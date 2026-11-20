@@ -13,13 +13,18 @@ import {
 } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
 import { base, optimism } from "viem/chains"
+import { parseSliceWalletCeremonyRootSignRequest } from "../ceremony/protocol"
 import { readSliceWalletDeviceState } from "../deviceState"
+import { createSliceStoreManagementPolicyDescriptor } from "../protocol/execution/commerce/policies"
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,
   getSliceWalletChainPolicy,
   getSliceWalletP256SignerId,
   getWalletPermissionId,
+  type SliceWalletFrameSession,
+  type SliceWalletPermissionAuthorization,
+  type SliceWalletProtocolValue,
   serializeWalletPolicyDescriptor
 } from "../protocol/index"
 import { decodeKernelNonce, kernelAccountAbi } from "../protocol/kernel"
@@ -711,6 +716,7 @@ const createRuntimeFixture = (
   const callsByChain = new Map<number, Set<string>>()
   const lockAccountByChain = new Map<number, ReturnType<typeof mock>>()
   const sendCallsByChain = new Map<number, ReturnType<typeof mock>>()
+  const managementSendsByChain = new Map<number, ReturnType<typeof mock>>()
   const revokeGrantByChain = new Map<number, ReturnType<typeof mock>>()
   const statusChains: number[] = []
   let creation = 0
@@ -724,6 +730,11 @@ const createRuntimeFixture = (
       userOperationHash
     }))
     sendCallsByChain.set(chainConfig.chain.id, sendCalls)
+    const sendCallsOrAuthorizeManagement = mock(async () => null as never)
+    managementSendsByChain.set(
+      chainConfig.chain.id,
+      sendCallsOrAuthorizeManagement
+    )
     const revokeGrant = mock(async () => undefined)
     revokeGrantByChain.set(chainConfig.chain.id, revokeGrant)
     const lockAccount = mock(async () => undefined)
@@ -760,6 +771,7 @@ const createRuntimeFixture = (
       })),
       rotateGrant: mock(async () => null as never),
       sendCalls,
+      sendCallsOrAuthorizeManagement,
       signMessage: mock(async () => userOperationHash),
       signTypedData: mock(async () => userOperationHash),
       syncRootSurface: mock(() => {}),
@@ -772,6 +784,7 @@ const createRuntimeFixture = (
     callsByChain,
     createChainRuntime,
     lockAccountByChain,
+    managementSendsByChain,
     revokeGrantByChain,
     sendCallsByChain,
     statusChains
@@ -973,6 +986,19 @@ describe("multichain provider runtime routing", () => {
       undefined
     )
     expect(fixture.sendCallsByChain.has(base.id)).toBe(false)
+  })
+
+  test("routes an offer's calls to their chain, active or not", async () => {
+    const fixture = createRuntimeFixture()
+    const runtime = createSliceWalletProviderRuntime(config, fixture)
+    const calls = [{ data: "0x1234", to: secondAccount, value: 0n }] as const
+
+    await runtime.sendCallsOrAuthorizeManagement(calls, optimism.id)
+
+    expect(
+      fixture.managementSendsByChain.get(optimism.id)
+    ).toHaveBeenCalledWith(calls, undefined)
+    expect(fixture.managementSendsByChain.has(base.id)).toBe(false)
   })
 
   test("reserves caller-supplied call ids across chain runtimes", async () => {
@@ -1944,6 +1970,218 @@ describe("generic grants at runtime", () => {
         readStoredSliceWalletGrant(storage, chain.id, grant.account)
       ).toBeNull()
       expect(bundlerRequests).toEqual([])
+    } finally {
+      runtime.destroy()
+    }
+  })
+})
+
+describe("store-management offers at runtime", () => {
+  const chain = getSliceWalletChainPolicy(31337).chain
+  const rpcUrl = "https://rpc.example/anvil"
+  const bundlerUrl = "https://bundler.example/anvil"
+  const calls = [
+    { data: "0x1234", to: "0x0000000000000000000000000000000000008128" }
+  ] as const
+
+  test("offers the frame's pending key with that operation alone, and returns its authorization with nothing sent", async () => {
+    const seed = { ...storedAccount(account), accountAddress: account }
+    const derived = await deriveSliceWalletRegistryAccountAddress({
+      client: createPublicClient({
+        chain,
+        transport: custom({
+          request: async () => {
+            throw new Error("Unexpected RPC")
+          }
+        })
+      }),
+      credential: seed
+    })
+    const wallet = derived.address
+    const policy = createSliceStoreManagementPolicyDescriptor({
+      account: wallet,
+      chainId: chain.id,
+      expiresAt: 1_800_003_600,
+      startsAt: 1_800_000_000
+    })
+    const publicKey = `0x04${"44".repeat(64)}` as const
+    const signerId = getSliceWalletP256SignerId(publicKey)
+    const management = {
+      account: wallet,
+      chainId: chain.id,
+      expiresAt: 1_800_003_600,
+      grantKind: "management",
+      permissionId: getWalletPermissionId(policy, signerId),
+      policy,
+      publicKey,
+      signerId
+    } satisfies SliceWalletFrameSession
+    const authorization = {
+      accountIndex: 0,
+      appOrigin: "https://dapp.example",
+      enableNonce: "0",
+      enableSignature: `0x${"55".repeat(65)}`,
+      executionGrant: {
+        expiresAt: management.expiresAt,
+        nonce: `0x${"66".repeat(32)}`,
+        scopes: ["store_management"],
+        signerProof: `0x${"77".repeat(64)}`
+      },
+      rootCredential: { credentialIdHash, publicKey: rootPublicKey },
+      session: management
+    } satisfies SliceWalletPermissionAuthorization
+
+    // The chain and bundler as far as preparing a root operation needs.
+    const bundlerRequests: string[] = []
+    const answer = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : input.toString()
+      const body = JSON.parse(String(init?.body)) as {
+        id: number
+        method: string
+        params?: readonly { data: Hex; to: Address }[]
+      }
+      const result = (value: SliceWalletProtocolValue) =>
+        Response.json({ id: body.id, jsonrpc: "2.0", result: value })
+      if (url === bundlerUrl) {
+        bundlerRequests.push(body.method)
+        if (body.method === "eth_estimateUserOperationGas")
+          return result({
+            callGasLimit: "0x10000",
+            preVerificationGas: "0x10000",
+            verificationGasLimit: "0x10000"
+          })
+        throw new Error(`Unexpected bundler request: ${body.method}`)
+      }
+      switch (body.method) {
+        case "eth_chainId":
+          return result(numberToHex(chain.id))
+        case "eth_getCode":
+          return result("0x01")
+        case "eth_maxPriorityFeePerGas":
+          return result("0x1")
+        case "eth_getBlockByNumber":
+          return result({ baseFeePerGas: "0x1", number: "0x10" })
+        case "eth_call": {
+          // EntryPoint getNonce(sender, key): the key's first operation.
+          const { args } = decodeFunctionData({
+            abi: iEntryPointAbi,
+            data: body.params?.[0]?.data ?? "0x"
+          })
+          return result(numberToHex((args[1] as bigint) << 64n, { size: 32 }))
+        }
+      }
+      throw new Error(`Unexpected RPC request: ${body.method}`)
+    }
+
+    // Slice ID's side of each root dialog: it enables an offered key, and
+    // refuses an operation that offers none.
+    const rootRequests: ReturnType<
+      typeof parseSliceWalletCeremonyRootSignRequest
+    >[] = []
+    const take: SliceWalletRootSurfaceCache["take"] = async () => {
+      const ports = new MessageChannel()
+      const nonce = `0x${"78".repeat(32)}` as const
+      ports.port2.addEventListener(
+        "message",
+        (event: MessageEvent<SliceWalletProtocolValue>) => {
+          const request = parseSliceWalletCeremonyRootSignRequest(event.data)
+          rootRequests.push(request)
+          ports.port2.postMessage(
+            request.managementOffer === undefined
+              ? {
+                  code: "user_rejected",
+                  message: "Rejected.",
+                  nonce,
+                  type: "slice-wallet:ceremony-error",
+                  version: 1
+                }
+              : ({
+                  authorization,
+                  nonce,
+                  type: "slice-wallet:ceremony-authorization",
+                  version: 1
+                } as SliceWalletProtocolValue)
+          )
+        }
+      )
+      ports.port2.start()
+      let closed = false
+      return {
+        nonce,
+        port: ports.port1,
+        surface: {
+          close: () => {
+            closed = true
+          },
+          get closed() {
+            return closed
+          },
+          postMessage: () => undefined,
+          reveal: () => undefined,
+          source: Object.create(null) as WindowProxy
+        }
+      }
+    }
+    const runtime = createSliceWalletProviderRuntime(
+      {
+        ...config,
+        ceremonyMode: "iframe",
+        chains: [{ bundlerUrl, chain, rpcUrl }],
+        defaultChainId: chain.id,
+        fetch: Object.assign(answer, { preconnect: () => {} }),
+        window: Object.assign(Object.create(null) as Window, {
+          crypto: globalThis.crypto,
+          isSecureContext: true,
+          location: {
+            hostname: "dapp.example",
+            href: "https://dapp.example",
+            origin: "https://dapp.example",
+            protocol: "https:"
+          },
+          navigator: { userAgent: "Mozilla/5.0 Chrome/140.0 Safari/537.36" }
+        })
+      },
+      {
+        acquireFrame: async () => ({
+          destroy: () => undefined,
+          request: async () => null
+        }),
+        connectAccount: async () => ({ ...seed, accountAddress: wallet }),
+        createRootSurface: () => ({
+          destroy: () => undefined,
+          take,
+          warm: () => undefined
+        })
+      }
+    )
+    try {
+      await runtime.connect()
+      await expect(
+        runtime.sendCallsOrAuthorizeManagement(calls, chain.id, management)
+      ).resolves.toEqual({ authorization })
+      expect(rootRequests).toHaveLength(1)
+      expect(rootRequests[0]?.managementOffer).toEqual({
+        permissionId: management.permissionId
+      })
+      expect(bundlerRequests).not.toContain("eth_sendUserOperation")
+
+      // The offer went with that operation alone: the same calls sent again
+      // without it offer nothing.
+      await expect(
+        runtime.sendCallsOrAuthorizeManagement(calls, chain.id)
+      ).rejects.toMatchObject({ code: 4001 })
+      expect(rootRequests).toHaveLength(2)
+      expect(rootRequests[1]?.managementOffer).toBeUndefined()
+      expect(rootRequests[1]?.request).toMatchObject({
+        purpose: "user_operation",
+        userOperation: {
+          callData:
+            rootRequests[0]?.request.purpose === "user_operation"
+              ? rootRequests[0].request.userOperation.callData
+              : "0x"
+        }
+      })
+      expect(bundlerRequests).not.toContain("eth_sendUserOperation")
     } finally {
       runtime.destroy()
     }

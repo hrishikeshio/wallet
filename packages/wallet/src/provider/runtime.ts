@@ -22,6 +22,7 @@ import { createSliceWalletCeremonyBroker } from "../ceremony/broker"
 import { authorizeSliceWalletSessions } from "../ceremony/client"
 import { parseSliceWalletFrameSession } from "../ceremony/protocol"
 import { createSliceWalletCeremonyKernelAccount } from "../ceremony/rootAccountClient"
+import { readSliceWalletManagementOfferAuthorization } from "../ceremony/rootSignerClient"
 import { createRootSurfaceCache } from "../ceremony/rootSurface"
 import { readSliceWalletDeviceState } from "../deviceState"
 import { isSliceWalletExecutionKeyRemovedError } from "../execution/utils/slicePermissionErrors"
@@ -367,6 +368,9 @@ const createSliceWalletChainRuntime = (
     transport: http(config.bundlerUrl, { fetchFn: fetchImpl })
   })
   let activeWallet: ActiveWallet | null = null
+  // The store-management key offered with a root operation in flight, by
+  // the operation's lowercased call data.
+  const managementOffers = new Map<string, SliceWalletFrameSession>()
   let hydrationPromise: Promise<ActiveWallet | null> | null = null
   let framePromise: Promise<SliceWalletSignerFrameClient> | null = null
   let destroyed = false
@@ -444,6 +448,8 @@ const createSliceWalletChainRuntime = (
       ...(config.prepareRootRequest === undefined
         ? {}
         : { prepareRootRequest: config.prepareRootRequest }),
+      readManagementOffer: ({ userOperation }) =>
+        managementOffers.get(userOperation.callData.toLowerCase()) ?? null,
       // A revocation of this app's grants carries each one's proof, signed
       // by its key in the signer frame: no prompt, no request.
       signGrantRevocationProofs: async ({ callData, permissionIds }) =>
@@ -913,7 +919,8 @@ const createSliceWalletChainRuntime = (
 
   const sendCallsWithBestAuthority = async (
     calls: readonly WalletCall[],
-    paymasterService?: SliceWalletRequestPaymasterService
+    paymasterService?: SliceWalletRequestPaymasterService,
+    management?: SliceWalletFrameSession
   ) => {
     const wallet = await requireActiveWallet()
     const sendFrom = (account: SmartAccount) =>
@@ -928,7 +935,21 @@ const createSliceWalletChainRuntime = (
           })
       })
     const sendWithRootAuthority = () =>
-      withRootAuthority(wallet, () => sendFrom(wallet.rootAccount))
+      withRootAuthority(wallet, async () => {
+        const send = () => sendFrom(wallet.rootAccount)
+        if (management === undefined) return send()
+        // The root ceremony offers `management` with this operation alone.
+        const offerKey = (
+          await wallet.rootAccount.encodeCalls(calls)
+        ).toLowerCase()
+        managementOffers.set(offerKey, management)
+        try {
+          return await send()
+        } finally {
+          if (managementOffers.get(offerKey) === management)
+            managementOffers.delete(offerKey)
+        }
+      })
     const grant = await hydrateGrant()
     if (grant === null) return sendWithRootAuthority()
     try {
@@ -961,6 +982,27 @@ const createSliceWalletChainRuntime = (
       if (!isSliceWalletExecutionKeyRemovedError(error)) throw error
       return sendWithRootAuthority()
     }
+  }
+
+  /**
+   * Sends calls and waits for their receipt, offering `management`, the
+   * signer frame's pending store-management key, should they go to the
+   * passkey. When Slice ID enables the key in place of signing, nothing is
+   * sent and the key's authorization returns instead.
+   */
+  const sendCallsOrAuthorizeManagement = async (
+    calls: readonly WalletCall[],
+    management?: SliceWalletFrameSession
+  ) => {
+    let hash: Hex
+    try {
+      hash = await sendCallsWithBestAuthority(calls, undefined, management)
+    } catch (error) {
+      const authorization = readSliceWalletManagementOfferAuthorization(error)
+      if (authorization === null) throw error
+      return { authorization }
+    }
+    return { receipt: await waitForSuccessfulUserOperation(hash) }
   }
 
   const callTracker = createSliceWalletCallTracker({
@@ -1826,6 +1868,7 @@ const createSliceWalletChainRuntime = (
     requestExtension,
     rotateGrant,
     sendCalls: callTracker.sendCalls,
+    sendCallsOrAuthorizeManagement,
     signMessage,
     signTypedData,
     /** Keeps or releases the hidden root dialog after this chain's activity changed. */
@@ -2195,6 +2238,17 @@ export const createSliceWalletProviderRuntime = (
         reservedCallIds.delete(id)
       }
     },
+    sendCallsOrAuthorizeManagement: (
+      calls: Parameters<
+        SliceWalletChainRuntime["sendCallsOrAuthorizeManagement"]
+      >[0],
+      chainId: number,
+      management?: SliceWalletFrameSession
+    ) =>
+      getChainRuntime(chainId).sendCallsOrAuthorizeManagement(
+        calls,
+        management
+      ),
     signMessage: (
       ...args: Parameters<SliceWalletChainRuntime["signMessage"]>
     ) => getChainRuntime().signMessage(...args),

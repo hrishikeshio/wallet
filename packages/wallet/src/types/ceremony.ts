@@ -315,6 +315,14 @@ export type SliceWalletCeremonyRootSignRequest = {
    * app holds its key. The root window refuses a revocation without one.
    */
   grantRevocationProofs?: readonly SliceWalletGrantRevocationProof[]
+  /**
+   * For an operation of a Slice app's store calls: the store-management key
+   * the app's signer frame holds pending, by its permission id. Slice ID
+   * reads the key from the frame itself and may offer to enable it with the
+   * same approval, replying with the key's authorization instead of a
+   * signature.
+   */
+  managementOffer?: { permissionId: Hex }
   nonce: Hex
   request: SliceWalletRootSignatureRequest
   surface?: "checkout_frame"
@@ -418,6 +426,19 @@ export type CreateSliceWalletCeremonyRootSignerParameters = {
     request: SliceWalletRootSignatureRequest
   }) => Promise<SliceWalletExtensionRoute | null>
   /**
+   * The signer frame's pending store-management key to offer with a user
+   * operation, read once per request, or null to offer none. When Slice ID
+   * enables it with the same approval, nothing is signed: the signer throws
+   * `SliceWalletManagementOfferAcceptedError` with the key's authorization.
+   * An inline checkout frame never carries an offer.
+   */
+  readManagementOffer?: (
+    request: Extract<
+      SliceWalletRootSignatureRequest,
+      { purpose: "user_operation" }
+    >
+  ) => SliceWalletFrameSession | null
+  /**
    * Signs, with each grant's own session key, the proof the root window
    * takes for an operation that revokes app grants
    * (`signGrantRevocationProof` of the signer frame). Called only for such an
@@ -441,6 +462,7 @@ export type CreateSliceWalletCeremonyKernelAccountParameters = Omit<
   ceremonyMode?: SliceWalletCeremonyMode
   document?: Document
   prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]
+  readManagementOffer?: CreateSliceWalletCeremonyRootSignerParameters["readManagementOffer"]
   signGrantRevocationProofs?: CreateSliceWalletCeremonyRootSignerParameters["signGrantRevocationProofs"]
   surfaceCache?: SliceWalletRootSurfaceCache
   window: Window

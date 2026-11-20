@@ -674,11 +674,19 @@ export const parseSliceWalletCeremonyRootSignRequest = (
   assertKeys(
     input,
     ["account", "chainId", "nonce", "request", "type", "version"],
-    ["extensionRoute", "grantRevocationProofs", "surface"]
+    ["extensionRoute", "grantRevocationProofs", "managementOffer", "surface"]
   )
   if (input.type !== "slice-wallet:root-sign-request" || input.version !== 1) {
     throw new Error("Root signature request is invalid.")
   }
+  const managementOffer = (() => {
+    if (input.managementOffer === undefined) return undefined
+    const offer = record(input.managementOffer, "Root management offer")
+    assertKeys(offer, ["permissionId"])
+    return {
+      permissionId: hexValue(offer.permissionId, "Offered permission id", 4)
+    }
+  })()
   const grantRevocationProofs = (() => {
     if (input.grantRevocationProofs === undefined) return undefined
     if (
@@ -716,6 +724,13 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     grantRevocationProofs !== undefined
   )
     throw new Error("Only an operation carries grant revocation proofs.")
+  // A store-management key is offered beside an app's own operation only:
+  // never a checkout's.
+  if (
+    managementOffer !== undefined &&
+    (request.purpose !== "user_operation" || surface !== undefined)
+  )
+    throw new Error("Only an app's operation carries a management offer.")
   if (request.purpose === "typed_data") {
     assertKeys(request, ["purpose", "source", "typedData"])
     const source = record(request.source, "Root typed-data source")
@@ -851,6 +866,7 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     chainId: integerValue(input.chainId, "Root chain id"),
     ...(extensionRoute === undefined ? {} : { extensionRoute }),
     ...(grantRevocationProofs === undefined ? {} : { grantRevocationProofs }),
+    ...(managementOffer === undefined ? {} : { managementOffer }),
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),
     request: {
       purpose: "user_operation",

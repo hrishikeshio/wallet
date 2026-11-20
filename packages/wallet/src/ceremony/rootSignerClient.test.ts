@@ -1,7 +1,12 @@
 import { describe, expect, it, mock } from "bun:test"
 import type { Address, Hex } from "viem"
 import { encodeKernelCalls } from "../kernel/execution"
+import { createSliceStoreManagementPolicyDescriptor } from "../protocol/execution/commerce/policies"
 import {
+  getSliceWalletP256SignerId,
+  getWalletPermissionId,
+  type SliceWalletFrameSession,
+  type SliceWalletPermissionAuthorization,
   type SliceWalletProtocolValue,
   sliceWalletKernelAddresses
 } from "../protocol/index"
@@ -11,7 +16,11 @@ import type { SliceWalletRootSignatureRequest } from "../types"
 import { createSliceWalletCeremonyBroker } from "./broker"
 import type { openSliceWalletCeremonyChannel } from "./popup"
 import { parseSliceWalletCeremonyRootSignRequest } from "./protocol"
-import { createSliceWalletCeremonyRootSigner } from "./rootSignerClient"
+import {
+  createSliceWalletCeremonyRootSigner,
+  readSliceWalletManagementOfferAuthorization,
+  SliceWalletManagementOfferAcceptedError
+} from "./rootSignerClient"
 import { createRootSurfaceCache } from "./rootSurface"
 
 const account = "0x7100000000000000000000000000000000000001" as Address
@@ -982,5 +991,221 @@ describe("root signer with a warm dialog", () => {
     await host.ready(host.popup)
     await expect(popupResult).resolves.toBe(signature)
     expect(take).not.toHaveBeenCalled()
+  })
+
+  /** A store-management key the app's signer frame holds pending, on Base. */
+  const managementSession = (publicKey: Hex): SliceWalletFrameSession => {
+    const policy = createSliceStoreManagementPolicyDescriptor({
+      account,
+      chainId: 8453,
+      expiresAt: 1_800_003_600,
+      startsAt: 1_800_000_000
+    })
+    const signerId = getSliceWalletP256SignerId(publicKey)
+    return {
+      account,
+      chainId: 8453,
+      expiresAt: 1_800_003_600,
+      grantKind: "management",
+      permissionId: getWalletPermissionId(policy, signerId),
+      policy,
+      publicKey,
+      signerId
+    }
+  }
+  const offered = managementSession(`0x04${"44".repeat(64)}`)
+  /** Slice ID's authorization of `session` for the host page. */
+  const managementAuthorization = (
+    session: SliceWalletFrameSession
+  ): SliceWalletPermissionAuthorization => ({
+    accountIndex: 0,
+    appOrigin: "https://shop.slice.so",
+    enableNonce: "0",
+    enableSignature: `0x${"55".repeat(65)}`,
+    executionGrant: {
+      expiresAt: session.expiresAt,
+      nonce: `0x${"66".repeat(32)}`,
+      scopes: ["store_management"],
+      signerProof: `0x${"77".repeat(64)}`
+    },
+    rootCredential: {
+      credentialIdHash: `0x${"88".repeat(32)}`,
+      publicKey: `0x04${"99".repeat(64)}`
+    },
+    session
+  })
+  /** Slice ID enables the offered key: it answers with `authorization`. */
+  const enableOffered =
+    (authorization: SliceWalletPermissionAuthorization) =>
+    (port: MessagePort, value: SliceWalletProtocolValue) => {
+      if (
+        (value as { type?: string }).type !== "slice-wallet:root-sign-request"
+      )
+        return
+      port.postMessage({
+        authorization,
+        nonce: parseSliceWalletCeremonyRootSignRequest(value).nonce,
+        type: "slice-wallet:ceremony-authorization",
+        version: 1
+      } as SliceWalletProtocolValue)
+    }
+
+  it("offers the frame's pending key and, once Slice ID enables it, throws its authorization in place of a signature", async () => {
+    const host = createHost()
+    const authorization = managementAuthorization(offered)
+    const warm = createWarmDialog(host, enableOffered(authorization))
+    try {
+      warm.cache.warm(warm.input)
+      const readManagementOffer = mock(() => offered)
+      const rootSigner = createSliceWalletCeremonyRootSigner({
+        account,
+        ceremonyBroker: createSliceWalletCeremonyBroker(),
+        ceremonyMode: "iframe",
+        chainId: 8453,
+        document: host.document,
+        readManagementOffer,
+        surfaceCache: warm.cache,
+        window: host.window
+      })
+      const error = await rootSigner(
+        expectedHash,
+        "user_operation",
+        userOperationRequest
+      ).then(
+        () => null,
+        (caught: Error) => caught
+      )
+      expect(error).toBeInstanceOf(SliceWalletManagementOfferAcceptedError)
+      expect(readSliceWalletManagementOfferAuthorization(error)).toEqual(
+        authorization
+      )
+      expect(readManagementOffer).toHaveBeenCalledTimes(1)
+      expect(readManagementOffer).toHaveBeenCalledWith(userOperationRequest)
+      expect(
+        parseSliceWalletCeremonyRootSignRequest(
+          warm.received[1] as SliceWalletProtocolValue
+        ).managementOffer
+      ).toEqual({ permissionId: offered.permissionId })
+    } finally {
+      warm.cache.destroy()
+      warm.ports.port1.close()
+      warm.ports.port2.close()
+    }
+  })
+
+  it("takes the signature when Slice ID signs without enabling the offered key", async () => {
+    const host = createHost()
+    const warm = createWarmDialog(host, answerRequest)
+    try {
+      warm.cache.warm(warm.input)
+      const rootSigner = createSliceWalletCeremonyRootSigner({
+        account,
+        ceremonyBroker: createSliceWalletCeremonyBroker(),
+        ceremonyMode: "iframe",
+        chainId: 8453,
+        document: host.document,
+        readManagementOffer: () => offered,
+        surfaceCache: warm.cache,
+        window: host.window
+      })
+      await expect(
+        rootSigner(expectedHash, "user_operation", userOperationRequest)
+      ).resolves.toBe(signature)
+    } finally {
+      warm.cache.destroy()
+      warm.ports.port1.close()
+      warm.ports.port2.close()
+    }
+  })
+
+  it.each([
+    [
+      "another key's authorization",
+      (): SliceWalletFrameSession | null => offered,
+      managementAuthorization(managementSession(`0x04${"45".repeat(64)}`)),
+      "Slice Wallet root ceremony returned an invalid authorization."
+    ],
+    [
+      "the offered key's authorization for another site",
+      (): SliceWalletFrameSession | null => offered,
+      {
+        ...managementAuthorization(offered),
+        appOrigin: "https://other.example"
+      },
+      "Slice Wallet root ceremony returned an invalid authorization."
+    ],
+    [
+      "an authorization where no key was offered",
+      (): SliceWalletFrameSession | null => null,
+      managementAuthorization(offered),
+      "Root signature response is invalid."
+    ]
+  ] as const)(
+    "refuses %s",
+    async (_case, readManagementOffer, authorization, message) => {
+      const host = createHost()
+      const warm = createWarmDialog(host, enableOffered(authorization))
+      try {
+        warm.cache.warm(warm.input)
+        const rootSigner = createSliceWalletCeremonyRootSigner({
+          account,
+          ceremonyBroker: createSliceWalletCeremonyBroker(),
+          ceremonyMode: "iframe",
+          chainId: 8453,
+          document: host.document,
+          readManagementOffer,
+          surfaceCache: warm.cache,
+          window: host.window
+        })
+        const error = await rootSigner(
+          expectedHash,
+          "user_operation",
+          userOperationRequest
+        ).then(
+          () => null,
+          (caught: Error) => caught
+        )
+        expect(error?.message).toBe(message)
+        expect(readSliceWalletManagementOfferAuthorization(error)).toBeNull()
+      } finally {
+        warm.cache.destroy()
+        warm.ports.port1.close()
+        warm.ports.port2.close()
+      }
+    }
+  )
+})
+
+describe("accepted store-management offers", () => {
+  it("reads the authorization through any depth of causes, and nothing else", () => {
+    const authorization = {
+      accountIndex: 0,
+      appOrigin: "https://shop.slice.so",
+      enableNonce: "0",
+      enableSignature: "0x",
+      installUserOperationHash: `0x${"12".repeat(32)}`,
+      rootCredential: {
+        credentialIdHash: `0x${"88".repeat(32)}`,
+        publicKey: `0x04${"99".repeat(64)}`
+      },
+      session: {} as SliceWalletFrameSession
+    } satisfies SliceWalletPermissionAuthorization
+    const accepted = new SliceWalletManagementOfferAcceptedError({
+      authorization
+    })
+    expect(readSliceWalletManagementOfferAuthorization(accepted)).toBe(
+      authorization
+    )
+    expect(
+      readSliceWalletManagementOfferAuthorization(
+        new Error("User operation failed.", {
+          cause: new Error("Signing failed.", { cause: accepted })
+        })
+      )
+    ).toBe(authorization)
+    expect(
+      readSliceWalletManagementOfferAuthorization(new Error("Rejected."))
+    ).toBeNull()
+    expect(readSliceWalletManagementOfferAuthorization("Rejected.")).toBeNull()
   })
 })

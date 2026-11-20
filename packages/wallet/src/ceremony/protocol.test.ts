@@ -610,6 +610,52 @@ describe("wallet ceremony protocol parser", () => {
     ).toThrow("unknown field")
   })
 
+  it("takes a store-management offer on an app's operation alone, by its four-byte permission id", () => {
+    const request = {
+      account,
+      chainId: 8453,
+      managementOffer: { permissionId: "0xa1b2c3d4" },
+      nonce,
+      request: {
+        purpose: "user_operation",
+        userOperation: {
+          callData: "0x1234",
+          callGasLimit: 1n,
+          maxFeePerGas: 2n,
+          maxPriorityFeePerGas: 1n,
+          nonce: 3n,
+          preVerificationGas: 4n,
+          sender: account,
+          verificationGasLimit: 5n
+        }
+      },
+      type: "slice-wallet:root-sign-request",
+      version: 1
+    } as const satisfies SliceWalletProtocolValue
+
+    expect(
+      parseSliceWalletCeremonyRootSignRequest(request).managementOffer
+    ).toEqual({ permissionId: "0xa1b2c3d4" })
+    expect(() =>
+      parseSliceWalletCeremonyRootSignRequest({
+        ...request,
+        surface: "checkout_frame"
+      })
+    ).toThrow("Only an app's operation carries a management offer")
+    expect(() =>
+      parseSliceWalletCeremonyRootSignRequest({
+        ...request,
+        managementOffer: { permissionId: "0xa1b2" }
+      })
+    ).toThrow()
+    expect(() =>
+      parseSliceWalletCeremonyRootSignRequest({
+        ...request,
+        managementOffer: { permissionId: "0xa1b2c3d4", policy: "0x" }
+      })
+    ).toThrow("unknown field")
+  })
+
   it("accepts complete root requests and rejects parent-provided digests", () => {
     const request = {
       account,

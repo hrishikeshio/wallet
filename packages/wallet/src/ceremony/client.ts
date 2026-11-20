@@ -117,7 +117,11 @@ const getBatchCeremonyPath = (sessions: readonly SliceWalletFrameSession[]) => {
   })}`
 }
 
-const isMatchingAuthorization = (
+/**
+ * Whether a ceremony's authorization enables exactly `expected`, the session
+ * this app's signer frame holds, for this app's origin.
+ */
+export const isMatchingAuthorization = (
   authorization: SliceWalletPermissionAuthorization,
   expected: SliceWalletFrameSession,
   appOrigin: string

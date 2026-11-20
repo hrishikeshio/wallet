@@ -1,9 +1,21 @@
 import { describe, expect, mock, spyOn, test } from "bun:test"
 import { type Address, numberToHex } from "viem"
+import {
+  entryPoint09Address,
+  type UserOperationReceipt
+} from "viem/account-abstraction"
 import { base, optimism } from "viem/chains"
 import * as chains from "../protocol/chains"
 import { sliceWalletKernelAddresses } from "../protocol/constants"
-import type { SliceWalletProtocolValue } from "../protocol/index"
+import { createSliceStoreManagementPolicyDescriptor } from "../protocol/execution/commerce/policies"
+import {
+  getSliceWalletP256SignerId,
+  getWalletPermissionId,
+  type SliceWalletFrameSession,
+  type SliceWalletPermissionAuthorization,
+  type SliceWalletProtocolValue,
+  type WalletCall
+} from "../protocol/index"
 import type {
   SliceWalletCeremonyExtensionInput,
   SliceWalletProviderValue
@@ -47,6 +59,55 @@ const config: SliceWalletProviderConfig = {
   defaultChainId: base.id,
   window: browserWindow
 }
+
+/** A store-management key the app's signer frame holds pending for `owner`. */
+const managementSession = (owner: Address): SliceWalletFrameSession => {
+  const policy = createSliceStoreManagementPolicyDescriptor({
+    account: owner,
+    chainId: base.id,
+    expiresAt: 1_800_003_600,
+    startsAt: 1_800_000_000
+  })
+  const publicKey = `0x04${"44".repeat(64)}` as const
+  const signerId = getSliceWalletP256SignerId(publicKey)
+  return {
+    account: owner,
+    chainId: base.id,
+    expiresAt: 1_800_003_600,
+    grantKind: "management",
+    permissionId: getWalletPermissionId(policy, signerId),
+    policy,
+    publicKey,
+    signerId
+  }
+}
+
+const userOperationReceipt = {
+  actualGasCost: 21_000n,
+  actualGasUsed: 21_000n,
+  entryPoint: entryPoint09Address,
+  logs: [],
+  nonce: 3n,
+  receipt: {
+    blockHash: `0x${"ef".repeat(32)}`,
+    blockNumber: 12n,
+    contractAddress: null,
+    cumulativeGasUsed: 21_000n,
+    effectiveGasPrice: 1n,
+    from: account,
+    gasUsed: 21_000n,
+    logs: [],
+    logsBloom: "0x",
+    status: "success",
+    to: account,
+    transactionHash,
+    transactionIndex: 0,
+    type: "eip1559"
+  },
+  sender: account,
+  success: true,
+  userOpHash: userOperationHash
+} satisfies UserOperationReceipt
 
 const publicGrant = {
   account,
@@ -99,6 +160,15 @@ const createRuntime = () => {
     id: requestedId ?? "generated-id",
     userOperationHash
   }))
+  const sendCallsOrAuthorizeManagement = mock(
+    async (
+      _calls: readonly WalletCall[],
+      _chainId: number,
+      _management?: SliceWalletFrameSession
+    ): ReturnType<ProviderRuntime["sendCallsOrAuthorizeManagement"]> => ({
+      receipt: userOperationReceipt
+    })
+  )
   const runtime = {
     get chainId() {
       return chainId
@@ -136,6 +206,7 @@ const createRuntime = () => {
     subscribePendingCeremony: mock(() => () => undefined),
     rotateGrant,
     sendCalls,
+    sendCallsOrAuthorizeManagement,
     signMessage: mock(async () => userOperationHash),
     signTypedData: mock(async () => userOperationHash),
     supportedChainIds: [base.id, optimism.id],
@@ -166,6 +237,7 @@ const createRuntime = () => {
     requestExtension,
     rotateGrant,
     sendCalls,
+    sendCallsOrAuthorizeManagement,
     runtime,
     /** What the next connection stores as the account's name. */
     setAccountName: (name: string | null) => {
@@ -799,6 +871,100 @@ describe("Slice Wallet provider dispatch", () => {
       )
     }
     expect(sendCalls).not.toHaveBeenCalled()
+  })
+
+  test("sends calls with the account's store-management key offered, returning the receipt or the key's authorization", async () => {
+    const { provider, sendCallsOrAuthorizeManagement } = createProvider()
+    const management = managementSession(account)
+    const calls = [{ data: "0x1234", to: recipient, value: 0n }] as const
+
+    await expect(
+      provider.sendCallsOrAuthorizeManagement?.({
+        calls,
+        chainId: base.id,
+        management
+      })
+    ).resolves.toEqual({ receipt: userOperationReceipt })
+    expect(sendCallsOrAuthorizeManagement).toHaveBeenCalledWith(
+      calls,
+      base.id,
+      management
+    )
+
+    // Slice ID enabled the key in place of the operation: its authorization
+    // comes back, and the provider sent nothing itself.
+    const authorization = {
+      accountIndex: 0,
+      appOrigin: "https://portable.example",
+      enableNonce: "0",
+      enableSignature: "0x",
+      installUserOperationHash: userOperationHash,
+      rootCredential: {
+        credentialIdHash: `0x${"22".repeat(32)}`,
+        publicKey: `0x04${"33".repeat(64)}`
+      },
+      session: management
+    } satisfies SliceWalletPermissionAuthorization
+    sendCallsOrAuthorizeManagement.mockImplementationOnce(async () => ({
+      authorization
+    }))
+    await expect(
+      provider.sendCallsOrAuthorizeManagement?.({ calls, chainId: base.id })
+    ).resolves.toEqual({ authorization })
+    expect(sendCallsOrAuthorizeManagement).toHaveBeenLastCalledWith(
+      calls,
+      base.id,
+      undefined
+    )
+  })
+
+  test("refuses an offer's calls as wallet_sendCalls would, and a key that isn't the account's on their chain", async () => {
+    const { provider, sendCallsOrAuthorizeManagement } = createProvider()
+    const management = managementSession(account)
+    const calls = [{ to: recipient }] as const
+    const send = (
+      input: Parameters<
+        NonNullable<typeof provider.sendCallsOrAuthorizeManagement>
+      >[0]
+    ) => provider.sendCallsOrAuthorizeManagement?.(input)
+
+    await expect(
+      send({ calls: [], chainId: base.id, management })
+    ).rejects.toMatchObject({ code: -32602 })
+    await expect(
+      send({ calls: [{ to: account }], chainId: base.id, management })
+    ).rejects.toMatchObject({ code: 4100 })
+    await expect(
+      send({ calls, chainId: 137, management })
+    ).rejects.toMatchObject({ code: 5710 })
+    // Another chain's, another account's, or a key the frame can't hold.
+    await expect(
+      send({ calls, chainId: optimism.id, management })
+    ).rejects.toMatchObject({ code: -32602 })
+    await expect(
+      send({
+        calls,
+        chainId: base.id,
+        management: managementSession(recipient)
+      })
+    ).rejects.toMatchObject({ code: -32602 })
+    await expect(
+      send({
+        calls,
+        chainId: base.id,
+        management: { ...management, permissionId: "0x00000000" }
+      })
+    ).rejects.toMatchObject({
+      code: -32602,
+      message: "The management session is invalid."
+    })
+    expect(sendCallsOrAuthorizeManagement).not.toHaveBeenCalled()
+
+    await request(provider, "wallet_disconnect")
+    await expect(
+      send({ calls, chainId: base.id, management })
+    ).rejects.toMatchObject({ code: 4100 })
+    expect(sendCallsOrAuthorizeManagement).not.toHaveBeenCalled()
   })
 
   test("signs a message only from hex of whole bytes", async () => {

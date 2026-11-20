@@ -1,5 +1,11 @@
 import type { Address, Hex, Transport } from "viem"
-import type { SliceWalletProtocolValue } from "../protocol/index"
+import type { UserOperationReceipt } from "viem/account-abstraction"
+import type {
+  SliceWalletFrameSession,
+  SliceWalletPermissionAuthorization,
+  SliceWalletProtocolValue,
+  WalletCall
+} from "../protocol/index"
 import type {
   CreateSliceWalletCeremonyRootSignerParameters,
   SliceWalletCeremonyMode
@@ -89,6 +95,23 @@ export type SliceWalletEip1193Provider = {
   requestExtension: (
     extension: SliceWalletCeremonyExtensionInput
   ) => Promise<SliceWalletProtocolValue>
+  /**
+   * Sends calls as `wallet_sendCalls` does without a paymaster of the app's
+   * own, and waits for their receipt. `management`, the store-management
+   * key the app's signer frame holds pending, is offered with them should
+   * they go to the passkey: when Slice ID enables the key with that same
+   * approval, nothing is sent and the key's authorization returns instead,
+   * for the app to register and send the calls with. Only the SDK provider
+   * has it.
+   */
+  sendCallsOrAuthorizeManagement?: (input: {
+    calls: readonly WalletCall[]
+    chainId: number
+    management?: SliceWalletFrameSession
+  }) => Promise<
+    | { authorization: SliceWalletPermissionAuthorization }
+    | { receipt: UserOperationReceipt }
+  >
   subscribePendingCeremony: (
     listener: (pending: SliceWalletPendingCeremony | null) => void
   ) => () => void

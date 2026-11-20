@@ -2,6 +2,10 @@ import { type Address, type Hex, isAddressEqual } from "viem"
 import { readSliceWalletGrantRevocation } from "../appAccountCalls"
 import { decodeSliceWalletRootUserOperationCalls } from "../protocol/calls"
 import type {
+  SliceWalletPermissionAuthorization,
+  SliceWalletProtocolValue
+} from "../protocol/index"
+import type {
   CreateSliceWalletCeremonyRootSignerParameters,
   SliceWalletCeremonyRootSignRequest,
   SliceWalletExtensionRoute,
@@ -14,6 +18,7 @@ import {
   requireSliceWalletPopupGesture,
   SliceWalletUserGestureRequiredError
 } from "./broker"
+import { isMatchingAuthorization } from "./client"
 import {
   createSliceWalletCeremonyNonce,
   openSliceWalletCeremonyChannel,
@@ -22,9 +27,60 @@ import {
   waitForSliceWalletCeremonyMessage
 } from "./popup"
 import {
+  parseSliceWalletCeremonyResponse,
   parseSliceWalletCeremonyRevealMessage,
   parseSliceWalletCeremonyRootResponse
 } from "./protocol"
+
+/**
+ * Slice ID enabled the store-management key offered with a root operation in
+ * place of signing it: nothing was signed or sent, and `authorization` is the
+ * key's, for the app to register.
+ */
+export class SliceWalletManagementOfferAcceptedError extends Error {
+  readonly authorization: SliceWalletPermissionAuthorization
+
+  constructor({
+    authorization
+  }: {
+    authorization: SliceWalletPermissionAuthorization
+  }) {
+    super(
+      "Slice ID enabled store management in place of signing the operation."
+    )
+    this.name = "SliceWalletManagementOfferAcceptedError"
+    this.authorization = authorization
+  }
+}
+
+type ErrorWithCause = Error & { cause: Error }
+
+const hasErrorCause = (error: Error): error is ErrorWithCause =>
+  "cause" in error && error.cause instanceof Error
+
+/**
+ * The authorization of an accepted store-management offer, at any depth of
+ * an error's causes, or null when the error is not one.
+ */
+export const readSliceWalletManagementOfferAuthorization = <Value>(
+  error: Value
+): SliceWalletPermissionAuthorization | null => {
+  const seen = new Set<Error>()
+  let current: Error | null = error instanceof Error ? error : null
+  while (current !== null && !seen.has(current)) {
+    seen.add(current)
+    if (current instanceof SliceWalletManagementOfferAcceptedError)
+      return current.authorization
+    current = hasErrorCause(current) ? current.cause : null
+  }
+  return null
+}
+
+const isAuthorizationMessage = (value: SliceWalletProtocolValue) =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Reflect.get(value, "type") === "slice-wallet:ceremony-authorization"
 
 /**
  * The app grants a root user operation revokes, with the call data their
@@ -63,6 +119,7 @@ export const createSliceWalletCeremonyRootSigner =
     document,
     inlineMount,
     prepareRequest,
+    readManagementOffer,
     signGrantRevocationProofs,
     surfaceCache,
     timeoutMs = 5 * 60_000,
@@ -108,6 +165,12 @@ export const createSliceWalletCeremonyRootSigner =
         )
       grantRevocationProofs = await signGrantRevocationProofs(revocation)
     }
+    // The store-management key offered with this operation, read once: a
+    // popup continuation or a restart offers the same one.
+    const managementOffer =
+      request.purpose === "user_operation" && inlineMount === undefined
+        ? (readManagementOffer?.(request) ?? null)
+        : null
     // The first attempt's nonce, which a popup continuation or a restart
     // keeps unless it takes a warm document bound to its own.
     let nonce: Hex | undefined
@@ -155,6 +218,11 @@ export const createSliceWalletCeremonyRootSigner =
         ...(grantRevocationProofs === undefined
           ? {}
           : { grantRevocationProofs }),
+        ...(managementOffer === null
+          ? {}
+          : {
+              managementOffer: { permissionId: managementOffer.permissionId }
+            }),
         nonce,
         request,
         type: "slice-wallet:root-sign-request",
@@ -199,7 +267,12 @@ export const createSliceWalletCeremonyRootSigner =
           surface.reveal()
           return true
         },
-        parse: parseSliceWalletCeremonyRootResponse,
+        // With an offer, Slice ID answers either with the signature or, the
+        // key enabled in its place, with the key's authorization.
+        parse: (value) =>
+          managementOffer !== null && isAuthorizationMessage(value)
+            ? parseSliceWalletCeremonyResponse(value)
+            : parseSliceWalletCeremonyRootResponse(value),
         port,
         surface,
         timeoutMs
@@ -212,6 +285,26 @@ export const createSliceWalletCeremonyRootSigner =
       }
       if (response.type === "slice-wallet:popup-required") {
         throw new SliceWalletUserGestureRequiredError(response.reason)
+      }
+      if (response.type === "slice-wallet:ceremony-authorizations") {
+        throw new Error("Root signature response is invalid.")
+      }
+      if (response.type === "slice-wallet:ceremony-authorization") {
+        if (
+          managementOffer === null ||
+          !isMatchingAuthorization(
+            response.authorization,
+            managementOffer,
+            window.location.origin
+          )
+        ) {
+          throw new Error(
+            "Slice Wallet root ceremony returned an invalid authorization."
+          )
+        }
+        throw new SliceWalletManagementOfferAcceptedError({
+          authorization: response.authorization
+        })
       }
       if (response.hash.toLowerCase() !== expectedHash.toLowerCase()) {
         throw new Error(

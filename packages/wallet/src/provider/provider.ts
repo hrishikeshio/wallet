@@ -1,7 +1,16 @@
-import { type Address, type Hex, isAddress, isHex, numberToHex } from "viem"
+import {
+  type Address,
+  type Hex,
+  isAddress,
+  isAddressEqual,
+  isHex,
+  numberToHex
+} from "viem"
+import { parseSliceWalletFrameSession } from "../ceremony/protocol"
 import { isWholeByteHex, isWholeByteTypedData } from "../ceremony/validation"
 import {
   getSliceWalletChainPolicy,
+  type SliceWalletFrameSession,
   type SliceWalletProtocolValue
 } from "../protocol/index"
 import type {
@@ -375,6 +384,39 @@ const assertAccountParam = (
   }
 }
 
+/**
+ * The store-management key an app offers with its calls, read as the
+ * connected account's on the calls' chain, or refused.
+ */
+const parseManagementOffer = ({
+  account,
+  chainId,
+  management
+}: {
+  account: Address
+  chainId: number
+  management: SliceWalletFrameSession
+}) => {
+  let session: SliceWalletFrameSession
+  try {
+    session = parseSliceWalletFrameSession(
+      management as SliceWalletProtocolValue
+    )
+  } catch {
+    throw invalidProviderRequest("The management session is invalid.")
+  }
+  if (
+    session.grantKind !== "management" ||
+    session.chainId !== chainId ||
+    !isAddressEqual(session.account, account)
+  ) {
+    throw invalidProviderRequest(
+      "The management session must be the connected account's store-management key on the calls' chain."
+    )
+  }
+  return session
+}
+
 export const createSliceWalletProviderInternal = (
   config: SliceWalletProviderConfig,
   {
@@ -510,6 +552,32 @@ export const createSliceWalletProviderInternal = (
 
   const subscribePendingCeremony: SliceWalletEip1193Provider["subscribePendingCeremony"] =
     (listener) => runtime.subscribePendingCeremony(listener)
+
+  const sendCallsOrAuthorizeManagement: NonNullable<
+    SliceWalletEip1193Provider["sendCallsOrAuthorizeManagement"]
+  > = async ({ calls, chainId, management }) => {
+    // What `wallet_sendCalls` checks of the same calls.
+    const account = await getConnectedAccount(runtime)
+    if (calls.length === 0 || calls.length > 64) {
+      throw invalidProviderRequest(
+        "Wallet calls must contain between 1 and 64 calls."
+      )
+    }
+    assertSliceWalletAppCallTargets({ account, calls })
+    if (!runtime.supportedChainIds.includes(chainId)) {
+      throw new SliceWalletProviderRpcError(
+        5710,
+        "Requested chain is unsupported."
+      )
+    }
+    return runtime.sendCallsOrAuthorizeManagement(
+      calls,
+      chainId,
+      management === undefined
+        ? undefined
+        : parseManagementOffer({ account, chainId, management })
+    )
+  }
 
   const request = async ({
     method,
@@ -837,6 +905,7 @@ export const createSliceWalletProviderInternal = (
     subscribeActivePopup: (listener) => runtime.subscribeActivePopup(listener),
     request,
     requestExtension,
+    sendCallsOrAuthorizeManagement,
     subscribePendingCeremony,
     switchAccount
   }

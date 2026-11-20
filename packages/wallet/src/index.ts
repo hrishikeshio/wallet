@@ -9,7 +9,11 @@ export * from "./ceremony/accountSurface"
 export * from "./ceremony/broker"
 export * from "./ceremony/checkoutClient"
 export * from "./ceremony/checkoutProtocol"
-export * from "./ceremony/client"
+export {
+  assertSliceWalletBatchSessions,
+  authorizeSliceWalletSession,
+  authorizeSliceWalletSessions
+} from "./ceremony/client"
 export * from "./ceremony/deviceClient"
 export * from "./ceremony/deviceProtocol"
 export * from "./ceremony/popup"
