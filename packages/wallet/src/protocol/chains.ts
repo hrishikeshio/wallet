@@ -394,7 +394,7 @@ const deployments = [
     authorityAdmission: {
       checkout: true,
       generic: true,
-      management: false
+      management: true
     },
     chain: {
       contracts: {
@@ -489,7 +489,8 @@ const deployments = [
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       timelockPolicy:
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
-      slicerRegistryHook: null,
+      slicerRegistryHook:
+        "0x818d1d754e2505d283042c81a5b8dd7698ba12c9a957667ec53767b8163e4758",
       weightedValidator:
         "0xfe47d0c8a376209f4f3fa273ca8335ccc85281b4b4417fcceb1d242489947404",
       weightedSigner:

@@ -149,7 +149,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 26445958
+        "verifiedAtBlock": 26456946
       }
     },
     "10": {
@@ -205,7 +205,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 159727203
+        "verifiedAtBlock": 159793331
       }
     },
     "8453": {
@@ -225,7 +225,7 @@
         "p256Verifier": "0x3cd725b6ba67b40b7979190c41a015e82cf21e098eb61832ba623f8538bab7fc",
         "soladyP256Verifier": "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
         "timelockPolicy": "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
-        "slicerRegistryHook": null,
+        "slicerRegistryHook": "0x818d1d754e2505d283042c81a5b8dd7698ba12c9a957667ec53767b8163e4758",
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
         "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e",
         "weightedValidator": "0xfe47d0c8a376209f4f3fa273ca8335ccc85281b4b4417fcceb1d242489947404",
@@ -261,7 +261,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 59314273
+        "verifiedAtBlock": 59975454
       }
     },
     "42161": {
@@ -317,7 +317,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 525487159
+        "verifiedAtBlock": 525955714
       }
     }
   },
