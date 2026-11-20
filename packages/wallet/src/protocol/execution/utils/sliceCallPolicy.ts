@@ -675,8 +675,8 @@ export const getSliceCheckoutSpendIntentFromCalls = (
       if (approval.functionName !== "approve") return null
       const [spender, amount] = approval.args
       const token = approvalCall.target
-      // A zero approval is a token the buy names but pays nothing in: it caps
-      // that token's spend at zero.
+      // A zero approval caps a token the order pays nothing in, where a site
+      // found an allowance left to Slice Products.
       if (
         !isAddressEqual(spender, productsModuleAddress) ||
         (previousToken !== undefined &&
@@ -731,7 +731,9 @@ export const getSliceCheckoutSpendIntentFromCalls = (
     purchases: []
   }
 
+  // The tokens the order names, and those a payment sends an amount of.
   const usedCurrencies = new Set<string>()
+  const paidCurrencies = new Set<string>()
   for (const payment of paymentParams) {
     intent.payments.push({
       amount: payment.amount,
@@ -741,6 +743,8 @@ export const getSliceCheckoutSpendIntentFromCalls = (
     })
     if (!isAddressEqual(payment.currency, zeroAddress)) {
       usedCurrencies.add(payment.currency.toLowerCase())
+      if (payment.amount > 0n)
+        paidCurrencies.add(payment.currency.toLowerCase())
     }
   }
 
@@ -766,12 +770,17 @@ export const getSliceCheckoutSpendIntentFromCalls = (
     }
   }
 
+  // Every approval names a token the order uses, and every token a payment
+  // sends carries one. A product line's token carries one where it has a
+  // price, which whoever prices the order checks. One the order pays nothing
+  // in needs none: Slice's checkout approves and buys in one operation, so it
+  // leaves no allowance for the line to spend.
   const approvedCurrencies = new Set(
     intent.approvals.map(({ currency }) => currency.toLowerCase())
   )
   if (
-    approvedCurrencies.size !== usedCurrencies.size ||
-    [...usedCurrencies].some((currency) => !approvedCurrencies.has(currency))
+    [...approvedCurrencies].some((currency) => !usedCurrencies.has(currency)) ||
+    [...paidCurrencies].some((currency) => !approvedCurrencies.has(currency))
   ) {
     return null
   }

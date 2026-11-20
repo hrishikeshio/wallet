@@ -158,7 +158,7 @@ describe("checkout allowance envelope", () => {
     })
   }
 
-  it("recognizes a free order in a token by its zero approval, which a checkout key signs", () => {
+  it("recognizes a free order in a token with or without a zero approval", () => {
     const calls = [
       {
         data: encodeFunctionData({
@@ -199,10 +199,16 @@ describe("checkout allowance envelope", () => {
       functionName: "buy",
       nativeValue: 0n
     })
-    // Without it an allowance the account already gave could pay.
+    // Slice's checkout leaves no allowance to cap: the line names the token
+    // and approves nothing in it.
     expect(
       getSliceCheckoutSpendIntent(calls.slice(1), base.id, buyer)
+    ).toMatchObject({ approvals: [], functionName: "buy", nativeValue: 0n })
+    // A payment that sends the token still needs its approval.
+    expect(
+      getSliceCheckoutSpendIntent([checkoutCall], base.id, buyer)
     ).toBeNull()
+    // A checkout key signs the cap a site adds where it found one left.
     expect(() => assertSliceCheckoutCalls(calls, policy)).not.toThrow()
     // A key made before approves positive amounts only: the passkey pays.
     const positiveOnly = {
