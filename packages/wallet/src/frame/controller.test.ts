@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import { type Address, type Hex, hexToBytes } from "viem"
 import { getSliceWalletGrantRevocationProofMessage } from "../appAccountCalls"
+import {
+  getSliceWalletPermissionUnavailableReason,
+  SliceWalletCheckoutKeyBusyError
+} from "../execution/utils/slicePermissionErrors"
 import { generateSliceWalletP256KeyPair } from "../p256"
 import {
   createSliceCheckoutPolicyDescriptor,
@@ -2163,13 +2167,18 @@ describe("isolated signer-frame controller", () => {
         },
         walletPermissionId: "wallet-permission-1"
       })
-      expect(await trusted.request(coSignRequest("again", 5n))).toMatchObject({
-        error: {
-          message:
-            "This checkout key's last payment is still pending. Pay with your passkey."
-        },
+      const again = await trusted.request(coSignRequest("again", 5n))
+      expect(again).toMatchObject({
+        error: { message: new SliceWalletCheckoutKeyBusyError().message },
         id: "again"
       })
+      // The page reads the refusal as the key being busy, and pays with the
+      // passkey instead.
+      if (again === null || !("error" in again))
+        throw new Error("Expected the frame to refuse the payment.")
+      expect(
+        getSliceWalletPermissionUnavailableReason(again.error.message)
+      ).toBe("busy")
       // The chain moved past it: the next nonce signs, and is journaled.
       expect(await trusted.request(coSignRequest("next", 6n))).toMatchObject({
         id: "next",

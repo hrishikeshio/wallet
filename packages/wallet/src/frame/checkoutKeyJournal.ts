@@ -1,4 +1,5 @@
 import { createSliceWalletCheckoutSigner } from "../checkoutSigning"
+import { SliceWalletCheckoutKeyBusyError } from "../execution/utils/slicePermissionErrors"
 import type { SliceWalletFrameSessionKey } from "../protocol/index"
 import type {
   SliceWalletCheckoutSigner,
@@ -35,7 +36,8 @@ const isSliceWalletCheckoutKeyNonceOpen = ({
 /**
  * The checkout signer of a stored key that journals what it co-signs: each
  * payment is written on the key's record before its proof leaves, and a
- * nonce its last payment can still take is refused. The signer frame and
+ * nonce its last payment can still take is refused
+ * (`SliceWalletCheckoutKeyBusyError`): the passkey pays that one. The signer frame and
  * Slice ID's own documents sign through it, so the journal moves with the
  * key.
  */
@@ -81,9 +83,7 @@ export const createSliceWalletStoredCheckoutSigner = ({
           now: now()
         })
       )
-        throw new Error(
-          "This checkout key's last payment is still pending. Pay with your passkey."
-        )
+        throw new SliceWalletCheckoutKeyBusyError()
       const signed = await signer.signCoSignRequest(params)
       const journaled = await sessionStore.updateCheckoutKey(key, {
         checkoutKey: {

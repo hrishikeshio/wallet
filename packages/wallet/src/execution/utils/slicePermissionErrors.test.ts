@@ -4,6 +4,7 @@ import { getKernelPermissionValidationId } from "../../protocol/kernel/permissio
 import { SliceAccountClientExecutionError } from "./sliceAccountClient"
 import {
   getSliceWalletPermissionUnavailableReason,
+  SliceWalletCheckoutKeyBusyError,
   SliceWalletExecutionKeyRemovedError
 } from "./slicePermissionErrors"
 
@@ -58,6 +59,27 @@ describe("getSliceWalletPermissionUnavailableReason", () => {
     expect(getSliceWalletPermissionUnavailableReason(removedKey.message)).toBe(
       "revoked"
     )
+  })
+
+  it("recognizes a checkout key whose last payment is still pending", () => {
+    const busy = new SliceWalletCheckoutKeyBusyError()
+    expect(busy.code).toBe("checkout_key_busy")
+    expect(getSliceWalletPermissionUnavailableReason(busy)).toBe("busy")
+    // As the transport reports a signing refusal: before broadcast, with the
+    // frame's message, where the signer frame sent only that message.
+    expect(
+      getSliceWalletPermissionUnavailableReason(
+        new SliceAccountClientExecutionError(busy.message, {
+          cause: new Error(busy.message),
+          wasBroadcast: false
+        })
+      )
+    ).toBe("busy")
+    expect(
+      getSliceWalletPermissionUnavailableReason(
+        "This checkout key's last payment is still pending."
+      )
+    ).toBeNull()
   })
 
   it("recognizes expired Kernel permissions", () => {

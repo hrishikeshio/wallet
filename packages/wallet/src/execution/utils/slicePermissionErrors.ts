@@ -30,6 +30,25 @@ export class SliceWalletExecutionKeyRemovedError extends Error {
   }
 }
 
+/**
+ * The checkout key's last payment can still take this nonce: the chain
+ * hasn't moved past it and its co-signature hasn't expired, two minutes at
+ * most. Nothing was signed; the passkey pays this one.
+ */
+export class SliceWalletCheckoutKeyBusyError extends Error {
+  readonly code = "checkout_key_busy"
+
+  constructor() {
+    super(
+      "This checkout key's last payment is still pending (checkout_key_busy)."
+    )
+    this.name = "SliceWalletCheckoutKeyBusyError"
+  }
+}
+
+// Its code, carried in the message across the signer frame.
+const checkoutKeyBusyRejection = /\bcheckout_key_busy\b/
+
 // Kernel v4 InvalidVid(bytes21), with or without its validation id.
 const permissionRevokedRejection =
   /wallet_permission_not_found|invalid_wallet_permission|execution_key_removed|AA23 reverted:?\s+0x3ac16123(?:[0-9a-f]{64})?\b/i
@@ -72,5 +91,6 @@ export const getSliceWalletPermissionUnavailableReason = (
   if (permissionInstallRejection.test(message)) return "invalid" as const
   if (permissionValidationRejectionWithoutData.test(message))
     return "invalid" as const
+  if (checkoutKeyBusyRejection.test(message)) return "busy" as const
   return null
 }
