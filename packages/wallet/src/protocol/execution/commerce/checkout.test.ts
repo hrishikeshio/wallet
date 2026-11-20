@@ -4,7 +4,13 @@ import {
   getProductsModuleAddress,
   supportedSliceCheckoutChainIds
 } from "@slicekit/abi/deployments"
-import { type Address, encodeFunctionData, maxUint256, zeroAddress } from "viem"
+import {
+  type Address,
+  encodeFunctionData,
+  erc20Abi,
+  maxUint256,
+  zeroAddress
+} from "viem"
 import { base } from "viem/chains"
 import {
   assertSliceCheckoutCalls,
@@ -150,6 +156,55 @@ describe("checkout allowance envelope", () => {
       ).toBeNull()
     })
   }
+
+  it("recognizes a free order in a token by its zero approval, which no checkout key signs", () => {
+    const calls = [
+      {
+        data: encodeFunctionData({
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [productsModule, 0n]
+        }),
+        to: tokenA,
+        value: 0n
+      },
+      {
+        data: encodeFunctionData({
+          abi: productsModuleAbi,
+          functionName: "buy",
+          args: [
+            buyer,
+            [
+              {
+                currency: tokenA,
+                data: { actionData: [], pricingData: [] },
+                products: [{ productId: 7, quantity: 1, variantId: 0 }],
+                slicerId: 9n
+              }
+            ],
+            [],
+            zeroAddress,
+            zeroAddress,
+            []
+          ]
+        }),
+        to: productsModule,
+        value: 0n
+      }
+    ]
+    expect(getSliceCheckoutSpendIntent(calls, base.id, buyer)).toMatchObject({
+      approvals: [{ amount: 0n, currency: tokenA }],
+      buyer,
+      functionName: "buy",
+      nativeValue: 0n
+    })
+    // Without it an allowance the account already gave could pay.
+    expect(
+      getSliceCheckoutSpendIntent(calls.slice(1), base.id, buyer)
+    ).toBeNull()
+    // A checkout key approves only positive amounts: the passkey pays.
+    expect(() => assertSliceCheckoutCalls(calls, policy)).toThrow()
+  })
 
   it("rejects missing, reordered, or duplicate approvals", () => {
     const calls = buildSliceCheckoutAllowanceEnvelope({

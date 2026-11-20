@@ -675,8 +675,9 @@ export const getSliceCheckoutSpendIntentFromCalls = (
       if (approval.functionName !== "approve") return null
       const [spender, amount] = approval.args
       const token = approvalCall.target
+      // A zero approval is a token the buy names but pays nothing in: it caps
+      // that token's spend at zero.
       if (
-        amount === 0n ||
         !isAddressEqual(spender, productsModuleAddress) ||
         (previousToken !== undefined &&
           previousToken.toLowerCase() >= token.toLowerCase())
