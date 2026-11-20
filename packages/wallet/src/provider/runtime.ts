@@ -98,6 +98,7 @@ import {
   writeStoredSliceWalletGrant,
   writeStoredSliceWalletGrantRotation
 } from "./storage"
+import { sendAgainOnUsedNonce } from "./usedNonceResend"
 
 type RootAccount = Awaited<
   ReturnType<typeof createSliceWalletCeremonyKernelAccount>
@@ -649,6 +650,19 @@ const createSliceWalletChainRuntime = (
       ...(paymasterService === undefined ? {} : { paymasterService })
     })
 
+  const hasUserOperationReceipt = (hash: Hex) =>
+    receiptClient.getUserOperationReceipt({ hash }).then(
+      () => true,
+      (error) => {
+        if (
+          error instanceof Error &&
+          error.name === "UserOperationReceiptNotFoundError"
+        )
+          return false
+        throw error
+      }
+    )
+
   const waitForSuccessfulUserOperation = async (hash: Hex) => {
     const receipt = await receiptClient.waitForUserOperationReceipt({ hash })
     if (!receipt.success) {
@@ -904,13 +918,18 @@ const createSliceWalletChainRuntime = (
     paymasterService?: SliceWalletRequestPaymasterService
   ) => {
     const wallet = await requireActiveWallet()
+    const sendFrom = (account: SmartAccount) =>
+      sendAgainOnUsedNonce({
+        account,
+        chainId: config.chain.id,
+        hasReceipt: hasUserOperationReceipt,
+        send: (signer) =>
+          createAccountBundler(signer, paymasterService).sendUserOperation({
+            calls
+          })
+      })
     const sendWithRootAuthority = () =>
-      withRootAuthority(wallet, () =>
-        createAccountBundler(
-          wallet.rootAccount,
-          paymasterService
-        ).sendUserOperation({ calls })
-      )
+      withRootAuthority(wallet, () => sendFrom(wallet.rootAccount))
     const grant = await hydrateGrant()
     if (grant === null) return sendWithRootAuthority()
     try {
@@ -937,10 +956,7 @@ const createSliceWalletChainRuntime = (
       session: grant.session
     })
     try {
-      return await createAccountBundler(
-        permissionAccount,
-        paymasterService
-      ).sendUserOperation({ calls })
+      return await sendFrom(permissionAccount)
     } catch (error) {
       // Nothing was signed with a removed key: the passkey authorizes it instead.
       if (!isSliceWalletExecutionKeyRemovedError(error)) throw error

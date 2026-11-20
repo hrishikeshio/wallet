@@ -1,5 +1,6 @@
 import { BaseError, RpcRequestError } from "viem"
 import {
+  classifyAltoBundlerRetryReason,
   type SliceBundlerRetryReason,
   sliceBundlerRetryDataCode,
   sliceBundlerRetryRpcCode
@@ -56,5 +57,23 @@ export const isSliceBundlerAdmissionRejection = (error: unknown) => {
     rpcError !== null &&
     (bundlerAdmissionRejectionCodes.has(rpcError.code) ||
       getSliceBundlerRetryReason(error) !== null)
+  )
+}
+
+/**
+ * The bundler refused the operation because another operation at its nonce
+ * ran first (ERC-4337 `AA25`). Alto also answers `AA25` for an operation it
+ * still holds unmined at that nonce; that nonce isn't used yet.
+ */
+export const isSliceBundlerNonceUsedRejection = (error: unknown) => {
+  const rpcError = findRpcRequestError(error)
+  return (
+    rpcError !== null &&
+    bundlerAdmissionRejectionCodes.has(rpcError.code) &&
+    /\bAA25\b/.test(rpcError.details) &&
+    classifyAltoBundlerRetryReason({
+      code: rpcError.code,
+      message: rpcError.details
+    }) === null
   )
 }

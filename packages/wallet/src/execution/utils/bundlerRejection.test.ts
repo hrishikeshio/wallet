@@ -6,13 +6,14 @@ import {
 } from "../../protocol/execution"
 import {
   getSliceBundlerRetryReason,
-  isSliceBundlerAdmissionRejection
+  isSliceBundlerAdmissionRejection,
+  isSliceBundlerNonceUsedRejection
 } from "./bundlerRejection"
 
-const rpcError = (code: number, data?: unknown) =>
+const rpcError = (code: number, data?: unknown, message = "rejected") =>
   new RpcRequestError({
     body: {},
-    error: { code, data, message: "rejected" },
+    error: { code, data, message },
     url: "https://bundler.example"
   })
 const feeFloor = {
@@ -49,5 +50,34 @@ describe("Slice bundler rejection classification", () => {
     })
     expect(getSliceBundlerRetryReason(unpinned)).toBeNull()
     expect(isSliceBundlerAdmissionRejection(unpinned)).toBe(false)
+  })
+
+  it("finds a nonce another operation used, not one still in the mempool", () => {
+    const nonceUsed = "AA25 invalid account nonce"
+    expect(
+      isSliceBundlerNonceUsedRejection(rpcError(-32500, undefined, nonceUsed))
+    ).toBe(true)
+    expect(
+      isSliceBundlerNonceUsedRejection(rpcError(-32602, undefined, nonceUsed))
+    ).toBe(true)
+    // Alto holds another operation at the nonce, unmined: it isn't used.
+    expect(
+      isSliceBundlerNonceUsedRejection(
+        rpcError(
+          -32602,
+          undefined,
+          `${nonceUsed}: User operation already present in mempool, bump the gas price by minimum 10%`
+        )
+      )
+    ).toBe(false)
+    expect(
+      isSliceBundlerNonceUsedRejection(
+        rpcError(-32500, undefined, "AA23 reverted")
+      )
+    ).toBe(false)
+    expect(
+      isSliceBundlerNonceUsedRejection(rpcError(-32603, undefined, nonceUsed))
+    ).toBe(false)
+    expect(isSliceBundlerNonceUsedRejection(new Error(nonceUsed))).toBe(false)
   })
 })
