@@ -18,6 +18,11 @@ const bundlerAdmissionRejectionCodes = new Set([
   -32602, -32500, -32501, -32502, -32503, -32504, -32505, -32507, -32508
 ])
 
+/** Whether a JSON-RPC error code is an ERC-7769 admission refusal. */
+export const isSliceBundlerAdmissionRejectionCode = (
+  code: number | undefined
+) => code !== undefined && bundlerAdmissionRejectionCodes.has(code)
+
 /** The pinned Slice fee-admission marker the bundler proxy attaches to Alto v2 fee errors. */
 export const getSliceBundlerRetryReason = (
   error: unknown
@@ -55,7 +60,7 @@ export const isSliceBundlerAdmissionRejection = (error: unknown) => {
   const rpcError = findRpcRequestError(error)
   return (
     rpcError !== null &&
-    (bundlerAdmissionRejectionCodes.has(rpcError.code) ||
+    (isSliceBundlerAdmissionRejectionCode(rpcError.code) ||
       getSliceBundlerRetryReason(error) !== null)
   )
 }
@@ -69,7 +74,7 @@ export const isSliceBundlerNonceUsedRejection = (error: unknown) => {
   const rpcError = findRpcRequestError(error)
   return (
     rpcError !== null &&
-    bundlerAdmissionRejectionCodes.has(rpcError.code) &&
+    isSliceBundlerAdmissionRejectionCode(rpcError.code) &&
     /\bAA25\b/.test(rpcError.details) &&
     classifyAltoBundlerRetryReason({
       code: rpcError.code,
