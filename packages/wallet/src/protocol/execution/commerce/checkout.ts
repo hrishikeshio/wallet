@@ -29,8 +29,9 @@ export const buildSliceCheckoutAllowanceEnvelope = ({
   const productsModuleAddress = getProductsModuleAddress(chainId)
   const totals = new Map<string, SliceCheckoutAllowanceTotal>()
   for (const total of tokenTotals) {
-    if (!isAddress(total.currency) || total.amount <= 0n) {
-      throw new Error("Checkout token totals must be positive.")
+    // A zero total approves 0: it caps a token the order pays nothing in.
+    if (!isAddress(total.currency) || total.amount < 0n) {
+      throw new Error("Checkout token totals can't be negative.")
     }
     const key = total.currency.toLowerCase()
     const existing = totals.get(key)

@@ -111,13 +111,22 @@ const uniqueAddresses = (values: readonly Address[]) => [
 /** The most token contracts a checkout key's approvals may name. */
 export const maximumSliceCheckoutTokenAddresses = 16
 
-export const createSliceCheckoutPolicyDescriptor = ({
-  account,
-  chainId,
-  expiresAt,
-  startsAt = getWalletPermissionValidAfter(),
-  tokenAddresses
-}: CreateSliceCheckoutPolicyParameters): WalletPolicyDescriptor => {
+/**
+ * A checkout key's rules. Its approvals name Slice Products at any amount: a
+ * zero approval caps a token a free order names but pays nothing in. Keys
+ * made before that approve positive amounts only (`positiveApprovalsOnly`);
+ * they stay valid, and the passkey pays those orders.
+ */
+const buildSliceCheckoutPolicyDescriptor = (
+  {
+    account,
+    chainId,
+    expiresAt,
+    startsAt = getWalletPermissionValidAfter(),
+    tokenAddresses
+  }: CreateSliceCheckoutPolicyParameters,
+  positiveApprovalsOnly: boolean
+): WalletPolicyDescriptor => {
   const tokens =
     tokenAddresses === undefined ? undefined : uniqueAddresses(tokenAddresses)
   // The zero address is the wildcard target: listing it would approve any token.
@@ -141,7 +150,7 @@ export const createSliceCheckoutPolicyDescriptor = ({
         offset: 0,
         params: [pad(productsModuleAddress, { size: 32 })]
       },
-      createPositiveAmountRule(32)
+      ...(positiveApprovalsOnly ? [createPositiveAmountRule(32)] : [])
     ],
     selector: approveSelector,
     target,
@@ -181,6 +190,10 @@ export const createSliceCheckoutPolicyDescriptor = ({
   }
 }
 
+export const createSliceCheckoutPolicyDescriptor = (
+  parameters: CreateSliceCheckoutPolicyParameters
+) => buildSliceCheckoutPolicyDescriptor(parameters, false)
+
 /**
  * The tokens a checkout policy's rules let Slice Products take: undefined for
  * any token (the wildcard approval), else exactly these. Native payments are
@@ -213,19 +226,24 @@ export const assertSliceCheckoutPolicyDescriptor = (
     throw new Error("Expected a checkout wallet policy.")
   }
   const tokenAddresses = getSliceCheckoutPolicyTokenAddresses(normalized)
-  let expected: WalletPolicyDescriptor
+  const parameters = {
+    account: normalized.account,
+    chainId: normalized.chainId,
+    expiresAt: normalized.validUntil,
+    startsAt: normalized.validAfter,
+    ...(tokenAddresses === undefined ? {} : { tokenAddresses })
+  }
+  let expectedHashes: ReturnType<typeof getWalletPolicyHash>[]
   try {
-    expected = createSliceCheckoutPolicyDescriptor({
-      account: normalized.account,
-      chainId: normalized.chainId,
-      expiresAt: normalized.validUntil,
-      startsAt: normalized.validAfter,
-      ...(tokenAddresses === undefined ? {} : { tokenAddresses })
-    })
+    expectedHashes = [false, true].map((positiveApprovalsOnly) =>
+      getWalletPolicyHash(
+        buildSliceCheckoutPolicyDescriptor(parameters, positiveApprovalsOnly)
+      )
+    )
   } catch {
     throw new Error("Checkout wallet policy contains unsupported authority.")
   }
-  if (getWalletPolicyHash(normalized) !== getWalletPolicyHash(expected)) {
+  if (!expectedHashes.includes(getWalletPolicyHash(normalized))) {
     throw new Error("Checkout wallet policy contains unsupported authority.")
   }
   return normalized

@@ -10,9 +10,17 @@ import {
   getProductsModuleAddress,
   getSliceCoreAddress
 } from "@slicekit/abi/deployments"
-import { type Address, encodeFunctionData, pad, toHex, zeroAddress } from "viem"
+import {
+  type Address,
+  encodeFunctionData,
+  erc20Abi,
+  pad,
+  toHex,
+  zeroAddress
+} from "viem"
 import {
   assertWalletCallsMatchPolicy,
+  createPositiveAmountRule,
   walletPolicyWildcardTarget
 } from "../../policy"
 import {
@@ -551,6 +559,72 @@ describe("Slice checkout wallet policy", () => {
       usdc
     ])
     expect(getSliceCheckoutPolicyTokenAddresses(checkout([]))).toEqual([])
+  })
+
+  test("approves any amount, and keeps keys that approve positive amounts only", () => {
+    const approvals = (descriptor: ReturnType<typeof checkout>) =>
+      descriptor.calls.filter(
+        (call) => call.target !== sliceProductsModuleAddress
+      )
+    const approve = (amount: bigint) => ({
+      data: encodeFunctionData({
+        abi: erc20Abi,
+        functionName: "approve",
+        args: [sliceProductsModuleAddress, amount]
+      }),
+      to: usdc,
+      value: 0n
+    })
+    const current = checkout([usdc])
+    // A zero approval caps a token a free order pays nothing in.
+    expect(() =>
+      assertWalletCallsMatchPolicy([approve(0n)], current)
+    ).not.toThrow()
+    // A key made before approves positive amounts only: it stays valid.
+    const positiveOnly = {
+      ...current,
+      calls: current.calls.map((call) =>
+        approvals(current).includes(call)
+          ? {
+              ...call,
+              parameterRules: [
+                ...call.parameterRules,
+                createPositiveAmountRule(32)
+              ]
+            }
+          : call
+      )
+    }
+    expect(() =>
+      assertSliceCheckoutPolicyDescriptor(positiveOnly)
+    ).not.toThrow()
+    expect(() =>
+      assertWalletCallsMatchPolicy([approve(0n)], positiveOnly)
+    ).toThrow()
+    expect(() =>
+      assertWalletCallsMatchPolicy([approve(1n)], positiveOnly)
+    ).not.toThrow()
+    // Any other amount rule is no checkout key.
+    expect(() =>
+      assertSliceCheckoutPolicyDescriptor({
+        ...current,
+        calls: current.calls.map((call) =>
+          approvals(current).includes(call)
+            ? {
+                ...call,
+                parameterRules: [
+                  ...call.parameterRules,
+                  {
+                    condition: "less_than_or_equal" as const,
+                    offset: 32,
+                    params: [pad(toHex(5n), { size: 32 })]
+                  }
+                ]
+              }
+            : call
+        )
+      })
+    ).toThrow("unsupported authority")
   })
 
   test("accepts each canonical variant and rejects a mixed one", () => {

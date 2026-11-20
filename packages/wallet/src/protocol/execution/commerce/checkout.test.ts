@@ -12,6 +12,7 @@ import {
   zeroAddress
 } from "viem"
 import { base } from "viem/chains"
+import { createPositiveAmountRule } from "../../policy"
 import {
   assertSliceCheckoutCalls,
   buildSliceCheckoutAllowanceEnvelope,
@@ -157,7 +158,7 @@ describe("checkout allowance envelope", () => {
     })
   }
 
-  it("recognizes a free order in a token by its zero approval, which no checkout key signs", () => {
+  it("recognizes a free order in a token by its zero approval, which a checkout key signs", () => {
     const calls = [
       {
         data: encodeFunctionData({
@@ -202,8 +203,47 @@ describe("checkout allowance envelope", () => {
     expect(
       getSliceCheckoutSpendIntent(calls.slice(1), base.id, buyer)
     ).toBeNull()
-    // A checkout key approves only positive amounts: the passkey pays.
-    expect(() => assertSliceCheckoutCalls(calls, policy)).toThrow()
+    expect(() => assertSliceCheckoutCalls(calls, policy)).not.toThrow()
+    // A key made before approves positive amounts only: the passkey pays.
+    const positiveOnly = {
+      ...policy,
+      calls: policy.calls.map((call) =>
+        call.target === productsModule
+          ? call
+          : {
+              ...call,
+              parameterRules: [
+                ...call.parameterRules,
+                createPositiveAmountRule(32)
+              ]
+            }
+      )
+    }
+    expect(() => assertSliceCheckoutCalls(calls, positiveOnly)).toThrow()
+  })
+
+  it("builds a zero approval for a token the order pays nothing in", () => {
+    const calls = buildSliceCheckoutAllowanceEnvelope({
+      chainId: base.id,
+      checkoutCall,
+      tokenTotals: [
+        { amount: 0n, currency: tokenA },
+        { amount: 5n, currency: tokenB }
+      ]
+    })
+    expect(getSliceCheckoutSpendIntent(calls, base.id, buyer)).toMatchObject({
+      approvals: [
+        { amount: 0n, currency: tokenA },
+        { amount: 5n, currency: tokenB }
+      ]
+    })
+    expect(() =>
+      buildSliceCheckoutAllowanceEnvelope({
+        chainId: base.id,
+        checkoutCall,
+        tokenTotals: [{ amount: -1n, currency: tokenA }]
+      })
+    ).toThrow("can't be negative")
   })
 
   it("rejects missing, reordered, or duplicate approvals", () => {
