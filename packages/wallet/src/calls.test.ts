@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test"
 import * as viem from "viem"
 import { zeroAddress } from "viem"
-import { encodeKernelCalls } from "./kernel/execution"
+import { encodeKernelCalls, encodeKernelHookedCalls } from "./kernel/execution"
 import { SliceWalletOperationValidationError } from "./protocol"
 import {
   decodeErc7579WalletCalls,
@@ -25,6 +25,31 @@ test("single execution preserves native value with empty and nonempty calldata",
     ).toEqual([{ to: account, value: 42n, data }])
   }
 })
+test("a store-management key's calls behind executeUserOp decode as the execution Kernel runs", () => {
+  const calls = [
+    { to: account, value: 0n, data: "0x12345678" },
+    { to: zeroAddress, value: 1n, data: "0x" }
+  ] as const
+  expect(decodeErc7579WalletCalls(encodeKernelHookedCalls(calls))).toEqual(
+    decodeErc7579WalletCalls(encodeKernelCalls(calls))
+  )
+  expect(
+    decodeSliceWalletRootUserOperationCalls({
+      account,
+      callData: encodeKernelHookedCalls(calls)
+    })
+  ).toEqual(decodeErc7579WalletCalls(encodeKernelCalls(calls)))
+})
+
+test("a truncated execution behind executeUserOp cannot fall back to account administration either", () => {
+  expect(() =>
+    decodeSliceWalletRootUserOperationCalls({
+      account,
+      callData: "0x8dd7712fe9ae5c5300"
+    })
+  ).toThrow("Malformed ERC-7579 execution wrapper")
+})
+
 test("a truncated execution cannot fall back to account administration", () => {
   const decode = () =>
     decodeSliceWalletRootUserOperationCalls({

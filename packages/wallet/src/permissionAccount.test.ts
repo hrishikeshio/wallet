@@ -15,6 +15,7 @@ import type { UserOperation } from "viem/account-abstraction"
 import { base } from "viem/chains"
 import { SliceWalletExecutionKeyRemovedError } from "./execution/utils/slicePermissionErrors"
 import { createSliceWalletPermissionAccount } from "./permissionAccount"
+import { decodeErc7579WalletCalls } from "./protocol/calls"
 import {
   buildSliceWalletPermissionInstallCalls,
   buildSliceWalletPermissionRevocationCalls,
@@ -28,7 +29,8 @@ import {
 import {
   decodeKernelNonce,
   getKernelPermissionNonceKey,
-  kernelAccountAbi
+  kernelAccountAbi,
+  kernelExecuteUserOpSelector
 } from "./protocol/kernel"
 import type { SliceWalletSignerFrameClient } from "./types"
 
@@ -540,6 +542,40 @@ describe("Kernel v4 permission lifecycle", () => {
         unsignedOperation(await accountClient.getNonce())
       )
     ).rejects.toBeInstanceOf(SliceWalletExecutionKeyRemovedError)
+  })
+
+  test("sends a store-management key's calls behind executeUserOp, which the signer frame's check reads", async () => {
+    const { client } = createDeployedClient({
+      installNonce: 2n,
+      installed: true
+    })
+    const accountClient = await createSliceWalletPermissionAccount({
+      accountIndex: 0n,
+      address: account,
+      client,
+      credential,
+      frameClient: {
+        destroy: () => undefined,
+        request: async () => ({
+          proposalHash: `0x${"66".repeat(32)}` as Hex,
+          signature: `0x${"77".repeat(64)}` as Hex
+        })
+      },
+      mode: "management",
+      session: managementSession
+    })
+    const calls = [
+      {
+        data: "0x12345678" as Hex,
+        to: "0xb9d5b99d5d0fa04dd7eb2b0cd7753317c2ea1a84" as Hex,
+        value: 0n
+      }
+    ]
+    const callData = await accountClient.encodeCalls(calls)
+    // Kernel runs a hooked permission's execution only behind executeUserOp.
+    expect(callData.slice(0, 10)).toBe(kernelExecuteUserOpSelector)
+    // What the signer frame decodes before signing it (decodeScopedCalls).
+    expect(decodeErc7579WalletCalls(callData)).toEqual(calls)
   })
 
   test("enables a key with its unspent approval at the account's install nonce", async () => {

@@ -11,6 +11,7 @@ import {
   sliceHex,
   toFunctionSelector
 } from "viem"
+import { unwrapKernelExecuteUserOp } from "./kernel/permission"
 import { SliceWalletOperationValidationError } from "./operationValidationError"
 import type { WalletCall } from "./types/policy"
 
@@ -68,12 +69,17 @@ const singleCallMode =
 const batchCallMode =
   "0x0100000000000000000000000000000000000000000000000000000000000000"
 
+/**
+ * The calls an ERC-7579 `execute` runs, behind Kernel's `executeUserOp` too:
+ * a store-management key, whose permission carries a scoped hook, sends its
+ * execution behind it, and Kernel runs exactly that execution.
+ */
 export const decodeErc7579WalletCalls = (
   callData: Hex
 ): readonly WalletCall[] => {
   const [mode, executionCalldata] = decodeFunctionData({
     abi: erc7579ExecutionAbi,
-    data: callData
+    data: unwrapKernelExecuteUserOp(callData)
   }).args
 
   if (mode.toLowerCase() === singleCallMode) {
@@ -133,13 +139,20 @@ export const decodeSliceWalletRootUserOperationCalls = ({
       !(error instanceof SliceWalletOperationValidationError)
     )
       throw error
-    if (callData.toLowerCase().startsWith(erc7579ExecuteSelector)) {
+    if (
+      unwrapKernelExecuteUserOp(callData)
+        .toLowerCase()
+        .startsWith(erc7579ExecuteSelector)
+    ) {
       throw new SliceWalletOperationValidationError(
         "Malformed ERC-7579 execution wrapper."
       )
     }
     // Kernel root validation executes account-administration calldata as a
-    // direct self-call instead of wrapping it in ERC-7579 execute.
-    return [{ data: callData, to: account, value: 0n }]
+    // direct self-call instead of wrapping it in ERC-7579 execute; behind
+    // `executeUserOp`, Kernel runs what follows its selector.
+    return [
+      { data: unwrapKernelExecuteUserOp(callData), to: account, value: 0n }
+    ]
   }
 }
