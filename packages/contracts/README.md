@@ -11,9 +11,6 @@ The deployed Slice-owned contracts are:
 
 - `AuthorizationRevocationRegistry`: issuer-scoped revocation IDs and monotonic
   epochs for ERC-8128 delegation profiles.
-- `SlicerRegistryPolicy`: an additional Kernel policy that restricts dynamic
-  store-management targets to canonical Slicer contracts and rejects role
-  mutation paths.
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification, alone or
   followed by one call to the account (`deployAndCall`: a device passkey's
@@ -110,6 +107,16 @@ yet; the wallet manifests record their addresses only:
   tokens, indirect approval mechanisms and arbitrary token mutation. Compose with
   explicit call rules, `GasPolicy` and `DenySignaturePolicy`. Installs emit the limits, removals the id, and each nonzero charge
   emits `Spent` with the period's running total.
+- `SlicerRegistryHook`: a store-management permission's scoped execution hook.
+  Its call rules let `_addCurrencies` and `release` reach any target; the hook
+  runs them only on a canonical Slicer, a contract SliceCore registers under the
+  `slicerId()` it reports, and refuses calls to the account, a Slicer's
+  `multicall` and the four role functions. Kernel runs it within
+  `executeUserOp`, before the calls, so its reads of the target and SliceCore
+  happen during execution: the permission's validation reads no storage outside
+  the account, and an operation it refuses is included and reverts. Install and
+  removal data is the Kernel hook id alone. It checks no ERC-1271 signature, so
+  the permission also carries `DenySignaturePolicy`.
 - `GasPolicy`: PR #61's policy, with one local inlined so it compiles without
   via-IR. Each operation's maximum cost (every gas limit, the paymaster's
   included, at its maximum fee: what EntryPoint may take from the account) comes
@@ -142,7 +149,7 @@ yet; the wallet manifests record their addresses only:
 
 `script/DeploySliceWalletContracts.s.sol` deploys every Slice-owned contract above
 (see [Deploying to a chain](#deploying-to-a-chain)). It and the single-contract
-scripts of the revocation registry, `SlicerRegistryPolicy` and `TimelockPolicy`
+scripts of the revocation registry, `SlicerRegistryHook` and `TimelockPolicy`
 reuse `CanonicalCreate2Script`, which calls the canonical factory explicitly on
 every chain. Deployment integration
 must still attest the expected runtime on both newly deployed and existing-code paths.
@@ -221,10 +228,9 @@ upstream.
   same bytecode on either. ZeroDev validated PR #61 against Kernel `a836274`;
   the Kernel v4 tests here run every module on `c960b42` through EntryPoint
   v0.9 `handleOps`.
-- `SlicerRegistryPolicy` and `CosignedCheckoutSigner` build on the policy and
-  signer bases of kernel-7579-plugins commit
-  `332deed6eeef3d6279cde50aa1d51eff53728bd4`, adapted in `src/base/`. PR #61
-  leaves those two bases as they are at that commit.
+- `CosignedCheckoutSigner` builds on the signer base of kernel-7579-plugins
+  commit `332deed6eeef3d6279cde50aa1d51eff53728bd4`, adapted in `src/base/`.
+  PR #61 leaves that base as it is at that commit.
 
 Vendored files identify their upstream path and pin in a header. Exact copies
 put it above the upstream file, which follows unchanged, and
@@ -518,8 +524,9 @@ build an app grant without it (`assertWalletPermissionSignsNoMessages`).
 - **Explicit message consent.** Token permits, offchain orders and account
   logins use a root/device approval. The root passkey and device passkeys
   (`DevicePolicy`, root-equivalent by design) retain that authority. Recovery
-  (`TimelockPolicy`), store management (`SlicerRegistryPolicy`) and checkout
-  (`CosignedCheckoutSigner`) already refuse ERC-1271 themselves.
+  (`TimelockPolicy`) and checkout (`CosignedCheckoutSigner`) already refuse
+  ERC-1271 themselves. Store management carries `DenySignaturePolicy` too:
+  `SlicerRegistryHook` checks its executions only.
 - **Request authentication.** An ERC-8128 session still signs delegated HTTP
   requests with its own key; it does not need to sign arbitrary messages as the
   account through ERC-1271.
@@ -552,7 +559,7 @@ In this order, on every supported chain:
    `verify:chains` checks them on the chain.
 4. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
    missing on each chain (the weighted-owner modules and the cosigned checkout
-   signer included; store management and the checkout signer on Base only)
+   signer included; `SlicerRegistryHook` and the checkout signer on Base only)
    and records their runtime hashes, and those of ZeroDev's modules. A contract
    that doesn't belong on a chain records none there, whatever is deployed at
    its address.
@@ -630,6 +637,9 @@ must be associated with the account, and no module may read the environment.
   install at account creation, and a later operation.
 - `test/TimelockPolicy/TimelockPolicyKernel.t.sol` does the same for the
   recovery method's install, both ways.
+- `test/SlicerRegistryHook/SlicerRegistryHookKernel.t.sol` does it for a
+  store-management operation: its validation runs no code of the hook, the
+  Slicer or SliceCore.
 - `ScopedCallPolicy` stores a call rule in consecutive slots from one associated
   slot. A rule stays associated while it fits 127 words, so the policy refuses a
   larger one at install, as `@slicekit/wallet` does before it

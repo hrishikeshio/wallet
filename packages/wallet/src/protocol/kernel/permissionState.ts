@@ -17,7 +17,10 @@ import type {
 import type { SliceWalletExecutionKeyState } from "../types/permission"
 import { kernelAccountAbi } from "./abi"
 import { kernelValidationType } from "./constants"
-import { getKernelPermissionInstalls } from "./permission"
+import {
+  getKernelPermissionInstalls,
+  getKernelPermissionValidationId
+} from "./permission"
 
 /** `bytes32(uint256(keccak256("kernel.v4.validation")) - 1)` */
 const kernelValidationStorageSlot =
@@ -34,16 +37,6 @@ export const getKernelValidatorValidationId = (validator: Address) =>
     numberToHex(kernelValidationType.validator, { size: 1 }),
     validator
   ]).toLowerCase() as Hex
-
-/** The 21-byte Kernel `ValidationId` of a permission: type `0x02`, then its id. */
-export const getKernelPermissionValidationId = (permissionId: Hex) =>
-  pad(
-    concat([
-      numberToHex(kernelValidationType.permission, { size: 1 }),
-      permissionId
-    ]),
-    { dir: "right", size: 21 }
-  )
 
 /**
  * Storage slot of `ValidationStorage.allowed[validationId][selector]`. Kernel

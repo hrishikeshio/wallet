@@ -3,7 +3,7 @@ pragma solidity ^0.8.30;
 
 import {Script} from "forge-std/Script.sol";
 import {Erc6492BootstrapFactory} from "../src/factories/Erc6492BootstrapFactory.sol";
-import {SlicerRegistryPolicy} from "../src/policies/SlicerRegistryPolicy.sol";
+import {SlicerRegistryHook} from "../src/hooks/SlicerRegistryHook.sol";
 import {TimelockPolicy} from "../src/policies/TimelockPolicy.sol";
 import {DenySignaturePolicy} from "../src/policies/DenySignaturePolicy.sol";
 import {AuthorizationRevocationRegistry} from "../src/registries/AuthorizationRevocationRegistry.sol";
@@ -131,7 +131,7 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         }
 
         _deployLocalContract("slice.kernel.timelock-policy.v1", type(TimelockPolicy).creationCode);
-        _deployLocalContract("slice.kernel.slicer-registry-policy.v1", type(SlicerRegistryPolicy).creationCode);
+        _deployLocalContract("slice.kernel.slicer-registry-hook.v1", type(SlicerRegistryHook).creationCode);
         _deployLocalContract("slice.kernel.erc6492-bootstrap-factory.v1", type(Erc6492BootstrapFactory).creationCode);
         _deployZeroDevModules();
         _deployLocalContract("slice.kernel.deny-signature-policy.v1", type(DenySignaturePolicy).creationCode);

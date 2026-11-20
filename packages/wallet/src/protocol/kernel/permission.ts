@@ -4,15 +4,17 @@ import {
   encodeAbiParameters,
   encodeFunctionData,
   type Hex,
+  numberToHex,
   pad,
-  size
+  size,
+  slice
 } from "viem"
 import type {
   SliceKernelInstall,
   SliceKernelPermissionData
 } from "../types/kernel"
 import { kernelAccountAbi, kernelInstallAbiParameter } from "./abi"
-import { kernelModuleType } from "./constants"
+import { kernelModuleType, kernelValidationType } from "./constants"
 
 const kernelExecuteSelector = "0xe9ae5c53" as const
 
@@ -24,6 +26,58 @@ const assertPermissionId = (permissionId: Hex) => {
 
 const toPermissionModuleData = (permissionId: Hex, data: Hex) =>
   concat([pad(permissionId, { dir: "right", size: 32 }), data])
+
+/** The 21-byte Kernel `ValidationId` of a permission: type `0x02`, then its id. */
+export const getKernelPermissionValidationId = (permissionId: Hex) =>
+  pad(
+    concat([
+      numberToHex(kernelValidationType.permission, { size: 1 }),
+      permissionId
+    ]),
+    { dir: "right", size: 21 }
+  )
+
+/**
+ * `IAccountExecute.executeUserOp((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes),bytes32)`:
+ * the EntryPoint hands an operation whose calldata starts with it to the
+ * account whole, and Kernel runs the validation's scoped hook around the
+ * execution behind it.
+ */
+export const kernelExecuteUserOpSelector = "0x8dd7712f" as const
+
+/**
+ * The execution behind `executeUserOp`, or the calldata as it is: what
+ * Kernel runs either way.
+ */
+export const unwrapKernelExecuteUserOp = (callData: Hex): Hex =>
+  size(callData) >= 4 &&
+  slice(callData, 0, 4).toLowerCase() === kernelExecuteUserOpSelector
+    ? slice(callData, 4)
+    : callData
+
+/** Kernel's scope of a hook that wraps one validation's executions. */
+const validationHookScope = "0x01" as const
+
+/**
+ * A permission's scoped execution hook as Kernel installs it: its target is
+ * the scope and the permission's `ValidationId` (22 bytes), and the hook is
+ * handed its id, those bytes padded to 32, ahead of its own data.
+ */
+const toPermissionHookInstall = (
+  permissionId: Hex,
+  hook: NonNullable<SliceKernelPermissionData["hook"]>
+): SliceKernelInstall => {
+  const target = concat([
+    validationHookScope,
+    getKernelPermissionValidationId(permissionId)
+  ])
+  return {
+    internalData: target,
+    module: hook.address,
+    moduleData: concat([pad(target, { dir: "right", size: 32 }), hook.data]),
+    moduleType: kernelModuleType.hook
+  }
+}
 
 export const getKernelPermissionInstalls = (
   permission: SliceKernelPermissionData
@@ -41,7 +95,11 @@ export const getKernelPermissionInstalls = (
       module: permission.signer.address,
       moduleData: toPermissionModuleData(permission.id, permission.signer.data),
       moduleType: kernelModuleType.signer
-    }
+    },
+    // Kernel installs a validation's hook once the validation is installed.
+    ...(permission.hook === undefined
+      ? []
+      : [toPermissionHookInstall(permission.id, permission.hook)])
   ]
 }
 
@@ -117,11 +175,15 @@ export const encodeKernelPermissionUninstallCalls = (
   permission: SliceKernelPermissionData
 ) => {
   const installs = getKernelPermissionInstalls(permission)
-  const signer = installs.at(-1)
+  const policies = installs.slice(0, permission.policies.length)
+  const signer = installs[permission.policies.length]
   if (signer === undefined) {
     throw new Error("Kernel permission signer install is missing.")
   }
-  const uninstallOrder = [...installs.slice(0, -1).reverse(), signer]
+  // Kernel removes a permission's signer only once its hook and policies
+  // are gone.
+  const hook = installs.slice(permission.policies.length + 1)
+  const uninstallOrder = [...hook, ...policies.reverse(), signer]
   return uninstallOrder.map((install) => ({
     data: encodeFunctionData({
       abi: kernelAccountAbi,

@@ -7,6 +7,7 @@ import {
 } from "../../protocol/execution"
 import {
   sliceWalletKernelAddresses,
+  toWalletPermissionHook,
   toWalletPermissionPolicies
 } from "../../protocol/index"
 
@@ -33,12 +34,21 @@ describe("store management permission policies", () => {
     expect(policies).toEqual(descriptorPolicies)
     expect(policies.map((policy) => policy.kind)).toEqual([
       "call",
-      "slicer-registry",
-      "timestamp"
+      "timestamp",
+      "deny-signature"
     ])
-    expect(policies[1]?.address).toBe(
-      sliceWalletKernelAddresses.slicerRegistryPolicy
+    expect(policies[2]?.address).toBe(
+      sliceWalletKernelAddresses.denySignaturePolicy
     )
+    // The store checks run as the calls do, in SlicerRegistryHook.
+    expect(
+      toWalletPermissionHook(
+        createSliceStoreManagementPolicyDescriptor(parameters)
+      )
+    ).toEqual({
+      address: sliceWalletKernelAddresses.slicerRegistryHook,
+      data: "0x"
+    })
   })
 
   test("omits role changes and pins wildcard release arguments", () => {

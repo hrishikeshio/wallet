@@ -110,8 +110,8 @@ const canonicalContracts = {
   timelockPolicy: {
     address: "0xe0a3Da23878746eD230A9189674690baA75aBfd7"
   },
-  slicerRegistryPolicy: {
-    address: "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
+  slicerRegistryHook: {
+    address: "0xB4543072F0F3B46C5cD371A62C27d74bB5851be2"
   },
   weightedValidator: {
     address: "0x8f53fB085104a67311e2B70C42B193107fb7c34a"
@@ -245,7 +245,7 @@ const deployments = [
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       timelockPolicy:
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
-      slicerRegistryPolicy: null,
+      slicerRegistryHook: null,
       weightedValidator:
         "0xb46ba4fa37e1d7d19123754920e19af1e4dcbfcde4ed64b14f006302176b51a4",
       weightedSigner:
@@ -367,7 +367,7 @@ const deployments = [
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       timelockPolicy:
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
-      slicerRegistryPolicy: null,
+      slicerRegistryHook: null,
       weightedValidator:
         "0x3835b7676d744ee683d79c1bbd2bfcea20b7a17682b13d1e1a6914e819814a4f",
       weightedSigner:
@@ -489,8 +489,7 @@ const deployments = [
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       timelockPolicy:
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
-      slicerRegistryPolicy:
-        "0xcb9d0b4a2aa33c0c8dfd6159472b34ab06c6dc34cf1bd666bf2f51406256061e",
+      slicerRegistryHook: null,
       weightedValidator:
         "0xfe47d0c8a376209f4f3fa273ca8335ccc85281b4b4417fcceb1d242489947404",
       weightedSigner:
@@ -614,7 +613,7 @@ const deployments = [
         "0x9933b3f70809361dcfebe1f731b129890454cc29af5b32840dcae92400a8826b",
       timelockPolicy:
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
-      slicerRegistryPolicy: null,
+      slicerRegistryHook: null,
       weightedValidator:
         "0x9c488aa846da160242ccce3522de395d997124d067cf2c1315701ae4eec818c9",
       weightedSigner:
@@ -712,9 +711,9 @@ const buildContracts = (
       runtimeCodeHash: runtimeCodeHashes.timelockPolicy ?? null,
       deploymentBlock: deploymentBlocks.timelockPolicy
     },
-    slicerRegistryPolicy: {
-      ...canonicalContracts.slicerRegistryPolicy,
-      runtimeCodeHash: runtimeCodeHashes.slicerRegistryPolicy ?? null
+    slicerRegistryHook: {
+      ...canonicalContracts.slicerRegistryHook,
+      runtimeCodeHash: runtimeCodeHashes.slicerRegistryHook ?? null
     },
     weightedValidator: {
       ...canonicalContracts.weightedValidator,

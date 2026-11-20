@@ -96,7 +96,6 @@ export type SliceKernelPolicy = {
     | "rate-limit"
     | "deny-signature"
     | "device"
-    | "slicer-registry"
     | "timelock"
     | "timestamp"
 }
@@ -105,6 +104,12 @@ export type SliceKernelPermissionData = {
   id: Hex
   policies: readonly SliceKernelPolicy[]
   signer: SliceKernelModularSignerData
+  /**
+   * A hook Kernel runs around each of the permission's executions, and the
+   * data it is installed with after its id. A permission with one executes
+   * only through `executeUserOp`.
+   */
+  hook?: { address: Address; data: Hex }
 }
 
 export type SliceKernelPermission = Omit<

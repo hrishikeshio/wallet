@@ -4,6 +4,7 @@ pragma solidity ^0.8.30;
 import {Test} from "forge-std/Test.sol";
 import {Erc6492BootstrapFactory} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
+import {SlicerRegistryHook} from "../../src/hooks/SlicerRegistryHook.sol";
 import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
 import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
@@ -11,7 +12,6 @@ import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.so
 import {GasPolicy} from "../../src/policies/GasPolicy.sol";
 import {GrantSignaturePolicy} from "../../src/policies/GrantSignaturePolicy.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
-import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
 import {CosignedCheckoutSigner} from "../../src/signers/CosignedCheckoutSigner.sol";
@@ -26,7 +26,7 @@ contract OpcodesTest is Test {
     function testNoContractUsesAnOpcodeNewerThanCancun() public {
         address[17] memory deployed = [
             address(new AuthorizationRevocationRegistry()),
-            address(new SlicerRegistryPolicy()),
+            address(new SlicerRegistryHook()),
             address(new TimelockPolicy()),
             address(new Erc6492BootstrapFactory()),
             address(new DelegationVerifier()),
@@ -52,7 +52,7 @@ contract OpcodesTest is Test {
     function testNoConstructorUsesAnOpcodeNewerThanCancun() public pure {
         bytes[17] memory creations = [
             type(AuthorizationRevocationRegistry).creationCode,
-            type(SlicerRegistryPolicy).creationCode,
+            type(SlicerRegistryHook).creationCode,
             type(TimelockPolicy).creationCode,
             type(Erc6492BootstrapFactory).creationCode,
             type(DelegationVerifier).creationCode,

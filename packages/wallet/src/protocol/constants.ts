@@ -63,7 +63,7 @@ export const sliceWalletKernelAddresses = {
   rateLimitPolicy: baseManifest.contracts.rateLimitPolicy.address,
   scopedCallPolicy: baseManifest.contracts.scopedCallPolicy.address,
   denySignaturePolicy: baseManifest.contracts.denySignaturePolicy.address,
-  slicerRegistryPolicy: baseManifest.contracts.slicerRegistryPolicy.address,
+  slicerRegistryHook: baseManifest.contracts.slicerRegistryHook.address,
   devicePolicy: baseManifest.contracts.devicePolicy.address,
   timelockPolicy: baseManifest.contracts.timelockPolicy.address,
   timestampPolicy: baseManifest.contracts.timestampPolicy.address,

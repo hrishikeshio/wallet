@@ -17,7 +17,7 @@ import {
 import { base } from "viem/chains"
 import { kernelValidationInfoAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
-import { getKernelPermissionValidationId } from "./kernel/permissionState"
+import { getKernelPermissionValidationId } from "./kernel/permission"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission,

@@ -49,7 +49,7 @@ export type SliceWalletContractDeployments = {
   readonly scopedCallPolicy: SliceWalletLoggingContractDeployment
   readonly denySignaturePolicy: SliceWalletContractDeployment
   readonly devicePolicy: SliceWalletLoggingContractDeployment
-  readonly slicerRegistryPolicy: SliceWalletContractDeployment
+  readonly slicerRegistryHook: SliceWalletContractDeployment
   readonly sliceStaker: SliceWalletStakerDeployment
   readonly soladyP256Verifier: SliceWalletContractDeployment
   readonly spendingLimitHook: SliceWalletLoggingContractDeployment

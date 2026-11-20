@@ -20,6 +20,7 @@ import {
 } from "@slicekit/abi/deployments"
 import {
   type Address,
+  concat,
   decodeFunctionData,
   erc20Abi,
   type Hex,
@@ -41,7 +42,10 @@ import {
   decodeKernelNonce,
   parseKernelReplayablePermissionNonce
 } from "../../kernel/nonce"
-import { kernelPermissionExecuteSelector } from "../../kernel/permission"
+import {
+  getKernelPermissionValidationId,
+  kernelPermissionExecuteSelector
+} from "../../kernel/permission"
 import { createRecoveryCallPolicy } from "../../recovery"
 import type {
   SliceCallsBatchClassification,
@@ -83,7 +87,6 @@ const acceptedKernelPolicyModules = [
   sliceWalletKernelAddresses.scopedCallPolicy,
   sliceWalletKernelAddresses.rateLimitPolicy,
   sliceWalletKernelAddresses.denySignaturePolicy,
-  sliceWalletKernelAddresses.slicerRegistryPolicy,
   sliceWalletKernelAddresses.devicePolicy,
   sliceWalletKernelAddresses.timelockPolicy,
   sliceWalletKernelAddresses.timestampPolicy
@@ -191,6 +194,10 @@ const isAcceptedKernelModule = (moduleType: bigint, module: Address) => {
     return acceptedKernelSignerModules.some((candidate) =>
       isAddressEqual(candidate, module)
     )
+  }
+  // A store-management key's scoped execution hook.
+  if (moduleType === 11n) {
+    return isAddressEqual(module, sliceWalletKernelAddresses.slicerRegistryHook)
   }
   return false
 }
@@ -302,11 +309,23 @@ const isAcceptedAccountValidationManagementCall = ({
     // Every function admitted is named: anything else is refused here.
     if (decoded.functionName !== "installModule") return false
     const [packages] = decoded.args
+    // A permission's policies and signer, then its scoped hook, if any, on
+    // that same permission.
+    const last = packages.at(-1)
+    const hook = last?.moduleType === 11n ? last : null
+    const validation = hook === null ? packages : packages.slice(0, -1)
+    const signer = validation.at(-1)
     return (
-      packages.length >= 2 &&
-      packages.at(-1)?.moduleType === 6n &&
-      packages.slice(0, -1).every((install) => install.moduleType === 5n) &&
-      packages.every(isAcceptedKernelInstall)
+      validation.length >= 2 &&
+      signer?.moduleType === 6n &&
+      validation.slice(0, -1).every((install) => install.moduleType === 5n) &&
+      packages.every(isAcceptedKernelInstall) &&
+      (hook === null ||
+        hook.internalData.toLowerCase() ===
+          concat([
+            "0x01",
+            getKernelPermissionValidationId(slice(signer.internalData, 0, 4))
+          ]).toLowerCase())
     )
   } catch {
     return false

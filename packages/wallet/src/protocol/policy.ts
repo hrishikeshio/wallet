@@ -14,7 +14,10 @@ import {
 } from "viem"
 import { sliceWalletKernelAddresses } from "./constants"
 import { kernelCallPolicyPermissionsAbiParameter } from "./kernel/abi"
-import type { SliceKernelPolicy } from "./types/kernel"
+import type {
+  SliceKernelPermissionData,
+  SliceKernelPolicy
+} from "./types/kernel"
 import type {
   SerializedWalletPolicyDescriptor,
   WalletCall,
@@ -594,8 +597,8 @@ const noConfiguration = "0x"
  * permission whose policies and signer accept it, and ScopedCallPolicy,
  * TimestampPolicy and RateLimitPolicy accept every one. One policy that
  * refuses is enough:
- * DenySignaturePolicy as the SDK installs it, or SlicerRegistryPolicy or
- * TimelockPolicy, which revert.
+ * DenySignaturePolicy as the SDK installs it, or TimelockPolicy, which
+ * reverts.
  */
 export const walletPermissionPoliciesRefuseSignatures = (
   policies: readonly Pick<SliceKernelPolicy, "address" | "data">[]
@@ -607,10 +610,6 @@ export const walletPermissionPoliciesRefuseSignatures = (
         sliceWalletKernelAddresses.denySignaturePolicy
       ) &&
         data.toLowerCase() === noConfiguration) ||
-      isAddressEqual(
-        address,
-        sliceWalletKernelAddresses.slicerRegistryPolicy
-      ) ||
       isAddressEqual(address, sliceWalletKernelAddresses.timelockPolicy)
   )
 
@@ -661,14 +660,6 @@ export const toWalletPermissionPolicies = (
     }
   ]
 
-  if (normalized.grantKind === "management") {
-    policies.push({
-      address: sliceWalletKernelAddresses.slicerRegistryPolicy,
-      data: "0x",
-      kind: "slicer-registry"
-    })
-  }
-
   policies.push({
     address: sliceWalletKernelAddresses.timestampPolicy,
     data: encodeAbiParameters(
@@ -700,8 +691,12 @@ export const toWalletPermissionPolicies = (
     })
   }
 
-  // An app grant's policies above let every ERC-1271 signature through.
-  if (normalized.grantKind === "generic") {
+  // An app grant's and a store-management key's policies above let every
+  // ERC-1271 signature through.
+  if (
+    normalized.grantKind === "generic" ||
+    normalized.grantKind === "management"
+  ) {
     policies.push({
       address: sliceWalletKernelAddresses.denySignaturePolicy,
       data: noConfiguration,
@@ -714,6 +709,19 @@ export const toWalletPermissionPolicies = (
   })
   return policies
 }
+
+/**
+ * The hook Kernel runs around a permission's executions: for a
+ * store-management key, SlicerRegistryHook, which checks as the calls run
+ * that a store's own calls reach a store SliceCore lists. Other grants have
+ * none.
+ */
+export const toWalletPermissionHook = (
+  descriptor: WalletPolicyDescriptor
+): SliceKernelPermissionData["hook"] =>
+  normalizeWalletPolicyDescriptor(descriptor).grantKind === "management"
+    ? { address: sliceWalletKernelAddresses.slicerRegistryHook, data: "0x" }
+    : undefined
 
 /** The policies Kernel records for a permission, in install order. */
 export const getWalletPermissionInstallConfiguration = (

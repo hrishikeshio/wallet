@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import {
-  hasAdmittedManagementAuthority,
   hasAdmittedSliceStaker,
   hasCompleteSliceWalletAdmissionEvidence,
   hasVerifiedCheckoutAuthorityDeployment,
@@ -21,7 +20,7 @@ const runtimeCodeHashes = {
   rateLimitPolicy: "0x1234",
   denySignaturePolicy: "0x1234",
   scopedCallPolicy: "0x1234",
-  slicerRegistryPolicy: "0x1234",
+  slicerRegistryHook: "0x1234",
   sliceStaker: "0x1234",
   soladyP256Verifier: "0x1234",
   devicePolicy: "0x1234",
@@ -249,12 +248,17 @@ describe("Kernel v4 chain admission", () => {
     ).toBe(true)
   })
 
-  test("keeps management storage reads as an explicit prerequisite", () => {
-    expect(hasAdmittedManagementAuthority(admitted, requirement, true)).toBe(
-      true
-    )
-    expect(hasAdmittedManagementAuthority(admitted, requirement, false)).toBe(
-      false
-    )
+  test("admits store management once its hook and the policy that keeps its key from signing are deployed", () => {
+    for (const name of ["slicerRegistryHook", "denySignaturePolicy"] as const) {
+      expect(
+        hasVerifiedManagementAuthorityDeployment(
+          {
+            ...admitted,
+            runtimeCodeHashes: { ...runtimeCodeHashes, [name]: null }
+          },
+          requirement
+        )
+      ).toBe(false)
+    }
   })
 })

@@ -3,10 +3,10 @@ pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
 import {DeployAuthorizationRevocationRegistryScript} from "../../script/DeployAuthorizationRevocationRegistry.s.sol";
-import {DeploySlicerRegistryPolicyScript} from "../../script/DeploySlicerRegistryPolicy.s.sol";
+import {DeploySlicerRegistryHookScript} from "../../script/DeploySlicerRegistryHook.s.sol";
 import {DeployTimelockPolicyScript} from "../../script/DeployTimelockPolicy.s.sol";
+import {SlicerRegistryHook} from "../../src/hooks/SlicerRegistryHook.sol";
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
-import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 
 interface IModuleDeploymentScript {
@@ -27,9 +27,9 @@ contract CanonicalCreate2ScriptsTest is Test {
             type(AuthorizationRevocationRegistry).creationCode
         );
         _assertDeployment(
-            address(new DeploySlicerRegistryPolicyScript()),
-            keccak256("slice.kernel.slicer-registry-policy.v1"),
-            type(SlicerRegistryPolicy).creationCode
+            address(new DeploySlicerRegistryHookScript()),
+            keccak256("slice.kernel.slicer-registry-hook.v1"),
+            type(SlicerRegistryHook).creationCode
         );
         _assertDeployment(
             address(new DeployTimelockPolicyScript()),

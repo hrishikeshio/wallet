@@ -8,7 +8,7 @@ import { multicall } from "viem/actions"
 import { getAction } from "viem/utils"
 import { kernelValidationInfoAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
-import { getKernelPermissionValidationId } from "./kernel/permissionState"
+import { getKernelPermissionValidationId } from "./kernel/permission"
 import { getSliceWalletRecoveryPermissionGenerations } from "./recovery"
 import type { SliceKernelClient } from "./types/kernel"
 import type {

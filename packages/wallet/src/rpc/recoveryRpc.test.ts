@@ -16,7 +16,7 @@ import {
   kernelFactoryAbi,
   kernelValidationInfoAbi
 } from "../protocol/kernel/abi"
-import { getKernelPermissionValidationId } from "../protocol/kernel/permissionState"
+import { getKernelPermissionValidationId } from "../protocol/kernel/permission"
 import { parseJsonRpcPayload } from "./readPayload"
 import { isSliceWalletRecoveryRawTransaction } from "./recoveryRpc"
 

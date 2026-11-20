@@ -31,7 +31,7 @@ start_run
   exec forge build \
     src/signers/CosignedCheckoutSigner.sol \
     src/policies/TimelockPolicy.sol \
-    src/policies/SlicerRegistryPolicy.sol \
+    src/hooks/SlicerRegistryHook.sol \
     test/KernelPolicyProbe.sol
 ) &
 wait_for_step "forge build"

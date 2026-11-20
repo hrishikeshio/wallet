@@ -14,6 +14,8 @@ export const kernelEntryPoint = {
 export const kernelModuleType = {
   executor: 2n,
   fallback: 3n,
+  /** A scoped execution hook (Kernel v4's `MODULE_TYPE_HOOK`). */
+  hook: 11n,
   policy: 5n,
   signer: 6n,
   validator: 1n

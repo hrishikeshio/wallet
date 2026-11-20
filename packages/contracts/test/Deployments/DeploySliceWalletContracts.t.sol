@@ -16,7 +16,7 @@ contract DeploySliceWalletContractsTest is Test {
         // deploy-wallet-contracts.sh's `contract_keys`, in its order (checked against the shell below).
         string[16] memory keys = [
             "authorizationRevocationRegistry",
-            "slicerRegistryPolicy",
+            "slicerRegistryHook",
             "timelockPolicy",
             "erc6492BootstrapFactory",
             "delegationVerifier",

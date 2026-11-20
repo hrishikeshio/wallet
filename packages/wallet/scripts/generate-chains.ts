@@ -8,10 +8,10 @@ import { arbitrum, base, mainnet, optimism } from "viem/chains"
 import deployments from "../../contracts/wallet/deployments/addresses.json"
 import policy from "../config/chains.policy.json"
 import {
-  hasAdmittedManagementAuthority,
   hasCompleteSliceWalletAdmissionEvidence,
   hasVerifiedCheckoutAuthorityDeployment,
   hasVerifiedGenericAuthorityDeployment,
+  hasVerifiedManagementAuthorityDeployment,
   minimumSliceStakerUnstakeDelaySec
 } from "./lib/chainAdmission"
 
@@ -162,10 +162,9 @@ const entries = chainIds.map((chainId) => {
     deployment,
     stakerRequirement
   )
-  const managementAuthorityAdmitted = hasAdmittedManagementAuthority(
+  const managementAuthorityAdmitted = hasVerifiedManagementAuthorityDeployment(
     deployment,
-    stakerRequirement,
-    policyChain.managementValidationStorageReadsAllowed
+    stakerRequirement
   )
 
   return {

@@ -15,7 +15,9 @@ import type { SliceKernelCall } from "../protocol/index"
 import {
   kernelAccountAbi,
   kernelBatchExecutionMode,
-  kernelSingleExecutionMode
+  kernelExecuteUserOpSelector,
+  kernelSingleExecutionMode,
+  unwrapKernelExecuteUserOp
 } from "../protocol/kernel"
 
 const kernelCallsAbiParameter = {
@@ -27,6 +29,13 @@ const kernelCallsAbiParameter = {
   name: "calls",
   type: "tuple[]"
 } as const
+
+/**
+ * Calls as a permission with a scoped hook sends them: Kernel executes such
+ * a permission's operations only behind `executeUserOp`.
+ */
+export const encodeKernelHookedCalls = (calls: readonly SliceKernelCall[]) =>
+  concat([kernelExecuteUserOpSelector, encodeKernelCalls(calls)])
 
 export const encodeKernelCalls = (calls: readonly SliceKernelCall[]) => {
   if (calls.length === 0) throw new Error("Kernel execution requires a call.")
@@ -69,7 +78,10 @@ const toSizedHex = (value: bigint) => {
 export const decodeKernelCalls = (
   callData: Hex
 ): readonly SliceKernelCall[] => {
-  const decoded = decodeFunctionData({ abi: kernelAccountAbi, data: callData })
+  const decoded = decodeFunctionData({
+    abi: kernelAccountAbi,
+    data: unwrapKernelExecuteUserOp(callData)
+  })
   if (decoded.functionName !== "execute") {
     throw new Error("Kernel calldata is not an execution.")
   }

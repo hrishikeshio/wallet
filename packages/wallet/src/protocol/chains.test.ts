@@ -18,7 +18,7 @@ import {
   sliceWalletDevelopmentChainIds,
   sliceWalletSupportedChainIds
 } from "./chains"
-import { sliceKernelSlicerRegistryPolicyAddress } from "./execution/utils/sliceKernelAddresses"
+import { sliceKernelSlicerRegistryHookAddress } from "./execution/utils/sliceKernelAddresses"
 import type { SliceWalletChainManifest } from "./types"
 
 describe("Slice Wallet chain manifest", () => {
@@ -148,8 +148,8 @@ describe("Slice Wallet chain manifest", () => {
       erc6492BootstrapFactory: "0x2A0937A0b159B78E0c28944d98a96685882E9c40",
       sliceStaker: "0x6A050D4D492735F8CDec62fdB118FDbeA59daAff"
     } as const
-    expect(sliceKernelSlicerRegistryPolicyAddress).toBe(
-      "0x20Cc5bF73f9276Bc520395958E45a3D41B299420"
+    expect(sliceKernelSlicerRegistryHookAddress).toBe(
+      "0xB4543072F0F3B46C5cD371A62C27d74bB5851be2"
     )
     for (const chainId of productionChainIds) {
       const manifest = getSliceWalletChainPolicy(chainId)
@@ -169,19 +169,18 @@ describe("Slice Wallet chain manifest", () => {
         expect(contract.address).toBe(address)
         expect(contract.runtimeCodeHash).not.toBeNull()
       }
-      // Checkout's signer and store management's policy run on Base alone.
+      // Checkout's signer runs on Base alone; store management's hook will
+      // too, once deployed there.
       expect(contracts.cosignedCheckoutSigner.address).toBe(
         "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd"
       )
-      expect(contracts.slicerRegistryPolicy.address).toBe(
-        sliceKernelSlicerRegistryPolicyAddress
+      if (chainId === 8453)
+        expect(contracts.cosignedCheckoutSigner.runtimeCodeHash).not.toBeNull()
+      else expect(contracts.cosignedCheckoutSigner.runtimeCodeHash).toBeNull()
+      expect(contracts.slicerRegistryHook.address).toBe(
+        sliceKernelSlicerRegistryHookAddress
       )
-      for (const baseOnly of [
-        contracts.cosignedCheckoutSigner,
-        contracts.slicerRegistryPolicy
-      ])
-        if (chainId === 8453) expect(baseOnly.runtimeCodeHash).not.toBeNull()
-        else expect(baseOnly.runtimeCodeHash).toBeNull()
+      expect(contracts.slicerRegistryHook.runtimeCodeHash).toBeNull()
       // The Staker's owner, Slice's Safe, fixes its address on every chain.
       expect(contracts.sliceStaker.owner).toBe(
         "0x49c037287Ee60231Ca049651c147c9eC5BAEc47F"

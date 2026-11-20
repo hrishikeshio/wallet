@@ -59,13 +59,15 @@ const expectedPermissionVectors = {
     permissionId: "0x42979a97",
     installHashes: [
       "0x4e289f082223d760be2c18f8f6f3ace898a70b62583871a67aef2771578a06de",
-      "0xed574e323532a1fd3575b8eb7ced781a0346bdb3bbba84c1bd2ddae75e51c62d",
       "0x9281e5701224cf497a36cab49c967c40fb2cf542ef3dd7ba8041f3a7d455a390",
       "0x6115366d7102858c9979619c82f35e30109d96292051bea090a45f65cd7efe7e",
-      "0xa2cb81d084eede3a1b1b11f0570192fd07f50a23bf04a96742cadb8aec401f8e"
+      // DenySignaturePolicy, then the signer, then SlicerRegistryHook.
+      "0x986aa4948cf4913e872873cdf888f21473e8183ed05ec13006d1b389d81bf3fd",
+      "0xa2cb81d084eede3a1b1b11f0570192fd07f50a23bf04a96742cadb8aec401f8e",
+      "0xe36d49a0106cdc9adf95579c829925bb37037790649c6525e0ee5915e6333173"
     ],
     typedDataHash:
-      "0xcb2b77d2631b3aee13c832f2f7e73ead5020a4be44f514367022cf9de5fa058e"
+      "0x734cf86d120f413bd191e30d19949294985f53afc2aff2383dc27a28df9da103"
   }
 } as const satisfies Record<
   WalletGrantKind,

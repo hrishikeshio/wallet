@@ -524,7 +524,7 @@ describe("no permission but a device passkey's signs messages for the account", 
     ).not.toThrow()
   })
 
-  test("store management grants refuse signatures through SlicerRegistryPolicy", () => {
+  test("store management grants refuse signatures through DenySignaturePolicy", () => {
     const policies = toWalletPermissionPolicies(
       createSliceStoreManagementPolicyDescriptor({
         account,
@@ -534,8 +534,12 @@ describe("no permission but a device passkey's signs messages for the account", 
       })
     )
     expect(
-      policies.some(({ address }) =>
-        isAddressEqual(address, manifest.contracts.slicerRegistryPolicy.address)
+      policies.some(
+        ({ address, data }) =>
+          isAddressEqual(
+            address,
+            manifest.contracts.denySignaturePolicy.address
+          ) && data === "0x"
       )
     ).toBe(true)
     expect(walletPermissionPoliciesRefuseSignatures(policies)).toBe(true)

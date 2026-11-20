@@ -1,0 +1,110 @@
+import { describe, expect, test } from "bun:test"
+import {
+  type Address,
+  decodeAbiParameters,
+  decodeFunctionData,
+  toFunctionSelector
+} from "viem"
+import type { SliceKernelPermissionData } from "../types/kernel"
+import { kernelAccountAbi } from "./abi"
+import { kernelModuleType } from "./constants"
+import {
+  encodeKernelPermissionUninstallCalls,
+  getKernelPermissionInstalls,
+  kernelExecuteUserOpSelector,
+  unwrapKernelExecuteUserOp
+} from "./permission"
+
+const account = "0x1111111111111111111111111111111111111111" as Address
+const hook = "0x2222222222222222222222222222222222222222" as Address
+const permission = {
+  id: "0xa1b2c3d4",
+  policies: [
+    {
+      address: "0x3333333333333333333333333333333333333333",
+      data: "0x01",
+      kind: "call"
+    },
+    {
+      address: "0x4444444444444444444444444444444444444444",
+      data: "0x",
+      kind: "deny-signature"
+    }
+  ],
+  signer: {
+    address: "0x5555555555555555555555555555555555555555",
+    data: "0x02"
+  },
+  hook: { address: hook, data: "0x" }
+} as const satisfies SliceKernelPermissionData
+
+/** Kernel's `[scope 0x01 | type 0x02 | permission id | 16 zero bytes]`. */
+const hookTarget = `0x0102a1b2c3d4${"00".repeat(16)}`
+
+describe("a permission's scoped execution hook", () => {
+  test("installs after the signer, on the permission's validation, handed its Kernel id", () => {
+    const installs = getKernelPermissionInstalls(permission)
+    expect(installs.map(({ moduleType }) => moduleType)).toEqual([
+      kernelModuleType.policy,
+      kernelModuleType.policy,
+      kernelModuleType.signer,
+      kernelModuleType.hook
+    ])
+    expect(installs[3]).toEqual({
+      internalData: hookTarget as `0x${string}`,
+      module: hook,
+      // The id Kernel hands the hook: the same bytes, padded to 32.
+      moduleData: `${hookTarget}${"00".repeat(10)}` as `0x${string}`,
+      moduleType: 11n
+    })
+    const { hook: _, ...withoutHook } = permission
+    expect(getKernelPermissionInstalls(withoutHook)).toHaveLength(3)
+  })
+
+  test("is removed first, then the policies in reverse, then the signer, as Kernel requires", () => {
+    const removed = encodeKernelPermissionUninstallCalls(
+      account,
+      permission
+    ).map(({ data }) => {
+      const { args } = decodeFunctionData({ abi: kernelAccountAbi, data })
+      const [moduleType, module, uninstallData] = args as readonly [
+        bigint,
+        Address,
+        `0x${string}`
+      ]
+      const [moduleData] = decodeAbiParameters(
+        [{ type: "bytes" }, { type: "bytes" }],
+        uninstallData
+      )
+      return { module, moduleData, moduleType }
+    })
+    expect(removed.map(({ module }) => module)).toEqual([
+      hook,
+      permission.policies[1].address,
+      permission.policies[0].address,
+      permission.signer.address
+    ])
+    // The hook is handed its id again.
+    expect(removed[0]?.moduleData).toBe(
+      `${hookTarget}${"00".repeat(10)}` as `0x${string}`
+    )
+  })
+})
+
+describe("calldata behind executeUserOp", () => {
+  test("is IAccountExecute's selector followed by the execution Kernel runs", () => {
+    expect<string>(kernelExecuteUserOpSelector).toBe(
+      toFunctionSelector(
+        "executeUserOp((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes),bytes32)"
+      )
+    )
+    expect(
+      unwrapKernelExecuteUserOp(`${kernelExecuteUserOpSelector}e9ae5c53`)
+    ).toBe("0xe9ae5c53")
+  })
+
+  test("leaves any other calldata as it is", () => {
+    expect(unwrapKernelExecuteUserOp("0xe9ae5c53")).toBe("0xe9ae5c53")
+    expect(unwrapKernelExecuteUserOp("0x8dd7")).toBe("0x8dd7")
+  })
+})

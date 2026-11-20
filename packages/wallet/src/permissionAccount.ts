@@ -23,6 +23,7 @@ import {
 } from "./protocol/kernel"
 import {
   getWalletPermissionId,
+  toWalletPermissionHook,
   toWalletPermissionPolicies
 } from "./protocol/policy"
 import {
@@ -63,10 +64,12 @@ const createPermission = ({
           publicKey: session.publicKey,
           signerId: session.signerId
         })
+  const hook = toWalletPermissionHook(session.policy)
   return {
     id: getWalletPermissionId(session.policy, session.signerId),
     policies: toWalletPermissionPolicies(session.policy),
-    signer
+    signer,
+    ...(hook === undefined ? {} : { hook })
   }
 }
 

@@ -115,12 +115,5 @@ export const hasVerifiedManagementAuthorityDeployment = (
   sliceStaker: SliceStakerAdmissionRequirement
 ) =>
   hasCompleteSliceWalletAdmissionEvidence(deployment, sliceStaker) &&
-  hasRuntime(deployment, "slicerRegistryPolicy")
-
-export const hasAdmittedManagementAuthority = (
-  deployment: AdmissionEvidence,
-  sliceStaker: SliceStakerAdmissionRequirement,
-  validationStorageReadsAllowed: boolean
-) =>
-  validationStorageReadsAllowed &&
-  hasVerifiedManagementAuthorityDeployment(deployment, sliceStaker)
+  hasRuntime(deployment, "denySignaturePolicy") &&
+  hasRuntime(deployment, "slicerRegistryHook")

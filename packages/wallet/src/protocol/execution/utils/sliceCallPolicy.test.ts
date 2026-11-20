@@ -18,6 +18,7 @@ import {
   encodeFunctionData,
   erc20Abi,
   type Hex,
+  pad,
   parseAbi,
   zeroAddress,
   zeroHash
@@ -49,6 +50,7 @@ import {
 import {
   createNativeTransferCallRule,
   getWalletPermissionId,
+  toWalletPermissionHook,
   toWalletPermissionPolicies
 } from "../../policy"
 import type {
@@ -56,6 +58,7 @@ import type {
   SliceSmartAccountCall
 } from "../../types/commerce"
 import { encodeSliceWalletRootInstallData } from "../../weightedRoot"
+import { createSliceStoreManagementPolicyDescriptor } from "../commerce/policies"
 import {
   classifySliceSmartAccountCall,
   classifySliceSmartAccountCallsBatch,
@@ -511,6 +514,57 @@ describe("classifySliceSmartAccountCall", () => {
       expect(classify({ data, root: true, target: sender })).toBe("account")
       expect(classify({ data, target: sender })).toBe("unknown")
     }
+  })
+
+  it("admits the root's install and removal of a store-management key, its hook included, and only on that key", () => {
+    const policy = createSliceStoreManagementPolicyDescriptor({
+      account: sender,
+      chainId: base.id,
+      expiresAt: 2_000_000_000,
+      startsAt: 1_999_996_400
+    })
+    const permission = {
+      id: getWalletPermissionId(policy, otherAccount),
+      policies: toWalletPermissionPolicies(policy),
+      signer: {
+        address: sliceWalletKernelAddresses.webAuthnSigner,
+        data: "0x"
+      },
+      hook: toWalletPermissionHook(policy)
+    } as const
+    const installs = getKernelPermissionInstalls(permission)
+    expect(installs.at(-1)?.module).toBe(
+      sliceWalletKernelAddresses.slicerRegistryHook
+    )
+    for (const data of [
+      encodeKernelInstallPackagesCall(installs),
+      ...encodeKernelPermissionUninstallCalls(sender, permission).map(
+        (call) => call.data
+      )
+    ]) {
+      expect(classify({ data, root: true, target: sender })).toBe("account")
+      expect(classify({ data, target: sender })).toBe("unknown")
+    }
+    // The hook on another permission than the signer's, or another hook.
+    const hook = installs.at(-1)
+    if (hook === undefined) throw new Error("Expected the hook install.")
+    for (const replaced of [
+      {
+        ...hook,
+        internalData: concat(["0x0102", "0xffffffff", pad("0x", { size: 16 })])
+      },
+      { ...hook, module: unknownTarget as Address }
+    ])
+      expect(
+        classify({
+          data: encodeKernelInstallPackagesCall([
+            ...installs.slice(0, -1),
+            replaced
+          ]),
+          root: true,
+          target: sender
+        })
+      ).toBe("unknown")
   })
 
   const setNonce = (key: bigint, sequence: bigint) =>

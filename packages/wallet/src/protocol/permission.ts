@@ -29,7 +29,11 @@ import {
   getKernelPermissionKeyStates
 } from "./kernel/permissionState"
 import { buildKernelInstallTypedData } from "./kernel/typedData"
-import { getWalletPermissionId, toWalletPermissionPolicies } from "./policy"
+import {
+  getWalletPermissionId,
+  toWalletPermissionHook,
+  toWalletPermissionPolicies
+} from "./policy"
 import type { SliceWalletFrameSession } from "./types/frame"
 import type { SliceKernelPermissionData } from "./types/kernel"
 import type { BuildSliceWalletPermissionEnableTypedDataParameters } from "./types/permission"
@@ -83,6 +87,7 @@ const createPermissionData = (
     checkout === undefined
       ? null
       : getSliceWalletCheckoutGrantTermsHash(checkout)
+  const hook = toWalletPermissionHook(session.policy)
   return {
     id: getWalletPermissionId(session.policy, session.signerId),
     policies: toWalletPermissionPolicies(session.policy).map((policy) =>
@@ -90,7 +95,8 @@ const createPermissionData = (
         ? { ...policy, data: concat([policy.data, termsHash]) }
         : policy
     ),
-    signer
+    signer,
+    ...(hook === undefined ? {} : { hook })
   }
 }
 

@@ -8,6 +8,7 @@ import {
   sliceHex,
   toFunctionSelector
 } from "viem"
+import { unwrapKernelExecuteUserOp } from "../../kernel/permission"
 import type { SliceSmartAccountCall } from "../../types/commerce"
 import {
   ambireAccountExecutionAbi,
@@ -268,15 +269,19 @@ const smartAccountExecutionSelectors = new Set(
 )
 
 export const isSliceSmartAccountExecutionCallData = (callData: Hex) =>
-  callData.length >= 10 &&
-  smartAccountExecutionSelectors.has(sliceHex(callData, 0, 4))
+  unwrapKernelExecuteUserOp(callData) !== callData ||
+  (callData.length >= 10 &&
+    smartAccountExecutionSelectors.has(sliceHex(callData, 0, 4)))
 
 export const getSliceSmartAccountCalls = (
   callData: Hex
 ): SliceSmartAccountCall[] | null => {
+  // A Kernel permission with a scoped hook sends its execution behind
+  // `executeUserOp`; Kernel runs exactly the calls behind it.
+  const execution = unwrapKernelExecuteUserOp(callData)
   for (const decoder of smartAccountCallDecoders) {
     try {
-      const calls = decoder.decode(callData)
+      const calls = decoder.decode(execution)
       if (calls?.length) return calls
     } catch {}
   }

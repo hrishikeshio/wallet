@@ -4,7 +4,6 @@ pragma solidity ^0.8.30;
 import {Test} from "forge-std/Test.sol";
 import {Erc6492BootstrapFactory} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
-import {SlicerRegistryPolicy} from "../../src/policies/SlicerRegistryPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
@@ -12,6 +11,7 @@ import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
 import {GrantSignaturePolicy} from "../../src/policies/GrantSignaturePolicy.sol";
 import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
+import {SlicerRegistryHook} from "../../src/hooks/SlicerRegistryHook.sol";
 import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
 import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
@@ -40,7 +40,7 @@ contract ManifestAddressesTest is Test {
             type(AuthorizationRevocationRegistry).creationCode
         );
         _assertManifest(
-            "slicerRegistryPolicy", "slice.kernel.slicer-registry-policy.v1", type(SlicerRegistryPolicy).creationCode
+            "slicerRegistryHook", "slice.kernel.slicer-registry-hook.v1", type(SlicerRegistryHook).creationCode
         );
         _assertManifest("timelockPolicy", "slice.kernel.timelock-policy.v1", type(TimelockPolicy).creationCode);
         _assertManifest(

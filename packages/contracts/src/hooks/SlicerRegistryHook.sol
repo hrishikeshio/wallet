@@ -1,19 +1,9 @@
 // SPDX-License-Identifier: MIT
-//
-// Built on the PolicyBase contract vendored from zerodevapp/kernel-7579-plugins
-// at commit 332deed6eeef3d6279cde50aa1d51eff53728bd4.
-// Slice-specific behavior below this header:
-// - Composes with the permission's call policy to restrict dynamic Slicer targets.
-// - Resolves each target's slicerId against the canonical SliceCore registry.
-// - Rejects direct and wrapped role mutation from management sessions.
-pragma solidity ^0.8.0;
+pragma solidity ^0.8.30;
 
-import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
-import {PolicyBase} from "src/base/PolicyBase.sol";
-import {IAccountExecute} from "src/interfaces/IAccountExecute.sol";
-import {IERC7579Account} from "src/interfaces/IERC7579Account.sol";
-import {SIG_VALIDATION_FAILED_UINT, SIG_VALIDATION_SUCCESS_UINT} from "src/types/Constants.sol";
 import {LibERC7579} from "solady/accounts/LibERC7579.sol";
+import {IScopedExecutionHook} from "../interfaces/IERC7579Modules.sol";
+import {IERC7579Account} from "../interfaces/IERC7579Account.sol";
 
 interface ISliceCoreRegistry {
     function slicers(uint256 slicerId) external view returns (address);
@@ -23,17 +13,16 @@ interface ISlicerIdentity {
     function slicerId() external view returns (uint128);
 }
 
-/**
- * @title SlicerRegistryPolicy
- * @author jacopo.eth
- * @notice Restricts Slice management calls with dynamic targets to canonical Slicer contracts.
- * @dev This policy restricts targets only. The permission's call policy remains responsible
- *      for selectors, values, and parameter rules.
- * @dev Canonical-Slicer validation reads target and SliceCore storage during ERC-4337
- *      validation. Production admission therefore requires a bundler lane that accepts
- *      these reads under its ERC-7562 validation rules.
- */
-contract SlicerRegistryPolicy is PolicyBase {
+/// @title SlicerRegistryHook
+/// @author jacopo.eth
+/// @notice Holds a store-management permission's executions to canonical Slicer contracts: `_addCurrencies` and
+///         `release` run only on a contract SliceCore registers under the slicer id it reports, and no call goes to
+///         the account itself, to a Slicer's `multicall` or to a role function.
+/// @dev A Kernel v4 scoped execution hook, so Kernel runs it within `executeUserOp`, before the permission's calls,
+///      and reads of the target and SliceCore happen during execution, never during validation. It checks targets
+///      only: the permission's ScopedCallPolicy sets the selectors, values and parameters it may call. It checks no
+///      ERC-1271 signature: DenySignaturePolicy, beside it, refuses those.
+contract SlicerRegistryHook is IScopedExecutionHook {
     ISliceCoreRegistry private constant SLICE_CORE = ISliceCoreRegistry(0x5Cef0380cE0aD3DAEefef8bDb85dBDeD7965adf9);
 
     bytes4 private constant ADD_CURRENCIES_SELECTOR = bytes4(keccak256("_addCurrencies(address[])"));
@@ -44,42 +33,59 @@ contract SlicerRegistryPolicy is PolicyBase {
     bytes4 private constant SET_ROLES_SELECTOR = bytes4(keccak256("setRoles(bytes32,address)"));
     bytes4 private constant RELEASE_SELECTOR = bytes4(keccak256("release(address,address,bool)"));
 
-    mapping(bytes32 => mapping(address => bool)) public initialized;
-
+    error AlreadyInitialized(address account);
+    error NotInitialized(address account);
     error InvalidConfiguration();
-    error SignatureValidationNotSupported();
+    error InvalidExecution();
 
-    function _policyOninstall(bytes32 id, bytes calldata data) internal override {
-        if (data.length != 0) revert InvalidConfiguration();
+    mapping(bytes32 id => mapping(address account => bool)) public initialized;
+    mapping(address account => uint256) private installations;
+
+    /// @param data The Kernel hook id alone.
+    function onInstall(bytes calldata data) external payable override {
+        bytes32 id = _id(data);
         if (initialized[id][msg.sender]) revert AlreadyInitialized(msg.sender);
         initialized[id][msg.sender] = true;
+        installations[msg.sender]++;
     }
 
-    function _policyOnUninstall(bytes32 id, bytes calldata data) internal override {
-        if (data.length != 0) revert InvalidConfiguration();
+    /// @param data The Kernel hook id alone.
+    function onUninstall(bytes calldata data) external payable override {
+        bytes32 id = _id(data);
         if (!initialized[id][msg.sender]) revert NotInitialized(msg.sender);
         delete initialized[id][msg.sender];
+        installations[msg.sender]--;
     }
 
-    function checkUserOpPolicy(bytes32 id, PackedUserOperation calldata userOp)
+    function isModuleType(uint256 moduleTypeId) external pure override returns (bool) {
+        return moduleTypeId == 11;
+    }
+
+    function isInitialized(address account) external view override returns (bool) {
+        return installations[account] != 0;
+    }
+
+    /// @param data Kernel's `execute(bytes32 mode, bytes executionData)` calldata, as `executeUserOp` runs it.
+    /// @return Empty: `postCheck` has nothing to check.
+    function preCheck(bytes32 id, address, uint256, bytes calldata data)
         external
         payable
         override
-        returns (uint256)
+        returns (bytes memory)
     {
-        if (!initialized[id][msg.sender]) return SIG_VALIDATION_FAILED_UINT;
-        return _allowsExecution(userOp.callData) ? SIG_VALIDATION_SUCCESS_UINT : SIG_VALIDATION_FAILED_UINT;
+        if (!initialized[id][msg.sender]) revert NotInitialized(msg.sender);
+        if (!_allowsExecution(data)) revert InvalidExecution();
+        return "";
     }
 
-    function checkSignaturePolicy(bytes32, address, bytes32, bytes calldata) external pure override returns (uint256) {
-        revert SignatureValidationNotSupported();
+    function postCheck(bytes32, bytes calldata) external payable override {}
+
+    function _id(bytes calldata data) private pure returns (bytes32) {
+        if (data.length != 32) revert InvalidConfiguration();
+        return bytes32(data);
     }
 
     function _allowsExecution(bytes calldata accountCallData) private view returns (bool) {
-        if (accountCallData.length >= 4 && bytes4(accountCallData[0:4]) == IAccountExecute.executeUserOp.selector) {
-            accountCallData = accountCallData[4:];
-        }
-
         if (accountCallData.length < 100 || bytes4(accountCallData[0:4]) != IERC7579Account.execute.selector) {
             return false;
         }
@@ -104,6 +110,7 @@ contract SlicerRegistryPolicy is PolicyBase {
         return false;
     }
 
+    /// @dev `execute`'s `bytes` argument, or empty when its offset or length points outside the calldata.
     function _executionData(bytes calldata accountCallData) private pure returns (bytes calldata executionData) {
         uint256 offset = uint256(bytes32(accountCallData[36:68]));
         if (offset > accountCallData.length - 36) return accountCallData[0:0];
@@ -118,7 +125,7 @@ contract SlicerRegistryPolicy is PolicyBase {
     }
 
     function _allowsCall(address target, bytes calldata data) private view returns (bool) {
-        // A self-call could recursively invoke Kernel.execute without another policy-validation pass.
+        // A call to the account reaches its own `execute` and configuration, which this check doesn't see into.
         if (target == msg.sender) return false;
         if (data.length < 4) return true;
 
@@ -137,6 +144,7 @@ contract SlicerRegistryPolicy is PolicyBase {
             || selector == REVOKE_ROLES_SELECTOR || selector == SET_ROLES_SELECTOR;
     }
 
+    /// @dev Whether `target` reports a slicer id, as one ABI word, under which SliceCore registers `target` itself.
     function _isCanonicalSlicer(address target) private view returns (bool) {
         (bool identityRead, bytes memory identityData) = target.staticcall(abi.encodeCall(ISlicerIdentity.slicerId, ()));
         if (!identityRead || identityData.length != 32) return false;

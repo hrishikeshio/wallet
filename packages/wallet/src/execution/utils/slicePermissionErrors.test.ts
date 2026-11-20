@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { encodeErrorResult, parseAbi } from "viem"
-import { getKernelPermissionValidationId } from "../../protocol/kernel/permissionState"
+import { getKernelPermissionValidationId } from "../../protocol/kernel/permission"
 import { SliceAccountClientExecutionError } from "./sliceAccountClient"
 import {
   getSliceWalletPermissionUnavailableReason,

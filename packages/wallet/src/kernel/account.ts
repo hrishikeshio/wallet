@@ -34,7 +34,11 @@ import {
   predictKernelAddress
 } from "../protocol/kernel"
 import { serializeKernelErc6492Signature } from "./erc6492Bootstrap"
-import { decodeKernelCalls, encodeKernelCalls } from "./execution"
+import {
+  decodeKernelCalls,
+  encodeKernelCalls,
+  encodeKernelHookedCalls
+} from "./execution"
 import {
   signKernelMessage,
   signKernelPermissionMessage,
@@ -214,7 +218,10 @@ export const createKernelV4Account = async ({
   const account: SliceKernelAccount = await toSmartAccount({
     client,
     decodeCalls: async (data) => decodeKernelCalls(data),
-    encodeCalls: async (calls) => encodeKernelCalls(calls),
+    encodeCalls: async (calls) =>
+      permission?.hook === undefined
+        ? encodeKernelCalls(calls)
+        : encodeKernelHookedCalls(calls),
     entryPoint,
     extend: {
       getCounterfactualFactoryArgs,
