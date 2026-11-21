@@ -125,7 +125,7 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         assertFalse(validator.isInitialized(address(this)));
         assertEq(validator.configurationHash(address(this)), bytes32(0));
         assertEq(signer.configurationHash(ID, address(this)), bytes32(0));
-        (uint24 weight, address next) = validator.owners(_owner(ALICE, 0), address(this));
+        (uint24 weight, address next,) = validator.owners(_owner(ALICE, 0), address(this));
         assertEq(weight, 0);
         assertEq(next, address(0));
 
@@ -377,7 +377,7 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
             keccak256(abi.encode(address(this), keccak256(abi.encode(address(0), uint256(1))))),
             bytes32(uint256(2))
         );
-        (uint24 planted,) = validator.owners(address(0), address(this));
+        (uint24 planted,,) = validator.owners(address(0), address(this));
         assertEq(planted, 2);
         bytes memory nobody = abi.encodePacked(uint8(0), bytes32(0), bytes32(0), uint8(27));
         PackedUserOperation memory op = _op(address(this), 0, "", "");

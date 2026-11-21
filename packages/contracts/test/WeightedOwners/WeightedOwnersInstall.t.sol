@@ -243,46 +243,6 @@ contract WeightedOwnersInstallTest is WeightedOwnersFixture {
         vm.stopPrank();
     }
 
-    /// @dev The sole owner of the root Slice installs: one owner at weight 1.
-    function testSoleOwnerIsTheOnlyOwnerOfWeightOne() public {
-        validator.onInstall(_config(ALICE, 0));
-        assertEq(validator.soleOwner(address(this)), _owner(ALICE, 0));
-    }
-
-    /// @dev One owner carrying more weight still holds the root alone, whatever the threshold.
-    function testSoleOwnerIsTheOnlyOwnerWhateverItsWeight() public {
-        address[] memory owners = new address[](1);
-        uint24[] memory weights = new uint24[](1);
-        owners[0] = _owner(BOB, 1);
-        weights[0] = 2;
-        validator.onInstall(abi.encode(owners, weights, uint24(1), bytes32(0)));
-        assertEq(validator.soleOwner(address(this)), _owner(BOB, 1));
-        validator.onUninstall("");
-        validator.onInstall(abi.encode(owners, weights, uint24(2), bytes32(uint256(1))));
-        assertEq(validator.soleOwner(address(this)), _owner(BOB, 1));
-    }
-
-    /// @dev Two owners share the root, so neither holds it alone, even one carrying the threshold.
-    function testSoleOwnerIsNoneForTwoOwners() public {
-        address[] memory owners = new address[](2);
-        uint24[] memory weights = new uint24[](2);
-        owners[0] = _owner(ALICE, 0);
-        owners[1] = _owner(BOB, 1);
-        weights[0] = 2;
-        weights[1] = 1;
-        validator.onInstall(abi.encode(owners, weights, uint24(2), bytes32(0)));
-        assertEq(validator.soleOwner(address(this)), address(0));
-    }
-
-    /// @dev No owner before an install, nor after the configuration is removed.
-    function testSoleOwnerIsNoneWithoutAConfiguration() public {
-        assertEq(validator.soleOwner(address(this)), address(0));
-        assertEq(validator.soleOwner(address(0)), address(0));
-        validator.onInstall(_config(ALICE, 0));
-        validator.onUninstall("");
-        assertEq(validator.soleOwner(address(this)), address(0));
-    }
-
     /// @dev Anything but a wallet account (here a key, then this test contract) installs and removes
     ///      a configuration for itself as before, and logs nothing.
     function testOnlyWalletAccountsLog() public {

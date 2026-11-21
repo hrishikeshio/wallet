@@ -106,7 +106,9 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
             _weightedDomain(module, permission, nonce >> 248 & 0x40 != 0),
             keccak256(
                 abi.encode(
-                    keccak256("WeightedUserOperation(bytes32 userOpHash,bytes32 configurationHash)"),
+                    permission
+                        ? keccak256("WeightedUserOperation(bytes32 userOpHash,bytes32 configurationHash)")
+                        : keccak256("WeightedUserOperation(bytes32 userOpHash,bytes32 installHash)"),
                     hash,
                     configuration
                 )
@@ -125,9 +127,13 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
             _weightedDomain(module, permission, op.nonce >> 248 & 0x40 != 0),
             keccak256(
                 abi.encode(
-                    keccak256(
-                        "Proposal(address account,bytes32 id,bytes callData,uint256 nonce,bytes32 configurationHash)"
-                    ),
+                    permission
+                        ? keccak256(
+                            "Proposal(address account,bytes32 id,bytes callData,uint256 nonce,bytes32 configurationHash)"
+                        )
+                        : keccak256(
+                            "Proposal(address account,bytes32 id,bytes callData,uint256 nonce,bytes32 installHash)"
+                        ),
                     op.sender,
                     id,
                     keccak256(op.callData),
@@ -139,13 +145,11 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
     }
 
     /// @dev What root owners sign for a message or Kernel install approval: Kernel's hash and the
-    ///      configuration hash, in the validator's chain-agnostic domain.
+    ///      install hash, in the validator's chain-agnostic domain.
     function _rootMessage(bytes32 hash, bytes32 configuration) internal view returns (bytes32) {
         return _typedDataHash(
             _weightedDomain(address(validator), false, true),
-            keccak256(
-                abi.encode(keccak256("WeightedMessage(bytes32 hash,bytes32 configurationHash)"), hash, configuration)
-            )
+            keccak256(abi.encode(keccak256("WeightedMessage(bytes32 hash,bytes32 installHash)"), hash, configuration))
         );
     }
 

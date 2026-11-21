@@ -6,8 +6,11 @@ import {Base64} from "solady/utils/Base64.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
 interface IWeightedRoot {
-    function configurationHash(address account) external view returns (bytes32);
-    function owners(address owner, address account) external view returns (uint24 weight, address nextOwner);
+    function installHash(address account) external view returns (bytes32);
+    function owners(address owner, address account)
+        external
+        view
+        returns (uint24 weight, address nextOwner, bool removed);
     function weightedStorage(address account)
         external
         view
@@ -60,20 +63,20 @@ abstract contract WeightedRootHarness is Test {
             : keccak256(abi.encode(DOMAIN_TYPEHASH, name, keccak256("0.0.1"), block.chainid, module));
     }
 
-    /// @dev The configuration hash an approval for `account` signs: the root's installed one, or,
-    ///      for an account its operation's `initCode` creates, that of `key`'s one-passkey root.
+    /// @dev The install hash an approval for `account` signs: the root's installed one, or, for an
+    ///      account its operation's `initCode` creates, that of `key`'s one-passkey root.
     function _rootConfiguration(address root, address account, uint256 key)
         internal
         view
         returns (bytes32 configuration)
     {
-        configuration = IWeightedRoot(root).configurationHash(account);
+        configuration = IWeightedRoot(root).installHash(account);
         if (configuration == bytes32(0)) configuration = keccak256(_passkeyRootData(key));
     }
 
     /// @dev Whether `key`'s passkey is the root's only owner.
     function _rootIsPasskey(address root, address account, uint256 key) internal view returns (bool) {
-        (uint24 weight,) = IWeightedRoot(root).owners(_passkeyOwner(key), account);
+        (uint24 weight,,) = IWeightedRoot(root).owners(_passkeyOwner(key), account);
         (uint24 totalWeight,,) = IWeightedRoot(root).weightedStorage(account);
         return weight != 0 && weight == totalWeight;
     }
@@ -94,7 +97,7 @@ abstract contract WeightedRootHarness is Test {
         return _passkeyRootMessageSignature(root, hash, privateKey, _rootConfiguration(root, account, privateKey));
     }
 
-    /// @dev A one-passkey root's approval of `op`: `WeightedUserOperation(userOpHash, configurationHash)`.
+    /// @dev A one-passkey root's approval of `op`: `WeightedUserOperation(userOpHash, installHash)`.
     function _passkeyRootSignature(
         address root,
         PackedUserOperation memory op,
@@ -105,7 +108,7 @@ abstract contract WeightedRootHarness is Test {
             _weightedDomain(root, false, op.nonce >> 248 & REPLAYABLE_MODE != 0),
             keccak256(
                 abi.encode(
-                    keccak256("WeightedUserOperation(bytes32 userOpHash,bytes32 configurationHash)"),
+                    keccak256("WeightedUserOperation(bytes32 userOpHash,bytes32 installHash)"),
                     _signingHash(op),
                     configuration
                 )
@@ -115,7 +118,7 @@ abstract contract WeightedRootHarness is Test {
     }
 
     /// @dev A one-passkey root's approval of a Kernel hash, an ERC-1271 message or an install
-    ///      digest: `WeightedMessage(hash, configurationHash)` in the validator's chain-agnostic domain.
+    ///      digest: `WeightedMessage(hash, installHash)` in the validator's chain-agnostic domain.
     function _passkeyRootMessageSignature(address root, bytes32 hash, uint256 privateKey, bytes32 configuration)
         internal
         view
@@ -123,9 +126,7 @@ abstract contract WeightedRootHarness is Test {
     {
         bytes32 digest = _typedDataHash(
             _weightedDomain(root, false, true),
-            keccak256(
-                abi.encode(keccak256("WeightedMessage(bytes32 hash,bytes32 configurationHash)"), hash, configuration)
-            )
+            keccak256(abi.encode(keccak256("WeightedMessage(bytes32 hash,bytes32 installHash)"), hash, configuration))
         );
         return _passkeyApproval(privateKey, digest, _authenticatorData(), _clientDataTail());
     }

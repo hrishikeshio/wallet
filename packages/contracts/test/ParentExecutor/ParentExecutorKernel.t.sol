@@ -47,8 +47,8 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
         op.signature = _rootSignature(op, ALICE, 0, _configHash(ALICE, 0));
         _submit(op);
         assertEq(validator.configurationHash(child), _configHash(ALICE, 0));
-        (uint24 oldWeight,) = validator.owners(_owner(BOB, 1), child);
-        (uint24 newWeight,) = validator.owners(_owner(ALICE, 0), child);
+        (uint24 oldWeight,,) = validator.owners(_owner(BOB, 1), child);
+        (uint24 newWeight,,) = validator.owners(_owner(ALICE, 0), child);
         assertEq(oldWeight, 0);
         assertEq(newWeight, 1);
         op = _op(child, 0, "", _single(address(recorder), 0, abi.encodeCall(CallRecorder.record, (5, parent))));
@@ -208,6 +208,6 @@ contract ParentExecutorKernelTest is WeightedOwnersFixture {
     }
 
     function _linkApproval(uint256 installNonce, KernelInstall[] memory link) private view returns (bytes memory) {
-        return _one(BOB, 1, _rootMessage(_installDigest(child, installNonce, link), validator.configurationHash(child)));
+        return _one(BOB, 1, _rootMessage(_installDigest(child, installNonce, link), validator.installHash(child)));
     }
 }
