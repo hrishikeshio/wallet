@@ -878,17 +878,20 @@ describe("Slice Wallet provider dispatch", () => {
     const management = managementSession(account)
     const calls = [{ data: "0x1234", to: recipient, value: 0n }] as const
 
+    const onSubmitted = () => undefined
     await expect(
       provider.sendCallsOrAuthorizeManagement?.({
         calls,
         chainId: base.id,
-        management
+        management,
+        onSubmitted
       })
     ).resolves.toEqual({ receipt: userOperationReceipt })
     expect(sendCallsOrAuthorizeManagement).toHaveBeenCalledWith(
       calls,
       base.id,
-      management
+      management,
+      onSubmitted
     )
 
     // Slice ID enabled the key in place of the operation: its authorization
@@ -914,6 +917,7 @@ describe("Slice Wallet provider dispatch", () => {
     expect(sendCallsOrAuthorizeManagement).toHaveBeenLastCalledWith(
       calls,
       base.id,
+      undefined,
       undefined
     )
   })

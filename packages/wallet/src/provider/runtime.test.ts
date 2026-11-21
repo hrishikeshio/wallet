@@ -993,11 +993,17 @@ describe("multichain provider runtime routing", () => {
     const runtime = createSliceWalletProviderRuntime(config, fixture)
     const calls = [{ data: "0x1234", to: secondAccount, value: 0n }] as const
 
-    await runtime.sendCallsOrAuthorizeManagement(calls, optimism.id)
+    const onSubmitted = () => undefined
+    await runtime.sendCallsOrAuthorizeManagement(
+      calls,
+      optimism.id,
+      undefined,
+      onSubmitted
+    )
 
     expect(
       fixture.managementSendsByChain.get(optimism.id)
-    ).toHaveBeenCalledWith(calls, undefined)
+    ).toHaveBeenCalledWith(calls, undefined, onSubmitted)
     expect(fixture.managementSendsByChain.has(base.id)).toBe(false)
   })
 
@@ -2156,9 +2162,17 @@ describe("store-management offers at runtime", () => {
     )
     try {
       await runtime.connect()
+      // Nothing is sent: nothing is reported as sent.
+      const onSubmitted = mock(() => undefined)
       await expect(
-        runtime.sendCallsOrAuthorizeManagement(calls, chain.id, management)
+        runtime.sendCallsOrAuthorizeManagement(
+          calls,
+          chain.id,
+          management,
+          onSubmitted
+        )
       ).resolves.toEqual({ authorization })
+      expect(onSubmitted).not.toHaveBeenCalled()
       expect(rootRequests).toHaveLength(1)
       expect(rootRequests[0]?.managementOffer).toEqual({
         permissionId: management.permissionId

@@ -555,7 +555,7 @@ export const createSliceWalletProviderInternal = (
 
   const sendCallsOrAuthorizeManagement: NonNullable<
     SliceWalletEip1193Provider["sendCallsOrAuthorizeManagement"]
-  > = async ({ calls, chainId, management }) => {
+  > = async ({ calls, chainId, management, onSubmitted }) => {
     // What `wallet_sendCalls` checks of the same calls.
     const account = await getConnectedAccount(runtime)
     if (calls.length === 0 || calls.length > 64) {
@@ -575,7 +575,8 @@ export const createSliceWalletProviderInternal = (
       chainId,
       management === undefined
         ? undefined
-        : parseManagementOffer({ account, chainId, management })
+        : parseManagementOffer({ account, chainId, management }),
+      onSubmitted
     )
   }
 

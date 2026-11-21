@@ -988,11 +988,13 @@ const createSliceWalletChainRuntime = (
    * Sends calls and waits for their receipt, offering `management`, the
    * signer frame's pending store-management key, should they go to the
    * passkey. When Slice ID enables the key in place of signing, nothing is
-   * sent and the key's authorization returns instead.
+   * sent and the key's authorization returns instead. `onSubmitted` hears
+   * of the operation once it is approved and sent.
    */
   const sendCallsOrAuthorizeManagement = async (
     calls: readonly WalletCall[],
-    management?: SliceWalletFrameSession
+    management?: SliceWalletFrameSession,
+    onSubmitted?: (userOperationHash: Hex) => void
   ) => {
     let hash: Hex
     try {
@@ -1002,6 +1004,7 @@ const createSliceWalletChainRuntime = (
       if (authorization === null) throw error
       return { authorization }
     }
+    onSubmitted?.(hash)
     return { receipt: await waitForSuccessfulUserOperation(hash) }
   }
 
@@ -2243,11 +2246,13 @@ export const createSliceWalletProviderRuntime = (
         SliceWalletChainRuntime["sendCallsOrAuthorizeManagement"]
       >[0],
       chainId: number,
-      management?: SliceWalletFrameSession
+      management?: SliceWalletFrameSession,
+      onSubmitted?: (userOperationHash: Hex) => void
     ) =>
       getChainRuntime(chainId).sendCallsOrAuthorizeManagement(
         calls,
-        management
+        management,
+        onSubmitted
       ),
     signMessage: (
       ...args: Parameters<SliceWalletChainRuntime["signMessage"]>

@@ -38,6 +38,8 @@ export type SliceAccountClientPaymasterContext =
 export type SliceAccountClientSendCallsParameters = {
   calls: readonly SliceAccountClientCall[]
   chainId?: number
+  /** Called once the operation is approved and sent, before its receipt. */
+  onSubmitted?: (executionId: Hex) => void
   paymasterContext?: SliceAccountClientPaymasterContext
   paymasterUrl?: string
 }

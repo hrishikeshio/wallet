@@ -72,7 +72,13 @@ export const createKernelPasskeySliceAccountClient = ({
   account,
   backend: sliceKernelPasskeyBackend,
   chainId: clientChainId,
-  sendCalls: async ({ calls, chainId, paymasterContext, paymasterUrl }) => {
+  sendCalls: async ({
+    calls,
+    chainId,
+    onSubmitted,
+    paymasterContext,
+    paymasterUrl
+  }) => {
     const requestChainId = chainId ?? clientChainId
     if (requestChainId !== clientChainId) {
       throw new SliceAccountClientExecutionError(
@@ -124,6 +130,7 @@ export const createKernelPasskeySliceAccountClient = ({
         }
       )
     }
+    onSubmitted?.(executionId)
 
     let receipt: Awaited<ReturnType<typeof transport.waitForExecutionReceipt>>
     try {

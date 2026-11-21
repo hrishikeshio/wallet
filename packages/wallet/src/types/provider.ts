@@ -109,6 +109,8 @@ export type SliceWalletEip1193Provider = {
     calls: readonly WalletCall[]
     chainId: number
     management?: SliceWalletFrameSession
+    /** Called once the calls are approved and sent, before their receipt. */
+    onSubmitted?: (userOperationHash: Hex) => void
   }) => Promise<
     | { authorization: SliceWalletPermissionAuthorization }
     | { receipt: UserOperationReceipt }
