@@ -114,7 +114,7 @@ const canonicalContracts = {
     address: "0xaf2D796b4F8FC40d1c7B3F725904CF480E1D2e16"
   },
   weightedValidator: {
-    address: "0x8f53fB085104a67311e2B70C42B193107fb7c34a"
+    address: "0x29684b3847648118cf8257616739100fDe1BBdeD"
   },
   weightedSigner: {
     address: "0x09dD919844A360F59D6e3d386261C72a7f40F94E"
@@ -146,10 +146,10 @@ const canonicalContracts = {
 } as const
 const deployments = [
   {
-    admitted: true,
+    admitted: false,
     authorityAdmission: {
       checkout: false,
-      generic: true,
+      generic: false,
       management: false
     },
     chain: {
@@ -186,7 +186,7 @@ const deployments = [
     },
     deploymentBlocks: {
       timelockPolicy: 26445924,
-      weightedValidator: 26445925,
+      weightedValidator: null,
       weightedSigner: 26445926,
       devicePolicy: 26445937,
       scopedCallPolicy: 26445932,
@@ -246,8 +246,7 @@ const deployments = [
       timelockPolicy:
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryHook: null,
-      weightedValidator:
-        "0xb46ba4fa37e1d7d19123754920e19af1e4dcbfcde4ed64b14f006302176b51a4",
+      weightedValidator: null,
       weightedSigner:
         "0xafdf49c55800964a868845ecf0dd8be4a0b96d91fa2b6ef3a2e65d02a86d22cf",
       domainSignaturePolicy:
@@ -268,10 +267,10 @@ const deployments = [
     }
   },
   {
-    admitted: true,
+    admitted: false,
     authorityAdmission: {
       checkout: false,
-      generic: true,
+      generic: false,
       management: false
     },
     chain: {
@@ -308,7 +307,7 @@ const deployments = [
     },
     deploymentBlocks: {
       timelockPolicy: 159727194,
-      weightedValidator: 159727195,
+      weightedValidator: null,
       weightedSigner: 159727196,
       devicePolicy: 159727203,
       scopedCallPolicy: 159727200,
@@ -368,8 +367,7 @@ const deployments = [
       timelockPolicy:
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryHook: null,
-      weightedValidator:
-        "0x3835b7676d744ee683d79c1bbd2bfcea20b7a17682b13d1e1a6914e819814a4f",
+      weightedValidator: null,
       weightedSigner:
         "0x15b43c3e84b4133a14f98e3461ef09554437945e499287b88687e69abf1d966a",
       domainSignaturePolicy:
@@ -390,10 +388,10 @@ const deployments = [
     }
   },
   {
-    admitted: true,
+    admitted: false,
     authorityAdmission: {
       checkout: false,
-      generic: true,
+      generic: false,
       management: false
     },
     chain: {
@@ -430,7 +428,7 @@ const deployments = [
     },
     deploymentBlocks: {
       timelockPolicy: 59314172,
-      weightedValidator: 59314178,
+      weightedValidator: null,
       weightedSigner: 59314190,
       devicePolicy: 59314263,
       scopedCallPolicy: 59314228,
@@ -491,8 +489,7 @@ const deployments = [
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryHook:
         "0x818d1d754e2505d283042c81a5b8dd7698ba12c9a957667ec53767b8163e4758",
-      weightedValidator:
-        "0xfe47d0c8a376209f4f3fa273ca8335ccc85281b4b4417fcceb1d242489947404",
+      weightedValidator: null,
       weightedSigner:
         "0x90f9f55576bb5deb50cda4c8182692459ac5f38610d5e85e7d50a4d4190f147b",
       domainSignaturePolicy:
@@ -513,10 +510,10 @@ const deployments = [
     }
   },
   {
-    admitted: true,
+    admitted: false,
     authorityAdmission: {
       checkout: false,
-      generic: true,
+      generic: false,
       management: false
     },
     chain: {
@@ -554,7 +551,7 @@ const deployments = [
     },
     deploymentBlocks: {
       timelockPolicy: 525487131,
-      weightedValidator: 525487134,
+      weightedValidator: null,
       weightedSigner: 525487143,
       devicePolicy: 525487158,
       scopedCallPolicy: 525487151,
@@ -614,8 +611,7 @@ const deployments = [
       timelockPolicy:
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryHook: null,
-      weightedValidator:
-        "0x9c488aa846da160242ccce3522de395d997124d067cf2c1315701ae4eec818c9",
+      weightedValidator: null,
       weightedSigner:
         "0x62d13da1012797aceafa8250352b0291dbe86976610876a5acfbe245a83b3634",
       domainSignaturePolicy:
