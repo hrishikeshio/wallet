@@ -149,7 +149,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 26456946
+        "verifiedAtBlock": 26457382
       }
     },
     "10": {
@@ -205,7 +205,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 159793331
+        "verifiedAtBlock": 159795961
       }
     },
     "8453": {
@@ -261,7 +261,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 59975454
+        "verifiedAtBlock": 60001809
       }
     },
     "42161": {
@@ -317,7 +317,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 525955714
+        "verifiedAtBlock": 525976387
       }
     }
   },
