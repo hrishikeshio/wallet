@@ -13,7 +13,7 @@ const proposal = {
 
 describe("checkout proposal fingerprint", () => {
   test("matches a stable regression vector", () => {
-    // The domain uses the current manifest's deterministic CosignedCheckoutSigner.
+    // The domain uses the current manifest's deterministic CosignedSessionSigner.
     expect(hashSliceWalletCheckoutProposal(proposal)).toBe(
       "0x63394d4fb911849eec961c2ae5744bba64c57d5f97eb754512157feec2156ffb"
     )

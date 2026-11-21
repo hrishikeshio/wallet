@@ -1,4 +1,4 @@
-import { cosignedCheckoutSignerAbi } from "@slicekit/abi/wallet"
+import { cosignedSessionSignerAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concat,
@@ -38,8 +38,8 @@ import type { SliceWalletFrameSession } from "./types/frame"
 import type { SliceKernelPermissionData } from "./types/kernel"
 import type { BuildSliceWalletPermissionEnableTypedDataParameters } from "./types/permission"
 
-/** What CosignedCheckoutSigner keeps of a checkout grant: its key and co-signer. */
-export const encodeSliceWalletCosignedCheckoutSignerData = ({
+/** What CosignedSessionSigner keeps of a checkout grant: its key and co-signer. */
+export const encodeSliceWalletCosignedSessionSignerData = ({
   coSignerAddress,
   publicKey
 }: {
@@ -69,8 +69,8 @@ const createPermissionData = (
   const signer =
     checkout !== undefined
       ? {
-          address: deployment.manifest.contracts.cosignedCheckoutSigner.address,
-          data: encodeSliceWalletCosignedCheckoutSignerData({
+          address: deployment.manifest.contracts.cosignedSessionSigner.address,
+          data: encodeSliceWalletCosignedSessionSignerData({
             coSignerAddress: checkout.coSignerAddress,
             publicKey: session.publicKey
           })
@@ -479,7 +479,7 @@ export const isSliceWalletCheckoutPermissionInstalled = async ({
         moduleRead(timestampPolicy),
         moduleRead(signer),
         {
-          abi: cosignedCheckoutSignerAbi,
+          abi: cosignedSessionSignerAbi,
           address: signer.module,
           args: [
             pad(permission.id, { dir: "right", size: 32 }),

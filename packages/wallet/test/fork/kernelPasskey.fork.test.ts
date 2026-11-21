@@ -892,7 +892,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     300_000
   )
 
-  it("estimates CosignedCheckoutSigner operations and enforces their call policy", async () => {
+  it("estimates CosignedSessionSigner operations and enforces their call policy", async () => {
     const publicClient = createForkPublicClient()
     const {
       account: rootAccount,

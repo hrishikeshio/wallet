@@ -12,7 +12,7 @@ import {
   slice,
   toHex
 } from "viem"
-import { sliceKernelCosignedCheckoutSignerAddress } from "./execution/utils/sliceKernelAddresses"
+import { sliceKernelCosignedSessionSignerAddress } from "./execution/utils/sliceKernelAddresses"
 
 const p256Order =
   0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
@@ -153,8 +153,8 @@ export const hashSliceWalletCheckoutProposal = ({
   hashTypedData({
     domain: {
       chainId,
-      name: "CosignedCheckoutSigner",
-      verifyingContract: sliceKernelCosignedCheckoutSignerAddress,
+      name: "CosignedSessionSigner",
+      verifyingContract: sliceKernelCosignedSessionSignerAddress,
       version: "0.0.1"
     },
     message: {
@@ -180,8 +180,8 @@ export const hashSliceWalletCheckoutCoSign = ({
   hashTypedData({
     domain: {
       chainId,
-      name: "CosignedCheckoutSigner",
-      verifyingContract: sliceKernelCosignedCheckoutSignerAddress,
+      name: "CosignedSessionSigner",
+      verifyingContract: sliceKernelCosignedSessionSignerAddress,
       version: "0.0.1"
     },
     message: { userOperationHash, validUntil },

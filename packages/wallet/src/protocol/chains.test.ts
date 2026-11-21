@@ -113,7 +113,7 @@ describe("Slice Wallet chain manifest", () => {
     expect(Object.isFrozen(base.chain)).toBe(true)
     expect(Object.isFrozen(base.chain.nativeCurrency)).toBe(true)
     expect(Object.isFrozen(base.contracts)).toBe(true)
-    expect(Object.isFrozen(base.contracts.cosignedCheckoutSigner)).toBe(true)
+    expect(Object.isFrozen(base.contracts.cosignedSessionSigner)).toBe(true)
     expect(Object.isFrozen(base.authorityAdmission)).toBe(true)
     expect(Object.isFrozen(base.executionSafety)).toBe(true)
     expect(Object.isFrozen(base.defaultTransports)).toBe(true)
@@ -169,13 +169,13 @@ describe("Slice Wallet chain manifest", () => {
         expect(contract.address).toBe(address)
         expect(contract.runtimeCodeHash).not.toBeNull()
       }
-      // Checkout's signer and store management's hook run on Base alone.
-      expect(contracts.cosignedCheckoutSigner.address).toBe(
-        "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd"
+      // The co-signed session signer and store management's hook run on Base alone.
+      expect(contracts.cosignedSessionSigner.address).toBe(
+        "0x34549A9371b4B62ACfc126a239d1C1F43aeEAFF4"
       )
       if (chainId === 8453)
-        expect(contracts.cosignedCheckoutSigner.runtimeCodeHash).not.toBeNull()
-      else expect(contracts.cosignedCheckoutSigner.runtimeCodeHash).toBeNull()
+        expect(contracts.cosignedSessionSigner.runtimeCodeHash).not.toBeNull()
+      else expect(contracts.cosignedSessionSigner.runtimeCodeHash).toBeNull()
       expect(contracts.slicerRegistryHook.address).toBe(
         sliceKernelSlicerRegistryHookAddress
       )
@@ -249,7 +249,7 @@ describe("Slice Wallet chain manifest", () => {
       management: true
     })
     // Its runtime holds the chain it was created on.
-    expect(local.contracts.cosignedCheckoutSigner.runtimeCodeHash).toBeNull()
+    expect(local.contracts.cosignedSessionSigner.runtimeCodeHash).toBeNull()
     expect(local.contracts.kernelFactory.initCodeHash).not.toBeNull()
     // Seeding deploys Slice's Staker with Anvil's first account as its owner.
     expect(local.contracts.sliceStaker).toEqual({

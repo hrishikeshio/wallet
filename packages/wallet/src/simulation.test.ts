@@ -97,7 +97,7 @@ const preparedEnableSimulationSignature = encodeKernelEnableSignature({
         simulationPermissionId,
         kernelPermissionExecuteSelector
       ]),
-      module: sliceWalletKernelAddresses.cosignedCheckoutSigner,
+      module: sliceWalletKernelAddresses.cosignedSessionSigner,
       moduleData: simulationPermissionModuleData,
       moduleType: kernelModuleType.signer
     }
@@ -128,7 +128,7 @@ const preparedExecutionEnableSignature = encodeKernelEnableSignature({
         simulationPermissionId,
         kernelPermissionExecuteSelector
       ]),
-      module: sliceWalletKernelAddresses.cosignedCheckoutSigner,
+      module: sliceWalletKernelAddresses.cosignedSessionSigner,
       moduleData: simulationPermissionModuleData,
       moduleType: kernelModuleType.signer
     }
@@ -494,7 +494,7 @@ describe("exact wallet call simulation", () => {
       [sliceWalletKernelAddresses.webAuthnSigner]: {
         code: sliceWalletSimulationValidatorCode
       },
-      [sliceWalletKernelAddresses.cosignedCheckoutSigner]: {
+      [sliceWalletKernelAddresses.cosignedSessionSigner]: {
         code: sliceWalletSimulationValidatorCode
       },
       [sliceWalletSimulationStaticCallProxy]: {

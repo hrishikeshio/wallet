@@ -94,7 +94,7 @@ const acceptedKernelPolicyModules = [
 const acceptedKernelSignerModules = [
   sliceWalletKernelAddresses.webAuthnSigner,
   sliceWalletKernelAddresses.weightedSigner,
-  sliceWalletKernelAddresses.cosignedCheckoutSigner
+  sliceWalletKernelAddresses.cosignedSessionSigner
 ] as const
 const normalizeAddress = (address: string) => address.toLowerCase()
 

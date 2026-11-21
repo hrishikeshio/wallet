@@ -10,11 +10,11 @@ import { toAccount } from "viem/accounts"
 import { encodeSliceWalletWebAuthnSignerData } from "./protocol/devicePermission"
 import {
   type SliceKernelModularSigner,
-  sliceKernelCosignedCheckoutSignerAddress,
+  sliceKernelCosignedSessionSignerAddress,
   sliceWalletKernelAddresses
 } from "./protocol/index"
 import { kernelDummyEcdsaSignature } from "./protocol/kernel"
-import { encodeSliceWalletCosignedCheckoutSignerData } from "./protocol/permission"
+import { encodeSliceWalletCosignedSessionSignerData } from "./protocol/permission"
 import { sliceWalletWebAuthnDummySignature } from "./rootValidator"
 
 const toEmptySignerAccount = (address: Address) =>
@@ -31,14 +31,14 @@ const toEmptySignerAccount = (address: Address) =>
     }
   })
 
-export const cosignedCheckoutDummySignature = concat([
+export const cosignedSessionDummySignature = concat([
   toHex(1n, { size: 32 }),
   toHex(1n, { size: 32 }),
   kernelDummyEcdsaSignature,
   toHex(1n, { size: 6 })
 ])
 
-export const toCosignedCheckoutSigner = ({
+export const toCosignedSessionSigner = ({
   coSignerAddress,
   publicKey,
   signerId
@@ -48,12 +48,12 @@ export const toCosignedCheckoutSigner = ({
   signerId: Address
 }): SliceKernelModularSigner => ({
   account: toEmptySignerAccount(signerId),
-  address: sliceKernelCosignedCheckoutSignerAddress,
-  data: encodeSliceWalletCosignedCheckoutSignerData({
+  address: sliceKernelCosignedSessionSignerAddress,
+  data: encodeSliceWalletCosignedSessionSignerData({
     coSignerAddress,
     publicKey
   }),
-  stubSignature: cosignedCheckoutDummySignature
+  stubSignature: cosignedSessionDummySignature
 })
 
 export const toSliceWalletWebAuthnSessionSigner = ({

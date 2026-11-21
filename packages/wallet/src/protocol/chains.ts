@@ -134,8 +134,8 @@ const canonicalContracts = {
   gasPolicy: {
     address: "0xc8E0bB5206110135Ab46C62485b111936da4235d"
   },
-  cosignedCheckoutSigner: {
-    address: "0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd"
+  cosignedSessionSigner: {
+    address: "0x34549A9371b4B62ACfc126a239d1C1F43aeEAFF4"
   },
   grantSignaturePolicy: {
     address: "0xa2FF6eAeBC7d9A148041d28522868D3543e9e37B"
@@ -260,7 +260,7 @@ const deployments = [
         "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
       gasPolicy:
         "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
-      cosignedCheckoutSigner: null,
+      cosignedSessionSigner: null,
       grantSignaturePolicy:
         "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
       devicePolicy:
@@ -382,7 +382,7 @@ const deployments = [
         "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
       gasPolicy:
         "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
-      cosignedCheckoutSigner: null,
+      cosignedSessionSigner: null,
       grantSignaturePolicy:
         "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
       devicePolicy:
@@ -392,7 +392,7 @@ const deployments = [
   {
     admitted: true,
     authorityAdmission: {
-      checkout: true,
+      checkout: false,
       generic: true,
       management: true
     },
@@ -505,8 +505,7 @@ const deployments = [
         "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
       gasPolicy:
         "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
-      cosignedCheckoutSigner:
-        "0xa20d7932ce7ce72ca51ea3fb354cccc38c0288b99b0507d2a358673d95ffa955",
+      cosignedSessionSigner: null,
       grantSignaturePolicy:
         "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
       devicePolicy:
@@ -629,7 +628,7 @@ const deployments = [
         "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
       gasPolicy:
         "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
-      cosignedCheckoutSigner: null,
+      cosignedSessionSigner: null,
       grantSignaturePolicy:
         "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
       devicePolicy:
@@ -751,9 +750,9 @@ const buildContracts = (
       runtimeCodeHash: runtimeCodeHashes.gasPolicy ?? null,
       deploymentBlock: deploymentBlocks.gasPolicy
     },
-    cosignedCheckoutSigner: {
-      ...canonicalContracts.cosignedCheckoutSigner,
-      runtimeCodeHash: runtimeCodeHashes.cosignedCheckoutSigner ?? null
+    cosignedSessionSigner: {
+      ...canonicalContracts.cosignedSessionSigner,
+      runtimeCodeHash: runtimeCodeHashes.cosignedSessionSigner ?? null
     },
     grantSignaturePolicy: {
       ...canonicalContracts.grantSignaturePolicy,
@@ -790,7 +789,7 @@ const chainBoundContractNames = new Set<string>([
   "kernelImmutableEcdsa",
   "weightedValidator",
   "weightedSigner",
-  "cosignedCheckoutSigner"
+  "cosignedSessionSigner"
 ])
 // The indexer reads these from their deployment block.
 const indexedContractNames = new Set<string>([

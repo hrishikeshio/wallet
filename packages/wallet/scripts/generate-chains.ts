@@ -220,7 +220,7 @@ if (contractNames.some((name) => !/^[A-Za-z_$][\w$]*$/.test(name))) {
 // record shows no difference; any other is found by its chains' runtimes
 // differing.
 const eip712ContractNames = new Set([
-  "cosignedCheckoutSigner",
+  "cosignedSessionSigner",
   "weightedSigner",
   "weightedValidator"
 ])

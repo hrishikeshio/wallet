@@ -16,7 +16,7 @@ import {SpendingLimitHook} from "../src/hooks/SpendingLimitHook.sol";
 import {ParentExecutor} from "../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../src/policies/ScopedCallPolicy.sol";
 import {GasPolicy} from "../src/policies/GasPolicy.sol";
-import {CosignedCheckoutSigner} from "../src/signers/CosignedCheckoutSigner.sol";
+import {CosignedSessionSigner} from "../src/signers/CosignedSessionSigner.sol";
 import {DeployDelegationVerifierScript} from "./DeployDelegationVerifier.s.sol";
 
 /// @notice Idempotently deploys the wallet contracts Slice builds from source,
@@ -57,7 +57,7 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
     bytes32 private constant PARENT_EXECUTOR_SALT = keccak256("slice.kernel.parent-executor.v1");
     bytes32 private constant SCOPED_CALL_POLICY_SALT = keccak256("slice.kernel.scoped-call-policy.v1");
     bytes32 private constant GAS_POLICY_SALT = keccak256("slice.kernel.gas-policy.v1");
-    bytes32 private constant COSIGNED_CHECKOUT_SIGNER_SALT = keccak256("slice.kernel.cosigned-checkout-signer.v1");
+    bytes32 private constant COSIGNED_CHECKOUT_SIGNER_SALT = keccak256("slice.kernel.cosigned-session-signer.v1");
     bytes32 private constant GRANT_SIGNATURE_POLICY_SALT = keccak256("slice.kernel.grant-signature-policy.v1");
     bytes32 private constant DEVICE_POLICY_SALT = keccak256("slice.kernel.device-policy.v1");
 
@@ -99,7 +99,7 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
         }
         if (deploymentMask & COSIGNED_CHECKOUT_SIGNER != 0) {
             deployed[13] = _deployCreate2(
-                COSIGNED_CHECKOUT_SIGNER_SALT, type(CosignedCheckoutSigner).creationCode, "CosignedCheckoutSigner"
+                COSIGNED_CHECKOUT_SIGNER_SALT, type(CosignedSessionSigner).creationCode, "CosignedSessionSigner"
             );
         }
         if (deploymentMask & GRANT_SIGNATURE_POLICY != 0) {

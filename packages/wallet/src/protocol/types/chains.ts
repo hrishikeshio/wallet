@@ -30,7 +30,7 @@ export type SliceWalletLoggingContractDeployment =
   }
 
 export type SliceWalletContractDeployments = {
-  readonly cosignedCheckoutSigner: SliceWalletContractDeployment
+  readonly cosignedSessionSigner: SliceWalletContractDeployment
   readonly domainSignaturePolicy: SliceWalletLoggingContractDeployment
   readonly erc6492BootstrapFactory: SliceWalletContractDeployment
   readonly entryPoint: SliceWalletContractDeployment & {

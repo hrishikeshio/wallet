@@ -28,7 +28,7 @@ contract DeploySliceWalletContractsTest is Test {
             "parentExecutor",
             "scopedCallPolicy",
             "gasPolicy",
-            "cosignedCheckoutSigner",
+            "cosignedSessionSigner",
             "grantSignaturePolicy",
             "devicePolicy"
         ];

@@ -14,7 +14,7 @@ import {GrantSignaturePolicy} from "../../src/policies/GrantSignaturePolicy.sol"
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {AuthorizationRevocationRegistry} from "../../src/registries/AuthorizationRevocationRegistry.sol";
-import {CosignedCheckoutSigner} from "../../src/signers/CosignedCheckoutSigner.sol";
+import {CosignedSessionSigner} from "../../src/signers/CosignedSessionSigner.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {DelegationVerifier} from "../../src/verification/DelegationVerifier.sol";
@@ -38,7 +38,7 @@ contract OpcodesTest is Test {
             address(new ParentExecutor()),
             address(new ScopedCallPolicy()),
             address(new GasPolicy()),
-            address(new CosignedCheckoutSigner()),
+            address(new CosignedSessionSigner()),
             address(new GrantSignaturePolicy()),
             address(new DevicePolicy()),
             address(new Staker(address(this)))
@@ -64,7 +64,7 @@ contract OpcodesTest is Test {
             type(ParentExecutor).creationCode,
             type(ScopedCallPolicy).creationCode,
             type(GasPolicy).creationCode,
-            type(CosignedCheckoutSigner).creationCode,
+            type(CosignedSessionSigner).creationCode,
             type(GrantSignaturePolicy).creationCode,
             type(DevicePolicy).creationCode,
             type(Staker).creationCode

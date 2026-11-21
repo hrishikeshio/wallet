@@ -75,7 +75,7 @@ export const getSliceCheckoutPermissionInstall = (
       ) ||
       !isAddressEqual(
         signer.module,
-        deployment.manifest.contracts.cosignedCheckoutSigner.address
+        deployment.manifest.contracts.cosignedSessionSigner.address
       )
     )
       return null

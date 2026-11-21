@@ -16,7 +16,7 @@ import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
 import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
 import {GasPolicy} from "../../src/policies/GasPolicy.sol";
-import {CosignedCheckoutSigner} from "../../src/signers/CosignedCheckoutSigner.sol";
+import {CosignedSessionSigner} from "../../src/signers/CosignedSessionSigner.sol";
 
 /// @dev Every contract Slice builds from this project's source sits in `deployments/addresses.json`
 ///      at the CREATE2 address its compiled init code and salt give under the canonical deployer,
@@ -60,9 +60,9 @@ contract ManifestAddressesTest is Test {
         _assertManifest("scopedCallPolicy", "slice.kernel.scoped-call-policy.v1", type(ScopedCallPolicy).creationCode);
         _assertManifest("gasPolicy", "slice.kernel.gas-policy.v1", type(GasPolicy).creationCode);
         _assertManifest(
-            "cosignedCheckoutSigner",
-            "slice.kernel.cosigned-checkout-signer.v1",
-            type(CosignedCheckoutSigner).creationCode
+            "cosignedSessionSigner",
+            "slice.kernel.cosigned-session-signer.v1",
+            type(CosignedSessionSigner).creationCode
         );
         _assertManifest(
             "grantSignaturePolicy", "slice.kernel.grant-signature-policy.v1", type(GrantSignaturePolicy).creationCode

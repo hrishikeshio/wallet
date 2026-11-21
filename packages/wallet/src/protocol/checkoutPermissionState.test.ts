@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { cosignedCheckoutSignerAbi } from "@slicekit/abi/wallet"
+import { cosignedSessionSignerAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   createPublicClient,
@@ -126,7 +126,7 @@ describe("installed checkout permission", () => {
     const modules = [
       manifest.contracts.scopedCallPolicy.address,
       manifest.contracts.timestampPolicy.address,
-      manifest.contracts.cosignedCheckoutSigner.address
+      manifest.contracts.cosignedSessionSigner.address
     ]
     for (const [index, call] of decoded.args[0].slice(0, 3).entries()) {
       expect(call.target.toLowerCase()).toBe(account.toLowerCase())
@@ -142,10 +142,10 @@ describe("installed checkout permission", () => {
       expect(read.args[2]).toBe(session.permissionId)
     }
     expect(decoded.args[0][3].target.toLowerCase()).toBe(
-      manifest.contracts.cosignedCheckoutSigner.address.toLowerCase()
+      manifest.contracts.cosignedSessionSigner.address.toLowerCase()
     )
     const signer = decodeFunctionData({
-      abi: cosignedCheckoutSignerAbi,
+      abi: cosignedSessionSignerAbi,
       data: decoded.args[0][3].callData
     })
     expect(signer.args).toEqual([

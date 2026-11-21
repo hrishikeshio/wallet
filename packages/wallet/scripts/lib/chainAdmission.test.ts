@@ -10,7 +10,7 @@ import {
 const releaseCommit = "c960b42d2ed4adb0d5328f6e762962debdf8e57a"
 const multisig = "0x5150000000000000000000000000000000000001"
 const runtimeCodeHashes = {
-  cosignedCheckoutSigner: "0x1234",
+  cosignedSessionSigner: "0x1234",
   entryPoint: "0x1234",
   erc6492BootstrapFactory: "0x1234",
   kernelFactory: "0x1234",
@@ -174,7 +174,7 @@ describe("Kernel v4 chain admission", () => {
           ...admitted,
           runtimeCodeHashes: {
             ...runtimeCodeHashes,
-            cosignedCheckoutSigner: null
+            cosignedSessionSigner: null
           }
         },
         requirement

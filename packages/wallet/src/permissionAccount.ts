@@ -3,7 +3,7 @@ import type { UserOperation } from "viem/account-abstraction"
 import { SliceWalletExecutionKeyRemovedError } from "./execution/utils/slicePermissionErrors"
 import { createKernelV4Account } from "./kernel/account"
 import {
-  toCosignedCheckoutSigner,
+  toCosignedSessionSigner,
   toSliceWalletWebAuthnSessionSigner
 } from "./permissionSigners"
 import type {
@@ -55,7 +55,7 @@ const createPermission = ({
   assertSessionMode(session, mode)
   const signer =
     mode === "checkout"
-      ? toCosignedCheckoutSigner({
+      ? toCosignedSessionSigner({
           coSignerAddress: session.checkout?.coSignerAddress ?? zeroAddress,
           publicKey: session.publicKey,
           signerId: session.signerId

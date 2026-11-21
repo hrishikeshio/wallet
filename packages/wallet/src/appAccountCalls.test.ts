@@ -91,7 +91,7 @@ const grant = permission("0xa1000001", [
 const checkoutGrant = permission(
   "0xa1000002",
   [sliceWalletKernelAddresses.scopedCallPolicy],
-  sliceWalletKernelAddresses.cosignedCheckoutSigner
+  sliceWalletKernelAddresses.cosignedSessionSigner
 )
 const device = permission("0xd1000001", [
   sliceWalletKernelAddresses.devicePolicy

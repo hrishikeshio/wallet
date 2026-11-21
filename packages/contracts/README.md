@@ -28,9 +28,10 @@ yet; the wallet manifests record their addresses only:
 - `TimelockPolicy`: delayed, guardian-cancellable recovery proposals and
   execution windows. It is kernel-7579-plugins PR #61's TimelockPolicy, adapted
   as its header lists.
-- `CosignedCheckoutSigner`: Faster checkout's fixed 2-of-2 signer, combining an
-  origin-bound P-256 session key with Slice's ECDSA policy co-signer, whose
-  approval of each operation carries a deadline returned as `validUntil`.
+- `CosignedSessionSigner`: the fixed 2-of-2 signer of Faster checkout and
+  store-management keys, combining a P-256 session key with Slice's ECDSA
+  policy co-signer, whose approval of each operation carries a deadline
+  returned as `validUntil`.
 - `DevicePolicy`: a device passkey's policy. It passes every user operation
   and every ERC-1271 signature, as PR #61's `SudoPolicy` does, keeps no state
   and takes no configuration, and logs each install and removal for a wallet
@@ -228,7 +229,7 @@ upstream.
   same bytecode on either. ZeroDev validated PR #61 against Kernel `a836274`;
   the Kernel v4 tests here run every module on `c960b42` through EntryPoint
   v0.9 `handleOps`.
-- `CosignedCheckoutSigner` builds on the signer base of kernel-7579-plugins
+- `CosignedSessionSigner` builds on the signer base of kernel-7579-plugins
   commit `332deed6eeef3d6279cde50aa1d51eff53728bd4`, adapted in `src/base/`.
   PR #61 leaves that base as it is at that commit.
 
@@ -480,7 +481,7 @@ not indexed.
 - **What doesn't.** Kernel's and EntryPoint's state (install and operation
   nonces, code), ZeroDev's modules (`WebAuthnSigner`, `RateLimitPolicy`,
   `TimestampPolicy`) and a checkout key's session key and
-  co-signer (`CosignedCheckoutSigner`'s `configuration`, read once when Slice
+  co-signer (`CosignedSessionSigner`'s `configuration`, read once when Slice
   activates the grant) stay chain reads. `ScopedCallPolicy` logs the same
   checkout permission's install and removal.
 - **The indexer's tests run this build.** `packages/indexer/tests/artifacts`
@@ -524,7 +525,7 @@ build an app grant without it (`assertWalletPermissionSignsNoMessages`).
 - **Explicit message consent.** Token permits, offchain orders and account
   logins use a root/device approval. The root passkey and device passkeys
   (`DevicePolicy`, root-equivalent by design) retain that authority. Recovery
-  (`TimelockPolicy`) and checkout (`CosignedCheckoutSigner`) already refuse
+  (`TimelockPolicy`) and checkout (`CosignedSessionSigner`) already refuse
   ERC-1271 themselves. Store management carries `DenySignaturePolicy` too:
   `SlicerRegistryHook` checks its executions only.
 - **Request authentication.** An ERC-8128 session still signs delegated HTTP
@@ -558,8 +559,9 @@ In this order, on every supported chain:
    the command to record the observed owner, approval and stake;
    `verify:chains` checks them on the chain.
 4. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
-   missing on each chain (the weighted-owner modules and the cosigned checkout
-   signer included; `SlicerRegistryHook` and the checkout signer on Base only)
+   missing on each chain (the weighted-owner modules and the co-signed session
+   signer included; `SlicerRegistryHook` and the co-signed session signer on
+   Base only)
    and records their runtime hashes, and those of ZeroDev's modules. A contract
    that doesn't belong on a chain records none there, whatever is deployed at
    its address.
@@ -585,7 +587,7 @@ In this order, on every supported chain:
 A chain is admitted only with all of it recorded: `chainAdmission.ts` in
 `@slicekit/wallet` requires the runtime of every contract the SDK relies on
 (`WeightedValidator`, `ScopedCallPolicy` and, for checkout,
-`CosignedCheckoutSigner` among them), the Staker's runtime code, its recorded
+`CosignedSessionSigner` among them), the Staker's runtime code, its recorded
 owner, `KernelFactory` approved and the stake, and `verify:chains` (weekly in
 CI) checks them on the chain.
 

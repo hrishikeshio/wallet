@@ -214,7 +214,7 @@ describe("a device passkey's enabling operation, as a relay reads it", () => {
             policy,
             {
               ...signer,
-              module: sliceWalletKernelAddresses.cosignedCheckoutSigner
+              module: sliceWalletKernelAddresses.cosignedSessionSigner
             }
           ]
         })
@@ -438,7 +438,7 @@ describe("the public wallet bundler's admission", () => {
           policy,
           {
             ...signer,
-            module: sliceWalletKernelAddresses.cosignedCheckoutSigner
+            module: sliceWalletKernelAddresses.cosignedSessionSigner
           }
         ]
       }),
@@ -648,7 +648,7 @@ describe("simulating a device's enabling operation", () => {
 
   test("stubs the permission's signer and keeps the root's check", () => {
     expect(getSliceWalletSimulationValidatorAddresses(nonce)).toEqual([
-      sliceWalletKernelAddresses.cosignedCheckoutSigner,
+      sliceWalletKernelAddresses.cosignedSessionSigner,
       sliceWalletKernelAddresses.webAuthnSigner
     ])
     expect(() =>

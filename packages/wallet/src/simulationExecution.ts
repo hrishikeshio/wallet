@@ -12,7 +12,7 @@ import {
 } from "viem"
 import { toPackedUserOperation } from "viem/account-abstraction"
 import { getSliceWalletExecutionSafetyEnvelope } from "./executionSafety"
-import { cosignedCheckoutDummySignature } from "./permissionSigners"
+import { cosignedSessionDummySignature } from "./permissionSigners"
 import { sliceWalletChainManifests } from "./protocol/chains"
 import {
   sliceWalletEntryPoint,
@@ -185,7 +185,7 @@ export const getSliceWalletSimulationValidatorAddresses = (nonce: bigint) => {
     throw new Error("Wallet simulation does not support this validation mode.")
   }
   return [
-    sliceWalletKernelAddresses.cosignedCheckoutSigner,
+    sliceWalletKernelAddresses.cosignedSessionSigner,
     sliceWalletKernelAddresses.webAuthnSigner
   ] as const
 }
@@ -234,7 +234,7 @@ const parseSliceWalletEnableSimulationSignature = (
       signerPackage.moduleType !== kernelModuleType.signer ||
       !isAddressEqual(
         signerPackage.module,
-        sliceWalletKernelAddresses.cosignedCheckoutSigner
+        sliceWalletKernelAddresses.cosignedSessionSigner
       ) ||
       signerPackage.internalData.toLowerCase() !==
         concat([permissionId, kernelPermissionExecuteSelector]).toLowerCase() ||
@@ -312,7 +312,7 @@ const toSliceWalletDeviceEnableSimulationSignature = (
     // The device permission holds one policy (DevicePolicy).
     userOperationSignature: encodeKernelPermissionSignature({
       policySignatures: ["0x"],
-      signerSignature: cosignedCheckoutDummySignature
+      signerSignature: cosignedSessionDummySignature
     })
   })
 }
@@ -359,7 +359,7 @@ export const getSliceWalletSimulationSignature = (
       { length: permissionPolicyCount },
       () => "0x" as const
     ),
-    signerSignature: cosignedCheckoutDummySignature
+    signerSignature: cosignedSessionDummySignature
   })
 }
 

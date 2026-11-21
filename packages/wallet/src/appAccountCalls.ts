@@ -1,5 +1,5 @@
 import {
-  cosignedCheckoutSignerAbi,
+  cosignedSessionSignerAbi,
   webAuthnSignerAbi
 } from "@slicekit/abi/wallet"
 import {
@@ -248,8 +248,8 @@ export const assertSliceWalletAppAccountCalls = async ({
           functionName: "webAuthnSignerStorage"
         },
         {
-          abi: cosignedCheckoutSignerAbi,
-          address: sliceWalletKernelAddresses.cosignedCheckoutSigner,
+          abi: cosignedSessionSignerAbi,
+          address: sliceWalletKernelAddresses.cosignedSessionSigner,
           args: [key, account],
           functionName: "configuration"
         }
@@ -292,7 +292,7 @@ export const assertSliceWalletAppAccountCalls = async ({
       ? webAuthnKey
       : isAddressEqual(
             info.signer,
-            sliceWalletKernelAddresses.cosignedCheckoutSigner
+            sliceWalletKernelAddresses.cosignedSessionSigner
           )
         ? checkoutKey
         : undefined

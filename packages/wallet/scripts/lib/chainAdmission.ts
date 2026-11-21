@@ -108,7 +108,7 @@ export const hasVerifiedCheckoutAuthorityDeployment = (
   sliceStaker: SliceStakerAdmissionRequirement
 ) =>
   hasCompleteSliceWalletAdmissionEvidence(deployment, sliceStaker) &&
-  hasRuntime(deployment, "cosignedCheckoutSigner")
+  hasRuntime(deployment, "cosignedSessionSigner")
 
 export const hasVerifiedManagementAuthorityDeployment = (
   deployment: AdmissionEvidence,

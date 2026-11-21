@@ -17,7 +17,7 @@ import {SpendingLimitHook} from "../src/hooks/SpendingLimitHook.sol";
 import {ParentExecutor} from "../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../src/policies/ScopedCallPolicy.sol";
 import {GasPolicy} from "../src/policies/GasPolicy.sol";
-import {CosignedCheckoutSigner} from "../src/signers/CosignedCheckoutSigner.sol";
+import {CosignedSessionSigner} from "../src/signers/CosignedSessionSigner.sol";
 import {Staker} from "../src/Staker.sol";
 import {SliceStakerDeployment} from "./DeploySliceStaker.s.sol";
 
@@ -150,7 +150,7 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         _deployLocalContract("slice.kernel.parent-executor.v1", type(ParentExecutor).creationCode);
         _deployLocalContract("slice.kernel.scoped-call-policy.v1", type(ScopedCallPolicy).creationCode);
         _deployLocalContract("slice.kernel.gas-policy.v1", type(GasPolicy).creationCode);
-        _deployLocalContract("slice.kernel.cosigned-checkout-signer.v1", type(CosignedCheckoutSigner).creationCode);
+        _deployLocalContract("slice.kernel.cosigned-session-signer.v1", type(CosignedSessionSigner).creationCode);
         _deployLocalContract("slice.kernel.grant-signature-policy.v1", type(GrantSignaturePolicy).creationCode);
         _deployLocalContract("slice.kernel.device-policy.v1", type(DevicePolicy).creationCode);
 

@@ -16,8 +16,8 @@ export const sliceKernelAddresses = {
 export const sliceKernelRootValidatorAddress =
   sliceWalletKernelAddresses.weightedValidator satisfies Address
 
-export const sliceKernelCosignedCheckoutSignerAddress =
-  sliceWalletKernelAddresses.cosignedCheckoutSigner satisfies Address
+export const sliceKernelCosignedSessionSignerAddress =
+  sliceWalletKernelAddresses.cosignedSessionSigner satisfies Address
 
 export const sliceKernelTimelockPolicyAddress =
   sliceWalletKernelAddresses.timelockPolicy satisfies Address

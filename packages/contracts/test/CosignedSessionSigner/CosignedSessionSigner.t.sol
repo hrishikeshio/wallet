@@ -4,10 +4,10 @@ pragma solidity ^0.8.30;
 import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {PackedUserOperation} from "../../src/account-abstraction/interfaces/PackedUserOperation.sol";
-import {CosignedCheckoutSigner} from "../../src/signers/CosignedCheckoutSigner.sol";
+import {CosignedSessionSigner} from "../../src/signers/CosignedSessionSigner.sol";
 import {P256VerifierEtcher} from "../utils/P256VerifierEtcher.sol";
 
-contract CosignedCheckoutSignerHarness is CosignedCheckoutSigner {
+contract CosignedSessionSignerHarness is CosignedSessionSigner {
     bytes32 private constant TEST_PROPOSAL_TYPEHASH =
         keccak256("Proposal(address account,bytes32 id,bytes callData,uint256 nonce,uint48 validUntil)");
     bytes32 private constant TEST_COSIGN_TYPEHASH = keccak256("CoSign(bytes32 userOperationHash,uint48 validUntil)");
@@ -27,7 +27,7 @@ contract CosignedCheckoutSignerHarness is CosignedCheckoutSigner {
     }
 }
 
-contract CosignedCheckoutSignerTest is Test {
+contract CosignedSessionSignerTest is Test {
     using P256VerifierEtcher for Vm;
 
     uint256 private constant P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551;
@@ -45,16 +45,16 @@ contract CosignedCheckoutSignerTest is Test {
     bytes32 private constant USER_OP_HASH = keccak256("slice-user-op");
     uint48 private constant VALID_UNTIL = 2_000_000_000;
     bytes4 private constant ERC1271_INVALID = 0xffffffff;
-    address private constant PINNED_CREATE2_ADDRESS = 0x2021C303F70aEf8f24AfcA62E62649bc4fD4e3dd;
+    address private constant PINNED_CREATE2_ADDRESS = 0x34549A9371b4B62ACfc126a239d1C1F43aeEAFF4;
 
-    CosignedCheckoutSignerHarness private signer;
+    CosignedSessionSignerHarness private signer;
     uint256 private sessionX;
     uint256 private sessionY;
     address private coSigner;
 
     function setUp() public {
         vm.etch();
-        signer = new CosignedCheckoutSignerHarness();
+        signer = new CosignedSessionSignerHarness();
         (sessionX, sessionY) = vm.publicKeyP256(SESSION_PRIVATE_KEY);
         coSigner = vm.addr(COSIGNER_PRIVATE_KEY);
         install(PERMISSION_ID, sessionX, sessionY, coSigner);
@@ -63,7 +63,7 @@ contract CosignedCheckoutSignerTest is Test {
     /// @dev The session key and the co-signer sign in this EIP-712 domain.
     function testSigningDomainNamesTheSigner() public view {
         (, string memory name, string memory version,,,,) = signer.eip712Domain();
-        assertEq(name, "CosignedCheckoutSigner");
+        assertEq(name, "CosignedSessionSigner");
         assertEq(version, "0.0.1");
     }
 
@@ -206,11 +206,11 @@ contract CosignedCheckoutSignerTest is Test {
     }
 
     function testRejectsMalformedInstallLength() public {
-        vm.expectRevert(CosignedCheckoutSigner.InvalidInstallDataLength.selector);
+        vm.expectRevert(CosignedSessionSigner.InvalidInstallDataLength.selector);
         vm.prank(KERNEL);
         signer.onInstall(abi.encodePacked(OTHER_PERMISSION_ID, new bytes(95)));
 
-        vm.expectRevert(CosignedCheckoutSigner.InvalidInstallDataLength.selector);
+        vm.expectRevert(CosignedSessionSigner.InvalidInstallDataLength.selector);
         vm.prank(KERNEL);
         signer.onInstall(abi.encodePacked(OTHER_PERMISSION_ID, new bytes(97)));
     }
@@ -221,7 +221,7 @@ contract CosignedCheckoutSignerTest is Test {
         expectInvalidPublicKey(P256_FIELD, sessionY);
         expectInvalidPublicKey(1, 1);
 
-        vm.expectRevert(CosignedCheckoutSigner.InvalidCoSigner.selector);
+        vm.expectRevert(CosignedSessionSigner.InvalidCoSigner.selector);
         install(OTHER_PERMISSION_ID, sessionX, sessionY, address(0));
     }
 
@@ -261,8 +261,8 @@ contract CosignedCheckoutSignerTest is Test {
     function testCreate2AddressIsPinned() public pure {
         assertEq(
             vm.computeCreate2Address(
-                keccak256("slice.kernel.cosigned-checkout-signer.v1"),
-                keccak256(type(CosignedCheckoutSigner).creationCode),
+                keccak256("slice.kernel.cosigned-session-signer.v1"),
+                keccak256(type(CosignedSessionSigner).creationCode),
                 CREATE2_FACTORY
             ),
             PINNED_CREATE2_ADDRESS
@@ -276,7 +276,7 @@ contract CosignedCheckoutSignerTest is Test {
     }
 
     function expectInvalidPublicKey(uint256 x, uint256 y) private {
-        vm.expectRevert(CosignedCheckoutSigner.InvalidSessionPublicKey.selector);
+        vm.expectRevert(CosignedSessionSigner.InvalidSessionPublicKey.selector);
         install(OTHER_PERMISSION_ID, x, y, coSigner);
     }
 
@@ -366,7 +366,7 @@ contract CosignedCheckoutSignerTest is Test {
 /// @notice End-to-end signature check against Base's real RIP-7212 P-256 verifier (no test double).
 /// @dev Exercises the sha256-wrap -> P256.verifySignature path with real EC math. Gated on
 ///      SLICEGLOBAL_INTERNAL_ALCHEMY_ID so local tests without credentials skip.
-contract CosignedCheckoutSignerForkTest is Test {
+contract CosignedSessionSignerForkTest is Test {
     using P256VerifierEtcher for Vm;
 
     uint256 private constant P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551;
@@ -379,7 +379,7 @@ contract CosignedCheckoutSignerForkTest is Test {
     bytes32 private constant USER_OP_HASH = keccak256("slice-user-op");
     uint48 private constant VALID_UNTIL = 2_000_000_000;
 
-    CosignedCheckoutSignerHarness private signer;
+    CosignedSessionSignerHarness private signer;
     uint256 private sessionX;
     uint256 private sessionY;
     address private coSigner;
@@ -389,7 +389,7 @@ contract CosignedCheckoutSignerForkTest is Test {
         if (bytes(alchemyId).length == 0) return;
         vm.createSelectFork(vm.rpcUrl("base"));
         vm.etchBaseVerifier();
-        signer = new CosignedCheckoutSignerHarness();
+        signer = new CosignedSessionSignerHarness();
         (sessionX, sessionY) = vm.publicKeyP256(SESSION_PRIVATE_KEY);
         coSigner = vm.addr(COSIGNER_PRIVATE_KEY);
         vm.prank(KERNEL);
