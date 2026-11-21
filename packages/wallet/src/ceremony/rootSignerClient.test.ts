@@ -8,7 +8,8 @@ import {
   type SliceWalletFrameSession,
   type SliceWalletPermissionAuthorization,
   type SliceWalletProtocolValue,
-  sliceWalletKernelAddresses
+  sliceWalletKernelAddresses,
+  withSliceWalletManagementEnd
 } from "../protocol/index"
 import { encodeKernelPermissionUninstallCalls } from "../protocol/kernel"
 import type { SliceKernelPermissionData } from "../protocol/types/kernel"
@@ -1093,6 +1094,48 @@ describe("root signer with a warm dialog", () => {
     }
   })
 
+  it("takes the offered key enabled for the length the person chose, which Slice ID moved its end to", async () => {
+    const host = createHost()
+    // 90 days from the key's start instead of the hour the app made it for.
+    const moved = withSliceWalletManagementEnd(
+      offered,
+      offered.policy.validAfter + 90 * 86_400
+    )
+    const authorization = managementAuthorization(moved)
+    const warm = createWarmDialog(host, enableOffered(authorization))
+    try {
+      warm.cache.warm(warm.input)
+      const rootSigner = createSliceWalletCeremonyRootSigner({
+        account,
+        ceremonyBroker: createSliceWalletCeremonyBroker(),
+        ceremonyMode: "iframe",
+        chainId: 8453,
+        document: host.document,
+        readManagementOffer: () => offered,
+        surfaceCache: warm.cache,
+        window: host.window
+      })
+      const error = await rootSigner(
+        expectedHash,
+        "user_operation",
+        userOperationRequest
+      ).then(
+        () => null,
+        (caught: Error) => caught
+      )
+      expect(readSliceWalletManagementOfferAuthorization(error)).toEqual(
+        authorization
+      )
+      expect(
+        readSliceWalletManagementOfferAuthorization(error)?.session.expiresAt
+      ).toBe(offered.policy.validAfter + 90 * 86_400)
+    } finally {
+      warm.cache.destroy()
+      warm.ports.port1.close()
+      warm.ports.port2.close()
+    }
+  })
+
   it("takes the signature when Slice ID signs without enabling the offered key", async () => {
     const host = createHost()
     const warm = createWarmDialog(host, answerRequest)
@@ -1123,6 +1166,25 @@ describe("root signer with a warm dialog", () => {
       "another key's authorization",
       (): SliceWalletFrameSession | null => offered,
       managementAuthorization(managementSession(`0x04${"45".repeat(64)}`)),
+      "Slice Wallet root ceremony returned an invalid authorization."
+    ],
+    [
+      "the offered key under a policy that starts earlier",
+      (): SliceWalletFrameSession | null => offered,
+      (() => {
+        const policy = createSliceStoreManagementPolicyDescriptor({
+          account,
+          chainId: 8453,
+          expiresAt: offered.expiresAt + 86_400,
+          startsAt: offered.policy.validAfter - 86_400
+        })
+        return managementAuthorization({
+          ...offered,
+          expiresAt: policy.validUntil,
+          permissionId: getWalletPermissionId(policy, offered.signerId),
+          policy
+        })
+      })(),
       "Slice Wallet root ceremony returned an invalid authorization."
     ],
     [

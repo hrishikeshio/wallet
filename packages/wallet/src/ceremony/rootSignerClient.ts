@@ -1,6 +1,7 @@
 import { type Address, type Hex, isAddressEqual } from "viem"
 import { readSliceWalletGrantRevocation } from "../appAccountCalls"
 import { decodeSliceWalletRootUserOperationCalls } from "../protocol/calls"
+import { isSliceWalletManagementEndUpdate } from "../protocol/execution"
 import type {
   SliceWalletPermissionAuthorization,
   SliceWalletProtocolValue
@@ -35,7 +36,7 @@ import {
 /**
  * Slice ID enabled the store-management key offered with a root operation in
  * place of signing it: nothing was signed or sent, and `authorization` is the
- * key's, for the app to register.
+ * key's, ending when the person chose, for the app to register.
  */
 export class SliceWalletManagementOfferAcceptedError extends Error {
   readonly authorization: SliceWalletPermissionAuthorization
@@ -290,11 +291,21 @@ export const createSliceWalletCeremonyRootSigner =
         throw new Error("Root signature response is invalid.")
       }
       if (response.type === "slice-wallet:ceremony-authorization") {
+        // The offered key, with the end the person chose in the review where
+        // Slice ID moved it there.
+        const enabled =
+          managementOffer !== null &&
+          isSliceWalletManagementEndUpdate(
+            response.authorization.session,
+            managementOffer
+          )
+            ? response.authorization.session
+            : managementOffer
         if (
-          managementOffer === null ||
+          enabled === null ||
           !isMatchingAuthorization(
             response.authorization,
-            managementOffer,
+            enabled,
             window.location.origin
           )
         ) {

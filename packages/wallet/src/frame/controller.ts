@@ -54,6 +54,10 @@ import type {
 } from "../types"
 import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
 import { createSliceWalletStoredCheckoutSigner } from "./checkoutKeyJournal"
+import {
+  isSliceWalletBridgeEndRequest,
+  setSliceWalletBridgedManagementEnd
+} from "./managementEnd"
 import { parseSliceWalletFrameRequest } from "./protocol"
 
 const isConnectRequest = (
@@ -850,15 +854,19 @@ export const attachSliceWalletSignerFrame = ({
       event.data
     )
     if (pendingBridgeSession === null) return
-    const session = pendingBridgeSession
+    // The bridged key, as stored once the review moved its end.
+    let session = pendingBridgeSession
     const port = event.ports[0]
-    const record: SliceWalletBridgeRecord = {
-      nonce: event.data.nonce,
+    const { nonce: bridgeNonce } = event.data
+    const recordOf = (
+      bridged: SliceWalletStoredSession
+    ): SliceWalletBridgeRecord => ({
+      nonce: bridgeNonce,
       origin: bridgedParentOrigin,
-      session: session.session,
+      session: bridged.session,
       type: "slice-wallet:bridge-record",
       version: 1
-    }
+    })
     let closed = false
     const close = () => {
       closed = true
@@ -876,6 +884,18 @@ export const attachSliceWalletSignerFrame = ({
         | SliceWalletBridgeGrantProofResponse
         | SliceWalletBridgeRegistrationProofResponse
       try {
+        if (isSliceWalletBridgeEndRequest(messageEvent.data)) {
+          // The bridge stays open: the grant proof of the key follows.
+          session = await setSliceWalletBridgedManagementEnd({
+            appOrigin: bridgedParentOrigin,
+            bridged: session,
+            nowSeconds: now(),
+            request: messageEvent.data,
+            sessionStore
+          })
+          if (!closed) port.postMessage(recordOf(session))
+          return
+        }
         if (isBridgeRegistrationProofRequest(messageEvent.data)) {
           const request = parseBridgeRegistrationProofRequest(messageEvent.data)
           if (request.challengeExpiresAt <= now()) {
@@ -972,7 +992,7 @@ export const attachSliceWalletSignerFrame = ({
       }
     )
     port.start()
-    port.postMessage(record)
+    port.postMessage(recordOf(session))
   }
 
   window.addEventListener("message", onWindowMessage)

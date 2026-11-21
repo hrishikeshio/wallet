@@ -1,13 +1,79 @@
 import { hexToBytes, isAddress, isHex } from "viem"
+import { sliceWalletGrantLatestEndSec } from "../constants"
 import { getSliceWalletP256SignerId } from "../p256Server"
 import {
   getWalletPermissionId,
+  getWalletPolicyHash,
   parseSerializedWalletPolicyDescriptor,
   serializeWalletPolicyDescriptor
 } from "../policy"
 import type { SliceWalletExecutionSessionDescriptor } from "../types/commerce"
 import type { SliceWalletFrameSession } from "../types/frame"
 import { normalizeSliceWalletCheckoutGrant } from "./checkoutLimits"
+
+/**
+ * How long a store-management key lasts unless the person chooses another
+ * length in Slice ID's review: 30 days. Apps make the pending key with it.
+ */
+export const sliceWalletStoreManagementDefaultLifetimeSec = 30 * 86_400
+
+/**
+ * A pending store-management key with another end: the same key, account,
+ * chain and calls, under the policy that ends at `expiresAt`, and the
+ * permission id that policy gives the key. Slice ID's review sets the end the
+ * person chose this way (`slice-wallet:bridge-set-end`). Throws for another
+ * kind of key, or an end that isn't after the key's start or ends after year
+ * 9999 (`sliceWalletGrantLatestEndSec`).
+ */
+export const withSliceWalletManagementEnd = (
+  session: SliceWalletFrameSession,
+  expiresAt: number
+): SliceWalletFrameSession => {
+  if (session.grantKind !== "management" || session.checkout !== undefined)
+    throw new Error("Only a store-management key's end can be set.")
+  if (
+    !Number.isSafeInteger(expiresAt) ||
+    expiresAt <= session.policy.validAfter ||
+    expiresAt > sliceWalletGrantLatestEndSec
+  )
+    throw new Error(
+      "A store-management key ends after it starts and no later than year 9999."
+    )
+  const policy = { ...session.policy, validUntil: expiresAt }
+  return {
+    ...session,
+    expiresAt,
+    permissionId: getWalletPermissionId(policy, session.signerId),
+    policy
+  }
+}
+
+/**
+ * Whether `session` is the store-management key `offered`, with its end
+ * where `session` puts it (`withSliceWalletManagementEnd`), or unchanged.
+ */
+export const isSliceWalletManagementEndUpdate = (
+  session: SliceWalletFrameSession,
+  offered: SliceWalletFrameSession
+) => {
+  let expected: SliceWalletFrameSession
+  try {
+    expected = withSliceWalletManagementEnd(offered, session.expiresAt)
+  } catch {
+    return false
+  }
+  return (
+    session.grantKind === "management" &&
+    session.checkout === undefined &&
+    session.account.toLowerCase() === expected.account.toLowerCase() &&
+    session.chainId === expected.chainId &&
+    session.permissionId.toLowerCase() ===
+      expected.permissionId.toLowerCase() &&
+    session.publicKey.toLowerCase() === expected.publicKey.toLowerCase() &&
+    session.signerId.toLowerCase() === expected.signerId.toLowerCase() &&
+    getWalletPolicyHash(session.policy) === getWalletPolicyHash(expected.policy)
+  )
+}
 
 export const serializeSliceWalletExecutionSessionDescriptor = (
   session: SliceWalletFrameSession,

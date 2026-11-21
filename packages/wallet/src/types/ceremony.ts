@@ -319,8 +319,10 @@ export type SliceWalletCeremonyRootSignRequest = {
    * For an operation of a Slice app's store calls: the store-management key
    * the app's signer frame holds pending, by its permission id. Slice ID
    * reads the key from the frame itself and may offer to enable it with the
-   * same approval, replying with the key's authorization instead of a
-   * signature.
+   * same approval, for as long as the person chooses, replying with the
+   * key's authorization instead of a signature. Where the person chose
+   * another end than the key's, Slice ID moves it in the frame first, which
+   * changes the key's permission id.
    */
   managementOffer?: { permissionId: Hex }
   nonce: Hex
@@ -429,8 +431,10 @@ export type CreateSliceWalletCeremonyRootSignerParameters = {
    * The signer frame's pending store-management key to offer with a user
    * operation, read once per request, or null to offer none. When Slice ID
    * enables it with the same approval, nothing is signed: the signer throws
-   * `SliceWalletManagementOfferAcceptedError` with the key's authorization.
-   * An inline checkout frame never carries an offer.
+   * `SliceWalletManagementOfferAcceptedError` with the key's authorization,
+   * whose session is that key with the end the person chose
+   * (`isSliceWalletManagementEndUpdate`). An inline checkout frame never
+   * carries an offer.
    */
   readManagementOffer?: (
     request: Extract<

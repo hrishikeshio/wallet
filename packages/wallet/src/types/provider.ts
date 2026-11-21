@@ -101,8 +101,9 @@ export type SliceWalletEip1193Provider = {
    * key the app's signer frame holds pending, is offered with them should
    * they go to the passkey: when Slice ID enables the key with that same
    * approval, nothing is sent and the key's authorization returns instead,
-   * for the app to register and send the calls with. Only the SDK provider
-   * has it.
+   * for the app to register and send the calls with. Its session is that key
+   * with the end the person chose, which the frame now holds pending. Only
+   * the SDK provider has it.
    */
   sendCallsOrAuthorizeManagement?: (input: {
     calls: readonly WalletCall[]

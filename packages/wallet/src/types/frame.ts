@@ -414,6 +414,27 @@ export type SliceWalletBridgeRecord = {
   version: 1
 }
 
+/**
+ * Slice ID's review moves the bridged store-management key's end to the one
+ * the person chose (`withSliceWalletManagementEnd`). The frame saves the
+ * pending key under it and answers with its record, keeping the bridge open
+ * for the grant proof, or with an error.
+ */
+export type SliceWalletBridgeEndRequest = {
+  expiresAt: number
+  session: SliceWalletFrameSessionKey
+  type: "slice-wallet:bridge-set-end"
+  version: 1
+}
+
+export type SliceWalletBridgeEndResponse =
+  | SliceWalletBridgeRecord
+  | {
+      error: string
+      type: "slice-wallet:bridge-error"
+      version: 1
+    }
+
 export type SliceWalletBridgeGrantProofRequest = {
   expiresAt: number
   nonce: Hex

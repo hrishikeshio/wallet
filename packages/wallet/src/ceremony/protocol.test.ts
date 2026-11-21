@@ -7,6 +7,7 @@ import {
   type SliceWalletProtocolValue
 } from "../protocol/index"
 import {
+  parseSliceWalletBridgeEndResponse,
   parseSliceWalletBridgeRecord,
   parseSliceWalletBridgeRegistrationProofResponse,
   parseSliceWalletCeremonyAccountMessage,
@@ -604,6 +605,57 @@ describe("wallet ceremony protocol parser", () => {
         {
           ...record,
           session: { ...managementSession, slicerId: 0 }
+        },
+        challenge
+      )
+    ).toThrow("unknown field")
+  })
+
+  it("reads a frame's answer to a new end as its key's record, or its error", () => {
+    const challenge = {
+      account,
+      chainId: 8453,
+      grantKind: "management",
+      nonce,
+      type: "slice-wallet:bridge-challenge",
+      version: 1
+    } as const
+    const record = {
+      nonce,
+      origin: "https://shop.example",
+      session: managementSession,
+      type: "slice-wallet:bridge-record",
+      version: 1
+    } as const
+    expect(parseSliceWalletBridgeEndResponse(record, challenge)).toEqual(record)
+    expect(
+      parseSliceWalletBridgeEndResponse(
+        {
+          error: "Wallet policy is already expired.",
+          type: "slice-wallet:bridge-error",
+          version: 1
+        },
+        challenge
+      )
+    ).toEqual({
+      error: "Wallet policy is already expired.",
+      type: "slice-wallet:bridge-error",
+      version: 1
+    })
+    // Another account's key is no answer to this challenge.
+    expect(() =>
+      parseSliceWalletBridgeEndResponse(record, {
+        ...challenge,
+        account: coSigner
+      })
+    ).toThrow("does not match the ceremony request")
+    expect(() =>
+      parseSliceWalletBridgeEndResponse(
+        {
+          error: "No.",
+          extra: true,
+          type: "slice-wallet:bridge-error",
+          version: 1
         },
         challenge
       )

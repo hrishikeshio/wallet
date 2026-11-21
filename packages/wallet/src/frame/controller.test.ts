@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { type Address, type Hex, hexToBytes } from "viem"
+import { type Address, type Hex, hexToBytes, stringToBytes } from "viem"
 import { getSliceWalletGrantRevocationProofMessage } from "../appAccountCalls"
 import {
   getSliceWalletPermissionUnavailableReason,
@@ -8,18 +8,21 @@ import {
 import { generateSliceWalletP256KeyPair } from "../p256"
 import {
   createSliceCheckoutPolicyDescriptor,
-  createSliceStoreManagementPolicyDescriptor
+  createSliceStoreManagementPolicyDescriptor,
+  withSliceWalletManagementEnd
 } from "../protocol/execution"
 import {
   createNativeTransferCallRule,
   getWalletPermissionId,
   getWalletPolicyHash,
+  type SliceWalletFrameSession,
   type SliceWalletProtocolValue,
   sliceWalletGrantLatestEndSec,
   verifySliceWalletP256,
   type WalletPolicyDescriptor
 } from "../protocol/index"
 import {
+  formatSliceWalletExecutionGrantMessage,
   hashSliceWalletAppPermissionRegistrationFields,
   hashSliceWalletAppPermissionRequestFields,
   hashSliceWalletSessionRequest
@@ -1054,6 +1057,214 @@ describe("isolated signer-frame controller", () => {
       type: "slice-wallet:bridge-record"
     })
     detach()
+  })
+
+  describe("a store-management key's end, as Slice ID's review moves it", () => {
+    const day = 86_400
+    /** The app's frame holding a pending store-management key, bridged to Slice ID. */
+    const bridgeManagementKey = async () => {
+      const parent = new MessageChannel()
+      const window = new MockMessageWindow(parent.port1)
+      const store = new MemorySessionStore()
+      const detach = attachSliceWalletSignerFrame({
+        trustedCheckoutOrigin: "https://app.example",
+        decodeScopedCalls: () => [],
+        now: () => 1_000,
+        selfOrigin: "https://id.slice.so",
+        sessionStore: store,
+        validateCheckoutCalls: () => {},
+        window
+      })
+      const connection = new MessageChannel()
+      const connected = receive(connection.port1)
+      window.dispatch({
+        data: { id: "connect", method: "connect", version: 1 },
+        origin: "https://app.example",
+        ports: [connection.port2],
+        source: parent.port1
+      })
+      await connected
+      const created = receive(connection.port1)
+      connection.port1.postMessage({
+        id: "create-management",
+        method: "createSession",
+        params: {
+          policy: createSliceStoreManagementPolicyDescriptor({
+            account,
+            chainId: 8453,
+            expiresAt: 1_000 + 30 * day,
+            startsAt: 990
+          })
+        },
+        version: 1
+      } satisfies SliceWalletProtocolValue)
+      const pending = (
+        (await created) as { result: SliceWalletFrameSession } | null
+      )?.result
+      if (pending === undefined) throw new Error("No key was created.")
+      const bridge = new MessageChannel()
+      const record = receive(bridge.port1)
+      window.dispatch({
+        data: {
+          account,
+          chainId: 8453,
+          grantKind: "management",
+          nonce,
+          type: "slice-wallet:bridge-challenge",
+          version: 1
+        },
+        origin: "https://id.slice.so",
+        ports: [bridge.port2],
+        source: parent.port1
+      })
+      expect(await record).toMatchObject({ session: pending })
+      /** Posts `message` on the bridge and waits for the frame's answer. */
+      const ask = (message: SliceWalletProtocolValue) => {
+        const answer = new Promise<SliceWalletProtocolValue | null>(
+          (resolve) => {
+            const timeout = setTimeout(() => resolve(null), 100)
+            bridge.port1.addEventListener(
+              "message",
+              (event: MessageEvent<SliceWalletProtocolValue>) => {
+                clearTimeout(timeout)
+                resolve(event.data)
+              },
+              { once: true }
+            )
+          }
+        )
+        bridge.port1.postMessage(message)
+        return answer
+      }
+      const end = (expiresAt: number) =>
+        ask({
+          expiresAt,
+          session: { account, chainId: 8453, grantKind: "management" },
+          type: "slice-wallet:bridge-set-end",
+          version: 1
+        } satisfies SliceWalletProtocolValue)
+      return { ask, bridge, detach, end, pending, store }
+    }
+
+    test("saves the pending key under the chosen end, and proves the grant with it", async () => {
+      const { ask, bridge, detach, end, pending, store } =
+        await bridgeManagementKey()
+      const privateKey = [...store.pending.values()][0]?.privateKey
+      const expiresAt = 1_000 + 7 * day
+      const ended = withSliceWalletManagementEnd(pending, expiresAt)
+      expect(await end(expiresAt)).toEqual({
+        nonce,
+        origin: "https://app.example",
+        session: ended,
+        type: "slice-wallet:bridge-record",
+        version: 1
+      })
+      // The same key pair, now pending under the policy that ends then.
+      expect([...store.pending.values()]).toEqual([
+        {
+          appOrigin: "https://app.example",
+          privateKey: privateKey as CryptoKey,
+          session: ended
+        }
+      ])
+      const grantNonce = `0x${"44".repeat(32)}` as Hex
+      const proof = (await ask({
+        expiresAt,
+        nonce: grantNonce,
+        scopes: ["store_management"],
+        session: { account, chainId: 8453, grantKind: "management" },
+        type: "slice-wallet:bridge-sign-grant",
+        version: 1
+      } satisfies SliceWalletProtocolValue)) as {
+        signature: Hex
+        type: string
+      } | null
+      expect(proof?.type).toBe("slice-wallet:bridge-grant-proof")
+      expect(
+        await verifySliceWalletP256({
+          message: stringToBytes(
+            formatSliceWalletExecutionGrantMessage({
+              appOrigin: "https://app.example",
+              expiresAt,
+              nonce: grantNonce,
+              scopes: ["store_management"],
+              session: ended
+            })
+          ),
+          publicKey: pending.publicKey,
+          signature: proof?.signature as Hex
+        })
+      ).toBe(true)
+      bridge.port1.close()
+      detach()
+    })
+
+    test("then proves no grant for the end the key had before", async () => {
+      const { ask, bridge, detach, end, pending } = await bridgeManagementKey()
+      await end(1_000 + 90 * day)
+      expect(
+        await ask({
+          expiresAt: pending.expiresAt,
+          nonce: `0x${"44".repeat(32)}`,
+          scopes: ["store_management"],
+          session: { account, chainId: 8453, grantKind: "management" },
+          type: "slice-wallet:bridge-sign-grant",
+          version: 1
+        } satisfies SliceWalletProtocolValue)
+      ).toEqual({
+        error: "Bridge grant proof does not match the wallet session.",
+        type: "slice-wallet:bridge-error",
+        version: 1
+      })
+      bridge.port1.close()
+      detach()
+    })
+
+    test.each([
+      ["an end already past", 1_000, "Wallet policy is already expired."],
+      [
+        "an end after year 9999",
+        sliceWalletGrantLatestEndSec + 1,
+        "A store-management key ends after it starts and no later than year 9999."
+      ],
+      ["a fraction of a second", 1_000.5, "Bridge end request is invalid."]
+    ] as const)(
+      "refuses %s, keeping the key as it was",
+      async (_case, expiresAt, error) => {
+        const { bridge, detach, end, pending, store } =
+          await bridgeManagementKey()
+        expect(await end(expiresAt)).toEqual({
+          error,
+          type: "slice-wallet:bridge-error",
+          version: 1
+        })
+        expect([...store.pending.values()][0]?.session).toEqual(pending)
+        bridge.port1.close()
+        detach()
+      }
+    )
+
+    test("never rewrites a key the app made since", async () => {
+      const { bridge, detach, end, store } = await bridgeManagementKey()
+      const [id, held] = [...store.pending.entries()][0] ?? []
+      if (id === undefined || held === undefined) throw new Error("No key.")
+      const replaced = {
+        ...held,
+        session: {
+          ...held.session,
+          signerId: "0x3000000000000000000000000000000000000003" as Address
+        }
+      }
+      store.pending.set(id, replaced)
+      expect(await end(1_000 + 7 * day)).toEqual({
+        error: "The pending wallet session is no longer this key.",
+        type: "slice-wallet:bridge-error",
+        version: 1
+      })
+      expect(store.pending.get(id)).toBe(replaced)
+      bridge.port1.close()
+      detach()
+    })
   })
 
   test("signs structured status requests with the committed checkout key", async () => {

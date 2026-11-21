@@ -14,6 +14,7 @@ import {
 import { getWalletPermissionId } from "../protocol/policy"
 import type {
   SliceWalletBridgeChallenge,
+  SliceWalletBridgeEndResponse,
   SliceWalletBridgeGrantProofResponse,
   SliceWalletBridgeRecord,
   SliceWalletBridgeRegistrationProofResponse,
@@ -930,6 +931,29 @@ export const parseSliceWalletBridgeRecord = (
     origin: originValue(input.origin, "Signer application origin"),
     session,
     type: "slice-wallet:bridge-record",
+    version: 1
+  }
+}
+
+/**
+ * The frame's answer to a review's new end for its key
+ * (`slice-wallet:bridge-set-end`): the key's record under that end, as
+ * `parseSliceWalletBridgeRecord` reads it, or the frame's error.
+ */
+export const parseSliceWalletBridgeEndResponse = (
+  value: SliceWalletProtocolValue,
+  challenge: SliceWalletBridgeChallenge
+): SliceWalletBridgeEndResponse => {
+  const input = record(value, "Signer end response")
+  if (input.type === "slice-wallet:bridge-record")
+    return parseSliceWalletBridgeRecord(value, challenge)
+  assertKeys(input, ["error", "type", "version"])
+  if (input.type !== "slice-wallet:bridge-error" || input.version !== 1) {
+    throw new Error("Signer end error is invalid.")
+  }
+  return {
+    error: stringValue(input.error, "Signer end error"),
+    type: "slice-wallet:bridge-error",
     version: 1
   }
 }
