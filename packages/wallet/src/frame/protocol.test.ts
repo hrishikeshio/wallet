@@ -1,10 +1,15 @@
 import { describe, expect, it } from "bun:test"
-import type { Address } from "viem"
+import { type Address, zeroAddress } from "viem"
 import {
   createErc20TransferCallRule,
+  createSliceCheckoutPolicyDescriptor,
+  createSliceStoreManagementPolicyDescriptor,
   type SliceWalletProtocolValue
 } from "../protocol/index"
-import { parseSliceWalletFrameRequest } from "./protocol"
+import {
+  parseSliceWalletCheckoutGrant,
+  parseSliceWalletFrameRequest
+} from "./protocol"
 
 const account = "0x1000000000000000000000000000000000000001" as Address
 const recipient = "0x2000000000000000000000000000000000000002" as Address
@@ -100,10 +105,104 @@ describe("signer-frame protocol parser", () => {
     ).toThrow("unknown field")
   })
 
+  it("takes Slice's co-signer beside a checkout or store-management key's policy, and none beside an app's grant", () => {
+    const management = {
+      id: "management",
+      method: "createSession",
+      params: {
+        coSignerAddress: recipient,
+        policy: createSliceStoreManagementPolicyDescriptor({
+          account,
+          chainId: 8453,
+          expiresAt: 200,
+          startsAt: 100
+        })
+      },
+      version: 1
+    } as const satisfies SliceWalletProtocolValue
+    expect(parseSliceWalletFrameRequest(management)).toMatchObject({
+      params: { coSignerAddress: recipient }
+    })
+    const checkout = {
+      id: "checkout",
+      method: "createSession",
+      params: {
+        checkout: { allowanceUsdMicros: "100000000" },
+        coSignerAddress: recipient,
+        policy: createSliceCheckoutPolicyDescriptor({
+          account,
+          chainId: 8453,
+          expiresAt: 200,
+          startsAt: 100
+        })
+      },
+      version: 1
+    } as const satisfies SliceWalletProtocolValue
+    expect(parseSliceWalletFrameRequest(checkout)).toMatchObject({
+      params: {
+        checkout: { allowanceUsdMicros: "100000000" },
+        coSignerAddress: recipient
+      }
+    })
+    const { coSignerAddress: _coSignerAddress, ...withoutCoSigner } =
+      management.params
+    for (const [params, reason] of [
+      [withoutCoSigner, "names its co-signer"],
+      [{ ...management.params, coSignerAddress: zeroAddress }, "zero address"],
+      [{ ...request.params, coSignerAddress: recipient }, "no co-signer"]
+    ] as const)
+      expect(() =>
+        parseSliceWalletFrameRequest({ ...management, params })
+      ).toThrow(reason)
+    // The co-signer is the key's, never its checkout terms'.
+    expect(() =>
+      parseSliceWalletCheckoutGrant({
+        allowanceUsdMicros: "100000000",
+        coSignerAddress: recipient
+      })
+    ).toThrow("unknown field")
+  })
+
+  it("parses a store-management operation for the frame to sign until a validity", () => {
+    const userOperation = {
+      callData: "0x1234",
+      callGasLimit: 100_000n,
+      maxFeePerGas: 1n,
+      maxPriorityFeePerGas: 1n,
+      nonce: 7n,
+      preVerificationGas: 50_000n,
+      sender: account,
+      verificationGasLimit: 100_000n
+    } as const
+    const operation = {
+      id: "operate",
+      method: "signManagementOperation",
+      params: {
+        session: { account, chainId: 8453, grantKind: "management" },
+        userOperation,
+        validUntil: 150
+      },
+      version: 1
+    } as const satisfies SliceWalletProtocolValue
+    expect(parseSliceWalletFrameRequest(operation)).toEqual(operation)
+    expect(() =>
+      parseSliceWalletFrameRequest({
+        ...operation,
+        params: { ...operation.params, signature: "0x" }
+      })
+    ).toThrow("unknown field")
+    expect(() =>
+      parseSliceWalletFrameRequest({
+        ...operation,
+        params: { ...operation.params, validUntil: 1.5 }
+      })
+    ).toThrow()
+  })
+
   it("accepts only the session key in signing requests", () => {
     const signingRequest = {
       id: "request-2",
-      method: "signCheckoutProposal",
+      method: "signSessionProposal",
       params: {
         callData: "0x",
         nonce: 0n,
@@ -116,7 +215,7 @@ describe("signer-frame protocol parser", () => {
 
     expect(parseSliceWalletFrameRequest(signingRequest)).toMatchObject({
       id: "request-2",
-      method: "signCheckoutProposal"
+      method: "signSessionProposal"
     })
     expect(() =>
       parseSliceWalletFrameRequest({

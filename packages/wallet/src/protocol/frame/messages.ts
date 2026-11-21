@@ -9,6 +9,7 @@ import {
 } from "viem"
 import { assertSliceWalletAccountIndex } from "../accountIndex"
 import { assertSliceWalletGrantScope } from "../grantScope"
+import { getSliceWalletSessionCoSigner } from "../permission"
 import { encodeWalletPolicyDescriptor, getWalletPolicyHash } from "../policy"
 import type { SliceWalletFrameSession } from "../types/frame"
 
@@ -212,13 +213,11 @@ export const formatSliceWalletExecutionGrantMessage = ({
           // A key made under the held terms knows them by version and hash.
           if (session.checkout.termsHash !== undefined)
             return [
-              `Policy Co-signer: ${session.checkout.coSignerAddress.toLowerCase()}`,
               `Terms Version: ${session.checkout.termsVersion ?? missingTerms()}`,
               `Terms Hash: ${session.checkout.termsHash}`
             ]
           // A browser's new terms, else a connection's own allowance.
           return [
-            `Policy Co-signer: ${session.checkout.coSignerAddress.toLowerCase()}`,
             ...(session.checkout.limits === undefined
               ? [
                   `Allowance USD Micros: ${session.checkout.allowanceUsdMicros ?? missingTerms()}`
@@ -233,6 +232,8 @@ export const formatSliceWalletExecutionGrantMessage = ({
           ]
         })()
       : []
+  // A checkout or store-management key is co-signed by Slice.
+  const coSigner = getSliceWalletSessionCoSigner(session)
   const canonicalScopes = scopes.map(assertSliceWalletGrantScope)
   if (
     connectionScope !== undefined &&
@@ -259,6 +260,9 @@ export const formatSliceWalletExecutionGrantMessage = ({
     `Public Key Hash: ${keccak256(session.publicKey)}`,
     `Permission ID: ${session.permissionId}`,
     `Policy Hash: ${getWalletPolicyHash(session.policy)}`,
+    ...(coSigner === null
+      ? []
+      : [`Policy Co-signer: ${coSigner.toLowerCase()}`]),
     ...checkoutLines,
     `Scopes: ${[...new Set(canonicalScopes)].sort().join(",")}`,
     `Expires At: ${new Date(expiresAt * 1000).toISOString()}`,

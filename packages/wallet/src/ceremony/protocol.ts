@@ -1,6 +1,7 @@
 import {
   parseSliceWalletCheckoutGrant,
-  parseSliceWalletPolicyDescriptor
+  parseSliceWalletPolicyDescriptor,
+  parseSliceWalletSessionCoSigner
 } from "../frame/protocol"
 import {
   assertSliceWalletAccountIndex,
@@ -176,7 +177,7 @@ export const parseSliceWalletFrameSession = (
       "publicKey",
       "signerId"
     ],
-    ["checkout"]
+    ["checkout", "coSignerAddress"]
   )
   const account = addressValue(input.account, "Session account")
   const chainId = integerValue(input.chainId, "Session chain id")
@@ -196,6 +197,10 @@ export const parseSliceWalletFrameSession = (
   if ((grantKind === "checkout") !== (checkout !== undefined)) {
     throw new Error("Checkout session metadata does not match its grant kind.")
   }
+  const coSignerAddress = parseSliceWalletSessionCoSigner(
+    input.coSignerAddress,
+    grantKind
+  )
   if (
     policy.account.toLowerCase() !== account.toLowerCase() ||
     policy.chainId !== chainId ||
@@ -212,6 +217,7 @@ export const parseSliceWalletFrameSession = (
     account,
     chainId,
     ...(checkout === undefined ? {} : { checkout }),
+    ...(coSignerAddress === undefined ? {} : { coSignerAddress }),
     expiresAt,
     grantKind,
     permissionId,

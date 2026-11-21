@@ -38,10 +38,11 @@ const expectedPermissionVectors = {
       "0x805c27a938c265d35fcc13095a3160bdd4ffb06bbd8c2a9ded5764c185cbd745",
       "0xcd6e4188c5ec35569f943924cadf7a2745388f2395213d8071e6162bcb309bcc",
       "0x77b0a59c1db5b3e51309552817380414cc56c0a7c6c54e56d64545104a55a690",
-      "0xce425c85b016e8d23b3abafe3b9be56f27f9e97bb04d5af954b296746b709bed"
+      // CosignedSessionSigner at 0x34549A…aEAFF4, with the key and co-signer.
+      "0x78f4a85e274f3143d477b26dd4ce749bc5a70e95e00016cabaaa0a2b4192eee9"
     ],
     typedDataHash:
-      "0x2ee67efa6db3ee00b308ce5ad7b033aabc853e700254f67b682bd45532385a51"
+      "0xb1bf166d4ace685072d846550ddd30e50133063f130977c68601d45711725b18"
   },
   generic: {
     permissionId: "0xc10a5a5d",
@@ -61,13 +62,14 @@ const expectedPermissionVectors = {
       "0x4e289f082223d760be2c18f8f6f3ace898a70b62583871a67aef2771578a06de",
       "0x9281e5701224cf497a36cab49c967c40fb2cf542ef3dd7ba8041f3a7d455a390",
       "0x6115366d7102858c9979619c82f35e30109d96292051bea090a45f65cd7efe7e",
-      // DenySignaturePolicy, then the signer, then SlicerRegistryHook.
-      "0x986aa4948cf4913e872873cdf888f21473e8183ed05ec13006d1b389d81bf3fd",
-      "0xa2cb81d084eede3a1b1b11f0570192fd07f50a23bf04a96742cadb8aec401f8e",
+      // CosignedSessionSigner with the key and its co-signer, then
+      // SlicerRegistryHook: no DenySignaturePolicy, as the signer refuses
+      // account messages itself.
+      "0x75c4170a5d168e5becd7b5a6dc174688123e7688ec797b4ca0b971273dcd9603",
       "0x5c9448438bee374ade83818fbe3670a2a8db0072d58d966133036aca15c67c55"
     ],
     typedDataHash:
-      "0x6a749351344f2f934aa763e02d9dcc412b8c3dbf575f1d47b99b7c3e843c00eb"
+      "0x19cec8b8f6b803df14c0981672df773ddfea7deac105974df205fb2228d9a202"
   }
 } as const satisfies Record<
   WalletGrantKind,
@@ -96,13 +98,10 @@ const createSession = (grantKind: WalletGrantKind) => {
     account,
     chainId: base.id,
     ...(grantKind === "checkout"
-      ? {
-          checkout: {
-            allowanceUsdMicros: "25000000",
-            coSignerAddress: recoverySigner
-          }
-        }
+      ? { checkout: { allowanceUsdMicros: "25000000" } }
       : {}),
+    // Slice co-signs a checkout or store-management key's operations.
+    ...(grantKind === "generic" ? {} : { coSignerAddress: recoverySigner }),
     expiresAt: 2_000_000_000,
     grantKind,
     permissionId: "0x00000000",

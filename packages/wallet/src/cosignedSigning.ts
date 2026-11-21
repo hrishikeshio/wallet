@@ -1,4 +1,4 @@
-import { hexToBytes, isAddressEqual } from "viem"
+import { type Hex, hexToBytes, isAddressEqual } from "viem"
 import { getUserOperationHash } from "viem/account-abstraction"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import { signSliceWalletP256 } from "./p256"
@@ -6,25 +6,51 @@ import { decodeErc7579WalletCalls } from "./protocol/calls"
 import { sliceWalletEntryPoint } from "./protocol/constants"
 import { validateSliceWalletCheckoutSessionCalls } from "./protocol/execution/commerce/checkout"
 import { hashSliceWalletCoSignRequest } from "./protocol/frame/messages"
-import { hashSliceWalletCheckoutProposal } from "./protocol/p256Server"
+import { hashSliceWalletSessionProposal } from "./protocol/p256Server"
+import { assertWalletCallsMatchPolicy } from "./protocol/policy"
 import type { SliceWalletFrameSession } from "./protocol/types/frame"
 import type {
   SliceWalletFrameRequest,
   SliceWalletSignerFrameControllerOptions
 } from "./types/frame"
-import type { SliceWalletCheckoutSigner } from "./types/permission"
+import type { SliceWalletCosignedSigner } from "./types/permission"
 
 /**
  * The session's TimestampPolicy window as EntryPoint v0.9 and Kernel enforce
  * it: open strictly after `validAfter`. Signing stops before `validUntil`.
  */
-const isCheckoutSessionCurrent = (
+const isCosignedSessionCurrent = (
   session: SliceWalletFrameSession,
   timestamp: number
 ) => timestamp > session.policy.validAfter && timestamp < session.expiresAt
 
-/** The browser frame and hosted wallet use the same checkout proof checks. */
-export const createSliceWalletCheckoutSigner = ({
+/**
+ * A store-management key's calls, held to its policy as the chain holds
+ * them; its hook checks the stores they reach as they run.
+ */
+const assertManagementCalls = (
+  session: SliceWalletFrameSession,
+  callData: Hex,
+  decodeCalls: NonNullable<
+    SliceWalletSignerFrameControllerOptions["decodeScopedCalls"]
+  >
+) => {
+  if (
+    !isAddressEqual(session.policy.account, session.account) ||
+    session.policy.chainId !== session.chainId ||
+    session.policy.grantKind !== session.grantKind ||
+    session.policy.validUntil !== session.expiresAt
+  )
+    throw new Error("Wallet session metadata does not match its policy.")
+  assertWalletCallsMatchPolicy(decodeCalls(callData), session.policy)
+}
+
+/**
+ * The browser frame and hosted wallet sign for co-signed keys with the same
+ * checks: a checkout key's calls are payments, a store-management key's are
+ * its policy's.
+ */
+export const createSliceWalletCosignedSigner = ({
   appOrigin,
   privateKey,
   session,
@@ -40,26 +66,27 @@ export const createSliceWalletCheckoutSigner = ({
   now?: () => number
   decodeScopedCalls?: SliceWalletSignerFrameControllerOptions["decodeScopedCalls"]
   validateCheckoutCalls?: SliceWalletSignerFrameControllerOptions["validateCheckoutCalls"]
-}): SliceWalletCheckoutSigner => ({
-  async signCheckoutProposal(
+}): SliceWalletCosignedSigner => ({
+  async signSessionProposal(
     params: Extract<
       SliceWalletFrameRequest,
-      { method: "signCheckoutProposal" }
+      { method: "signSessionProposal" }
     >["params"]
   ) {
-    if (!isCheckoutSessionCurrent(session, now()))
-      throw new Error("Checkout session is not currently valid.")
-    if (session.grantKind !== "checkout") {
-      throw new Error("Only checkout sessions may sign checkout proposals.")
-    }
+    if (session.grantKind !== "checkout" && session.grantKind !== "management")
+      throw new Error("Only checkout and store-management keys sign proposals.")
+    if (!isCosignedSessionCurrent(session, now()))
+      throw new Error("Wallet session is not currently valid.")
     if (!isAddressEqual(params.sender, session.account)) {
-      throw new Error("Checkout sender does not match the wallet session.")
+      throw new Error("Proposal sender does not match the wallet session.")
     }
     if (params.validUntil <= now() || params.validUntil > session.expiresAt) {
-      throw new Error("Checkout validity is outside the wallet session.")
+      throw new Error("Proposal validity is outside the wallet session.")
     }
-    validateCheckoutCalls(decodeScopedCalls(params.callData), session)
-    const proposalHash = hashSliceWalletCheckoutProposal({
+    if (session.grantKind === "checkout")
+      validateCheckoutCalls(decodeScopedCalls(params.callData), session)
+    else assertManagementCalls(session, params.callData, decodeScopedCalls)
+    const proposalHash = hashSliceWalletSessionProposal({
       account: session.account,
       callData: params.callData,
       chainId: session.chainId,
@@ -74,17 +101,57 @@ export const createSliceWalletCheckoutSigner = ({
     })
     return { proposalHash, signature }
   },
+  async signManagementOperation({ userOperation, validUntil }) {
+    if (session.grantKind !== "management")
+      throw new Error("Only store-management keys sign management operations.")
+    if (!isCosignedSessionCurrent(session, now()))
+      throw new Error("Wallet session is not currently valid.")
+    if (!isAddressEqual(userOperation.sender, session.account))
+      throw new Error(
+        "User operation sender does not match the wallet session."
+      )
+    if (validUntil <= now() || validUntil > session.expiresAt)
+      throw new Error("Proposal validity is outside the wallet session.")
+    assertManagementCalls(session, userOperation.callData, decodeScopedCalls)
+    assertSliceWalletExecutionSafety({
+      chainId: session.chainId,
+      userOperation
+    })
+    const proposalHash = hashSliceWalletSessionProposal({
+      account: session.account,
+      callData: userOperation.callData,
+      chainId: session.chainId,
+      nonce: userOperation.nonce,
+      permissionId: session.permissionId,
+      validUntil
+    })
+    const signature = await signSliceWalletP256({
+      cryptoImpl,
+      key: privateKey,
+      message: hexToBytes(proposalHash)
+    })
+    return {
+      proposalHash,
+      signature,
+      userOperationHash: getUserOperationHash({
+        chainId: session.chainId,
+        entryPointAddress: sliceWalletEntryPoint.address,
+        entryPointVersion: sliceWalletEntryPoint.version,
+        userOperation: { ...userOperation, signature: "0x" }
+      })
+    }
+  },
   async signCoSignRequest(
     params: Extract<
       SliceWalletFrameRequest,
       { method: "signCoSignRequest" }
     >["params"]
   ) {
-    if (!isCheckoutSessionCurrent(session, now()))
-      throw new Error("Checkout session is not currently valid.")
     if (session.grantKind !== "checkout") {
       throw new Error("Only checkout sessions may request co-signing.")
     }
+    if (!isCosignedSessionCurrent(session, now()))
+      throw new Error("Checkout session is not currently valid.")
     if (
       params.challengeIssuedAt > now() ||
       params.challengeExpiresAt <= now() ||
@@ -121,7 +188,7 @@ export const createSliceWalletCheckoutSigner = ({
         signature: "0x"
       }
     })
-    const proposalHash = hashSliceWalletCheckoutProposal({
+    const proposalHash = hashSliceWalletSessionProposal({
       account: session.account,
       callData: params.userOperation.callData,
       chainId: session.chainId,

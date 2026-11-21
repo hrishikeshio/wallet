@@ -1006,6 +1006,7 @@ describe("root signer with a warm dialog", () => {
     return {
       account,
       chainId: 8453,
+      coSignerAddress: `0x${"88".repeat(20)}`,
       expiresAt: 1_800_003_600,
       grantKind: "management",
       permissionId: getWalletPermissionId(policy, signerId),

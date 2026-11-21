@@ -13,13 +13,24 @@ import type {
   SliceWalletUnsignedUserOperation
 } from "./frame"
 
-export type SliceWalletCheckoutSigner = {
-  signCheckoutProposal: (
+/**
+ * Signs for a co-signed key (CosignedSessionSigner): its proposals, a
+ * checkout key's co-sign requests and a store-management key's operations.
+ * Each method refuses a key of another kind.
+ */
+export type SliceWalletCosignedSigner = {
+  signSessionProposal: (
     params: Extract<
       SliceWalletFrameRequest,
-      { method: "signCheckoutProposal" }
+      { method: "signSessionProposal" }
     >["params"]
   ) => Promise<{ proposalHash: Hex; signature: Hex }>
+  signManagementOperation: (
+    params: Extract<
+      SliceWalletFrameRequest,
+      { method: "signManagementOperation" }
+    >["params"]
+  ) => Promise<{ proposalHash: Hex; signature: Hex; userOperationHash: Hex }>
   signCoSignRequest: (
     params: Extract<
       SliceWalletFrameRequest,
@@ -71,6 +82,28 @@ export type SliceWalletCheckoutCoSignerClient = {
   ) => Promise<SliceWalletCheckoutCoSignChallenge>
 }
 
+/** Slice's co-signature of a store-management key's operation. */
+export type SliceWalletManagementCoSignResult = {
+  coSignature: Hex
+  proposalHash: Hex
+  userOperationHash: Hex
+  validUntil: number
+}
+
+/**
+ * Slice's co-signer for a store-management key: it approves an operation
+ * the key proposed (`signature`, over the proposal ending at `validUntil`)
+ * while the key is live.
+ */
+export type SliceWalletManagementCoSignerClient = {
+  coSign: (input: {
+    signature: Hex
+    userOperation: SliceWalletUnsignedUserOperation
+    validUntil: number
+    walletPermissionId: string
+  }) => Promise<SliceWalletManagementCoSignResult>
+}
+
 /** An execution key its account no longer holds, as its operation found it. */
 export type SliceWalletExecutionKeyRemoval = {
   permissionId: Hex
@@ -116,17 +149,31 @@ export type CreateSliceWalletPermissionAccountParameters =
           checkoutCoSigner: SliceWalletCheckoutCoSignerClient
           walletPermissionId: string
           frameClient?: never
-          checkoutSigner: SliceWalletCheckoutSigner
+          checkoutSigner: SliceWalletCosignedSigner
           mode: "checkout"
         }
       | {
+          managementCoSigner: SliceWalletManagementCoSignerClient
+          walletPermissionId: string
           frameClient: SliceWalletSignerFrameClient
-          mode: "generic" | "management"
+          managementSigner?: never
+          mode: "management"
+        }
+      | {
+          managementCoSigner: SliceWalletManagementCoSignerClient
+          walletPermissionId: string
+          frameClient?: never
+          managementSigner: SliceWalletCosignedSigner
+          mode: "management"
+        }
+      | {
+          frameClient: SliceWalletSignerFrameClient
+          mode: "generic"
           scopedSigner?: never
         }
       | {
           frameClient?: never
-          mode: "generic" | "management"
+          mode: "generic"
           /** Signs the validated operation hash with the policy signer's encoding. */
           scopedSigner: (userOperationHash: Hex) => Promise<Hex>
         }

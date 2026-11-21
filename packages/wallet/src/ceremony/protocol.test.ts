@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import type { Address, Hex } from "viem"
+import { type Address, type Hex, zeroAddress } from "viem"
 import {
   createErc20ApproveCallRule,
   getSliceWalletP256SignerId,
@@ -63,10 +63,8 @@ const policy = {
 const session = {
   account,
   chainId: 8453,
-  checkout: {
-    allowanceUsdMicros: "100000000",
-    coSignerAddress: coSigner
-  },
+  checkout: { allowanceUsdMicros: "100000000" },
+  coSignerAddress: coSigner,
   expiresAt: 200,
   grantKind: "checkout",
   permissionId: getWalletPermissionId(policy, signerId),
@@ -96,6 +94,7 @@ const managementPolicy = {
 const managementSession = {
   account: session.account,
   chainId: session.chainId,
+  coSignerAddress: coSigner,
   expiresAt: session.expiresAt,
   grantKind: "management",
   permissionId: getWalletPermissionId(managementPolicy, signerId),
@@ -434,7 +433,9 @@ describe("wallet ceremony protocol parser", () => {
   it("requires an execution proof for management authorizations", () => {
     expect(
       parseSliceWalletPermissionAuthorization(managementAuthorization)
-    ).toMatchObject({ session: { grantKind: "management" } })
+    ).toMatchObject({
+      session: { coSignerAddress: coSigner, grantKind: "management" }
+    })
     const { executionGrant: _executionGrant, ...withoutProof } =
       managementAuthorization
     expect(() => parseSliceWalletPermissionAuthorization(withoutProof)).toThrow(
@@ -473,6 +474,43 @@ describe("wallet ceremony protocol parser", () => {
         installUserOperationHash: "0x01"
       })
     ).toThrow("Install operation hash")
+  })
+
+  it("reads a co-signed key's co-signer from its session, never from its checkout terms", () => {
+    expect(
+      parseSliceWalletPermissionAuthorization(authorization).session
+    ).toMatchObject({
+      checkout: { allowanceUsdMicros: "100000000" },
+      coSignerAddress: coSigner
+    })
+    const { coSignerAddress: _coSignerAddress, ...withoutCoSigner } =
+      managementSession
+    for (const [refused, reason] of [
+      [
+        { ...managementAuthorization, session: withoutCoSigner },
+        "names its co-signer"
+      ],
+      [
+        {
+          ...managementAuthorization,
+          session: { ...managementSession, coSignerAddress: zeroAddress }
+        },
+        "zero address"
+      ],
+      [
+        {
+          ...authorization,
+          session: {
+            ...session,
+            checkout: { ...session.checkout, coSignerAddress: coSigner }
+          }
+        },
+        "unknown field"
+      ]
+    ] as const)
+      expect(() => parseSliceWalletPermissionAuthorization(refused)).toThrow(
+        reason
+      )
   })
 
   it("rejects parent-controlled authority fields and inconsistent sessions", () => {

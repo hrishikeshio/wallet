@@ -39,7 +39,6 @@ const batchPolicyFingerprint = (session: SliceWalletFrameSession) =>
         ? null
         : {
             allowanceUsdMicros: session.checkout.allowanceUsdMicros ?? null,
-            coSignerAddress: session.checkout.coSignerAddress.toLowerCase(),
             limits:
               session.checkout.limits === undefined
                 ? null
@@ -49,6 +48,7 @@ const batchPolicyFingerprint = (session: SliceWalletFrameSession) =>
                     monthly: session.checkout.limits.monthly ?? null
                   }
           },
+    coSignerAddress: session.coSignerAddress?.toLowerCase() ?? null,
     expiresAt: session.expiresAt,
     policy: {
       calls: session.policy.calls.map((call) => ({
@@ -137,9 +137,10 @@ export const isMatchingAuthorization = (
           isSameSliceWalletCheckoutLimits(
             session.checkout.limits,
             expected.checkout.limits
-          ) &&
-          session.checkout.coSignerAddress.toLowerCase() ===
-            expected.checkout.coSignerAddress.toLowerCase())
+          ))
+  const coSignerMatches =
+    session.coSignerAddress?.toLowerCase() ===
+    expected.coSignerAddress?.toLowerCase()
   const executionGrantValid =
     expected.grantKind === "generic"
       ? authorization.executionGrant === undefined
@@ -147,6 +148,7 @@ export const isMatchingAuthorization = (
         authorization.executionGrant.expiresAt === expected.expiresAt
   return (
     checkoutMatches &&
+    coSignerMatches &&
     executionGrantValid &&
     new URL(authorization.appOrigin).origin === appOrigin &&
     session.account.toLowerCase() === expected.account.toLowerCase() &&

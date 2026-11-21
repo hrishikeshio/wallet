@@ -225,17 +225,12 @@ describe("checkout terms", () => {
       expect(() => parseSliceWalletCheckoutTerms(value)).toThrow()
   })
   it("reads a grant's terms: its limits at its version and salt, none without limits", () => {
-    const coSignerAddress = "0x2000000000000000000000000000000000000002"
     const limits = { currency: "EUR", monthly: 250 } as const
     expect(
-      getSliceWalletCheckoutGrantTerms({
-        allowanceUsdMicros: "250000000",
-        coSignerAddress
-      })
+      getSliceWalletCheckoutGrantTerms({ allowanceUsdMicros: "250000000" })
     ).toBeNull()
     expect(
       getSliceWalletCheckoutGrantTerms({
-        coSignerAddress,
         limits,
         termsSalt: salt,
         termsVersion: 2
@@ -243,55 +238,48 @@ describe("checkout terms", () => {
     ).toEqual({ ...limits, salt, version: 2 })
     for (const partial of [{ termsVersion: 2 }, { termsSalt: salt }])
       expect(() =>
-        getSliceWalletCheckoutGrantTerms({
-          coSignerAddress,
-          limits,
-          ...partial
-        })
+        getSliceWalletCheckoutGrantTerms({ limits, ...partial })
       ).toThrow("version and salt")
   })
   it("reads a grant in one of its three forms, and refuses any mix", () => {
-    const coSignerAddress = "0x2000000000000000000000000000000000000002"
     const termsHash = `0x${"cd".repeat(32)}` as const
     const limits = { currency: "EUR", monthly: 250 } as const
     // A connection's allowance alone; a browser's new terms with no
     // allowance; the held terms' version and hash with no amounts.
     const forms: SliceWalletCheckoutGrant[] = [
-      { allowanceUsdMicros: "250000000", coSignerAddress },
-      { coSignerAddress, limits, termsSalt: salt, termsVersion: 2 },
-      { coSignerAddress, termsHash, termsVersion: 2 }
+      { allowanceUsdMicros: "250000000" },
+      { limits, termsSalt: salt, termsVersion: 2 },
+      { termsHash, termsVersion: 2 }
     ]
     for (const grant of forms)
       expect(normalizeSliceWalletCheckoutGrant(grant)).toEqual(grant)
     const mixes: SliceWalletCheckoutGrant[] = [
       // Limits without their terms' version and salt, or with one of them.
-      { coSignerAddress, limits },
-      { coSignerAddress, limits, termsVersion: 2 },
+      { limits },
+      { limits, termsVersion: 2 },
       // Terms without limits.
-      { coSignerAddress, termsSalt: salt, termsVersion: 2 },
+      { termsSalt: salt, termsVersion: 2 },
       // New terms beside an allowance.
       {
         allowanceUsdMicros: "250000000",
-        coSignerAddress,
         limits,
         termsSalt: salt,
         termsVersion: 2
       },
       // Nothing to spend.
-      { coSignerAddress },
+      {},
       // A commitment with amounts, a salt, or no version.
       {
         allowanceUsdMicros: "250000000",
-        coSignerAddress,
         termsHash,
         termsVersion: 2
       },
-      { coSignerAddress, limits, termsHash, termsVersion: 2 },
-      { coSignerAddress, termsHash, termsSalt: salt, termsVersion: 2 },
-      { coSignerAddress, termsHash },
+      { limits, termsHash, termsVersion: 2 },
+      { termsHash, termsSalt: salt, termsVersion: 2 },
+      { termsHash },
       // An allowance that is no canonical positive amount.
-      { allowanceUsdMicros: "0", coSignerAddress },
-      { allowanceUsdMicros: "0250", coSignerAddress }
+      { allowanceUsdMicros: "0" },
+      { allowanceUsdMicros: "0250" }
     ]
     for (const grant of mixes)
       expect(() => normalizeSliceWalletCheckoutGrant(grant)).toThrow()
@@ -303,10 +291,10 @@ describe("checkout terms", () => {
       account: "0x1000000000000000000000000000000000000001",
       chainId: 8453,
       checkout: {
-        coSignerAddress: "0x2000000000000000000000000000000000000002",
         termsHash: `0x${"cd".repeat(32)}`,
         termsVersion: 2
       },
+      coSignerAddress: "0x2000000000000000000000000000000000000002",
       expiresAt: 1,
       grantKind: "checkout",
       permissionId: "0x01020304",
@@ -319,17 +307,19 @@ describe("checkout terms", () => {
       signerId: "0x3000000000000000000000000000000000000003"
     }
     const limits = { currency: "EUR", daily: 75, monthly: 250 } as const
-    expect(
-      withSliceWalletCheckoutLimits(session, limits, {
-        termsSalt: salt,
-        termsVersion: 3
-      }).checkout
-    ).toEqual({
-      coSignerAddress: session.checkout.coSignerAddress,
+    const limited = withSliceWalletCheckoutLimits(session, limits, {
+      termsSalt: salt,
+      termsVersion: 3
+    })
+    expect(limited.checkout).toEqual({
       limits,
       termsSalt: salt,
       termsVersion: 3
     })
+    // The key's co-signer stays the session's.
+    expect(limited.coSignerAddress).toBe(
+      "0x2000000000000000000000000000000000000002"
+    )
     // The held terms, known by their hash, are no new terms to commit to.
     expect(() =>
       withSliceWalletCheckoutLimits(session, limits, session.checkout)

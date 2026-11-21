@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { createPublicClient, custom, type Hex } from "viem"
+import { createPublicClient, custom, type Hex, zeroAddress } from "viem"
 import { base } from "viem/chains"
 import {
   createSliceCheckoutPolicyDescriptor,
@@ -10,6 +10,7 @@ import {
   buildSliceWalletPermissionInstallCalls,
   encodeSliceWalletCheckoutPermissionInstallCall,
   encodeSliceWalletPermissionInstallCall,
+  getSliceWalletSessionCoSigner,
   isSliceWalletPermissionInstallCall
 } from "./permission"
 import { getWalletPermissionId } from "./policy"
@@ -30,6 +31,7 @@ const toSession = (
     account,
     chainId: base.id,
     ...(checkout === undefined ? {} : { checkout }),
+    coSignerAddress: coSigner,
     expiresAt: policy.validUntil,
     grantKind: checkout === undefined ? "management" : "checkout",
     permissionId: getWalletPermissionId(policy, signerId),
@@ -57,11 +59,9 @@ const checkoutPolicy = createSliceCheckoutPolicyDescriptor({
   startsAt: 1_999_996_400
 })
 const checkout = toSession(checkoutPolicy, `0x04${"66".repeat(64)}`, {
-  allowanceUsdMicros: "100000000",
-  coSignerAddress: coSigner
+  allowanceUsdMicros: "100000000"
 })
 const limitedCheckout = toSession(checkoutPolicy, `0x04${"66".repeat(64)}`, {
-  coSignerAddress: coSigner,
   limits: { currency: "USD", monthly: 100 },
   termsVersion: 1,
   termsSalt: `0x${"ab".repeat(32)}` as const
@@ -128,7 +128,6 @@ describe("canonical permission install call", () => {
         session: {
           ...limitedCheckout,
           checkout: {
-            coSignerAddress: coSigner,
             limits: { currency: "USD", monthly: 100 },
             termsVersion: 2,
             termsSalt: `0x${"ab".repeat(32)}` as const
@@ -154,5 +153,36 @@ describe("canonical permission install call", () => {
         session: management
       })
     ).toBe(false)
+  })
+})
+
+describe("a key's co-signer", () => {
+  it("is Slice's for a checkout or store-management key, and none for an app's grant", () => {
+    expect(getSliceWalletSessionCoSigner(management)).toBe(coSigner)
+    expect(getSliceWalletSessionCoSigner(checkout)).toBe(coSigner)
+    expect(getSliceWalletSessionCoSigner({ grantKind: "generic" })).toBeNull()
+  })
+
+  it("refuses a co-signed key without one, or with the zero address, and an app's grant with one", () => {
+    const { coSignerAddress: _coSignerAddress, ...withoutCoSigner } = management
+    for (const session of [
+      withoutCoSigner,
+      { ...management, coSignerAddress: zeroAddress },
+      { ...checkout, coSignerAddress: undefined }
+    ]) {
+      expect(() => getSliceWalletSessionCoSigner(session)).toThrow(
+        "A checkout or store-management key needs Slice's co-signer."
+      )
+      // Nor is such a key ever installed.
+      expect(() => encodeSliceWalletPermissionInstallCall(session)).toThrow(
+        "needs Slice's co-signer"
+      )
+    }
+    expect(() =>
+      getSliceWalletSessionCoSigner({
+        coSignerAddress: coSigner,
+        grantKind: "generic"
+      })
+    ).toThrow("An app's grant has no co-signer.")
   })
 })

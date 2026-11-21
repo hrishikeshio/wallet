@@ -97,11 +97,11 @@ describe("checkout limit enable authorization", () => {
       appOrigin: "https://shop.example",
       chainId: base.id,
       checkout: {
-        coSignerAddress: "0x3333333333333333333333333333333333333333",
         limits: { currency: "EUR", daily: 25, monthly: 100 },
         termsVersion: 1,
         termsSalt: `0x${"ab".repeat(32)}` as const
       },
+      coSignerAddress: "0x3333333333333333333333333333333333333333",
       expiresAt: 2_000_000_000,
       grantKind: "checkout",
       nonce: `0x${"44".repeat(32)}`,

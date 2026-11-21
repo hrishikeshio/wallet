@@ -1,7 +1,8 @@
-import { describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, setSystemTime, test } from "bun:test"
 import { iEntryPointAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
+  concat,
   createPublicClient,
   custom,
   decodeAbiParameters,
@@ -9,12 +10,25 @@ import {
   encodeAbiParameters,
   encodeFunctionResult,
   type Hex,
-  multicall3Abi
+  hexToBytes,
+  multicall3Abi,
+  pad,
+  size,
+  slice,
+  toHex,
+  zeroAddress
 } from "viem"
-import type { UserOperation } from "viem/account-abstraction"
+import {
+  getUserOperationHash,
+  type UserOperation
+} from "viem/account-abstraction"
 import { base } from "viem/chains"
+import { createSliceWalletCosignedSigner } from "./cosignedSigning"
+import { SliceWalletExecutionRequestError } from "./execution/commerce/execution"
 import { SliceWalletExecutionKeyRemovedError } from "./execution/utils/slicePermissionErrors"
+import { generateSliceWalletP256KeyPair } from "./p256"
 import { createSliceWalletPermissionAccount } from "./permissionAccount"
+import { cosignedSessionDummySignature } from "./permissionSigners"
 import { decodeErc7579WalletCalls } from "./protocol/calls"
 import {
   buildSliceWalletPermissionInstallCalls,
@@ -24,7 +38,10 @@ import {
   createSliceStoreManagementPolicyDescriptor,
   getSliceWalletP256SignerId,
   getWalletPermissionId,
-  type SliceWalletFrameSession
+  hashSliceWalletSessionProposal,
+  type SliceWalletFrameSession,
+  sliceWalletEntryPoint,
+  verifySliceWalletP256
 } from "./protocol/index"
 import {
   decodeKernelNonce,
@@ -32,7 +49,14 @@ import {
   kernelAccountAbi,
   kernelExecuteUserOpSelector
 } from "./protocol/kernel"
-import type { SliceWalletSignerFrameClient } from "./types"
+import type {
+  SliceWalletSignerFrameClient,
+  SliceWalletUnsignedUserOperation
+} from "./types"
+import type {
+  SliceWalletManagementCoSignerClient,
+  SliceWalletManagementCoSignResult
+} from "./types/permission"
 
 const signer = "0x1111111111111111111111111111111111111111" as const
 const account = "0x2222222222222222222222222222222222222222" as const
@@ -171,6 +195,7 @@ const managementPolicy = createSliceStoreManagementPolicyDescriptor({
 const managementSession = {
   account,
   chainId: base.id,
+  coSignerAddress: signer,
   expiresAt: managementPolicy.validUntil,
   grantKind: "management",
   permissionId: getWalletPermissionId(managementPolicy, managementSignerId),
@@ -178,6 +203,13 @@ const managementSession = {
   publicKey: managementPublicKey,
   signerId: managementSignerId
 } satisfies SliceWalletFrameSession
+
+/** A co-signer a removed or refused key must never reach. */
+const refusingManagementCoSigner = {
+  coSign: mock(async (): Promise<SliceWalletManagementCoSignResult> => {
+    throw new Error("A removed key must not be co-signed.")
+  })
+} satisfies SliceWalletManagementCoSignerClient
 
 const checkoutPublicKey = `0x04${"55".repeat(64)}` as Hex
 const checkoutSignerId = getSliceWalletP256SignerId(checkoutPublicKey)
@@ -191,9 +223,9 @@ const checkoutSession = {
   account,
   chainId: base.id,
   checkout: {
-    allowanceUsdMicros: "100000000",
-    coSignerAddress: signer
+    allowanceUsdMicros: "100000000"
   },
+  coSignerAddress: signer,
   expiresAt: checkoutPolicy.validUntil,
   grantKind: "checkout",
   permissionId: getWalletPermissionId(checkoutPolicy, checkoutSignerId),
@@ -257,7 +289,7 @@ describe("Kernel v4 permission lifecycle", () => {
         destroy: () => undefined,
         request: mock(async (request) => {
           frameMethods.push(request.method)
-          if (request.method === "signCheckoutProposal") {
+          if (request.method === "signSessionProposal") {
             return {
               proposalHash,
               signature: `0x${"77".repeat(64)}` as Hex
@@ -341,10 +373,7 @@ describe("Kernel v4 permission lifecycle", () => {
         signature: preparedSignature
       })
 
-      expect(frameMethods).toEqual([
-        "signCheckoutProposal",
-        "signCoSignRequest"
-      ])
+      expect(frameMethods).toEqual(["signSessionProposal", "signCoSignRequest"])
       expect(createChallenge).toHaveBeenCalledWith("permission-1")
       expect(coSign).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -495,9 +524,11 @@ describe("Kernel v4 permission lifecycle", () => {
       enableNonce: 2n,
       enableSignature: "0x1234",
       frameClient,
+      managementCoSigner: refusingManagementCoSigner,
       mode: "management",
       onExecutionKeyRemoved,
-      session: managementSession
+      session: managementSession,
+      walletPermissionId: "management-1"
     })
     const nonce = await accountClient.getNonce()
     await expect(
@@ -530,12 +561,24 @@ describe("Kernel v4 permission lifecycle", () => {
       credential,
       enableNonce: 0n,
       enableSignature: "0x1234",
+      managementCoSigner: refusingManagementCoSigner,
+      managementSigner: {
+        signCoSignRequest: async () => {
+          throw new Error("A removed key must not be signed for.")
+        },
+        signManagementOperation: async () => {
+          throw new Error("A removed key must not be signed for.")
+        },
+        signSessionProposal: async () => {
+          throw new Error("A removed key must not be signed for.")
+        }
+      },
       mode: "management",
       onExecutionKeyRemoved: async () => {
         throw new Error("Storage is unavailable.")
       },
-      scopedSigner: mock(async (): Promise<Hex> => "0x1234"),
-      session: managementSession
+      session: managementSession,
+      walletPermissionId: "management-1"
     })
     await expect(
       accountClient.getStubSignature(
@@ -561,8 +604,10 @@ describe("Kernel v4 permission lifecycle", () => {
           signature: `0x${"77".repeat(64)}` as Hex
         })
       },
+      managementCoSigner: refusingManagementCoSigner,
       mode: "management",
-      session: managementSession
+      session: managementSession,
+      walletPermissionId: "management-1"
     })
     const calls = [
       {
@@ -584,16 +629,25 @@ describe("Kernel v4 permission lifecycle", () => {
       installed: false
     })
     const frameMethods: string[] = []
+    const proposalHash = `0x${"66".repeat(32)}` as Hex
+    const userOperationHash = `0x${"67".repeat(32)}` as Hex
     const frameClient = {
       destroy: () => undefined,
       request: async (request) => {
         frameMethods.push(request.method)
         return {
-          proposalHash: `0x${"66".repeat(32)}` as Hex,
-          signature: `0x${"77".repeat(64)}` as Hex
+          proposalHash,
+          signature: `0x${"77".repeat(64)}` as Hex,
+          userOperationHash
         }
       }
     } satisfies SliceWalletSignerFrameClient
+    const coSign = mock(async ({ validUntil }: { validUntil: number }) => ({
+      coSignature: `0x${"bb".repeat(65)}` as Hex,
+      proposalHash,
+      userOperationHash,
+      validUntil
+    }))
     const onExecutionKeyRemoved = mock(() => undefined)
     const accountClient = await createSliceWalletPermissionAccount({
       accountIndex: 0n,
@@ -603,9 +657,11 @@ describe("Kernel v4 permission lifecycle", () => {
       enableNonce: 2n,
       enableSignature: "0xabcd",
       frameClient,
+      managementCoSigner: { coSign },
       mode: "management",
       onExecutionKeyRemoved,
-      session: managementSession
+      session: managementSession,
+      walletPermissionId: "management-1"
     })
     const nonce = await accountClient.getNonce()
     // Enable mode: the nonce key's first byte.
@@ -644,9 +700,337 @@ describe("Kernel v4 permission lifecycle", () => {
       )
     expect(signedNonce).toBe(2n)
     expect(signedApproval).toBe("0xabcd")
-    expect(userOperationSignature).toContain("77".repeat(64))
-    expect(frameMethods).toEqual(["signScopedUserOperation"])
+    // The key's proposal, then Slice's co-signature over the same operation.
+    expect(userOperationSignature).toContain(
+      `${"77".repeat(64)}${"bb".repeat(65)}`
+    )
+    expect(frameMethods).toEqual([
+      "signSessionProposal",
+      "signManagementOperation"
+    ])
+    expect(coSign).toHaveBeenCalledTimes(1)
     expect(reads).toEqual({ code: 1, entryPointNonce: 1, keyState: 1 })
     expect(onExecutionKeyRemoved).not.toHaveBeenCalled()
+  })
+
+  describe("a store-management key's operations, co-signed by Slice", () => {
+    // Inside the management session's window (1_999_996_400 to 2_000_000_000).
+    const now = 1_999_998_000
+    const coSignature = `0x${"bb".repeat(65)}` as Hex
+    /** The permission signature's parts: one empty signature per policy, then the signer's. */
+    const decodePermissionSignature = (signature: Hex) =>
+      decodeAbiParameters(
+        [{ name: "signatures", type: "bytes[]" }],
+        signature
+      )[0]
+    /** A hosted store-management key on a deployed account that holds it. */
+    const createManagementAccount = async ({
+      coSign,
+      onExecutionKeyRemoved
+    }: {
+      coSign: (
+        session: SliceWalletFrameSession
+      ) => SliceWalletManagementCoSignerClient["coSign"]
+      onExecutionKeyRemoved?: () => void
+    }) => {
+      const key = await generateSliceWalletP256KeyPair()
+      const session = {
+        ...managementSession,
+        permissionId: getWalletPermissionId(managementPolicy, key.signerId),
+        publicKey: key.publicKeyHex,
+        signerId: key.signerId
+      } satisfies SliceWalletFrameSession
+      const signer = createSliceWalletCosignedSigner({
+        appOrigin: "https://id.slice.so",
+        privateKey: key.privateKey,
+        session
+      })
+      const signManagementOperation = mock(signer.signManagementOperation)
+      const managementCoSigner = { coSign: mock(coSign(session)) }
+      const { client } = createDeployedClient({
+        installNonce: 2n,
+        installed: true
+      })
+      const accountClient = await createSliceWalletPermissionAccount({
+        accountIndex: 0n,
+        address: account,
+        client,
+        credential,
+        managementCoSigner,
+        managementSigner: { ...signer, signManagementOperation },
+        mode: "management",
+        ...(onExecutionKeyRemoved === undefined
+          ? {}
+          : { onExecutionKeyRemoved }),
+        session,
+        walletPermissionId: "management-1"
+      })
+      // A call its policy allows: one of ProductsModule's, any arguments.
+      const allowed = managementPolicy.calls.find(
+        (rule) =>
+          rule.parameterRules.length === 0 && rule.target !== zeroAddress
+      )
+      if (allowed === undefined) throw new Error("Expected a store call rule.")
+      const callData = await accountClient.encodeCalls([
+        {
+          data: concat([allowed.selector, pad("0x01", { size: 32 })]),
+          to: allowed.target,
+          value: 0n
+        }
+      ])
+      const operation = {
+        ...unsignedOperation(await accountClient.getNonce()),
+        callData
+      }
+      return {
+        accountClient,
+        coSign: managementCoSigner.coSign,
+        key,
+        operation,
+        session,
+        signManagementOperation
+      }
+    }
+    /** What Slice's co-signer answers for an operation the key proposed. */
+    const honestCoSigner =
+      (session: SliceWalletFrameSession) =>
+      async ({
+        userOperation,
+        validUntil
+      }: {
+        userOperation: SliceWalletUnsignedUserOperation
+        validUntil: number
+      }) => ({
+        coSignature,
+        proposalHash: hashSliceWalletSessionProposal({
+          account,
+          callData: userOperation.callData,
+          chainId: base.id,
+          nonce: userOperation.nonce,
+          permissionId: session.permissionId,
+          validUntil
+        }),
+        userOperationHash: getUserOperationHash({
+          chainId: base.id,
+          entryPointAddress: sliceWalletEntryPoint.address,
+          entryPointVersion: sliceWalletEntryPoint.version,
+          userOperation: { ...userOperation, signature: "0x" }
+        }),
+        validUntil
+      })
+
+    test("estimates with the key's own proposal, then signs it with Slice's co-signature for two minutes", async () => {
+      setSystemTime(new Date(now * 1_000))
+      try {
+        const {
+          accountClient,
+          coSign,
+          key,
+          operation,
+          session,
+          signManagementOperation
+        } = await createManagementAccount({ coSign: honestCoSigner })
+        const proposalAt = (validUntil: number) =>
+          hashSliceWalletSessionProposal({
+            account,
+            callData: operation.callData,
+            chainId: base.id,
+            nonce: operation.nonce,
+            permissionId: session.permissionId,
+            validUntil
+          })
+
+        // The stub: the key's real proposal until the session ends, then
+        // the signer's dummy co-signature and deadline.
+        const stub = decodePermissionSignature(
+          await accountClient.getStubSignature(operation)
+        )
+        const stubSigner = stub.at(-1) ?? "0x"
+        expect(size(stubSigner)).toBe(135)
+        expect(
+          await verifySliceWalletP256({
+            message: hexToBytes(proposalAt(session.expiresAt)),
+            publicKey: key.publicKeyHex,
+            signature: slice(stubSigner, 0, 64)
+          })
+        ).toBe(true)
+        expect(slice(stubSigner, 64)).toBe(
+          slice(cosignedSessionDummySignature, 64)
+        )
+
+        const signature = await accountClient.signUserOperation({
+          ...operation,
+          chainId: base.id,
+          signature: "0x"
+        })
+        const validUntil = now + 120
+        const unsigned = {
+          callData: operation.callData,
+          callGasLimit: operation.callGasLimit,
+          maxFeePerGas: operation.maxFeePerGas,
+          maxPriorityFeePerGas: operation.maxPriorityFeePerGas,
+          nonce: operation.nonce,
+          preVerificationGas: operation.preVerificationGas,
+          sender: account,
+          verificationGasLimit: operation.verificationGasLimit
+        }
+        expect(signManagementOperation).toHaveBeenCalledTimes(1)
+        expect(signManagementOperation).toHaveBeenCalledWith({
+          session: { account, chainId: base.id, grantKind: "management" },
+          userOperation: unsigned,
+          validUntil
+        })
+        expect(coSign).toHaveBeenCalledTimes(1)
+        const [coSignRequest] = coSign.mock.calls[0] ?? []
+        expect(coSignRequest).toEqual({
+          signature: expect.stringMatching(/^0x[0-9a-f]{128}$/),
+          userOperation: unsigned,
+          validUntil,
+          walletPermissionId: "management-1"
+        })
+
+        // No policy signs; the signer's part is the key's P-256 proposal,
+        // Slice's 65-byte co-signature and the six-byte deadline.
+        const parts = decodePermissionSignature(signature)
+        // ScopedCallPolicy and TimestampPolicy: no DenySignaturePolicy.
+        expect(parts.slice(0, -1)).toEqual(["0x", "0x"])
+        const signerSignature = parts.at(-1) ?? "0x"
+        expect(size(signerSignature)).toBe(135)
+        expect(slice(signerSignature, 0, 64)).toBe(coSignRequest?.signature)
+        expect(
+          await verifySliceWalletP256({
+            message: hexToBytes(proposalAt(validUntil)),
+            publicKey: key.publicKeyHex,
+            signature: slice(signerSignature, 0, 64)
+          })
+        ).toBe(true)
+        expect(slice(signerSignature, 64, 129)).toBe(coSignature)
+        expect(slice(signerSignature, 129)).toBe(toHex(validUntil, { size: 6 }))
+      } finally {
+        setSystemTime()
+      }
+    })
+
+    test("ends the co-signature a second before the key does", async () => {
+      // Sixty seconds before the session ends: two minutes would outlast it.
+      setSystemTime(new Date((managementPolicy.validUntil - 60) * 1_000))
+      try {
+        const { accountClient, coSign, operation } =
+          await createManagementAccount({ coSign: honestCoSigner })
+        const signature = await accountClient.signUserOperation({
+          ...operation,
+          chainId: base.id
+        })
+        const validUntil = managementPolicy.validUntil - 1
+        expect(coSign.mock.calls[0]?.[0]).toMatchObject({ validUntil })
+        expect(
+          slice(decodePermissionSignature(signature).at(-1) ?? "0x", 129)
+        ).toBe(toHex(validUntil, { size: 6 }))
+      } finally {
+        setSystemTime()
+      }
+    })
+
+    test("refuses a co-signature for another operation", async () => {
+      setSystemTime(new Date(now * 1_000))
+      try {
+        const onExecutionKeyRemoved = mock(() => undefined)
+        const { accountClient, operation } = await createManagementAccount({
+          coSign: (session) => async (input) => ({
+            ...(await honestCoSigner(session)(input)),
+            userOperationHash: `0x${"99".repeat(32)}`
+          }),
+          onExecutionKeyRemoved
+        })
+        await expect(
+          accountClient.signUserOperation({ ...operation, chainId: base.id })
+        ).rejects.toThrow(
+          "Slice co-signer response does not match the signed operation."
+        )
+        expect(onExecutionKeyRemoved).not.toHaveBeenCalled()
+      } finally {
+        setSystemTime()
+      }
+    })
+
+    test("retires a key Slice no longer co-signs, once, as a key the account removed", async () => {
+      setSystemTime(new Date(now * 1_000))
+      try {
+        const onExecutionKeyRemoved = mock(() => undefined)
+        const {
+          accountClient,
+          coSign,
+          operation,
+          session,
+          signManagementOperation
+        } = await createManagementAccount({
+          coSign: () => async () => {
+            throw new SliceWalletExecutionRequestError(
+              404,
+              "wallet_permission_not_found",
+              JSON.stringify({ error: "wallet_permission_not_found" })
+            )
+          },
+          onExecutionKeyRemoved
+        })
+        const error = await accountClient
+          .signUserOperation({ ...operation, chainId: base.id })
+          .then(
+            () => null,
+            (caught: Error) => caught
+          )
+        expect(error).toBeInstanceOf(SliceWalletExecutionKeyRemovedError)
+        expect(error).toMatchObject({
+          account,
+          chainId: base.id,
+          code: "execution_key_removed",
+          permissionId: session.permissionId
+        })
+        expect(onExecutionKeyRemoved).toHaveBeenCalledTimes(1)
+        expect(onExecutionKeyRemoved).toHaveBeenCalledWith({
+          permissionId: session.permissionId,
+          state: { installNonce: 2n, status: "installed" }
+        })
+        // Every later operation rejects the same way, asking no one.
+        await expect(
+          accountClient.signUserOperation({ ...operation, chainId: base.id })
+        ).rejects.toBeInstanceOf(SliceWalletExecutionKeyRemovedError)
+        expect(signManagementOperation).toHaveBeenCalledTimes(1)
+        expect(coSign).toHaveBeenCalledTimes(1)
+        expect(onExecutionKeyRemoved).toHaveBeenCalledTimes(1)
+      } finally {
+        setSystemTime()
+      }
+    })
+
+    test("passes on any other co-signer failure and keeps the key", async () => {
+      setSystemTime(new Date(now * 1_000))
+      try {
+        const unavailable = new SliceWalletExecutionRequestError(
+          503,
+          "verification_unavailable",
+          JSON.stringify({ error: "verification_unavailable" })
+        )
+        const onExecutionKeyRemoved = mock(() => undefined)
+        const { accountClient, coSign, operation } =
+          await createManagementAccount({
+            coSign: () => async () => {
+              throw unavailable
+            },
+            onExecutionKeyRemoved
+          })
+        await expect(
+          accountClient.signUserOperation({ ...operation, chainId: base.id })
+        ).rejects.toBe(unavailable)
+        // The key stays: the next operation asks Slice again.
+        await expect(
+          accountClient.signUserOperation({ ...operation, chainId: base.id })
+        ).rejects.toBe(unavailable)
+        expect(coSign).toHaveBeenCalledTimes(2)
+        expect(onExecutionKeyRemoved).not.toHaveBeenCalled()
+      } finally {
+        setSystemTime()
+      }
+    })
   })
 })

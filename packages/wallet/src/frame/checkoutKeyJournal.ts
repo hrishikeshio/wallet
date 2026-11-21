@@ -1,8 +1,8 @@
-import { createSliceWalletCheckoutSigner } from "../checkoutSigning"
+import { createSliceWalletCosignedSigner } from "../cosignedSigning"
 import { SliceWalletCheckoutKeyBusyError } from "../execution/utils/slicePermissionErrors"
 import type { SliceWalletFrameSessionKey } from "../protocol/index"
 import type {
-  SliceWalletCheckoutSigner,
+  SliceWalletCosignedSigner,
   SliceWalletSessionStore,
   SliceWalletStoredCheckoutKey,
   SliceWalletStoredSession
@@ -34,27 +34,28 @@ const isSliceWalletCheckoutKeyNonceOpen = ({
 }
 
 /**
- * The checkout signer of a stored key that journals what it co-signs: each
- * payment is written on the key's record before its proof leaves, and a
+ * The co-signed signer of a stored key. A checkout key journals what it
+ * co-signs: each payment is written on the key's record before its proof
+ * leaves, and a
  * nonce its last payment can still take is refused
  * (`SliceWalletCheckoutKeyBusyError`): the passkey pays that one. The signer frame and
  * Slice ID's own documents sign through it, so the journal moves with the
  * key.
  */
-export const createSliceWalletStoredCheckoutSigner = ({
+export const createSliceWalletStoredCosignedSigner = ({
   appOrigin,
   record,
   sessionStore,
   ...options
 }: Omit<
-  Parameters<typeof createSliceWalletCheckoutSigner>[0],
+  Parameters<typeof createSliceWalletCosignedSigner>[0],
   "privateKey" | "session"
 > & {
   record: SliceWalletStoredSession
   sessionStore: SliceWalletSessionStore
-}): SliceWalletCheckoutSigner => {
+}): SliceWalletCosignedSigner => {
   const now = options.now ?? (() => Math.floor(Date.now() / 1000))
-  const signer = createSliceWalletCheckoutSigner({
+  const signer = createSliceWalletCosignedSigner({
     ...options,
     appOrigin,
     privateKey: record.privateKey,
@@ -66,7 +67,8 @@ export const createSliceWalletStoredCheckoutSigner = ({
     grantKind: record.session.grantKind
   } satisfies SliceWalletFrameSessionKey
   return {
-    signCheckoutProposal: signer.signCheckoutProposal,
+    signSessionProposal: signer.signSessionProposal,
+    signManagementOperation: signer.signManagementOperation,
     signCoSignRequest: async (params) => {
       // Read again: another document may have paid with this key since.
       const current = await sessionStore.get(appOrigin, key)

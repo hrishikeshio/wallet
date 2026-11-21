@@ -126,7 +126,8 @@ export const getSliceCheckoutPermissionInstall = (
       const session: SliceWalletFrameSession = {
         account: call.target,
         chainId,
-        checkout: { allowanceUsdMicros: "1", coSignerAddress },
+        checkout: { allowanceUsdMicros: "1" },
+        coSignerAddress,
         expiresAt: validUntil,
         grantKind: "checkout",
         permissionId,

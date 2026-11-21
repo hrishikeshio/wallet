@@ -136,6 +136,7 @@ describe("signer-frame session store", () => {
       ({
         account,
         chainId: 8453,
+        coSignerAddress: recipient,
         expiresAt: 200,
         grantKind: "management",
         permissionId: "0x01020304",
@@ -212,6 +213,7 @@ describe("signer-frame session store", () => {
     const session = {
       account,
       chainId: 8453,
+      coSignerAddress: recipient,
       expiresAt: policy.validUntil,
       grantKind: "management",
       permissionId: getWalletPermissionId(policy, keyPair.signerId),
@@ -298,6 +300,7 @@ describe("signer-frame session store", () => {
     const session = {
       account,
       chainId: 8453,
+      coSignerAddress: recipient,
       expiresAt: policy.validUntil,
       grantKind: "management",
       permissionId: getWalletPermissionId(policy, keyPair.signerId),
@@ -445,9 +448,9 @@ describe("signer-frame session store", () => {
           account,
           chainId: 8453,
           checkout: {
-            allowanceUsdMicros: "250000000",
-            coSignerAddress: recipient
+            allowanceUsdMicros: "250000000"
           },
+          coSignerAddress: recipient,
           expiresAt: policy.validUntil,
           grantKind: "checkout",
           permissionId: getWalletPermissionId(policy, keyPair.signerId),

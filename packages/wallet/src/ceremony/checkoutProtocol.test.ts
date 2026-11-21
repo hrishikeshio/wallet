@@ -170,8 +170,8 @@ test("binds the key Slice ID installs, with its terms, to the exact payment oper
     policy,
     signerId,
     permissionId: getWalletPermissionId(policy, signerId),
+    coSignerAddress: request.account,
     checkout: {
-      coSignerAddress: request.account,
       limits: { currency: "EUR", daily: 75, monthly: 250 },
       termsVersion: 1,
       termsSalt: `0x${"ab".repeat(32)}` as const
@@ -192,7 +192,6 @@ test("binds the key Slice ID installs, with its terms, to the exact payment oper
   const changed: SliceWalletFrameSession = {
     ...session,
     checkout: {
-      coSignerAddress: request.account,
       termsVersion: 1,
       termsSalt: `0x${"ab".repeat(32)}`,
       limits: { currency: "EUR", daily: 75, monthly: 251 }
@@ -214,10 +213,7 @@ test("binds the key Slice ID installs, with its terms, to the exact payment oper
     { ...session, chainId: 1 },
     {
       ...session,
-      checkout: {
-        allowanceUsdMicros: "250000000",
-        coSignerAddress: request.account
-      }
+      checkout: { allowanceUsdMicros: "250000000" }
     }
   ] satisfies SliceWalletFrameSession[])
     expect(() =>
@@ -371,7 +367,8 @@ test("binds a key made under the account's held terms by their hash alone", () =
   const session: SliceWalletFrameSession = {
     account: request.account,
     chainId: request.chainId,
-    checkout: { coSignerAddress: request.account, termsHash, termsVersion: 4 },
+    checkout: { termsHash, termsVersion: 4 },
+    coSignerAddress: request.account,
     expiresAt,
     grantKind: "checkout",
     permissionId: getWalletPermissionId(policy, signerId),
@@ -415,7 +412,6 @@ test("binds a key made under the account's held terms by their hash alone", () =
     encodeSliceWalletCheckoutPermissionInstallCall({
       ...session,
       checkout: {
-        coSignerAddress: request.account,
         limits: { currency: "USD", monthly: 250 },
         termsSalt: `0x${"ab".repeat(32)}`,
         termsVersion: 4
@@ -426,22 +422,16 @@ test("binds a key made under the account's held terms by their hash alone", () =
   expect(() =>
     parseSliceWalletCheckoutGrant({
       allowanceUsdMicros: "1",
-      coSignerAddress: request.account,
       termsHash,
       termsVersion: 4
     })
   ).toThrow("version and a hash alone")
-  expect(
-    parseSliceWalletCheckoutGrant({
-      coSignerAddress: request.account,
-      termsHash,
-      termsVersion: 4
-    })
-  ).toEqual({ coSignerAddress: request.account, termsHash, termsVersion: 4 })
+  expect(parseSliceWalletCheckoutGrant({ termsHash, termsVersion: 4 })).toEqual(
+    { termsHash, termsVersion: 4 }
+  )
   // Limits are new terms: never without their version and salt.
   expect(() =>
     parseSliceWalletCheckoutGrant({
-      coSignerAddress: request.account,
       limits: { currency: "USD", monthly: 250 }
     })
   ).toThrow("version and salt")

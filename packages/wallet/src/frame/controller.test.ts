@@ -442,9 +442,9 @@ describe("isolated signer-frame controller", () => {
       method: "createSession",
       params: {
         checkout: {
-          allowanceUsdMicros: "100000000",
-          coSignerAddress: recipient
+          allowanceUsdMicros: "100000000"
         },
+        coSignerAddress: recipient,
         policy: createSliceCheckoutPolicyDescriptor({
           account,
           chainId: 8453,
@@ -504,9 +504,9 @@ describe("isolated signer-frame controller", () => {
       method: "createSession",
       params: {
         checkout: {
-          allowanceUsdMicros: "100000000",
-          coSignerAddress: recipient
+          allowanceUsdMicros: "100000000"
         },
+        coSignerAddress: recipient,
         policy: {
           account,
           calls: [
@@ -560,7 +560,11 @@ describe("isolated signer-frame controller", () => {
       connection.port1.postMessage({
         id,
         method: "createSession",
-        params: { policy },
+        // Slice co-signs a store-management key; an app's grant signs alone.
+        params:
+          policy.grantKind === "generic"
+            ? { policy }
+            : { coSignerAddress: recipient, policy },
         version: 1
       } satisfies SliceWalletProtocolValue)
       return response
@@ -908,9 +912,9 @@ describe("isolated signer-frame controller", () => {
       method: "createSession",
       params: {
         checkout: {
-          allowanceUsdMicros: "100000000",
-          coSignerAddress: recipient
+          allowanceUsdMicros: "100000000"
         },
+        coSignerAddress: recipient,
         policy
       },
       version: 1
@@ -1008,6 +1012,7 @@ describe("isolated signer-frame controller", () => {
       id: "create-management",
       method: "createSession",
       params: {
+        coSignerAddress: recipient,
         policy: createSliceStoreManagementPolicyDescriptor({
           account,
           chainId: 8453,
@@ -1089,6 +1094,7 @@ describe("isolated signer-frame controller", () => {
         id: "create-management",
         method: "createSession",
         params: {
+          coSignerAddress: recipient,
           policy: createSliceStoreManagementPolicyDescriptor({
             account,
             chainId: 8453,
@@ -1302,9 +1308,9 @@ describe("isolated signer-frame controller", () => {
       method: "createSession",
       params: {
         checkout: {
-          allowanceUsdMicros: "100000000",
-          coSignerAddress: recipient
+          allowanceUsdMicros: "100000000"
         },
+        coSignerAddress: recipient,
         policy
       },
       version: 1
@@ -1378,9 +1384,9 @@ describe("isolated signer-frame controller", () => {
           method: "createSession",
           params: {
             checkout: {
-              allowanceUsdMicros: "100000000",
-              coSignerAddress: recipient
+              allowanceUsdMicros: "100000000"
             },
+            coSignerAddress: recipient,
             policy
           },
           version: 1
@@ -1540,6 +1546,7 @@ describe("isolated signer-frame controller", () => {
       id: "create",
       method: "createSession",
       params: {
+        coSignerAddress: recipient,
         policy: createSliceStoreManagementPolicyDescriptor({
           account,
           chainId: 8453,
@@ -1638,6 +1645,7 @@ describe("isolated signer-frame controller", () => {
       id: "create",
       method: "createSession",
       params: {
+        coSignerAddress: recipient,
         policy: createSliceStoreManagementPolicyDescriptor({
           account,
           chainId: 8453,
@@ -1782,9 +1790,9 @@ describe("isolated signer-frame controller", () => {
       method: "createSession",
       params: {
         checkout: {
-          allowanceUsdMicros: "100000000",
-          coSignerAddress: recipient
+          allowanceUsdMicros: "100000000"
         },
+        coSignerAddress: recipient,
         policy
       },
       version: 1
@@ -1968,9 +1976,9 @@ describe("isolated signer-frame controller", () => {
           account,
           chainId: 8453,
           checkout: {
-            allowanceUsdMicros: "100000000",
-            coSignerAddress: recipient
+            allowanceUsdMicros: "100000000"
           },
+          coSignerAddress: recipient,
           expiresAt,
           grantKind: "checkout",
           permissionId: getWalletPermissionId(policy, keyPair.signerId),
@@ -2037,7 +2045,7 @@ describe("isolated signer-frame controller", () => {
         },
         {
           id: "propose",
-          method: "signCheckoutProposal",
+          method: "signSessionProposal",
           params: {
             callData: "0x",
             nonce: 1n,
@@ -2105,9 +2113,9 @@ describe("isolated signer-frame controller", () => {
           method: "createSession",
           params: {
             checkout: {
-              allowanceUsdMicros: "100000000",
-              coSignerAddress: recipient
+              allowanceUsdMicros: "100000000"
             },
+            coSignerAddress: recipient,
             policy: createSliceCheckoutPolicyDescriptor({
               account,
               chainId: 8453,
@@ -2211,9 +2219,9 @@ describe("isolated signer-frame controller", () => {
           account,
           chainId: 8453,
           checkout: {
-            allowanceUsdMicros: "100000000",
-            coSignerAddress: recipient
+            allowanceUsdMicros: "100000000"
           },
+          coSignerAddress: recipient,
           expiresAt: 1_000_000,
           grantKind: "checkout",
           permissionId: getWalletPermissionId(policy, keyPair.signerId),

@@ -615,8 +615,9 @@ export const walletPermissionPoliciesRefuseSignatures = (
 
 /**
  * Refuses a grant whose key could sign messages for the account. A checkout
- * grant's signer, CosignedSessionSigner, answers no ERC-1271 request, so its
- * policies need not refuse them; every other grant's must.
+ * or store-management key's signer, CosignedSessionSigner, answers no
+ * ERC-1271 request, so its policies need not refuse them; an app's generic
+ * grant's must.
  */
 export const assertWalletPermissionSignsNoMessages = ({
   grantKind,
@@ -626,7 +627,7 @@ export const assertWalletPermissionSignsNoMessages = ({
   policies: readonly Pick<SliceKernelPolicy, "address" | "data">[]
 }) => {
   if (
-    grantKind !== "checkout" &&
+    grantKind === "generic" &&
     !walletPermissionPoliciesRefuseSignatures(policies)
   ) {
     throw new Error("Wallet permissions cannot sign messages for the account.")
@@ -691,12 +692,9 @@ export const toWalletPermissionPolicies = (
     })
   }
 
-  // An app grant's and a store-management key's policies above let every
-  // ERC-1271 signature through.
-  if (
-    normalized.grantKind === "generic" ||
-    normalized.grantKind === "management"
-  ) {
+  // An app grant's policies above let every ERC-1271 signature through; a
+  // co-signed key's signer refuses them itself.
+  if (normalized.grantKind === "generic") {
     policies.push({
       address: sliceWalletKernelAddresses.denySignaturePolicy,
       data: noConfiguration,

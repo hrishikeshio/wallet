@@ -10,9 +10,10 @@ import {
 } from "../frame/messages"
 import {
   getSliceWalletP256SignerId,
-  hashSliceWalletCheckoutProposal,
+  hashSliceWalletSessionProposal,
   verifySliceWalletP256
 } from "../p256Server"
+import { getSliceWalletSessionCoSigner } from "../permission"
 import {
   getWalletPermissionId,
   parseSerializedWalletPolicyDescriptor,
@@ -63,6 +64,7 @@ const createSliceWalletExecutionSession = ({
   account,
   chainId,
   checkout,
+  coSignerAddress,
   expiresAt,
   grantKind,
   policy,
@@ -71,6 +73,7 @@ const createSliceWalletExecutionSession = ({
   account: Address
   chainId: number
   checkout?: SliceWalletFrameSession["checkout"]
+  coSignerAddress: Address
   expiresAt: number
   grantKind: SliceWalletExecutionGrantKind
   policy: WalletPolicyDescriptor
@@ -84,12 +87,15 @@ const createSliceWalletExecutionSession = ({
     policy,
     publicKey
   })
+  // A zero co-signer can never sign.
+  getSliceWalletSessionCoSigner({ coSignerAddress, grantKind })
   return {
     account,
     chainId,
     ...(normalizedCheckout === undefined
       ? {}
       : { checkout: normalizedCheckout }),
+    coSignerAddress,
     expiresAt,
     grantKind,
     permissionId,
@@ -105,6 +111,7 @@ export const prepareSliceWalletExecutionGrant = ({
   connectionScope,
   chainId,
   checkout,
+  coSignerAddress,
   expiresAt,
   grantKind,
   nonce,
@@ -116,6 +123,8 @@ export const prepareSliceWalletExecutionGrant = ({
   connectionScope?: string
   chainId: number
   checkout?: SliceWalletFrameSession["checkout"]
+  /** Slice's co-signer, which approves each of the key's operations. */
+  coSignerAddress: Address
   expiresAt: number
   grantKind: SliceWalletExecutionGrantKind
   nonce: Hex
@@ -129,6 +138,7 @@ export const prepareSliceWalletExecutionGrant = ({
     account,
     chainId,
     ...(checkout === undefined ? {} : { checkout }),
+    coSignerAddress,
     expiresAt,
     grantKind,
     policy,
@@ -196,7 +206,7 @@ export const getSliceWalletExecutionCoSignProofHashes = ({
   windowStart: number
   userOperationHash: Hex
 }) => {
-  const proposalHash = hashSliceWalletCheckoutProposal({
+  const proposalHash = hashSliceWalletSessionProposal({
     account: session.account,
     callData,
     chainId: session.chainId,
@@ -291,12 +301,12 @@ export const resolveStoredSliceWalletCheckoutSession = ({
       chainId,
       checkout: {
         ...(allowanceUsdMicros === undefined ? {} : { allowanceUsdMicros }),
-        coSignerAddress,
         ...(limits === undefined ? {} : { limits }),
         ...(termsVersion === undefined ? {} : { termsVersion }),
         ...(termsSalt === undefined ? {} : { termsSalt }),
         ...(termsHash === undefined ? {} : { termsHash })
       },
+      coSignerAddress,
       expiresAt,
       grantKind: "checkout",
       policy,

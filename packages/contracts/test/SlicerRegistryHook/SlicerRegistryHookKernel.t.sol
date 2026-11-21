@@ -14,7 +14,7 @@ import {
     ParamRule,
     CallType
 } from "../../src/policies/ScopedCallPolicy.sol";
-import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
+import {CosignedSessionSigner} from "../../src/signers/CosignedSessionSigner.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {CallRecorder, IKernelV4Account} from "../utils/KernelV4Harness.sol";
 import {IWeightedMessageAccount, WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
@@ -63,20 +63,31 @@ contract MockSlicer {
     }
 }
 
-/// @dev SlicerRegistryHook on Kernel v4 as a store-management permission's scoped hook: ScopedCallPolicy
-///      rules that let `release` and `_addCurrencies` reach any target (the zero address), as the
-///      wallet SDK writes them, DenySignaturePolicy, and the key's signer. The hook called directly is
-///      in SlicerRegistryHook.t.sol.
+/// @dev SlicerRegistryHook on Kernel v4 as a store-management permission's scoped hook, with the modules the
+///      wallet SDK installs around it: ScopedCallPolicy rules that let `release` and `_addCurrencies` reach any
+///      target (the zero address), as the SDK writes them, and CosignedSessionSigner, the 2-of-2 of the key's
+///      P-256 session key and Slice's ECDSA co-signer. The hook called directly is in SlicerRegistryHook.t.sol.
 contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
     address private constant SLICE_CORE = 0x5Cef0380cE0aD3DAEefef8bDb85dBDeD7965adf9;
-    /// @dev The same permission without DenySignaturePolicy.
-    bytes4 private constant UNGUARDED = 0xa1100002;
-    uint256 private constant POLICIES = 2;
+    /// @dev The account's second store-management permission, with its own session key.
+    bytes4 private constant OTHER = 0xa1100002;
+    uint256 private constant POLICIES = 1;
     address private constant CURRENCY = address(0xC0FFEE);
+    /// @dev The permission's P-256 session key, the other permission's, Slice's ECDSA co-signer, and a key that is
+    ///      none of them.
+    uint256 private constant SESSION = 0x5E5510;
+    uint256 private constant OTHER_SESSION = 0x5E5520;
+    uint256 private constant CO_SIGNER = 0xC051;
+    uint256 private constant STRANGER = 0x57A;
+    /// @dev The deadline the session key and the co-signer sign into each operation.
+    uint48 private constant VALID_UNTIL = 2_000_000_000;
+    bytes32 private constant PROPOSAL_TYPEHASH =
+        keccak256("Proposal(address account,bytes32 id,bytes callData,uint256 nonce,uint48 validUntil)");
+    bytes32 private constant COSIGN_TYPEHASH = keccak256("CoSign(bytes32 userOperationHash,uint48 validUntil)");
 
     SlicerRegistryHook private hook;
     ScopedCallPolicy private calls;
-    DenySignaturePolicy private deny;
+    CosignedSessionSigner private cosigned;
     CallRecorder private recorder;
     MockSlicer private slicer;
     MockSlicer private impostor;
@@ -87,7 +98,7 @@ contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
         _owners();
         hook = new SlicerRegistryHook();
         calls = new ScopedCallPolicy();
-        deny = new DenySignaturePolicy();
+        cosigned = new CosignedSessionSigner();
         recorder = new CallRecorder();
         vm.etch(SLICE_CORE, address(new MockSliceCore()).code);
         slicer = new MockSlicer(7);
@@ -99,8 +110,8 @@ contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
         root[0] = _rootInstall(address(validator), _config(BOB, 1));
         account = kernelFactory.deploy(root, 0);
         vm.startPrank(account);
-        IKernelV4Account(account).installModule(_management(PERMISSION, true));
-        IKernelV4Account(account).installModule(_management(UNGUARDED, false));
+        IKernelV4Account(account).installModule(_management(PERMISSION, SESSION));
+        IKernelV4Account(account).installModule(_management(OTHER, OTHER_SESSION));
         vm.stopPrank();
     }
 
@@ -108,11 +119,17 @@ contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
         IKernelV4ValidationInfo.ValidationInfo memory info = _validationInfo(PERMISSION);
         assertTrue(info.installed);
         assertEq(info.scopedExecutionHook, address(hook));
-        assertEq(info.signer, address(signer));
+        assertEq(info.signer, address(cosigned));
         assertEq(info.policies.length, POLICIES);
         assertEq(info.policies[0], address(calls));
-        assertEq(info.policies[1], address(deny));
         assertTrue(hook.initialized(_hookId(PERMISSION), account));
+
+        (uint256 x, uint256 y) = vm.publicKeyP256(SESSION);
+        (uint256 sessionX, uint256 sessionY, address coSigner, bool initialized) = cosigned.configuration(ID, account);
+        assertTrue(initialized);
+        assertEq(sessionX, x);
+        assertEq(sessionY, y);
+        assertEq(coSigner, vm.addr(CO_SIGNER));
     }
 
     function testManagementCallsOnACanonicalSlicerExecute() public {
@@ -175,16 +192,52 @@ contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
         assertEq(uint64(ENTRY_POINT.getNonce(account, _nonceKey(PERMISSION))), 0);
     }
 
-    /// @dev The hook takes no part in ERC-1271: the same key signs for the account through the same permission
-    ///      without DenySignaturePolicy, and signs nothing with it.
-    function testThePermissionSignsNoMessage() public view {
+    /// @dev The session key can't act alone: its proposal with a co-signature by a key other than Slice's
+    ///      co-signer fails the signer's check, and nothing runs.
+    function testAnOperationCoSignedByAnotherKeyIsRefusedInValidation() public {
+        PackedUserOperation memory op = _cosigned(_unsigned(_release(address(slicer))), STRANGER, VALID_UNTIL);
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(op);
+        assertEq(slicer.releases(), 0);
+        assertEq(uint64(ENTRY_POINT.getNonce(account, _nonceKey(PERMISSION))), 0);
+    }
+
+    /// @dev The signer returns the deadline both keys signed as the operation's `validUntil`, so EntryPoint refuses
+    ///      the operation once it has passed, and nothing runs. Until then the same operation is accepted.
+    function testAnOperationPastItsCoSignatureDeadlineIsRefused() public {
+        PackedUserOperation memory op = _managementOp(_release(address(slicer)));
+        vm.warp(uint256(VALID_UNTIL) + 1);
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA22 expired or not due"));
+        _submit(op);
+        assertEq(slicer.releases(), 0);
+        assertEq(uint64(ENTRY_POINT.getNonce(account, _nonceKey(PERMISSION))), 0);
+
+        vm.warp(VALID_UNTIL);
+        _submit(op);
+        assertEq(slicer.releases(), 1);
+    }
+
+    /// @dev Kernel accepts a permission's ERC-1271 signature that its policies and signer accept. The call rules let
+    ///      every one through and CosignedSessionSigner refuses each, so the permission signs no message for the
+    ///      account, even with both its keys' signatures of it.
+    function testThePermissionsMessageSignatureIsRefusedByItsSigner() public {
         bytes32 hash = keccak256("sign in");
         bytes32 digest = _typedDataHash(
             _domainSeparator(account), keccak256(abi.encode(keccak256("PersonalSign(bytes prefixed)"), hash))
         );
-        assertEq(IWeightedMessageAccount(account).isValidSignature(hash, _message(UNGUARDED, 1, digest)), MAGIC);
+        bytes memory signature =
+            bytes.concat(_sessionSignature(digest), _ecdsaSignature(CO_SIGNER, digest), bytes6(VALID_UNTIL));
+
+        vm.startPrank(account);
+        assertEq(calls.checkSignaturePolicy(ID, address(this), digest, ""), 0);
+        assertEq(cosigned.checkSignature(ID, address(this), digest, signature), INVALID);
+        vm.stopPrank();
         assertEq(
-            IWeightedMessageAccount(account).isValidSignature(hash, _message(PERMISSION, POLICIES, digest)), INVALID
+            IWeightedMessageAccount(account)
+                .isValidSignature(
+                    hash, bytes.concat(bytes1(0x02), PERMISSION, _permissionSignature(POLICIES, signature))
+                ),
+            INVALID
         );
     }
 
@@ -192,13 +245,13 @@ contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
     ///      that does keeps to storage associated with the account, as ERC-7562 requires of an unstaked account.
     function testValidationTouchesOnlyAccountAssociatedStorage() public {
         Vm.DebugStep[] memory steps = _traceValidation(_managementOp(_release(address(slicer))));
-        address[3] memory modules = [address(calls), address(deny), address(signer)];
+        address[2] memory modules = [address(calls), address(cosigned)];
         for (uint256 i; i < modules.length; i++) {
             Erc7562Trace.Report memory report = Erc7562Trace.inspect(steps, account, modules[i]);
             assertFalse(report.touchedUnassociatedStorage, vm.toString(report.unassociatedSlot));
             assertFalse(report.usedBlockedOpcode, vm.toString(uint256(report.blockedOpcode)));
+            assertGt(report.reads, 0);
         }
-        assertGt(Erc7562Trace.inspect(steps, account, address(calls)).reads, 0);
         address[3] memory untouched = [address(hook), SLICE_CORE, address(slicer)];
         for (uint256 i; i < steps.length; i++) {
             for (uint256 j; j < untouched.length; j++) {
@@ -209,11 +262,11 @@ contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
 
     /// @dev The root revokes the permission module by module, the hook with its id alone and the signer last.
     function testRevokingThePermissionRemovesTheHookWithIt() public {
-        KernelInstall[] memory installs = _management(PERMISSION, true);
+        KernelInstall[] memory installs = _management(PERMISSION, SESSION);
         address[] memory targets = new address[](installs.length);
         bytes[] memory data = new bytes[](installs.length);
-        // The hook first, then DenySignaturePolicy and the call rules, then the signer.
-        uint256[4] memory order = [uint256(3), 1, 0, 2];
+        // The hook first, then the call rules, then the signer.
+        uint256[3] memory order = [uint256(2), 0, 1];
         for (uint256 i; i < installs.length; i++) {
             KernelInstall memory install = installs[order[i]];
             targets[i] = account;
@@ -231,9 +284,13 @@ contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
         assertEq(info.scopedExecutionHook, address(0));
         assertEq(info.policies.length, 0);
         assertFalse(hook.initialized(_hookId(PERMISSION), account));
+        (,,, bool initialized) = cosigned.configuration(ID, account);
+        assertFalse(initialized);
         // The account's other permission keeps its own.
-        assertTrue(hook.initialized(_hookId(UNGUARDED), account));
+        assertTrue(hook.initialized(_hookId(OTHER), account));
         assertTrue(hook.isInitialized(account));
+        (,,, initialized) = cosigned.configuration(bytes32(OTHER), account);
+        assertTrue(initialized);
 
         PackedUserOperation memory op = _managementOp(_release(address(slicer)));
         vm.expectRevert(
@@ -248,9 +305,9 @@ contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
         assertEq(slicer.releases(), 0);
     }
 
-    /// @dev A store-management permission's modules, in install order: the call rules, DenySignaturePolicy (unless
-    ///      left out for comparison), the key's signer and the hook.
-    function _management(bytes4 id, bool refusesSignatures) private view returns (KernelInstall[] memory installs) {
+    /// @dev A store-management permission's modules, in the wallet SDK's install order: the call rules, the
+    ///      co-signed signer of `session` and Slice's co-signer, and the hook.
+    function _management(bytes4 id, uint256 session) private view returns (KernelInstall[] memory installs) {
         ParamRule[] memory releaseRules = new ParamRule[](2);
         releaseRules[0] = ParamRule(ParamCondition.EQUAL, 0, _word(bytes32(uint256(uint160(account)))));
         releaseRules[1] = ParamRule(ParamCondition.EQUAL, 64, _word(bytes32(uint256(1))));
@@ -258,13 +315,12 @@ contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
         rules[0] = Permission(CallType.wrap(0), address(0), MockSlicer._addCurrencies.selector, 0, new ParamRule[](0));
         rules[1] = Permission(CallType.wrap(0), address(0), MockSlicer.release.selector, 0, releaseRules);
         rules[2] = Permission(CallType.wrap(0), address(recorder), CallRecorder.other.selector, 0, new ParamRule[](0));
+        (uint256 x, uint256 y) = vm.publicKeyP256(session);
 
-        installs = new KernelInstall[](refusesSignatures ? 4 : 3);
-        uint256 next;
-        installs[next++] = _policyInstall(id, address(calls), abi.encode(rules));
-        if (refusesSignatures) installs[next++] = _policyInstall(id, address(deny), "");
-        installs[next++] = _signerInstall(id, address(signer), _config(CAROL, 2));
-        installs[next] =
+        installs = new KernelInstall[](3);
+        installs[0] = _policyInstall(id, address(calls), abi.encode(rules));
+        installs[1] = _signerInstall(id, address(cosigned), abi.encode(x, y, vm.addr(CO_SIGNER)));
+        installs[2] =
             KernelInstall(11, address(hook), bytes.concat(_hookId(id)), abi.encodePacked(hex"0102", id, bytes16(0)));
     }
 
@@ -299,35 +355,66 @@ contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
         return _single(target, 0, abi.encodeCall(MockSlicer._addCurrencies, (currencies)));
     }
 
-    /// @dev The permission's next operation, wrapped in `executeUserOp` and signed by its key.
+    /// @dev The permission's next operation, wrapped in `executeUserOp` and signed by its session key and Slice's
+    ///      co-signer.
     function _managementOp(bytes memory execution) private view returns (PackedUserOperation memory) {
-        return _signed(
-            _op(
-                account,
-                ENTRY_POINT.getNonce(account, _nonceKey(PERMISSION)),
-                "",
-                bytes.concat(IAccountExecute.executeUserOp.selector, execution)
-            )
+        return _signed(_unsigned(execution));
+    }
+
+    function _unsigned(bytes memory execution) private view returns (PackedUserOperation memory) {
+        return _op(
+            account,
+            ENTRY_POINT.getNonce(account, _nonceKey(PERMISSION)),
+            "",
+            bytes.concat(IAccountExecute.executeUserOp.selector, execution)
         );
     }
 
     function _signed(PackedUserOperation memory op) private view returns (PackedUserOperation memory) {
+        return _cosigned(op, CO_SIGNER, VALID_UNTIL);
+    }
+
+    /// @dev CosignedSessionSigner's signature of `op`: the session key's P-256 signature of its proposal, `coSigner`'s
+    ///      ECDSA signature of its full hash, and the deadline both sign.
+    function _cosigned(PackedUserOperation memory op, uint256 coSigner, uint48 validUntil)
+        private
+        view
+        returns (PackedUserOperation memory)
+    {
+        bytes32 proposal = _typedDataHash(
+            _cosignedDomain(),
+            keccak256(abi.encode(PROPOSAL_TYPEHASH, op.sender, ID, keccak256(op.callData), op.nonce, validUntil))
+        );
+        bytes32 coSign =
+            _typedDataHash(_cosignedDomain(), keccak256(abi.encode(COSIGN_TYPEHASH, _signingHash(op), validUntil)));
         op.signature = _permissionSignature(
-            POLICIES,
-            _one(CAROL, 2, _finalDigest(address(signer), true, _signingHash(op), op.nonce, _configHash(CAROL, 2)))
+            POLICIES, bytes.concat(_sessionSignature(proposal), _ecdsaSignature(coSigner, coSign), bytes6(validUntil))
         );
         return op;
     }
 
-    /// @dev The key's ERC-1271 signature through permission `id`, with an empty slot for each of its policies.
-    function _message(bytes4 id, uint256 policies, bytes32 digest) private view returns (bytes memory) {
-        return abi.encodePacked(
-            bytes1(0x02),
-            id,
-            _permissionSignature(
-                policies, _one(CAROL, 2, _permissionMessage(bytes32(id), digest, _configHash(CAROL, 2)))
+    function _cosignedDomain() private view returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                DOMAIN_TYPEHASH,
+                keccak256("CosignedSessionSigner"),
+                keccak256("0.0.1"),
+                block.chainid,
+                address(cosigned)
             )
         );
+    }
+
+    /// @dev The session key's low-s P-256 signature of sha256(`hash`).
+    function _sessionSignature(bytes32 hash) private pure returns (bytes memory) {
+        (bytes32 r, bytes32 s) = vm.signP256(SESSION, sha256(abi.encodePacked(hash)));
+        if (uint256(s) > P256_N / 2) s = bytes32(P256_N - uint256(s));
+        return abi.encodePacked(r, s);
+    }
+
+    function _ecdsaSignature(uint256 key, bytes32 hash) private pure returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, hash);
+        return abi.encodePacked(r, s, v);
     }
 
     function _expectExecutionRevert(PackedUserOperation memory op) private {

@@ -7,7 +7,8 @@ import {
   type Hex,
   isAddressEqual,
   keccak256,
-  pad
+  pad,
+  zeroAddress
 } from "viem"
 import { multicall } from "viem/actions"
 import { getAction } from "viem/utils"
@@ -38,7 +39,7 @@ import type { SliceWalletFrameSession } from "./types/frame"
 import type { SliceKernelPermissionData } from "./types/kernel"
 import type { BuildSliceWalletPermissionEnableTypedDataParameters } from "./types/permission"
 
-/** What CosignedSessionSigner keeps of a checkout grant: its key and co-signer. */
+/** What CosignedSessionSigner keeps of a co-signed key: the key and its co-signer. */
 export const encodeSliceWalletCosignedSessionSignerData = ({
   coSignerAddress,
   publicKey
@@ -57,21 +58,48 @@ export const encodeSliceWalletCosignedSessionSignerData = ({
   )
 }
 
+/**
+ * The co-signer of a checkout or store-management key, which Slice holds and
+ * which approves each of the key's operations beside it
+ * (CosignedSessionSigner), or null for an app's generic grant, whose key
+ * signs alone. Throws for a co-signed kind without one, or a generic grant
+ * with one.
+ */
+export const getSliceWalletSessionCoSigner = ({
+  coSignerAddress,
+  grantKind
+}: Pick<SliceWalletFrameSession, "coSignerAddress" | "grantKind">) => {
+  if (grantKind === "generic") {
+    if (coSignerAddress !== undefined)
+      throw new Error("An app's grant has no co-signer.")
+    return null
+  }
+  if (
+    coSignerAddress === undefined ||
+    isAddressEqual(coSignerAddress, zeroAddress)
+  )
+    throw new Error(
+      "A checkout or store-management key needs Slice's co-signer."
+    )
+  return coSignerAddress
+}
+
 const createPermissionData = (
   session: SliceWalletFrameSession
 ): SliceKernelPermissionData => {
   const deployment = resolveSliceWalletDeployment({ chainId: session.chainId })
+  if (session.grantKind === "checkout" && session.checkout === undefined) {
+    throw new Error("Checkout wallet session is missing its terms.")
+  }
   const checkout =
     session.grantKind === "checkout" ? session.checkout : undefined
-  if (session.grantKind === "checkout" && checkout === undefined) {
-    throw new Error("Checkout wallet session is missing co-signer metadata.")
-  }
+  const coSignerAddress = getSliceWalletSessionCoSigner(session)
   const signer =
-    checkout !== undefined
+    coSignerAddress !== null
       ? {
           address: deployment.manifest.contracts.cosignedSessionSigner.address,
           data: encodeSliceWalletCosignedSessionSignerData({
-            coSignerAddress: checkout.coSignerAddress,
+            coSignerAddress,
             publicKey: session.publicKey
           })
         }
@@ -497,6 +525,9 @@ export const isSliceWalletCheckoutPermissionInstalled = async ({
     stored[3] &&
     stored[0] === coordinates.x &&
     stored[1] === coordinates.y &&
-    isAddressEqual(stored[2], session.checkout.coSignerAddress)
+    isAddressEqual(
+      stored[2],
+      getSliceWalletSessionCoSigner(session) ?? zeroAddress
+    )
   )
 }

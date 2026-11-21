@@ -43,11 +43,11 @@ const session: SliceWalletFrameSession = {
   account,
   chainId: 8453,
   checkout: {
-    coSignerAddress: coSigner,
     limits: { currency: "USD", monthly: 250 },
     termsVersion: 1,
     termsSalt: `0x${"ab".repeat(32)}` as const
   },
+  coSignerAddress: coSigner,
   expiresAt: policy.validUntil,
   grantKind: "checkout",
   permissionId: getWalletPermissionId(policy, signerId),
@@ -243,6 +243,7 @@ describe("a checkout key's state", () => {
     const management = {
       account,
       chainId: 8453,
+      coSignerAddress: coSigner,
       expiresAt: managementPolicy.validUntil,
       grantKind: "management",
       permissionId: getWalletPermissionId(managementPolicy, managementSignerId),

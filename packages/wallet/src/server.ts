@@ -13,8 +13,8 @@ export {
   resolveSliceWalletAccountTargetOnChain,
   selectSliceWalletAccountTargetRemoved
 } from "./accountTarget"
-export { createSliceWalletCheckoutSigner } from "./checkoutSigning"
 export { assertSliceWalletPreparedCheckout } from "./checkoutValidation"
+export { createSliceWalletCosignedSigner } from "./cosignedSigning"
 export {
   classifySliceWalletCredentialRow,
   classifySliceWalletCredentialRows,
@@ -25,6 +25,7 @@ export {
   verifySliceWalletDeviceApproval
 } from "./deviceApproval"
 export { isSliceWalletDevicePermissionIdAvailable } from "./deviceValidator"
+export { assertSliceWalletExecutionSafety } from "./executionSafety"
 export { encodeKernelCalls } from "./kernel/execution"
 export {
   encodeSliceWalletSyntheticWebAuthnSignature,
@@ -200,7 +201,8 @@ export type { SliceWalletCheckoutUpkeep } from "./types/checkoutPayment"
 export type { SliceWalletDeviceApproval } from "./types/device"
 export type {
   CreateSliceWalletPermissionAccountParameters,
-  SliceWalletCheckoutCoSignerClient
+  SliceWalletCheckoutCoSignerClient,
+  SliceWalletManagementCoSignerClient
 } from "./types/permission"
 export type {
   SliceWalletRecoveryStop,

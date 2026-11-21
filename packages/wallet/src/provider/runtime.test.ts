@@ -2015,6 +2015,7 @@ describe("store-management offers at runtime", () => {
     const management = {
       account: wallet,
       chainId: chain.id,
+      coSignerAddress: `0x${"55".repeat(20)}`,
       expiresAt: 1_800_003_600,
       grantKind: "management",
       permissionId: getWalletPermissionId(policy, signerId),

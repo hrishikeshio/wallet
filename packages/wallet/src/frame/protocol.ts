@@ -103,29 +103,43 @@ const grantKindValue = (value: SliceWalletProtocolValue): WalletGrantKind => {
   return value
 }
 
-/** One checkout grant parser for frame and ceremony messages; a zero co-signer can never sign. */
+/**
+ * One co-signer parser for frame and ceremony messages: a checkout or
+ * store-management key names Slice's co-signer, never the zero address,
+ * which can never sign; an app's generic grant names none.
+ */
+export const parseSliceWalletSessionCoSigner = (
+  value: SliceWalletProtocolValue | undefined,
+  grantKind: WalletGrantKind
+) => {
+  if (grantKind === "generic") {
+    if (value !== undefined) throw new Error("An app's grant has no co-signer.")
+    return undefined
+  }
+  if (value === undefined)
+    throw new Error("A checkout or store-management key names its co-signer.")
+  const coSignerAddress = addressValue(value, "Session co-signer")
+  if (isAddressEqual(coSignerAddress, zeroAddress)) {
+    throw new Error("Session co-signer cannot be the zero address.")
+  }
+  return coSignerAddress
+}
+
+/** One checkout grant parser for frame and ceremony messages. */
 export const parseSliceWalletCheckoutGrant = (
   value: SliceWalletProtocolValue
 ): SliceWalletCheckoutGrant => {
   const input = record(value, "Checkout grant")
   assertKeys(
     input,
-    ["coSignerAddress"],
+    [],
     ["allowanceUsdMicros", "limits", "termsHash", "termsSalt", "termsVersion"]
   )
-  const coSignerAddress = addressValue(
-    input.coSignerAddress,
-    "Checkout co-signer"
-  )
-  if (isAddressEqual(coSignerAddress, zeroAddress)) {
-    throw new Error("Checkout co-signer cannot be the zero address.")
-  }
   // One canonical form, as every grant is read
   // (`normalizeSliceWalletCheckoutGrant`): limits come with their terms'
   // version and salt, and a key made under the held terms knows them by
   // their version and hash alone.
   return normalizeSliceWalletCheckoutGrant({
-    coSignerAddress,
     ...(input.allowanceUsdMicros === undefined
       ? {}
       : {
@@ -324,7 +338,7 @@ export const parseSliceWalletFrameRequest = (
   const params = record(input.params, "Request parameters")
 
   if (method === "createSession") {
-    assertKeys(params, ["policy"], ["checkout"])
+    assertKeys(params, ["policy"], ["checkout", "coSignerAddress"])
     const policy = parseSliceWalletPolicyDescriptor(params.policy)
     const checkout =
       params.checkout === undefined
@@ -335,11 +349,16 @@ export const parseSliceWalletFrameRequest = (
         "Checkout policy and checkout grant metadata must be provided together."
       )
     }
+    const coSignerAddress = parseSliceWalletSessionCoSigner(
+      params.coSignerAddress,
+      policy.grantKind
+    )
     return {
       id,
       method,
       params: {
         ...(checkout === undefined ? {} : { checkout }),
+        ...(coSignerAddress === undefined ? {} : { coSignerAddress }),
         policy
       },
       version: 1
@@ -366,17 +385,32 @@ export const parseSliceWalletFrameRequest = (
       version: 1
     }
   }
-  if (method === "signCheckoutProposal") {
+  if (method === "signSessionProposal") {
     assertKeys(params, ["callData", "nonce", "sender", "session", "validUntil"])
     return {
       id,
       method,
       params: {
-        callData: hexValue(params.callData, "Checkout call data"),
-        nonce: bigintValue(params.nonce, "Checkout account nonce"),
-        sender: addressValue(params.sender, "Checkout sender"),
+        callData: hexValue(params.callData, "Proposal call data"),
+        nonce: bigintValue(params.nonce, "Proposal account nonce"),
+        sender: addressValue(params.sender, "Proposal sender"),
         session: parseSessionKey(params.session),
-        validUntil: integerValue(params.validUntil, "Checkout validity")
+        validUntil: integerValue(params.validUntil, "Proposal validity")
+      },
+      version: 1
+    }
+  }
+  if (method === "signManagementOperation") {
+    assertKeys(params, ["session", "userOperation", "validUntil"])
+    return {
+      id,
+      method,
+      params: {
+        session: parseSessionKey(params.session),
+        userOperation: parseSliceWalletUnsignedUserOperation(
+          params.userOperation
+        ),
+        validUntil: integerValue(params.validUntil, "Proposal validity")
       },
       version: 1
     }

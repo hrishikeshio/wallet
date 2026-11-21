@@ -31,10 +31,8 @@ const policy = {
 const session = {
   account,
   chainId: 8453,
-  checkout: {
-    allowanceUsdMicros: "100000000",
-    coSignerAddress: coSigner
-  },
+  checkout: { allowanceUsdMicros: "100000000" },
+  coSignerAddress: coSigner,
   expiresAt: 200,
   grantKind: "checkout",
   permissionId: getWalletPermissionId(policy, signerId),
@@ -66,6 +64,7 @@ const managementPolicy = {
 const managementSession = {
   account,
   chainId: 8453,
+  coSignerAddress: coSigner,
   expiresAt: 200,
   grantKind: "management",
   permissionId: getWalletPermissionId(managementPolicy, signerId),
@@ -184,7 +183,6 @@ describe("authorizeSliceWalletSession", () => {
       session: {
         ...session,
         checkout: {
-          coSignerAddress: coSigner,
           limits: { currency: "EUR" as const, daily: 100, monthly: 250 },
           termsSalt: `0x${"ab".repeat(32)}` as const,
           termsVersion: 1
@@ -213,13 +211,7 @@ describe("authorizeSliceWalletSession", () => {
     )
     await expect(result).resolves.toEqual(updatedAuthorization)
     for (const changed of [
-      {
-        ...updatedAuthorization.session,
-        checkout: {
-          ...updatedAuthorization.session.checkout,
-          coSignerAddress: account
-        }
-      },
+      { ...updatedAuthorization.session, coSignerAddress: account },
       { ...updatedAuthorization.session, expiresAt: 199 },
       {
         ...updatedAuthorization.session,

@@ -1,11 +1,15 @@
-import { concat, type Hex, isHex, slice, zeroAddress } from "viem"
+import { concat, type Hex, isHex, slice, toHex } from "viem"
 import type { UserOperation } from "viem/account-abstraction"
-import { SliceWalletExecutionKeyRemovedError } from "./execution/utils/slicePermissionErrors"
+import {
+  getSliceWalletPermissionUnavailableReason,
+  SliceWalletExecutionKeyRemovedError
+} from "./execution/utils/slicePermissionErrors"
 import { createKernelV4Account } from "./kernel/account"
 import {
   toCosignedSessionSigner,
   toSliceWalletWebAuthnSessionSigner
 } from "./permissionSigners"
+import { sliceWalletManagementCoSignValiditySec } from "./protocol/execution/session"
 import type {
   SliceKernelPermission,
   SliceWalletExecutionKeyState,
@@ -21,6 +25,7 @@ import {
   getKernelPermissionNonceKey,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
+import { getSliceWalletSessionCoSigner } from "./protocol/permission"
 import {
   getWalletPermissionId,
   toWalletPermissionHook,
@@ -41,7 +46,7 @@ const assertSessionMode = (
     throw new Error("Wallet session kind does not match the permission mode.")
   }
   if (mode === "checkout" && session.checkout === undefined) {
-    throw new Error("Checkout wallet session is missing co-signer metadata.")
+    throw new Error("Checkout wallet session is missing its terms.")
   }
 }
 
@@ -53,10 +58,11 @@ const createPermission = ({
   "mode" | "session"
 >): SliceKernelPermission => {
   assertSessionMode(session, mode)
+  const coSignerAddress = getSliceWalletSessionCoSigner(session)
   const signer =
-    mode === "checkout"
+    coSignerAddress !== null
       ? toCosignedSessionSigner({
-          coSignerAddress: session.checkout?.coSignerAddress ?? zeroAddress,
+          coSignerAddress,
           publicKey: session.publicKey,
           signerId: session.signerId
         })
@@ -225,12 +231,20 @@ export const createSliceWalletPermissionAccount = async (
     return nonce
   }
 
+  /** A co-signed key's signer when it isn't the frame's: hosted, or Slice ID's own. */
+  const cosignedSigner =
+    parameters.mode === "checkout"
+      ? parameters.checkoutSigner
+      : parameters.mode === "management"
+        ? parameters.managementSigner
+        : undefined
+
   const getStubSignature: typeof account.getStubSignature = async (
     userOperation
   ) => {
     const wrapSignature = await assertUsable(userOperation?.nonce)
     if (
-      mode !== "checkout" ||
+      mode === "generic" ||
       userOperation?.callData === undefined ||
       userOperation.nonce === undefined
     ) {
@@ -238,27 +252,27 @@ export const createSliceWalletPermissionAccount = async (
         toPermissionSignature(permission.signer.stubSignature)
       )
     }
-    const result =
-      parameters.checkoutSigner !== undefined
-        ? await parameters.checkoutSigner.signCheckoutProposal({
-            callData: userOperation.callData,
-            nonce: userOperation.nonce,
-            sender: userOperation.sender ?? address,
-            session: frameSessionKey,
-            validUntil: session.expiresAt
-          })
-        : getFrameSignatureResult(
-            await parameters.frameClient.request({
-              method: "signCheckoutProposal",
-              params: {
-                callData: userOperation.callData,
-                nonce: userOperation.nonce,
-                sender: userOperation.sender ?? address,
-                session: frameSessionKey,
-                validUntil: session.expiresAt
-              }
-            })
-          )
+    // The key's own proposal, so the estimate verifies both signatures.
+    const proposal = {
+      callData: userOperation.callData,
+      nonce: userOperation.nonce,
+      sender: userOperation.sender ?? address,
+      session: frameSessionKey,
+      validUntil: session.expiresAt
+    }
+    const signProposal = async () => {
+      if (cosignedSigner !== undefined)
+        return cosignedSigner.signSessionProposal(proposal)
+      if (frameClient === undefined)
+        throw new Error("Wallet signer is unavailable.")
+      return getFrameSignatureResult(
+        await frameClient.request({
+          method: "signSessionProposal",
+          params: proposal
+        })
+      )
+    }
+    const result = await signProposal()
     return wrapSignature(
       toPermissionSignature(
         concat([result.signature, slice(permission.signer.stubSignature, 64)])
@@ -283,7 +297,65 @@ export const createSliceWalletPermissionAccount = async (
       signature: "0x"
     } as UserOperation<"0.9">)
     const wrapSignature = await assertUsable(operation.nonce)
-    if (mode !== "checkout") {
+    if (parameters.mode === "management") {
+      // The key proposes; Slice co-signs while the key is live.
+      const validUntil = Math.min(
+        Math.floor(Date.now() / 1_000) + sliceWalletManagementCoSignValiditySec,
+        session.expiresAt - 1
+      )
+      const request = {
+        session: frameSessionKey,
+        userOperation: unsigned,
+        validUntil
+      }
+      const signed =
+        parameters.managementSigner !== undefined
+          ? await parameters.managementSigner.signManagementOperation(request)
+          : getFrameSignatureResult(
+              await parameters.frameClient.request({
+                method: "signManagementOperation",
+                params: request
+              })
+            )
+      if (!("userOperationHash" in signed) || !isHex(signed.userOperationHash))
+        throw new Error("Slice wallet signer returned an incomplete proposal.")
+      const coSigned = await parameters.managementCoSigner
+        .coSign({
+          signature: signed.signature,
+          userOperation: unsigned,
+          validUntil,
+          walletPermissionId: parameters.walletPermissionId
+        })
+        .catch(async (error: Error) => {
+          // Removed at Slice, the key may still be installed: Slice no
+          // longer co-signs it, so it is retired as a key the account
+          // removed, and the passkey sends the calls.
+          if (getSliceWalletPermissionUnavailableReason(error) !== "revoked")
+            throw error
+          retireKey(latest?.state ?? { installNonce: 0n, status: "installed" })
+          return rejectRemovedKey()
+        })
+      if (
+        coSigned.proposalHash.toLowerCase() !==
+          signed.proposalHash.toLowerCase() ||
+        coSigned.userOperationHash.toLowerCase() !==
+          signed.userOperationHash.toLowerCase() ||
+        coSigned.validUntil !== validUntil
+      )
+        throw new Error(
+          "Slice co-signer response does not match the signed operation."
+        )
+      return wrapSignature(
+        toPermissionSignature(
+          concat([
+            signed.signature,
+            coSigned.coSignature,
+            toHex(validUntil, { size: 6 })
+          ])
+        )
+      )
+    }
+    if (parameters.mode === "generic") {
       if (parameters.scopedSigner !== undefined) {
         const signed = await signSliceWalletScopedUserOperation({
           session,

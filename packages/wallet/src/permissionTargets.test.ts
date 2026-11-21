@@ -33,7 +33,10 @@ import {
   kernelValidationManagementAbi,
   kernelValidatorLifecycleAbi
 } from "./protocol/kernel/abi"
-import { encodeSliceWalletPermissionInstallCall } from "./protocol/permission"
+import {
+  encodeSliceWalletCosignedSessionSignerData,
+  encodeSliceWalletPermissionInstallCall
+} from "./protocol/permission"
 import {
   assertWalletPermissionSignsNoMessages,
   createErc20ApproveCallRule,
@@ -511,38 +514,84 @@ describe("no permission but a device passkey's signs messages for the account", 
       [...withoutIt, { address: recipient, data: noConfiguration }]
     ]) {
       expect(walletPermissionPoliciesRefuseSignatures(unguarded)).toBe(false)
-      for (const grantKind of ["generic", "management"] as const)
+      expect(() =>
+        assertWalletPermissionSignsNoMessages({
+          grantKind: "generic",
+          policies: unguarded
+        })
+      ).toThrow("cannot sign messages for the account")
+      // A co-signed key's signer, CosignedSessionSigner, refuses them itself.
+      for (const grantKind of ["checkout", "management"] as const)
         expect(() =>
           assertWalletPermissionSignsNoMessages({
             grantKind,
             policies: unguarded
           })
-        ).toThrow("cannot sign messages for the account")
+        ).not.toThrow()
     }
     expect(() =>
       assertWalletPermissionSignsNoMessages({ grantKind: "generic", policies })
     ).not.toThrow()
   })
 
-  test("store management grants refuse signatures through DenySignaturePolicy", () => {
-    const policies = toWalletPermissionPolicies(
-      createSliceStoreManagementPolicyDescriptor({
-        account,
-        chainId,
-        expiresAt: window.validUntil,
-        startsAt: window.validAfter
-      })
-    )
+  test("store management grants refuse signatures through their signer, CosignedSessionSigner, with the session's co-signer", () => {
+    const managementPolicy = createSliceStoreManagementPolicyDescriptor({
+      account,
+      chainId,
+      expiresAt: window.validUntil,
+      startsAt: window.validAfter
+    })
+    // No DenySignaturePolicy: the signer answers no ERC-1271 request.
+    const policies = toWalletPermissionPolicies(managementPolicy)
+    expect(policies.map(({ address, kind }) => [kind, address])).toEqual([
+      ["call", manifest.contracts.scopedCallPolicy.address],
+      ["timestamp", manifest.contracts.timestampPolicy.address]
+    ])
+    expect(walletPermissionPoliciesRefuseSignatures(policies)).toBe(false)
+    const permissionId = getWalletPermissionId(managementPolicy, signerId)
+    const session = {
+      account,
+      chainId,
+      coSignerAddress: recipient,
+      expiresAt: window.validUntil,
+      grantKind: "management",
+      permissionId,
+      policy: managementPolicy,
+      publicKey: sessionPublicKey,
+      signerId
+    } satisfies SliceWalletFrameSession
+    const modules = installedModules(session)
+    expect(modules.map(({ address }) => address)).toEqual([
+      manifest.contracts.scopedCallPolicy.address,
+      manifest.contracts.timestampPolicy.address,
+      manifest.contracts.cosignedSessionSigner.address,
+      manifest.contracts.slicerRegistryHook.address
+    ])
+    // The 2-of-2 signer holds the key and the session's co-signer.
+    expect(modules[2]).toEqual({
+      address: manifest.contracts.cosignedSessionSigner.address,
+      data: encodeSliceWalletCosignedSessionSignerData({
+        coSignerAddress: recipient,
+        publicKey: sessionPublicKey
+      }),
+      permissionId: pad(permissionId, { dir: "right", size: 32 })
+    })
+    // Its co-signer is the session's, never the zero address.
     expect(
-      policies.some(
-        ({ address, data }) =>
-          isAddressEqual(
-            address,
-            manifest.contracts.denySignaturePolicy.address
-          ) && data === "0x"
+      decodeAbiParameters(
+        [{ type: "uint256" }, { type: "uint256" }, { type: "address" }],
+        modules[2]?.data ?? "0x"
+      )[2]
+    ).toBe(recipient)
+    // Without one, or with the zero address, there is no install.
+    const { coSignerAddress: _coSignerAddress, ...withoutCoSigner } = session
+    for (const unsigned of [
+      withoutCoSigner,
+      { ...session, coSignerAddress: zeroAddress }
+    ])
+      expect(() => installedModules(unsigned)).toThrow(
+        "needs Slice's co-signer"
       )
-    ).toBe(true)
-    expect(walletPermissionPoliciesRefuseSignatures(policies)).toBe(true)
   })
 
   test("recovery refuses signatures through TimelockPolicy", () => {
@@ -570,7 +619,8 @@ describe("no permission but a device passkey's signs messages for the account", 
     const modules = installedModules({
       account,
       chainId,
-      checkout: { allowanceUsdMicros: "25000000", coSignerAddress: recipient },
+      checkout: { allowanceUsdMicros: "25000000" },
+      coSignerAddress: recipient,
       expiresAt: window.validUntil,
       grantKind: "checkout",
       permissionId: getWalletPermissionId(checkoutPolicy, signerId),

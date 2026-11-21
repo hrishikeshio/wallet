@@ -39,6 +39,7 @@ import {
   parseSliceWalletCeremonyRootSignRequest,
   readSliceWalletDeviceState,
   type SliceWalletSignerFrameClient,
+  type SliceWalletUnsignedUserOperation,
   signSliceWalletP256,
   toSliceWalletDeviceSigner
 } from "@slicekit/wallet"
@@ -135,8 +136,8 @@ import {
   toWalletPermissionPolicies
 } from "../../src/protocol/index"
 import {
-  hashSliceWalletCheckoutCoSign,
-  hashSliceWalletCheckoutProposal
+  hashSliceWalletSessionCoSign,
+  hashSliceWalletSessionProposal
 } from "../../src/protocol/server"
 import type { SliceWalletProtocolValue } from "../../src/protocol/types/frame"
 import type { SliceKernelPermission } from "../../src/protocol/types/kernel"
@@ -924,9 +925,9 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       account: rootAccount.address,
       chainId: forkChain.id,
       checkout: {
-        allowanceUsdMicros: "1000000",
-        coSignerAddress: coSigner.address
+        allowanceUsdMicros: "1000000"
       },
+      coSignerAddress: coSigner.address,
       expiresAt: validUntil,
       grantKind: "checkout",
       permissionId: getWalletPermissionId(policy, sessionKey.signerId),
@@ -954,7 +955,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       nonce: bigint
       sender: Address
     }) =>
-      hashSliceWalletCheckoutProposal({
+      hashSliceWalletSessionProposal({
         account: sender,
         callData,
         chainId: forkChain.id,
@@ -965,7 +966,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const frameClient: SliceWalletSignerFrameClient = {
       destroy: () => {},
       request: async (request) => {
-        if (request.method === "signCheckoutProposal") {
+        if (request.method === "signSessionProposal") {
           const proposalHash = getProposal(request.params)
           return {
             proposalHash,
@@ -1011,7 +1012,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           const proposalHash = getProposal(input.userOperation)
           return {
             coSignature: await coSigner.sign({
-              hash: hashSliceWalletCheckoutCoSign({
+              hash: hashSliceWalletSessionCoSign({
                 chainId: forkChain.id,
                 userOperationHash,
                 validUntil: input.validUntil
@@ -1515,6 +1516,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       rootSigner: createForkRootSigner(rootKey)
     })
     const sessionKey = await generateSliceWalletP256KeyPair()
+    const coSigner = privateKeyToAccount(generatePrivateKey())
     const timestamp = Number((await publicClient.getBlock()).timestamp)
     const startsAt = timestamp - 60
     const validUntil = timestamp + 86_400
@@ -1527,6 +1529,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const session = {
       account: rootAccount.address,
       chainId: forkChain.id,
+      coSignerAddress: coSigner.address,
       expiresAt: validUntil,
       grantKind: "management",
       permissionId: getWalletPermissionId(policy, sessionKey.signerId),
@@ -1539,30 +1542,57 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       client: publicClient,
       session
     })
+    const getUserOperationHashOf = (
+      userOperation: SliceWalletUnsignedUserOperation
+    ) =>
+      getUserOperationHash({
+        chainId: forkChain.id,
+        entryPointAddress: entryPoint09Address,
+        entryPointVersion: "0.9",
+        userOperation: { ...userOperation, signature: "0x" }
+      })
+    // The key proposes the operation until `validUntil`; Slice co-signs it.
+    const propose = async ({
+      callData,
+      nonce,
+      validUntil
+    }: {
+      callData: Hex
+      nonce: bigint
+      validUntil: number
+    }) => {
+      const proposalHash = hashSliceWalletSessionProposal({
+        account: rootAccount.address,
+        callData,
+        chainId: forkChain.id,
+        nonce,
+        permissionId: session.permissionId,
+        validUntil
+      })
+      return {
+        proposalHash,
+        signature: await signSliceWalletP256({
+          key: sessionKey.privateKey,
+          message: hexToBytes(proposalHash)
+        })
+      }
+    }
     const frameClient: SliceWalletSignerFrameClient = {
       destroy: () => {},
       request: async (request) => {
-        if (request.method !== "signScopedUserOperation") {
-          throw new Error("Unexpected signer-frame request in fork test.")
-        }
-        const userOperationHash = getUserOperationHash({
-          chainId: forkChain.id,
-          entryPointAddress: entryPoint09Address,
-          entryPointVersion: "0.9",
-          userOperation: { ...request.params.userOperation, signature: "0x" }
-        })
-        return {
-          proposalHash: `0x${"00".repeat(32)}` as Hex,
-          signature: await encodeSliceWalletSyntheticWebAuthnSignature({
-            chainId: forkChain.id,
-            challenge: userOperationHash,
-            key: sessionKey.privateKey,
-            origin: "https://id.slice.so",
-            rpId: "id.slice.so",
-            usePrecompiled: false
-          }),
-          userOperationHash
-        }
+        if (request.method === "signSessionProposal")
+          return propose(request.params)
+        if (request.method === "signManagementOperation")
+          return {
+            ...(await propose({
+              ...request.params.userOperation,
+              validUntil: request.params.validUntil
+            })),
+            userOperationHash: getUserOperationHashOf(
+              request.params.userOperation
+            )
+          }
+        throw new Error("Unexpected signer-frame request in fork test.")
       }
     }
     const executionAccount = await createSliceWalletPermissionAccount({
@@ -1579,8 +1609,31 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       frameClient,
       getCounterfactualFactoryArgs: () =>
         rootAccount.getCounterfactualFactoryArgs(),
+      managementCoSigner: {
+        coSign: async (input) => {
+          const userOperationHash = getUserOperationHashOf(input.userOperation)
+          return {
+            coSignature: await coSigner.sign({
+              hash: hashSliceWalletSessionCoSign({
+                chainId: forkChain.id,
+                userOperationHash,
+                validUntil: input.validUntil
+              })
+            }),
+            proposalHash: (
+              await propose({
+                ...input.userOperation,
+                validUntil: input.validUntil
+              })
+            ).proposalHash,
+            userOperationHash,
+            validUntil: input.validUntil
+          }
+        }
+      },
       mode: "management",
-      session
+      session,
+      walletPermissionId: "kernel-v4-store-management"
     })
     const productManagerMask = maskToHex(
       rolesToMask([USER_ROLE.ProductManager])
@@ -2497,9 +2550,9 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
       account: rootAccount.address,
       chainId: forkChain.id,
       checkout: {
-        allowanceUsdMicros: "1000000",
-        coSignerAddress: coSigner.address
+        allowanceUsdMicros: "1000000"
       },
+      coSignerAddress: coSigner.address,
       expiresAt: policy.validUntil,
       grantKind: "checkout",
       permissionId: getWalletPermissionId(policy, sessionKey.signerId),

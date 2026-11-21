@@ -2,13 +2,19 @@ import { describe, expect, it } from "bun:test"
 import { productsModuleAbi } from "@slicekit/abi"
 import { getProductsModuleAddress } from "@slicekit/abi/deployments"
 import {
+  concat,
+  decodeFunctionData,
   encodeFunctionData,
   isAddressEqual,
   pad,
+  size,
+  slice,
   toHex,
   zeroAddress
 } from "viem"
+import { sliceWalletKernelAddresses } from "../../constants"
 import { kernelAccountAbi } from "../../kernel/abi"
+import { encodeKernelInstallPackagesCall } from "../../kernel/permission"
 import { getSliceWalletP256SignerId } from "../../p256Server"
 import { encodeSliceWalletCheckoutPermissionInstallCall } from "../../permission"
 import { createPositiveAmountRule, getWalletPermissionId } from "../../policy"
@@ -35,7 +41,8 @@ const signerId = getSliceWalletP256SignerId(publicKey)
 const session: SliceWalletFrameSession = {
   account,
   chainId: 8453,
-  checkout: { allowanceUsdMicros: "100000000", coSignerAddress: coSigner },
+  checkout: { allowanceUsdMicros: "100000000" },
+  coSignerAddress: coSigner,
   expiresAt: policy.validUntil,
   grantKind: "checkout",
   permissionId: getWalletPermissionId(policy, signerId),
@@ -71,7 +78,6 @@ const limitedSession: SliceWalletFrameSession & {
 } = {
   ...session,
   checkout: {
-    coSignerAddress: coSigner,
     limits,
     termsVersion: 4,
     termsSalt: `0x${"ab".repeat(32)}` as const
@@ -203,10 +209,43 @@ describe("checkout permission install recognition", () => {
     ).toBeNull()
   })
   it("refuses an install whose co-signer is the zero address", () => {
-    const zeroCoSigner = encodeSliceWalletCheckoutPermissionInstallCall({
-      ...limitedSession,
-      checkout: { ...limitedSession.checkout, coSignerAddress: zeroAddress }
+    // The SDK never encodes one: a zero co-signer can never sign.
+    expect(() =>
+      encodeSliceWalletCheckoutPermissionInstallCall({
+        ...limitedSession,
+        coSignerAddress: zeroAddress
+      })
+    ).toThrow("needs Slice's co-signer")
+    // The same install, its signer data naming the zero address.
+    const decoded = decodeFunctionData({
+      abi: kernelAccountAbi,
+      data: install.data
     })
+    if (
+      decoded.functionName !== "installModule" ||
+      typeof decoded.args[0] === "bigint"
+    )
+      throw new Error("Expected a Kernel installation package batch.")
+    const zeroCoSigner = {
+      ...install,
+      data: encodeKernelInstallPackagesCall(
+        decoded.args[0].map((install) =>
+          isAddressEqual(
+            install.module,
+            sliceWalletKernelAddresses.cosignedSessionSigner
+          )
+            ? {
+                ...install,
+                moduleData: concat([
+                  slice(install.moduleData, 0, size(install.moduleData) - 32),
+                  pad(zeroAddress, { size: 32 })
+                ])
+              }
+            : install
+        )
+      )
+    }
+    expect(zeroCoSigner.data).not.toBe(install.data)
     expect(
       getSliceCheckoutSpendIntent([payment, zeroCoSigner], 8453, account)
     ).toBeNull()

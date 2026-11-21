@@ -480,10 +480,10 @@ not indexed.
   records its deployment block in the manifest, where the indexer starts.
 - **What doesn't.** Kernel's and EntryPoint's state (install and operation
   nonces, code), ZeroDev's modules (`WebAuthnSigner`, `RateLimitPolicy`,
-  `TimestampPolicy`) and a checkout key's session key and
-  co-signer (`CosignedSessionSigner`'s `configuration`, read once when Slice
-  activates the grant) stay chain reads. `ScopedCallPolicy` logs the same
-  checkout permission's install and removal.
+  `TimestampPolicy`) and a checkout or store-management key's session key
+  and co-signer (`CosignedSessionSigner`'s `configuration`, read once when
+  Slice activates the grant) stay chain reads. `ScopedCallPolicy` logs the
+  same permission's install and removal.
 - **The indexer's tests run this build.** `packages/indexer/tests/artifacts`
   holds the code of every logging module above and of the two drivers that play
   Kernel's part on a local chain (`test/utils/TimelockOperationDriver.sol`,
@@ -525,9 +525,9 @@ build an app grant without it (`assertWalletPermissionSignsNoMessages`).
 - **Explicit message consent.** Token permits, offchain orders and account
   logins use a root/device approval. The root passkey and device passkeys
   (`DevicePolicy`, root-equivalent by design) retain that authority. Recovery
-  (`TimelockPolicy`) and checkout (`CosignedSessionSigner`) already refuse
-  ERC-1271 themselves. Store management carries `DenySignaturePolicy` too:
-  `SlicerRegistryHook` checks its executions only.
+  (`TimelockPolicy`), checkout and store management (`CosignedSessionSigner`)
+  already refuse ERC-1271 themselves; `SlicerRegistryHook` checks store
+  management's executions only.
 - **Request authentication.** An ERC-8128 session still signs delegated HTTP
   requests with its own key; it does not need to sign arbitrary messages as the
   account through ERC-1271.
@@ -586,8 +586,8 @@ In this order, on every supported chain:
 
 A chain is admitted only with all of it recorded: `chainAdmission.ts` in
 `@slicekit/wallet` requires the runtime of every contract the SDK relies on
-(`WeightedValidator`, `ScopedCallPolicy` and, for checkout,
-`CosignedSessionSigner` among them), the Staker's runtime code, its recorded
+(`WeightedValidator`, `ScopedCallPolicy` and, for checkout and store
+management, `CosignedSessionSigner` among them), the Staker's runtime code, its recorded
 owner, `KernelFactory` approved and the stake, and `verify:chains` (weekly in
 CI) checks them on the chain.
 

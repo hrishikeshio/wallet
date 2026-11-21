@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import type { Address, Hex } from "viem"
+import { type Address, type Hex, zeroAddress } from "viem"
 import {
   createSliceCheckoutPolicyDescriptor,
   createSliceStoreManagementPolicyDescriptor
@@ -50,10 +50,8 @@ const authorization = {
   session: {
     account,
     chainId: 8453,
-    checkout: {
-      allowanceUsdMicros: "100000000",
-      coSignerAddress: coSigner
-    },
+    checkout: { allowanceUsdMicros: "100000000" },
+    coSignerAddress: coSigner,
     expiresAt: policy.validUntil,
     grantKind: "checkout",
     permissionId,
@@ -82,6 +80,13 @@ describe("Slice checkout execution client", () => {
       "/v1/wallet-permissions/execution/p256/configuration"
     )
     expect(url.searchParams.get("chainId")).toBe("31337")
+    // A zero co-signer can never sign: no key names it.
+    for (const coSignerAddress of [zeroAddress, "0x1234"])
+      await expect(
+        createSliceWalletCheckoutExecutionClient({
+          fetch: async () => Response.json({ coSignerAddress })
+        }).getConfiguration(31337)
+      ).rejects.toThrow("Slice execution configuration is invalid.")
   })
 
   it("reaches the Slice API the harness selects when each request starts", async () => {
@@ -140,7 +145,6 @@ describe("Slice checkout execution client", () => {
         ...fields.session,
         // A browser's key: new terms of the account, with their version and salt.
         checkout: {
-          coSignerAddress: coSigner,
           limits,
           termsSalt: `0x${"ab".repeat(32)}`,
           termsVersion: 2
@@ -341,6 +345,7 @@ describe("Slice management execution client", () => {
         session: {
           account,
           chainId: 8453,
+          coSignerAddress: coSigner,
           expiresAt: managementPolicy.validUntil,
           grantKind: "management",
           permissionId: managementPermissionId,
@@ -350,6 +355,7 @@ describe("Slice management execution client", () => {
         }
       }) satisfies SliceWalletPermissionAuthorization
     const registered = Response.json({
+      coSignerAddress: coSigner,
       walletPermissionId: "management-1",
       expiresAt: new Date(managementPolicy.validUntil * 1_000).toISOString(),
       permissionId: managementPermissionId,
@@ -430,6 +436,7 @@ describe("Slice management execution client", () => {
       session: {
         account,
         chainId: 8453,
+        coSignerAddress: coSigner,
         expiresAt: managementPolicy.validUntil,
         grantKind: "management",
         permissionId: managementPermissionId,
@@ -439,10 +446,12 @@ describe("Slice management execution client", () => {
       }
     } satisfies SliceWalletPermissionAuthorization
     let requestBody = ""
+    let answeredCoSigner: Address = coSigner
     const client = createSliceWalletManagementExecutionClient({
       fetch: async (_input, init) => {
         requestBody = String(init?.body ?? "")
         return Response.json({
+          coSignerAddress: answeredCoSigner,
           walletPermissionId: "management-1",
           expiresAt: new Date(
             managementPolicy.validUntil * 1_000
@@ -457,6 +466,7 @@ describe("Slice management execution client", () => {
     await client.registerAuthorization(managementAuthorization)
     const body = JSON.parse(requestBody) as {
       accountIndex: number
+      coSignerAddress: Address
       enableSignature: Hex
       grantKind: string
       privateKey?: string
@@ -466,6 +476,8 @@ describe("Slice management execution client", () => {
     }
     expect(body).toMatchObject({
       accountIndex: 2,
+      // The key's co-signer, which Slice records and echoes.
+      coSignerAddress: coSigner,
       grantKind: "management",
       enableSignature: "0x01",
       rootCredentialIdHash: rootCredential.credentialIdHash,
@@ -475,5 +487,102 @@ describe("Slice management execution client", () => {
     expect("slicerId" in body).toBe(false)
     expect("slicerAddress" in body).toBe(false)
     expect(body.privateKey).toBeUndefined()
+    // A registration naming another co-signer is not this key's.
+    answeredCoSigner = token
+    await expect(
+      client.registerAuthorization(managementAuthorization)
+    ).rejects.toThrow(
+      "Slice management grant response does not match its request."
+    )
+  })
+
+  it("asks Slice to co-sign a store-management key's operation, and checks the answer", async () => {
+    const coSignature = `0x${"bb".repeat(65)}` as Hex
+    const proposalHash = `0x${"66".repeat(32)}` as Hex
+    const userOperationHash = `0x${"67".repeat(32)}` as Hex
+    const requests: { body: string; method?: string; url: string }[] = []
+    let answer: Record<string, string | number> = {
+      coSignature,
+      proposalHash,
+      userOperationHash,
+      validUntil: now + 120
+    }
+    const client = createSliceWalletManagementExecutionClient({
+      fetch: async (input, init) => {
+        requests.push({
+          body: String(init?.body ?? ""),
+          method: init?.method,
+          url: input.toString()
+        })
+        return new URL(input.toString()).pathname.endsWith("/configuration")
+          ? Response.json({ coSignerAddress: coSigner })
+          : Response.json(answer)
+      }
+    })
+    const request = {
+      signature: `0x${"77".repeat(64)}` as Hex,
+      userOperation: {
+        callData: "0x1234" as Hex,
+        callGasLimit: 100_000n,
+        maxFeePerGas: 1n,
+        maxPriorityFeePerGas: 1n,
+        nonce: 7n,
+        preVerificationGas: 50_000n,
+        sender: account,
+        verificationGasLimit: 100_000n
+      },
+      validUntil: now + 120,
+      walletPermissionId: "management 1"
+    }
+    await expect(client.coSign(request)).resolves.toEqual({
+      coSignature,
+      proposalHash,
+      userOperationHash,
+      validUntil: now + 120
+    })
+    const [sent] = requests
+    expect(sent?.method).toBe("POST")
+    expect(new URL(sent?.url ?? "").pathname).toBe(
+      "/v1/wallet-permissions/execution/p256/management%201/management/co-sign"
+    )
+    // The key's proposal and the operation it covers, quantities as hex.
+    expect(JSON.parse(sent?.body ?? "{}")).toEqual({
+      signature: request.signature,
+      userOperation: {
+        callData: "0x1234",
+        callGasLimit: "0x186a0",
+        maxFeePerGas: "0x1",
+        maxPriorityFeePerGas: "0x1",
+        nonce: "0x7",
+        preVerificationGas: "0xc350",
+        sender: account,
+        verificationGasLimit: "0x186a0"
+      },
+      validUntil: now + 120
+    })
+    for (const invalid of [
+      { validUntil: now + 121 },
+      { coSignature: `0x${"bb".repeat(64)}` },
+      { proposalHash: "0x66" },
+      { userOperationHash: "0x67" }
+    ]) {
+      answer = {
+        coSignature,
+        proposalHash,
+        userOperationHash,
+        validUntil: now + 120,
+        ...invalid
+      }
+      await expect(client.coSign(request)).rejects.toThrow(
+        "Slice co-signer response is invalid."
+      )
+    }
+    // Slice's co-signer on the chain, which a new key names.
+    await expect(client.getConfiguration(8453)).resolves.toEqual({
+      coSignerAddress: coSigner
+    })
+    expect(
+      new URL(requests.at(-1)?.url ?? "").searchParams.get("chainId")
+    ).toBe("8453")
   })
 })

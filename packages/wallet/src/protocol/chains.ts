@@ -394,7 +394,7 @@ const deployments = [
     authorityAdmission: {
       checkout: false,
       generic: true,
-      management: true
+      management: false
     },
     chain: {
       contracts: {

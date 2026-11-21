@@ -1,6 +1,7 @@
-import { hexToBytes, isAddress, isHex } from "viem"
+import { hexToBytes, isAddress, isAddressEqual, isHex, zeroAddress } from "viem"
 import { sliceWalletGrantLatestEndSec } from "../constants"
 import { getSliceWalletP256SignerId } from "../p256Server"
+import { getSliceWalletSessionCoSigner } from "../permission"
 import {
   getWalletPermissionId,
   getWalletPolicyHash,
@@ -16,6 +17,13 @@ import { normalizeSliceWalletCheckoutGrant } from "./checkoutLimits"
  * length in Slice ID's review: 30 days. Apps make the pending key with it.
  */
 export const sliceWalletStoreManagementDefaultLifetimeSec = 30 * 86_400
+
+/**
+ * How long Slice's co-signature of a store-management key's operation lasts:
+ * an operation signed now lands within two minutes or not at all, so a key
+ * removed since has nothing left to send.
+ */
+export const sliceWalletManagementCoSignValiditySec = 120
 
 /**
  * A pending store-management key with another end: the same key, account,
@@ -50,7 +58,8 @@ export const withSliceWalletManagementEnd = (
 
 /**
  * Whether `session` is the store-management key `offered`, with its end
- * where `session` puts it (`withSliceWalletManagementEnd`), or unchanged.
+ * where `session` puts it (`withSliceWalletManagementEnd`), or unchanged:
+ * the same key, calls and co-signer.
  */
 export const isSliceWalletManagementEndUpdate = (
   session: SliceWalletFrameSession,
@@ -65,6 +74,9 @@ export const isSliceWalletManagementEndUpdate = (
   return (
     session.grantKind === "management" &&
     session.checkout === undefined &&
+    session.coSignerAddress !== undefined &&
+    session.coSignerAddress.toLowerCase() ===
+      expected.coSignerAddress?.toLowerCase() &&
     session.account.toLowerCase() === expected.account.toLowerCase() &&
     session.chainId === expected.chainId &&
     session.permissionId.toLowerCase() ===
@@ -79,13 +91,15 @@ export const serializeSliceWalletExecutionSessionDescriptor = (
   session: SliceWalletFrameSession,
   enableNonce: string
 ): SliceWalletExecutionSessionDescriptor => {
-  if (session.grantKind === "generic") {
+  const coSignerAddress = getSliceWalletSessionCoSigner(session)
+  if (session.grantKind === "generic" || coSignerAddress === null) {
     throw new Error("Generic sessions are not execution permissions.")
   }
   return {
     account: session.account,
     chainId: session.chainId,
     ...(session.checkout === undefined ? {} : { checkout: session.checkout }),
+    coSignerAddress,
     enableNonce: BigInt(enableNonce).toString(),
     expiresAt: session.expiresAt,
     grantKind: session.grantKind,
@@ -132,7 +146,8 @@ export const parseSliceWalletExecutionSessionDescriptor = (
     getWalletPermissionId(policy, descriptor.signerId).toLowerCase() !==
       descriptor.permissionId.toLowerCase() ||
     (descriptor.grantKind === "checkout") !== (checkout !== undefined) ||
-    (checkout !== undefined && !isAddress(checkout.coSignerAddress))
+    !isAddress(descriptor.coSignerAddress) ||
+    isAddressEqual(descriptor.coSignerAddress, zeroAddress)
   ) {
     throw new Error("Slice wallet predecessor descriptor is invalid.")
   }
@@ -140,6 +155,7 @@ export const parseSliceWalletExecutionSessionDescriptor = (
     account: descriptor.account,
     chainId: descriptor.chainId,
     ...(checkout === undefined ? {} : { checkout }),
+    coSignerAddress: descriptor.coSignerAddress,
     expiresAt: descriptor.expiresAt,
     grantKind: descriptor.grantKind,
     permissionId: descriptor.permissionId,

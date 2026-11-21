@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { Address, Hex } from "viem"
+import { type Address, type Hex, zeroAddress } from "viem"
 import { sliceWalletGrantLatestEndSec } from "../constants"
 import { getSliceWalletP256SignerId } from "../p256Server"
 import { getWalletPermissionId, getWalletPolicyHash } from "../policy"
@@ -7,11 +7,14 @@ import type { SliceWalletFrameSession } from "../types/frame"
 import { createSliceStoreManagementPolicyDescriptor } from "./commerce"
 import {
   isSliceWalletManagementEndUpdate,
+  parseSliceWalletExecutionSessionDescriptor,
+  serializeSliceWalletExecutionSessionDescriptor,
   sliceWalletStoreManagementDefaultLifetimeSec,
   withSliceWalletManagementEnd
 } from "./session"
 
 const account = "0x1000000000000000000000000000000000000001" as Address
+const coSignerAddress = "0x2000000000000000000000000000000000000002" as Address
 const day = 86_400
 const startsAt = 1_800_000_000
 
@@ -30,6 +33,7 @@ const managementKey = (
   return {
     account,
     chainId: 8453,
+    coSignerAddress,
     expiresAt,
     grantKind: "management",
     permissionId: getWalletPermissionId(policy, signerId),
@@ -111,6 +115,18 @@ describe("a store-management key's end", () => {
         key
       )
     ).toBe(false)
+    // Nor another co-signer, which could act for the app with the key.
+    expect(
+      isSliceWalletManagementEndUpdate(
+        {
+          ...ended,
+          coSignerAddress: "0x9999999999999999999999999999999999999999"
+        },
+        key
+      )
+    ).toBe(false)
+    const { coSignerAddress: _omitted, ...withoutCoSigner } = ended
+    expect(isSliceWalletManagementEndUpdate(withoutCoSigner, key)).toBe(false)
     // The end alone moved, never the policy's calls or start.
     const narrowed = createSliceStoreManagementPolicyDescriptor({
       account,
@@ -138,5 +154,34 @@ describe("a store-management key's end", () => {
     expect(
       isSliceWalletManagementEndUpdate({ ...ended, chainId: 1 }, key)
     ).toBe(false)
+  })
+})
+
+describe("an execution key's descriptor", () => {
+  test("carries a store-management key's co-signer both ways", () => {
+    const key = managementKey()
+    const descriptor = serializeSliceWalletExecutionSessionDescriptor(key, "3")
+    expect(descriptor).toMatchObject({
+      coSignerAddress,
+      enableNonce: "3",
+      grantKind: "management"
+    })
+    expect(descriptor.checkout).toBeUndefined()
+    expect(parseSliceWalletExecutionSessionDescriptor(descriptor)).toEqual(key)
+  })
+
+  test("refuses a key without Slice's co-signer, or with the zero address", () => {
+    const key = managementKey()
+    const { coSignerAddress: _coSignerAddress, ...withoutCoSigner } = key
+    expect(() =>
+      serializeSliceWalletExecutionSessionDescriptor(withoutCoSigner, "0")
+    ).toThrow("needs Slice's co-signer")
+    const descriptor = serializeSliceWalletExecutionSessionDescriptor(key, "0")
+    expect(() =>
+      parseSliceWalletExecutionSessionDescriptor({
+        ...descriptor,
+        coSignerAddress: zeroAddress
+      })
+    ).toThrow("Slice wallet predecessor descriptor is invalid.")
   })
 })

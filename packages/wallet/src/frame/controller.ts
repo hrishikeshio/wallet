@@ -53,7 +53,7 @@ import type {
   SliceWalletWindowMessage
 } from "../types"
 import { SliceWalletUserRejectedRequestError } from "../userRejectedRequest"
-import { createSliceWalletStoredCheckoutSigner } from "./checkoutKeyJournal"
+import { createSliceWalletStoredCosignedSigner } from "./checkoutKeyJournal"
 import {
   isSliceWalletBridgeEndRequest,
   setSliceWalletBridgedManagementEnd
@@ -435,6 +435,9 @@ export const attachSliceWalletSignerFrame = ({
         ...(request.params.checkout === undefined
           ? {}
           : { checkout: request.params.checkout }),
+        ...(request.params.coSignerAddress === undefined
+          ? {}
+          : { coSignerAddress: request.params.coSignerAddress }),
         expiresAt: policy.validUntil,
         grantKind: policy.grantKind,
         permissionId: getWalletPermissionId(policy, keyPair.signerId),
@@ -632,10 +635,11 @@ export const attachSliceWalletSignerFrame = ({
           )
         : await getStoredSession(request.params.session)
     if (
-      request.method === "signCheckoutProposal" ||
+      request.method === "signSessionProposal" ||
+      request.method === "signManagementOperation" ||
       request.method === "signCoSignRequest"
     ) {
-      const signer = createSliceWalletStoredCheckoutSigner({
+      const signer = createSliceWalletStoredCosignedSigner({
         appOrigin: parentOrigin,
         record: stored,
         sessionStore,
@@ -644,9 +648,11 @@ export const attachSliceWalletSignerFrame = ({
         decodeScopedCalls,
         validateCheckoutCalls
       })
-      return request.method === "signCheckoutProposal"
-        ? signer.signCheckoutProposal(request.params)
-        : signer.signCoSignRequest(request.params)
+      if (request.method === "signSessionProposal")
+        return signer.signSessionProposal(request.params)
+      if (request.method === "signManagementOperation")
+        return signer.signManagementOperation(request.params)
+      return signer.signCoSignRequest(request.params)
     }
     if (request.method === "signSessionRequest") {
       if (

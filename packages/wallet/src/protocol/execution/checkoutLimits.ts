@@ -200,7 +200,6 @@ export const withSliceWalletCheckoutLimits = <
   return {
     ...session,
     checkout: {
-      coSignerAddress: session.checkout.coSignerAddress,
       limits,
       termsSalt: terms.termsSalt,
       termsVersion: terms.termsVersion
@@ -367,7 +366,6 @@ export const getSliceWalletCheckoutGrantTermsHash = (
 export const normalizeSliceWalletCheckoutGrant = (
   checkout: SliceWalletCheckoutGrant
 ): SliceWalletCheckoutGrant => {
-  const { coSignerAddress } = checkout
   if (checkout.termsHash !== undefined) {
     if (checkout.allowanceUsdMicros !== undefined)
       throw new Error("A terms commitment is a version and a hash alone.")
@@ -375,7 +373,6 @@ export const normalizeSliceWalletCheckoutGrant = (
     const termsHash = getSliceWalletCheckoutGrantTermsHash(checkout)
     if (termsHash === null) throw new Error("Checkout terms hash is missing.")
     return {
-      coSignerAddress,
       termsHash,
       termsVersion: parseSliceWalletCheckoutTermsVersion(checkout.termsVersion)
     }
@@ -386,7 +383,7 @@ export const normalizeSliceWalletCheckoutGrant = (
     if (checkout.allowanceUsdMicros !== undefined)
       throw new Error("A browser's checkout terms carry no allowance.")
     const { salt, version, ...limits } = terms
-    return { coSignerAddress, limits, termsSalt: salt, termsVersion: version }
+    return { limits, termsSalt: salt, termsVersion: version }
   }
   if (checkout.termsVersion !== undefined || checkout.termsSalt !== undefined)
     throw new Error("Checkout terms need their limits.")
@@ -395,8 +392,7 @@ export const normalizeSliceWalletCheckoutGrant = (
   return {
     allowanceUsdMicros: parseWalletAllowanceUsdMicros(
       checkout.allowanceUsdMicros
-    ),
-    coSignerAddress
+    )
   }
 }
 
@@ -466,8 +462,8 @@ export const isSliceWalletCheckoutLimitUpdate = (
     session.signerId.toLowerCase() === expected.signerId.toLowerCase() &&
     getWalletPolicyHash(session.policy) ===
       getWalletPolicyHash(expected.policy) &&
-    session.checkout.coSignerAddress.toLowerCase() ===
-      expected.checkout.coSignerAddress.toLowerCase() &&
+    session.coSignerAddress?.toLowerCase() ===
+      expected.coSignerAddress?.toLowerCase() &&
     session.checkout.allowanceUsdMicros === undefined &&
     session.checkout.termsHash === undefined
   )

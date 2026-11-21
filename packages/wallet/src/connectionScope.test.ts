@@ -43,6 +43,7 @@ describe("connection-owned execution keys", () => {
       account,
       appOrigin: "https://id.slice.so",
       chainId: 8453,
+      coSignerAddress: "0x3333333333333333333333333333333333333333",
       expiresAt: 1_900_000_000,
       grantKind: "management",
       nonce: `0x${"11".repeat(32)}`,

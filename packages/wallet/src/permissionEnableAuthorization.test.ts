@@ -302,7 +302,8 @@ const createFrameCheckoutSession = async ({
     id: "1",
     method: "createSession",
     params: {
-      checkout: { allowanceUsdMicros: "25000000", coSignerAddress },
+      checkout: { allowanceUsdMicros: "25000000" },
+      coSignerAddress,
       policy
     },
     version: 1
@@ -316,6 +317,9 @@ const createFrameCheckoutSession = async ({
     ...(request.params.checkout === undefined
       ? {}
       : { checkout: request.params.checkout }),
+    ...(request.params.coSignerAddress === undefined
+      ? {}
+      : { coSignerAddress: request.params.coSignerAddress }),
     expiresAt: requested.validUntil,
     grantKind: requested.grantKind,
     permissionId: getWalletPermissionId(requested, keyPair.signerId),
@@ -498,10 +502,8 @@ const verifyLikeApi = async ({
     account: lower(body.accountAddress),
     appOrigin: new URL(body.appOrigin).origin,
     chainId: body.chainId,
-    checkout: {
-      allowanceUsdMicros: body.allowanceUsdMicros,
-      coSignerAddress: lower(body.coSignerAddress)
-    },
+    checkout: { allowanceUsdMicros: body.allowanceUsdMicros },
+    coSignerAddress: lower(body.coSignerAddress),
     expiresAt: Math.floor(new Date(body.expiresAt).getTime() / 1000),
     grantKind: body.grantKind,
     nonce: body.nonce,

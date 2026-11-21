@@ -65,13 +65,18 @@ export type SliceWalletCheckoutGrant = {
   termsSalt?: Hex
   termsHash?: Hex
   allowanceUsdMicros?: string
-  coSignerAddress: Address
 }
 
 export type SliceWalletFrameSession = {
   account: Address
   chainId: number
   checkout?: SliceWalletCheckoutGrant
+  /**
+   * Slice's co-signer, which approves each operation of a checkout or
+   * store-management key beside the key itself (CosignedSessionSigner). An
+   * app's generic grant has none.
+   */
+  coSignerAddress?: Address
   expiresAt: number
   grantKind: WalletGrantKind
   permissionId: Hex

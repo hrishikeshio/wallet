@@ -135,7 +135,7 @@ const checkoutCoSignTypes = {
   ]
 } as const
 
-export const hashSliceWalletCheckoutProposal = ({
+export const hashSliceWalletSessionProposal = ({
   account,
   callData,
   chainId,
@@ -168,7 +168,7 @@ export const hashSliceWalletCheckoutProposal = ({
     types: checkoutProposalTypes
   })
 
-export const hashSliceWalletCheckoutCoSign = ({
+export const hashSliceWalletSessionCoSign = ({
   chainId,
   userOperationHash,
   validUntil

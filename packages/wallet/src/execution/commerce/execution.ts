@@ -1,5 +1,13 @@
 import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
-import { type Address, type Hex, hexToBytes, isAddress, isHex } from "viem"
+import {
+  type Address,
+  type Hex,
+  hexToBytes,
+  isAddress,
+  isAddressEqual,
+  isHex,
+  zeroAddress
+} from "viem"
 import {
   type SliceWalletExecutionSessionDescriptor,
   walletExecutionPermissionExecutionScope,
@@ -11,9 +19,11 @@ import {
   sliceWalletCheckoutCurrencies
 } from "../../protocol/execution/checkoutLimits"
 import type {
+  SliceUserOperationPolicyFetch,
   SliceWalletCheckoutPaymentAuthorization,
   SliceWalletPermissionAuthorization
 } from "../../protocol/index"
+import { getSliceWalletSessionCoSigner } from "../../protocol/permission"
 import { serializeWalletPolicyDescriptor } from "../../protocol/policy"
 import type {
   CreateSliceWalletCheckoutExecutionClientParameters,
@@ -143,22 +153,48 @@ const assertManagementAuthorization = (
   authorization: SliceWalletPermissionAuthorization
 ) => {
   const { executionGrant, session } = authorization
+  const coSignerAddress =
+    session.grantKind === "management"
+      ? getSliceWalletSessionCoSigner(session)
+      : null
   if (
     session.grantKind !== "management" ||
     session.checkout !== undefined ||
+    coSignerAddress === null ||
     executionGrant === undefined ||
     executionGrant.scopes.length !== 1 ||
     executionGrant.scopes[0] !== walletExecutionPermissionStoreManagementScope
   ) {
     throw new Error("Slice management authorization is incomplete.")
   }
-  return { executionGrant, session }
+  return { coSignerAddress, executionGrant, session }
 }
 
 const stringifyUserOperation = (value: object) =>
   JSON.stringify(value, (_key, field) =>
     typeof field === "bigint" ? `0x${field.toString(16)}` : field
   )
+
+/** Slice's co-signer on a chain, which a checkout or store-management key names. */
+const readCoSignerConfiguration = async (
+  fetchImpl: SliceUserOperationPolicyFetch,
+  chainId: number
+) => {
+  const url = sliceApiV1Endpoint(
+    "/wallet-permissions/execution/p256/configuration"
+  )
+  url.searchParams.set("chainId", String(chainId))
+  const configuration = await readJson<{ coSignerAddress: Address }>(
+    await fetchImpl(url)
+  )
+  if (
+    !isAddress(configuration.coSignerAddress) ||
+    isAddressEqual(configuration.coSignerAddress, zeroAddress)
+  ) {
+    throw new Error("Slice execution configuration is invalid.")
+  }
+  return { coSignerAddress: configuration.coSignerAddress }
+}
 
 export const createSliceWalletCheckoutExecutionClient = ({
   fetch: fetchImpl = fetch
@@ -312,17 +348,8 @@ export const createSliceWalletCheckoutExecutionClient = ({
           }
         )
       ),
-    getConfiguration: async (chainId) => {
-      const url = endpoint("/wallet-permissions/execution/p256/configuration")
-      url.searchParams.set("chainId", String(chainId))
-      const configuration = await readJson<{ coSignerAddress: Address }>(
-        await fetchImpl(url)
-      )
-      if (!isAddress(configuration.coSignerAddress)) {
-        throw new Error("Slice checkout execution configuration is invalid.")
-      }
-      return configuration
-    },
+    getConfiguration: (chainId) =>
+      readCoSignerConfiguration(fetchImpl, chainId),
     createGrantChallenge: async (appOrigin) => {
       const body = await readJson<{ nonce: string; expiresAt: string }>(
         await fetchImpl(endpoint("/wallet-permissions/nonce"), {
@@ -348,7 +375,8 @@ export const createSliceWalletCheckoutExecutionClient = ({
       const { executionGrant, session } =
         assertCheckoutAuthorization(authorization)
       const checkout = session.checkout
-      if (checkout === undefined) {
+      const coSignerAddress = getSliceWalletSessionCoSigner(session)
+      if (checkout === undefined || coSignerAddress === null) {
         throw new Error("Slice checkout authorization is incomplete.")
       }
       const response =
@@ -385,7 +413,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
                   : { termsHash: checkout.termsHash }),
                 appOrigin: authorization.appOrigin,
                 chainId: session.chainId,
-                coSignerAddress: checkout.coSignerAddress,
+                coSignerAddress,
                 ...(authorization.deviceLabel === undefined
                   ? {}
                   : { deviceLabel: authorization.deviceLabel }),
@@ -424,7 +452,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
         registration.termsSalt !== checkout.termsSalt ||
         registration.termsHash !== checkout.termsHash ||
         registration.coSignerAddress.toLowerCase() !==
-          checkout.coSignerAddress.toLowerCase() ||
+          coSignerAddress.toLowerCase() ||
         registration.permissionId.toLowerCase() !==
           session.permissionId.toLowerCase() ||
         registration.signerAddress.toLowerCase() !==
@@ -462,6 +490,49 @@ export const createSliceWalletCheckoutExecutionClient = ({
 export const createSliceWalletManagementExecutionClient = ({
   fetch: fetchImpl = fetch
 }: CreateSliceWalletCheckoutExecutionClientParameters = {}): SliceWalletManagementExecutionClient => ({
+  coSign: async ({
+    signature,
+    userOperation,
+    validUntil,
+    walletPermissionId
+  }) => {
+    const body = await readJson<{
+      coSignature: string
+      proposalHash: string
+      userOperationHash: string
+      validUntil: number
+    }>(
+      await fetchImpl(
+        sliceApiV1Endpoint(
+          `/wallet-permissions/execution/p256/${encodeURIComponent(walletPermissionId)}/management/co-sign`
+        ),
+        {
+          body: stringifyUserOperation({
+            signature,
+            userOperation,
+            validUntil
+          }),
+          headers: { "content-type": "application/json" },
+          method: "POST"
+        }
+      )
+    )
+    if (
+      !isHex(body.coSignature, { strict: true }) ||
+      hexToBytes(body.coSignature).length !== 65 ||
+      !isBytes32(body.proposalHash) ||
+      !isBytes32(body.userOperationHash) ||
+      body.validUntil !== validUntil
+    )
+      throw new Error("Slice co-signer response is invalid.")
+    return {
+      coSignature: body.coSignature,
+      proposalHash: body.proposalHash,
+      userOperationHash: body.userOperationHash,
+      validUntil: body.validUntil
+    }
+  },
+  getConfiguration: (chainId) => readCoSignerConfiguration(fetchImpl, chainId),
   createSessionChallenge: async (walletPermissionId) =>
     parseSessionChallenge(
       await readJson<{ challenge: string; expiresAt: number }>(
@@ -520,7 +591,7 @@ export const createSliceWalletManagementExecutionClient = ({
       )
     ),
   registerAuthorization: async (authorization) => {
-    const { executionGrant, session } =
+    const { coSignerAddress, executionGrant, session } =
       assertManagementAuthorization(authorization)
     const registration =
       await readJson<SliceWalletManagementExecutionGrantRegistration>(
@@ -540,6 +611,7 @@ export const createSliceWalletManagementExecutionClient = ({
                 : { accountFactoryData: authorization.accountFactoryData }),
               appOrigin: authorization.appOrigin,
               chainId: session.chainId,
+              coSignerAddress,
               expiresAt: new Date(session.expiresAt * 1_000).toISOString(),
               grantKind: "management",
               nonce: executionGrant.nonce,
@@ -566,6 +638,9 @@ export const createSliceWalletManagementExecutionClient = ({
       !isHex(registration.permissionId, { strict: true }) ||
       hexToBytes(registration.permissionId).length !== 4 ||
       !isAddress(registration.signerAddress) ||
+      typeof registration.coSignerAddress !== "string" ||
+      registration.coSignerAddress.toLowerCase() !==
+        coSignerAddress.toLowerCase() ||
       registration.permissionId.toLowerCase() !==
         session.permissionId.toLowerCase() ||
       registration.signerAddress.toLowerCase() !==

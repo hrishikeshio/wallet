@@ -32,14 +32,12 @@ describe("store management permission policies", () => {
     )
     const policies = createSliceStoreManagementPermissionPolicies(parameters)
     expect(policies).toEqual(descriptorPolicies)
-    expect(policies.map((policy) => policy.kind)).toEqual([
-      "call",
-      "timestamp",
-      "deny-signature"
+    // No DenySignaturePolicy: its signer, CosignedSessionSigner, answers no
+    // ERC-1271 request.
+    expect(policies.map((policy) => [policy.kind, policy.address])).toEqual([
+      ["call", sliceWalletKernelAddresses.scopedCallPolicy],
+      ["timestamp", sliceWalletKernelAddresses.timestampPolicy]
     ])
-    expect(policies[2]?.address).toBe(
-      sliceWalletKernelAddresses.denySignaturePolicy
-    )
     // The store checks run as the calls do, in SlicerRegistryHook.
     expect(
       toWalletPermissionHook(

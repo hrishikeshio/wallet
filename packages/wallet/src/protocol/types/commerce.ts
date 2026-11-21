@@ -93,6 +93,7 @@ export type SliceWalletExecutionSessionDescriptor = {
   account: Address
   chainId: number
   checkout?: SliceWalletFrameSession["checkout"]
+  coSignerAddress: Address
   enableNonce: string
   expiresAt: number
   grantKind: "checkout" | "management"

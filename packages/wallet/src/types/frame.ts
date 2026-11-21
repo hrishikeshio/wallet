@@ -194,6 +194,8 @@ export type SliceWalletFrameRequest =
       method: "createSession"
       params: {
         checkout?: SliceWalletCheckoutGrant
+        /** Slice's co-signer, for a checkout or store-management key. */
+        coSignerAddress?: Address
         policy: WalletPolicyDescriptor
       }
       version: 1
@@ -236,12 +238,27 @@ export type SliceWalletFrameRequest =
     }
   | {
       id: string
-      method: "signCheckoutProposal"
+      method: "signSessionProposal"
       params: {
         callData: Hex
         nonce: bigint
         sender: Address
         session: SliceWalletFrameSessionKey
+        validUntil: number
+      }
+      version: 1
+    }
+  | {
+      id: string
+      /**
+       * A store-management key's operation: the frame checks it against the
+       * key's policy and signs its proposal for Slice's co-signer, ending at
+       * `validUntil`. Answers `{ proposalHash, signature, userOperationHash }`.
+       */
+      method: "signManagementOperation"
+      params: {
+        session: SliceWalletFrameSessionKey
+        userOperation: SliceWalletUnsignedUserOperation
         validUntil: number
       }
       version: 1

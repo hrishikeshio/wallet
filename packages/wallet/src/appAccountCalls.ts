@@ -257,7 +257,7 @@ export const assertSliceWalletAppAccountCalls = async ({
     })
   })
   for (const [index, { id, uninstalls }] of permissions.entries()) {
-    const [validation, webAuthnKey, checkoutKey] = reads.slice(
+    const [validation, webAuthnKey, cosignedKey] = reads.slice(
       index * 3,
       index * 3 + 3
     )
@@ -294,7 +294,7 @@ export const assertSliceWalletAppAccountCalls = async ({
             info.signer,
             sliceWalletKernelAddresses.cosignedSessionSigner
           )
-        ? checkoutKey
+        ? cosignedKey
         : undefined
     const coordinates =
       keyRead?.status === "success"

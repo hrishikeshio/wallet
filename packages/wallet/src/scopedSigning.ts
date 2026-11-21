@@ -22,9 +22,9 @@ export const signSliceWalletScopedUserOperation = async ({
   signHash: (hash: Hex) => Promise<Hex>
   userOperation: SliceWalletUnsignedUserOperation
 }) => {
-  if (session.grantKind === "checkout") {
+  if (session.grantKind !== "generic") {
     throw new Error(
-      "Checkout user operations require the checkout proposal flow."
+      "A checkout or store-management key's operations are co-signed by Slice."
     )
   }
   if (!isAddressEqual(userOperation.sender, session.account)) {

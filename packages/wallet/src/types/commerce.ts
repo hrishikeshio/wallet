@@ -10,7 +10,10 @@ import type {
   SliceWalletCheckoutPaymentAuthorization,
   SliceWalletPermissionAuthorization
 } from "../protocol/index"
-import type { SliceWalletCheckoutCoSignerClient } from "./permission"
+import type {
+  SliceWalletCheckoutCoSignerClient,
+  SliceWalletManagementCoSignerClient
+} from "./permission"
 
 export type SliceWalletCheckoutExecutionGrantRegistration = {
   /** A connection's key alone: its lifetime allowance in USD micros. */
@@ -90,6 +93,7 @@ export type SliceWalletCheckoutExecutionClient =
     ) => Promise<{ revoked: true }>
   }
 export type SliceWalletManagementExecutionGrantRegistration = {
+  coSignerAddress: Address
   walletPermissionId: string
   expiresAt: string
   permissionId: Hex
@@ -97,25 +101,28 @@ export type SliceWalletManagementExecutionGrantRegistration = {
   requiresFinalization: boolean
   signerAddress: Address
 }
-export type SliceWalletManagementExecutionClient = {
-  createSessionChallenge: (
-    walletPermissionId: string
-  ) => Promise<{ challenge: Hex; expiresAt: number }>
-  finalizeReplacement: (
-    proof: SliceWalletReplacementFinalization
-  ) => Promise<{ finalized: true }>
-  fetchPredecessorDescriptors: (
-    proof: SliceWalletExecutionSessionProof
-  ) => Promise<{
-    previousSessions: readonly SliceWalletExecutionSessionDescriptor[]
-  }>
-  registerAuthorization: (
-    authorization: SliceWalletPermissionAuthorization
-  ) => Promise<SliceWalletManagementExecutionGrantRegistration>
-  revokeWalletPermission: (
-    proof: SliceWalletReplacementFinalization
-  ) => Promise<{ revoked: true }>
-}
+export type SliceWalletManagementExecutionClient =
+  SliceWalletManagementCoSignerClient & {
+    createSessionChallenge: (
+      walletPermissionId: string
+    ) => Promise<{ challenge: Hex; expiresAt: number }>
+    finalizeReplacement: (
+      proof: SliceWalletReplacementFinalization
+    ) => Promise<{ finalized: true }>
+    fetchPredecessorDescriptors: (
+      proof: SliceWalletExecutionSessionProof
+    ) => Promise<{
+      previousSessions: readonly SliceWalletExecutionSessionDescriptor[]
+    }>
+    /** Slice's co-signer on a chain, which a new key names. */
+    getConfiguration: (chainId: number) => Promise<{ coSignerAddress: Address }>
+    registerAuthorization: (
+      authorization: SliceWalletPermissionAuthorization
+    ) => Promise<SliceWalletManagementExecutionGrantRegistration>
+    revokeWalletPermission: (
+      proof: SliceWalletReplacementFinalization
+    ) => Promise<{ revoked: true }>
+  }
 
 export type SliceWalletOwnerPermissionDescriptor = {
   kind: "p256"

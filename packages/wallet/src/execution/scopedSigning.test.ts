@@ -8,6 +8,7 @@ import {
   custom,
   decodeAbiParameters,
   encodeFunctionData,
+  erc20Abi,
   type Hex,
   hexToBytes,
   sha256,
@@ -22,6 +23,7 @@ import {
 } from "../p256"
 import { createSliceWalletPermissionAccount } from "../permissionAccount"
 import {
+  createErc20TransferCallRule,
   createSliceStoreManagementPolicyDescriptor,
   getSliceWalletChainPolicy,
   getWalletPermissionId,
@@ -29,38 +31,46 @@ import {
   verifySliceWalletP256
 } from "../protocol/index"
 import type { SliceWalletFrameSession } from "../protocol/types/frame"
+import type { WalletPolicyDescriptor } from "../protocol/types/policy"
 import { signSliceWalletScopedUserOperation } from "../scopedSigning"
 import type { SliceWalletUnsignedUserOperation } from "../types"
 
 const account = "0x1111111111111111111111111111111111111111"
+const recipient = "0x3333333333333333333333333333333333333333"
+const token = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 const now = Math.floor(Date.now() / 1_000)
 const key = await generateSliceWalletP256KeyPair()
-const policy = createSliceStoreManagementPolicyDescriptor({
+// An app's generic grant: the only kind whose key signs alone.
+const policy: WalletPolicyDescriptor = {
   account,
+  calls: [
+    createErc20TransferCallRule({ maximumAmount: 1_000n, recipient, token })
+  ],
   chainId: 8453,
-  expiresAt: now + 3_600,
-  startsAt: now - 10,
-  operations: ["removeProduct"],
-  store: { address: account, slicerId: 2913n }
-})
+  grantKind: "generic",
+  rateLimit: { count: 10, intervalSec: 60 },
+  validAfter: now - 10,
+  validUntil: now + 3_600,
+  version: 1
+}
 const session: SliceWalletFrameSession = {
   account,
   chainId: 8453,
   expiresAt: policy.validUntil,
-  grantKind: "management",
+  grantKind: "generic",
   permissionId: getWalletPermissionId(policy, key.signerId),
   policy,
   publicKey: key.publicKeyHex,
   signerId: key.signerId
 }
-const callData = (slicerId = 2913n) =>
+const callData = (amount = 1_000n) =>
   encodeKernelCalls([
     {
-      to: getProductsModuleAddress(8453),
+      to: token,
       data: encodeFunctionData({
-        abi: productsModuleAbi,
-        functionName: "removeProduct",
-        args: [slicerId, 1n]
+        abi: erc20Abi,
+        functionName: "transfer",
+        args: [recipient, amount]
       })
     }
   ])
@@ -124,7 +134,7 @@ describe("transport-neutral scoped signing", () => {
   test("rejects policy, sender, expiry and safety violations before signing", async () => {
     const signer = mock(signHash)
     for (const input of [
-      { session, userOperation: { ...operation, callData: callData(2914n) } },
+      { session, userOperation: { ...operation, callData: callData(1_001n) } },
       {
         session,
         userOperation: {
@@ -155,6 +165,53 @@ describe("transport-neutral scoped signing", () => {
     expect(signer).not.toHaveBeenCalled()
   })
 
+  test("refuses a store-management or checkout key, whose operations Slice co-signs", async () => {
+    const signer = mock(signHash)
+    const managementPolicy = createSliceStoreManagementPolicyDescriptor({
+      account,
+      chainId: 8453,
+      expiresAt: now + 3_600,
+      startsAt: now - 10,
+      operations: ["removeProduct"],
+      store: { address: account, slicerId: 2913n }
+    })
+    const managementSession: SliceWalletFrameSession = {
+      account,
+      chainId: 8453,
+      coSignerAddress: recipient,
+      expiresAt: managementPolicy.validUntil,
+      grantKind: "management",
+      permissionId: getWalletPermissionId(managementPolicy, key.signerId),
+      policy: managementPolicy,
+      publicKey: key.publicKeyHex,
+      signerId: key.signerId
+    }
+    // Calls its policy allows: the kind alone refuses it.
+    const removeProduct = encodeKernelCalls([
+      {
+        to: getProductsModuleAddress(8453),
+        data: encodeFunctionData({
+          abi: productsModuleAbi,
+          functionName: "removeProduct",
+          args: [2913n, 1n]
+        })
+      }
+    ])
+    for (const refused of [
+      managementSession,
+      { ...managementSession, grantKind: "checkout" as const }
+    ])
+      await expect(
+        signSliceWalletScopedUserOperation({
+          session: refused,
+          userOperation: { ...operation, callData: removeProduct },
+          now,
+          signHash: signer
+        })
+      ).rejects.toThrow("co-signed by Slice")
+    expect(signer).not.toHaveBeenCalled()
+  })
+
   test("opens the session strictly after validAfter, as EntryPoint v0.9 does", async () => {
     const signer = mock(signHash)
     await expect(
@@ -177,7 +234,7 @@ describe("transport-neutral scoped signing", () => {
     expect(signer).toHaveBeenCalledTimes(1)
   })
 
-  test("constructs an executable management account without a browser frame", async () => {
+  test("constructs an executable app account without a browser frame", async () => {
     const scopedSigner = mock(signHash)
     const wallet = await createSliceWalletPermissionAccount({
       accountIndex: 0n,
@@ -198,7 +255,7 @@ describe("transport-neutral scoped signing", () => {
       // Lazily enabled: the undeployed account's install nonce is still 0.
       enableNonce: 0n,
       enableSignature: "0x1234",
-      mode: "management",
+      mode: "generic",
       scopedSigner,
       session
     })
@@ -222,7 +279,7 @@ describe("transport-neutral scoped signing", () => {
     await expect(
       wallet.signUserOperation({
         ...operation,
-        callData: callData(2914n),
+        callData: callData(1_001n),
         signature: "0x"
       })
     ).rejects.toThrow()

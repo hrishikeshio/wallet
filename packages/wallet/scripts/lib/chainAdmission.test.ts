@@ -248,8 +248,11 @@ describe("Kernel v4 chain admission", () => {
     ).toBe(true)
   })
 
-  test("admits store management once its hook and the policy that keeps its key from signing are deployed", () => {
-    for (const name of ["slicerRegistryHook", "denySignaturePolicy"] as const) {
+  test("admits store management once its hook and its co-signed signer are deployed", () => {
+    for (const name of [
+      "slicerRegistryHook",
+      "cosignedSessionSigner"
+    ] as const) {
       expect(
         hasVerifiedManagementAuthorityDeployment(
           {
@@ -260,5 +263,15 @@ describe("Kernel v4 chain admission", () => {
         )
       ).toBe(false)
     }
+    // Its signer refuses account messages itself: no DenySignaturePolicy.
+    expect(
+      hasVerifiedManagementAuthorityDeployment(
+        {
+          ...admitted,
+          runtimeCodeHashes: { ...runtimeCodeHashes, denySignaturePolicy: null }
+        },
+        requirement
+      )
+    ).toBe(true)
   })
 })

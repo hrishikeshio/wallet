@@ -37,6 +37,7 @@ const createSession = ({
   account,
   chainId,
   ...(checkout === undefined ? {} : { checkout }),
+  coSignerAddress,
   expiresAt,
   grantKind,
   permissionId: getWalletPermissionId(policy, signerId),
@@ -73,7 +74,6 @@ describe("execution grant message", () => {
         scopes: ["wallet_execution"],
         session: createSession({
           checkout: {
-            coSignerAddress,
             limits: { currency: "EUR", daily: 75, monthly: 250 },
             termsVersion: 3,
             termsSalt: `0x${"ab".repeat(32)}` as const
@@ -109,7 +109,7 @@ Nonce: 0x3333333333333333333333333333333333333333333333333333333333333333`)
   test("signs a key made under the account's held terms by their version and hash, with no amounts", () => {
     const termsHash = `0x${"cd".repeat(32)}` as const
     const session = createSession({
-      checkout: { coSignerAddress, termsHash, termsVersion: 4 },
+      checkout: { termsHash, termsVersion: 4 },
       grantKind: "checkout",
       policy: checkoutPolicy
     })
@@ -147,7 +147,7 @@ Nonce: 0x3333333333333333333333333333333333333333333333333333333333333333`)
         expiresAt,
         nonce,
         scopes: ["wallet_execution"],
-        session: { ...session, checkout: { coSignerAddress, termsHash } }
+        session: { ...session, checkout: { termsHash } }
       })
     ).toThrow("metadata is incomplete")
   })
@@ -162,7 +162,6 @@ Nonce: 0x3333333333333333333333333333333333333333333333333333333333333333`)
         scopes: ["wallet_execution"],
         session: createSession({
           checkout: {
-            coSignerAddress,
             limits: { currency: "USD", monthly: 100 },
             termsVersion: 1,
             termsSalt: `0x${"ab".repeat(32)}` as const
@@ -196,17 +195,18 @@ Expires At: 2026-06-27T20:26:40.000Z
 Nonce: 0x3333333333333333333333333333333333333333333333333333333333333333`)
   })
 
-  test("signs a store-management grant", () => {
+  test("signs a store-management grant with the co-signer that approves its operations", () => {
+    const session = createSession({
+      grantKind: "management",
+      policy: storeManagementPolicy
+    })
     expect(
       formatSliceWalletExecutionGrantMessage({
         appOrigin: "https://shop.example",
         expiresAt,
         nonce,
         scopes: ["store_management"],
-        session: createSession({
-          grantKind: "management",
-          policy: storeManagementPolicy
-        })
+        session
       })
     ).toBe(`Slice Wallet Execution Grant
 
@@ -221,8 +221,20 @@ Signer Scheme: p256
 Signer ID: 0xd3a9f047ad43d7e2e4e7e491f1fe2e657a2651b6
 Public Key Hash: 0x0d08d3191a4c30523fbf7976d0e394810ed6857e564a12c873cb0e1123118bca
 ${permissionLines(storeManagementPolicy)}
+Policy Co-signer: 0x2000000000000000000000000000000000000002
 Scopes: store_management
 Expires At: 2026-06-27T20:26:40.000Z
 Nonce: 0x3333333333333333333333333333333333333333333333333333333333333333`)
+    // A store-management key is never signed for without Slice's co-signer.
+    const { coSignerAddress: _coSignerAddress, ...withoutCoSigner } = session
+    expect(() =>
+      formatSliceWalletExecutionGrantMessage({
+        appOrigin: "https://shop.example",
+        expiresAt,
+        nonce,
+        scopes: ["store_management"],
+        session: withoutCoSigner
+      })
+    ).toThrow("needs Slice's co-signer")
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Address, Hex } from "viem"
-import { hashSliceWalletCheckoutProposal } from "./p256Server"
+import { hashSliceWalletSessionProposal } from "./p256Server"
 
 const proposal = {
   account: "0x1111111111111111111111111111111111111111" as Address,
@@ -11,16 +11,18 @@ const proposal = {
   validUntil: 2_000_000_000
 }
 
-describe("checkout proposal fingerprint", () => {
+describe("co-signed session proposal fingerprint", () => {
   test("matches a stable regression vector", () => {
-    // The domain uses the current manifest's deterministic CosignedSessionSigner.
-    expect(hashSliceWalletCheckoutProposal(proposal)).toBe(
-      "0x63394d4fb911849eec961c2ae5744bba64c57d5f97eb754512157feec2156ffb"
+    // The domain uses the current manifest's deterministic CosignedSessionSigner
+    // ("CosignedSessionSigner", "0.0.1", at 0x34549A…aEAFF4 on Base); the vector
+    // was cross-checked against the contract's PROPOSAL_TYPEHASH, encoded by hand.
+    expect(hashSliceWalletSessionProposal(proposal)).toBe(
+      "0x720d1adde7423e6d14a55b72600d25544ffd773be161cdf25520d6e7d38271fd"
     )
   })
 
   test("changes when any authorization field changes", () => {
-    const fingerprint = hashSliceWalletCheckoutProposal(proposal)
+    const fingerprint = hashSliceWalletSessionProposal(proposal)
     const mutations = [
       {
         ...proposal,
@@ -34,7 +36,7 @@ describe("checkout proposal fingerprint", () => {
     ]
 
     for (const mutation of mutations) {
-      expect(hashSliceWalletCheckoutProposal(mutation)).not.toBe(fingerprint)
+      expect(hashSliceWalletSessionProposal(mutation)).not.toBe(fingerprint)
     }
   })
 })
