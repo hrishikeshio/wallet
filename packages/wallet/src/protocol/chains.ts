@@ -823,7 +823,7 @@ const developmentManifest = freezeManifest({
         http: ["http://127.0.0.1:8545"]
       }
     },
-    blockTime: 200,
+    blockTime: 1000,
     blockExplorers: {
       default: {
         name: "Anvil RPC",
