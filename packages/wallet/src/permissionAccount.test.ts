@@ -567,7 +567,7 @@ describe("Kernel v4 permission lifecycle", () => {
     const calls = [
       {
         data: "0x12345678" as Hex,
-        to: "0xb9d5b99d5d0fa04dd7eb2b0cd7753317c2ea1a84" as Hex,
+        to: `0x${"ab".repeat(20)}` as Hex,
         value: 0n
       }
     ]
