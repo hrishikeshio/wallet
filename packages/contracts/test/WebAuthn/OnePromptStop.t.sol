@@ -8,8 +8,6 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {ScopedCallPolicy, ParamRule, Permission} from "../../src/policies/ScopedCallPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
-import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
-import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
@@ -18,38 +16,32 @@ import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
 interface IKernelV4Stop {
-    error InvalidVid(bytes21 validationId);
-
-    function installModule(bool replayable, uint256 nonce, KernelInstall[] calldata packages, bytes calldata signature)
-        external
-        payable;
     function setValidNonceFrom(uint64 sequence) external payable;
-    function uninstallModule(uint256 moduleType, address module, bytes calldata deInitData) external payable;
 }
 
 /// @dev The stop of a recovery request that one passkey signs once for every chain, whatever each
 ///      chain ran before, through Kernel v4 (c960b42) and EntryPoint v0.9 `handleOps`.
 ///
-///      It is one operation in Kernel's replayable mode (nonce bit 0x40) with a zero fee, whose
-///      only calls are EntryPoint's `incrementNonce`, twice, on the request's own key. Unlike the
-///      stop of ZeroFeeAccountChange.t.sol, which runs on nonce key 0 of the signer's replayable
-///      key, beside every other account change, it runs on a key of its own: the signer's
-///      replayable key under the request's own two-byte nonce key. Nothing else of the account is
-///      signed there, so the key stands at sequence 0 on every chain and the one signature serves
-///      them all. An EOA that holds none of the account's keys sends it and pays for the
-///      transaction. The account holds no ETH and no EntryPoint deposit, and the block has a base
-///      fee.
+///      It is one operation of the root in Kernel's replayable mode (nonce bit 0x40) with a zero
+///      fee, whose only calls are EntryPoint's `incrementNonce`, twice, on the request's own key.
+///      Any of the root's owners signs it: the passkey the account was created with, or one added
+///      since (`WeightedValidator.addOwner`). Unlike the stop of ZeroFeeAccountChange.t.sol, which
+///      runs on nonce key 0 of the root's replayable key, beside every other account change, it
+///      runs on a key of its own: the root's replayable key under the request's own two-byte nonce
+///      key. Nothing else of the account is signed there, so the key stands at sequence 0 on
+///      every chain and the one signature serves them all. An EOA that holds none of the
+///      account's keys sends it and pays for the transaction. The account holds no ETH and no
+///      EntryPoint deposit, and the block has a base fee.
 contract OnePromptStopTest is KernelV4Harness {
-    bytes4 private constant DEVICE_ID = 0xde71ce01;
-    bytes4 private constant LATER_DEVICE_ID = 0xde71ce02;
     bytes4 private constant RECOVERY_ID = 0x7ec0ae42;
     /// @dev The request's own nonce key under the recovery permission, 1 to 65,535.
     uint16 private constant REQUEST_KEY = 0x51ce;
     uint48 private constant DELAY = 3 days;
     uint48 private constant EXPIRATION = 30 days;
+    /// @dev The passkey the account is created with.
     uint256 private constant ROOT_KEY = 0xA11CE;
-    uint256 private constant DEVICE_KEY = 0xDE71CE;
-    uint256 private constant LATER_DEVICE_KEY = 0xDE71CE02;
+    /// @dev A passkey `account` adds as an owner of its root.
+    uint256 private constant ADDED_KEY = 0xADDED;
     uint256 private constant NEW_ROOT_KEY = 0xB0B;
     uint256 private constant GUARDIAN_KEY = 0xC0FFEE;
     uint256 private constant RECOVERY_POLICIES = 2;
@@ -57,10 +49,6 @@ contract OnePromptStopTest is KernelV4Harness {
     /// @dev The verification gas a stop is signed with.
     uint256 private constant VERIFICATION_GAS = 800_000;
     uint256 private constant CALL_GAS = 1_000_000;
-    bool private constant ROOT = false;
-    bool private constant DEVICE = true;
-    bytes32 private constant ANY_CHAIN_DOMAIN_TYPEHASH =
-        keccak256("EIP712Domain(string name,string version,address verifyingContract)");
 
     enum Proposed {
         Nowhere,
@@ -69,8 +57,6 @@ contract OnePromptStopTest is KernelV4Harness {
     }
 
     WeightedValidator private rootValidator;
-    DevicePolicy private devicePolicy;
-    WebAuthnSigner private webAuthnSigner;
     ScopedCallPolicy private callPolicy;
     TimelockPolicy private timelock;
     WeightedSigner private guardians;
@@ -84,8 +70,6 @@ contract OnePromptStopTest is KernelV4Harness {
     function setUp() public {
         _deployKernelV4();
         rootValidator = new WeightedValidator();
-        devicePolicy = new DevicePolicy();
-        webAuthnSigner = new WebAuthnSigner();
         callPolicy = new ScopedCallPolicy();
         timelock = new TimelockPolicy();
         guardians = new WeightedSigner();
@@ -94,51 +78,49 @@ contract OnePromptStopTest is KernelV4Harness {
         vm.fee(BASE_FEE);
 
         packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
-        packages.push(_policyInstall(DEVICE_ID, address(devicePolicy), ""));
-        packages.push(_signerInstall(DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(DEVICE_KEY)));
         KernelInstall[] memory method = _recoveryMethod();
         for (uint256 i = 0; i < method.length; i++) {
             packages.push(method[i]);
         }
         account = kernelFactory.deploy(packages, 0);
+        _addPasskeyOwner(address(rootValidator), account, ADDED_KEY);
         fresh = kernelFactory.getAddress(packages, 7);
     }
 
     // ==================== The stop's own key ====================
 
-    function testAStopSignedByTheRootPasskeyRunsOnTheRequestsOwnKey() public {
-        _assertAStopRuns(ROOT);
+    function testAStopSignedByTheCreationsPasskeyRunsOnTheRequestsOwnKey() public {
+        _assertAStopRuns(ROOT_KEY);
     }
 
-    function testAStopSignedByADevicePasskeyRunsOnTheRequestsOwnKey() public {
-        _assertAStopRuns(DEVICE);
+    function testAStopSignedByAnAddedPasskeyRunsOnTheRequestsOwnKey() public {
+        _assertAStopRuns(ADDED_KEY);
     }
 
-    /// @dev The stop's key is the signer's replayable key with the request's own two-byte key in
-    ///      the nonce's key field: the root's is `0x40 ‖ 0x00 ‖ 20 zero bytes ‖ request key`, a
-    ///      device's `0x40 ‖ 0x02 ‖ its permission id ‖ 16 zero bytes ‖ request key`. EntryPoint
-    ///      counts each 192-bit key on its own, so the stop moves neither the key the signer's
-    ///      account changes run on (nonce key 0) nor the request's.
-    function testAStopsKeyIsNeitherTheSignersChangeKeyNorTheRequests() public pure {
-        assertEq(_stopKey(ROOT), uint192(0x40) << 184 | REQUEST_KEY);
-        assertEq(_stopKey(DEVICE), uint192(0x4002) << 176 | uint192(uint32(DEVICE_ID)) << 144 | REQUEST_KEY);
+    /// @dev The stop's key is the root's replayable key with the request's own two-byte key in the
+    ///      nonce's key field, `0x40 ‖ 0x00 ‖ 20 zero bytes ‖ request key`, whichever owner signs
+    ///      it. EntryPoint counts each 192-bit key on its own, so the stop moves neither the key
+    ///      the root's account changes run on (nonce key 0) nor the request's.
+    function testAStopsKeyIsNeitherTheRootsChangeKeyNorTheRequests() public pure {
+        assertEq(_stopKey(), uint192(0x40) << 184 | REQUEST_KEY);
         assertEq(_requestKey(), uint192(0x4002) << 176 | uint192(uint32(RECOVERY_ID)) << 144 | REQUEST_KEY);
-        assertTrue(_stopKey(ROOT) != _changeKey(ROOT));
-        assertTrue(_stopKey(DEVICE) != _changeKey(DEVICE));
-        assertTrue(_stopKey(DEVICE) != _requestKey());
+        assertTrue(_stopKey() != _changeKey());
+        assertTrue(_stopKey() != _requestKey());
     }
 
     // ==================== Every chain, however it stands ====================
 
-    /// @dev Signed once, before any chain is chosen. The same bytes then run on chains that stand
-    ///      differently: the signer's own account changes at sequence 0, 1 or 3 of nonce key 0;
-    ///      the request's proposal never sent, pending, or past its delay and executable; and the
-    ///      request's key already burned by an earlier stop. Each `incrementNonce` moves the
-    ///      request's key by one from wherever it stands, so it ends two past where it stood: at
-    ///      2 or more everywhere, past both of the request's nonces. The proposal (sequence 0)
-    ///      and the execution (sequence 1) are then refused by EntryPoint for good.
+    /// @dev Signed once, before any chain is chosen, by either owner. The same bytes then run on
+    ///      chains that stand differently: the root's own account changes at sequence 0, 1 or 3 of
+    ///      nonce key 0; the request's proposal never sent, pending, or past its delay and
+    ///      executable; and the request's key already burned by an earlier stop. Each
+    ///      `incrementNonce` moves the request's key by one from wherever it stands, so it ends two
+    ///      past where it stood: at 2 or more everywhere, past both of the request's nonces. The
+    ///      proposal (sequence 0) and the execution (sequence 1) are then refused by EntryPoint for
+    ///      good.
     function testTheSameSignedStopRunsOnChainsThatStandDifferently() public {
-        PackedUserOperation[2] memory stops = [_stop(ROOT), _stop(DEVICE)];
+        uint256[2] memory keys = [ROOT_KEY, ADDED_KEY];
+        PackedUserOperation[2] memory stops = [_stop(ROOT_KEY), _stop(ADDED_KEY)];
         (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(account, 0);
         uint256 initial = vm.snapshotState();
         uint64[4] memory chains = [uint64(1), 10, 8453, 42161];
@@ -151,13 +133,12 @@ contract OnePromptStopTest is KernelV4Harness {
                     for (uint256 burned = 0; burned < 2; burned++) {
                         vm.revertToState(initial);
                         vm.chainId(chains[run++ % chains.length]);
-                        bool device = signer == 1;
 
-                        // The signer's own account changes on nonce key 0, before the stop.
+                        // The root's own account changes on nonce key 0, before the stop.
                         for (uint64 i = 0; i < changes[c]; i++) {
-                            _submit(_change(device, i));
+                            _submit(_change(keys[signer], i));
                         }
-                        assertEq(_sequence(_changeKey(device)), changes[c]);
+                        assertEq(_sequence(_changeKey()), changes[c]);
                         // Where the request stands.
                         if (Proposed(p) != Proposed.Nowhere) _submit(propose);
                         if (Proposed(p) == Proposed.PastItsDelay) vm.warp(block.timestamp + DELAY + 1);
@@ -170,8 +151,8 @@ contract OnePromptStopTest is KernelV4Harness {
                         assertTrue(ran);
                         assertEq(charged, 0);
                         assertEq(_sequence(_requestKey()), before + 2);
-                        assertEq(_sequence(_stopKey(device)), 1);
-                        assertEq(_sequence(_changeKey(device)), changes[c]);
+                        assertEq(_sequence(_stopKey()), 1);
+                        assertEq(_sequence(_changeKey()), changes[c]);
                         assertEq(account.balance, 0);
                         assertEq(ENTRY_POINT.balanceOf(account), 0);
                         // Neither of the request's operations validates again, now or later.
@@ -179,7 +160,7 @@ contract OnePromptStopTest is KernelV4Harness {
                         _assertRefused(execute);
                         vm.warp(block.timestamp + DELAY + 1);
                         _assertRefused(execute);
-                        assertTrue(_rootIs(account, ROOT_KEY));
+                        assertTrue(_rootUnchanged());
                     }
                 }
             }
@@ -189,81 +170,78 @@ contract OnePromptStopTest is KernelV4Harness {
 
     // ==================== Where it does not run ====================
 
-    /// @dev EntryPoint's sequences only grow: the same bytes run once on a chain.
+    /// @dev EntryPoint's sequences only grow: the same bytes run once on a chain. Every owner's stop
+    ///      of a request takes the same key at the same sequence, so once one ran, another owner's
+    ///      is refused too.
     function testAStopRunsOnceOnAChain() public {
-        bool[2] memory signers = [ROOT, DEVICE];
-        for (uint256 i = 0; i < signers.length; i++) {
-            PackedUserOperation memory stop = _stop(signers[i]);
-            _submit(stop);
-            _assertRefused(stop);
-        }
-        assertEq(_sequence(_requestKey()), 4);
+        PackedUserOperation memory stop = _stop(ROOT_KEY);
+        _submit(stop);
+        _assertRefused(stop);
+        _assertRefused(_stop(ADDED_KEY));
+        assertEq(_sequence(_requestKey()), 2);
+        assertEq(_sequence(_stopKey()), 1);
     }
 
-    /// @dev Once the recovery ran, the chain's root is the recovered passkey. The former root's
-    ///      stop is then a signature of a key the account no longer holds: refused, with its
-    ///      nonce unspent. A device the chain still holds stops as before, which undoes nothing:
-    ///      the root stays the recovered one.
-    function testAStopSignedByTheRootDoesNotRunOnceTheRecoveryExecuted() public {
-        PackedUserOperation[2] memory stops = [_stop(ROOT), _stop(DEVICE)];
+    /// @dev Once the recovery ran, the recovered passkey is the root's only owner: the rotation's
+    ///      `onUninstall` takes out every earlier owner, the added one too. Each earlier owner's
+    ///      stop is then a signature of a key the account no longer holds: refused, with its nonce
+    ///      unspent.
+    function testNoEarlierOwnersStopRunsOnceTheRecoveryExecuted() public {
+        PackedUserOperation[2] memory stops = [_stop(ROOT_KEY), _stop(ADDED_KEY)];
         (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(account, 0);
         _submit(propose);
         vm.warp(block.timestamp + DELAY + 1);
         _submit(execute);
-        assertTrue(_rootIs(account, NEW_ROOT_KEY));
+        assertTrue(_rootIsPasskey(address(rootValidator), account, NEW_ROOT_KEY));
         assertEq(_sequence(_requestKey()), 2);
 
-        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
-        _submit(stops[0]);
-        assertEq(_sequence(_stopKey(ROOT)), 0);
-
-        (bool ran,) = _relay(stops[1]);
-        assertTrue(ran);
-        assertEq(_sequence(_requestKey()), 4);
-        assertTrue(_rootIs(account, NEW_ROOT_KEY));
+        for (uint256 i = 0; i < stops.length; i++) {
+            vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+            _submit(stops[i]);
+        }
+        assertEq(_sequence(_stopKey()), 0);
+        assertEq(_sequence(_requestKey()), 2);
+        assertTrue(_rootIsPasskey(address(rootValidator), account, NEW_ROOT_KEY));
     }
 
-    /// @dev A device passkey the account removed on a chain stops nothing there: Kernel no longer
-    ///      holds its permission and refuses the operation while validating it. Its nonce is
-    ///      unspent. The root's stop is untouched by it.
-    function testAStopSignedByADeviceTheChainRemovedDoesNotRun() public {
-        PackedUserOperation[2] memory stops = [_stop(ROOT), _stop(DEVICE)];
-        _uninstall(_policyInstall(DEVICE_ID, address(devicePolicy), ""));
-        _uninstall(_signerInstall(DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(DEVICE_KEY)));
+    /// @dev A passkey the account removed from its root on a chain stops nothing there: its weight
+    ///      is gone, and the root refuses its approval with the nonce unspent. The other owner's
+    ///      stop, signed before the removal, still runs: `removeOwner` keeps the install hash its
+    ///      approval signs.
+    function testAStopSignedByAnOwnerTheChainRemovedDoesNotRun() public {
+        PackedUserOperation memory removed = _stop(ADDED_KEY);
+        PackedUserOperation memory kept = _stop(ROOT_KEY);
+        vm.prank(account);
+        rootValidator.removeOwner(_passkeyOwner(ADDED_KEY));
 
-        vm.expectRevert(_notInstalled(DEVICE_ID));
-        _submit(stops[1]);
-        assertEq(_sequence(_stopKey(DEVICE)), 0);
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(removed);
+        assertEq(_sequence(_stopKey()), 0);
         assertEq(_sequence(_requestKey()), 0);
 
-        (bool ran,) = _relay(stops[0]);
+        (bool ran,) = _relay(kept);
         assertTrue(ran);
         assertEq(_sequence(_requestKey()), 2);
     }
 
     /// @dev Where the account has no code EntryPoint refuses every operation of it without
     ///      `initCode`, and a replayable operation carries none. KernelFactory checks no caller:
-    ///      once anyone creates the account there, the same bytes run. The device here is one the
-    ///      account is created with.
+    ///      once anyone creates the account there, the same bytes run. The passkey here is the one
+    ///      the account is created with.
     function testAStopRunsWhereTheAccountHasNoCodeOnlyOnceItIsDeployed() public {
-        bool[2] memory signers = [ROOT, DEVICE];
-        uint256 initial = vm.snapshotState();
-        for (uint256 i = 0; i < signers.length; i++) {
-            vm.revertToState(initial);
-            PackedUserOperation memory stop = _stopOf(fresh, signers[i], _stopNonce(signers[i], 0));
-            assertEq(fresh.code.length, 0);
+        PackedUserOperation memory stop = _stopOf(fresh, ROOT_KEY, _stopNonce(0));
+        assertEq(fresh.code.length, 0);
 
-            vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA20 account not deployed"));
-            _submit(stop);
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA20 account not deployed"));
+        _submit(stop);
 
-            vm.prank(stranger);
-            kernelFactory.deploy(packages, 7);
-            (bool ran, uint256 charged) = _relayOf(fresh, stop);
-            assertTrue(ran);
-            assertEq(charged, 0);
-            assertEq(uint64(ENTRY_POINT.getNonce(fresh, _requestKey())), 2);
-            assertEq(fresh.balance, 0);
-        }
+        vm.prank(stranger);
+        kernelFactory.deploy(packages, 7);
+        (bool ran, uint256 charged) = _relayOf(fresh, stop);
+        assertTrue(ran);
+        assertEq(charged, 0);
+        assertEq(uint64(ENTRY_POINT.getNonce(fresh, _requestKey())), 2);
+        assertEq(fresh.balance, 0);
     }
 
     /// @dev Why a stop is worth keeping for a chain where the account has no code. A recoverer can
@@ -271,7 +249,7 @@ contract OnePromptStopTest is KernelV4Harness {
     ///      the request's proposal. The stop signed long before, for no chain in particular, still
     ///      runs then: the request's key goes from 1 to 3 and the execution never validates.
     function testAStopSignedBeforeTheAccountExistsEndsARequestStartedThereLater() public {
-        PackedUserOperation memory stop = _stopOf(fresh, ROOT, _stopNonce(ROOT, 0));
+        PackedUserOperation memory stop = _stopOf(fresh, ROOT_KEY, _stopNonce(0));
         (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(fresh, 0);
 
         vm.prank(stranger);
@@ -285,50 +263,44 @@ contract OnePromptStopTest is KernelV4Harness {
         assertEq(uint64(ENTRY_POINT.getNonce(fresh, _requestKey())), 3);
         vm.warp(block.timestamp + DELAY + 1);
         _assertRefused(execute);
-        assertTrue(_rootIs(fresh, ROOT_KEY));
+        assertTrue(_rootIsPasskey(address(rootValidator), fresh, ROOT_KEY));
     }
 
-    /// @dev A device passkey that holds only the root's approval (Kernel's `InstallPackages`
-    ///      without a chain id, DeviceSelfInstall.t.sol) signs the stop before any chain holds
-    ///      it. Kernel refuses the stop where the permission is not installed. Once anyone hands
-    ///      the approval to the account, the same bytes run: two transactions of the relayer and
-    ///      still one signature of the device.
-    function testAStopSignedByAnApprovedDeviceRunsOnceItsApprovalIsHandedIn() public {
-        PackedUserOperation memory stop = _unsignedStop(account, _laterDeviceStopNonce());
-        stop.signature = _permissionSignature(1, _webAuthnSignature(LATER_DEVICE_KEY, _signingHash(stop)));
-        KernelInstall[] memory installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(LATER_DEVICE_ID, address(devicePolicy), "");
-        installs[1] = _signerInstall(LATER_DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(LATER_DEVICE_KEY));
-        uint256 installNonce = uint256(uint192(0x01) << 184 | uint192(uint32(LATER_DEVICE_ID)) << 152) << 64;
-        bytes memory approval = _passkeyRootMessageSignature(
-            address(rootValidator), account, _anyChainInstallDigest(account, installNonce, installs), ROOT_KEY
-        );
+    /// @dev A passkey added on one chain signs the stop before every chain holds it. Where the
+    ///      account exists but the add has not run, the root refuses its approval and the
+    ///      request's key stays where it was. Once the add lands there (here the account's own
+    ///      `addOwner`), the same bytes run: still one signature of the added passkey.
+    function testAStopSignedByAnAddedPasskeyRunsOnceTheAddLandsOnTheChain() public {
+        PackedUserOperation memory stop = _stopOf(fresh, ADDED_KEY, _stopNonce(0));
+        vm.prank(stranger);
+        kernelFactory.deploy(packages, 7);
 
-        vm.expectRevert(_notInstalled(LATER_DEVICE_ID));
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(stop);
-        assertEq(_sequence(_requestKey()), 0);
+        assertEq(uint64(ENTRY_POINT.getNonce(fresh, _requestKey())), 0);
 
-        vm.prank(relayer);
-        IKernelV4Stop(account).installModule(true, installNonce, installs, approval);
-        (bool ran, uint256 charged) = _relay(stop);
+        _addPasskeyOwner(address(rootValidator), fresh, ADDED_KEY);
+        (bool ran, uint256 charged) = _relayOf(fresh, stop);
         assertTrue(ran);
         assertEq(charged, 0);
-        assertEq(_sequence(_requestKey()), 2);
+        assertEq(uint64(ENTRY_POINT.getNonce(fresh, _requestKey())), 2);
     }
 
     /// @dev Kernel's floor under its install nonces (`setValidNonceFrom`, which Slice never
-    ///      raises) ends every unused approval of a device. It is no part of an operation's
-    ///      validation: the root's stop and an installed device's both still run under it.
+    ///      raises) ends every unused install approval. It is no part of an operation's
+    ///      validation: a stop still runs under it, whichever owner signed it.
     function testARaisedInstallNonceFloorStopsNoStop() public {
-        PackedUserOperation[2] memory stops = [_stop(ROOT), _stop(DEVICE)];
         vm.prank(account);
         IKernelV4Stop(account).setValidNonceFrom(5);
+        uint256 raised = vm.snapshotState();
 
-        for (uint256 i = 0; i < stops.length; i++) {
-            (bool ran,) = _relay(stops[i]);
+        uint256[2] memory keys = [ROOT_KEY, ADDED_KEY];
+        for (uint256 i = 0; i < keys.length; i++) {
+            vm.revertToState(raised);
+            (bool ran,) = _relay(_stop(keys[i]));
             assertTrue(ran);
+            assertEq(_sequence(_requestKey()), 2);
         }
-        assertEq(_sequence(_requestKey()), 4);
     }
 
     // ==================== The proposal left pending ====================
@@ -342,7 +314,7 @@ contract OnePromptStopTest is KernelV4Harness {
     function testAProposalLeftPendingByAStopCanNeverRun() public {
         (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(account, 0);
         _submit(propose);
-        (bool ran,) = _relay(_stop(ROOT));
+        (bool ran,) = _relay(_stop(ROOT_KEY));
         assertTrue(ran);
         assertEq(_sequence(_requestKey()), 3);
         assertEq(uint256(_proposalStatus(execute)), uint256(TimelockPolicy.ProposalStatus.Pending));
@@ -354,7 +326,7 @@ contract OnePromptStopTest is KernelV4Harness {
         _guardianSign(again);
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(again);
-        assertTrue(_rootIs(account, ROOT_KEY));
+        assertTrue(_rootUnchanged());
 
         vm.warp(block.timestamp + EXPIRATION + 1);
         _assertRefused(execute);
@@ -367,12 +339,12 @@ contract OnePromptStopTest is KernelV4Harness {
 
     /// @dev A stop ends the request, not the key. The guardians can sign another request on the
     ///      same key from where it now stands (here 3 and 4), and its proposal runs. The first
-    ///      stop's bytes are spent on this chain; a second stop by the same passkey is at
-    ///      sequence 1 of the same stop key here, and at sequence 0 on a chain the first never
-    ///      reached. There the first stop's bytes still run, and bring that chain to sequence 1.
+    ///      stop's bytes are spent on this chain; a second stop is at sequence 1 of the same stop
+    ///      key here, and at sequence 0 on a chain the first never reached. There the first stop's
+    ///      bytes still run, and bring that chain to sequence 1.
     function testARequestSignedAgainOnAStoppedKeyTakesAnotherStop() public {
-        PackedUserOperation memory first = _stop(ROOT);
-        PackedUserOperation memory second = _stopOf(account, ROOT, _stopNonce(ROOT, 1));
+        PackedUserOperation memory first = _stop(ROOT_KEY);
+        PackedUserOperation memory second = _stopOf(account, ROOT_KEY, _stopNonce(1));
         (PackedUserOperation memory propose,) = _recovery(account, 0);
         (PackedUserOperation memory proposeAgain, PackedUserOperation memory executeAgain) = _recovery(account, 3);
         uint256 missed = vm.snapshotState();
@@ -401,27 +373,25 @@ contract OnePromptStopTest is KernelV4Harness {
 
     // ==================== What Kernel reads of the key ====================
 
-    /// @dev Of a nonce's key Kernel reads the mode byte, the validation type and, for a
-    ///      permission, its four-byte id. The rest only tells EntryPoint's sequences apart: a
-    ///      stop validates the same with the request's key in the two-byte field, and with any
-    ///      bytes in the field Kernel ignores (twenty for the root, sixteen for a permission).
-    ///      The plan uses the two-byte field alone; the wider field is free.
+    /// @dev Of a nonce's key Kernel reads the mode byte and the validation type. The rest only
+    ///      tells EntryPoint's sequences apart: a stop validates the same with the request's key in
+    ///      the two-byte field, and with any bytes in the twenty Kernel ignores, whichever owner
+    ///      signs it. The plan uses the two-byte field alone; the wider field is free.
     function testKernelReadsNothingOfAStopsKeyButItsValidation() public {
         uint256 initial = vm.snapshotState();
-        uint256[4] memory nonces = [
+        uint256[2] memory nonces = [
             uint256(0x40) << 248 | uint256(uint160(uint256(keccak256("any bytes")))) << 80 | uint256(REQUEST_KEY) << 64,
-            uint256(0x40) << 248 | uint256(type(uint160).max) << 80 | uint256(type(uint16).max) << 64,
-            _permissionNonce(DEVICE_ID, 0, true) | uint256(uint128(uint256(keccak256("any bytes")))) << 80
-                | uint256(REQUEST_KEY) << 64,
-            _permissionNonce(DEVICE_ID, 0, true) | uint256(type(uint128).max) << 80 | uint256(type(uint16).max) << 64
+            uint256(0x40) << 248 | uint256(type(uint160).max) << 80 | uint256(type(uint16).max) << 64
         ];
-        for (uint256 i = 0; i < nonces.length; i++) {
+        uint256[2] memory keys = [ROOT_KEY, ADDED_KEY];
+        for (uint256 i = 0; i < 4; i++) {
             vm.revertToState(initial);
-            (bool ran, uint256 charged) = _relay(_stopOf(account, i >= 2, nonces[i]));
+            uint256 nonce = nonces[i % 2];
+            (bool ran, uint256 charged) = _relay(_stopOf(account, keys[i / 2], nonce));
             assertTrue(ran);
             assertEq(charged, 0);
             assertEq(_sequence(_requestKey()), 2);
-            assertEq(_sequence(uint192(nonces[i] >> 64)), 1);
+            assertEq(_sequence(uint192(nonce >> 64)), 1);
         }
     }
 
@@ -429,24 +399,22 @@ contract OnePromptStopTest is KernelV4Harness {
 
     /// @dev The stop's validation is that of every replayable operation: Kernel asks EntryPoint
     ///      for its EIP-712 domain once (`Lib4337.chainAgnosticUserOpHash`, OP-054), and nothing
-    ///      else calls EntryPoint. The modules read the passkey from storage associated with the
-    ///      account and write nothing. The custom key adds no call and no storage.
+    ///      else calls EntryPoint. The root validator reads the signer's weight from storage
+    ///      associated with the account and writes nothing, whichever owner signed. The custom
+    ///      key adds no call and no storage.
     function testAStopOnItsOwnKeyValidatesLikeAnyReplayableOperation() public {
-        bool[2] memory signers = [ROOT, DEVICE];
-        for (uint256 i = 0; i < signers.length; i++) {
-            bytes4[] memory calls = this.entryPointCalls(_stop(signers[i]));
+        uint256[2] memory keys = [ROOT_KEY, ADDED_KEY];
+        for (uint256 i = 0; i < keys.length; i++) {
+            bytes4[] memory calls = this.entryPointCalls(_stop(keys[i]));
             assertEq(calls.length, 1);
             assertEq(calls[0], bytes4(keccak256("eip712Domain()")));
-            bytes4[] memory ordinary = this.entryPointCalls(_change(signers[i], 0));
+            bytes4[] memory ordinary = this.entryPointCalls(_change(keys[i], 0));
             assertEq(ordinary.length, 1);
             assertEq(ordinary[0], calls[0]);
-        }
 
-        Vm.DebugStep[] memory steps = _traceValidation(_stop(ROOT));
-        assertGt(_assertFollowsTheRules(steps, address(rootValidator)).reads, 0);
-        steps = _traceValidation(_stop(DEVICE));
-        assertGt(_assertFollowsTheRules(steps, address(webAuthnSigner)).reads, 0);
-        assertEq(_assertFollowsTheRules(steps, address(devicePolicy)).reads, 0);
+            Vm.DebugStep[] memory steps = _traceValidation(_stop(keys[i]));
+            assertGt(_assertFollowsTheRules(steps, address(rootValidator)).reads, 0);
+        }
     }
 
     function entryPointCalls(PackedUserOperation calldata op) external returns (bytes4[] memory) {
@@ -455,8 +423,8 @@ contract OnePromptStopTest is KernelV4Harness {
 
     // ==================== Helpers ====================
 
-    function _assertAStopRuns(bool device) private {
-        PackedUserOperation memory stop = _stop(device);
+    function _assertAStopRuns(uint256 key) private {
+        PackedUserOperation memory stop = _stop(key);
         assertEq(stop.gasFees, bytes32(0));
         assertEq(stop.preVerificationGas, 0);
         assertEq(stop.accountGasLimits, bytes32(VERIFICATION_GAS << 128 | CALL_GAS));
@@ -473,8 +441,8 @@ contract OnePromptStopTest is KernelV4Harness {
         assertTrue(ran);
         assertEq(charged, 0);
         assertEq(_sequence(_requestKey()), 2);
-        assertEq(_sequence(_stopKey(device)), 1);
-        assertEq(_sequence(_changeKey(device)), 0);
+        assertEq(_sequence(_stopKey()), 1);
+        assertEq(_sequence(_changeKey()), 0);
         assertEq(account.balance, 0);
         assertEq(ENTRY_POINT.balanceOf(account), 0);
         assertEq(relayer.balance, balance);
@@ -497,17 +465,6 @@ contract OnePromptStopTest is KernelV4Harness {
         revert("handleOps included no operation");
     }
 
-    /// @dev Kernel's refusal of an operation whose permission the account does not hold:
-    ///      `InvalidVid(0x02 ‖ permission id)`, reverting validation ("AA23 reverted").
-    function _notInstalled(bytes4 id) private pure returns (bytes memory) {
-        return abi.encodeWithSelector(
-            IEntryPoint.FailedOpWithRevert.selector,
-            0,
-            "AA23 reverted",
-            abi.encodeWithSelector(IKernelV4Stop.InvalidVid.selector, bytes21(abi.encodePacked(bytes1(0x02), id)))
-        );
-    }
-
     function _assertRefused(PackedUserOperation memory op) private {
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA25 invalid account nonce"));
         _submit(op);
@@ -523,23 +480,18 @@ contract OnePromptStopTest is KernelV4Harness {
         return _permissionNonce(RECOVERY_ID, sequence, true) | uint256(REQUEST_KEY) << 64;
     }
 
-    /// @dev The stop's nonce: the signer's replayable key under the request's own nonce key.
-    function _stopNonce(bool device, uint64 sequence) private pure returns (uint256) {
-        return (device ? _permissionNonce(DEVICE_ID, sequence, true) : _rootNonce(sequence, true))
-            | uint256(REQUEST_KEY) << 64;
+    /// @dev The stop's nonce: the root's replayable key under the request's own nonce key.
+    function _stopNonce(uint64 sequence) private pure returns (uint256) {
+        return _rootNonce(sequence, true) | uint256(REQUEST_KEY) << 64;
     }
 
-    function _laterDeviceStopNonce() private pure returns (uint256) {
-        return _permissionNonce(LATER_DEVICE_ID, 0, true) | uint256(REQUEST_KEY) << 64;
+    function _stopKey() private pure returns (uint192) {
+        return uint192(_stopNonce(0) >> 64);
     }
 
-    function _stopKey(bool device) private pure returns (uint192) {
-        return uint192(_stopNonce(device, 0) >> 64);
-    }
-
-    /// @dev The key the signer's account changes run on: its replayable key, nonce key 0.
-    function _changeKey(bool device) private pure returns (uint192) {
-        return uint192((device ? _permissionNonce(DEVICE_ID, 0, true) : _rootNonce(0, true)) >> 64);
+    /// @dev The key the root's account changes run on: its replayable key, nonce key 0.
+    function _changeKey() private pure returns (uint192) {
+        return uint192(_rootNonce(0, true) >> 64);
     }
 
     function _sequence(uint192 key) private view returns (uint64) {
@@ -557,37 +509,28 @@ contract OnePromptStopTest is KernelV4Harness {
         return _batch(targets, data);
     }
 
-    function _unsignedStop(address owner, uint256 nonce) private pure returns (PackedUserOperation memory op) {
+    function _stopOf(address owner, uint256 key, uint256 nonce) private view returns (PackedUserOperation memory op) {
         op = _op(owner, nonce, "", _burns());
         op.accountGasLimits = bytes32(VERIFICATION_GAS << 128 | CALL_GAS);
         op.preVerificationGas = 0;
+        _sign(op, key);
     }
 
-    function _stopOf(address owner, bool device, uint256 nonce) private view returns (PackedUserOperation memory op) {
-        op = _unsignedStop(owner, nonce);
-        _sign(op, device);
+    function _stop(uint256 key) private view returns (PackedUserOperation memory) {
+        return _stopOf(account, key, _stopNonce(0));
     }
 
-    function _stop(bool device) private view returns (PackedUserOperation memory) {
-        return _stopOf(account, device, _stopNonce(device, 0));
+    /// @dev One of the root's own account changes: a replayable operation on nonce key 0, here a
+    ///      call that does nothing.
+    function _change(uint256 key, uint64 sequence) private view returns (PackedUserOperation memory op) {
+        op = _op(account, _rootNonce(sequence, true), "", _single(stranger, 0, ""));
+        _sign(op, key);
     }
 
-    /// @dev One of the signer's own account changes: a replayable operation on nonce key 0, here
-    ///      a call that does nothing.
-    function _change(bool device, uint64 sequence) private view returns (PackedUserOperation memory op) {
-        op = _op(
-            account,
-            device ? _permissionNonce(DEVICE_ID, sequence, true) : _rootNonce(sequence, true),
-            "",
-            _single(stranger, 0, "")
-        );
-        _sign(op, device);
-    }
-
-    function _sign(PackedUserOperation memory op, bool device) private view {
-        op.signature = device
-            ? _permissionSignature(1, _webAuthnSignature(DEVICE_KEY, _signingHash(op)))
-            : _passkeyRootSignature(address(rootValidator), op, ROOT_KEY);
+    /// @dev `key`'s approval as an owner of the root, over the creation's install hash, which every
+    ///      account here shares, whether or not the account has code yet.
+    function _sign(PackedUserOperation memory op, uint256 key) private view {
+        op.signature = _passkeyRootSignature(address(rootValidator), op, key, keccak256(_passkeyRootData(ROOT_KEY)));
     }
 
     /// @dev What an earlier stop of the same request leaves: the account's own two burns.
@@ -598,37 +541,10 @@ contract OnePromptStopTest is KernelV4Harness {
         vm.stopPrank();
     }
 
-    function _uninstall(KernelInstall memory install) private {
-        vm.prank(account);
-        IKernelV4Stop(account)
-            .uninstallModule(install.moduleType, install.module, abi.encode(install.moduleData, install.internalData));
-    }
-
-    function _rootIs(address owner, uint256 key) private view returns (bool) {
-        return _rootIsPasskey(address(rootValidator), owner, key);
-    }
-
-    function _anyChainInstallDigest(address owner, uint256 installNonce, KernelInstall[] memory installs)
-        private
-        pure
-        returns (bytes32)
-    {
-        bytes32[] memory hashes = new bytes32[](installs.length);
-        for (uint256 i = 0; i < installs.length; i++) {
-            hashes[i] = keccak256(
-                abi.encode(
-                    INSTALL_TYPEHASH,
-                    installs[i].moduleType,
-                    installs[i].module,
-                    keccak256(installs[i].moduleData),
-                    keccak256(installs[i].internalData)
-                )
-            );
-        }
-        return _typedDataHash(
-            keccak256(abi.encode(ANY_CHAIN_DOMAIN_TYPEHASH, keccak256("Kernel"), keccak256("0.4.0"), owner)),
-            keccak256(abi.encode(INSTALL_PACKAGES_TYPEHASH, installNonce, keccak256(abi.encodePacked(hashes))))
-        );
+    /// @dev Both passkeys are still the root's owners: no recovery ran.
+    function _rootUnchanged() private view returns (bool) {
+        return _rootHoldsPasskey(address(rootValidator), account, ROOT_KEY)
+            && _rootHoldsPasskey(address(rootValidator), account, ADDED_KEY);
     }
 
     // ==================== Recovery ====================

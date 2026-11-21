@@ -2,7 +2,7 @@
 pragma solidity ^0.8.30;
 
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
+import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
@@ -38,7 +38,7 @@ interface IKernelV4Install {
 contract AppMessageInstallTest is KernelV4Harness {
     bytes4 private constant ID = 0xa77ac401;
     uint256 private constant ROOT_KEY = 0xA11CE;
-    /// @dev The key the app would add.
+    /// @dev The key the app would add, as a permission that passes every operation.
     uint256 private constant APP_KEY = 0xBAD;
     bytes4 private constant ERC1271_MAGIC = 0x1626ba7e;
     /// @dev `InstallPackages` and the type it references, sorted as EIP-712 encodes them under
@@ -47,7 +47,7 @@ contract AppMessageInstallTest is KernelV4Harness {
         "Install(uint256 moduleType,address module,bytes moduleData,bytes internalData)InstallPackages(uint256 nonce,Install[] packages)";
 
     WeightedValidator private rootValidator;
-    DevicePolicy private devicePolicy;
+    DenySignaturePolicy private policy;
     WebAuthnSigner private webAuthnSigner;
     address private account;
     KernelInstall[] private installs;
@@ -57,12 +57,12 @@ contract AppMessageInstallTest is KernelV4Harness {
     function setUp() public {
         _deployKernelV4();
         rootValidator = new WeightedValidator();
-        devicePolicy = new DevicePolicy();
+        policy = new DenySignaturePolicy();
         webAuthnSigner = new WebAuthnSigner();
         KernelInstall[] memory packages = new KernelInstall[](1);
         packages[0] = _rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY));
         account = kernelFactory.deploy(packages, 0);
-        installs.push(_policyInstall(ID, address(devicePolicy), ""));
+        installs.push(_policyInstall(ID, address(policy), ""));
         installs.push(_signerInstall(ID, address(webAuthnSigner), _webAuthnInstallData(APP_KEY)));
         installNonce = _kernel().nonce(0);
     }

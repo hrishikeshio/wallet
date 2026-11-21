@@ -13,9 +13,8 @@ The deployed Slice-owned contracts are:
   epochs for ERC-8128 delegation profiles.
 - `Erc6492BootstrapFactory`: decompression and forwarding of pinned Kernel v4
   deployment calldata during counterfactual signature verification, alone or
-  followed by one call to the account (`deployAndCall`: a device passkey's
-  sign-in hands the account its approval that way). Stateless, and its calls
-  carry no authority.
+  followed by one call to the account (`deployAndCall`). Stateless, and its
+  calls carry no authority.
 - `DenySignaturePolicy`: passes every user operation and refuses every
   ERC-1271 signature, with no state and no configuration. See
   [App grants sign no messages](#app-grants-sign-no-messages).
@@ -32,10 +31,6 @@ yet; the wallet manifests record their addresses only:
   store-management keys, combining a P-256 session key with Slice's ECDSA
   policy co-signer, whose approval of each operation carries a deadline
   returned as `validUntil`.
-- `DevicePolicy`: a device passkey's policy. It passes every user operation
-  and every ERC-1271 signature, as PR #61's `SudoPolicy` does, keeps no state
-  and takes no configuration, and logs each install and removal for a wallet
-  account. See [Logs for Slice's indexer](#logs-for-slices-indexer).
 - `WeightedValidator` and `WeightedSigner`: upstream weighted aggregation and
   storage, with a shared decoder for packed ECDSA,
   passkey and raw P-256 approvals. P-256 keys arrive compressed and a passkey
@@ -447,9 +442,9 @@ queries no event log, and chains need not share a history or nonces.
   not the proposal reached it and neither signed operation can validate
   again, and `TimelockPolicy.cancelProposal` where a proposal is pending.
 - **The account's own changes** (a passkey added or removed, recovery set or
-  removed) are replayable operations of the root or of a device passkey. The
-  ID registry keeps their signed bytes so another device can send one to a
-  chain that has not run it. The registry mirrors no onchain state and cannot
+  removed) are replayable operations of the root, signed by any of its owners.
+  The ID registry keeps their signed bytes so they can be sent to a chain that
+  has not run them. The registry mirrors no onchain state and cannot
   forge an operation: each chain validates what it runs, at the nonce the
   signature covers.
 
@@ -472,12 +467,12 @@ not indexed.
   storage, so any contract can copy its code. The indexer reads each address's
   implementation once, at its first log, and indexes only Kernel v4 accounts.
 - **What logs.** The root (`WeightedValidator`: owners, weights, threshold,
-  configuration hash), devices (`DevicePolicy`), every permission with call
-  rules (`ScopedCallPolicy`: app grants, store management, checkout, recovery),
-  recovery proposals (`TimelockPolicy`), and the configuration of
-  `WeightedSigner`, `DomainSignaturePolicy`, `GrantSignaturePolicy`,
-  `SpendingLimitHook` (each spend too), `ParentExecutor` and `GasPolicy`. Each
-  records its deployment block in the manifest, where the indexer starts.
+  configuration hash), every permission with call rules (`ScopedCallPolicy`:
+  app grants, store management, checkout, recovery), recovery proposals
+  (`TimelockPolicy`), and the configuration of `WeightedSigner`,
+  `DomainSignaturePolicy`, `GrantSignaturePolicy`, `SpendingLimitHook` (each
+  spend too), `ParentExecutor` and `GasPolicy`. Each records its deployment
+  block in the manifest, where the indexer starts.
 - **What doesn't.** Kernel's and EntryPoint's state (install and operation
   nonces, code), ZeroDev's modules (`WebAuthnSigner`, `RateLimitPolicy`,
   `TimestampPolicy`) and a checkout or store-management key's session key
@@ -523,8 +518,8 @@ build an app grant without it (`assertWalletPermissionSignsNoMessages`).
     cannot show: the list is a mapping with nothing to read back, so a
     permission holding it with a caller listed looks the same as one without.
 - **Explicit message consent.** Token permits, offchain orders and account
-  logins use a root/device approval. The root passkey and device passkeys
-  (`DevicePolicy`, root-equivalent by design) retain that authority. Recovery
+  logins use the root's approval: the account's passkeys, the root's owners,
+  retain that authority. Recovery
   (`TimelockPolicy`), checkout and store management (`CosignedSessionSigner`)
   already refuse ERC-1271 themselves; `SlicerRegistryHook` checks store
   management's executions only.
@@ -534,8 +529,8 @@ build an app grant without it (`assertWalletPermissionSignsNoMessages`).
 - **Verification.** `test/DenySignaturePolicy/DenySignaturePolicyKernel.t.sol` runs the
   grant through Kernel v4 and EntryPoint v0.9 against the same grant without
   the policy: every form Kernel takes a signature in is refused (personal,
-  typed and chain-agnostic, each also inside ERC-6492), the root and device
-  passkeys sign as before, and the policy adds about 7,900 gas to an operation
+  typed and chain-agnostic, each also inside ERC-6492), the root's passkeys
+  sign as before, and the policy adds about 7,900 gas to an operation
   and about 35,500 to the operation that installs a grant.
 
 ## Deploying to a chain

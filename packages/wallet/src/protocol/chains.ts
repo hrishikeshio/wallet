@@ -139,9 +139,6 @@ const canonicalContracts = {
   },
   grantSignaturePolicy: {
     address: "0xa2FF6eAeBC7d9A148041d28522868D3543e9e37B"
-  },
-  devicePolicy: {
-    address: "0x7d4cC5f77a17cC3efD5BEefD798465820638295f"
   }
 } as const
 const deployments = [
@@ -188,7 +185,6 @@ const deployments = [
       timelockPolicy: 26445924,
       weightedValidator: null,
       weightedSigner: 26445926,
-      devicePolicy: 26445937,
       scopedCallPolicy: 26445932,
       domainSignaturePolicy: 26445927,
       grantSignaturePolicy: 26445936,
@@ -261,9 +257,7 @@ const deployments = [
         "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
       cosignedSessionSigner: null,
       grantSignaturePolicy:
-        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
-      devicePolicy:
-        "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
     }
   },
   {
@@ -309,7 +303,6 @@ const deployments = [
       timelockPolicy: 159727194,
       weightedValidator: null,
       weightedSigner: 159727196,
-      devicePolicy: 159727203,
       scopedCallPolicy: 159727200,
       domainSignaturePolicy: 159727197,
       grantSignaturePolicy: 159727202,
@@ -382,9 +375,7 @@ const deployments = [
         "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
       cosignedSessionSigner: null,
       grantSignaturePolicy:
-        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
-      devicePolicy:
-        "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
     }
   },
   {
@@ -430,7 +421,6 @@ const deployments = [
       timelockPolicy: 59314172,
       weightedValidator: null,
       weightedSigner: 59314190,
-      devicePolicy: 59314263,
       scopedCallPolicy: 59314228,
       domainSignaturePolicy: 59314201,
       grantSignaturePolicy: 59314256,
@@ -504,9 +494,7 @@ const deployments = [
         "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
       cosignedSessionSigner: null,
       grantSignaturePolicy:
-        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
-      devicePolicy:
-        "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
     }
   },
   {
@@ -553,7 +541,6 @@ const deployments = [
       timelockPolicy: 525487131,
       weightedValidator: null,
       weightedSigner: 525487143,
-      devicePolicy: 525487158,
       scopedCallPolicy: 525487151,
       domainSignaturePolicy: 525487146,
       grantSignaturePolicy: 525487156,
@@ -626,9 +613,7 @@ const deployments = [
         "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
       cosignedSessionSigner: null,
       grantSignaturePolicy:
-        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
-      devicePolicy:
-        "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
     }
   }
 ] as const
@@ -642,7 +627,6 @@ const buildContracts = (
       | "timelockPolicy"
       | "weightedValidator"
       | "weightedSigner"
-      | "devicePolicy"
       | "scopedCallPolicy"
       | "domainSignaturePolicy"
       | "grantSignaturePolicy"
@@ -754,11 +738,6 @@ const buildContracts = (
       ...canonicalContracts.grantSignaturePolicy,
       runtimeCodeHash: runtimeCodeHashes.grantSignaturePolicy ?? null,
       deploymentBlock: deploymentBlocks.grantSignaturePolicy
-    },
-    devicePolicy: {
-      ...canonicalContracts.devicePolicy,
-      runtimeCodeHash: runtimeCodeHashes.devicePolicy ?? null,
-      deploymentBlock: deploymentBlocks.devicePolicy
     }
   }) satisfies SliceWalletContractDeployments
 
@@ -792,7 +771,6 @@ const indexedContractNames = new Set<string>([
   "timelockPolicy",
   "weightedValidator",
   "weightedSigner",
-  "devicePolicy",
   "scopedCallPolicy",
   "domainSignaturePolicy",
   "grantSignaturePolicy",

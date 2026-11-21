@@ -10,7 +10,6 @@ import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
 import {GrantSignaturePolicy} from "../../src/policies/GrantSignaturePolicy.sol";
-import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {SlicerRegistryHook} from "../../src/hooks/SlicerRegistryHook.sol";
 import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
 import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
@@ -60,14 +59,11 @@ contract ManifestAddressesTest is Test {
         _assertManifest("scopedCallPolicy", "slice.kernel.scoped-call-policy.v1", type(ScopedCallPolicy).creationCode);
         _assertManifest("gasPolicy", "slice.kernel.gas-policy.v1", type(GasPolicy).creationCode);
         _assertManifest(
-            "cosignedSessionSigner",
-            "slice.kernel.cosigned-session-signer.v1",
-            type(CosignedSessionSigner).creationCode
+            "cosignedSessionSigner", "slice.kernel.cosigned-session-signer.v1", type(CosignedSessionSigner).creationCode
         );
         _assertManifest(
             "grantSignaturePolicy", "slice.kernel.grant-signature-policy.v1", type(GrantSignaturePolicy).creationCode
         );
-        _assertManifest("devicePolicy", "slice.kernel.device-policy.v1", type(DevicePolicy).creationCode);
     }
 
     function testZeroDevModulesSitWhereTheirPinnedInitCodeLands() public view {

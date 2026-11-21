@@ -6,7 +6,6 @@ import {Erc6492BootstrapFactory} from "../../src/factories/Erc6492BootstrapFacto
 import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
 import {SlicerRegistryHook} from "../../src/hooks/SlicerRegistryHook.sol";
 import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
-import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
 import {GasPolicy} from "../../src/policies/GasPolicy.sol";
@@ -24,7 +23,7 @@ import {Staker} from "../../src/Staker.sol";
 ///      contract may use an opcode newer than Cancun. Osaka added CLZ (0x1e); Prague added none.
 contract OpcodesTest is Test {
     function testNoContractUsesAnOpcodeNewerThanCancun() public {
-        address[17] memory deployed = [
+        address[16] memory deployed = [
             address(new AuthorizationRevocationRegistry()),
             address(new SlicerRegistryHook()),
             address(new TimelockPolicy()),
@@ -40,7 +39,6 @@ contract OpcodesTest is Test {
             address(new GasPolicy()),
             address(new CosignedSessionSigner()),
             address(new GrantSignaturePolicy()),
-            address(new DevicePolicy()),
             address(new Staker(address(this)))
         ];
         for (uint256 i; i < deployed.length; i++) {
@@ -50,7 +48,7 @@ contract OpcodesTest is Test {
 
     /// @dev Constructors run on the chain too.
     function testNoConstructorUsesAnOpcodeNewerThanCancun() public pure {
-        bytes[17] memory creations = [
+        bytes[16] memory creations = [
             type(AuthorizationRevocationRegistry).creationCode,
             type(SlicerRegistryHook).creationCode,
             type(TimelockPolicy).creationCode,
@@ -66,7 +64,6 @@ contract OpcodesTest is Test {
             type(GasPolicy).creationCode,
             type(CosignedSessionSigner).creationCode,
             type(GrantSignaturePolicy).creationCode,
-            type(DevicePolicy).creationCode,
             type(Staker).creationCode
         ];
         for (uint256 i; i < creations.length; i++) {

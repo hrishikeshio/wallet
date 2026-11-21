@@ -28,14 +28,13 @@ export const minimumSliceStakerUnstakeDelaySec = 86_400
 /**
  * What every authority relies on: Kernel and the Staker accounts deploy
  * through, the root (WeightedValidator) and the P-256 verifiers behind every
- * passkey, the bootstrap factory a device's sign-in proof goes through for an
- * account without code, recovery's modules (ScopedCallPolicy, TimelockPolicy,
- * WeightedSigner), a device's (DevicePolicy, WebAuthnSigner), and the
- * validity window scoped permissions carry (TimestampPolicy). A module no SDK
- * path installs yet is not required.
+ * passkey, the bootstrap factory a sign-in goes through for an account without
+ * code, recovery's modules (ScopedCallPolicy, TimelockPolicy, WeightedSigner),
+ * the signer of a permission's passkey or browser key (WebAuthnSigner), and
+ * the validity window scoped permissions carry (TimestampPolicy). A module no
+ * SDK path installs yet is not required.
  */
 const requiredWalletContractNames = [
-  "devicePolicy",
   "entryPoint",
   "erc6492BootstrapFactory",
   "kernelFactory",

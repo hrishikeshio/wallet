@@ -1,27 +1,25 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
-import {CallRecorder, KernelV4Harness} from "../utils/KernelV4Harness.sol";
+import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
 import {LibClone} from "solady/utils/LibClone.sol";
 
-/// @dev kernel-7579-plugins PR #61's WebAuthnSigner on Kernel v4 (c960b42) through EntryPoint
-///      v0.9 `handleOps`: a device permission of DevicePolicy and WebAuthnSigner, as Slice ID installs
-///      it, under a one-passkey WeightedValidator root (whose own tests are in test/WeightedOwners).
+/// @dev kernel-7579-plugins PR #61's WebAuthnSigner, the signer of the permissions a passkey or a
+///      browser key holds (app grants run it through Kernel v4 in test/AppGrant), and the
+///      one-passkey WeightedValidator root Slice ID creates accounts with (whose own tests are in
+///      test/WeightedOwners): how the wallet SDK's estimation stubs fare against them, and what
+///      the account's creation logs.
 contract WebAuthnModulesKernelTest is KernelV4Harness {
-    bytes4 private constant DEVICE_ID = 0xde71ce01;
+    bytes4 private constant SESSION_ID = 0x5e551001;
     uint256 private constant ROOT_KEY = 0xA11CE;
-    uint256 private constant DEVICE_KEY = 0xDE71CE;
+    uint256 private constant SESSION_KEY = 0x5E5510;
 
     WeightedValidator private rootValidator;
     WebAuthnSigner private webAuthnSigner;
-    DevicePolicy private devicePolicy;
-    CallRecorder private recorder;
     KernelInstall[] private packages;
     address private account;
 
@@ -29,12 +27,8 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
         _deployKernelV4();
         rootValidator = new WeightedValidator();
         webAuthnSigner = new WebAuthnSigner();
-        devicePolicy = new DevicePolicy();
-        recorder = new CallRecorder();
 
         packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
-        packages.push(_policyInstall(DEVICE_ID, address(devicePolicy), ""));
-        packages.push(_signerInstall(DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(DEVICE_KEY)));
         account = _accountAddress(packages, 0);
     }
 
@@ -42,52 +36,28 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
 
     /// @dev KernelFactory deploys every account behind Solady's ERC-1967 proxy before it initializes
     ///      it, and that code is what modules log for (src/utils/SliceAccount.sol): the account's
-    ///      creation logs its root and its device.
-    function testAnAccountsCreationLogsItsRootAndDevice() public {
+    ///      creation logs its root's owner and configuration.
+    function testAnAccountsCreationLogsItsRoot() public {
+        vm.expectEmit(address(rootValidator));
+        emit WeightedValidator.OwnerAdded(_passkeyOwner(ROOT_KEY), account, 1);
         vm.expectEmit(address(rootValidator));
         emit WeightedValidator.ConfigurationInstalled(account, keccak256(_passkeyRootData(ROOT_KEY)), 1, 1);
-        vm.expectEmit(address(devicePolicy));
-        emit DevicePolicy.DeviceInstalled(bytes32(DEVICE_ID), account);
-        _deploy();
+        kernelFactory.deploy(packages, 0);
         assertEq(account.codehash, LibClone.ERC1967_CODE_HASH);
-    }
-
-    // ==================== Device permission ====================
-
-    function testTheDevicePasskeySignsThroughItsDevicePermission() public {
-        _deploy();
-        PackedUserOperation memory op = _op(account, _permissionNonce(DEVICE_ID, 0, false), "", _recordCall());
-        op.signature = _permissionSignature(1, _webAuthnSignature(DEVICE_KEY, _signingHash(op)));
-
-        _submit(op);
-
-        assertEq(recorder.callCount(), 1);
-        (uint256 x,) = webAuthnSigner.webAuthnSignerStorage(bytes32(DEVICE_ID), account);
-        (uint256 deviceX,) = _webAuthnKey(DEVICE_KEY);
-        assertEq(x, deviceX);
-    }
-
-    function testOnlyTheDevicePasskeySignsForItsPermission() public {
-        _deploy();
-        PackedUserOperation memory op = _op(account, _permissionNonce(DEVICE_ID, 0, false), "", _recordCall());
-        op.signature = _permissionSignature(1, _webAuthnSignature(ROOT_KEY, _signingHash(op)));
-
-        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
-        _submit(op);
     }
 
     // ==================== Gas estimation ====================
 
-    /// @dev `@slicekit/wallet` estimates WebAuthn operations with a stub assertion over another
-    ///      challenge (`sliceWalletWebAuthnDummySignature`). The signer rejects it without reverting,
-    ///      so estimating a device operation doesn't fail.
+    /// @dev `@slicekit/wallet` estimates the operations of a WebAuthnSigner permission with a stub
+    ///      assertion over another challenge (`sliceWalletWebAuthnDummySignature`). The signer
+    ///      rejects it without reverting, so estimating such an operation doesn't fail.
     function testTheSdkStubAssertionFailsWithoutReverting() public {
-        webAuthnSigner.onInstall(bytes.concat(bytes32(DEVICE_ID), _webAuthnInstallData(DEVICE_KEY)));
+        webAuthnSigner.onInstall(bytes.concat(bytes32(SESSION_ID), _webAuthnInstallData(SESSION_KEY)));
         bytes32 userOpHash = keccak256("operation");
         PackedUserOperation memory op = _op(address(this), 0, "", "");
 
-        op.signature = _webAuthnSignature(DEVICE_KEY, userOpHash);
-        assertEq(webAuthnSigner.checkUserOpSignature(bytes32(DEVICE_ID), op, userOpHash), 0);
+        op.signature = _webAuthnSignature(SESSION_KEY, userOpHash);
+        assertEq(webAuthnSigner.checkUserOpSignature(bytes32(SESSION_ID), op, userOpHash), 0);
 
         op.signature = abi.encode(
             abi.encodePacked(
@@ -99,7 +69,7 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
             uint256(9910254599581058084911561569808925251374718953855182016200087235935345969636),
             false
         );
-        assertEq(webAuthnSigner.checkUserOpSignature(bytes32(DEVICE_ID), op, userOpHash), 1);
+        assertEq(webAuthnSigner.checkUserOpSignature(bytes32(SESSION_ID), op, userOpHash), 1);
     }
 
     /// @dev The root's estimation approval (`getSliceWalletRootDummySignature`), for production and
@@ -140,16 +110,6 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
         bytes memory offCurve = abi.encode(uint256(1), uint256(2), bytes32(0));
 
         vm.expectRevert(WebAuthnSigner.InvalidPublicKey.selector);
-        webAuthnSigner.onInstall(bytes.concat(bytes32(DEVICE_ID), offCurve));
-    }
-
-    // ==================== Helpers ====================
-
-    function _recordCall() private view returns (bytes memory) {
-        return _single(address(recorder), 0, abi.encodeCall(CallRecorder.record, (1, address(this))));
-    }
-
-    function _deploy() private {
-        kernelFactory.deploy(packages, 0);
+        webAuthnSigner.onInstall(bytes.concat(bytes32(SESSION_ID), offCurve));
     }
 }

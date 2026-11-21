@@ -9,8 +9,6 @@ import {P256} from "solady/utils/P256.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {ScopedCallPolicy, ParamRule, Permission} from "../../src/policies/ScopedCallPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
-import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
-import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
@@ -29,9 +27,9 @@ interface IEntryPointNonces {
 }
 
 /// @dev What an account change the account pays for costs, where Slice's relayer sends it: one
-///      operation in Kernel's replayable mode (nonce bit 0x40), signed once for every chain by the
-///      main passkey (the root validator) or a device passkey (its permission: DevicePolicy and
-///      WebAuthnSigner), with fees, in `handleOps` from an EOA that is its beneficiary. EntryPoint
+///      operation of the root in Kernel's replayable mode (nonce bit 0x40), signed once for every
+///      chain by one of the root's owners (the passkey the account was created with, or one added
+///      since), with fees, in `handleOps` from an EOA that is its beneficiary. EntryPoint
 ///      charges the account `actualGasUsed` at `min(maxFeePerGas, basefee + maxPriorityFeePerGas)`
 ///      and repays the beneficiary as much.
 ///
@@ -44,17 +42,16 @@ interface IEntryPointNonces {
 ///      covers it. Without the precompile, Solady's `P256` asks its verifier contract, whose cost
 ///      varies with the signature: the most over several signatures is taken.
 contract AccountChangeGasTest is KernelV4Harness {
-    bytes4 private constant DEVICE_ID = 0xde71ce01;
-    /// @dev A device a removal takes off, beside the signing one.
-    bytes4 private constant REMOVED_ID = 0xde71ce02;
-    /// @dev A device a device's own change installs.
-    bytes4 private constant ADDED_ID = 0xde71ce03;
     bytes4 private constant RECOVERY_ID = 0x7ec0ae42;
     bytes4 private constant NEXT_RECOVERY_ID = 0x7ec0ae43;
+    /// @dev The passkey the account is created with.
     uint256 private constant ROOT_KEY = 0xA11CE;
-    uint256 private constant DEVICE_KEY = 0xDE71CE;
-    uint256 private constant REMOVED_KEY = 0xDE71CE02;
-    uint256 private constant ADDED_KEY = 0xDE71CE03;
+    /// @dev A passkey the account added as an owner of its root, which signs changes too.
+    uint256 private constant SECOND_KEY = 0x5EC0;
+    /// @dev An owner a removal takes off, beside the signing one.
+    uint256 private constant REMOVED_KEY = 0x2E30;
+    /// @dev A passkey a change adds.
+    uint256 private constant ADDED_KEY = 0xADDED;
     uint256 private constant NEW_ROOT_KEY = 0xB0B;
     uint48 private constant DELAY = 3 days;
     uint48 private constant EXPIRATION = 30 days;
@@ -65,8 +62,6 @@ contract AccountChangeGasTest is KernelV4Harness {
     uint256 private constant TIP = 0.01 gwei;
     /// @dev Slice's margin: the operation's priority fee is the tip and 15% of the expected price.
     uint256 private constant MARGIN_PERCENT = 15;
-    bool private constant ROOT = false;
-    bool private constant DEVICE = true;
 
     /// @dev The SDK's budgets (`sliceWalletAccountChangeGas`, copied from
     ///      packages/slicekit-wallet/src/rotation/estimate.ts).
@@ -83,8 +78,6 @@ contract AccountChangeGasTest is KernelV4Harness {
     uint256 private constant PRE_VERIFICATION_PER_BYTE = 20;
 
     WeightedValidator private rootValidator;
-    DevicePolicy private devicePolicy;
-    WebAuthnSigner private webAuthnSigner;
     ScopedCallPolicy private callPolicy;
     TimelockPolicy private timelock;
     WeightedSigner private guardians;
@@ -96,13 +89,12 @@ contract AccountChangeGasTest is KernelV4Harness {
     /// @dev The account the calls `_shape` and `_calls` build are for.
     address private changing;
 
-    /// @dev `account` holds its main passkey, two devices and a recovery method of 16 guardians,
-    ///      and 1 ETH to pay its own changes.
+    /// @dev `account` holds the passkey it was created with and a recovery method of 16 guardians,
+    ///      has added two more passkeys as owners of its root, and holds 1 ETH to pay its own
+    ///      changes.
     function setUp() public {
         _deployKernelV4();
         rootValidator = new WeightedValidator();
-        devicePolicy = new DevicePolicy();
-        webAuthnSigner = new WebAuthnSigner();
         callPolicy = new ScopedCallPolicy();
         timelock = new TimelockPolicy();
         guardians = new WeightedSigner();
@@ -112,26 +104,33 @@ contract AccountChangeGasTest is KernelV4Harness {
         vm.etch(SOLADY_P256_VERIFIER, SOLADY_P256_VERIFIER_CODE);
 
         packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
-        _push(_device(DEVICE_ID, DEVICE_KEY));
-        _push(_device(REMOVED_ID, REMOVED_KEY));
         _push(_recoveryMethod(RECOVERY_ID, MAX_GUARDIANS));
-        account = kernelFactory.deploy(packages, 0);
+        account = _deployAccount(0);
         changing = account;
-        vm.deal(account, 1 ether);
+    }
+
+    /// @dev The account at `index`, with the passkeys added since its creation and 1 ETH.
+    function _deployAccount(uint256 index) private returns (address deployed) {
+        deployed = kernelFactory.deploy(packages, index);
+        _addPasskeyOwner(address(rootValidator), deployed, SECOND_KEY);
+        _addPasskeyOwner(address(rootValidator), deployed, REMOVED_KEY);
+        vm.deal(deployed, 1 ether);
     }
 
     // ==================== The budgets ====================
 
-    /// @dev The passkey's signature, by either signer, on a change of ten calls (the most call
+    /// @dev The passkey's signature, by either owner, on a change of ten calls (the most call
     ///      data a change signs), with and without the precompile.
     function testVerificationGasIsWithinTheBudgets() public {
         bytes memory change = _shape(10);
         for (uint256 i = 0; i < 4; i++) {
-            bool device = i % 2 == 1;
+            bool added = i % 2 == 1;
             bool precompile = i < 2;
-            (uint256 verification,, uint256 used) = _limits(change, device, precompile);
+            (uint256 verification,, uint256 used) = _limits(change, added ? SECOND_KEY : ROOT_KEY, precompile);
             console2.log(
-                string.concat(device ? "device" : "root", precompile ? ", precompile" : ", solidity"),
+                string.concat(
+                    added ? "added passkey" : "creation's passkey", precompile ? ", precompile" : ", solidity"
+                ),
                 verification,
                 used
             );
@@ -143,14 +142,14 @@ contract AccountChangeGasTest is KernelV4Harness {
     ///      calls run under the budget.
     function testEachShapeRunsWithinItsCallGasBudget() public {
         for (uint256 count = 1; count <= 10; count++) {
-            (, uint256 call, uint256 used) = _limits(_shape(count), ROOT, true);
+            (, uint256 call, uint256 used) = _limits(_shape(count), ROOT_KEY, true);
             console2.log(count, call, used, _callGasBudget(count));
             assertLe(call, _callGasBudget(count));
             assertLe(_callGasBudget(count), RELAY_CALL_GAS_CAP);
         }
     }
 
-    /// @dev Each kind of call a change makes, alone in an operation the main passkey signs. A
+    /// @dev Each kind of call a change makes, alone in an operation the creation's passkey signs. A
     ///      recovery method's install is by far the heaviest, and grows with its guardians: with
     ///      16, it and the target's markers still fit the call gas the relay lets an operation
     ///      ask for.
@@ -159,16 +158,16 @@ contract AccountChangeGasTest is KernelV4Harness {
             "recovery install, 1 guardian",
             "recovery install, 16 guardians",
             "recovery uninstall (3 calls), 16 guardians",
-            "device uninstall (2 calls)",
+            "owner removal",
             "root rotation (2 calls)",
             "burn",
             "markers (2 calls)",
-            "device install"
+            "owner addition"
         ];
         uint256[8] memory costs;
         for (uint256 kind = 0; kind < names.length; kind++) {
             (address[] memory targets, bytes[] memory data) = _calls(kind, 1);
-            (, costs[kind],) = _limits(_batch(targets, data), ROOT, true);
+            (, costs[kind],) = _limits(_batch(targets, data), ROOT_KEY, true);
             console2.log(names[kind], costs[kind]);
         }
         assertLe(costs[1] + costs[6], RELAY_CALL_GAS_CAP);
@@ -181,15 +180,15 @@ contract AccountChangeGasTest is KernelV4Harness {
     ///      the relayer more than its transaction costs: the gas EntryPoint charges covers every gas
     ///      unit of the transaction, and the margin is what remains.
     function testTheBeneficiaryIsRepaidMoreThanItsTransactionCosts() public {
-        for (uint256 i = 0; i < 2; i++) {
-            bool device = i == 1;
+        uint256[2] memory keys = [ROOT_KEY, SECOND_KEY];
+        for (uint256 i = 0; i < keys.length; i++) {
             PackedUserOperation[] memory ops = new PackedUserOperation[](1);
-            ops[0] = _priced(account, _shape(8), device, 8);
+            ops[0] = _priced(account, _shape(8), keys[i], 8);
             uint256 snapshot = vm.snapshotState();
             (uint256 transactionGas, uint256 repaid, uint256 used) = _send(ops);
             vm.revertToState(snapshot);
             uint256 cost = transactionGas * (BASE_FEE + TIP);
-            console2.log(device ? "device" : "root", transactionGas, used, repaid);
+            console2.log(i == 1 ? "added passkey" : "creation's passkey", transactionGas, used, repaid);
             assertLe(transactionGas, used);
             assertGt(repaid, cost);
             // At least the margin on every gas unit the transaction spent.
@@ -207,10 +206,10 @@ contract AccountChangeGasTest is KernelV4Harness {
         uint256 alone;
         for (uint256 i = 0; i < counts.length; i++) {
             bytes memory change = _shape(counts[i]);
-            (uint256 verification, uint256 call,) = _limits(change, ROOT, true);
+            (uint256 verification, uint256 call,) = _limits(change, ROOT_KEY, true);
             // At the least limits nothing is left unused, so nothing is charged as a penalty.
             PackedUserOperation[] memory ops = new PackedUserOperation[](1);
-            ops[0] = _change(account, change, ROOT, verification, call);
+            ops[0] = _change(account, change, ROOT_KEY, verification, call);
             uint256 size = 32 + 9 * 32 + 4 * 32 + _padded(change.length) + _padded(ops[0].signature.length);
             uint256 snapshot = vm.snapshotState();
             (uint256 transactionGas,, uint256 used) = _send(ops);
@@ -221,15 +220,14 @@ contract AccountChangeGasTest is KernelV4Harness {
             if (counts[i] == 3) alone = unmeasured;
         }
         // Two operations in one batch: what the second adds.
-        address second = kernelFactory.deploy(packages, 1);
-        vm.deal(second, 1 ether);
+        address second = _deployAccount(1);
         bytes memory one = _shape(3);
-        (uint256 v, uint256 c,) = _limits(one, ROOT, true);
+        (uint256 v, uint256 c,) = _limits(one, ROOT_KEY, true);
         PackedUserOperation[] memory pair = new PackedUserOperation[](2);
-        pair[0] = _change(account, one, ROOT, v + 10_000, c + 10_000);
+        pair[0] = _change(account, one, ROOT_KEY, v + 10_000, c + 10_000);
         changing = second;
         bytes memory two = _shape(3);
-        pair[1] = _change(second, two, ROOT, v + 10_000, c + 10_000);
+        pair[1] = _change(second, two, ROOT_KEY, v + 10_000, c + 10_000);
         changing = account;
         (uint256 pairGas,, uint256 pairUsed) = _send(pair);
         console2.log("pair", pairGas - pairUsed, alone);
@@ -239,12 +237,11 @@ contract AccountChangeGasTest is KernelV4Harness {
 
     /// @dev Two accounts' changes in one `handleOps`: both run, and both repay the relayer.
     function testTwoAccountsChangesInOneBatchBothRunAndRepay() public {
-        address second = kernelFactory.deploy(packages, 1);
-        vm.deal(second, 1 ether);
+        address second = _deployAccount(1);
         PackedUserOperation[] memory ops = new PackedUserOperation[](2);
-        ops[0] = _priced(account, _shape(3), ROOT, 3);
+        ops[0] = _priced(account, _shape(3), ROOT_KEY, 3);
         changing = second;
-        ops[1] = _priced(second, _shape(3), DEVICE, 3);
+        ops[1] = _priced(second, _shape(3), SECOND_KEY, 3);
         uint256 balance = relayer.balance;
         vm.recordLogs();
         vm.prank(relayer, relayer);
@@ -267,12 +264,11 @@ contract AccountChangeGasTest is KernelV4Harness {
     ///      (`FailedOpWithRevert`: the root validator reverts on another passkey's approval);
     ///      without it, the rest is taken.
     function testAnInvalidOperationRevertsItsBatchAndTheRestRunsWithoutIt() public {
-        address second = kernelFactory.deploy(packages, 1);
-        vm.deal(second, 1 ether);
+        address second = _deployAccount(1);
         PackedUserOperation[] memory ops = new PackedUserOperation[](2);
-        ops[0] = _priced(account, _shape(3), ROOT, 3);
+        ops[0] = _priced(account, _shape(3), ROOT_KEY, 3);
         changing = second;
-        ops[1] = _priced(second, _shape(3), ROOT, 3);
+        ops[1] = _priced(second, _shape(3), ROOT_KEY, 3);
         // Another passkey's approval: the second account's root refuses it, and reverts.
         ops[1].signature =
             _passkeyRootSignature(address(rootValidator), ops[1], NEW_ROOT_KEY, keccak256("another root"));
@@ -294,7 +290,7 @@ contract AccountChangeGasTest is KernelV4Harness {
     ///      Verification gas left unused costs nothing.
     function testUnusedCallGasCostsATenthOfAllOfItPast40000() public {
         bytes memory change = _shape(2);
-        (uint256 verification, uint256 call, uint256 used) = _limits(change, ROOT, true);
+        (uint256 verification, uint256 call, uint256 used) = _limits(change, ROOT_KEY, true);
         // Nothing below the threshold.
         assertEq(_penalty(change, verification, call + 30_000, used), 0);
         // A tenth of every gas unit past it.
@@ -314,13 +310,13 @@ contract AccountChangeGasTest is KernelV4Harness {
         console2.log(low - call, first);
         assertGe(first, 4_000);
         assertLe(first, 4_100);
-        (,, uint256 roomier) = _try(_change(account, change, ROOT, verification + 500_000, call));
+        (,, uint256 roomier) = _try(_change(account, change, ROOT_KEY, verification + 500_000, call));
         assertEq(roomier, used);
     }
 
     /// @dev What `callGasLimit` adds to what EntryPoint charges, over `used` at the least limit.
     function _penalty(bytes memory change, uint256 verification, uint256 call, uint256 used) private returns (uint256) {
-        (,, uint256 charged) = _try(_change(account, change, ROOT, verification, call));
+        (,, uint256 charged) = _try(_change(account, change, ROOT_KEY, verification, call));
         return charged - used;
     }
 
@@ -334,8 +330,8 @@ contract AccountChangeGasTest is KernelV4Harness {
     }
 
     /// @dev The heaviest mix of calls a change of `count` calls makes:
-    ///      - 1: a device's own install of a passkey it adds;
-    ///      - 2: that install and the burn of the install key it took;
+    ///      - 1: a passkey added as an owner of the root;
+    ///      - 2: that addition and another owner's removal;
     ///      - 3 to 5: turning recovery on with 16 guardians (`MAX_GUARDIANS`) and the target's two
     ///        markers, and up to two burns of a stopped request;
     ///      - 6 to 10: changing recovery from 16 guardians to 4: the old method's three uninstalls,
@@ -346,6 +342,7 @@ contract AccountChangeGasTest is KernelV4Harness {
         uint256 next;
         if (count <= 2) {
             next = _append(targets, data, next, 7, 1);
+            if (count == 2) next = _append(targets, data, next, 3, 1);
         } else if (count <= 5) {
             next = _append(targets, data, next, 0, MAX_GUARDIANS);
         } else {
@@ -378,11 +375,11 @@ contract AccountChangeGasTest is KernelV4Harness {
     ///      1: a recovery method's install, of 16 guardians;
     ///      2: the uninstall of the account's recovery method (16 guardians): policies last to
     ///         first, then the signer;
-    ///      3: a device's uninstall;
+    ///      3: an owner's removal, the root validator's `removeOwner`;
     ///      4: the root's rotation, the root validator's `onUninstall` and `onInstall`;
     ///      5: a burn, EntryPoint's `incrementNonce` (`parameter` picks the key);
     ///      6: the target's two markers, the account's `setNonce`;
-    ///      7: a device passkey's install of another.
+    ///      7: an owner's addition, the root validator's `addOwner`.
     function _calls(uint256 kind, uint256 parameter)
         private
         view
@@ -399,7 +396,10 @@ contract AccountChangeGasTest is KernelV4Harness {
         } else if (kind == 2) {
             (targets, data) = _uninstalls(_recoveryMethod(RECOVERY_ID, MAX_GUARDIANS));
         } else if (kind == 3) {
-            (targets, data) = _uninstalls(_device(REMOVED_ID, REMOVED_KEY));
+            targets = new address[](1);
+            data = new bytes[](1);
+            (targets[0], data[0]) =
+            (address(rootValidator), abi.encodeCall(WeightedValidator.removeOwner, (_passkeyOwner(REMOVED_KEY))));
         } else if (kind == 4) {
             targets = new address[](2);
             data = new bytes[](2);
@@ -422,9 +422,8 @@ contract AccountChangeGasTest is KernelV4Harness {
         } else {
             targets = new address[](1);
             data = new bytes[](1);
-            targets[0] = changing;
-            data[0] =
-                abi.encodeWithSignature("installModule((uint256,address,bytes,bytes)[])", _device(ADDED_ID, ADDED_KEY));
+            (targets[0], data[0]) =
+            (address(rootValidator), abi.encodeCall(WeightedValidator.addOwner, (_passkeyOwner(ADDED_KEY), 1)));
         }
     }
 
@@ -445,12 +444,6 @@ contract AccountChangeGasTest is KernelV4Harness {
                 (install.moduleType, install.module, abi.encode(install.moduleData, install.internalData))
             );
         }
-    }
-
-    function _device(bytes4 id, uint256 key) private view returns (KernelInstall[] memory installs) {
-        installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(id, address(devicePolicy), "");
-        installs[1] = _signerInstall(id, address(webAuthnSigner), _webAuthnInstallData(key));
     }
 
     /// @dev Slice's recovery method, as the wallet SDK builds it: ScopedCallPolicy admitting
@@ -487,40 +480,33 @@ contract AccountChangeGasTest is KernelV4Harness {
 
     // ==================== Operations ====================
 
-    /// @dev `callData` as `sender`'s change, at the root's or the device's next replayable nonce,
-    ///      with the given limits and no `preVerificationGas`, at Slice's price.
-    function _change(address sender, bytes memory callData, bool device, uint256 verification, uint256 call)
+    /// @dev `callData` as `sender`'s change, at the root's next replayable nonce and signed by
+    ///      `key`'s passkey, with the given limits and no `preVerificationGas`, at Slice's price.
+    function _change(address sender, bytes memory callData, uint256 key, uint256 verification, uint256 call)
         private
         view
         returns (PackedUserOperation memory op)
     {
-        uint256 nonce = device ? _permissionNonce(DEVICE_ID, 0, true) : _rootNonce(0, true);
-        op = _op(sender, ENTRY_POINT.getNonce(sender, uint192(nonce >> 64)), "", callData);
+        op = _op(sender, ENTRY_POINT.getNonce(sender, uint192(_rootNonce(0, true) >> 64)), "", callData);
         op.accountGasLimits = bytes32(verification << 128 | call);
         op.preVerificationGas = 0;
         uint256 priority = TIP + (BASE_FEE + TIP) * MARGIN_PERCENT / 100;
         op = _withFees(op, uint128(priority), uint128(2 * BASE_FEE + priority));
-        _sign(op, device);
-    }
-
-    function _sign(PackedUserOperation memory op, bool device) private view {
-        op.signature = device
-            ? _permissionSignature(1, _webAuthnSignature(DEVICE_KEY, _signingHash(op)))
-            : _passkeyRootSignature(address(rootValidator), op, ROOT_KEY);
+        op.signature = _passkeyRootSignature(address(rootValidator), op, key);
     }
 
     /// @dev A change of `count` calls as Slice ID signs it on a chain with the precompile: the
     ///      budgets, and `preVerificationGas` from its fixed part and the operation's bytes.
-    function _priced(address sender, bytes memory callData, bool device, uint256 count)
+    function _priced(address sender, bytes memory callData, uint256 key, uint256 count)
         private
         view
         returns (PackedUserOperation memory op)
     {
-        op = _change(sender, callData, device, VERIFICATION_PRECOMPILE, _callGasBudget(count));
+        op = _change(sender, callData, key, VERIFICATION_PRECOMPILE, _callGasBudget(count));
         // The operation's bytes in `handleOps`, with a signature of its size.
         uint256 size = 32 + 9 * 32 + 4 * 32 + _padded(callData.length) + _padded(op.signature.length);
         op.preVerificationGas = PRE_VERIFICATION_FIXED + PRE_VERIFICATION_PER_BYTE * size;
-        _sign(op, device);
+        op.signature = _passkeyRootSignature(address(rootValidator), op, key);
     }
 
     function _padded(uint256 length) private pure returns (uint256) {
@@ -592,7 +578,7 @@ contract AccountChangeGasTest is KernelV4Harness {
     /// @dev The least verification gas that validates `callData` (the most over several
     ///      signatures without the precompile), the least call gas under which its calls run, and
     ///      EntryPoint's `actualGasUsed` at those limits.
-    function _limits(bytes memory callData, bool device, bool precompile)
+    function _limits(bytes memory callData, uint256 key, bool precompile)
         private
         returns (uint256 verification, uint256 call, uint256 used)
     {
@@ -604,7 +590,7 @@ contract AccountChangeGasTest is KernelV4Harness {
             while (low < high) {
                 uint256 middle = (low + high) / 2;
                 // Another call gas limit is another hash, so another signature.
-                (bool taken,,) = _try(_change(account, callData, device, middle, 3_000_000 - sample));
+                (bool taken,,) = _try(_change(account, callData, key, middle, 3_000_000 - sample));
                 if (taken) high = middle;
                 else low = middle + 1;
             }
@@ -616,13 +602,13 @@ contract AccountChangeGasTest is KernelV4Harness {
         uint256 highCall = 3_000_000;
         while (lowCall < highCall) {
             uint256 middle = (lowCall + highCall) / 2;
-            (bool taken, bool ran,) = _try(_change(account, callData, device, validating, middle));
+            (bool taken, bool ran,) = _try(_change(account, callData, key, validating, middle));
             require(taken, "validation failed at its own limit");
             if (ran) highCall = middle;
             else lowCall = middle + 1;
         }
         call = lowCall;
-        (,, used) = _try(_change(account, callData, device, validating, call));
+        (,, used) = _try(_change(account, callData, key, validating, call));
         precompiled = true;
     }
 }

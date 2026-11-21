@@ -41,7 +41,6 @@ const indexedWalletContractNames = [
   "timelockPolicy",
   "weightedValidator",
   "weightedSigner",
-  "devicePolicy",
   "scopedCallPolicy",
   "domainSignaturePolicy",
   "grantSignaturePolicy",

@@ -7,16 +7,15 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {Erc6492BootstrapFactory, KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
-import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
-import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
-import {IKernelV4Modules} from "../AppGrant/AppGrantFixture.sol";
+import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {CallRecorder} from "../utils/KernelV4Harness.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {ViemVerificationBytecode} from "../utils/ViemVerificationBytecode.sol";
 import {IWeightedMessageAccount, WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
 
 contract WeightedOwnersKernelTest is WeightedOwnersFixture {
-    WebAuthnSigner private device;
+    /// @dev The policy of the permissions the root approves here: it passes every operation.
+    address private policy;
     CallRecorder private recorder;
     KernelInstall[] private packages;
     address private account;
@@ -24,15 +23,15 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
     function setUp() public {
         _deployKernelV4();
         _owners();
-        device = new WebAuthnSigner();
+        policy = address(new DenySignaturePolicy());
         recorder = new CallRecorder();
         packages.push(_rootInstall(address(validator), _config(BOB, 1)));
-        packages.push(_policyInstall(PERMISSION, address(new DevicePolicy()), ""));
-        packages.push(_signerInstall(PERMISSION, address(device), _webAuthnInstallData(CAROL)));
         account = _accountAddress(packages, 0);
     }
 
-    function testMainPasskeyCreatesAccountAndDeviceStillExecutes() public {
+    /// @dev The passkey creates the account; a second passkey it adds signs as an owner of the root
+    ///      under the creation's install hash.
+    function testThePasskeyCreatesTheAccountAndAPasskeyItAddsSignsAsTheRoot() public {
         PackedUserOperation memory op = _op(account, 0, _initCode(packages, 0), _record());
         op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
         _submit(op);
@@ -42,8 +41,23 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         assertEq(total, 1);
         assertEq(threshold, 1);
         assertEq(first, _owner(BOB, 1));
-        op = _op(account, _permissionNonce(PERMISSION, 0, false), "", _record());
-        op.signature = _permissionSignature(1, _webAuthnSignature(CAROL, _signingHash(op)));
+
+        op = _op(
+            account,
+            1,
+            "",
+            _single(address(validator), 0, abi.encodeCall(WeightedValidator.addOwner, (_owner(CAROL, 1), 1)))
+        );
+        op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
+        _submit(op);
+        (total, threshold, first) = validator.weightedStorage(account);
+        assertEq(total, 2);
+        assertEq(threshold, 1);
+        assertEq(first, _owner(CAROL, 1));
+        assertEq(validator.installHash(account), _configHash(BOB, 1));
+
+        op = _op(account, 2, "", _record());
+        op.signature = _rootSignature(op, CAROL, 1, _configHash(BOB, 1));
         _submit(op);
         assertEq(recorder.callCount(), 2);
     }
@@ -70,42 +84,10 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         }
     }
 
-    function testTwoFactorRequiresTwoOwnersAndRemovesDeviceBypass() public {
+    function testTwoFactorRequiresTwoOwners() public {
         kernelFactory.deploy(packages, 0);
-        address[] memory targets = new address[](4);
-        targets[0] = address(validator);
-        targets[1] = address(validator);
-        targets[2] = account;
-        targets[3] = account;
-        bytes[] memory calls = new bytes[](4);
-        calls[0] = abi.encodeCall(WeightedValidator.onUninstall, (""));
-        calls[1] = abi.encodeCall(WeightedValidator.onInstall, (_mixedConfig(2)));
-        calls[2] = abi.encodeCall(
-            IKernelV4Modules.uninstallModule,
-            (5, packages[1].module, abi.encode(bytes.concat(ID), abi.encodePacked(PERMISSION)))
-        );
-        calls[3] = abi.encodeCall(
-            IKernelV4Modules.uninstallModule,
-            (6, address(device), abi.encode(bytes.concat(ID), abi.encodePacked(PERMISSION)))
-        );
-        PackedUserOperation memory op = _op(account, 0, "", _batch(targets, calls));
+        PackedUserOperation memory op = _op(account, 0, "", _rotation(_mixedConfig(2)));
         op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
-        _submit(op);
-        assertFalse(
-            IKernelV4Modules(account).validationInfo(bytes21(abi.encodePacked(bytes1(0x02), PERMISSION))).installed
-        );
-        op = _op(account, _permissionNonce(PERMISSION, 0, false), "", _record());
-        op.signature = _permissionSignature(1, _webAuthnSignature(CAROL, _signingHash(op)));
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                IEntryPoint.FailedOpWithRevert.selector,
-                0,
-                "AA23 reverted",
-                abi.encodeWithSelector(
-                    IKernelV4Modules.InvalidVid.selector, bytes21(abi.encodePacked(bytes1(0x02), PERMISSION))
-                )
-            )
-        );
         _submit(op);
 
         op = _op(account, 1, "", _record());
@@ -125,13 +107,13 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         assertEq(recorder.callCount(), 1);
     }
 
-    /// @dev The main passkey's approval of a device permission, signed before 2FA and never handed in,
-    ///      cannot be completed by the device once both are owners at threshold 2.
+    /// @dev The passkey's approval of a permission's install, signed before 2FA and never handed in,
+    ///      cannot be completed by the second owner once both are owners at threshold 2.
     function testPreTwoFactorInstallApprovalCannotBeCompletedByOneFactor() public {
         kernelFactory.deploy(packages, 0);
         bytes4 second = 0xa1100002;
         KernelInstall[] memory installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(second, packages[1].module, "");
+        installs[0] = _policyInstall(second, policy, "");
         installs[1] = _signerInstall(second, address(signer), _config(CAROL, 2));
         uint256 installNonce = uint256(0xD3) << 64;
         bytes32 digest = _installDigest(account, installNonce, installs);
@@ -143,20 +125,18 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         _submit(op);
         assertEq(validator.configurationHash(account), keccak256(twoFactor));
 
-        bytes memory deviceNow = _approval(CAROL, 2, _rootMessage(digest, keccak256(twoFactor)));
+        bytes memory carolNow = _approval(CAROL, 2, _rootMessage(digest, keccak256(twoFactor)));
         bool bobFirst = _owner(BOB, 1) < _owner(CAROL, 2);
         assertFalse(
             _handIn(
                 installNonce,
                 installs,
-                bobFirst ? bytes.concat(beforeTwoFactor, deviceNow) : bytes.concat(deviceNow, beforeTwoFactor)
+                bobFirst ? bytes.concat(beforeTwoFactor, carolNow) : bytes.concat(carolNow, beforeTwoFactor)
             )
         );
         bytes memory bobNow = _approval(BOB, 1, _rootMessage(digest, keccak256(twoFactor)));
         assertTrue(
-            _handIn(
-                installNonce, installs, bobFirst ? bytes.concat(bobNow, deviceNow) : bytes.concat(deviceNow, bobNow)
-            )
+            _handIn(installNonce, installs, bobFirst ? bytes.concat(bobNow, carolNow) : bytes.concat(carolNow, bobNow))
         );
     }
 
@@ -179,7 +159,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         unsent.signature = _rootSignature(unsent, BOB, 1, first);
         bytes4 second = 0xa1100002;
         KernelInstall[] memory installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(second, packages[1].module, "");
+        installs[0] = _policyInstall(second, policy, "");
         installs[1] = _signerInstall(second, address(signer), _config(ALICE, 0));
         uint256 installNonce = uint256(0xD3) << 64;
         bytes memory unused = _approval(BOB, 1, _rootMessage(_installDigest(account, installNonce, installs), first));
@@ -222,7 +202,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         kernelFactory.deploy(packages, 0);
         bytes4 second = 0xa1100002;
         KernelInstall[] memory installs = new KernelInstall[](2);
-        installs[0] = _policyInstall(second, packages[1].module, "");
+        installs[0] = _policyInstall(second, policy, "");
         installs[1] = _signerInstall(second, address(signer), _threeKeys());
         PackedUserOperation memory op =
             _op(account, ENABLE_MODE << 248 | _permissionNonce(second, 0, false), "", _record());

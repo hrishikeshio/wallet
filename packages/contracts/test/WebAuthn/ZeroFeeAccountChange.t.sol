@@ -8,8 +8,6 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {ScopedCallPolicy, ParamRule, Permission} from "../../src/policies/ScopedCallPolicy.sol";
 import {CallType} from "../../src/kernel-v3/src/types/Types.sol";
-import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
-import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
@@ -21,30 +19,28 @@ import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
 ///      passkeys, through Kernel v4 (c960b42) and EntryPoint v0.9 `handleOps`. The change is the
 ///      stop of a recovery request: EntryPoint's `incrementNonce` twice on the request's key and,
 ///      where the request's proposal is pending, TimelockPolicy's `cancelProposal` before them.
-///      It is one operation in Kernel's replayable mode (nonce bit 0x40) with a zero fee, of the
-///      root passkey or of a device passkey's permission (DevicePolicy and WebAuthnSigner), and an
-///      EOA that holds none of the account's keys sends it and pays for the transaction, as
-///      recovery operations already are (TimelockPolicyKernel.t.sol). The account holds no ETH
-///      and no EntryPoint deposit, and the block has a base fee.
+///      It is one operation of the root in Kernel's replayable mode (nonce bit 0x40) with a zero
+///      fee, signed by either of the root's owners: the passkey the account was created with, or
+///      one added since (`WeightedValidator.addOwner`). An EOA that holds none of the account's
+///      keys sends it and pays for the transaction, as recovery operations already are
+///      (TimelockPolicyKernel.t.sol). The account holds no ETH and no EntryPoint deposit, and the
+///      block has a base fee.
 contract ZeroFeeAccountChangeTest is KernelV4Harness {
-    bytes4 private constant DEVICE_ID = 0xde71ce01;
     bytes4 private constant RECOVERY_ID = 0x7ec0ae42;
     /// @dev The request's own nonce key under the recovery permission, 1 to 65,535.
     uint16 private constant REQUEST_KEY = 1;
     uint48 private constant DELAY = 3 days;
     uint48 private constant EXPIRATION = 30 days;
+    /// @dev The passkey the account is created with.
     uint256 private constant ROOT_KEY = 0xA11CE;
-    uint256 private constant DEVICE_KEY = 0xDE71CE;
+    /// @dev A passkey the account adds as an owner of its root.
+    uint256 private constant ADDED_KEY = 0xADDED;
     uint256 private constant NEW_ROOT_KEY = 0xB0B;
     uint256 private constant GUARDIAN_KEY = 0xC0FFEE;
     uint256 private constant RECOVERY_POLICIES = 2;
     uint256 private constant BASE_FEE = 30 gwei;
-    bool private constant ROOT = false;
-    bool private constant DEVICE = true;
 
     WeightedValidator private rootValidator;
-    DevicePolicy private devicePolicy;
-    WebAuthnSigner private webAuthnSigner;
     ScopedCallPolicy private callPolicy;
     TimelockPolicy private timelock;
     WeightedSigner private guardians;
@@ -57,8 +53,6 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     function setUp() public {
         _deployKernelV4();
         rootValidator = new WeightedValidator();
-        devicePolicy = new DevicePolicy();
-        webAuthnSigner = new WebAuthnSigner();
         callPolicy = new ScopedCallPolicy();
         timelock = new TimelockPolicy();
         guardians = new WeightedSigner();
@@ -67,8 +61,6 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
         vm.fee(BASE_FEE);
 
         packages.push(_rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY)));
-        packages.push(_policyInstall(DEVICE_ID, address(devicePolicy), ""));
-        packages.push(_signerInstall(DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(DEVICE_KEY)));
         KernelInstall[] memory method = _recoveryMethod();
         for (uint256 i = 0; i < method.length; i++) {
             packages.push(method[i]);
@@ -80,24 +72,25 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
         _submit(propose);
         recovering = account;
         account = kernelFactory.deploy(packages, 0);
+        _addPasskeyOwner(address(rootValidator), account, ADDED_KEY);
     }
 
     // ==================== A stranger's handleOps ====================
 
-    function testAZeroFeeStopSignedByTheRootPasskeyRunsFromAStrangersHandleOps() public {
-        _assertAZeroFeeStopRuns(ROOT);
+    function testAZeroFeeStopSignedByTheCreationsPasskeyRunsFromAStrangersHandleOps() public {
+        _assertAZeroFeeStopRuns(ROOT_KEY);
     }
 
-    /// @dev The device passkey's permission is granted Kernel's `execute`, the stop's selector.
-    function testAZeroFeeStopSignedByADevicePasskeyRunsFromAStrangersHandleOps() public {
-        _assertAZeroFeeStopRuns(DEVICE);
+    /// @dev The added passkey signs as an owner of the root, under the creation's install hash.
+    function testAZeroFeeStopSignedByAnAddedPasskeyRunsFromAStrangersHandleOps() public {
+        _assertAZeroFeeStopRuns(ADDED_KEY);
     }
 
     /// @dev EntryPoint v0.9 takes `handleOps` only from the transaction's origin, and only while
     ///      that account has no code. An EOA that delegates (EIP-7702) holds its 23-byte
     ///      designation as code, and is refused like a contract.
     function testAnEoaWithEip7702CodeCannotSendAZeroFeeStop() public {
-        PackedUserOperation memory stop = _stop(ROOT, true, _burns());
+        PackedUserOperation memory stop = _stop(ROOT_KEY, true, _burns());
         vm.etch(relayer, abi.encodePacked(hex"ef0100", makeAddr("delegate")));
 
         vm.expectRevert(bytes4(keccak256("Reentrancy()")));
@@ -109,7 +102,7 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     /// @dev Signed once, on no chain in particular: Kernel checks its chain-agnostic hash, so the
     ///      same bytes run wherever the account stands at their nonce.
     function testTheSameSignedZeroFeeStopRunsOnEveryChain() public {
-        PackedUserOperation[2] memory stops = [_stop(ROOT, true, _burns()), _stop(DEVICE, true, _burns())];
+        PackedUserOperation[2] memory stops = [_stop(ROOT_KEY, true, _burns()), _stop(ADDED_KEY, true, _burns())];
         uint256 initial = vm.snapshotState();
 
         uint64[3] memory chains = [uint64(1), 8453, 10];
@@ -129,7 +122,7 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     ///      anywhere else the passkey's assertion is over another challenge.
     function testAChainBoundZeroFeeStopRunsOnlyOnItsChain() public {
         vm.chainId(8453);
-        PackedUserOperation[2] memory stops = [_stop(ROOT, false, _burns()), _stop(DEVICE, false, _burns())];
+        PackedUserOperation[2] memory stops = [_stop(ROOT_KEY, false, _burns()), _stop(ADDED_KEY, false, _burns())];
         uint256 initial = vm.snapshotState();
 
         for (uint256 i = 0; i < stops.length; i++) {
@@ -149,8 +142,8 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     // ==================== What the stop ends ====================
 
     /// @dev The request's proposal is pending, and left alone its execution rotates the root once
-    ///      the delay has passed. The stop cancels the proposal and moves the request's key from
-    ///      1 to 3, past both of the request's nonces.
+    ///      the delay has passed, leaving the recovered passkey its only owner. The stop cancels the
+    ///      proposal and moves the request's key from 1 to 3, past both of the request's nonces.
     function testAZeroFeeStopLeavesAPendingRecoverysExecutionRefusedAfterTheDelay() public {
         (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery();
         _submit(propose);
@@ -159,10 +152,10 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
 
         vm.warp(block.timestamp + DELAY + 1);
         _submit(execute);
-        assertTrue(_rootIs(NEW_ROOT_KEY));
+        assertTrue(_rootIsPasskey(address(rootValidator), account, NEW_ROOT_KEY));
         vm.revertToState(pending);
 
-        (bool ran, uint256 charged) = _relay(_stop(ROOT, true, _cancelAndBurns(execute)));
+        (bool ran, uint256 charged) = _relay(_stop(ROOT_KEY, true, _cancelAndBurns(execute)));
         assertTrue(ran);
         assertEq(charged, 0);
         assertEq(_sequence(_requestKey()), 3);
@@ -171,16 +164,16 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
         vm.warp(block.timestamp + DELAY + 1);
         _assertRefused(execute);
         _assertRefused(propose);
-        assertTrue(_rootIs(ROOT_KEY));
+        assertTrue(_rootUnchanged());
     }
 
-    /// @dev The burns alone end the request wherever it stands, here signed by the device passkey.
+    /// @dev The burns alone end the request wherever it stands, here signed by the added passkey.
     ///      A chain its proposal never reached ends at 2 and takes neither operation. A chain
     ///      where it is pending ends at 3: TimelockPolicy still holds the proposal, and EntryPoint
     ///      refuses its execution's nonce.
     function testAZeroFeeStopThatOnlyBurnsTheKeyRefusesTheRequestWhereverItStands() public {
         (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery();
-        PackedUserOperation memory stop = _stop(DEVICE, true, _burns());
+        PackedUserOperation memory stop = _stop(ADDED_KEY, true, _burns());
         uint256 initial = vm.snapshotState();
 
         (bool ran,) = _relay(stop);
@@ -198,7 +191,7 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
         assertEq(uint256(_proposalStatus(execute)), uint256(TimelockPolicy.ProposalStatus.Pending));
         vm.warp(block.timestamp + DELAY + 1);
         _assertRefused(execute);
-        assertTrue(_rootIs(ROOT_KEY));
+        assertTrue(_rootUnchanged());
     }
 
     /// @dev A stop that also cancels serves only a chain where the proposal is pending. Anywhere
@@ -207,7 +200,7 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     ///      is spent, and the request's key has not moved. `UserOperationEvent` alone says so.
     function testAZeroFeeStopThatCancelsWhereNoProposalIsPendingBurnsNothing() public {
         (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery();
-        PackedUserOperation memory stop = _stop(ROOT, true, _cancelAndBurns(execute));
+        PackedUserOperation memory stop = _stop(ROOT_KEY, true, _cancelAndBurns(execute));
 
         (bool ran, uint256 charged) = _relay(stop);
 
@@ -222,16 +215,15 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     // ==================== ERC-7562 ====================
 
     /// @dev A relayer's own `handleOps` passes no bundler. Were the stop sent through one, the
-    ///      modules that validate it keep to the rules: the root validator and the device's signer
-    ///      read the passkey from storage associated with the account, DevicePolicy touches none,
-    ///      and none writes or reads the environment.
+    ///      root validator that validates it keeps to the rules, whichever owner signed: it reads
+    ///      the signer's weight from storage associated with the account, and neither writes nor
+    ///      reads the environment.
     function testTheModulesThatValidateAZeroFeeStopStayInAssociatedStorage() public {
-        Vm.DebugStep[] memory steps = _traceValidation(_stop(ROOT, true, _burns()));
-        assertGt(_assertFollowsTheRules(steps, address(rootValidator)).reads, 0);
-
-        steps = _traceValidation(_stop(DEVICE, true, _burns()));
-        assertGt(_assertFollowsTheRules(steps, address(webAuthnSigner)).reads, 0);
-        assertEq(_assertFollowsTheRules(steps, address(devicePolicy)).reads, 0);
+        uint256[2] memory keys = [ROOT_KEY, ADDED_KEY];
+        for (uint256 i = 0; i < keys.length; i++) {
+            Vm.DebugStep[] memory steps = _traceValidation(_stop(keys[i], true, _burns()));
+            assertGt(_assertFollowsTheRules(steps, address(rootValidator)).reads, 0);
+        }
     }
 
     /// @dev Kernel itself breaks one rule in replayable mode. To build the chain-agnostic hash it
@@ -242,13 +234,13 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     ///      chain-bound one does not. A bundler that holds to OP-054 refuses it, and a relayer's
     ///      own `handleOps` is held to no such rule.
     function testKernelCallsEntryPointToValidateAReplayableOperation() public {
-        bool[2] memory authorities = [ROOT, DEVICE];
-        for (uint256 i = 0; i < authorities.length; i++) {
-            bytes4[] memory calls = this.entryPointCalls(_stop(authorities[i], true, _burns()));
+        uint256[2] memory keys = [ROOT_KEY, ADDED_KEY];
+        for (uint256 i = 0; i < keys.length; i++) {
+            bytes4[] memory calls = this.entryPointCalls(_stop(keys[i], true, _burns()));
             assertEq(calls.length, 1);
             assertEq(calls[0], bytes4(keccak256("eip712Domain()")));
 
-            assertEq(this.entryPointCalls(_stop(authorities[i], false, _burns())).length, 0);
+            assertEq(this.entryPointCalls(_stop(keys[i], false, _burns())).length, 0);
         }
         (PackedUserOperation memory propose,) = _recovery();
         assertEq(this.entryPointCalls(propose).length, 1);
@@ -263,10 +255,10 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
     // ==================== Helpers ====================
 
     /// @dev The stop runs from the relayer's `handleOps`: the request's key moves by two and the
-    ///      passkey's by one. The account paid nothing, and EntryPoint paid the relayer nothing:
-    ///      the transaction is the relayer's own cost.
-    function _assertAZeroFeeStopRuns(bool device) private {
-        PackedUserOperation memory stop = _stop(device, true, _burns());
+    ///      root's by one. The account paid nothing, and EntryPoint paid the relayer nothing: the
+    ///      transaction is the relayer's own cost.
+    function _assertAZeroFeeStopRuns(uint256 key) private {
+        PackedUserOperation memory stop = _stop(key, true, _burns());
         assertEq(stop.gasFees, bytes32(0));
         assertEq(stop.paymasterAndData.length, 0);
         assertEq(block.basefee, BASE_FEE);
@@ -347,34 +339,21 @@ contract ZeroFeeAccountChangeTest is KernelV4Harness {
         return _batch(targets, data);
     }
 
-    /// @dev The stop as one of the account's passkeys signs it: the root's at the root's first
-    ///      nonce, or the device's at its permission's. `_op` leaves the fees at zero.
-    function _stop(bool device, bool replayable, bytes memory calls)
+    /// @dev The stop as one of the root's owners signs it, `key`'s passkey, at the root's first
+    ///      nonce. `_op` leaves the fees at zero.
+    function _stop(uint256 key, bool replayable, bytes memory calls)
         private
         view
         returns (PackedUserOperation memory op)
     {
-        op = _unsignedStop(device, replayable, calls);
-        _sign(op, device);
+        op = _op(account, _rootNonce(0, replayable), "", calls);
+        op.signature = _passkeyRootSignature(address(rootValidator), op, key);
     }
 
-    function _unsignedStop(bool device, bool replayable, bytes memory calls)
-        private
-        view
-        returns (PackedUserOperation memory)
-    {
-        uint256 nonce = device ? _permissionNonce(DEVICE_ID, 0, replayable) : _rootNonce(0, replayable);
-        return _op(account, nonce, "", calls);
-    }
-
-    function _sign(PackedUserOperation memory op, bool device) private view {
-        op.signature = device
-            ? _permissionSignature(1, _webAuthnSignature(DEVICE_KEY, _signingHash(op)))
-            : _passkeyRootSignature(address(rootValidator), op, ROOT_KEY);
-    }
-
-    function _rootIs(uint256 key) private view returns (bool) {
-        return _rootIsPasskey(address(rootValidator), account, key);
+    /// @dev Both passkeys are still the root's owners: no recovery ran.
+    function _rootUnchanged() private view returns (bool) {
+        return _rootHoldsPasskey(address(rootValidator), account, ROOT_KEY)
+            && _rootHoldsPasskey(address(rootValidator), account, ADDED_KEY);
     }
 
     // ==================== Recovery ====================

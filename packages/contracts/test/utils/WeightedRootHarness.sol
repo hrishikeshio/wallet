@@ -6,6 +6,7 @@ import {Base64} from "solady/utils/Base64.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
 interface IWeightedRoot {
+    function addOwner(address owner, uint24 weight) external;
     function installHash(address account) external view returns (bytes32);
     function owners(address owner, address account)
         external
@@ -79,6 +80,20 @@ abstract contract WeightedRootHarness is Test {
         (uint24 weight,,) = IWeightedRoot(root).owners(_passkeyOwner(key), account);
         (uint24 totalWeight,,) = IWeightedRoot(root).weightedStorage(account);
         return weight != 0 && weight == totalWeight;
+    }
+
+    /// @dev Whether `key`'s passkey is one of the root's owners.
+    function _rootHoldsPasskey(address root, address account, uint256 key) internal view returns (bool) {
+        (uint24 weight,,) = IWeightedRoot(root).owners(_passkeyOwner(key), account);
+        return weight != 0;
+    }
+
+    /// @dev Adds `key`'s passkey to `account`'s root at weight 1, as the account's own call to the
+    ///      validator: a passkey added after the account's creation. The install hash, which
+    ///      every owner's approvals sign, stays the creation's.
+    function _addPasskeyOwner(address root, address account, uint256 key) internal {
+        vm.prank(account);
+        IWeightedRoot(root).addOwner(_passkeyOwner(key), 1);
     }
 
     function _passkeyRootSignature(address root, PackedUserOperation memory op, uint256 privateKey)

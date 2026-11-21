@@ -4,7 +4,6 @@ pragma solidity ^0.8.30;
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
-import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {WebAuthnSigner} from "../../src/kernel-7579-plugins/src/signers/WebAuthnSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {ScopedCallPolicy, ParamCondition, ParamRule, Permission, Status} from "../../src/policies/ScopedCallPolicy.sol";
@@ -59,10 +58,10 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
     /// @dev The same grant without DenySignaturePolicy.
     bytes4 private constant UNGUARDED_ID = 0xa9910002;
     bytes4 private constant LATER_ID = 0xa9910003;
-    bytes4 private constant DEVICE_ID = 0xde71ce01;
     uint256 private constant ROOT_KEY = 0xA11CE;
+    /// @dev A passkey added to the account's root after its creation.
+    uint256 private constant SECOND_KEY = 0xB0B;
     uint256 private constant SESSION_KEY = 0x5E5510;
-    uint256 private constant DEVICE_KEY = 0xDE71CE;
     uint256 private constant GRANT_POLICIES = 4;
     uint48 private constant INTERVAL = 1 minutes;
     uint48 private constant COUNT = 10;
@@ -78,10 +77,10 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
     TimestampPolicy private timestampPolicy;
     RateLimitPolicy private rateLimitPolicy;
     DenySignaturePolicy private denySignaturePolicy;
-    DevicePolicy private devicePolicy;
     WebAuthnSigner private webAuthnSigner;
     CallRecorder private recorder;
-    /// @dev Holds the grant, the same grant without DenySignaturePolicy, and a device passkey.
+    /// @dev Holds the grant, the same grant without DenySignaturePolicy, and two passkeys as the
+    ///      root's owners.
     address private account;
     /// @dev Holds its root passkey only.
     address private fresh;
@@ -95,7 +94,6 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
         callPolicy = new ScopedCallPolicy();
         timestampPolicy = new TimestampPolicy();
         rateLimitPolicy = new RateLimitPolicy();
-        devicePolicy = new DevicePolicy();
         webAuthnSigner = new WebAuthnSigner();
         recorder = new CallRecorder();
         // As DeploySliceWalletContracts and the local seed deploy it.
@@ -111,7 +109,7 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
 
         KernelInstall[] memory grant = _grant(APP_ID, true);
         KernelInstall[] memory unguarded = _grant(UNGUARDED_ID, false);
-        KernelInstall[] memory packages = new KernelInstall[](1 + grant.length + unguarded.length + 2);
+        KernelInstall[] memory packages = new KernelInstall[](1 + grant.length + unguarded.length);
         packages[0] = _rootInstall(address(rootValidator), _passkeyRootData(ROOT_KEY));
         for (uint256 i = 0; i < grant.length; i++) {
             packages[1 + i] = grant[i];
@@ -119,10 +117,8 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
         for (uint256 i = 0; i < unguarded.length; i++) {
             packages[1 + grant.length + i] = unguarded[i];
         }
-        packages[packages.length - 2] = _policyInstall(DEVICE_ID, address(devicePolicy), "");
-        packages[packages.length - 1] =
-            _signerInstall(DEVICE_ID, address(webAuthnSigner), _webAuthnInstallData(DEVICE_KEY));
         account = kernelFactory.deploy(packages, 0);
+        _addPasskeyOwner(address(rootValidator), account, SECOND_KEY);
 
         KernelInstall[] memory rootOnly = new KernelInstall[](1);
         rootOnly[0] = packages[0];
@@ -247,13 +243,6 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
             _ask(account, message, abi.encodePacked(bytes1(0x01), address(rootValidator), assertion), false),
             ERC1271_INVALID
         );
-        // As the device passkey's permission.
-        assertEq(
-            _ask(
-                account, message, abi.encodePacked(bytes1(0x02), DEVICE_ID, _permissionSignature(1, assertion)), false
-            ),
-            ERC1271_INVALID
-        );
         // Its signer module is no validator of the account.
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -265,27 +254,16 @@ contract DenySignaturePolicyKernelTest is KernelV4Harness {
             .isValidSignature(message.hash, abi.encodePacked(bytes1(0x01), address(webAuthnSigner), assertion));
     }
 
-    function testTheRootPasskeyStillSignsInEveryForm() public view {
+    /// @dev Each of the root's passkeys, the creation's and the one added since, signs as before.
+    function testEachRootPasskeyStillSignsInEveryForm() public view {
         for (uint256 form = 0; form < 3; form++) {
             Message memory message = _message(account, Form(form));
             for (uint256 wrapped = 0; wrapped < 2; wrapped++) {
                 assertEq(_ask(account, message, _throughRoot(ROOT_KEY, message.digest), wrapped == 1), ERC1271_MAGIC);
+                assertEq(_ask(account, message, _throughRoot(SECOND_KEY, message.digest), wrapped == 1), ERC1271_MAGIC);
                 // The grant's key is not the root's.
                 assertEq(
                     _ask(account, message, _throughRoot(SESSION_KEY, message.digest), wrapped == 1), ERC1271_INVALID
-                );
-            }
-        }
-    }
-
-    /// @dev A device passkey's permission (DevicePolicy) is root-equivalent by design, and unchanged.
-    function testADevicePasskeyStillSignsInEveryForm() public view {
-        for (uint256 form = 0; form < 3; form++) {
-            Message memory message = _message(account, Form(form));
-            for (uint256 wrapped = 0; wrapped < 2; wrapped++) {
-                assertEq(
-                    _ask(account, message, _throughPermission(DEVICE_ID, 1, DEVICE_KEY, message.digest), wrapped == 1),
-                    ERC1271_MAGIC
                 );
             }
         }

@@ -5,7 +5,6 @@ import {Test} from "forge-std/Test.sol";
 import {LibBytes} from "solady/utils/LibBytes.sol";
 import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
 import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
-import {DevicePolicy} from "../../src/policies/DevicePolicy.sol";
 import {DomainSignaturePolicy} from "../../src/policies/DomainSignaturePolicy.sol";
 import {GasPolicy} from "../../src/policies/GasPolicy.sol";
 import {GrantSignaturePolicy} from "../../src/policies/GrantSignaturePolicy.sol";
@@ -21,7 +20,6 @@ import {TimelockOperationDriver} from "../utils/TimelockOperationDriver.sol";
 ///      fails here until its artifact is refreshed from `out/`.
 contract IndexerArtifactsTest is Test {
     function testIndexerArtifactsHoldThisBuildsCode() public view {
-        _assertArtifact("DevicePolicy", type(DevicePolicy).creationCode);
         _assertArtifact("DomainSignaturePolicy", type(DomainSignaturePolicy).creationCode);
         _assertArtifact("GasPolicy", type(GasPolicy).creationCode);
         _assertArtifact("GrantSignaturePolicy", type(GrantSignaturePolicy).creationCode);

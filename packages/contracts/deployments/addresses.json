@@ -90,9 +90,6 @@
     },
     "grantSignaturePolicy": {
       "address": "0xa2FF6eAeBC7d9A148041d28522868D3543e9e37B"
-    },
-    "devicePolicy": {
-      "address": "0x7d4cC5f77a17cC3efD5BEefD798465820638295f"
     }
   },
   "chains": {
@@ -124,14 +121,12 @@
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
         "cosignedSessionSigner": null,
-        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
-        "devicePolicy": "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
+        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
       },
       "deploymentBlocks": {
         "timelockPolicy": 26445924,
         "weightedValidator": null,
         "weightedSigner": 26445926,
-        "devicePolicy": 26445937,
         "scopedCallPolicy": 26445932,
         "domainSignaturePolicy": 26445927,
         "grantSignaturePolicy": 26445936,
@@ -180,14 +175,12 @@
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
         "cosignedSessionSigner": null,
-        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
-        "devicePolicy": "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
+        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
       },
       "deploymentBlocks": {
         "timelockPolicy": 159727194,
         "weightedValidator": null,
         "weightedSigner": 159727196,
-        "devicePolicy": 159727203,
         "scopedCallPolicy": 159727200,
         "domainSignaturePolicy": 159727197,
         "grantSignaturePolicy": 159727202,
@@ -236,14 +229,12 @@
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
         "cosignedSessionSigner": null,
-        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
-        "devicePolicy": "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
+        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
       },
       "deploymentBlocks": {
         "timelockPolicy": 59314172,
         "weightedValidator": null,
         "weightedSigner": 59314190,
-        "devicePolicy": 59314263,
         "scopedCallPolicy": 59314228,
         "domainSignaturePolicy": 59314201,
         "grantSignaturePolicy": 59314256,
@@ -292,14 +283,12 @@
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
         "cosignedSessionSigner": null,
-        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
-        "devicePolicy": "0x7f15603ea63f6ae358419d4804e788b17cfe1cfc0877bd3d8d1d40be475b1589"
+        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
       },
       "deploymentBlocks": {
         "timelockPolicy": 525487131,
         "weightedValidator": null,
         "weightedSigner": 525487143,
-        "devicePolicy": 525487158,
         "scopedCallPolicy": 525487151,
         "domainSignaturePolicy": 525487146,
         "grantSignaturePolicy": 525487156,
