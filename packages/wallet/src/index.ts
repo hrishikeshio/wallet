@@ -69,6 +69,7 @@ export {
 export * from "./rootValidator"
 export * from "./rotation/accountChanges"
 export * from "./rotation/change"
+export { sponsorSliceWalletAccountChangeOperation } from "./rotation/changeSponsorship"
 export * from "./rotation/creation"
 export * from "./rotation/errors"
 export * from "./rotation/estimate"

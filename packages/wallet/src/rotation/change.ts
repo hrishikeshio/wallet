@@ -24,7 +24,6 @@ import {
   type SliceWalletAccountTarget,
   type SliceWalletAccountTargetRecovery,
   type SliceWalletAccountTargetSigner,
-  type SliceWalletAccountTargetUserOperation,
   type SliceWalletRegisteredRootCredential,
   sliceWalletKernelAddresses
 } from "../protocol/index"
@@ -46,14 +45,10 @@ import {
   getSliceWalletRootOperationApprovalHash,
   getSliceWalletRootProposalHash
 } from "../protocol/weightedRoot"
-import { getSliceWalletRelayOperationSize } from "../relay/batch"
 import { sliceWalletRelayLimits } from "../relay/limits"
-import { getSliceWalletRelayOperationGas } from "../relay/quote"
-import { getSliceWalletRootDummySignature } from "../rootValidator"
 import type { SliceWalletPublicClient } from "../types/account"
 import type { SliceWalletAccountTargetCreation } from "../types/accountTarget"
 import type { SliceWalletRecoveryStopRequest } from "../types/recoveryStop"
-import type { SliceWalletRelayQuote } from "../types/relay"
 import type {
   SliceWalletAccountChangeChain,
   SliceWalletAccountChangeOperation,
@@ -62,6 +57,7 @@ import type {
   SliceWalletAccountCreation,
   SliceWalletReplayableUserOperation
 } from "../types/rotation"
+import { priceSliceWalletAccountChangeOperation } from "./changeSponsorship"
 import { getSliceWalletAccountChangeGas } from "./estimate"
 
 /**
@@ -189,6 +185,12 @@ export const prepareSliceWalletAccountChange = ({
 }): {
   copy: SliceWalletReplayableUserOperation
   operations: readonly SliceWalletAccountChangeOperation[]
+  /**
+   * The levels of the approval's proof each operation was priced with: a
+   * paymaster's fields are priced in at the same
+   * (`sponsorSliceWalletAccountChangeOperation`).
+   */
+  proofLevels: number
   skipped: readonly SliceWalletAccountChangeSkip[]
 } => {
   const account = getAddress(target.account)
@@ -339,7 +341,13 @@ export const prepareSliceWalletAccountChange = ({
         (sequence + BigInt(behind ?? 0)),
       sender: account
     }
-    const gas = priceOf({ chainId, limits, proofLevels, quote, unsigned })
+    const gas = priceSliceWalletAccountChangeOperation({
+      chainId,
+      limits,
+      proofLevels,
+      quote,
+      unsigned
+    })
     if (gas === null) {
       skip("not_priced")
       continue
@@ -348,42 +356,7 @@ export const prepareSliceWalletAccountChange = ({
     assertSliceWalletExecutionSafety({ chainId, userOperation })
     operations.push({ chainId, userOperation })
   }
-  return { copy, operations, skipped }
-}
-
-/** An operation's gas at a quote, for the signature it will carry. */
-const priceOf = ({
-  chainId,
-  limits,
-  proofLevels,
-  quote,
-  unsigned
-}: {
-  chainId: number
-  limits: { callGasLimit: bigint; verificationGasLimit: bigint }
-  proofLevels: number
-  quote: SliceWalletRelayQuote
-  unsigned: Pick<
-    SliceWalletAccountTargetUserOperation,
-    "callData" | "factory" | "factoryData"
-  >
-}) => {
-  // The signature's size: the prefix, the root, the count, the proof, the
-  // operation's own proposal hash with no proof, and the passkey's approval
-  // at its largest.
-  const word = `0x${"00".repeat(32)}` as const
-  const signature = encodeSliceWalletRootOperationsSignature({
-    approvals: getSliceWalletRootDummySignature(chainId),
-    proof: Array.from({ length: proofLevels }, () => word),
-    proposal: { proof: [], root: word },
-    root: word
-  })
-  return getSliceWalletRelayOperationGas({
-    ...limits,
-    chainId,
-    quote,
-    size: getSliceWalletRelayOperationSize({ ...unsigned, signature })
-  })
+  return { copy, operations, proofLevels, skipped }
 }
 
 /** An operation's hash as the root checks it: chain-agnostic for none. */
