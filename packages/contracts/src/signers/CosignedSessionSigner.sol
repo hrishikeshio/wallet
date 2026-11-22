@@ -5,7 +5,7 @@
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/332deed6eeef3d6279cde50aa1d51eff53728bd4/src/signers/WeightedECDSASigner.sol
 // Changes:
 // - Fixed-role 2-of-2 signer instead of configurable weighted ECDSA guardians.
-// - The proposal signer is a P-256 session key; the final signer is Slice's ECDSA co-signer.
+// - The proposal signer is a P-256 session key; the final signer is the ECDSA co-signer the install names.
 // - Both signatures bind a per-operation deadline returned as ERC-4337 validation data.
 // - ECDSA co-signatures reject high-s values, matching P256.verifySignature's canonicality check.
 // - ERC-1271 and stateless validation are disabled: a co-signed session key never signs messages for the account.
@@ -27,8 +27,8 @@ struct CosignedSessionSignerStorage {
 
 /// @title CosignedSessionSigner
 /// @author jacopo.eth
-/// @notice A fixed 2-of-2 of a P-256 session key and Slice's ECDSA co-signer, whose approval of each
-///         operation expires with a deadline: the session key alone can't act, nor can Slice.
+/// @notice A fixed 2-of-2 of a P-256 session key and an ECDSA co-signer, whose approval of each
+///         operation expires with a deadline: neither key can act alone.
 /// @dev P256 verification can revert if the configured fallback verifier call itself fails.
 ///      Base provides the RIP-7212 precompile, so ordinary invalid signatures soft-fail there.
 contract CosignedSessionSigner is EIP712, SignerBase {
