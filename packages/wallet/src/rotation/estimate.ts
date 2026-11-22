@@ -199,11 +199,18 @@ export const getSliceWalletAccountChangeGas = ({
           ? 0n
           : budget.recoveryInstall +
             budget.recoveryInstallPerGuardian * BigInt(deploys.guardians - 1))
+  const verificationGasLimit =
+    (isSliceWalletRip7212Available(chainId) ? precompile : solidity) +
+    perProofLevel * BigInt(proofLevels) +
+    creation
+  // A creation with the most guardians measures under the relay's cap
+  // (`AccountChangeGas.t.sol`), which the budgets' sum passes.
+  const verificationCap = sliceWalletRelayLimits.operation.verificationGasLimit
   return {
     callGasLimit: callGasLimit < cap ? callGasLimit : cap,
     verificationGasLimit:
-      (isSliceWalletRip7212Available(chainId) ? precompile : solidity) +
-      perProofLevel * BigInt(proofLevels) +
-      creation
+      verificationGasLimit < verificationCap
+        ? verificationGasLimit
+        : verificationCap
   }
 }

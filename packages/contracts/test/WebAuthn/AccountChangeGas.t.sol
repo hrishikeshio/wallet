@@ -67,10 +67,27 @@ contract AccountChangeGasTest is KernelV4Harness {
     ///      packages/slicekit-wallet/src/rotation/estimate.ts).
     uint256 private constant VERIFICATION_PRECOMPILE = 170_000;
     uint256 private constant VERIFICATION_SOLIDITY = 385_000;
+    /// @dev An operation that deploys the account: its creation within validation.
+    uint256 private constant DEPLOYMENT_GAS = 400_000;
+    uint256 private constant BATCH_GAS = 40_000;
+    uint256 private constant BURN_GAS = 35_000;
+    uint256 private constant MARKER_GAS = 35_000;
+    uint256 private constant OWNER_ADDITION_GAS = 55_000;
+    uint256 private constant OWNER_REMOVAL_GAS = 35_000;
+    uint256 private constant OWNER_REMOVAL_PER_OWNER_GAS = 3_000;
+    uint256 private constant RECOVERY_INSTALL_GAS = 700_000;
+    uint256 private constant RECOVERY_INSTALL_PER_GUARDIAN_GAS = 30_000;
+    uint256 private constant RECOVERY_UNINSTALL_GAS = 90_000;
+    /// @dev The owners `account`'s root holds before a change: its creation's passkey and the
+    ///      two `_deployAccount` adds.
+    uint256 private constant OWNERS = 3;
     /// @dev The relay's cap on the call gas of an operation the account pays for
     ///      (`sliceWalletRelayLimits.operation.callGasLimit`, copied from
     ///      packages/slicekit-wallet/src/relay/limits.ts).
     uint256 private constant RELAY_CALL_GAS_CAP = 1_300_000;
+    /// @dev The relay's cap on an operation's verification gas
+    ///      (`sliceWalletRelayLimits.operation.verificationGasLimit`).
+    uint256 private constant RELAY_VERIFICATION_CAP = 1_600_000;
     /// @dev What `preVerificationGas` covers besides an operation's bytes, and each byte
     ///      (`sliceWalletRelayLimits.preVerificationGas`, copied from
     ///      packages/slicekit-wallet/src/relay/limits.ts).
@@ -147,6 +164,34 @@ contract AccountChangeGasTest is KernelV4Harness {
             assertLe(call, _callGasBudget(count));
             assertLe(_callGasBudget(count), RELAY_CALL_GAS_CAP);
         }
+    }
+
+    /// @dev An operation that deploys the account runs its creation in validation: the proxy's
+    ///      deployment, the root's install and a recovery method of 16 guardians. With the
+    ///      creation's passkey's approval of a passkey's addition, it validates within the
+    ///      verification the SDK signs it with.
+    function testAnOperationThatDeploysTheAccountValidatesWithinItsBudget() public {
+        address fresh = _accountAddress(packages, 1);
+        vm.deal(fresh, 1 ether);
+        bytes memory callData = _shape(1);
+        for (uint256 i = 0; i < 2; i++) {
+            precompiled = i == 0;
+            uint256 low = 1;
+            uint256 high = 5_000_000;
+            while (low < high) {
+                uint256 middle = (low + high) / 2;
+                (bool taken,,) = _try(_deploying(fresh, callData, middle));
+                if (taken) high = middle;
+                else low = middle + 1;
+            }
+            // The SDK's sum of budgets, which it signs within the relay's cap.
+            uint256 budget = (precompiled ? VERIFICATION_PRECOMPILE : VERIFICATION_SOLIDITY) + DEPLOYMENT_GAS
+                + RECOVERY_INSTALL_GAS + RECOVERY_INSTALL_PER_GUARDIAN_GAS * (MAX_GUARDIANS - 1);
+            if (budget > RELAY_VERIFICATION_CAP) budget = RELAY_VERIFICATION_CAP;
+            console2.log(precompiled ? "deploying, precompile" : "deploying, solidity", low, budget);
+            assertLe(low, budget);
+        }
+        precompiled = true;
     }
 
     /// @dev Each kind of call a change makes, alone in an operation the creation's passkey signs. A
@@ -323,10 +368,26 @@ contract AccountChangeGasTest is KernelV4Harness {
     // ==================== Shapes ====================
 
     /// @dev The call gas Slice ID signs a change of `count` calls with (`sliceWalletAccountChangeGas`).
-    function _callGasBudget(uint256 count) private pure returns (uint256) {
-        if (count == 1) return 245_000;
-        if (count == 2) return 270_000;
-        return RELAY_CALL_GAS_CAP;
+    /// @dev The call gas the SDK signs `_shape(count)` with (`getSliceWalletAccountChangeGas`):
+    ///      the batch and each call's kind, within the relay's cap.
+    function _callGasBudget(uint256 count) private pure returns (uint256 budget) {
+        budget = BATCH_GAS;
+        if (count <= 2) {
+            budget += OWNER_ADDITION_GAS;
+            if (count == 2) budget += OWNER_REMOVAL_GAS + OWNER_REMOVAL_PER_OWNER_GAS * OWNERS;
+        } else {
+            // The recovery method's install and the target's two markers, then burns.
+            uint256 calls = 3;
+            if (count <= 5) {
+                budget += RECOVERY_INSTALL_GAS + RECOVERY_INSTALL_PER_GUARDIAN_GAS * (MAX_GUARDIANS - 1);
+            } else {
+                // The old method's three uninstalls first, and a method of 4 guardians.
+                budget += 3 * RECOVERY_UNINSTALL_GAS + RECOVERY_INSTALL_GAS + RECOVERY_INSTALL_PER_GUARDIAN_GAS * 3;
+                calls = 6;
+            }
+            budget += 2 * MARKER_GAS + BURN_GAS * (count - calls);
+        }
+        if (budget > RELAY_CALL_GAS_CAP) budget = RELAY_CALL_GAS_CAP;
     }
 
     /// @dev The heaviest mix of calls a change of `count` calls makes:
@@ -493,6 +554,21 @@ contract AccountChangeGasTest is KernelV4Harness {
         uint256 priority = TIP + (BASE_FEE + TIP) * MARGIN_PERCENT / 100;
         op = _withFees(op, uint128(priority), uint128(2 * BASE_FEE + priority));
         op.signature = _passkeyRootSignature(address(rootValidator), op, key);
+    }
+
+    /// @dev The creation's passkey's operation that creates `sender` (`packages` at index 1) and
+    ///      makes `callData`'s calls, with `verification` gas.
+    function _deploying(address sender, bytes memory callData, uint256 verification)
+        private
+        view
+        returns (PackedUserOperation memory op)
+    {
+        op = _op(sender, _rootNonce(0, false), _initCode(packages, 1), callData);
+        op.accountGasLimits = bytes32(verification << 128 | 1_000_000);
+        op.preVerificationGas = 0;
+        uint256 priority = TIP + (BASE_FEE + TIP) * MARGIN_PERCENT / 100;
+        op = _withFees(op, uint128(priority), uint128(2 * BASE_FEE + priority));
+        op.signature = _passkeyRootSignature(address(rootValidator), op, ROOT_KEY);
     }
 
     /// @dev A change of `count` calls as Slice ID signs it on a chain with the precompile: the

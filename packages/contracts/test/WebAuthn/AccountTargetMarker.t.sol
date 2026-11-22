@@ -257,11 +257,21 @@ contract AccountTargetMarkerTest is KernelV4Harness {
 
     // ==================== The wallet SDK's encoding ====================
 
-    /// @dev A removed passkey as a target names it: its credential id hash and the version
-    ///      that removed it.
+    /// @dev A passkey as a target names it: its credential id hash and its uncompressed key.
+    struct Passkey {
+        bytes32 credentialIdHash;
+        bytes publicKey;
+    }
+
+    /// @dev A removed passkey as a target names it, with the version that removed it.
     struct Removed {
         bytes32 credentialIdHash;
+        bytes publicKey;
         uint64 version;
+    }
+
+    function _key(uint256 x, uint256 y) private pure returns (bytes memory) {
+        return abi.encodePacked(bytes1(0x04), x, y);
     }
 
     /// @dev What `@slicekit/wallet` hashes and builds for a target, as these tests write it: the
@@ -269,27 +279,30 @@ contract AccountTargetMarkerTest is KernelV4Harness {
     ///      account, the passkeys and the guardians are placeholders; the recovery's permission
     ///      id is derived as the SDK derives it for those guardians' first setup.
     function testTheWalletSdksTargetHashAndMarkersAreTheOnesAChainRecords() public view {
-        address owner = 0x2222222222222222222222222222222222222222;
-        bytes32 rootId = 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;
-        bytes memory rootKey = abi.encodePacked(bytes1(0x04), uint256(3), uint256(4));
+        address account = 0x2222222222222222222222222222222222222222;
+        Passkey memory root = Passkey(bytes32(uint256(type(uint256).max) / 255 * 0xaa), _key(3, 4));
+        Passkey memory second = Passkey(bytes32(uint256(type(uint256).max) / 255 * 0xbb), _key(5, 6));
         assertEq(VERSION_KEY, 0x020000000000000000000000000000000000000000000000);
 
-        // A target that names its root (under the creation's zero salt) and nothing else, at
-        // version 1.
-        bytes32 bare = _targetHash(owner, 1, rootId, rootKey, bytes32(0), bytes32(0), new Removed[](0));
-        assertEq(bare, 0xc6f052c0b7635f0463b53c78f195d90ff4b412860a62406d475e797656ae7eff);
-        assertEq(_targetKey(bare), 0x03c6f052c0b7635f0463b53c78f195d90ff4b412860a6240);
+        // A target that names one owner and nothing else, at version 1.
+        Passkey[] memory owners = new Passkey[](1);
+        owners[0] = root;
+        bytes32 bare = _targetHash(account, 1, owners, bytes32(0), new Removed[](0));
+        assertEq(bare, 0xee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f7fae1a2ac9b92fcab6f);
+        assertEq(_targetKey(bare), 0x03ee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f7);
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (VERSION_KEY, 1)),
             hex"7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
         );
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (_targetKey(bare), 1)),
-            hex"7adc576e000000000000000003c6f052c0b7635f0463b53c78f195d90ff4b412860a62400000000000000000000000000000000000000000000000000000000000000001"
+            hex"7adc576e000000000000000003ee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f70000000000000000000000000000000000000000000000000000000000000001"
         );
 
-        // Version 7: a later root salt, a recovery of two guardians and three removals, each
-        // list in its canonical order (guardians and removals ascending).
+        // Version 7: two owners, a recovery of two guardians and three removals, each list in its
+        // canonical order (owners by owner id, guardians and removals ascending).
+        owners = new Passkey[](2);
+        (owners[0], owners[1]) = (root, second);
         address[] memory guardians = new address[](2);
         (guardians[0], guardians[1]) =
         (0x4444444444444444444444444444444444444444, 0x5555555555555555555555555555555555555555);
@@ -298,27 +311,20 @@ contract AccountTargetMarkerTest is KernelV4Harness {
         bytes4 recoveryId = _recoveryPermissionId(guardians, weights, 2);
         assertEq(recoveryId, bytes4(0x8d7f3754));
         Removed[] memory removed = new Removed[](3);
-        removed[0] = Removed(0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 5);
-        removed[1] = Removed(0x1111111111111111111111111111111111111111111111111111111111111111, 3);
-        removed[2] = Removed(0x1212121212121212121212121212121212121212121212121212121212121212, 6);
-        bytes32 full = _targetHash(
-            owner,
-            7,
-            rootId,
-            rootKey,
-            0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a,
-            keccak256(abi.encode(recoveryId, guardians, weights, uint24(2))),
-            removed
-        );
-        assertEq(full, 0x3ba1e183017e0a84b82ae100849b799b5b47f2c5858c2277db3b6120448be801);
-        assertEq(_targetKey(full), 0x033ba1e183017e0a84b82ae100849b799b5b47f2c5858c22);
+        removed[0] = Removed(bytes32(uint256(type(uint256).max) / 255 * 0x0f), _key(0x0f, 0x0f), 5);
+        removed[1] = Removed(bytes32(uint256(type(uint256).max) / 255 * 0x11), _key(0x11, 0x11), 3);
+        removed[2] = Removed(bytes32(uint256(type(uint256).max) / 255 * 0x12), _key(0x12, 0x12), 6);
+        bytes32 full =
+            _targetHash(account, 7, owners, keccak256(abi.encode(recoveryId, guardians, weights, uint24(2))), removed);
+        assertEq(full, 0x1482f72140c42ef2bcff4dd641d0ce38f4ffa418a1ad36bc0fb9625df2e0db9b);
+        assertEq(_targetKey(full), 0x031482f72140c42ef2bcff4dd641d0ce38f4ffa418a1ad36);
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (VERSION_KEY, 7)),
             hex"7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007"
         );
         assertEq(
             abi.encodeCall(IKernelV4Target.setNonce, (_targetKey(full), 1)),
-            hex"7adc576e0000000000000000033ba1e183017e0a84b82ae100849b799b5b47f2c5858c220000000000000000000000000000000000000000000000000000000000000001"
+            hex"7adc576e0000000000000000031482f72140c42ef2bcff4dd641d0ce38f4ffa418a1ad360000000000000000000000000000000000000000000000000000000000000001"
         );
     }
 
@@ -365,17 +371,17 @@ contract AccountTargetMarkerTest is KernelV4Harness {
     ///      account, the version, the root passkey and the salt of its root's configuration, and
     ///      a hash of the recovery method and of the removed passkeys, under the encoding's name.
     function _targetHash(
-        address owner,
+        address account,
         uint64 version,
-        bytes32 rootId,
-        bytes memory rootKey,
-        bytes32 rootSalt,
+        Passkey[] memory owners,
         bytes32 recoveryHash,
         Removed[] memory removed
     ) private pure returns (bytes32) {
         string memory tag = "slice-id-account-target-v1";
         return keccak256(
-            abi.encode(tag, owner, version, rootId, rootKey, rootSalt, recoveryHash, keccak256(abi.encode(removed)))
+            abi.encode(
+                tag, account, version, keccak256(abi.encode(owners)), recoveryHash, keccak256(abi.encode(removed))
+            )
         );
     }
 
