@@ -4,11 +4,11 @@
 // Changes: mixed-key approvals via the shared WeightedThresholdBase; every approval (operation,
 // message and install) bound to the install hash, a salted hash of the install data, in place of
 // upstream's configuration epoch, from canonically encoded data only; owners added, removed and
-// reweighted one at a time without touching the install hash, a removed owner never returning;
-// one approval for several operations through a Merkle root of their hashes; Slice module
-// name/domain; uninstalling an empty configuration is a no-op; ConfigurationInstalled and
-// ConfigurationRemoved events, with a configuration hash that follows every change. Weights and
-// counting stay upstream's.
+// reweighted one at a time keeping the install hash, a removed owner never returning; one approval
+// for several operations through a Merkle root of their hashes; Slice module name/domain;
+// uninstalling an empty configuration is a no-op; ConfigurationInstalled and ConfigurationRemoved
+// events, with a configuration hash that follows every change. Storage layout and weights stay
+// upstream's.
 // Upstream's guardian names renamed for the root's owners: `owners`, `OwnerStorage`, events, errors.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/validators/WeightedECDSAValidator.sol
 // EntryPoint v0.9 only: the final approval uses the raw userOpHash.
@@ -36,9 +36,8 @@ struct WeightedValidatorStorage {
 struct OwnerStorage {
     uint24 weight;
     address nextOwner;
-    /// @dev Set by `removeOwner`. A removed owner is never added back, so approvals it signed under
-    ///      the same install hash can never count again. An uninstall voids every approval by
-    ///      changing the install hash instead, and clears the owners it removes.
+    /// @dev Set by `removeOwner`: a removed owner is never added or installed back, so approvals
+    ///      it signed under the same install hash can never count again.
     bool removed;
 }
 
@@ -53,16 +52,14 @@ struct OwnerStorage {
 ///
 ///      The account changes its owners one at a time (`addOwner`, `removeOwner`, `setWeight`,
 ///      `setThreshold`), calling this module itself. Those changes keep the install hash, so the
-///      approvals of every other owner stand; a removed owner's approvals stop counting because its
-///      weight is gone, and it can't be added or installed back. Counting always reads the current
-///      weights and threshold, so approvals collected under a higher threshold may count once it
-///      is lowered. `configurationHash` follows every change, as the root's state.
+///      other owners' approvals stand; a removed owner's stop counting with its weight. Counting
+///      reads the current weights and threshold, so approvals collected under a higher threshold
+///      may count once it is lowered. `configurationHash` follows every change, as the root's state.
 ///
-///      An operation's signature is the owners' approvals of it, or, prefixed with
-///      `OPERATIONS_PREFIX`, approvals of a Merkle root over several operations' hashes with this
-///      operation's proof: `0xff, root(32), count(1), count × node(32), approvals`. Pairs hash in
-///      sorted order. One approval then covers the same change on several chains, each operation
-///      with its own fees.
+///      An operation's signature is its owners' approvals or, prefixed with `OPERATIONS_PREFIX`,
+///      approvals of a Merkle root over several operations' final hashes with this operation's
+///      proof: `0xff, root(32), count(1), count × node(32), approvals`. Pairs hash in sorted order.
+///      One approval then covers the same change on several chains, each operation with its fees.
 contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     /// @dev EIP712 typehash for the Proposal struct (id fixed to bytes32(0): one config per account).
     bytes32 private constant PROPOSAL_TYPEHASH =
@@ -90,17 +87,16 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
 
     mapping(address kernel => WeightedValidatorStorage) public weightedStorage;
     mapping(address owner => mapping(address kernel => OwnerStorage)) public owners;
-    /// @notice The installed configuration's install hash: the keccak of its install data, which
-    ///         every approval signs. Owner, weight and threshold changes keep it. Zero when none is.
-    mapping(address kernel => bytes32) public installHash;
-    /// @notice The configuration's state: the install hash at install, then the hash of the
-    ///         previous state and each change's call. Zero when none is installed.
+    /// @notice The configuration's state: its install hash at install, then the hash of the
+    ///         previous state and each owner change's call. Zero when none is installed.
     mapping(address kernel => bytes32) public configurationHash;
+    /// @notice The installed configuration's install hash: the keccak of its install data, which
+    ///         every approval signs. Owner changes keep it. Zero when none is installed.
+    mapping(address kernel => bytes32) public installHash;
 
-    /// @notice An owner of `kernel`'s configuration added, by an install or `addOwner`, or its weight
-    ///         set, with its weight.
+    /// @notice An owner of `kernel`'s configuration installed, added or reweighted, with its weight.
     event OwnerAdded(address indexed owner, address indexed kernel, uint24 weight);
-    /// @notice An owner of `kernel`'s configuration removed, by `removeOwner` or the uninstall.
+    /// @notice An owner of `kernel`'s configuration removed, alone or with it.
     event OwnerRemoved(address indexed owner, address indexed kernel);
     /// @notice A configuration installed or changed: after its owners' events, its configuration
     ///         hash, threshold and total weight.
@@ -136,10 +132,13 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
             abi.decode(_data, (address[], uint24[], uint24, bytes32));
         // Only the canonical encoding installs, so a configuration has one hash and unsalted or
         // padded data is refused rather than installed under a hash nobody chose.
-        bytes32 installed = keccak256(_data);
-        require(keccak256(abi.encode(_owners, _weights, _threshold, _salt)) == installed, NonCanonicalConfiguration());
-        installHash[msg.sender] = installed;
-        configurationHash[msg.sender] = installed;
+        bytes32 configuration = keccak256(_data);
+        require(
+            keccak256(abi.encode(_owners, _weights, _threshold, _salt)) == configuration, NonCanonicalConfiguration()
+        );
+        configurationHash[msg.sender] = configuration;
+        installHash[msg.sender] = configuration;
+        bool logged = SliceAccount.isProxy(msg.sender);
         require(_owners.length == _weights.length, LengthMismatch());
         require(_owners.length > 0, EmptyOwners());
         require(_threshold > 0, ZeroThreshold());
@@ -148,17 +147,31 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         // No install-time sort is required; de-dup is enforced via OwnerAlreadyEnabled.
         weightedStorage[msg.sender].firstOwner = msg.sender;
         for (uint256 i = 0; i < _owners.length; i++) {
-            _link(_owners[i], _weights[i]);
+            require(_owners[i] != msg.sender, OwnerCannotBeSelf());
+            require(_owners[i] != address(0), ZeroAddressOwner());
+            require(_weights[i] != 0, ZeroWeight());
+            OwnerStorage memory existing = owners[_owners[i]][msg.sender];
+            require(existing.weight == 0, OwnerAlreadyEnabled());
+            require(!existing.removed, OwnerWasRemoved());
+            owners[_owners[i]][msg.sender] =
+                OwnerStorage({weight: _weights[i], nextOwner: weightedStorage[msg.sender].firstOwner, removed: false});
+            weightedStorage[msg.sender].firstOwner = _owners[i];
+            weightedStorage[msg.sender].totalWeight += _weights[i];
+            if (logged) emit OwnerAdded(_owners[i], msg.sender, _weights[i]);
         }
         require(_threshold <= weightedStorage[msg.sender].totalWeight, ThresholdExceedsTotalWeight());
         weightedStorage[msg.sender].threshold = _threshold;
-        _logConfiguration();
+        if (logged) {
+            emit ConfigurationInstalled(
+                msg.sender, configurationHash[msg.sender], _threshold, weightedStorage[msg.sender].totalWeight
+            );
+        }
     }
 
     /// @dev An empty configuration uninstalls as a no-op, so recovery's fixed
     ///      `[onUninstall, onInstall]` batch also restores an account whose root was left empty.
-    ///      An empty root refuses every approval (its threshold is zero). Owners `removeOwner` took
-    ///      out stay marked, so they can't be installed again either.
+    ///      An empty root refuses every approval (its threshold is zero). Owners `removeOwner`
+    ///      took out stay marked, so they can't be installed again either.
     function onUninstall(bytes calldata) external payable override {
         if (!_isInitialized(msg.sender)) return;
         bool logged = SliceAccount.isProxy(msg.sender);
@@ -171,8 +184,8 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         }
         delete weightedStorage[msg.sender];
         if (logged) emit ConfigurationRemoved(msg.sender, configurationHash[msg.sender]);
-        delete installHash[msg.sender];
         delete configurationHash[msg.sender];
+        delete installHash[msg.sender];
     }
 
     function isModuleType(uint256 moduleTypeId) external pure override returns (bool) {
@@ -188,95 +201,93 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     }
 
     // ==================== owner changes ====================
+    // Each change reads the caller's configuration once and writes it back once.
 
-    /// @notice Adds `owner` to the caller's configuration with `weight`. The install hash, and so
-    ///         every approval the other owners signed, stays as it is.
+    /// @notice Adds `owner` to the caller's configuration with `weight`, first in its list. The
+    ///         install hash, and so every approval the other owners signed, stays as it is.
     function addOwner(address owner, uint24 weight) external {
-        _requireInitialized();
-        _link(owner, weight);
-        _changed();
-    }
-
-    /// @notice Removes `owner` from the caller's configuration for good: its approvals stop counting
-    ///         and it can't be added again. The owners left must still reach the threshold.
-    function removeOwner(address owner) external {
-        _requireInitialized();
-        OwnerStorage memory removing = owners[owner][msg.sender];
-        require(removing.weight != 0, NotOwner());
-        WeightedValidatorStorage storage config = weightedStorage[msg.sender];
-        require(config.totalWeight > removing.weight, EmptyOwners());
-        require(config.threshold <= config.totalWeight - removing.weight, ThresholdExceedsTotalWeight());
-        if (config.firstOwner == owner) {
-            config.firstOwner = removing.nextOwner;
-        } else {
-            // The list ends at the account itself and holds at most the owners installed or added.
-            address previous = config.firstOwner;
-            while (owners[previous][msg.sender].nextOwner != owner) {
-                previous = owners[previous][msg.sender].nextOwner;
-            }
-            owners[previous][msg.sender].nextOwner = removing.nextOwner;
-        }
-        config.totalWeight -= removing.weight;
-        owners[owner][msg.sender] = OwnerStorage({weight: 0, nextOwner: address(0), removed: true});
-        if (SliceAccount.isProxy(msg.sender)) emit OwnerRemoved(owner, msg.sender);
-        _changed();
-    }
-
-    /// @notice Sets an owner's weight. The owners must still reach the threshold.
-    function setWeight(address owner, uint24 weight) external {
-        _requireInitialized();
-        require(weight != 0, ZeroWeight());
-        OwnerStorage storage owned = owners[owner][msg.sender];
-        require(owned.weight != 0, NotOwner());
-        WeightedValidatorStorage storage config = weightedStorage[msg.sender];
-        uint24 totalWeight = config.totalWeight - owned.weight + weight;
-        require(config.threshold <= totalWeight, ThresholdExceedsTotalWeight());
-        config.totalWeight = totalWeight;
-        owned.weight = weight;
-        if (SliceAccount.isProxy(msg.sender)) emit OwnerAdded(owner, msg.sender, weight);
-        _changed();
-    }
-
-    /// @notice Sets the weight the owners' approvals must reach, at most their total weight.
-    function setThreshold(uint24 threshold) external {
-        _requireInitialized();
-        require(threshold > 0, ZeroThreshold());
-        WeightedValidatorStorage storage config = weightedStorage[msg.sender];
-        require(threshold <= config.totalWeight, ThresholdExceedsTotalWeight());
-        config.threshold = threshold;
-        _changed();
-    }
-
-    function _requireInitialized() private view {
-        if (!_isInitialized(msg.sender)) revert NotInitialized(msg.sender);
-    }
-
-    /// @dev Puts `owner` first in the caller's list with `weight`.
-    function _link(address owner, uint24 weight) private {
+        WeightedValidatorStorage memory config = _installed();
         require(owner != msg.sender, OwnerCannotBeSelf());
         require(owner != address(0), ZeroAddressOwner());
         require(weight != 0, ZeroWeight());
         OwnerStorage memory existing = owners[owner][msg.sender];
         require(existing.weight == 0, OwnerAlreadyEnabled());
         require(!existing.removed, OwnerWasRemoved());
-        WeightedValidatorStorage storage config = weightedStorage[msg.sender];
         owners[owner][msg.sender] = OwnerStorage({weight: weight, nextOwner: config.firstOwner, removed: false});
         config.firstOwner = owner;
         config.totalWeight += weight;
-        if (SliceAccount.isProxy(msg.sender)) emit OwnerAdded(owner, msg.sender, weight);
+        weightedStorage[msg.sender] = config;
+        bool logged = SliceAccount.isProxy(msg.sender);
+        if (logged) emit OwnerAdded(owner, msg.sender, weight);
+        _changed(config, logged);
+    }
+
+    /// @notice Removes `owner` from the caller's configuration for good: its approvals stop counting
+    ///         and it can't be added again. The owners left must still reach the threshold.
+    function removeOwner(address owner) external {
+        WeightedValidatorStorage memory config = _installed();
+        OwnerStorage memory removing = owners[owner][msg.sender];
+        require(removing.weight != 0, NotOwner());
+        require(config.totalWeight > removing.weight, EmptyOwners());
+        config.totalWeight -= removing.weight;
+        require(config.threshold <= config.totalWeight, ThresholdExceedsTotalWeight());
+        if (config.firstOwner == owner) {
+            config.firstOwner = removing.nextOwner;
+        } else {
+            // The list ends at the account itself and holds `owner`, whose weight isn't zero.
+            address previous = config.firstOwner;
+            address next = owners[previous][msg.sender].nextOwner;
+            while (next != owner) {
+                previous = next;
+                next = owners[previous][msg.sender].nextOwner;
+            }
+            owners[previous][msg.sender].nextOwner = removing.nextOwner;
+        }
+        weightedStorage[msg.sender] = config;
+        owners[owner][msg.sender] = OwnerStorage({weight: 0, nextOwner: address(0), removed: true});
+        bool logged = SliceAccount.isProxy(msg.sender);
+        if (logged) emit OwnerRemoved(owner, msg.sender);
+        _changed(config, logged);
+    }
+
+    /// @notice Sets an owner's weight. The owners must still reach the threshold.
+    function setWeight(address owner, uint24 weight) external {
+        WeightedValidatorStorage memory config = _installed();
+        require(weight != 0, ZeroWeight());
+        OwnerStorage memory owned = owners[owner][msg.sender];
+        require(owned.weight != 0, NotOwner());
+        config.totalWeight = config.totalWeight - owned.weight + weight;
+        require(config.threshold <= config.totalWeight, ThresholdExceedsTotalWeight());
+        weightedStorage[msg.sender] = config;
+        owned.weight = weight;
+        owners[owner][msg.sender] = owned;
+        bool logged = SliceAccount.isProxy(msg.sender);
+        if (logged) emit OwnerAdded(owner, msg.sender, weight);
+        _changed(config, logged);
+    }
+
+    /// @notice Sets the weight the owners' approvals must reach, at most their total weight.
+    function setThreshold(uint24 threshold) external {
+        WeightedValidatorStorage memory config = _installed();
+        require(threshold > 0, ZeroThreshold());
+        require(threshold <= config.totalWeight, ThresholdExceedsTotalWeight());
+        config.threshold = threshold;
+        weightedStorage[msg.sender] = config;
+        _changed(config, SliceAccount.isProxy(msg.sender));
+    }
+
+    /// @dev The caller's configuration, which must be installed.
+    function _installed() private view returns (WeightedValidatorStorage memory config) {
+        config = weightedStorage[msg.sender];
+        if (config.totalWeight == 0) revert NotInitialized(msg.sender);
     }
 
     /// @dev A change's new state: the previous one hashed with the call that made it, the same on
     ///      every chain that applies the same changes in the same order.
-    function _changed() private {
-        configurationHash[msg.sender] = keccak256(abi.encode(configurationHash[msg.sender], keccak256(msg.data)));
-        _logConfiguration();
-    }
-
-    function _logConfiguration() private {
-        if (!SliceAccount.isProxy(msg.sender)) return;
-        WeightedValidatorStorage memory config = weightedStorage[msg.sender];
-        emit ConfigurationInstalled(msg.sender, configurationHash[msg.sender], config.threshold, config.totalWeight);
+    function _changed(WeightedValidatorStorage memory config, bool logged) private {
+        bytes32 state = keccak256(abi.encode(configurationHash[msg.sender], keccak256(msg.data)));
+        configurationHash[msg.sender] = state;
+        if (logged) emit ConfigurationInstalled(msg.sender, state, config.threshold, config.totalWeight);
     }
 
     // ==================== validation ====================
@@ -288,19 +299,19 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         returns (uint256)
     {
         uint256 threshold = weightedStorage[msg.sender].threshold;
-        bytes32 installed = installHash[msg.sender];
+        // Split signature scheme: first N-1 sigs over the EIP712 proposalHash (id = 0), last sig
+        // over the full userOp hash and install hash. See WeightedThresholdBase._verifyUserOp.
+        bytes32 configuration = installHash[msg.sender];
         bool replayable = userOp.nonce & REPLAYABLE_MODE_MASK != 0;
-        bytes32 finalHash = _hashForMode(keccak256(abi.encode(USER_OP_TYPEHASH, userOpHash, installed)), replayable);
+        bytes32 finalHash = _hashForMode(keccak256(abi.encode(USER_OP_TYPEHASH, userOpHash, configuration)), replayable);
         if (userOp.signature.length != 0 && userOp.signature[0] == OPERATIONS_PREFIX) {
-            return _validateOperations(userOp.signature, finalHash, threshold)
+            return _verifyOperations(userOp.signature, finalHash, threshold)
                 ? SIG_VALIDATION_SUCCESS_UINT
                 : SIG_VALIDATION_FAILED_UINT;
         }
-        // Split signature scheme: first N-1 sigs over the EIP712 proposalHash (id = 0), last sig
-        // over the full userOp hash and install hash. See WeightedThresholdBase._verifyUserOp.
         bytes32 proposalStructHash = keccak256(
             abi.encode(
-                PROPOSAL_TYPEHASH, userOp.sender, bytes32(0), keccak256(userOp.callData), userOp.nonce, installed
+                PROPOSAL_TYPEHASH, userOp.sender, bytes32(0), keccak256(userOp.callData), userOp.nonce, configuration
             )
         );
         bytes32 proposalHash = _hashForMode(proposalStructHash, replayable);
@@ -309,14 +320,10 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
             : SIG_VALIDATION_FAILED_UINT;
     }
 
-    /// @dev A prefixed signature: every approval signs the root it names, and its proof must lead
-    ///      from this operation's final hash (`leaf`) to that root. A malformed prefix soft-fails
-    ///      like a wrong signature.
-    function _validateOperations(bytes calldata signature, bytes32 leaf, uint256 threshold)
-        private
-        view
-        returns (bool)
-    {
+    /// @dev A prefixed signature: every approval signs the root it names, and its proof leads from
+    ///      this operation's final hash (`leaf`) to that root. A malformed prefix soft-fails like a
+    ///      wrong signature.
+    function _verifyOperations(bytes calldata signature, bytes32 leaf, uint256 threshold) private view returns (bool) {
         if (signature.length < 34) return false;
         bytes32 root = bytes32(signature[1:33]);
         uint256 approvalsAt = 34 + uint256(uint8(signature[33])) * 32;
