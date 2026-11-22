@@ -16,6 +16,7 @@ import type {
 } from "../types/relay"
 import { getSliceWalletRelayOperationBatchGas } from "./batch"
 import {
+  isSliceWalletRelayChangeNonce,
   isSliceWalletRelayCopyNonce,
   readSliceWalletRelayChangeOperation,
   readSliceWalletRelayCopyOperation,
@@ -102,15 +103,16 @@ export const readSliceWalletRelayOperation = (
  * 2. its sender is the account (`not_account_operation`);
  * 3. its fees are within the caps of every chain it names, its priority
  *    fee no more than its most, or both 0 (`fee_above_cap`);
- * 4. its signed gas limits are within the relay's (an operation with no
- *    fee within `signedGas`), its paymaster's within its chain's, and what
+ * 4. its signed gas limits are within the relay's (a copy or a stop, which
+ *    charge no fee, within `signedGas`), its paymaster's within its chain's, and what
  *    its transaction executes with them
  *    (`getSliceWalletRelayOperationBatchGas`) within `transactionGas`
  *    (`gas_above_cap`);
  * 5. it is a kind the relayer sends, each on keys of its own and read by
  *    a predicate of its own; anything else is `not_admitted`:
- *    - with a fee, a chain's own operation of a change (`change`,
- *      `readSliceWalletRelayChangeOperation`), for exactly one chain;
+ *    - a chain's own operation of a change (`change`,
+ *      `readSliceWalletRelayChangeOperation`), for exactly one chain: with a
+ *      fee, or with none where another chain's operation pays for it;
  *    - with no fee, a catch-up copy (`copy`,
  *      `readSliceWalletRelayCopyOperation`);
  *    - with no fee, a one-prompt stop (`stop`,
@@ -166,14 +168,16 @@ export const parseSliceWalletRelayOperation = ({
       ))
   )
     return refuse("fee_above_cap")
-  // What charges no fee is paid by Slice: no more than it signs such an
-  // operation with (`signedGas`).
+  // A chain's own change, with a fee or covered by another chain's, is
+  // signed at a change's limits; a copy or a stop, at no more than Slice
+  // signs one with (`signedGas`).
+  const change = paid || isSliceWalletRelayChangeNonce(userOperation.nonce)
   const { signedGas } = sliceWalletRelayLimits
   if (
     userOperation.verificationGasLimit >
-      (paid ? limits.verificationGasLimit : signedGas.verificationGasLimit) ||
+      (change ? limits.verificationGasLimit : signedGas.verificationGasLimit) ||
     userOperation.callGasLimit >
-      (paid ? limits.callGasLimit : signedGas.callGasLimit) ||
+      (change ? limits.callGasLimit : signedGas.callGasLimit) ||
     userOperation.preVerificationGas > limits.preVerificationGas ||
     !chainIds.every((chainId) => {
       const envelope = getSliceWalletExecutionSafetyEnvelope(chainId)
@@ -198,7 +202,7 @@ export const parseSliceWalletRelayOperation = ({
     | NonNullable<ReturnType<typeof readSliceWalletRelayStopOperation>>
     | { refused: SliceWalletRelayOperationRefusal } => {
     const [only, ...others] = chainIds
-    if (paid)
+    if (change)
       return only === undefined || others.length > 0
         ? refuse("not_admitted")
         : (readSliceWalletRelayChangeOperation({

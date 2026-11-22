@@ -49,11 +49,12 @@ const sequenceOf = (state: SliceWalletAccountState, key: bigint) => {
  * Everything is decided from that one read, the registry's rows and the
  * request. Nothing here sends: the plan is simulated first.
  *
- * A chain's catch-up, the copies it lacks and its deployment before them
- * where it has no code, is Slice's to pay for on every chain. Only on a
- * chain Slice sponsors (`sponsored`) does it send a stop, which charges no
- * fee either, or deploy the account for a change that runs as the chain
- * stands.
+ * The catch-up before a chain's own operation, the copies it lacks and the
+ * deployment before them where it has no code, goes on every chain: that
+ * operation repays it (`repaysGas`), or another chain's does; whether it
+ * covers it is the caller's to check. Only on a chain Slice sponsors
+ * (`sponsored`) does it send copies alone, a stop, or a deployment before
+ * a change that runs as the chain stands.
  *
  * - **A stop** the request names for the chain
  *   (`planSliceWalletRelayStop`): never where the account has no code, and
@@ -73,8 +74,10 @@ const sequenceOf = (state: SliceWalletAccountState, key: bigint) => {
  *   it has them, must be above the version those copies leave
  *   (`not_above_version`). A change that deploys the account runs only
  *   where it has no code (`nonce_mismatch`).
- * - **Copies alone**: the stored copies a chain on the copy track lacks,
- *   in order from its version, at most `sliceWalletRelayLimits.copies`.
+ * - **Copies alone**, where Slice sponsors the chain: the stored copies a
+ *   chain on the copy track lacks, in order from its version, at most
+ *   `sliceWalletRelayLimits.copies`; a request that names a copy, only
+ *   there (`not_sponsored`).
  * - **The deployment**: only where there is no code and no operation
  *   deploys it, from `creation` (`no_creation` without one), before copies,
  *   or before a change with none where Slice sponsors the chain (`no_code`
@@ -123,7 +126,8 @@ export const planSliceWalletRelay = ({
   if (storedStops.length > sliceWalletRelayLimits.storedStops)
     throw new Error("A plan considers no more stops than an account keeps.")
   const named = operation?.operation ?? null
-  if (!sponsored && named?.kind === "stop") return refused("not_sponsored")
+  if (!sponsored && named !== null && named.kind !== "change")
+    return refused("not_sponsored")
   if (named?.kind === "stop") {
     if (!state.deployed) return refused("no_code")
     return planSliceWalletRelayStop({
@@ -236,12 +240,12 @@ export const planSliceWalletRelay = ({
     }
   }
 
-  // Copies alone.
+  // Copies alone, where Slice pays for them.
   const run = lacking
     .slice(0, sliceWalletRelayLimits.copies)
     .filter((_, index) => inOrder(index + 1))
   const reaches = target !== null && run.at(-1)?.version === target.version
-  if (run.length > 0 && (state.deployed || reaches)) {
+  if (run.length > 0 && sponsored && (state.deployed || reaches)) {
     if (markers.floor !== 0n) return refused("floor_raised")
     return {
       status: "planned",
@@ -249,7 +253,7 @@ export const planSliceWalletRelay = ({
     }
   }
   if (holds(row, creation, state)) return { status: "current" }
-  return refused("behind")
+  return refused(run.length > 0 && !sponsored ? "not_sponsored" : "behind")
 }
 
 /** Whether the chain is in line with the stored target, or none is stored. */

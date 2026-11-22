@@ -467,7 +467,12 @@ state:
   runs after it), make the change and set the target's markers. A chain
   brought up from its creation by copies alone takes them in order; where
   the signer is no owner there yet, its own operation is the change on top
-  of the copies it lacks.
+  of the copies it lacks, and repays them, each priced as the change, with
+  the relayer's deployment where the account has no code (`repaysGas`).
+- **Paid from another chain**: where neither a paymaster nor the account
+  pays a chain's operation, `coverSliceWalletAccountChangeOperations` has
+  another chain's pay for it: that chain's operation charges nothing, and
+  the payer's is priced again with its cost on top.
 - **One approval** of the Merkle root of every chain's operation and the
   copy (`getSliceWalletAccountChangeApproval`), each operation then carrying
   its proof (`signSliceWalletAccountChange`). A paymaster's fields are added
@@ -603,11 +608,12 @@ no session: the account's stored rows and one read of each chain.
   account's own, signed by an owner the account's rows hold and did not
   remove:
   - a chain's own operation of a change (`change`), bound to its one chain
-    on the chain-bound rotation key, with fees, calls the account-change
-    policy admits and, where the account has no code, its deployment through
-    the chain's Slice Staker; it may name a paymaster. EntryPoint repays the
-    relayer from the account's ETH and deposit (or the paymaster's) in the
-    same transaction. Up to 1,600,000 verification gas, 1,300,000 call gas
+    on the chain-bound rotation key, with fees, or none where another
+    chain's operation pays for it, calls the account-change policy admits
+    and, where the account has no code, its deployment through the chain's
+    Slice Staker; it may name a paymaster. EntryPoint repays the relayer
+    from the account's ETH and deposit (or the paymaster's) in the same
+    transaction. Up to 1,600,000 verification gas, 1,300,000 call gas
     and 500,000 `preVerificationGas`, and with EntryPoint's 200,000 no more
     than the 2,000,000 a transaction executes with (`gas_above_cap`);
   - a change's catch-up copy (`copy`), replayable and zero-fee at its index,
@@ -618,10 +624,11 @@ no session: the account's stored rows and one read of each chain.
 
   Never a recovery request's own proposal or execution.
 - **Sponsorship**: only on a chain the caller names `sponsored` does the
-  relayer deploy the account or send a zero-fee operation. Elsewhere a chain
-  without the account's code takes only its own operation that deploys it,
-  and a zero-fee operation is `not_sponsored`. Slice's production relayer
-  sponsors no chain.
+  relayer send copies alone, a stop, or a deployment before a change that
+  needs no copy (`not_sponsored`, `no_code` elsewhere). Copies and a
+  deployment before a chain's own change go on every chain: the change
+  repays them, or another chain's operation does, which the caller checks.
+  Slice's production relayer sponsors no chain.
 - **The plan for a chain** (`getSliceWalletRelayScope`,
   `planSliceWalletRelay`): `current`, the steps to send (its `deploy` where
   needed, the stored copies it lacks in order where copies alone brought it

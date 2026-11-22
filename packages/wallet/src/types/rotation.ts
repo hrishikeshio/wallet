@@ -246,6 +246,12 @@ export type SliceWalletAccountChangeChain = {
 /** One chain's own operation of an account change, bound to that chain. */
 export type SliceWalletAccountChangeOperation = {
   chainId: number
+  /**
+   * The gas at its chain's price it repays besides its own
+   * (`getSliceWalletRelayOperationGas`): the catch-up the relayer sends
+   * before it there, and another chain's operation it pays for.
+   */
+  repaysGas?: bigint
   userOperation: SliceWalletAccountTargetUserOperation
 }
 

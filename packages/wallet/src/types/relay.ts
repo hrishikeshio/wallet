@@ -28,8 +28,10 @@ export type SliceWalletRelayOperationRequest = {
  * What an operation the relayer sends does:
  * - `change`: a chain's own operation of an account change, bound to that
  *   chain on the chain-bound rotation key, which the account (or a
- *   paymaster it names) pays for through its signed fees, deploying the
- *   account through the chain's Slice Staker where it has no code;
+ *   paymaster it names) pays for through its signed fees, or, with none,
+ *   another chain's operation of the change pays for through its own,
+ *   deploying the account through the chain's Slice Staker where it has no
+ *   code;
  * - `copy`: an account change's catch-up copy, replayable on the
  *   replayable rotation key at its index, charging no fee: the moving on of
  *   the chain-bound rotation key, the change itself and the markers of the
@@ -136,8 +138,9 @@ export type SliceWalletRelayStep =
  * - `signer_without_authority`: the operation's signer is no owner there
  *   under the install hash it signed under, even after the copies the
  *   chain lacks;
- * - `not_sponsored`: the request names a stop, which Slice pays for only
- *   on a chain it sponsors, and it doesn't sponsor this one;
+ * - `not_sponsored`: the request needs what Slice pays for only on a chain
+ *   it sponsors (a stop, a copy it names, the copies a chain lacks with no
+ *   operation of its own after them), and it doesn't sponsor this one;
  * - `nonce_mismatch`: the chain does not stand at the operation's nonce,
  *   after the copies it lacks (for a stop: an earlier stop on the same key
  *   has not run there, or another took its sequence and the request is not

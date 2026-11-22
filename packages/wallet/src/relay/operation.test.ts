@@ -138,6 +138,53 @@ describe("a chain's own operation of a change", () => {
     ).toMatchObject({ operation: { kind: "copy", version: 1 } })
   })
 
+  test("with no fee, for one chain, at a change's limits: another chain's operation pays for it", async () => {
+    const row = await firstRow()
+    // Past what a copy or a stop is signed with, within a change's.
+    const free = changeOf({
+      calls: [addOwnerOf(second), ...markersOf(targetAt(1))],
+      fields: {
+        callGasLimit: 1_200_000n,
+        maxFeePerGas: 0n,
+        maxPriorityFeePerGas: 0n
+      }
+    })
+    const [signed] = await signTogether({
+      by: first,
+      operations: [
+        { chainId, userOperation: free },
+        { chainId: null, userOperation: copyOf(1) }
+      ]
+    })
+    if (signed === undefined) throw new Error("Unsigned.")
+    const request = {
+      chainIds: [chainId],
+      signer: signerOf(first),
+      userOperation: signed.userOperation
+    }
+    const parse = (operation: typeof request) =>
+      parseSliceWalletRelayOperation({
+        account,
+        idOrigin,
+        operation,
+        passkeys,
+        row
+      })
+    expect(parse(request)).toEqual({
+      operation: { ...request, kind: "change" }
+    })
+    // Still for its one chain alone, and a priority fee with no fee is none.
+    expect(parse({ ...request, chainIds: [chainId, 10] })).toEqual({
+      refused: "not_admitted"
+    })
+    expect(
+      parse({
+        ...request,
+        userOperation: { ...request.userOperation, maxPriorityFeePerGas: 1n }
+      })
+    ).toEqual({ refused: "fee_above_cap" })
+  })
+
   test("deploys only the account itself, through the chain's Slice Staker", async () => {
     const row = await firstRow()
     const { staker } = resolveSliceWalletDeployment({ chainId })

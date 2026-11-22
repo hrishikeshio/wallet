@@ -317,6 +317,59 @@ describe("an operation's gas at a quote", () => {
     ).toBeGreaterThanOrEqual(3_000_000_000_000n)
   })
 
+  test("repays what else it pays for: in preVerificationGas as the cap leaves room, the rest in its fees", () => {
+    const chainId = 8453
+    // A price at which its own margin is above the minimum: nothing tops it up.
+    const baseFeePerGas = 2_000_000_000n
+    const tip = 100_000_000n
+    const quote = getSliceWalletRelayQuote({
+      baseFeePerGas,
+      chainId,
+      dataFeePerByteWei: 0n,
+      maxPriorityFeePerGas: tip
+    })
+    if (quote === null) throw new Error("The chain can't be priced.")
+    const at = (repaysGas: bigint) => {
+      const gas = getSliceWalletRelayOperationGas({
+        callGasLimit: 200_000n,
+        chainId,
+        quote,
+        repaysGas,
+        size: 1_000,
+        verificationGasLimit: 100_000n
+      })
+      if (gas === null) throw new Error("The operation can't be priced.")
+      return gas
+    }
+    const own = at(0n)
+    expect(own.preVerificationGas).toBe(85_000n + 20n * 1_000n)
+    // Within the cap: every gas unit of it in preVerificationGas, charged in
+    // full at whatever the base fee comes to.
+    expect(at(100_000n)).toEqual({
+      ...own,
+      preVerificationGas: own.preVerificationGas + 100_000n
+    })
+    // Past it: preVerificationGas at the cap, and the rest, at the quote's
+    // most per gas, raises both fees for every gas unit always charged.
+    const cap = sliceWalletRelayLimits.operation.preVerificationGas
+    const past = at(cap)
+    expect(past.preVerificationGas).toBe(cap)
+    const raise = past.maxPriorityFeePerGas - own.maxPriorityFeePerGas
+    expect(past.maxFeePerGas - own.maxFeePerGas).toBe(raise)
+    const alwaysCharged = cap + (200_000n * 10n) / 100n
+    expect(raise).toBe(
+      ceilDiv(own.preVerificationGas * quote.maxFeePerGas, alwaysCharged)
+    )
+    // So what it repays covers the relayer's gas for it at its own price, at
+    // the next base fee and at twice it.
+    for (const base of [baseFeePerGas, 2n * baseFeePerGas])
+      expect(
+        (past.preVerificationGas - own.preVerificationGas) *
+          chargedPrice(base, past) +
+          raise * alwaysCharged
+      ).toBeGreaterThanOrEqual(cap * (base + tip))
+  })
+
   test("prices nothing where its data needs more gas than preVerificationGas may carry", () => {
     // Ethereum's data fee spikes while Base costs 0.002 gwei a gas: an
     // operation of this size is quoted more preVerificationGas than the cap

@@ -179,7 +179,7 @@ describe("a chain's own operation", () => {
     expect(
       stepsOf(await planOn({ chain, copies, operation: removal, row }))
     ).toEqual(["copy 2", "change"])
-    // A catch-up is Slice's on a chain it doesn't sponsor too.
+    // On a chain Slice doesn't sponsor too: the change repays the copy.
     expect(
       stepsOf(
         await planOn({
@@ -256,6 +256,33 @@ describe("a chain's own operation", () => {
   })
 })
 
+describe("what charges no fee where Slice doesn't sponsor the chain", () => {
+  test("a chain's own change with no fee is planned, and a copy a request names is refused", async () => {
+    const row = await rowAt(1)
+    const chain = chainWith()
+    const free: SliceWalletRelayOperation = {
+      ...(await changeOperation({
+        by: first,
+        userOperation: changeOf({
+          calls: [addOwnerOf(second), ...markersOf(targetAt(1))],
+          fields: { maxFeePerGas: 0n, maxPriorityFeePerGas: 0n }
+        })
+      })),
+      kind: "change"
+    }
+    // Another chain's operation pays for it: whether it does is the
+    // relay's to check.
+    expect(
+      stepsOf(await planOn({ chain, operation: free, row, sponsored: false }))
+    ).toEqual(["change"])
+    const [copy] = await copiesTo(1)
+    if (copy === undefined) throw new Error("No copy.")
+    expect(
+      await planOn({ chain, operation: copy, row, sponsored: false })
+    ).toEqual({ reason: "not_sponsored", status: "refused" })
+  })
+})
+
 describe("copies alone", () => {
   test("bring a chain without the account up from its creation, every one of them", async () => {
     const row = await rowAt(3)
@@ -273,11 +300,12 @@ describe("copies alone", () => {
       reason: "behind",
       status: "refused"
     })
-    // A catch-up, its deployment with it, is Slice's on a chain it doesn't
-    // sponsor too.
-    expect(
-      stepsOf(await planOn({ chain, copies, row, sponsored: false }))
-    ).toEqual(["deploy", "copy 1", "copy 2", "copy 3"])
+    // Copies alone, with nothing after them to repay them, only where Slice
+    // sponsors the chain.
+    expect(await planOn({ chain, copies, row, sponsored: false })).toEqual({
+      reason: "not_sponsored",
+      status: "refused"
+    })
   })
 
   test("follow a chain's own operations no more, and a chain in line is current", async () => {

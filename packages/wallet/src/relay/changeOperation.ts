@@ -243,7 +243,7 @@ const deploysOnlyTheAccount = ({
  * and admitted as one, with no chain read. A change is exactly:
  *
  * - bound to its one chain, on the change key
- *   (`isSliceWalletRelayChangeNonce`), with a fee;
+ *   (`isSliceWalletRelayChangeNonce`);
  * - deploying nothing, or the account itself through the chain's Slice
  *   Staker (`deploysOnlyTheAccount`), with a paymaster or none;
  * - the account's batch, in its one encoding, of calls each one an account

@@ -16,7 +16,15 @@ import {
 } from "../protocol/rotationNonce"
 import type { SliceWalletAccountTarget } from "../protocol/types/accountTarget"
 import { getSliceWalletRootOperationsApprovalHash } from "../protocol/weightedOperations"
-import { getSliceWalletRelayQuote } from "../relay/quote"
+import { getSliceWalletRelayOperationSize } from "../relay/batch"
+import {
+  getSliceWalletRelayCatchUpGas,
+  getSliceWalletRelayOperationCost
+} from "../relay/cover"
+import {
+  getSliceWalletRelayOperationGas,
+  getSliceWalletRelayQuote
+} from "../relay/quote"
 import { signTestPasskeyApproval } from "../test/passkeyApproval"
 import type {
   SliceWalletAccountChangeChain,
@@ -28,6 +36,7 @@ import {
   prepareSliceWalletAccountChange,
   signSliceWalletAccountChange
 } from "./change"
+import { getSliceWalletAccountChangeDummySignature } from "./changeSponsorship"
 import { getSliceWalletAccountChangeGas } from "./estimate"
 import { signRootAccountChange } from "./test/accountChain"
 import { addOwnerCall } from "./test/accountChangeFixtures"
@@ -362,7 +371,38 @@ describe("an account change's operations", () => {
       target: addTablet
     })
     expect(prepared.skipped).toEqual([])
-    for (const { userOperation } of prepared.operations) {
+    for (const { chainId, repaysGas, userOperation } of prepared.operations) {
+      // It repays the catch-up the relay sends before it: the copy, priced
+      // as this change and its copy, and on the chain without code the
+      // relay's deployment.
+      const signature = getSliceWalletAccountChangeDummySignature({
+        chainId,
+        proofLevels: prepared.proofLevels
+      })
+      expect(repaysGas).toBe(
+        getSliceWalletRelayCatchUpGas({
+          copies: 1,
+          copy: {
+            callGasLimit: userOperation.callGasLimit,
+            size: getSliceWalletRelayOperationSize({
+              ...prepared.copy,
+              signature
+            }),
+            verificationGasLimit: userOperation.verificationGasLimit
+          },
+          deployment: chainId === 42_161 ? creationCall.factoryData : null,
+          quote: quoteOf(chainId, "0.01")
+        })
+      )
+      const alone = getSliceWalletRelayOperationGas({
+        ...userOperation,
+        chainId,
+        quote: quoteOf(chainId, "0.01"),
+        size: getSliceWalletRelayOperationSize({ ...userOperation, signature })
+      })
+      expect(
+        alone === null ? null : getSliceWalletRelayOperationCost(alone)
+      ).toBeLessThan(getSliceWalletRelayOperationCost(userOperation))
       // One copy first: the rotation key at the sequence it leaves.
       expect(splitKernelNonce(userOperation.nonce)).toEqual({
         key: sliceWalletChainRotationNonceKey,

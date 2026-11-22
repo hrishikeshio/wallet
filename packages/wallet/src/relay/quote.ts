@@ -117,11 +117,18 @@ export const getSliceWalletRelayQuote = ({
  * is above the cap, since a raise would charge it again on every gas unit
  * the operation uses, or where the chain's fee caps leave no room for the
  * raise: the chain is not priced, and nothing is signed for it.
+ *
+ * `repaysGas` is what else the operation repays the relayer, as gas at this
+ * chain's price (`getSliceWalletRelayCoverGas`): the catch-up sent before
+ * it, or another chain's operation it pays for. It is charged after the
+ * minimum: into `preVerificationGas` as far as the cap leaves room, the
+ * rest as a raise of both fees, counted at the quote's most per gas.
  */
 export const getSliceWalletRelayOperationGas = ({
   callGasLimit,
   chainId,
   quote,
+  repaysGas = 0n,
   size,
   verificationGasLimit
 }: {
@@ -131,6 +138,8 @@ export const getSliceWalletRelayOperationGas = ({
     SliceWalletRelayQuote,
     "maxFeePerGas" | "maxPriorityFeePerGas" | "preVerificationGas"
   >
+  /** Gas it repays besides its own, at this chain's price. */
+  repaysGas?: bigint
   /** The operation's bytes in `handleOps`, with a signature of its size. */
   size: number
   verificationGasLimit: bigint
@@ -158,9 +167,14 @@ export const getSliceWalletRelayOperationGas = ({
   const kept = (alwaysCharged + base) * marginPerGas
   const shortfall = minimumWei > kept ? minimumWei - kept : 0n
   const topUp = least(ceilDiv(shortfall, charged), cap - base)
-  const preVerificationGas = base + topUp
+  // What else it repays, as gas EntryPoint charges in full: at whatever the
+  // base fee comes to, as the relayer's spend on it is.
+  const covering = least(repaysGas, cap - base - topUp)
+  const preVerificationGas = base + topUp + covering
   const shortOfMinimum = shortfall - topUp * charged
-  const left = shortOfMinimum > 0n ? shortOfMinimum : 0n
+  const left =
+    (shortOfMinimum > 0n ? shortOfMinimum : 0n) +
+    (repaysGas - covering) * quote.maxFeePerGas
   const raise =
     left > 0n ? ceilDiv(left, alwaysCharged + preVerificationGas) : 0n
   const maxPriorityFeePerGas = quote.maxPriorityFeePerGas + raise
