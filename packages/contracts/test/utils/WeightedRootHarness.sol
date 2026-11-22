@@ -15,7 +15,7 @@ interface IWeightedRoot {
     function weightedStorage(address account)
         external
         view
-        returns (uint24 totalWeight, uint24 threshold, address firstOwner);
+        returns (uint24 totalWeight, uint24 threshold, address firstOwner, uint16 ownerCount);
 }
 
 /// @dev The weighted root's encoders: one-passkey install data, its EIP-712 domains, and passkey
@@ -78,7 +78,7 @@ abstract contract WeightedRootHarness is Test {
     /// @dev Whether `key`'s passkey is the root's only owner.
     function _rootIsPasskey(address root, address account, uint256 key) internal view returns (bool) {
         (uint24 weight,,) = IWeightedRoot(root).owners(_passkeyOwner(key), account);
-        (uint24 totalWeight,,) = IWeightedRoot(root).weightedStorage(account);
+        (uint24 totalWeight,,,) = IWeightedRoot(root).weightedStorage(account);
         return weight != 0 && weight == totalWeight;
     }
 

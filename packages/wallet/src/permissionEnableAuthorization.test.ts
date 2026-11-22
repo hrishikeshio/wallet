@@ -108,7 +108,7 @@ const answerCall = (state: ChainState, to: Address, data: Hex): Hex => {
         abi: weightedValidatorAbi,
         functionName: "weightedStorage",
         // One owner at weight 1, threshold 1.
-        result: [1, 1, zeroAddress]
+        result: [1, 1, zeroAddress, 1]
       })
     if (view.functionName !== "owners")
       throw new Error(`Unexpected root view: ${view.functionName}.`)

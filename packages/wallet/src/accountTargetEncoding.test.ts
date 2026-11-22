@@ -116,13 +116,13 @@ const full: SliceWalletAccountTarget = {
 const bareHash =
   "0xee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f7fae1a2ac9b92fcab6f"
 const fullHash =
-  "0x1482f72140c42ef2bcff4dd641d0ce38f4ffa418a1ad36bc0fb9625df2e0db9b"
+  "0x58b063bf59a245fe32e3329cf4aff88abe95c080ef7d9a61e0b1968ce4719d4e"
 
 describe("an account's target", () => {
   test("hashes its encoding as written out here", () => {
     // The recovery permission's id for these guardians' first setup, under
     // the modules the manifest pins.
-    expect(recovery.permissionId).toBe("0x8d7f3754")
+    expect(recovery.permissionId).toBe("0x27567b3b")
     expect(hashSliceWalletAccountTarget(bare)).toBe(bareHash)
     expect(hashSliceWalletAccountTarget(full)).toBe(fullHash)
     // The bare hash, rebuilt from its parts.
@@ -186,7 +186,7 @@ describe("an account's target", () => {
       account,
       owners: [root, second],
       recovery: {
-        permissionId: "0x8d7f3754",
+        permissionId: "0x27567b3b",
         recoveryGuardians: {
           guardians: [
             {
@@ -405,7 +405,7 @@ describe("a target's markers", () => {
       "0x03ee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f7"
     )
     expect(toHex(getSliceWalletAccountTargetKey(fullHash), { size: 24 })).toBe(
-      "0x031482f72140c42ef2bcff4dd641d0ce38f4ffa418a1ad36"
+      "0x0358b063bf59a245fe32e3329cf4aff88abe95c080ef7d9a"
     )
     expect(
       buildSliceWalletAccountTargetMarkerCalls({
@@ -433,7 +433,7 @@ describe("a target's markers", () => {
       }).map(({ data }) => data)
     ).toEqual([
       "0x7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
-      "0x7adc576e0000000000000000031482f72140c42ef2bcff4dd641d0ce38f4ffa418a1ad360000000000000000000000000000000000000000000000000000000000000001"
+      "0x7adc576e00000000000000000358b063bf59a245fe32e3329cf4aff88abe95c080ef7d9a0000000000000000000000000000000000000000000000000000000000000001"
     ])
     expect(() => getSliceWalletAccountTargetKey("0x1234")).toThrow("32 bytes")
     expect(() =>

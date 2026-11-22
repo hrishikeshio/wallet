@@ -31,6 +31,8 @@ struct WeightedValidatorStorage {
     uint24 totalWeight;
     uint24 threshold;
     address firstOwner;
+    /// @dev How many owners the list holds, at most `MAX_OWNERS`.
+    uint16 ownerCount;
 }
 
 struct OwnerStorage {
@@ -51,10 +53,12 @@ struct OwnerStorage {
 ///      byte-identical data keeps them, so whoever installs picks a new salt for each install.
 ///
 ///      The account changes its owners one at a time (`addOwner`, `removeOwner`, `setWeight`,
-///      `setThreshold`), calling this module itself. Those changes keep the install hash, so the
-///      other owners' approvals stand; a removed owner's stop counting with its weight. Counting
-///      reads the current weights and threshold, so approvals collected under a higher threshold
-///      may count once it is lowered. `configurationHash` follows every change, as the root's state.
+///      `setThreshold`), calling this module itself. Adding and removing an owner and lowering a
+///      weight keep the install hash, so the other owners' approvals stand; a removed owner's stop
+///      counting with its weight. Setting the threshold or raising a weight rekeys it, so an
+///      approval collected before can't count toward a threshold it didn't reach when signed.
+///      `configurationHash` follows every change, as the root's state. A root holds at most
+///      `MAX_OWNERS` owners, so its uninstall and every removal walk a bounded list.
 ///
 ///      An operation's signature is its owners' approvals or, prefixed with `OPERATIONS_PREFIX`,
 ///      approvals of a Merkle root over several operations' final hashes with this operation's
@@ -70,6 +74,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     bytes32 private constant MESSAGE_TYPEHASH = keccak256("WeightedMessage(bytes32 hash,bytes32 installHash)");
     uint256 private constant REPLAYABLE_MODE_MASK = uint256(0x40) << 248;
     bytes1 private constant OPERATIONS_PREFIX = 0xff;
+    uint256 public constant MAX_OWNERS = 256;
 
     error ZeroWeightSigner();
     error SignersNotSorted();
@@ -82,6 +87,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     error OwnerAlreadyEnabled();
     error OwnerWasRemoved();
     error NotOwner();
+    error TooManyOwners();
     error ThresholdExceedsTotalWeight();
     error NonCanonicalConfiguration();
 
@@ -90,8 +96,9 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     /// @notice The configuration's state: its install hash at install, then the hash of the
     ///         previous state and each owner change's call. Zero when none is installed.
     mapping(address kernel => bytes32) public configurationHash;
-    /// @notice The installed configuration's install hash: the keccak of its install data, which
-    ///         every approval signs. Owner changes keep it. Zero when none is installed.
+    /// @notice The installed configuration's install hash, which every approval signs: the keccak
+    ///         of its install data, then that hashed with each call that set the threshold or
+    ///         raised a weight. Zero when none is installed.
     mapping(address kernel => bytes32) public installHash;
 
     /// @notice An owner of `kernel`'s configuration installed, added or reweighted, with its weight.
@@ -142,6 +149,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         require(_owners.length == _weights.length, LengthMismatch());
         require(_owners.length > 0, EmptyOwners());
         require(_threshold > 0, ZeroThreshold());
+        require(_owners.length <= MAX_OWNERS, TooManyOwners());
 
         // Sentinel: firstOwner starts as the account itself and terminates the linked list.
         // No install-time sort is required; de-dup is enforced via OwnerAlreadyEnabled.
@@ -161,6 +169,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         }
         require(_threshold <= weightedStorage[msg.sender].totalWeight, ThresholdExceedsTotalWeight());
         weightedStorage[msg.sender].threshold = _threshold;
+        weightedStorage[msg.sender].ownerCount = uint16(_owners.length);
         if (logged) {
             emit ConfigurationInstalled(
                 msg.sender, configurationHash[msg.sender], _threshold, weightedStorage[msg.sender].totalWeight
@@ -213,9 +222,11 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         OwnerStorage memory existing = owners[owner][msg.sender];
         require(existing.weight == 0, OwnerAlreadyEnabled());
         require(!existing.removed, OwnerWasRemoved());
+        require(config.ownerCount < MAX_OWNERS, TooManyOwners());
         owners[owner][msg.sender] = OwnerStorage({weight: weight, nextOwner: config.firstOwner, removed: false});
         config.firstOwner = owner;
         config.totalWeight += weight;
+        config.ownerCount++;
         weightedStorage[msg.sender] = config;
         bool logged = SliceAccount.isProxy(msg.sender);
         if (logged) emit OwnerAdded(owner, msg.sender, weight);
@@ -230,6 +241,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         require(removing.weight != 0, NotOwner());
         require(config.totalWeight > removing.weight, EmptyOwners());
         config.totalWeight -= removing.weight;
+        config.ownerCount--;
         require(config.threshold <= config.totalWeight, ThresholdExceedsTotalWeight());
         if (config.firstOwner == owner) {
             config.firstOwner = removing.nextOwner;
@@ -250,7 +262,8 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         _changed(config, logged);
     }
 
-    /// @notice Sets an owner's weight. The owners must still reach the threshold.
+    /// @notice Sets an owner's weight. The owners must still reach the threshold. A raised weight
+    ///         rekeys the install hash, voiding every earlier approval.
     function setWeight(address owner, uint24 weight) external {
         WeightedValidatorStorage memory config = _installed();
         require(weight != 0, ZeroWeight());
@@ -259,6 +272,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         config.totalWeight = config.totalWeight - owned.weight + weight;
         require(config.threshold <= config.totalWeight, ThresholdExceedsTotalWeight());
         weightedStorage[msg.sender] = config;
+        if (weight > owned.weight) _rekey();
         owned.weight = weight;
         owners[owner][msg.sender] = owned;
         bool logged = SliceAccount.isProxy(msg.sender);
@@ -266,13 +280,15 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         _changed(config, logged);
     }
 
-    /// @notice Sets the weight the owners' approvals must reach, at most their total weight.
+    /// @notice Sets the weight the owners' approvals must reach, at most their total weight. It
+    ///         rekeys the install hash, voiding every earlier approval.
     function setThreshold(uint24 threshold) external {
         WeightedValidatorStorage memory config = _installed();
         require(threshold > 0, ZeroThreshold());
         require(threshold <= config.totalWeight, ThresholdExceedsTotalWeight());
         config.threshold = threshold;
         weightedStorage[msg.sender] = config;
+        _rekey();
         _changed(config, SliceAccount.isProxy(msg.sender));
     }
 
@@ -280,6 +296,12 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     function _installed() private view returns (WeightedValidatorStorage memory config) {
         config = weightedStorage[msg.sender];
         if (config.totalWeight == 0) revert NotInitialized(msg.sender);
+    }
+
+    /// @dev A new install hash: the previous one hashed with the call that changed the account's
+    ///      security, the same on every chain that applies the same changes in the same order.
+    function _rekey() private {
+        installHash[msg.sender] = keccak256(abi.encode(installHash[msg.sender], keccak256(msg.data)));
     }
 
     /// @dev A change's new state: the previous one hashed with the call that made it, the same on

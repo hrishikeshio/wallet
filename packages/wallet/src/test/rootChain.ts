@@ -106,11 +106,12 @@ export const createRootChain = ({
         functionName: "weightedStorage",
         result:
           owners.length === 0
-            ? [0, 0, zeroAddress]
+            ? [0, 0, zeroAddress, 0]
             : [
                 owners.length,
                 state.threshold ?? 1,
-                getSliceWalletP256SignerId(owners[0] as Hex)
+                getSliceWalletP256SignerId(owners[0] as Hex),
+                owners.length
               ]
       })
     if (call.functionName === "owners") {

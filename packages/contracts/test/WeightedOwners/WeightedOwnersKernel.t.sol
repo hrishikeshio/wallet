@@ -37,7 +37,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         _submit(op);
         assertEq(recorder.callCount(), 1);
         assertEq(recorder.lastCaller(), account);
-        (uint24 total, uint24 threshold, address first) = validator.weightedStorage(account);
+        (uint24 total, uint24 threshold, address first,) = validator.weightedStorage(account);
         assertEq(total, 1);
         assertEq(threshold, 1);
         assertEq(first, _owner(BOB, 1));
@@ -50,7 +50,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         );
         op.signature = _rootSignature(op, BOB, 1, _configHash(BOB, 1));
         _submit(op);
-        (total, threshold, first) = validator.weightedStorage(account);
+        (total, threshold, first,) = validator.weightedStorage(account);
         assertEq(total, 2);
         assertEq(threshold, 1);
         assertEq(first, _owner(CAROL, 1));

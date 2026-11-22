@@ -750,7 +750,7 @@ const createAccountModel = (account: Address, chainId: number) => {
             functionName: "weightedStorage",
             result:
               rootRecord === null
-                ? [0, 0, zeroAddress]
+                ? [0, 0, zeroAddress, 0]
                 : [
                     rootRecord.owners.reduce(
                       (total, { weight }) => total + weight,
@@ -758,12 +758,16 @@ const createAccountModel = (account: Address, chainId: number) => {
                     ),
                     rootRecord.threshold,
                     (rootRecord.owners[0]?.owner as Address | undefined) ??
-                      account
+                      account,
+                    rootRecord.owners.length
                   ]
           })
         const stored = weighted.get(id(decoded.args[0] as Hex))
         return encodeFunctionResult({
-          abi: viewAbi,
+          // WeightedSigner's own, which shares the root's name.
+          abi: [
+            getAbiItem({ abi: weightedSignerAbi, name: "weightedStorage" })
+          ],
           functionName: "weightedStorage",
           result: [
             stored?.totalWeight ?? 0,

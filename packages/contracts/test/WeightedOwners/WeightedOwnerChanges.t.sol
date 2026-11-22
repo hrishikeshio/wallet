@@ -42,7 +42,7 @@ contract WeightedOwnerChangesTest is WeightedOwnersFixture {
         assertEq(_message(BOB, 1), MAGIC);
         assertTrue(_approves(BOB, 1));
         assertTrue(_approves(ALICE, 0));
-        (uint24 totalWeight, uint24 threshold,) = validator.weightedStorage(address(this));
+        (uint24 totalWeight, uint24 threshold,,) = validator.weightedStorage(address(this));
         assertEq(totalWeight, 2);
         assertEq(threshold, 1);
     }
@@ -82,7 +82,7 @@ contract WeightedOwnerChangesTest is WeightedOwnersFixture {
         validator.addOwner(_owner(CAROL, 2), 1);
         validator.removeOwner(_owner(BOB, 1));
         validator.removeOwner(_owner(CAROL, 2));
-        (uint24 totalWeight,, address first) = validator.weightedStorage(address(this));
+        (uint24 totalWeight,, address first,) = validator.weightedStorage(address(this));
         assertEq(totalWeight, 1);
         assertEq(first, _owner(ALICE, 0));
         (, address next,) = validator.owners(_owner(ALICE, 0), address(this));
@@ -161,9 +161,80 @@ contract WeightedOwnerChangesTest is WeightedOwnersFixture {
         validator.setWeight(_owner(ALICE, 0), 0);
         validator.setThreshold(2);
         assertTrue(_approves(ALICE, 0));
-        (uint24 totalWeight, uint24 threshold,) = validator.weightedStorage(address(this));
+        (uint24 totalWeight, uint24 threshold,,) = validator.weightedStorage(address(this));
         assertEq(totalWeight, 3);
         assertEq(threshold, 2);
+    }
+
+    /// @dev Setting the threshold voids every earlier approval: ALICE's, signed while she alone
+    ///      held the account, doesn't count as one of two once 2FA is on, even with BOB's
+    ///      approval beside it. A fresh pair does.
+    function testAThresholdChangeVoidsEarlierApprovals() public {
+        bytes32 before = validator.installHash(address(this));
+        bytes memory aliceBefore = _one(ALICE, 0, _rootMessage(HASH, before));
+        validator.addOwner(_owner(BOB, 1), 1);
+        validator.setThreshold(2);
+        bytes32 installed = validator.installHash(address(this));
+        assertTrue(installed != before);
+        bytes memory bobNow = _one(BOB, 1, _rootMessage(HASH, installed));
+        bytes memory aliceNow = _one(ALICE, 0, _rootMessage(HASH, installed));
+        // Signers go in ascending order.
+        bool aliceFirst = _owner(ALICE, 0) < _owner(BOB, 1);
+        bytes memory stale = aliceFirst ? bytes.concat(aliceBefore, bobNow) : bytes.concat(bobNow, aliceBefore);
+        bytes memory fresh = aliceFirst ? bytes.concat(aliceNow, bobNow) : bytes.concat(bobNow, aliceNow);
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, stale), INVALID);
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, fresh), MAGIC);
+        // Lowering it again voids the pair too: one approval of a threshold-2 time can't count alone.
+        validator.setThreshold(1);
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, aliceNow), INVALID);
+        assertEq(_message(ALICE, 0), MAGIC);
+    }
+
+    /// @dev A raised weight voids every earlier approval; a lowered one keeps them.
+    function testOnlyARaisedWeightVoidsEarlierApprovals() public {
+        validator.addOwner(_owner(BOB, 1), 1);
+        validator.setThreshold(2);
+        bytes memory alice = _one(ALICE, 0, _rootMessage(HASH, validator.installHash(address(this))));
+        validator.setWeight(_owner(ALICE, 0), 2);
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, alice), INVALID);
+        alice = _one(ALICE, 0, _rootMessage(HASH, validator.installHash(address(this))));
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, alice), MAGIC);
+        bytes memory bob = _one(BOB, 1, _rootMessage(HASH, validator.installHash(address(this))));
+        validator.setWeight(_owner(ALICE, 0), 1);
+        // Kept, though no longer enough alone at threshold 2.
+        assertEq(validator.isValidSignatureWithSender(address(0), HASH, alice), INVALID);
+        bool aliceFirst = _owner(ALICE, 0) < _owner(BOB, 1);
+        assertEq(
+            validator.isValidSignatureWithSender(
+                address(0), HASH, aliceFirst ? bytes.concat(alice, bob) : bytes.concat(bob, alice)
+            ),
+            MAGIC
+        );
+    }
+
+    /// @dev At most 256 owners: an install of more is refused, and so is an addition past them,
+    ///      until a removal frees a place.
+    function testARootHoldsAtMost256Owners() public {
+        uint256 max = validator.MAX_OWNERS();
+        assertEq(max, 256);
+        for (uint256 i = 1; i < max; i++) {
+            validator.addOwner(address(uint160(0x10000 + i)), 1);
+        }
+        (,,, uint16 count) = validator.weightedStorage(address(this));
+        assertEq(count, max);
+        vm.expectRevert(WeightedValidator.TooManyOwners.selector);
+        validator.addOwner(address(0xFEED), 1);
+        validator.removeOwner(address(uint160(0x10001)));
+        validator.addOwner(address(0xFEED), 1);
+        address[] memory many = new address[](max + 1);
+        uint24[] memory weights = new uint24[](max + 1);
+        for (uint256 i = 0; i <= max; i++) {
+            many[i] = address(uint160(0x20000 + i));
+            weights[i] = 1;
+        }
+        vm.prank(address(0xBEEF));
+        vm.expectRevert(WeightedValidator.TooManyOwners.selector);
+        validator.onInstall(abi.encode(many, weights, uint24(1), bytes32(0)));
     }
 
     function testChangesNeedAConfiguration() public {

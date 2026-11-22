@@ -114,7 +114,7 @@ const canonicalContracts = {
     address: "0xaf2D796b4F8FC40d1c7B3F725904CF480E1D2e16"
   },
   weightedValidator: {
-    address: "0x095ed7f61A1abF29E87909583761917D8137a382"
+    address: "0xb6d407a7f627Ae656cF9E62ED27BbE25a9F47Eed"
   },
   weightedSigner: {
     address: "0x09dD919844A360F59D6e3d386261C72a7f40F94E"

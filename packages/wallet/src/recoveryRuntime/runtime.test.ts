@@ -809,7 +809,8 @@ const createChain = ({
           result: [
             owners.length,
             owners.length > 0 ? 1 : 0,
-            owners[0] ?? zeroAddress
+            owners[0] ?? zeroAddress,
+            owners.length
           ]
         })
       }
