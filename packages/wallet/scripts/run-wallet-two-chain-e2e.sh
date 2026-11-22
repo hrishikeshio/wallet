@@ -3,7 +3,8 @@
 # contracts, each with its own Alto bundler: one account at the same address
 # on both, an app grant's UserOperation on each, a second passkey added as an
 # owner on both and the first removed, each with one approval for both
-# chains, and the Slice relayer's transactions for the account changes.
+# chains, the Slice relayer's transactions for the account changes, and a
+# chain's catch-up a paymaster pays for through the change behind it.
 #
 # Two chains with different ids, because the account's address must not depend
 # on the chain. The run starts both chains and both bundlers on ports the system
@@ -74,7 +75,7 @@ cd "${sdk_wallet_dir}"
 # Each script creates an account of its own on the same two chains. The
 # relay's script sends its own transactions: it reads the two RPC URLs alone.
 for script in two-chain-e2e.ts passkey-two-chain-e2e.ts \
-  relay-two-chain-e2e.ts; do
+  relay-two-chain-e2e.ts relay-catch-up-two-chain-e2e.ts; do
   if ! run_step bun --conditions=development "scripts/${script}" \
     "${rpc_url_a}" "${rpc_url_b}" "${bundler_url_a}" "${bundler_url_b}"; then
     echo "Two-chain wallet test failed (${script}). Bundler logs:" >&2
