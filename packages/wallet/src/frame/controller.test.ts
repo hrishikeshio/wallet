@@ -2199,11 +2199,14 @@ describe("isolated signer-frame controller", () => {
       trusted.detach()
     })
 
-    /** A key a passkey payment installs beside the committed one, still pending. */
+    /**
+     * A key a passkey payment installs beside the committed one, still
+     * pending, and registered with the API unless `registered` is false.
+     */
     const storeInstall = async (
       store: SliceWalletSessionStore,
       replaced: Hex,
-      passkey?: { accountIndex: number; credentialIdHash: Hex; publicKey: Hex }
+      registered = true
     ) => {
       const keyPair = await generateSliceWalletP256KeyPair()
       const policy = createSliceCheckoutPolicyDescriptor({
@@ -2230,17 +2233,14 @@ describe("isolated signer-frame controller", () => {
           signerId: keyPair.signerId
         }
       })
-      const install = { nonce: "7", userOperationHash: nonce }
       await store.updateCheckoutKey(sessionKey, {
         checkoutKey: {
-          install: passkey === undefined ? install : { ...install, passkey },
+          install: { nonce: "7", userOperationHash: nonce },
           replaces: {
             signerId: replaced,
             walletPermissionId: "wallet-permission-1"
           },
-          ...(passkey === undefined
-            ? { walletPermissionId: "wallet-permission-2" }
-            : {})
+          ...(registered ? { walletPermissionId: "wallet-permission-2" } : {})
         },
         pending: true,
         signerId: keyPair.signerId
@@ -2331,15 +2331,11 @@ describe("isolated signer-frame controller", () => {
       trusted.detach()
     })
 
-    test("leaves a device passkey's install, which registers once final, to Slice ID", async () => {
+    test("leaves an install the API hasn't registered unanswered", async () => {
       const { keyPair, store } = await storeKey()
-      await storeInstall(store, keyPair.signerId, {
-        accountIndex: 0,
-        credentialIdHash: nonce,
-        publicKey: nonce
-      })
+      await storeInstall(store, keyPair.signerId, false)
       const trusted = await connect(store, "https://slice.so")
-      // The committed key still answers; the install isn't the frame's to finish.
+      // The committed key still answers; the install isn't one to finish yet.
       expect(
         await trusted.request({
           id: "key",

@@ -35,10 +35,8 @@ import type {
 } from "../../types/commerce"
 import type { SliceWalletCheckoutCoSignerClient } from "../../types/permission"
 import {
-  getGrantAuthorization,
   isValidRegistrationLifecycle,
   parseRegistration,
-  postExecutionGrant,
   validateWireDescriptor
 } from "./grantRegistration"
 
@@ -381,10 +379,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
       }
       const response =
         await readJson<SliceWalletCheckoutExecutionGrantRegistration>(
-          await postExecutionGrant(
-            fetchImpl,
-            !("rootUserOperation" in authorization) &&
-              authorization.installUserOperationHash !== undefined,
+          await fetchImpl(
             endpoint("/wallet-permissions/execution/p256/grant"),
             {
               body: stringifyUserOperation({
@@ -431,7 +426,10 @@ export const createSliceWalletCheckoutExecutionClient = ({
                       enableNonce: "0",
                       rootUserOperation: authorization.rootUserOperation
                     }
-                  : getGrantAuthorization(authorization)),
+                  : {
+                      enableNonce: authorization.enableNonce,
+                      enableSignature: authorization.enableSignature
+                    }),
                 signerId: session.signerId,
                 signerProof: executionGrant.signerProof,
                 signerScheme: "p256"
@@ -595,9 +593,7 @@ export const createSliceWalletManagementExecutionClient = ({
       assertManagementAuthorization(authorization)
     const registration =
       await readJson<SliceWalletManagementExecutionGrantRegistration>(
-        await postExecutionGrant(
-          fetchImpl,
-          authorization.installUserOperationHash !== undefined,
+        await fetchImpl(
           sliceApiV1Endpoint("/wallet-permissions/execution/p256/grant"),
           {
             body: JSON.stringify({
@@ -621,7 +617,8 @@ export const createSliceWalletManagementExecutionClient = ({
               rootCredentialIdHash:
                 authorization.rootCredential.credentialIdHash,
               rootPublicKey: authorization.rootCredential.publicKey,
-              ...getGrantAuthorization(authorization),
+              enableNonce: authorization.enableNonce,
+              enableSignature: authorization.enableSignature,
               signerId: session.signerId,
               signerProof: executionGrant.signerProof,
               signerScheme: "p256"

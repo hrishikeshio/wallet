@@ -241,12 +241,7 @@ export const parseSliceWalletPermissionAuthorization = (
       "rootCredential",
       "session"
     ],
-    [
-      "accountFactory",
-      "accountFactoryData",
-      "executionGrant",
-      "installUserOperationHash"
-    ]
+    ["accountFactory", "accountFactoryData", "executionGrant"]
   )
   if (
     (input.accountFactory === undefined) !==
@@ -292,22 +287,6 @@ export const parseSliceWalletPermissionAuthorization = (
     throw new Error("Execution grant does not match the wallet grant kind.")
   }
   const enableSignature = hexValue(input.enableSignature, "Enable signature")
-  const installUserOperationHash =
-    input.installUserOperationHash === undefined
-      ? undefined
-      : hexValue(input.installUserOperationHash, "Install operation hash", 32)
-  // The account's own install stands in place of a root approval, and only
-  // for an execution grant.
-  if (
-    installUserOperationHash !== undefined &&
-    (enableSignature !== "0x" ||
-      executionGrant === undefined ||
-      input.accountFactory !== undefined)
-  ) {
-    throw new Error(
-      "Install operation does not match the wallet authorization."
-    )
-  }
   return {
     accountIndex: assertSliceWalletAccountIndex(
       integerValue(input.accountIndex, "Wallet account index")
@@ -328,9 +307,6 @@ export const parseSliceWalletPermissionAuthorization = (
     ),
     enableSignature,
     ...(executionGrant === undefined ? {} : { executionGrant }),
-    ...(installUserOperationHash === undefined
-      ? {}
-      : { installUserOperationHash }),
     rootCredential,
     session
   }

@@ -96,10 +96,7 @@ export type SliceWalletPermissionAuthorization = {
   accountFactoryData?: Hex
   appOrigin: string
   enableNonce: string
-  /**
-   * The root's approval of the permission's enable digest, or `0x` for a
-   * permission the account installed itself (`installUserOperationHash`).
-   */
+  /** The root's approval of the permission's enable digest. */
   enableSignature: Hex
   executionGrant?: {
     expiresAt: number
@@ -107,13 +104,6 @@ export type SliceWalletPermissionAuthorization = {
     scopes: readonly string[]
     signerProof: Hex
   }
-  /**
-   * The account's own operation that installed a checkout or
-   * store-management permission, a device passkey's: Slice's API reads it
-   * on chain, with exactly this session's install, in place of a root
-   * approval.
-   */
-  installUserOperationHash?: Hex
   /** A browser's checkout key: a short label of the browser that holds it. */
   deviceLabel?: string
   rootCredential: {
@@ -126,10 +116,7 @@ export type SliceWalletPermissionAuthorization = {
 /** A root-signed payment installs the checkout permission atomically. */
 export type SliceWalletCheckoutPaymentAuthorization = Omit<
   SliceWalletPermissionAuthorization,
-  | "enableNonce"
-  | "enableSignature"
-  | "executionGrant"
-  | "installUserOperationHash"
+  "enableNonce" | "enableSignature" | "executionGrant"
 > & {
   executionGrant: NonNullable<
     SliceWalletPermissionAuthorization["executionGrant"]

@@ -906,8 +906,7 @@ describe("Slice Wallet provider dispatch", () => {
       accountIndex: 0,
       appOrigin: "https://portable.example",
       enableNonce: "0",
-      enableSignature: "0x",
-      installUserOperationHash: userOperationHash,
+      enableSignature: `0x${"12".repeat(65)}`,
       rootCredential: {
         credentialIdHash: `0x${"22".repeat(32)}`,
         publicKey: `0x04${"33".repeat(64)}`

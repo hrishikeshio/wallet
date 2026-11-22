@@ -443,37 +443,14 @@ describe("wallet ceremony protocol parser", () => {
     )
   })
 
-  it("takes the account's own install operation only in place of a root approval", () => {
-    const installUserOperationHash = `0x${"66".repeat(32)}`
-    const installed = {
-      ...managementAuthorization,
-      enableSignature: "0x",
-      installUserOperationHash
-    }
-    expect(parseSliceWalletPermissionAuthorization(installed)).toMatchObject({
-      enableSignature: "0x",
-      installUserOperationHash
-    })
-    // Beside a root approval, or naming a factory.
+  it("takes no install operation in place of a root approval", () => {
     expect(() =>
       parseSliceWalletPermissionAuthorization({
-        ...installed,
-        enableSignature: "0x01"
+        ...managementAuthorization,
+        enableSignature: "0x",
+        installUserOperationHash: `0x${"66".repeat(32)}`
       })
-    ).toThrow("Install operation does not match")
-    expect(() =>
-      parseSliceWalletPermissionAuthorization({
-        ...installed,
-        accountFactory: `0x${"77".repeat(20)}`,
-        accountFactoryData: "0x01"
-      })
-    ).toThrow("Install operation does not match")
-    expect(() =>
-      parseSliceWalletPermissionAuthorization({
-        ...installed,
-        installUserOperationHash: "0x01"
-      })
-    ).toThrow("Install operation hash")
+    ).toThrow()
   })
 
   it("reads a co-signed key's co-signer from its session, never from its checkout terms", () => {

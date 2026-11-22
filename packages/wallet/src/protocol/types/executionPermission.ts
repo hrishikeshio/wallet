@@ -30,12 +30,6 @@ export type WalletExecutionPermissionPolicy = {
   termsSalt?: Hex
   termsHash?: Hex
   checkoutInstall?: { userOperationHash: Hex; grantNonce: Hex }
-  /**
-   * The account installed the permission with its own operation, a device
-   * passkey's: no approval stands for it, so its key is held while the
-   * permission is installed and removed once it isn't.
-   */
-  installedByAccount?: true
   enableNonce: string
   walletPolicy: SerializedWalletPolicyDescriptor
 }

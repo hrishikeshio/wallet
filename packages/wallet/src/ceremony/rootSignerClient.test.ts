@@ -1245,8 +1245,7 @@ describe("accepted store-management offers", () => {
       accountIndex: 0,
       appOrigin: "https://shop.slice.so",
       enableNonce: "0",
-      enableSignature: "0x",
-      installUserOperationHash: `0x${"12".repeat(32)}`,
+      enableSignature: `0x${"12".repeat(65)}`,
       rootCredential: {
         credentialIdHash: `0x${"88".repeat(32)}`,
         publicKey: `0x04${"99".repeat(64)}`
