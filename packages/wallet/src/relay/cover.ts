@@ -7,14 +7,14 @@ const ceilDiv = (numerator: bigint, denominator: bigint) =>
   denominator === 0n ? 0n : (numerator + denominator - 1n) / denominator
 
 /**
- * What a chain's catch-up costs the relayer there, as gas at the chain's
- * price: each of `copies` as `copy` (a change's verification and call
- * budget, `getSliceWalletAccountChangeGas`, and its bytes in `handleOps`)
- * with EntryPoint's overhead, and, with `deployment` (the creation's
- * factory data), the relayer's deployment at its cap with its bytes; each
- * as a transaction of its own (`fixed`), its bytes at the quote's price
- * for one (`perByte`). What an operation sent after them repays
- * (`repaysGas`).
+ * What a chain's catch-up costs the relayer there at most, as gas at the
+ * chain's price: each of `copies` as `copy` (a change's verification and
+ * call budget, `getSliceWalletAccountChangeGas`, and its bytes in
+ * `handleOps`), and, with `deployment` (the creation's factory data), the
+ * relayer's deployment at its cap with its bytes; each as a transaction of
+ * its own (`fixed`: the transaction's 21,000 and EntryPoint's handling), its
+ * bytes at the quote's price for one (`perByte`). What an operation sent
+ * after them repays (`repaysGas`).
  */
 export const getSliceWalletRelayCatchUpGas = ({
   copies,
@@ -31,7 +31,6 @@ export const getSliceWalletRelayCatchUpGas = ({
   const each =
     copy.verificationGasLimit +
     copy.callGasLimit +
-    sliceWalletRelayLimits.operationOverheadGas +
     fixed +
     perByte * BigInt(copy.size)
   return (
