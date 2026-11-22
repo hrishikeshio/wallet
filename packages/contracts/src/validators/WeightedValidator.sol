@@ -5,7 +5,8 @@
 // message and install) bound to the install hash, a salted hash of the install data, in place of
 // upstream's configuration epoch, from canonically encoded data only; owners added, removed and
 // reweighted one at a time keeping the install hash, a removed owner never returning; one approval
-// for several operations through a Merkle root of their hashes; Slice module name/domain;
+// for several operations through Merkle roots of their hashes, upstream's split kept (the last
+// approval binds the full operations, the others their calls); Slice module name/domain;
 // uninstalling an empty configuration is a no-op; ConfigurationInstalled and ConfigurationRemoved
 // events, with a configuration hash that follows every change. Storage layout and weights stay
 // upstream's.
@@ -61,9 +62,14 @@ struct OwnerStorage {
 ///      `MAX_OWNERS` owners, so its uninstall and every removal walk a bounded list.
 ///
 ///      An operation's signature is its owners' approvals or, prefixed with `OPERATIONS_PREFIX`,
-///      approvals of a Merkle root over several operations' final hashes with this operation's
-///      proof: `0xff, root(32), count(1), count × node(32), approvals`. Pairs hash in sorted order.
-///      One approval then covers the same change on several chains, each operation with its fees.
+///      approvals of two Merkle roots over several operations, each with this operation's proof:
+///      `0xff, root(32), count(1), count × node(32), proposalRoot(32), count(1), count × node(32),
+///      approvals`. Pairs hash in sorted order. As for one operation, the last approval signs the
+///      root of the operations' final hashes, which bind their fees, and the others the root of
+///      their proposal hashes, which bind their calls and nonces: the last approver chooses the
+///      fees. One approval then covers the same change on several chains, each operation with its
+///      fees. A signature with one approval may name its operation's proposal hash as the
+///      proposal root, with no proof.
 contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     /// @dev EIP712 typehash for the Proposal struct (id fixed to bytes32(0): one config per account).
     bytes32 private constant PROPOSAL_TYPEHASH =
@@ -71,6 +77,7 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     bytes32 private constant USER_OP_TYPEHASH =
         keccak256("WeightedUserOperation(bytes32 userOpHash,bytes32 installHash)");
     bytes32 private constant USER_OPS_TYPEHASH = keccak256("WeightedUserOperations(bytes32 root)");
+    bytes32 private constant PROPOSALS_TYPEHASH = keccak256("WeightedProposals(bytes32 root)");
     bytes32 private constant MESSAGE_TYPEHASH = keccak256("WeightedMessage(bytes32 hash,bytes32 installHash)");
     uint256 private constant REPLAYABLE_MODE_MASK = uint256(0x40) << 248;
     bytes1 private constant OPERATIONS_PREFIX = 0xff;
@@ -326,38 +333,63 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         bytes32 configuration = installHash[msg.sender];
         bool replayable = userOp.nonce & REPLAYABLE_MODE_MASK != 0;
         bytes32 finalHash = _hashForMode(keccak256(abi.encode(USER_OP_TYPEHASH, userOpHash, configuration)), replayable);
-        if (userOp.signature.length != 0 && userOp.signature[0] == OPERATIONS_PREFIX) {
-            return _verifyOperations(userOp.signature, finalHash, threshold)
-                ? SIG_VALIDATION_SUCCESS_UINT
-                : SIG_VALIDATION_FAILED_UINT;
-        }
         bytes32 proposalStructHash = keccak256(
             abi.encode(
                 PROPOSAL_TYPEHASH, userOp.sender, bytes32(0), keccak256(userOp.callData), userOp.nonce, configuration
             )
         );
         bytes32 proposalHash = _hashForMode(proposalStructHash, replayable);
+        if (userOp.signature.length != 0 && userOp.signature[0] == OPERATIONS_PREFIX) {
+            return _verifyOperations(userOp.signature, proposalHash, finalHash, threshold)
+                ? SIG_VALIDATION_SUCCESS_UINT
+                : SIG_VALIDATION_FAILED_UINT;
+        }
         return _verifyUserOp(bytes32(0), msg.sender, proposalHash, finalHash, userOp.signature, threshold)
             ? SIG_VALIDATION_SUCCESS_UINT
             : SIG_VALIDATION_FAILED_UINT;
     }
 
-    /// @dev A prefixed signature: every approval signs the root it names, and its proof leads from
-    ///      this operation's final hash (`leaf`) to that root. A malformed prefix soft-fails like a
-    ///      wrong signature.
-    function _verifyOperations(bytes calldata signature, bytes32 leaf, uint256 threshold) private view returns (bool) {
-        if (signature.length < 34) return false;
-        bytes32 root = bytes32(signature[1:33]);
-        uint256 approvalsAt = 34 + uint256(uint8(signature[33])) * 32;
-        if (signature.length < approvalsAt) return false;
+    /// @dev A prefixed signature: the root of final hashes and the root of proposal hashes it names,
+    ///      each reached from this operation's own hash by its proof, then the approvals as for one
+    ///      operation, over the roots: the last over `WeightedUserOperations(root)`, the others over
+    ///      `WeightedProposals(proposalRoot)`. A malformed prefix soft-fails like a wrong signature.
+    function _verifyOperations(bytes calldata signature, bytes32 proposalLeaf, bytes32 finalLeaf, uint256 threshold)
+        private
+        view
+        returns (bool)
+    {
+        (bool reached, bytes32 root, uint256 next) = _merkleRoot(signature, 1, finalLeaf);
+        if (!reached) return false;
+        bytes32 proposalRoot;
+        (reached, proposalRoot, next) = _merkleRoot(signature, next, proposalLeaf);
+        if (!reached) return false;
+        return _verifyUserOp(
+            bytes32(0),
+            msg.sender,
+            _hashTypedDataSansChainId(keccak256(abi.encode(PROPOSALS_TYPEHASH, proposalRoot))),
+            _hashTypedDataSansChainId(keccak256(abi.encode(USER_OPS_TYPEHASH, root))),
+            signature[next:],
+            threshold
+        );
+    }
+
+    /// @dev The root at `offset` (`root(32), count(1), count × node(32)`), whether `leaf`'s proof
+    ///      leads to it, and where what follows starts.
+    function _merkleRoot(bytes calldata signature, uint256 offset, bytes32 leaf)
+        private
+        pure
+        returns (bool reached, bytes32 root, uint256 next)
+    {
+        if (signature.length < offset + 33) return (false, bytes32(0), 0);
+        root = bytes32(signature[offset:offset + 32]);
+        next = offset + 33 + uint256(uint8(signature[offset + 32])) * 32;
+        if (signature.length < next) return (false, bytes32(0), 0);
         bytes32 node = leaf;
-        for (uint256 offset = 34; offset < approvalsAt; offset += 32) {
-            bytes32 sibling = bytes32(signature[offset:offset + 32]);
+        for (uint256 at = offset + 33; at < next; at += 32) {
+            bytes32 sibling = bytes32(signature[at:at + 32]);
             node = node < sibling ? keccak256(abi.encode(node, sibling)) : keccak256(abi.encode(sibling, node));
         }
-        if (node != root) return false;
-        bytes32 approved = _hashTypedDataSansChainId(keccak256(abi.encode(USER_OPS_TYPEHASH, root)));
-        return _verifySorted(bytes32(0), msg.sender, approved, signature[approvalsAt:], threshold);
+        reached = node == root;
     }
 
     function _hashForMode(bytes32 structHash, bool replayable) internal view returns (bytes32) {

@@ -261,6 +261,7 @@ const change = async (
     }),
     operations,
     proofs: approval.proofs,
+    proposals: approval.proposals,
     root: approval.root
   })
   for (const chain of chains) {

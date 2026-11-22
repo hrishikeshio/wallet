@@ -31,15 +31,17 @@ contract WeightedOwnerChangesKernelTest is WeightedOwnersFixture {
         return _single(address(validator), 0, abi.encodeCall(WeightedValidator.addOwner, (_owner(ALICE, 0), 1)));
     }
 
-    /// @dev The account's operation on `chainId` with that chain's fees, and its final hash.
+    /// @dev The account's operation on `chainId` with that chain's fees, its final hash and its
+    ///      proposal hash.
     function _onChain(uint256 chainId, uint128 priorityFee, uint128 maxFee, bytes memory callData)
         private
-        returns (PackedUserOperation memory op, bytes32 leaf)
+        returns (PackedUserOperation memory op, bytes32 leaf, bytes32 proposal)
     {
         uint256 home = block.chainid;
         vm.chainId(chainId);
         op = _withFees(_op(account, _rootNonce(0, false), "", callData), priorityFee, maxFee);
         leaf = _finalDigest(address(validator), false, _signingHash(op), op.nonce, validator.installHash(account));
+        proposal = _proposal(address(validator), false, op, bytes32(0), validator.installHash(account));
         vm.chainId(home);
     }
 
@@ -47,8 +49,14 @@ contract WeightedOwnerChangesKernelTest is WeightedOwnersFixture {
         return a < b ? keccak256(abi.encode(a, b)) : keccak256(abi.encode(b, a));
     }
 
-    function _operations(bytes32 root, bytes32 sibling, bytes memory approval) private pure returns (bytes memory) {
-        return abi.encodePacked(bytes1(0xff), root, uint8(1), sibling, approval);
+    /// @dev One approval of several operations: the final root with this operation's proof, then
+    ///      its own proposal hash with no proof, which one approval leaves unsigned.
+    function _operations(bytes32 root, bytes32 sibling, bytes32 proposal, bytes memory approval)
+        private
+        pure
+        returns (bytes memory)
+    {
+        return abi.encodePacked(bytes1(0xff), root, uint8(1), sibling, proposal, uint8(0), approval);
     }
 
     function _operationsDigest(bytes32 root) private view returns (bytes32) {
@@ -58,17 +66,30 @@ contract WeightedOwnerChangesKernelTest is WeightedOwnersFixture {
         );
     }
 
+    /// @dev Ethereum's and a rollup's operations for `callData`, each at its chain's fees, signed by
+    ///      BOB with one approval of both.
+    function _signedOnBoth(bytes memory callData)
+        private
+        returns (PackedUserOperation memory l1, PackedUserOperation memory l2)
+    {
+        bytes32 l1Leaf;
+        bytes32 l2Leaf;
+        bytes32 proposal;
+        (l1, l1Leaf, proposal) = _onChain(1, 2 gwei, 30 gwei, callData);
+        bytes32 l2Proposal;
+        (l2, l2Leaf, l2Proposal) = _onChain(ROLLUP, 0.001 gwei, 0.01 gwei, callData);
+        bytes32 root = _pair(l1Leaf, l2Leaf);
+        bytes memory approval = _one(BOB, 1, _operationsDigest(root));
+        l1.signature = _operations(root, l2Leaf, proposal, approval);
+        l2.signature = _operations(root, l1Leaf, l2Proposal, approval);
+    }
+
     /// @dev BOB approves once; Ethereum and a rollup each run their own operation at their own fees,
     ///      ALICE becomes an owner on both, and a message BOB signed before still verifies.
     function testOneApprovalAddsAnOwnerOnEveryChainAndKeepsSignatures() public {
         bytes32 message = keccak256("signed in");
-        (PackedUserOperation memory l1, bytes32 l1Leaf) = _onChain(1, 2 gwei, 30 gwei, _addAlice());
-        (PackedUserOperation memory l2, bytes32 l2Leaf) = _onChain(ROLLUP, 0.001 gwei, 0.01 gwei, _addAlice());
+        (PackedUserOperation memory l1, PackedUserOperation memory l2) = _signedOnBoth(_addAlice());
         assertTrue(l1.gasFees != l2.gasFees);
-        bytes32 root = _pair(l1Leaf, l2Leaf);
-        bytes memory approval = _one(BOB, 1, _operationsDigest(root));
-        l1.signature = _operations(root, l2Leaf, approval);
-        l2.signature = _operations(root, l1Leaf, approval);
         uint256 snapshot = vm.snapshotState();
         uint256[2] memory chains = [uint256(1), ROLLUP];
         for (uint256 i; i < chains.length; i++) {
@@ -116,10 +137,11 @@ contract WeightedOwnerChangesKernelTest is WeightedOwnersFixture {
 
     /// @dev Validating an operation under one approval of several touches only the account's storage.
     function testSeveralOperationsValidateWithAccountAssociatedStorage() public {
-        (PackedUserOperation memory l1, bytes32 l1Leaf) = _onChain(block.chainid, 1 gwei, 2 gwei, _addAlice());
+        (PackedUserOperation memory l1, bytes32 l1Leaf, bytes32 l1Proposal) =
+            _onChain(block.chainid, 1 gwei, 2 gwei, _addAlice());
         bytes32 sibling = keccak256("another chain's operation");
         bytes32 root = _pair(l1Leaf, sibling);
-        l1.signature = _operations(root, sibling, _one(BOB, 1, _operationsDigest(root)));
+        l1.signature = _operations(root, sibling, l1Proposal, _one(BOB, 1, _operationsDigest(root)));
         Vm.DebugStep[] memory steps = _traceValidation(l1);
         Erc7562Trace.Report memory report = Erc7562Trace.inspect(steps, account, address(validator));
         assertGt(report.reads, 0);

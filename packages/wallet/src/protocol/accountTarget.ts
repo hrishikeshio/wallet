@@ -47,6 +47,7 @@ import {
 } from "./weightedOperations"
 import {
   getSliceWalletRootOperationApprovalHash,
+  getSliceWalletRootProposalHash,
   verifySliceWalletPasskeyApproval
 } from "./weightedRoot"
 
@@ -713,11 +714,23 @@ export const verifySliceWalletSignedOperation = ({
         idOrigin,
         publicKey: signer.publicKey
       })
-    return (
+    // One approval signs the final hashes' root alone; the proposals' root
+    // must still be reached from the operation's own proposal hash.
+    const proposal = getSliceWalletRootProposalHash({
+      chainId: chainId ?? 0,
+      installHash: signer.installHash,
+      replayable: chainId === null,
+      userOperation,
+      validator
+    })
+    const reaches = (branch: { proof: readonly Hex[]; root: Hex }, from: Hex) =>
       getSliceWalletRootOperationsRoot({
-        leaf,
-        proof: several.proof
-      }).toLowerCase() === several.root.toLowerCase() &&
+        leaf: from,
+        proof: branch.proof
+      }).toLowerCase() === branch.root.toLowerCase()
+    return (
+      reaches(several, leaf) &&
+      reaches(several.proposal, proposal) &&
       verifySliceWalletPasskeyApproval({
         approval: several.approvals,
         challenge: getSliceWalletRootOperationsApprovalHash({

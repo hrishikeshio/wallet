@@ -313,10 +313,11 @@ export const signTogether = async <
   operations: readonly Operation[]
   origin?: string
 }) => {
-  const { challenge, proofs, root } = getSliceWalletAccountChangeApproval({
-    installHash,
-    operations
-  })
+  const { challenge, proofs, proposals, root } =
+    getSliceWalletAccountChangeApproval({
+      installHash,
+      operations
+    })
   return signSliceWalletAccountChange({
     approval: await signTestPasskeyApproval({
       challenge,
@@ -326,6 +327,7 @@ export const signTogether = async <
     }),
     operations,
     proofs,
+    proposals,
     root
   })
 }

@@ -26,7 +26,8 @@ import {
 } from "./p256Server"
 import {
   getSliceWalletWeightedDomain,
-  getSliceWalletWeightedOperationTypedData
+  getSliceWalletWeightedOperationTypedData,
+  getSliceWalletWeightedProposalTypedData
 } from "./weightedApproval"
 
 /*
@@ -195,6 +196,39 @@ export const getSliceWalletRootOperationApprovalHash = ({
       module: "WeightedValidator",
       replayable,
       userOperationHash,
+      verifyingContract: validator
+    })
+  )
+
+/**
+ * An operation's proposal hash at the root: its account, calls and nonce
+ * with the install hash, in WeightedValidator's domain, without the chain
+ * when replayable. Every approval but the last signs it, so the last
+ * approver chooses the fees. Under one approval of several operations it
+ * is the operation's leaf in the proposals' tree, and with one approval
+ * that tree's root, with no proof (`encodeSliceWalletRootOperationsSignature`).
+ */
+export const getSliceWalletRootProposalHash = ({
+  chainId,
+  installHash,
+  replayable,
+  userOperation,
+  validator
+}: {
+  chainId: number
+  installHash: Hex
+  replayable: boolean
+  userOperation: { callData: Hex; nonce: bigint; sender: Address }
+  validator: Address
+}) =>
+  hashTypedData(
+    getSliceWalletWeightedProposalTypedData({
+      binding: installHash,
+      chainId,
+      id: zeroHash,
+      module: "WeightedValidator",
+      operation: userOperation,
+      replayable,
       verifyingContract: validator
     })
   )

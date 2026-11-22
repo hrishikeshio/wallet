@@ -161,7 +161,7 @@ describe("Slice Wallet chain manifest", () => {
       // The root validator's address, with no runtime or deployment block
       // recorded on any chain yet.
       expect(contracts.weightedValidator).toEqual({
-        address: "0xb6d407a7f627Ae656cF9E62ED27BbE25a9F47Eed",
+        address: "0x7321e0445Caf693e045e03a4583d2Eff1780BebA",
         deploymentBlock: null,
         runtimeCodeHash: null
       })

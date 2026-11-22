@@ -95,26 +95,45 @@ describe("one approval of several operations", () => {
     )
   })
 
-  test("an operation's signature is the prefix, the root, the count, the proof and the approvals", () => {
+  test("an operation's signature is the prefix, each root with its count and proof, and the approvals", () => {
     const root = leaf("root")
     const proof = [leaf("one"), leaf("two")]
+    const proposal = { proof: [leaf("three")], root: leaf("proposals") }
     const approvals = "0x0102030405" as const
     const signature = encodeSliceWalletRootOperationsSignature({
       approvals,
       proof,
+      proposal,
       root
     })
-    expect(signature).toBe(concat(["0xff", root, "0x02", ...proof, approvals]))
-    expect(size(signature)).toBe(1 + 32 + 1 + 64 + 5)
+    expect(signature).toBe(
+      concat([
+        "0xff",
+        root,
+        "0x02",
+        ...proof,
+        proposal.root,
+        "0x01",
+        ...proposal.proof,
+        approvals
+      ])
+    )
+    expect(size(signature)).toBe(1 + 32 + 1 + 64 + 32 + 1 + 32 + 5)
     expect(readSliceWalletRootOperationsSignature(signature)).toEqual({
       approvals,
       proof,
+      proposal,
       root
     })
-    // A plain approval, or one cut short of its proof, is no such signature.
+    // A plain approval, or one cut short of a proof, is no such signature.
     expect(readSliceWalletRootOperationsSignature(approvals)).toBeNull()
     expect(
       readSliceWalletRootOperationsSignature(slice(signature, 0, 34 + 64))
+    ).toBeNull()
+    expect(
+      readSliceWalletRootOperationsSignature(
+        slice(signature, 0, 34 + 64 + 33 + 32)
+      )
     ).toBeNull()
   })
 })

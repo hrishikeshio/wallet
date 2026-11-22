@@ -424,10 +424,11 @@ describe("one approval of a change", () => {
       { chainId: null, userOperation: prepared.copy },
       ...prepared.operations
     ]
-    const { challenge, proofs, root } = getSliceWalletAccountChangeApproval({
-      installHash,
-      operations
-    })
+    const { challenge, proofs, proposals, root } =
+      getSliceWalletAccountChangeApproval({
+        installHash,
+        operations
+      })
     expect(challenge).toBe(
       getSliceWalletRootOperationsApprovalHash({
         root,
@@ -445,6 +446,7 @@ describe("one approval of a change", () => {
       approval,
       operations,
       proofs,
+      proposals,
       root
     })
     const signer = { ...credentialOf(first), installHash }
@@ -483,6 +485,7 @@ describe("one approval of a change", () => {
         approval,
         operations,
         proofs: proofs.slice(1),
+        proposals: proposals.slice(1),
         root
       })
     ).toThrow("has its proof")

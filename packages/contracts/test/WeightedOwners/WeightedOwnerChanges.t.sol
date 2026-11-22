@@ -256,11 +256,16 @@ contract WeightedOwnerChangesTest is WeightedOwnersFixture {
         return _finalDigest(address(validator), false, userOpHash, 0, validator.installHash(address(this)));
     }
 
+    function _proposalLeaf(PackedUserOperation memory op) private view returns (bytes32) {
+        return _proposal(address(validator), false, op, bytes32(0), validator.installHash(address(this)));
+    }
+
     function _pair(bytes32 a, bytes32 b) private pure returns (bytes32) {
         return a < b ? keccak256(abi.encode(a, b)) : keccak256(abi.encode(b, a));
     }
 
-    /// @dev What owners sign for several operations: the root of their final hashes, without a chain.
+    /// @dev What the last approval signs for several operations: the root of their final hashes,
+    ///      without a chain.
     function _operationsDigest(bytes32 root) private view returns (bytes32) {
         return _typedDataHash(
             _weightedDomain(address(validator), false, true),
@@ -268,42 +273,126 @@ contract WeightedOwnerChangesTest is WeightedOwnersFixture {
         );
     }
 
-    function _operationsSignature(bytes32 root, bytes32[] memory proof, bytes memory approvals)
-        private
-        pure
-        returns (bytes memory signature)
-    {
-        signature = abi.encodePacked(bytes1(0xff), root, uint8(proof.length));
+    /// @dev What every other approval signs: the root of their proposal hashes, without a chain.
+    function _proposalsDigest(bytes32 root) private view returns (bytes32) {
+        return _typedDataHash(
+            _weightedDomain(address(validator), false, true),
+            keccak256(abi.encode(keccak256("WeightedProposals(bytes32 root)"), root))
+        );
+    }
+
+    function _tree(bytes32 root, bytes32[] memory proof) private pure returns (bytes memory part) {
+        part = abi.encodePacked(root, uint8(proof.length));
         for (uint256 i; i < proof.length; i++) {
-            signature = bytes.concat(signature, proof[i]);
+            part = bytes.concat(part, proof[i]);
         }
-        signature = bytes.concat(signature, approvals);
+    }
+
+    function _operationsSignature(
+        bytes32 root,
+        bytes32[] memory proof,
+        bytes32 proposalRoot,
+        bytes32[] memory proposalProof,
+        bytes memory approvals
+    ) private pure returns (bytes memory) {
+        return bytes.concat(bytes1(0xff), _tree(root, proof), _tree(proposalRoot, proposalProof), approvals);
+    }
+
+    /// @dev One approval, with its operation's own proposal hash and no proof as the proposal root.
+    function _onlyApproval(PackedUserOperation memory op, bytes32 root, bytes32[] memory proof, bytes memory approval)
+        private
+        view
+        returns (bytes memory)
+    {
+        return _operationsSignature(root, proof, _proposalLeaf(op), new bytes32[](0), approval);
     }
 
     /// @dev One approval of two operations' root validates each with its own proof, on its own chain.
     function testOneApprovalCoversOperationsOnSeveralChains() public {
         uint256 home = block.chainid;
+        PackedUserOperation memory op = _op(address(this), 0, "", hex"12345678");
         bytes32 here = _leaf(HASH);
         vm.chainId(10);
         bytes32 there = _leaf(OTHER_HASH);
         vm.chainId(home);
         bytes32 root = _pair(here, there);
-        bytes memory approvals = _one(ALICE, 0, _operationsDigest(root));
-        PackedUserOperation memory op = _op(address(this), 0, "", hex"12345678");
+        bytes memory approval = _one(ALICE, 0, _operationsDigest(root));
         bytes32[] memory proof = new bytes32[](1);
         proof[0] = there;
-        op.signature = _operationsSignature(root, proof, approvals);
+        op.signature = _onlyApproval(op, root, proof, approval);
         assertEq(validator.validateUserOp(op, HASH), 0);
         vm.chainId(10);
         proof[0] = here;
-        op.signature = _operationsSignature(root, proof, approvals);
+        op.signature = _onlyApproval(op, root, proof, approval);
         assertEq(validator.validateUserOp(op, OTHER_HASH), 0);
         // The same proof doesn't fit an operation the root doesn't hold.
         assertEq(validator.validateUserOp(op, keccak256("unlisted")), 1);
     }
 
-    /// @dev A root the approvals didn't sign, a proof that leads elsewhere, a removed owner's
-    ///      approval and a truncated prefix all fail without reverting.
+    /// @dev With two approvals the first signs the proposals' root and the last the final hashes':
+    ///      the last approver chooses the fees, and new fees leave the first approval standing.
+    function testTheLastApproverChoosesTheFeesOfSeveralOperations() public {
+        validator.addOwner(_owner(BOB, 1), 1);
+        validator.setThreshold(2);
+        uint256 home = block.chainid;
+        PackedUserOperation memory op = _op(address(this), 0, "", hex"12345678");
+        bytes32 proposalHere = _proposalLeaf(op);
+        vm.chainId(10);
+        bytes32 proposalThere = _proposalLeaf(op);
+        vm.chainId(home);
+        bytes32 proposalRoot = _pair(proposalHere, proposalThere);
+        bytes32[] memory proposalProof = new bytes32[](1);
+        proposalProof[0] = proposalThere;
+        bytes32[] memory proof = new bytes32[](1);
+        bytes memory first = _approval(ALICE, 0, _proposalsDigest(proposalRoot));
+        // The operations at one set of fees, then at others: the same first approval counts.
+        for (uint256 i; i < 2; i++) {
+            bytes32 hash = keccak256(abi.encode(HASH, i));
+            bytes32 there = keccak256(abi.encode(OTHER_HASH, i));
+            bytes32 root = _pair(_leaf(hash), there);
+            proof[0] = there;
+            bytes memory approvals = bytes.concat(first, _approval(BOB, 1, _operationsDigest(root)));
+            op.signature = _operationsSignature(root, proof, proposalRoot, proposalProof, approvals);
+            assertEq(validator.validateUserOp(op, hash), 0);
+        }
+        bytes32 finalRoot = _pair(_leaf(HASH), OTHER_HASH);
+        proof[0] = OTHER_HASH;
+        // The first approval over the final root recovers no owner, which reverts as upstream's
+        // does; the last over the proposals' root counts for nothing.
+        op.signature = _operationsSignature(
+            finalRoot,
+            proof,
+            proposalRoot,
+            proposalProof,
+            bytes.concat(
+                _approval(ALICE, 0, _operationsDigest(finalRoot)), _approval(BOB, 1, _operationsDigest(finalRoot))
+            )
+        );
+        vm.expectRevert(WeightedValidator.ZeroWeightSigner.selector);
+        validator.validateUserOp(op, HASH);
+        op.signature = _operationsSignature(
+            finalRoot,
+            proof,
+            proposalRoot,
+            proposalProof,
+            bytes.concat(first, _approval(BOB, 1, _proposalsDigest(proposalRoot)))
+        );
+        assertEq(validator.validateUserOp(op, HASH), 1);
+        // Other calls than the proposals' root holds fail its proof.
+        PackedUserOperation memory other = _op(address(this), 0, "", hex"87654321");
+        other.signature = _operationsSignature(
+            finalRoot,
+            proof,
+            proposalRoot,
+            proposalProof,
+            bytes.concat(first, _approval(BOB, 1, _operationsDigest(finalRoot)))
+        );
+        assertEq(validator.validateUserOp(other, HASH), 1);
+    }
+
+    /// @dev A root the approval didn't sign, a proof that leads elsewhere, a proposal root its
+    ///      operation isn't under, a removed owner's approval and a truncated prefix all fail
+    ///      without reverting.
     function testOperationsSignaturesSoftFail() public {
         validator.addOwner(_owner(BOB, 1), 1);
         bytes32 other = keccak256("sibling");
@@ -311,14 +400,18 @@ contract WeightedOwnerChangesTest is WeightedOwnersFixture {
         bytes32[] memory proof = new bytes32[](1);
         proof[0] = other;
         PackedUserOperation memory op = _op(address(this), 0, "", hex"12345678");
-        op.signature = _operationsSignature(root, proof, _one(ALICE, 0, _operationsDigest(keccak256("another"))));
+        op.signature = _onlyApproval(op, root, proof, _one(ALICE, 0, _operationsDigest(keccak256("another"))));
         assertEq(validator.validateUserOp(op, HASH), 1);
         proof[0] = keccak256("wrong sibling");
-        op.signature = _operationsSignature(root, proof, _one(ALICE, 0, _operationsDigest(root)));
+        op.signature = _onlyApproval(op, root, proof, _one(ALICE, 0, _operationsDigest(root)));
         assertEq(validator.validateUserOp(op, HASH), 1);
         proof[0] = other;
+        op.signature = _operationsSignature(
+            root, proof, keccak256("elsewhere"), new bytes32[](0), _one(ALICE, 0, _operationsDigest(root))
+        );
+        assertEq(validator.validateUserOp(op, HASH), 1);
         bytes memory bob = _one(BOB, 1, _operationsDigest(root));
-        op.signature = _operationsSignature(root, proof, bob);
+        op.signature = _onlyApproval(op, root, proof, bob);
         assertEq(validator.validateUserOp(op, HASH), 0);
         validator.removeOwner(_owner(BOB, 1));
         assertEq(validator.validateUserOp(op, HASH), 1);
@@ -326,15 +419,17 @@ contract WeightedOwnerChangesTest is WeightedOwnersFixture {
         assertEq(validator.validateUserOp(op, HASH), 1);
         op.signature = abi.encodePacked(bytes1(0xff), root, uint8(2), other);
         assertEq(validator.validateUserOp(op, HASH), 1);
+        op.signature = abi.encodePacked(bytes1(0xff), root, uint8(1), other, _proposalLeaf(op));
+        assertEq(validator.validateUserOp(op, HASH), 1);
     }
 
     /// @dev A single operation's root is its own final hash, with an empty proof.
     function testASingleOperationNeedsNoProof() public {
         bytes32 root = _leaf(HASH);
         PackedUserOperation memory op = _op(address(this), 0, "", hex"12345678");
-        op.signature = _operationsSignature(root, new bytes32[](0), _one(ALICE, 1, _operationsDigest(root)));
+        op.signature = _onlyApproval(op, root, new bytes32[](0), _one(ALICE, 1, _operationsDigest(root)));
         assertEq(validator.validateUserOp(op, HASH), 1);
-        op.signature = _operationsSignature(root, new bytes32[](0), _one(ALICE, 0, _operationsDigest(root)));
+        op.signature = _onlyApproval(op, root, new bytes32[](0), _one(ALICE, 0, _operationsDigest(root)));
         assertEq(validator.validateUserOp(op, HASH), 0);
     }
 }

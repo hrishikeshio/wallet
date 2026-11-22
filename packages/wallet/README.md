@@ -424,11 +424,17 @@ state. A chain is read with one bounded request and no log query.
 ### One approval for several operations
 
 `validateUserOp` takes a signature
-`0xff ‖ root ‖ uint8 count ‖ count × bytes32 proof ‖ approvals`. Each leaf
+`0xff ‖ root ‖ uint8 count ‖ count × bytes32 proof ‖ proposalRoot ‖
+uint8 count ‖ count × bytes32 proof ‖ approvals`. In the first tree each leaf
 is an operation's final hash, the EIP-712 digest of its
 `WeightedUserOperation` in the validator's domain (with the chain unless the
-nonce is replayable), pairs hash as `keccak256(abi.encode(min, max))`, and
-every approval signs `WeightedUserOperations(bytes32 root)` without the chain
+nonce is replayable); in the second, its proposal hash
+(`getSliceWalletRootProposalHash`), which binds its calls and nonce but not
+its fees. Pairs hash as `keccak256(abi.encode(min, max))`. As for one
+operation, the last approval signs `WeightedUserOperations(bytes32 root)`
+and every other `WeightedProposals(bytes32 root)` of `proposalRoot`, both
+without the chain, so the last approver chooses the fees. With one approval
+the proposal root is the operation's own proposal hash, with no proof
 (`getSliceWalletRootOperationsTree`,
 `getSliceWalletRootOperationsApprovalHash`,
 `encodeSliceWalletRootOperationsSignature`). So one passkey prompt covers

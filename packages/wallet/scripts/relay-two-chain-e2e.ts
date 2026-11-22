@@ -541,6 +541,7 @@ const signChange = async ({
     }),
     operations,
     proofs: approval.proofs,
+    proposals: approval.proposals,
     root: approval.root
   })
   const copy = signed.at(-1) ?? fail("the change has no copy.")

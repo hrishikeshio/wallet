@@ -42,7 +42,10 @@ import {
   getSliceWalletRootOperationsApprovalHash,
   getSliceWalletRootOperationsTree
 } from "../protocol/weightedOperations"
-import { getSliceWalletRootOperationApprovalHash } from "../protocol/weightedRoot"
+import {
+  getSliceWalletRootOperationApprovalHash,
+  getSliceWalletRootProposalHash
+} from "../protocol/weightedRoot"
 import { getSliceWalletRelayOperationSize } from "../relay/batch"
 import { sliceWalletRelayLimits } from "../relay/limits"
 import { getSliceWalletRelayOperationGas } from "../relay/quote"
@@ -365,15 +368,15 @@ const priceOf = ({
     "callData" | "factory" | "factoryData"
   >
 }) => {
-  // The signature's size: the prefix, the root, the count, the proof and
-  // the passkey's approval at its largest.
+  // The signature's size: the prefix, the root, the count, the proof, the
+  // operation's own proposal hash with no proof, and the passkey's approval
+  // at its largest.
+  const word = `0x${"00".repeat(32)}` as const
   const signature = encodeSliceWalletRootOperationsSignature({
     approvals: getSliceWalletRootDummySignature(chainId),
-    proof: Array.from(
-      { length: proofLevels },
-      () => `0x${"00".repeat(32)}` as Hex
-    ),
-    root: `0x${"00".repeat(32)}`
+    proof: Array.from({ length: proofLevels }, () => word),
+    proposal: { proof: [], root: word },
+    root: word
   })
   return getSliceWalletRelayOperationGas({
     ...limits,
@@ -402,8 +405,10 @@ const hashOf = ({ chainId, userOperation }: SliceWalletAccountChangeProofed) =>
  * one of its operations' final hashes under the root's `installHash`
  * (`getSliceWalletRootOperationApprovalHash`, the copy's without a chain),
  * as `WeightedUserOperations(root)` (`challenge`), and each operation's
- * proof, in the order given. The operations are final: every field their
- * hash covers is set, a paymaster's included. One leaf is its own root.
+ * proof, in the order given, with each one's proposal hash
+ * (`getSliceWalletRootProposalHash`): the proposals' root its one approval
+ * names. The operations are final: every field their hash covers is set,
+ * a paymaster's included. One leaf is its own root.
  */
 export const getSliceWalletAccountChangeApproval = ({
   installHash,
@@ -427,13 +432,23 @@ export const getSliceWalletAccountChangeApproval = ({
   return {
     challenge: getSliceWalletRootOperationsApprovalHash({ root, validator }),
     proofs,
+    proposals: operations.map(({ chainId, userOperation }) =>
+      getSliceWalletRootProposalHash({
+        chainId: chainId ?? 0,
+        installHash,
+        replayable: chainId === null,
+        userOperation,
+        validator
+      })
+    ),
     root
   }
 }
 
 /**
  * Every operation of the change signed with the one approval: each one's
- * signature is the approval of the root with its own proof
+ * signature is the approval of the root with its own proof, and its own
+ * proposal hash as the proposals' root
  * (`encodeSliceWalletRootOperationsSignature`), in the order
  * `getSliceWalletAccountChangeApproval` was given them. The approval is the
  * signer's packed passkey approval of its `challenge`.
@@ -444,16 +459,19 @@ export const signSliceWalletAccountChange = <
   approval,
   operations,
   proofs,
+  proposals,
   root
 }: {
   approval: Hex
   operations: readonly Operation[]
   proofs: readonly (readonly Hex[])[]
+  proposals: readonly Hex[]
   root: Hex
 }): Operation[] =>
   operations.map((operation, index) => {
     const proof = proofs[index]
-    if (proof === undefined)
+    const proposal = proposals[index]
+    if (proof === undefined || proposal === undefined)
       throw new Error("Every operation of a change has its proof.")
     return {
       ...operation,
@@ -462,6 +480,7 @@ export const signSliceWalletAccountChange = <
         signature: encodeSliceWalletRootOperationsSignature({
           approvals: approval,
           proof,
+          proposal: { proof: [], root: proposal },
           root
         })
       }

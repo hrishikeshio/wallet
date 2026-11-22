@@ -118,6 +118,7 @@ describe("adding a passkey on two chains with one approval", () => {
       }),
       operations,
       proofs: approval.proofs,
+      proposals: approval.proposals,
       root: approval.root
     })
     const [local1, rollup1, copy] = signed

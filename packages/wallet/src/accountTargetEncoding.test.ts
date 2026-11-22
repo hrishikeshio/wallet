@@ -55,7 +55,10 @@ import {
   getSliceWalletRootOperationsApprovalHash,
   getSliceWalletRootOperationsTree
 } from "./protocol/weightedOperations"
-import { getSliceWalletRootOperationApprovalHash } from "./protocol/weightedRoot"
+import {
+  getSliceWalletRootOperationApprovalHash,
+  getSliceWalletRootProposalHash
+} from "./protocol/weightedRoot"
 import { signTestPasskeyApproval } from "./test/passkeyApproval"
 
 const idOrigin = "https://id.slice.so"
@@ -116,13 +119,13 @@ const full: SliceWalletAccountTarget = {
 const bareHash =
   "0xee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f7fae1a2ac9b92fcab6f"
 const fullHash =
-  "0x58b063bf59a245fe32e3329cf4aff88abe95c080ef7d9a61e0b1968ce4719d4e"
+  "0x263305da34f5976d7d47370b4b3102beb3f7f9038c02c73de6a229b6bdaac101"
 
 describe("an account's target", () => {
   test("hashes its encoding as written out here", () => {
     // The recovery permission's id for these guardians' first setup, under
     // the modules the manifest pins.
-    expect(recovery.permissionId).toBe("0x27567b3b")
+    expect(recovery.permissionId).toBe("0x8b676219")
     expect(hashSliceWalletAccountTarget(bare)).toBe(bareHash)
     expect(hashSliceWalletAccountTarget(full)).toBe(fullHash)
     // The bare hash, rebuilt from its parts.
@@ -186,7 +189,7 @@ describe("an account's target", () => {
       account,
       owners: [root, second],
       recovery: {
-        permissionId: "0x27567b3b",
+        permissionId: "0x8b676219",
         recoveryGuardians: {
           guardians: [
             {
@@ -405,7 +408,7 @@ describe("a target's markers", () => {
       "0x03ee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f7"
     )
     expect(toHex(getSliceWalletAccountTargetKey(fullHash), { size: 24 })).toBe(
-      "0x0358b063bf59a245fe32e3329cf4aff88abe95c080ef7d9a"
+      "0x03263305da34f5976d7d47370b4b3102beb3f7f9038c02c7"
     )
     expect(
       buildSliceWalletAccountTargetMarkerCalls({
@@ -433,7 +436,7 @@ describe("a target's markers", () => {
       }).map(({ data }) => data)
     ).toEqual([
       "0x7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
-      "0x7adc576e00000000000000000358b063bf59a245fe32e3329cf4aff88abe95c080ef7d9a0000000000000000000000000000000000000000000000000000000000000001"
+      "0x7adc576e000000000000000003263305da34f5976d7d47370b4b3102beb3f7f9038c02c70000000000000000000000000000000000000000000000000000000000000001"
     ])
     expect(() => getSliceWalletAccountTargetKey("0x1234")).toThrow("32 bytes")
     expect(() =>
@@ -672,6 +675,20 @@ describe("a target's proof", async () => {
       userOperationHash: hashOf(unsigned, chainId),
       validator: sliceWalletKernelAddresses.weightedValidator
     })
+  /** An operation's proposal hash: the proposals' root its one approval names. */
+  const proposalOf = (
+    unsigned: SliceWalletAccountTargetUserOperation,
+    chainId: number | null
+  ) => ({
+    proof: [],
+    root: getSliceWalletRootProposalHash({
+      chainId: chainId ?? 0,
+      installHash,
+      replayable: chainId === null,
+      userOperation: unsigned,
+      validator: sliceWalletKernelAddresses.weightedValidator
+    })
+  })
   const approve = (challenge: Hex, origin = idOrigin) =>
     signTestPasskeyApproval({
       challenge,
@@ -744,6 +761,10 @@ describe("a target's proof", async () => {
         signature: encodeSliceWalletRootOperationsSignature({
           approvals: approval,
           proof: tree.proofs[index] ?? [],
+          proposal: proposalOf(
+            unsigned as SliceWalletAccountTargetUserOperation,
+            chainId as number | null
+          ),
           root: tree.root
         })
       }
@@ -915,6 +936,20 @@ describe("a target's proof", async () => {
         encodeSliceWalletRootOperationsSignature({
           approvals: approval,
           proof: tree.proofs[0] ?? [],
+          proposal: proposalOf(ownOperation, 31_337),
+          root: tree.root
+        })
+      )
+    ).toBe(false)
+    // The right proof, under a proposals' root its own proposal hash
+    // doesn't reach.
+    expect(
+      withSignature(
+        own,
+        encodeSliceWalletRootOperationsSignature({
+          approvals: approval,
+          proof: tree.proofs[1] ?? [],
+          proposal: proposalOf(otherOperation, 10),
           root: tree.root
         })
       )
@@ -931,6 +966,7 @@ describe("a target's proof", async () => {
             })
           ),
           proof: tree.proofs[1] ?? [],
+          proposal: proposalOf(ownOperation, 31_337),
           root: otherRoot
         })
       )
@@ -941,6 +977,7 @@ describe("a target's proof", async () => {
         encodeSliceWalletRootOperationsSignature({
           approvals: await approve(leafOf(copyOperation, null)),
           proof: [],
+          proposal: proposalOf(copyOperation, null),
           root: leafOf(copyOperation, null)
         })
       )
@@ -955,6 +992,7 @@ describe("a target's proof", async () => {
         encodeSliceWalletRootOperationsSignature({
           approvals: `${approval}${approval.slice(2)}`,
           proof: tree.proofs[0] ?? [],
+          proposal: proposalOf(copyOperation, null),
           root: tree.root
         })
       )
