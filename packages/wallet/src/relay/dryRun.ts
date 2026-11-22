@@ -1,17 +1,17 @@
 import type { Address, Hex } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
-import { getSliceWalletReplayableEntryPointHash } from "../rotation/operation"
+import type { SliceWalletAccountTargetUserOperation } from "../protocol/index"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
   SliceWalletRelayBatchRefusal,
   SliceWalletRelayWorth,
   SliceWalletUserOperationEvent
 } from "../types/relay"
-import type { SliceWalletReplayableUserOperation } from "../types/rotation"
 import {
   encodeSliceWalletHandleOps,
   getSliceWalletRelayL1Gas,
   getSliceWalletRelayOperationBatchGas,
+  getSliceWalletRelayOperationHash,
   getSliceWalletRelayWorth,
   readSliceWalletHandleOpsFailure,
   readSliceWalletUserOperationEvents
@@ -35,7 +35,7 @@ export const getSliceWalletRelayBatchGasLimit = ({
 }: {
   /** The chain's gas for the batch's data (`readSliceWalletRelayDataFee`). */
   l1Gas: bigint
-  userOperations: readonly SliceWalletReplayableUserOperation[]
+  userOperations: readonly SliceWalletAccountTargetUserOperation[]
 }) =>
   userOperations.reduce(
     (sum, userOperation) =>
@@ -63,7 +63,7 @@ const simulateBatch = async ({
   beneficiary: Address
   chainId: number
   client: SliceWalletPublicClient
-  userOperations: readonly SliceWalletReplayableUserOperation[]
+  userOperations: readonly SliceWalletAccountTargetUserOperation[]
 }): Promise<
   | {
       data: Hex
@@ -73,11 +73,7 @@ const simulateBatch = async ({
     }
   | { failure: { code: string; index: number } | null; ok: false }
 > => {
-  const data = encodeSliceWalletHandleOps({
-    beneficiary,
-    chainId,
-    userOperations
-  })
+  const data = encodeSliceWalletHandleOps({ beneficiary, userOperations })
   const [result] = await simulateSliceWalletRelayCalls({
     calls: [
       {
@@ -118,7 +114,7 @@ const simulateBatch = async ({
 type DryRunOperation = {
   /** Whether it pays the relayer back: then it is checked for worth. */
   repaid: boolean
-  userOperation: SliceWalletReplayableUserOperation
+  userOperation: SliceWalletAccountTargetUserOperation
 }
 
 /**
@@ -219,7 +215,7 @@ export const dryRunSliceWalletRelayBatch = async <
       continue
     }
     const kept = current.map((operation) => {
-      const hash = getSliceWalletReplayableEntryPointHash({
+      const hash = getSliceWalletRelayOperationHash({
         chainId,
         userOperation: operation.userOperation
       }).toLowerCase()

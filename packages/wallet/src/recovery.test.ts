@@ -6,6 +6,7 @@ import {
   decodeFunctionData,
   encodeAbiParameters,
   encodeFunctionData,
+  getAddress,
   hexToBigInt,
   size,
   slice,
@@ -26,7 +27,11 @@ import {
   toSliceTimelockPolicy
 } from "./protocol/index"
 import { kernelValidatorLifecycleAbi } from "./protocol/kernel"
-import { encodeSliceWalletRootInstallData } from "./protocol/weightedRoot"
+import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import {
+  encodeSliceWalletRootInstallData,
+  readSliceWalletRootInstallData
+} from "./protocol/weightedRoot"
 import {
   buildRecoveryCancelCall,
   buildRecoveryNoOpCallData,
@@ -201,12 +206,19 @@ describe("Kernel v4 recovery calldata", () => {
     })
     expect(uninstall.functionName).toBe("onUninstall")
     expect(install.functionName).toBe("onInstall")
+    // The recovered passkey is the root's one owner, at weight 1 and
+    // threshold 1, under the recovery's salt.
     expect(install.args[0]).toBe(
-      encodeSliceWalletRootInstallData({
-        publicKey: credential.publicKey,
-        salt
-      })
+      encodeSliceWalletRootInstallData({ owners: [credential], salt })
     )
+    expect(
+      install.functionName === "onInstall"
+        ? readSliceWalletRootInstallData(install.args[0])
+        : null
+    ).toEqual({
+      owners: [getAddress(getSliceWalletP256SignerId(credential.publicKey))],
+      salt
+    })
     // The creation's data is the same passkey under the zero salt.
     expect(install.args[0]).not.toBe(
       encodeSliceWalletRootValidatorData(credential)

@@ -1,3 +1,4 @@
+import type { Address } from "viem"
 import { getSliceWalletExecutionSafetyEnvelope } from "../executionSafety"
 import { getSliceWalletReplayablePrefund } from "../rotation/operation"
 import type {
@@ -69,8 +70,8 @@ export const isSliceWalletRelayFeeWithinCaps = ({
 /**
  * Whether a chain's relay costs at most the chain's
  * `executionSafety.maxNativeCostWei`: its transactions' gas, summed, at the
- * fee they are sent with. The gas is what a deployment's or an
- * installation's simulation used, and for an operation the limit it is
+ * fee they are sent with. The gas is what a deployment's simulation used,
+ * and for an operation the limit it is
  * sent with: an operation runs the account's own code, which may use all
  * of it whatever a simulation showed.
  */
@@ -89,16 +90,17 @@ export const isSliceWalletRelayCostWithinCeiling = ({
  * What the account lacks on a chain to pay for an operation: its prefund
  * (`getSliceWalletReplayablePrefund`, the most EntryPoint takes before it
  * runs) less the account's ETH and EntryPoint deposit there, from the state
- * read (`funds`; none read is none held). 0 when they cover it, and for an
- * operation that charges no fee.
+ * read (`funds`; none read is none held). 0 when they cover it, for an
+ * operation that charges no fee, and for one a paymaster pays for.
  */
 export const getSliceWalletRelayShortfall = ({
   funds,
   gas
 }: {
   funds?: SliceWalletAccountState["funds"]
-  gas: SliceWalletRotationGas
+  gas: SliceWalletRotationGas & { paymaster?: Address }
 }) => {
+  if (gas.paymaster != null) return 0n
   const prefund = getSliceWalletReplayablePrefund(gas)
   const held = (funds?.balance ?? 0n) + (funds?.deposit ?? 0n)
   return held < prefund ? prefund - held : 0n

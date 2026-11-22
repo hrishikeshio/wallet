@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   type Address,
+  concat,
   decodeFunctionData,
   encodeAbiParameters,
   encodeErrorResult,
@@ -16,23 +17,22 @@ import {
   toPackedUserOperation
 } from "viem/account-abstraction"
 import { getSliceWalletExecutionSafetyEnvelope } from "../executionSafety"
-import {
-  adaptSliceWalletReplayableSignature,
-  toSliceWalletReplayableViemUserOperation
-} from "../rotation/operation"
+import type { SliceWalletAccountTargetUserOperation } from "../protocol/index"
+import { toSliceWalletReplayableViemUserOperation } from "../rotation/operation"
 import type { SliceWalletRelayQueued } from "../types/relay"
 import type { SliceWalletReplayableUserOperation } from "../types/rotation"
 import {
   cutSliceWalletRelayBatch,
   encodeSliceWalletHandleOps,
   getSliceWalletRelayOperationBatchGas,
+  getSliceWalletRelayOperationHash,
   getSliceWalletRelayOperationSize,
   getSliceWalletRelayWorth,
   readSliceWalletHandleOpsFailure,
   readSliceWalletUserOperationEvents
 } from "./batch"
 import { sliceWalletRelayLimits } from "./limits"
-import { account, phone, signOperation } from "./test/relayFixtures"
+import { account } from "./test/relayFixtures"
 
 const beneficiary = "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f" as Address
 const accountOf = (index: number) =>
@@ -40,8 +40,8 @@ const accountOf = (index: number) =>
 
 const operationOf = (
   index: number,
-  given: Partial<SliceWalletReplayableUserOperation> = {}
-): SliceWalletReplayableUserOperation => ({
+  given: Partial<SliceWalletAccountTargetUserOperation> = {}
+): SliceWalletAccountTargetUserOperation => ({
   callData: toHex(index, { size: 4 + index }),
   callGasLimit: 400_000n,
   maxFeePerGas: 2_000_000n,
@@ -68,7 +68,6 @@ describe("a batch's handleOps", () => {
     const [packed, repaid] = decodeBatch(
       encodeSliceWalletHandleOps({
         beneficiary,
-        chainId: 31_337,
         userOperations: operations
       })
     )
@@ -83,42 +82,68 @@ describe("a batch's handleOps", () => {
       expect(() =>
         encodeSliceWalletHandleOps({
           beneficiary,
-          chainId: 31_337,
           userOperations
         })
       ).toThrow("one to eight")
   })
 
-  test("re-encodes a device's assertion for the chain's P-256 verifier", async () => {
-    const signed = await signOperation({
-      by: phone,
-      calls: [{ data: "0x", to: account, value: 0n }],
-      kind: "device"
+  test("packs an operation's deployment and paymaster as signed, and hashes them", () => {
+    const factory = "0x6A050D4D492735F8CDec62fdB118FDbeA59daAff" as Address
+    const paymaster = "0x0000000000000000000000000000000000000Fee" as Address
+    const deploying = operationOf(1, {
+      factory,
+      factoryData: "0xabcdef",
+      paymaster,
+      paymasterData: "0x1234",
+      paymasterPostOpGasLimit: 30_000n,
+      paymasterVerificationGasLimit: 70_000n
     })
-    const onChain = (chainId: number) => {
-      const [[packed]] = decodeBatch(
+    const [[packed]] = decodeBatch(
+      encodeSliceWalletHandleOps({ beneficiary, userOperations: [deploying] })
+    )
+    expect(packed?.initCode).toBe(
+      concat([factory.toLowerCase() as Hex, "0xabcdef"])
+    )
+    expect(packed?.paymasterAndData).toBe(
+      concat([
+        paymaster.toLowerCase() as Hex,
+        toHex(70_000n, { size: 16 }),
+        toHex(30_000n, { size: 16 }),
+        "0x1234"
+      ])
+    )
+    expect(packed?.signature).toBe(deploying.signature)
+    // Its bytes count both, padded: 23 of init code, 54 of paymaster.
+    expect(getSliceWalletRelayOperationSize(deploying)).toBe(
+      getSliceWalletRelayOperationSize(operationOf(1)) + 32 + 64
+    )
+    const encoded = (userOperation: typeof deploying) =>
+      size(
         encodeSliceWalletHandleOps({
           beneficiary,
-          chainId,
-          userOperations: [signed]
+          userOperations: [userOperation]
         })
       )
-      return packed?.signature
-    }
-    expect(onChain(31_337)).toBe(
-      adaptSliceWalletReplayableSignature({
+    expect(encoded(deploying) - encoded(operationOf(1))).toBe(32 + 64)
+    // Its hash counts both; its gas, the paymaster's limits.
+    expect(
+      getSliceWalletRelayOperationHash({
         chainId: 31_337,
-        signature: signed.signature
+        userOperation: deploying
+      })
+    ).not.toBe(
+      getSliceWalletRelayOperationHash({
+        chainId: 31_337,
+        userOperation: operationOf(1)
       })
     )
-    expect(onChain(8453)).toBe(
-      adaptSliceWalletReplayableSignature({
-        chainId: 8453,
-        signature: signed.signature
-      })
+    expect(getSliceWalletRelayOperationBatchGas(deploying)).toBe(
+      200_000n +
+        400_000n +
+        70_000n +
+        30_000n +
+        sliceWalletRelayLimits.operationOverheadGas
     )
-    // Which verifier checks it is not signed: it differs by chain.
-    expect(onChain(8453)).not.toBe(onChain(31_337))
   })
 
   test("prices each operation by its share of the call's bytes", () => {

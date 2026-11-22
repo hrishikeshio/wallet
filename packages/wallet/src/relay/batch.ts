@@ -10,48 +10,124 @@ import {
 import {
   entryPoint09Abi,
   entryPoint09Address,
-  toPackedUserOperation
+  getUserOperationHash,
+  toPackedUserOperation,
+  type UserOperation
 } from "viem/account-abstraction"
 import { getSliceWalletExecutionSafetyEnvelope } from "../executionSafety"
-import {
-  adaptSliceWalletReplayableSignature,
-  toSliceWalletReplayableViemUserOperation
-} from "../rotation/operation"
+import type { SliceWalletAccountTargetUserOperation } from "../protocol/index"
 import type {
   SliceWalletRelayQueued,
   SliceWalletRelayWorth,
   SliceWalletUserOperationEvent
 } from "../types/relay"
-import type { SliceWalletReplayableUserOperation } from "../types/rotation"
 import { sliceWalletRelayLimits } from "./limits"
 
 const padded = (bytes: number) => Math.ceil(bytes / 32) * 32
 
 /**
  * An operation's bytes in a `handleOps` call: its offset in the array, its
- * nine head words, the length words of its four byte fields and its call
- * data and signature, padded. No deployment and no paymaster: a replayable
- * operation names neither. What `preVerificationGas` is priced on.
+ * nine head words, the length words of its four byte fields and its init
+ * code (factory and its data), call data, paymaster fields and signature,
+ * padded. What `preVerificationGas` is priced on.
  */
 export const getSliceWalletRelayOperationSize = ({
   callData,
+  factory,
+  factoryData,
+  paymaster,
+  paymasterData,
   signature
-}: Pick<SliceWalletReplayableUserOperation, "callData" | "signature">) =>
-  32 + 9 * 32 + 4 * 32 + padded(size(callData)) + padded(size(signature))
+}: Pick<
+  SliceWalletAccountTargetUserOperation,
+  | "callData"
+  | "factory"
+  | "factoryData"
+  | "paymaster"
+  | "paymasterData"
+  | "signature"
+>) =>
+  32 +
+  9 * 32 +
+  4 * 32 +
+  padded(factory == null ? 0 : 20 + size(factoryData ?? "0x")) +
+  padded(size(callData)) +
+  // The paymaster, its two gas limits (16 bytes each) and its data.
+  padded(paymaster == null ? 0 : 52 + size(paymasterData ?? "0x")) +
+  padded(size(signature))
+
+/**
+ * An operation as viem packs and hashes it: its deployment only with a
+ * factory, a paymaster's fields only with a paymaster, each absent part of
+ * either as empty.
+ */
+const toViemUserOperation = (
+  userOperation: SliceWalletAccountTargetUserOperation
+): UserOperation<"0.9"> => ({
+  callData: userOperation.callData,
+  callGasLimit: userOperation.callGasLimit,
+  ...(userOperation.factory == null
+    ? {}
+    : {
+        factory: userOperation.factory,
+        factoryData: userOperation.factoryData ?? "0x"
+      }),
+  maxFeePerGas: userOperation.maxFeePerGas,
+  maxPriorityFeePerGas: userOperation.maxPriorityFeePerGas,
+  nonce: userOperation.nonce,
+  ...(userOperation.paymaster == null
+    ? {}
+    : {
+        paymaster: userOperation.paymaster,
+        paymasterData: userOperation.paymasterData ?? "0x",
+        paymasterPostOpGasLimit: userOperation.paymasterPostOpGasLimit ?? 0n,
+        paymasterVerificationGasLimit:
+          userOperation.paymasterVerificationGasLimit ?? 0n
+      }),
+  preVerificationGas: userOperation.preVerificationGas,
+  sender: userOperation.sender,
+  signature: userOperation.signature,
+  verificationGasLimit: userOperation.verificationGasLimit
+})
+
+/**
+ * An operation's EntryPoint hash on `chainId`, its deployment and
+ * paymaster included: what its `UserOperationEvent` names. It leaves the
+ * signature out.
+ */
+export const getSliceWalletRelayOperationHash = ({
+  chainId,
+  userOperation
+}: {
+  chainId: number
+  userOperation: SliceWalletAccountTargetUserOperation
+}) =>
+  getUserOperationHash({
+    chainId,
+    entryPointAddress: entryPoint09Address,
+    entryPointVersion: "0.9",
+    userOperation: toViemUserOperation(userOperation)
+  })
 
 /**
  * The gas a batch counts an operation for: what EntryPoint wants on hand
- * to run it. Its execution alone: a chain's gas for the transaction's data
- * is on top (`getSliceWalletRelayL1Gas`).
+ * to run it, its paymaster's limits included. Its execution alone: a
+ * chain's gas for the transaction's data is on top
+ * (`getSliceWalletRelayL1Gas`).
  */
 export const getSliceWalletRelayOperationBatchGas = (
   userOperation: Pick<
-    SliceWalletReplayableUserOperation,
-    "callGasLimit" | "verificationGasLimit"
+    SliceWalletAccountTargetUserOperation,
+    | "callGasLimit"
+    | "paymasterPostOpGasLimit"
+    | "paymasterVerificationGasLimit"
+    | "verificationGasLimit"
   >
 ) =>
   userOperation.verificationGasLimit +
   userOperation.callGasLimit +
+  (userOperation.paymasterVerificationGasLimit ?? 0n) +
+  (userOperation.paymasterPostOpGasLimit ?? 0n) +
   sliceWalletRelayLimits.operationOverheadGas
 
 /**
@@ -69,19 +145,15 @@ export const getSliceWalletRelayL1Gas = (l1Gas: bigint) => {
 
 /**
  * One `handleOps` of 1 to 8 operations, in order, with `beneficiary` as the
- * account EntryPoint repays. A device's WebAuthnSigner assertion is
- * re-encoded for the chain's P-256 verifier
- * (`adaptSliceWalletReplayableSignature`): which verifier checks it is not
- * part of what was signed.
+ * account EntryPoint repays. Each goes as signed, its deployment and its
+ * paymaster packed where it has them.
  */
 export const encodeSliceWalletHandleOps = ({
   beneficiary,
-  chainId,
   userOperations
 }: {
   beneficiary: Address
-  chainId: number
-  userOperations: readonly SliceWalletReplayableUserOperation[]
+  userOperations: readonly SliceWalletAccountTargetUserOperation[]
 }) => {
   if (
     userOperations.length === 0 ||
@@ -92,15 +164,7 @@ export const encodeSliceWalletHandleOps = ({
     abi: entryPoint09Abi,
     args: [
       userOperations.map((userOperation) =>
-        toPackedUserOperation(
-          toSliceWalletReplayableViemUserOperation({
-            ...userOperation,
-            signature: adaptSliceWalletReplayableSignature({
-              chainId,
-              signature: userOperation.signature
-            })
-          })
-        )
+        toPackedUserOperation(toViemUserOperation(userOperation))
       ),
       beneficiary
     ],
@@ -166,7 +230,8 @@ export const readSliceWalletHandleOpsFailure = (data: Hex) => {
 /**
  * The next batch from a chain's queue, first queued first, as hashes:
  *
- * - only operations whose deployment and hand-ins were mined (`ready`);
+ * - only operations whose deployment and earlier copies were mined
+ *   (`ready`);
  * - one a batch already carried (`carried`: its batch reverted on chain, or
  *   lost its nonce) alone: first in line it is the batch, behind it waits
  *   for its turn, so a batch that reverts costs no more than its own gas

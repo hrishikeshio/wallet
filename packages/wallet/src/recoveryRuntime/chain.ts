@@ -7,13 +7,13 @@ import {
   type LocalAccount,
   parseGwei
 } from "viem"
+import { readSliceWalletRoot } from "../protocol/authorization"
 import { resolveSliceWalletDeployment } from "../protocol/kernel"
 import {
   sliceWalletRecoveryOperationGas,
   submitRecoveryHandleOps
 } from "../recovery"
 import { readSliceWalletUserOperationEvents } from "../relay/batch"
-import { getSliceWalletRoot } from "../rootValidator"
 import { createSliceWalletEoaRotationPayer } from "../rotation/payers"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
@@ -83,16 +83,22 @@ export const connectSliceWalletRecoveryChain = ({
     const code = await publicClient.getCode({ address: account })
     return code !== undefined && code !== "0x"
   }
-  /** The root; none before the account is deployed here. */
-  const readRoot = async () =>
-    (await readDeployed())
-      ? getSliceWalletRoot({
-          account,
-          chainId,
-          client: publicClient,
-          factoryVersion
-        })
-      : null
+  /**
+   * The root's install hash and which of `owners` it holds; none before the
+   * account is deployed here, nor where its root is no WeightedValidator's.
+   */
+  const readRoot: SliceWalletRecoveryChain["readRoot"] = async (owners) => {
+    if (!(await readDeployed())) return null
+    const root = await readSliceWalletRoot({
+      account,
+      chainId,
+      client: publicClient,
+      owners
+    })
+    return root.installHash === null
+      ? null
+      : { installHash: root.installHash, owners: root.owners }
+  }
 
   const getFunding = async (): Promise<SliceWalletRecoveryFunding> => {
     const fees = await publicClient.estimateFeesPerGas()

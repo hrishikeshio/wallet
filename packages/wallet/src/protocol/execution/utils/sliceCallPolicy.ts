@@ -1,4 +1,4 @@
-import { timelockPolicyAbi } from "@slicekit/abi/wallet"
+import { timelockPolicyAbi, weightedValidatorAbi } from "@slicekit/abi/wallet"
 /**
  * Transport-neutral sponsorship decision core. This module performs no
  * sponsorship execution or I/O: no submission, bundler, paymaster, payer, or
@@ -47,6 +47,7 @@ import {
   kernelPermissionExecuteSelector
 } from "../../kernel/permission"
 import { createRecoveryCallPolicy } from "../../recovery"
+import { sliceWalletChainRotationNonceKey } from "../../rotationNonce"
 import type {
   SliceCallsBatchClassification,
   SliceCallsBatchClassified,
@@ -87,7 +88,6 @@ const acceptedKernelPolicyModules = [
   sliceWalletKernelAddresses.scopedCallPolicy,
   sliceWalletKernelAddresses.rateLimitPolicy,
   sliceWalletKernelAddresses.denySignaturePolicy,
-  sliceWalletKernelAddresses.devicePolicy,
   sliceWalletKernelAddresses.timelockPolicy,
   sliceWalletKernelAddresses.timestampPolicy
 ] as const
@@ -227,10 +227,7 @@ const isAcceptedKernelInstall = (install: {
  * - the account target's version key: any sequence above 0. A chain that
  *   missed targets takes the latest in one step;
  * - a target's own key: exactly 1, the one value that says the chain holds
- *   that target;
- * - a device passkey's approval key: exactly 1. An approval is signed at its
- *   key's sequence 0, so 1 ends every approval on that key, and nothing
- *   higher has a use.
+ *   that target.
  *
  * No other key. Kernel's floor (`setValidNonceFrom`) is another function,
  * and is never admitted: it would end every unused approval at once.
@@ -250,7 +247,6 @@ const isAcceptedInstallNonceSetting = ({
     case "targetVersion":
       return sequence > 0n
     case "target":
-    case "deviceApproval":
       return sequence === 1n
     default:
       return false
@@ -275,6 +271,30 @@ const isAcceptedRecoveryRequestBurnCall = (call: SliceSmartAccountCall) => {
     if (decoded.functionName !== "incrementNonce") return false
     const request = parseKernelReplayablePermissionNonce(decoded.args[0] << 64n)
     return request !== null && request.customKey !== 0n
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The account moving on its chain-bound rotation key
+ * (`EntryPoint.incrementNonce` of `sliceWalletChainRotationNonceKey`, which
+ * only moves the caller's own nonces): what a catch-up copy does where it
+ * runs, so an operation built from that chain's state before it never runs
+ * after it.
+ */
+const isAcceptedRotationKeyBurnCall = (call: SliceSmartAccountCall) => {
+  if (call.value !== 0n || !isAddressEqual(call.target, entryPoint09Address))
+    return false
+  try {
+    const decoded = decodeFunctionData({
+      abi: entryPoint09Abi,
+      data: call.data
+    })
+    return (
+      decoded.functionName === "incrementNonce" &&
+      decoded.args[0] === sliceWalletChainRotationNonceKey
+    )
   } catch {
     return false
   }
@@ -357,6 +377,46 @@ const isAcceptedRootLifecycleCall = ({
   }
 }
 
+/**
+ * One owner change of the root, the account's own: WeightedValidator's
+ * `addOwner` of a passkey's key id at weight 1, or its `removeOwner`. The
+ * key id is nonzero and not the account; the validator refuses the rest
+ * (an owner held already, a removed one, the last one). Weights and the
+ * threshold stay where an install put them.
+ */
+const isAcceptedRootOwnerCall = ({
+  call,
+  sender
+}: {
+  call: SliceSmartAccountCall
+  sender: Address
+}) => {
+  if (
+    call.value !== 0n ||
+    !isAddressEqual(call.target, sliceWalletKernelAddresses.weightedValidator)
+  )
+    return false
+  try {
+    const decoded = decodeFunctionData({
+      abi: weightedValidatorAbi,
+      data: call.data
+    })
+    if (decoded.functionName === "addOwner") {
+      const [owner, weight] = decoded.args
+      return (
+        weight === 1 &&
+        !isAddressEqual(owner, zeroAddress) &&
+        !isAddressEqual(owner, sender)
+      )
+    }
+    if (decoded.functionName !== "removeOwner") return false
+    const [owner] = decoded.args
+    return !isAddressEqual(owner, zeroAddress) && !isAddressEqual(owner, sender)
+  } catch {
+    return false
+  }
+}
+
 /** Root-authorized cancellation of a recovery proposal for the account. */
 const isAcceptedRecoveryTimelockCancelCall = ({
   call,
@@ -389,8 +449,8 @@ const isAcceptedRecoveryTimelockCancelCall = ({
 
 /**
  * The permissions a replayable change may install or remove: recovery (its
- * rotation-only call policy and timelock, the guardians' weighted signer) and a device
- * passkey (DevicePolicy, a WebAuthn signer). Nothing an app is granted.
+ * rotation-only call policy and timelock, the guardians' weighted signer).
+ * Nothing an app is granted.
  */
 const rotationPermissionShapes = [
   {
@@ -399,10 +459,6 @@ const rotationPermissionShapes = [
       sliceWalletKernelAddresses.timelockPolicy
     ],
     signer: sliceWalletKernelAddresses.weightedSigner
-  },
-  {
-    policies: [sliceWalletKernelAddresses.devicePolicy],
-    signer: sliceWalletKernelAddresses.webAuthnSigner
   }
 ] as const
 const rotationPermissionModules = rotationPermissionShapes.flatMap(
@@ -434,8 +490,8 @@ const isAcceptedRotationPermissionCall = ({
       )
     }
     if (decoded.functionName === "setNonce") {
-      // The target's markers and a removed device's approval. Key 0 stays
-      // with operations bound to their chain.
+      // The target's markers. Key 0 stays with operations bound to their
+      // chain.
       const [key, sequence] = decoded.args
       return isAcceptedInstallNonceSetting({ grants: false, key, sequence })
     }
@@ -532,19 +588,21 @@ export const isAcceptedSliceRecoveryProposalCall = (
 
 /**
  * Whether a call may run in Kernel's replayable mode, signed once for every
- * chain: rotating the root (WeightedValidator), installing or removing a
- * recovery or device permission, cancelling the account's own recovery
- * proposal, burning a recovery request's key, ending a device's approval, or
- * writing the account target's two markers. Every other call stays
- * chain-bound.
+ * chain: rotating the root (WeightedValidator), adding or removing one of
+ * its owners, installing or removing a recovery permission, cancelling the
+ * account's own recovery proposal, burning a recovery request's key, moving
+ * the account's chain-bound rotation key on, or writing the account
+ * target's two markers. Every other call stays chain-bound.
  */
 export const isAcceptedSliceRotationCall = (
   call: SliceSmartAccountCall,
   { chainId, sender }: { chainId: number; sender: Address }
 ) =>
   isAcceptedRootLifecycleCall({ call }) ||
+  isAcceptedRootOwnerCall({ call, sender }) ||
   isAcceptedRecoveryTimelockCancelCall({ call, sender }) ||
   isAcceptedRecoveryRequestBurnCall(call) ||
+  isAcceptedRotationKeyBurnCall(call) ||
   isAcceptedRotationPermissionCall({ call, chainId, sender })
 
 /**
@@ -569,6 +627,7 @@ export const classifySliceSmartAccountCall = (
     allowAccountAdministration &&
     (isAcceptedAccountValidationManagementCall({ call, sender }) ||
       isAcceptedRootLifecycleCall({ call }) ||
+      isAcceptedRootOwnerCall({ call, sender }) ||
       isAcceptedRecoveryTimelockCancelCall({ call, sender }) ||
       isAcceptedRecoveryRequestBurnCall(call))
   ) {

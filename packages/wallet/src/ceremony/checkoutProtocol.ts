@@ -161,7 +161,7 @@ export const parseSliceWalletCheckoutPrepared = (
   assertKeys(
     input,
     ["nonce", "type", "userOperation", "version"],
-    ["accountCalls", "checkoutSession", "devicePasskey", "validUntil"]
+    ["accountCalls", "checkoutSession", "validUntil"]
   )
   if (input.type !== "slice-wallet:checkout-prepared" || input.version !== 1)
     throw new Error("Prepared checkout is invalid.")
@@ -177,8 +177,7 @@ export const parseSliceWalletCheckoutPrepared = (
     (validUntil <= 0 ||
       !isKernelPermissionValidationNonce(userOperation.nonce) ||
       input.checkoutSession !== undefined ||
-      input.accountCalls !== undefined ||
-      input.devicePasskey !== undefined)
+      input.accountCalls !== undefined)
   )
     throw new Error("Prepared checkout validity is invalid.")
   return {
@@ -186,15 +185,6 @@ export const parseSliceWalletCheckoutPrepared = (
     ...(input.accountCalls === undefined
       ? {}
       : { accountCalls: accountCallsValue(input.accountCalls) }),
-    ...(input.devicePasskey === undefined
-      ? {}
-      : {
-          devicePasskey: hexValue(
-            input.devicePasskey,
-            "Checkout device passkey",
-            32
-          )
-        }),
     nonce: hexValue(input.nonce, "Checkout nonce", 32),
     type: input.type,
     ...(input.checkoutSession === undefined

@@ -12,10 +12,6 @@ import {
 } from "viem"
 import { multicall } from "viem/actions"
 import { getAction } from "viem/utils"
-import {
-  encodeSliceWalletWebAuthnSignerData,
-  parseSliceWalletUncompressedPublicKey
-} from "./devicePermission"
 import { getSliceWalletCheckoutGrantTermsHash } from "./execution/checkoutLimits"
 import { kernelAccountAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
@@ -30,6 +26,10 @@ import {
   getKernelPermissionKeyStates
 } from "./kernel/permissionState"
 import { buildKernelInstallTypedData } from "./kernel/typedData"
+import {
+  encodeSliceWalletWebAuthnSignerData,
+  parseSliceWalletUncompressedPublicKey
+} from "./p256Server"
 import {
   getWalletPermissionId,
   toWalletPermissionHook,

@@ -119,10 +119,10 @@ export type CreateSliceWalletKernelAccountParameters = {
   factoryVersion?: string
   getFn?: ToWebAuthnAccountParameters["getFn"]
   /**
-   * The root's configuration hash, where the caller knows it: signing then
-   * reads nothing before the passkey's prompt. Read from the chain otherwise.
+   * The root's install hash, where the caller knows it: signing then reads
+   * nothing before the passkey's prompt. Read from the chain otherwise.
    */
-  rootConfiguration?: Hex
+  rootInstallHash?: Hex
   rpId?: ToWebAuthnAccountParameters["rpId"]
 }
 

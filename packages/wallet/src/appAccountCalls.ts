@@ -38,12 +38,9 @@ export const sliceWalletAppAccountCallRefusal =
 
 /**
  * Policies that make a permission something other than an app's grant: a
- * device passkey's (DevicePolicy) or a recovery method's (TimelockPolicy).
+ * recovery method's (TimelockPolicy).
  */
-const nonGrantPolicies = [
-  sliceWalletKernelAddresses.devicePolicy,
-  sliceWalletKernelAddresses.timelockPolicy
-]
+const nonGrantPolicies = [sliceWalletKernelAddresses.timelockPolicy]
 
 type Uninstall = { module: Address; moduleType: bigint; permissionId: Hex }
 
@@ -193,7 +190,7 @@ export const readSliceWalletGrantRevocation = ({
  * chain has them now:
  *
  * - each uninstalled permission is installed, with an app grant's signer and
- *   none of a device passkey's or recovery method's policies, and the calls
+ *   none of a recovery method's policies, and the calls
  *   uninstall every one of its policies (last installed first) and then its
  *   signer, so the operation never leaves a grant with fewer policies;
  * - each comes with a proof signed by the grant's own session key, as its

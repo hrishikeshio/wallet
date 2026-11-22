@@ -10,10 +10,10 @@ import {
   toHex
 } from "viem"
 import type { UserOperation, WebAuthnAccount } from "viem/account-abstraction"
-import { multicall } from "viem/actions"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import { createKernelV4Account } from "./kernel/account"
 import { encodeSliceWalletRootValidatorData } from "./protocol/accountPrediction"
+import { readSliceWalletRoot } from "./protocol/authorization"
 import { sliceWalletDevelopmentChainIds } from "./protocol/chains"
 import { normalizeSliceWalletUserOperation } from "./protocol/execution/utils/normalizeUserOperation"
 import type {
@@ -25,9 +25,8 @@ import { resolveSliceWalletDeployment } from "./protocol/kernel"
 import {
   encodeSliceWalletPasskeyApproval,
   getSliceWalletRootApprovalHash,
-  getSliceWalletRootStateReads,
-  parseSliceWalletRootState,
-  toSliceWalletRootConfiguration
+  getSliceWalletRootInstallHash,
+  sliceWalletRootCreationSalt
 } from "./protocol/weightedRoot"
 import type {
   CreateSliceWalletRegisteredKernelAccountParameters,
@@ -38,34 +37,6 @@ import type {
 
 const missingRootSigner: SliceWalletRootSigner = async () => {
   throw new Error("A visible Slice ID root ceremony is required.")
-}
-
-/**
- * The account's root on a chain, in one call: the owner that holds it alone
- * (null where it has none or several) and the configuration hash approvals
- * sign (zero where none is installed, as for an account without code:
- * `toSliceWalletRootConfiguration` gives its creation's).
- */
-export const getSliceWalletRoot = async ({
-  account,
-  chainId,
-  factoryVersion,
-  client
-}: {
-  account: Address
-  chainId: number
-  factoryVersion?: string
-  client: SliceWalletPublicClient
-}) => {
-  const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
-  const [owner, configuration] = await multicall(client, {
-    allowFailure: false,
-    contracts: getSliceWalletRootStateReads({
-      account,
-      validator: deployment.rootValidator
-    })
-  })
-  return parseSliceWalletRootState([owner, configuration])
 }
 
 /**
@@ -292,10 +263,12 @@ export const toSliceWalletPasskeyAssertion = ({
 
 /**
  * A root signer for a passkey this code holds (a recovery's, a script's): it
- * reads the root's configuration hash on the chain, signs the approval the
- * validator checks and packs it. The account is the request's (the
- * operation's sender, or Kernel's domain for typed data). A Slice ID
- * ceremony needs none: it reads the configuration and wraps Kernel's hash
+ * reads the root's install hash on the chain, signs the approval the
+ * validator checks and packs it. Where the account has no code, the install
+ * hash is its creation's, with this passkey as its one owner (pass
+ * `rootInstallHash` for any other creation). The account is the request's
+ * (the operation's sender, or Kernel's domain for typed data). A Slice ID
+ * ceremony needs none: it reads the install hash and wraps Kernel's hash
  * itself.
  */
 export const createSliceWalletLocalRootSigner =
@@ -304,15 +277,15 @@ export const createSliceWalletLocalRootSigner =
     client,
     factoryVersion,
     publicKey,
-    rootConfiguration,
+    rootInstallHash,
     sign
   }: {
     chainId: number
     client: SliceWalletPublicClient
     factoryVersion?: string
     publicKey: Hex
-    /** The root's configuration hash, when known: no read then. */
-    rootConfiguration?: Hex
+    /** The root's install hash, when known: no read then. */
+    rootInstallHash?: Hex
     /** The passkey's WebAuthn assertion of `challenge`. */
     sign: (challenge: Hex) => Promise<SliceWalletPasskeyAssertion>
   }): SliceWalletRootSigner =>
@@ -328,23 +301,18 @@ export const createSliceWalletLocalRootSigner =
       throw new Error("The root request does not name its account.")
     }
     const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
-    const configuration =
-      rootConfiguration ??
-      toSliceWalletRootConfiguration({
-        publicKey,
-        read: (
-          await getSliceWalletRoot({
-            account,
-            chainId,
-            client,
-            factoryVersion
-          })
-        ).configuration
+    const installHash =
+      rootInstallHash ??
+      (await readSliceWalletRoot({ account, chainId, client, owners: [] }))
+        .installHash ??
+      getSliceWalletRootInstallHash({
+        owners: [{ publicKey }],
+        salt: sliceWalletRootCreationSalt
       })
     const challenge = getSliceWalletRootApprovalHash({
       chainId,
-      configuration,
       hash,
+      installHash,
       ...(request.purpose === "user_operation"
         ? { nonce: request.userOperation.nonce }
         : {}),

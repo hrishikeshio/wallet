@@ -10,7 +10,6 @@ const kinds = [
   "connect",
   "device_enroll",
   "device_handoff",
-  "device_promote",
   "grant",
   "recovery",
   "root_sign"

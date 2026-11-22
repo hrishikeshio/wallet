@@ -67,6 +67,8 @@ import {
   getKernelPermissionValidationId,
   getKernelReplayableRootNonceKey,
   getKernelUserOperationSigningHash,
+  getKernelValidatorValidationId,
+  kernelRootAbi,
   kernelValidationInfoAbi,
   kernelValidatorLifecycleAbi,
   resolveSliceWalletDeployment,
@@ -76,7 +78,8 @@ import {
 import { getSliceWalletP256SignerId } from "../protocol/p256Server"
 import {
   getSliceWalletRootApprovalHash,
-  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootInstallHash,
+  readSliceWalletRootInstallData,
   sliceWalletRootCreationSalt
 } from "../protocol/weightedRoot"
 import {
@@ -183,14 +186,19 @@ const replacementCredential = {
 /** The root's owner a chain holds when `publicKey`'s passkey holds it alone. */
 const ownerOf = (publicKey: Hex) => getSliceWalletP256SignerId(publicKey)
 const deployment = resolveSliceWalletDeployment({ chainId: base.id })
-/** The single owner of a root's install data, lowercased as signer ids are. */
-const rootOwnerOf = (data: Hex) => {
-  const [owners] = decodeAbiParameters(
-    [{ type: "address[]" }, { type: "uint24[]" }, { type: "uint24" }],
-    data
+/** The owners of a root's install data, lowercased as signer ids are. */
+const rootOwnersOf = (data: Hex) =>
+  (readSliceWalletRootInstallData(data)?.owners ?? []).map(
+    (owner) => owner.toLowerCase() as Hex
   )
-  return owners.length === 1 ? (owners[0]?.toLowerCase() as Hex) : null
+/** The single owner of a root's install data, or null for several. */
+const rootOwnerOf = (data: Hex) => {
+  const owners = rootOwnersOf(data)
+  return owners.length === 1 ? (owners[0] ?? null) : null
 }
+/** The install hash of `publicKey`'s passkey alone under `salt`. */
+const installHashOf = (publicKey: Hex, salt: Hex) =>
+  getSliceWalletRootInstallHash({ owners: [{ publicKey }], salt })
 const signerModule = deployment.manifest.contracts.weightedSigner.address
 
 const createStorage = () => {
@@ -637,6 +645,16 @@ const createChain = ({
   const call = ({ data, to }: { data: Hex; to: Address }): Hex => {
     if (isAddressEqual(to, account)) {
       if (!deployed) return "0x"
+      // Kernel's root: WeightedValidator, once the account has code.
+      if (
+        data ===
+        encodeFunctionData({ abi: kernelRootAbi, functionName: "root" })
+      )
+        return encodeFunctionResult({
+          abi: kernelRootAbi,
+          functionName: "root",
+          result: getKernelValidatorValidationId(deployment.rootValidator)
+        })
       if (faults.unreadableRecoveryAuthority) return "0x"
       const decoded = decodeFunctionData({ abi: kernelValidationInfoAbi, data })
       if (decoded.functionName !== "validationInfo")
@@ -777,22 +795,34 @@ const createChain = ({
           functionName: "configurationHash",
           result: root === null ? zeroHash : keccak256(root)
         })
-      if (decoded.functionName === "weightedStorage")
+      if (decoded.functionName === "installHash")
+        return encodeFunctionResult({
+          abi: weightedValidatorAbi,
+          functionName: "installHash",
+          result: root === null ? zeroHash : keccak256(root)
+        })
+      if (decoded.functionName === "weightedStorage") {
+        const owners = root === null ? [] : rootOwnersOf(root)
         return encodeFunctionResult({
           abi: weightedValidatorAbi,
           functionName: "weightedStorage",
-          result:
-            root === null
-              ? [0, 0, zeroAddress]
-              : [1, 1, rootOwnerOf(root) ?? zeroAddress]
+          result: [
+            owners.length,
+            owners.length > 0 ? 1 : 0,
+            owners[0] ?? zeroAddress
+          ]
         })
-      if (decoded.functionName === "soleOwner")
+      }
+      if (decoded.functionName === "owners") {
+        const owned =
+          root !== null &&
+          rootOwnersOf(root).includes(decoded.args[0].toLowerCase() as Hex)
         return encodeFunctionResult({
           abi: weightedValidatorAbi,
-          functionName: "soleOwner",
-          result:
-            root === null ? zeroAddress : (rootOwnerOf(root) ?? zeroAddress)
+          functionName: "owners",
+          result: [owned ? 1 : 0, owned ? account : zeroAddress, false]
         })
+      }
     }
     throw new Error(`Unexpected call to ${to}.`)
   }
@@ -2217,21 +2247,21 @@ describe("recovery runtime", () => {
     const operation = ethereum.operations.at(-1)
     if (recoveredRoot == null || operation === undefined || !ethereum.rootData)
       throw new Error("Expected the recovered root's operation.")
-    const configuration = getSliceWalletRootConfigurationHash({
-      publicKey: recoveredRoot.credentialPublicKey,
-      salt: recoveredRoot.rootSalt
-    })
-    expect(configuration).toBe(keccak256(ethereum.rootData))
-    expect(configuration).not.toBe(
-      getSliceWalletRootConfigurationHash({
-        publicKey: recoveredRoot.credentialPublicKey,
-        salt: sliceWalletRootCreationSalt
-      })
+    const installHash = installHashOf(
+      recoveredRoot.credentialPublicKey,
+      recoveredRoot.rootSalt
+    )
+    expect(installHash).toBe(keccak256(ethereum.rootData))
+    expect(installHash).not.toBe(
+      installHashOf(
+        recoveredRoot.credentialPublicKey,
+        sliceWalletRootCreationSalt
+      )
     )
     expect(challenges).toEqual([
       getSliceWalletRootApprovalHash({
         chainId: ethereum.chainId,
-        configuration,
+        installHash,
         hash: getKernelUserOperationSigningHash({
           chainId: ethereum.chainId,
           entryPointAddress: entryPoint09Address,
@@ -2635,10 +2665,7 @@ describe("recovery runtime", () => {
     for (const chain of chains) {
       if (!chain.rootData) throw new Error("Expected the recovered root.")
       expect(keccak256(chain.rootData)).toBe(
-        getSliceWalletRootConfigurationHash({
-          publicKey: replacement.publicKey,
-          salt: installed
-        })
+        installHashOf(replacement.publicKey, installed)
       )
     }
     const session = readSession(storage)
@@ -2712,8 +2739,8 @@ describe("recovery runtime", () => {
         key: getKernelReplayableRootNonceKey(),
         sequence: 0n
       })
-      // Every chain installs the Slice ID passkey under the hand-over's one
-      // salt, so each ends on the same configuration hash.
+      // Every chain installs the Slice ID passkey alone under the
+      // hand-over's one salt, so each ends on the same install hash.
       expect(decodeKernelCalls(handover.callData)).toEqual([
         ...buildRecoveryRotationCalls(
           { credential: idCredential, salt: handoverSalt },
@@ -2773,15 +2800,12 @@ describe("recovery runtime", () => {
     for (const chain of chains) {
       if (!chain.rootData) throw new Error("Expected the handed-over root.")
       expect(keccak256(chain.rootData)).toBe(
-        getSliceWalletRootConfigurationHash({
-          publicKey: idPasskey.publicKey,
-          salt: journal.rootSalt
-        })
+        installHashOf(idPasskey.publicKey, journal.rootSalt)
       )
     }
   })
 
-  it("takes no hand-over journal without its salt or a rotation's configuration", async () => {
+  it("takes no hand-over journal without its salt or a rotation's install hash", async () => {
     const chains = await createChains({
       account: keyAccount,
       creationGuardians: keyGuardians
@@ -2972,7 +2996,7 @@ const createApprove = () => {
   const approve: SliceWalletRecoveryApprove = async (input) => {
     calls.push(input)
     const signerSignature = async (
-      group: NonNullable<typeof input.groups.creation>
+      group: NonNullable<typeof input.operations.creation>
     ) => {
       const approvalTypedData = getSliceWalletRecoveryApprovalTypedData({
         configuration: input.request.configuration,
@@ -3010,10 +3034,10 @@ const createApprove = () => {
       })
     }
     return {
-      ...(input.groups.creation === undefined
+      ...(input.operations.creation === undefined
         ? {}
-        : { creation: await signerSignature(input.groups.creation) }),
-      execution: await signerSignature(input.groups.execution)
+        : { creation: await signerSignature(input.operations.creation) }),
+      execution: await signerSignature(input.operations.execution)
     }
   }
   return { approve, calls }
@@ -3360,14 +3384,14 @@ describe("recovery by several guardians", () => {
       callData: pending.proposals[0]?.callData,
       nonce: BigInt(pending.proposals[0]?.nonce)
     })
-    expect(input?.groups.creation?.chainIds).toEqual([mainnet.id, base.id])
+    expect(input?.operations.creation?.chainIds).toEqual([mainnet.id, base.id])
     // The bytes the hook returned, attached as they are.
     const [sent] = chains[0].operations
     const hookSignatures = await approve(input as never)
     expect(sent?.signature).toBe(
       attachSliceWalletRecoverySignature({
         signerSignature: hookSignatures.creation as Hex,
-        userOperation: input?.groups.creation?.userOperation as never
+        userOperation: input?.operations.creation?.userOperation as never
       }).signature
     )
     // The wallet only signed: two finalizations per hook run. The page's
@@ -3428,10 +3452,12 @@ describe("recovery by several guardians", () => {
     await runtime.propose()
     expect(createReplacementCredential).toHaveBeenCalledTimes(1)
     const [first, second] = calls
-    expect(second?.groups.creation?.hash).toBe(
-      first?.groups.creation?.hash as Hex
+    expect(second?.operations.creation?.hash).toBe(
+      first?.operations.creation?.hash as Hex
     )
-    expect(second?.groups.execution.hash).toBe(first?.groups.execution.hash)
+    expect(second?.operations.execution.hash).toBe(
+      first?.operations.execution.hash
+    )
     expect(second?.request).toEqual(first?.request as never)
   })
 
@@ -3582,8 +3608,8 @@ describe("recovery by several guardians", () => {
     advanceAll(chains, delay + 10n)
     await runtime.execute()
     const last = calls.at(-1)
-    expect(last?.groups.creation).toBeUndefined()
-    expect(last?.groups.execution.userOperation.nonce).toBe(
+    expect(last?.operations.creation).toBeUndefined()
+    expect(last?.operations.execution.userOperation.nonce).toBe(
       BigInt(savedRequest.proposal.nonce)
     )
     expect(chains[0].root).toEqual(ownerOf(replacement.publicKey))
@@ -3778,7 +3804,7 @@ const createRootChanges = (account: Address) => {
     sequence += 1n
     const nonce = (getKernelReplayableRootNonceKey() << 64n) | (sequence - 1n)
     return {
-      callData: encodeSliceWalletChangeCallData({ calls, nonce }),
+      callData: encodeSliceWalletChangeCallData(calls),
       callGasLimit: 700_000n,
       maxFeePerGas: fee ? 1_000_000n : 0n,
       maxPriorityFeePerGas: fee ? 1_000n : 0n,

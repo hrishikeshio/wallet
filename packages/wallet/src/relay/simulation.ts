@@ -1,18 +1,12 @@
 import type { Address, Hex } from "viem"
-import {
-  getSliceWalletAccountTargetAuthority,
-  getSliceWalletAccountTargetMarkers
-} from "../accountTarget"
-import { hashSliceWalletAccountTarget } from "../protocol/accountTarget"
-import type { SliceWalletAccountTargetRow } from "../protocol/index"
 import { getSliceWalletRecoveryNonceKey } from "../recovery"
 import { encodeSliceWalletAccountStateRead } from "../rotation/state"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
-  SliceWalletRelayCreation,
   SliceWalletRelaySimulation,
   SliceWalletRelayStep,
-  SliceWalletRelayTransaction
+  SliceWalletRelayTransaction,
+  SliceWalletUserOperationEvent
 } from "../types/relay"
 import type {
   SliceWalletAccountChangeScope,
@@ -20,84 +14,47 @@ import type {
 } from "../types/rotation"
 import { readSliceWalletUserOperationEvents } from "./batch"
 import { sliceWalletRelayLimits } from "./limits"
-import { holdsSliceWalletRelayTarget } from "./plan"
 import {
   readSliceWalletRelaySimulatedGas,
   simulateSliceWalletRelayCalls
 } from "./simulateCalls"
 
 /**
- * Whether the account's state, read after a step's transaction, shows what
- * the step is for. A transaction that succeeds proves nothing by itself:
- * `handleOps` succeeds when an operation validates and its calls revert,
- * the signer's nonce is spent and nothing changed.
+ * Whether the account's state, read after a plan's transactions, and a
+ * step's own `UserOperationEvent` show what the step is for. A transaction
+ * that succeeds proves nothing by itself: `handleOps` succeeds when an
+ * operation validates and its calls revert, the signer's nonce is spent and
+ * nothing changed.
  *
  * - a deployment: the account has code;
- * - an installation: the chain holds that passkey as a device;
- * - a target operation: the chain is in line with the stored target, its
- *   state showing every field applied (`holdsSliceWalletRelayTarget`), and
- *   carries both of its markers under a floor of 0. The markers say the
- *   operation's batch ran, which ends with them; they never say the chain
- *   is in line;
+ * - a change or a copy: its `UserOperationEvent` says its calls ran
+ *   (`event`): a copy's end with the markers of the target it sets, so
+ *   they ran whole; what a change's calls change is the account's to pay
+ *   for;
  * - a stop: the request's key stands exactly two higher than in `before`,
  *   the account's state read just before the stop's transaction. Wherever
- *   it stood, both of the request's nonces are then behind it;
- * - a change the account pays for: its `UserOperationEvent` says its calls
- *   ran (`ran`). What they change is the account's to pay for.
+ *   it stood, both of the request's nonces are then behind it.
  *
  * Every other step shows no effect, so it is never sent.
  */
 export const showsSliceWalletRelayEffect = ({
-  account,
   before = null,
-  creation,
-  idOrigin,
-  ran = false,
-  row,
+  event = null,
   state,
   step
 }: {
-  account: Address
   /** The state just before the step's transaction: a stop's is judged by it. */
   before?: SliceWalletAccountState | null
-  creation: SliceWalletRelayCreation | null
-  idOrigin: string
-  /** For a change: whether its `UserOperationEvent` reported success. */
-  ran?: boolean
-  row: SliceWalletAccountTargetRow | null
+  /** The step's `UserOperationEvent`, where its transaction emitted one. */
+  event?: SliceWalletUserOperationEvent | null
   state: SliceWalletAccountState
   step: SliceWalletRelayStep
 }) => {
   if (step.kind === "deploy") return state.deployed
-  if (step.kind === "install")
-    return (
-      getSliceWalletAccountTargetAuthority({
-        account,
-        // Read only where the account has no code: never after a step.
-        creationRoot: creation?.root ?? step.credential,
-        credential: step.credential,
-        idOrigin,
-        state
-      }) === "device"
-    )
   if (step.kind !== "operation") return false
   const { operation } = step
-  if (operation.kind === "change") return ran
-  if (operation.kind === "target") {
-    if (row === null) return false
-    const markers = getSliceWalletAccountTargetMarkers({
-      state,
-      targetHash: hashSliceWalletAccountTarget(row.target)
-    })
-    return (
-      // Its batch ran: the markers that end it stand, under a floor of 0.
-      markers.floor === 0n &&
-      markers.version === BigInt(row.target.version) &&
-      markers.holdsTarget === true &&
-      // And the chain is in line, which only its state says.
-      holdsSliceWalletRelayTarget({ creation, state, target: row.target })
-    )
-  }
+  if (operation.kind === "change" || operation.kind === "copy")
+    return event?.success === true
   if (operation.kind === "stop") {
     if (before === null) return false
     const key = getSliceWalletRecoveryNonceKey(operation.request)
@@ -114,13 +71,13 @@ export const showsSliceWalletRelayEffect = ({
  * one `eth_simulateV1` at the chain's head (`simulateSliceWalletRelayCalls`),
  * every call from the relayer's own account (`sender`: EntryPoint takes
  * `handleOps` from no contract), with the gas each transaction executes
- * with at most, and the account's state read after them. The state is read twice when an operation follows other
- * steps, or is a stop: before it, for the steps before it and for where
- * the stop found the request's key, and at the end.
+ * with at most, and the account's state read after them, and before a
+ * stop, for where it found the request's key.
  *
- * It answers `ok` only when every call succeeds and the state read after
- * each step shows that step's effect (`showsSliceWalletRelayEffect`), with
- * the gas each transaction used and the operation's `UserOperationEvent`.
+ * It answers `ok` only when every call succeeds and each step shows its
+ * effect (`showsSliceWalletRelayEffect`), with the gas each transaction
+ * used and the last operation's `UserOperationEvent`: the chain's own
+ * change where the plan has one.
  * Nothing of the chain is overridden: a change the account pays for takes
  * its prefund from the account's own balance and deposit.
  *
@@ -132,9 +89,6 @@ export const simulateSliceWalletRelay = async ({
   account,
   chainId,
   client,
-  creation,
-  idOrigin,
-  row,
   scope,
   sender,
   steps,
@@ -143,9 +97,6 @@ export const simulateSliceWalletRelay = async ({
   account: Address
   chainId: number
   client: SliceWalletPublicClient
-  creation: SliceWalletRelayCreation | null
-  idOrigin: string
-  row: SliceWalletAccountTargetRow | null
   /** The scope the chain was read through (`getSliceWalletRelayScope`). */
   scope: SliceWalletAccountChangeScope
   /** The relayer's own account on this chain. */
@@ -168,22 +119,18 @@ export const simulateSliceWalletRelay = async ({
     to
   })
   const readCall = call(read.to, read.data, sliceWalletRelayLimits.readGas)
-  // The state before an operation that follows other steps, and before a
-  // stop: its effect is a difference.
-  const operationAt = steps.findIndex(({ kind }) => kind === "operation")
-  const operationStep = steps[operationAt]
-  const readsBefore =
-    operationAt > 0 ||
-    (operationStep?.kind === "operation" &&
-      operationStep.operation.kind === "stop")
+  // A stop's effect is a difference: the state is read before it too.
+  const stopAt = steps.findIndex(
+    (step) => step.kind === "operation" && step.operation.kind === "stop"
+  )
   const calls = transactions.flatMap(({ data, gas, to }, index) => [
-    ...(readsBefore && index === operationAt ? [readCall] : []),
+    ...(index === stopAt ? [readCall] : []),
     call(to, data, gas)
   ])
   calls.push(readCall)
   /** Where each transaction's answer is, among the calls. */
   const answerAt = (index: number) =>
-    readsBefore && index >= operationAt ? index + 1 : index
+    stopAt >= 0 && index >= stopAt ? index + 1 : index
 
   const results = await simulateSliceWalletRelayCalls({
     calls,
@@ -205,31 +152,33 @@ export const simulateSliceWalletRelay = async ({
     return read.decode({ chainId, returnData: answer.returnData })
   }
   const state = stateAt(calls.length - 1)
-  const before = readsBefore ? stateAt(operationAt) : state
-  const operationTransaction = transactions[operationAt]
-  const operation =
-    operationTransaction === undefined
+  const before = stopAt >= 0 ? stateAt(stopAt) : null
+  /** Each operation's own event, from its own transaction's logs. */
+  const events = transactions.map((transaction, index) =>
+    transaction.kind !== "operation"
       ? null
       : (readSliceWalletUserOperationEvents(
-          results[answerAt(operationAt)]?.logs ?? []
+          results[answerAt(index)]?.logs ?? []
         ).find(
           ({ userOperationHash }) =>
             userOperationHash.toLowerCase() ===
-            operationTransaction.subject.toLowerCase()
+            transaction.subject.toLowerCase()
         ) ?? null)
+  )
   for (const [index, step] of steps.entries())
     if (
       !showsSliceWalletRelayEffect({
-        account,
-        before: readsBefore ? before : null,
-        creation,
-        idOrigin,
-        ran: operation?.success === true,
-        row,
-        state: step.kind === "operation" ? state : before,
+        before,
+        event: events[index] ?? null,
+        state,
         step
       })
     )
       return { failed: index, ok: false, reason: "effect_missing" }
-  return { gasUsed, ok: true, operation, state }
+  return {
+    gasUsed,
+    ok: true,
+    operation: events.findLast((event) => event !== null) ?? null,
+    state
+  }
 }

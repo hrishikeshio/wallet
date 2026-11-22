@@ -228,7 +228,6 @@ export const createSliceWalletEoaRotationPayer = ({
       }
       const data = encodeSliceWalletHandleOps({
         beneficiary: payer.address,
-        chainId,
         userOperations: [userOperation]
       })
       // The dry run: what a node would run, before anything is signed.

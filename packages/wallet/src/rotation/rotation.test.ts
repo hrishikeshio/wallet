@@ -4,8 +4,6 @@ import {
   createPublicClient,
   createWalletClient,
   custom,
-  decodeAbiParameters,
-  encodeAbiParameters,
   encodeFunctionData,
   erc20Abi,
   type Hex,
@@ -14,26 +12,20 @@ import {
 import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
 import { encodeKernelCalls } from "../kernel/execution"
-import { encodeSliceWalletWebAuthnAssertion } from "../p256"
 import {
   getKernelChainAgnosticUserOperationHash,
   getKernelPermissionNonceKey,
   getKernelReplayableRootNonceKey,
   kernelEntryPoint
 } from "../protocol/kernel"
-import { getSliceWalletRootDummySignature } from "../rootValidator"
 import type {
   SliceWalletReplayableUserOperation,
   SliceWalletRotationGas
 } from "../types/rotation"
 import { getSliceWalletAccountCreation } from "./creation"
 import {
-  adaptSliceWalletReplayableSignature,
-  combineSliceWalletRotationGas,
   getSliceWalletReplayableOperationHash,
-  getSliceWalletRotationGroup,
-  groupSliceWalletRotationChains,
-  prepareSliceWalletReplayableOperationGroups,
+  prepareSliceWalletReplayableOperation,
   toSliceWalletReplayableViemUserOperation
 } from "./operation"
 import {
@@ -59,68 +51,55 @@ const gas = (scale: bigint): SliceWalletRotationGas => ({
   verificationGasLimit: 3_000_000n
 })
 
-describe("rotation groups", () => {
-  test("Ethereum signs apart; every rollup shares one operation", () => {
-    expect(
-      groupSliceWalletRotationChains([1, 10, 8453, 42_161, 7_777_777])
-    ).toEqual([
-      { chainIds: [1], group: "l1" },
-      { chainIds: [10, 8453, 42_161, 7_777_777], group: "rollup" }
+describe("a replayable operation", () => {
+  test("is one operation and one hash for every chain it names", () => {
+    const callData = encodeKernelCalls([
+      { data: "0x01", to: account, value: 0n }
     ])
-    expect(getSliceWalletRotationGroup(31_337)).toBe("development")
-  })
-
-  test("never prepares one change for development and production chains", () => {
-    expect(() =>
-      prepareSliceWalletReplayableOperationGroups({
-        account,
-        callData: "0xe9ae5c53",
-        chainGas: [
-          { chainId: 31_337, gas: gas(1n) },
-          { chainId: 8453, gas: gas(1n) }
-        ],
-        nonce: getKernelReplayableRootNonceKey() << 64n
-      })
-    ).toThrow(/development and production/)
-  })
-
-  test("a group's gas is the highest each chain needs", () => {
-    expect(
-      combineSliceWalletRotationGas([
-        gas(1n),
-        { ...gas(2n), verificationGasLimit: 1n }
-      ])
-    ).toEqual({ ...gas(2n), verificationGasLimit: 3_000_000n })
-  })
-
-  test("one hash per group, the same for every chain of it", () => {
     const nonce = getKernelReplayableRootNonceKey() << 64n
-    const groups = prepareSliceWalletReplayableOperationGroups({
+    const prepared = prepareSliceWalletReplayableOperation({
       account,
-      callData: "0xe9ae5c53",
-      chainGas: [
-        { chainId: 1, gas: gas(100n) },
-        { chainId: 10, gas: gas(1n) },
-        { chainId: 8453, gas: gas(3n) },
-        { chainId: 42_161, gas: gas(2n) }
-      ],
+      callData,
+      chainIds: [1, 10, 8453],
+      gas: gas(1n),
       nonce
     })
-    expect(groups.map(({ chainIds }) => chainIds)).toEqual([
-      [1],
-      [10, 8453, 42_161]
-    ])
-    const rollup = groups[1]
-    expect(rollup?.userOperation).toMatchObject(gas(3n))
-    expect(rollup?.hash).toBe(
+    expect(prepared.chainIds).toEqual([1, 10, 8453])
+    expect(prepared.userOperation).toEqual({
+      ...gas(1n),
+      callData,
+      nonce,
+      sender: account,
+      signature: "0x"
+    })
+    expect(prepared.hash).toBe(
       getKernelChainAgnosticUserOperationHash({
         entryPointAddress: kernelEntryPoint.address,
         userOperation: toSliceWalletReplayableViemUserOperation(
-          rollup?.userOperation as SliceWalletReplayableUserOperation
+          prepared.userOperation
         )
       })
     )
-    expect(groups[0]?.hash).not.toBe(rollup?.hash)
+    // Other gas is another operation, with another hash.
+    expect(
+      prepareSliceWalletReplayableOperation({
+        account,
+        callData,
+        chainIds: [1],
+        gas: gas(2n),
+        nonce
+      }).hash
+    ).not.toBe(prepared.hash)
+    // Gas a chain's envelope refuses is refused for it.
+    expect(() =>
+      prepareSliceWalletReplayableOperation({
+        account,
+        callData,
+        chainIds: [8453],
+        gas: { ...gas(1n), maxFeePerGas: 10n ** 18n },
+        nonce
+      })
+    ).toThrow()
   })
 
   test("refuses chain-bound, enable-mode, deploying or sponsored operations", () => {
@@ -158,60 +137,6 @@ describe("rotation groups", () => {
         paymaster: creation.factory
       } as SliceWalletReplayableUserOperation)
     ).toThrow()
-  })
-})
-
-describe("passkey signatures across chains", () => {
-  const assertion = encodeSliceWalletWebAuthnAssertion({
-    authenticatorData: "0x0102",
-    clientDataJSON: '{"type":"webauthn.get"}',
-    r: 1n,
-    responseTypeLocation: 1n,
-    s: 2n,
-    usePrecompiled: true
-  })
-  const precompile = (signature: Hex) =>
-    decodeAbiParameters(
-      [
-        { type: "bytes" },
-        { type: "string" },
-        { type: "uint256" },
-        { type: "uint256" },
-        { type: "uint256" },
-        { type: "bool" }
-      ],
-      signature
-    )[5]
-
-  test("sends a root's packed approval as signed on every chain", () => {
-    const approval = getSliceWalletRootDummySignature(8453)
-    for (const chainId of [31_337, 8453])
-      expect(
-        adaptSliceWalletReplayableSignature({ chainId, signature: approval })
-      ).toBe(approval)
-  })
-
-  test("re-encodes a permission's WebAuthn signer part only", () => {
-    const envelope = encodeAbiParameters(
-      [{ type: "bytes[]" }],
-      [["0x", assertion]]
-    )
-    const [parts] = decodeAbiParameters(
-      [{ type: "bytes[]" }],
-      adaptSliceWalletReplayableSignature({
-        chainId: 31_337,
-        signature: envelope
-      })
-    )
-    expect(parts[0]).toBe("0x")
-    expect(precompile(parts[1] as Hex)).toBe(false)
-    const ecdsa = encodeAbiParameters(
-      [{ type: "bytes[]" }],
-      [["0x", "0x", pad("0x1b", { size: 65 })]]
-    )
-    expect(
-      adaptSliceWalletReplayableSignature({ chainId: 31_337, signature: ecdsa })
-    ).toBe(ecdsa)
   })
 })
 
@@ -287,7 +212,7 @@ describe("a payer's key", () => {
   })
 
   test("submits only its own account's replayable operation within the envelope", async () => {
-    const [group] = prepareSliceWalletReplayableOperationGroups({
+    const { userOperation } = prepareSliceWalletReplayableOperation({
       account,
       callData: encodeKernelCalls([
         {
@@ -296,11 +221,11 @@ describe("a payer's key", () => {
           value: 0n
         }
       ]),
-      chainGas: [{ chainId: 8453, gas: gas(1n) }],
+      chainIds: [8453],
+      gas: gas(1n),
       nonce: getKernelReplayableRootNonceKey() << 64n
     })
-    if (group === undefined) throw new Error("Missing operation group.")
-    const operation = { ...group.userOperation, signature: "0x01" as const }
+    const operation = { ...userOperation, signature: "0x01" as const }
     await refuses(() =>
       payer.submit({
         ...operation,

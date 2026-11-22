@@ -1,37 +1,40 @@
-import { type Address, type Hex, pad, toHex } from "viem"
+import { weightedValidatorAbi } from "@slicekit/abi/wallet"
+import {
+  type Address,
+  encodeFunctionData,
+  getAddress,
+  type Hex,
+  pad,
+  toHex
+} from "viem"
 import { sliceWalletKernelAddresses } from "../../protocol/constants"
 import {
-  encodeSliceWalletWebAuthnSignerData,
-  getSliceWalletDevicePermissionId,
+  getSliceWalletP256SignerId,
   parseSliceWalletUncompressedPublicKey
-} from "../../protocol/devicePermission"
-import {
-  encodeKernelInstallPackagesCall,
-  encodeKernelPermissionUninstallCalls,
-  getKernelPermissionInstalls
-} from "../../protocol/kernel"
+} from "../../protocol/p256Server"
 import { buildRecoveryPermissionInitConfig } from "../../protocol/recovery"
-import type { SliceKernelPermissionData } from "../../protocol/types/kernel"
+import { sliceWalletReplayableRotationNonceKey } from "../../protocol/rotationNonce"
+import {
+  getSliceWalletRootInstallHash,
+  sliceWalletRootCreationSalt
+} from "../../protocol/weightedRoot"
 import type {
   SliceWalletAccountCreation,
-  SliceWalletRotationAuthority,
   SliceWalletRotationEntry,
   SliceWalletRotationGas
 } from "../../types/rotation"
-import { prepareSliceWalletAccountChange } from "../change"
 import { getSliceWalletAccountCreation } from "../creation"
 import {
-  createSliceWalletRotationEntry,
-  getSliceWalletRotationNonceKey,
-  getSliceWalletRotationOperation
+  encodeSliceWalletChangeCallData,
+  prepareSliceWalletReplayableOperation
 } from "../operation"
 import {
   createAccountChain,
-  signDeviceAccountChange,
+  getModelRootLeaf,
   signRootAccountChange
 } from "./accountChain"
 
-/** A passkey: its registry row's fields and its key. */
+/** A passkey: its registry row's fields and its key's coordinates. */
 export const passkey = (marker: number) => {
   const publicKey =
     `0x04${toHex(marker, { size: 1 }).slice(2).repeat(64)}` as Hex
@@ -41,6 +44,7 @@ export const passkey = (marker: number) => {
     ...parseSliceWalletUncompressedPublicKey(publicKey)
   }
 }
+export type Passkey = ReturnType<typeof passkey>
 export const first = passkey(0x11)
 export const guardian: Address = "0x00000000000000000000000000000000000000A1"
 export const recoveryGuardians = {
@@ -60,51 +64,43 @@ export const creation: SliceWalletAccountCreation =
     initConfig: recovery.initConfig
   })
 export const account = creation.account
-export const rootAuthority = { kind: "root" } as const
-export const recoveryAuthority = {
-  kind: "permission",
-  permissionId: recovery.permissionId
-} as const
+/** The install hash every approval under the creation's root binds. */
+export const creationInstallHash = getSliceWalletRootInstallHash({
+  owners: [first],
+  salt: sliceWalletRootCreationSalt
+})
 export const everyChain = [1, 10, 8453]
 
-/** A device passkey's permission: its install, its removal and its key. */
-export const device = (marker: number) => {
-  const credential = passkey(marker)
-  const permission: SliceKernelPermissionData = {
-    id: getSliceWalletDevicePermissionId(credential.credentialIdHash),
-    policies: [
-      {
-        address: sliceWalletKernelAddresses.devicePolicy,
-        data: "0x",
-        kind: "device"
-      }
-    ],
-    signer: {
-      address: sliceWalletKernelAddresses.webAuthnSigner,
-      data: encodeSliceWalletWebAuthnSignerData(credential)
-    }
-  }
-  return {
-    authority: { kind: "permission", permissionId: permission.id } as const,
-    credential,
-    install: [
-      {
-        data: encodeKernelInstallPackagesCall(
-          getKernelPermissionInstalls(permission)
-        ),
-        to: account,
-        value: 0n
-      }
-    ],
-    permissionId: permission.id,
-    uninstall: encodeKernelPermissionUninstallCalls(account, permission)
-  }
-}
+/** A passkey's owner id, as WeightedValidator keeps it. */
+export const ownerOf = ({ publicKey }: { publicKey: Hex }) =>
+  getAddress(getSliceWalletP256SignerId(publicKey))
+
+/** WeightedValidator's `addOwner` of `added` at weight 1. */
+export const addOwnerCall = (added: { publicKey: Hex }) => ({
+  data: encodeFunctionData({
+    abi: weightedValidatorAbi,
+    args: [ownerOf(added), 1],
+    functionName: "addOwner"
+  }),
+  to: sliceWalletKernelAddresses.weightedValidator,
+  value: 0n
+})
+
+/** WeightedValidator's `removeOwner` of `removed`. */
+export const removeOwnerCall = (removed: { publicKey: Hex }) => ({
+  data: encodeFunctionData({
+    abi: weightedValidatorAbi,
+    args: [ownerOf(removed)],
+    functionName: "removeOwner"
+  }),
+  to: sliceWalletKernelAddresses.weightedValidator,
+  value: 0n
+})
 
 export const gas = (scale: bigint): SliceWalletRotationGas => ({
   callGasLimit: 700_000n + scale,
-  maxFeePerGas: 1_000_000n * scale,
-  maxPriorityFeePerGas: 1_000n * scale,
+  maxFeePerGas: 0n,
+  maxPriorityFeePerGas: 0n,
   preVerificationGas: 150_000n + scale,
   verificationGasLimit: 3_000_000n
 })
@@ -112,39 +108,43 @@ export const gas = (scale: bigint): SliceWalletRotationGas => ({
 type Call = { data: Hex; to: Address; value: bigint }
 export type AccountChain = ReturnType<typeof createAccountChain>
 
-/** One change, signed once per group: at `sequence` of its signer's key. */
-export const signChange = async ({
-  authority = rootAuthority,
+/**
+ * One replayable change of the account's root, as a copy is: `calls` at
+ * `sequence` of the replayable rotation key, signed once for every chain by
+ * `signer` under `installHash` (the creation's unless given), in these
+ * tests' form of an approval.
+ */
+export const signChange = ({
   calls,
-  fees = 1n,
+  installHash = creationInstallHash,
   sequence,
   signer
 }: {
-  authority?: SliceWalletRotationAuthority
   calls: readonly Call[]
-  /** Scales its fees: the same change signed again is another operation. */
-  fees?: bigint
+  installHash?: Hex
   sequence: bigint
   signer: { x: bigint; y: bigint }
-}): Promise<SliceWalletRotationEntry> => {
-  const groups = await prepareSliceWalletAccountChange({
+}): SliceWalletRotationEntry => {
+  const nonce = (sliceWalletReplayableRotationNonceKey << 64n) | sequence
+  const callData = encodeSliceWalletChangeCallData(calls)
+  const { userOperation } = prepareSliceWalletReplayableOperation({
     account,
-    calls,
+    callData,
     chainIds: everyChain,
-    estimateGas: async (chainId) => gas((chainId === 1 ? 100n : 1n) * fees),
-    nonce: (getSliceWalletRotationNonceKey(authority) << 64n) | sequence
+    gas: gas(1n),
+    nonce
   })
-  return createSliceWalletRotationEntry({
-    groups,
-    signatures: new Map(
-      groups.map(({ group, hash }) => [
-        group,
-        authority.kind === "root"
-          ? signRootAccountChange(hash, signer)
-          : signDeviceAccountChange(hash, signer)
-      ])
-    )
-  })
+  return {
+    callData,
+    nonce,
+    userOperation: {
+      ...userOperation,
+      signature: signRootAccountChange(
+        getModelRootLeaf({ chainId: 1, installHash, userOperation }),
+        signer
+      )
+    }
+  }
 }
 
 export const createChains = (deployed: readonly number[] = everyChain) =>
@@ -154,15 +154,6 @@ export const createChains = (deployed: readonly number[] = everyChain) =>
     return chain
   })
 
-/** As another device, or its bundler, got an entry included on a chain. */
-export const include = (
-  chain: AccountChain,
-  entry: SliceWalletRotationEntry
-) => {
-  const operation = getSliceWalletRotationOperation({
-    chainId: chain.chainId,
-    entry
-  })
-  if (operation === null) throw new Error("missing operation")
-  return chain.include(operation)
-}
+/** As another passkey, or its bundler, got an entry included on a chain. */
+export const include = (chain: AccountChain, entry: SliceWalletRotationEntry) =>
+  chain.include(entry.userOperation)

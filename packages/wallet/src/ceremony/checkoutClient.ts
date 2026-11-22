@@ -105,14 +105,10 @@ export const signSliceWalletCheckout = async ({
           const message = parseSliceWalletCheckoutPrepared(value)
           if (message.nonce !== nonce)
             throw new Error("Checkout preparation nonce does not match.")
-          const signedBy = {
-            ...(message.accountCalls === undefined
+          const signedBy =
+            message.accountCalls === undefined
               ? {}
-              : { accountCalls: message.accountCalls }),
-            ...(message.devicePasskey === undefined
-              ? {}
-              : { devicePasskey: message.devicePasskey })
-          }
+              : { accountCalls: message.accountCalls }
           assertSliceWalletPreparedCheckout(
             request,
             message.userOperation,

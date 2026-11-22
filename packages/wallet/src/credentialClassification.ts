@@ -1,28 +1,20 @@
 import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import {
-  type Address,
   ContractFunctionExecutionError,
   ContractFunctionZeroDataError,
   isAddressEqual
 } from "viem"
 import { getChainId, multicall } from "viem/actions"
 import { getAction } from "viem/utils"
-import { getSliceWalletDevicePermissionId } from "./protocol/devicePermission"
 import {
-  getSliceWalletChainPolicy,
+  getSliceWalletP256SignerId,
   predictSliceWalletKernelAccountAddress
 } from "./protocol/index"
 import {
   getKernelValidatorValidationId,
-  kernelAccountAbi,
-  kernelModuleType,
   kernelRootAbi,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
-import {
-  getSliceWalletRootSoleOwner,
-  isSliceWalletRootOwner
-} from "./protocol/weightedRoot"
 import type { SliceWalletPublicClient } from "./types/account"
 import type {
   SliceWalletCredentialAccountRead,
@@ -30,62 +22,12 @@ import type {
   SliceWalletRegistryCredential
 } from "./types/registry"
 
-/** Kernel reports the device permission's signer as installed only while it is the WebAuthn signer. */
-const getDevicePermissionSignerRead = ({
-  account,
-  chainId,
-  credentialIdHash
-}: {
-  account: Address
-  chainId: number
-  credentialIdHash: `0x${string}`
-}) =>
-  ({
-    abi: kernelAccountAbi,
-    address: account,
-    args: [
-      kernelModuleType.signer,
-      getSliceWalletChainPolicy(chainId).contracts.webAuthnSigner.address,
-      getSliceWalletDevicePermissionId(credentialIdHash)
-    ],
-    functionName: "isModuleInstalled"
-  }) as const
-
-export const isSliceWalletDevicePermissionActive = async ({
-  account,
-  chainId,
-  client,
-  credentialIdHash
-}: {
-  account: Address
-  chainId: number
-  client: SliceWalletPublicClient
-  credentialIdHash: `0x${string}`
-}) => {
-  const [installed] = await getAction(
-    client,
-    multicall,
-    "multicall"
-  )({
-    allowFailure: false,
-    contracts: [
-      getDevicePermissionSignerRead({
-        account,
-        chainId,
-        credentialIdHash
-      })
-    ]
-  })
-  return installed === true
-}
-
 /**
  * A credential row's status on a chain from what the chain holds of its
  * account (`read`; null where that couldn't be read): active where the
- * passkey holds the root alone or is installed as a device, or, where the
- * account has no code, where the row's own creation derives the account.
- * Registration records creation history, not the passkey's role now: a
- * former root may be a device, and a device may be root.
+ * passkey is an owner of the root, or, where the account has no code, where
+ * the row's own creation derives the account. A passkey added after the
+ * account's creation is an owner only on a chain its change reached.
  */
 export const classifySliceWalletCredentialRow = async ({
   chainId,
@@ -97,14 +39,7 @@ export const classifySliceWalletCredentialRow = async ({
   read: SliceWalletCredentialAccountRead | null
 }): Promise<SliceWalletCredentialRowClassification["status"]> => {
   if (read === null) return "unavailable"
-  if (read.deployed)
-    return read.deviceInstalled ||
-      isSliceWalletRootOwner({
-        owner: read.rootOwner,
-        publicKey: credential.publicKey
-      })
-      ? "active"
-      : "inactive"
+  if (read.deployed) return read.owner ? "active" : "inactive"
   if (credential.registrationKind === "device") return "inactive"
   try {
     const derived = await predictSliceWalletKernelAccountAddress({
@@ -142,8 +77,7 @@ const answeredNothing = (error: Error) =>
  * Each row's status on a chain (`classifySliceWalletCredentialRow`), read
  * from the chain through `client` in two requests: the chain id, then one
  * multicall of each account's Kernel root (whether it has code, and whether
- * WeightedValidator is its root), its root's sole owner and its device
- * permission.
+ * WeightedValidator is its root) and the row's passkey's owner slot.
  */
 export const classifySliceWalletCredentialRows = async ({
   chainId,
@@ -199,14 +133,12 @@ export const classifySliceWalletCredentialRows = async ({
             {
               abi: weightedValidatorAbi,
               address: rootValidators[index],
-              args: [row.accountAddress],
-              functionName: "soleOwner"
-            },
-            getDevicePermissionSignerRead({
-              account: row.accountAddress,
-              chainId,
-              credentialIdHash: row.credentialIdHash
-            })
+              args: [
+                getSliceWalletP256SignerId(row.publicKey),
+                row.accountAddress
+              ],
+              functionName: "owners"
+            }
           ] as const
       )
     })
@@ -216,38 +148,23 @@ export const classifySliceWalletCredentialRows = async ({
   if (reads === null) return classify([])
   const { results, rootValidators } = reads
   return classify(
-    rows.map((credential, index) => {
-      const [code, root, device] = results.slice(index * 3, index * 3 + 3)
+    rows.map((_, index) => {
+      const [code, slot] = results.slice(index * 2, index * 2 + 2)
       if (code === undefined) return null
       if (code.status === "failure")
         return answeredNothing(code.error) ? { deployed: false as const } : null
       // WeightedValidator's owners hold the root only while Kernel's root
       // is WeightedValidator; otherwise no passkey holds it.
-      const weightedRoot =
-        typeof code.result === "string" &&
-        code.result.toLowerCase() ===
+      if (
+        typeof code.result !== "string" ||
+        code.result.toLowerCase() !==
           getKernelValidatorValidationId(rootValidators[index])
-      const read = {
-        deployed: true as const,
-        deviceInstalled: device?.status === "success" && device.result === true,
-        rootOwner:
-          weightedRoot &&
-          root?.status === "success" &&
-          typeof root.result === "string"
-            ? getSliceWalletRootSoleOwner(root.result)
-            : null
-      }
-      // A failed read leaves the row unavailable, unless the other one
-      // already makes it active.
-      return ((!weightedRoot || root?.status === "success") &&
-        device?.status === "success") ||
-        read.deviceInstalled ||
-        isSliceWalletRootOwner({
-          owner: read.rootOwner,
-          publicKey: credential.publicKey
-        })
-        ? read
-        : null
+      )
+        return { deployed: true as const, owner: false }
+      // A failed read of the slot leaves the row unavailable.
+      if (slot?.status !== "success" || !Array.isArray(slot.result)) return null
+      const [weight] = slot.result
+      return { deployed: true as const, owner: weight > 0 }
     })
   )
 }

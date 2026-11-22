@@ -24,7 +24,6 @@ import { parseSliceWalletFrameSession } from "../ceremony/protocol"
 import { createSliceWalletCeremonyKernelAccount } from "../ceremony/rootAccountClient"
 import { readSliceWalletManagementOfferAuthorization } from "../ceremony/rootSignerClient"
 import { createRootSurfaceCache } from "../ceremony/rootSurface"
-import { readSliceWalletDeviceState } from "../deviceState"
 import { isSliceWalletExecutionKeyRemovedError } from "../execution/utils/slicePermissionErrors"
 import { acquireSignerFrame } from "../frame/client"
 import { signSliceWalletGrantRevocationProofs } from "../frame/grantRevocationProofs"
@@ -75,7 +74,8 @@ import type {
 import { createSliceWalletAccountBundler } from "./accountBundler"
 import {
   assertSliceWalletDeployedCredentialIdentity,
-  assertSliceWalletRegistryAccountIdentity
+  assertSliceWalletRegistryAccountIdentity,
+  readSliceWalletCredentialOwnership
 } from "./accountIdentity"
 import { createSliceWalletCallTracker } from "./callTracker"
 import {
@@ -570,10 +570,13 @@ const createSliceWalletChainRuntime = (
           return null
         }
         if (code !== undefined && code !== "0x") {
-          let state: Awaited<ReturnType<typeof readSliceWalletDeviceState>>
+          let root: Awaited<
+            ReturnType<typeof readSliceWalletCredentialOwnership>
+          >
           try {
-            state = await readSliceWalletDeviceState({
+            root = await readSliceWalletCredentialOwnership({
               account: metadata.accountAddress,
+              chainId: config.chain.id,
               client: publicClient,
               credential: metadata
             })
@@ -583,7 +586,7 @@ const createSliceWalletChainRuntime = (
           try {
             assertSliceWalletDeployedCredentialIdentity({
               credential: metadata,
-              state
+              root
             })
           } catch {
             clearInvalidSnapshot()

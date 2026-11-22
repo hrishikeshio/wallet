@@ -114,7 +114,7 @@ const canonicalContracts = {
     address: "0xaf2D796b4F8FC40d1c7B3F725904CF480E1D2e16"
   },
   weightedValidator: {
-    address: "0x29684b3847648118cf8257616739100fDe1BBdeD"
+    address: "0x095ed7f61A1abF29E87909583761917D8137a382"
   },
   weightedSigner: {
     address: "0x09dD919844A360F59D6e3d386261C72a7f40F94E"
@@ -207,8 +207,8 @@ const deployments = [
       defaultPath: "self-funded-or-request-paymaster",
       sliceSponsorshipForExternalOrigins: false,
       sponsoredSecurityOperations: [
-        "device-add",
-        "device-remove",
+        "passkey-add",
+        "passkey-remove",
         "recovery-cancel",
         "session-install"
       ]
@@ -325,8 +325,8 @@ const deployments = [
       defaultPath: "self-funded-or-request-paymaster",
       sliceSponsorshipForExternalOrigins: false,
       sponsoredSecurityOperations: [
-        "device-add",
-        "device-remove",
+        "passkey-add",
+        "passkey-remove",
         "recovery-cancel",
         "session-install"
       ]
@@ -443,8 +443,8 @@ const deployments = [
       defaultPath: "self-funded-or-request-paymaster",
       sliceSponsorshipForExternalOrigins: false,
       sponsoredSecurityOperations: [
-        "device-add",
-        "device-remove",
+        "passkey-add",
+        "passkey-remove",
         "recovery-cancel",
         "session-install"
       ]
@@ -563,8 +563,8 @@ const deployments = [
       defaultPath: "self-funded-or-request-paymaster",
       sliceSponsorshipForExternalOrigins: false,
       sponsoredSecurityOperations: [
-        "device-add",
-        "device-remove",
+        "passkey-add",
+        "passkey-remove",
         "recovery-cancel",
         "session-install"
       ]

@@ -68,7 +68,7 @@ export const formatSliceWalletExistingCredentialAuthorization = ({
     "Slice Wallet Root Credential",
     "",
     registrationKind === "device"
-      ? "Authorize this credential as a root-equivalent device for the existing wallet."
+      ? "Authorize this credential as an owner added to the existing wallet."
       : "Authorize this credential as a root for the existing wallet.",
     "",
     "Version: 1",
@@ -222,11 +222,9 @@ export const createSliceWalletRegistryClient = ({
       challenge: Hex
       credentialId: string
     }) =>
-      // The passkey asserted itself: its rows come with its device
-      // approvals and its removal. Beside the accounts it holds on
-      // `chainId`, the answer has each account it is an approved device of
-      // and not removed from, whatever that chain holds: it installs itself
-      // there with its first operation.
+      // The passkey asserted itself: its rows come with its removal. Beside
+      // the accounts it holds on `chainId`, the answer has each account it
+      // was added to and not removed from, whatever that chain holds yet.
       readJson<readonly SliceWalletRegistryOwnCredential[]>(
         fetchImpl(url("/v1/registry/credential-accounts"), {
           body: JSON.stringify({

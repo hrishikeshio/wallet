@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test"
 import { iEntryPointAbi } from "@slicekit/abi/wallet"
 import {
+  type Address,
   type Chain,
   createPublicClient,
   custom,
@@ -12,7 +13,7 @@ import { base, mainnet } from "viem/chains"
 import { encodeKernelCalls } from "../kernel/execution"
 import { getKernelReplayableRootNonceKey } from "../protocol/kernel"
 import { getSliceWalletP256SignerId } from "../protocol/p256Server"
-import { getSliceWalletRootConfigurationHash } from "../protocol/weightedRoot"
+import { getSliceWalletRootInstallHash } from "../protocol/weightedRoot"
 import { buildRecoveryRotationCalls } from "../recovery"
 import type { SliceWalletPendingIdHandoff } from "../types/recoveryRuntime"
 import type { SliceWalletReplayableUserOperation } from "../types/rotation"
@@ -31,10 +32,13 @@ const callData = encodeKernelCalls(
 )
 const nonceKey = getKernelReplayableRootNonceKey()
 
-/** The root a chain reads: `key`'s passkey alone, under `salt`. */
+/** The root a chain holds: `key`'s passkey alone, under `salt`. */
 const rootOf = (key: Hex, salt: Hex) => ({
-  configuration: getSliceWalletRootConfigurationHash({ publicKey: key, salt }),
-  owner: getSliceWalletP256SignerId(key)
+  installHash: getSliceWalletRootInstallHash({
+    owners: [{ publicKey: key }],
+    salt
+  }),
+  owners: [getSliceWalletP256SignerId(key)]
 })
 
 const createChain = (
@@ -70,7 +74,18 @@ const createChain = (
     chain,
     chainId: chain.id,
     publicClient,
-    readRoot: async () => root,
+    /** The root as a read naming `owners` answers it: those it holds. */
+    readRoot: async (owners: readonly Address[]) => {
+      // The handover names the Slice ID passkey and the recovered one.
+      expect(owners).toEqual([
+        getSliceWalletP256SignerId(publicKey),
+        getSliceWalletP256SignerId(recoveredPublicKey)
+      ])
+      return {
+        installHash: root.installHash,
+        owners: owners.filter((owner) => root.owners.includes(owner))
+      }
+    },
     advance: () => {
       next += 1n
     },
@@ -170,14 +185,14 @@ describe("recovery handover authorization", () => {
     expect(chain.submitted).toHaveLength(1)
   })
 
-  it("signs once per root configuration, even at the same nonce", async () => {
+  it("signs once per install hash, even at the same nonce", async () => {
     const chains = [
       createChain(mainnet, 0n),
       createChain(base, 0n, `0x${"7c".repeat(32)}`)
     ]
     let rotations: NonNullable<SliceWalletPendingIdHandoff["rotations"]> = []
     const sign = mock(
-      async (_hash: Hex, _configuration: Hex) => "0x1234" as const
+      async (_hash: Hex, _installHash: Hex) => "0x1234" as const
     )
     await resumeSliceWalletRecoveryHandoff({
       account,
@@ -192,10 +207,10 @@ describe("recovery handover authorization", () => {
       sign
     })
     // One operation, at one nonce, but the recovered root's approval binds
-    // each chain's configuration: two signatures.
+    // each chain's install hash: two signatures.
     expect(sign).toHaveBeenCalledTimes(2)
     expect(sign.mock.calls[0]?.[0]).toBe(sign.mock.calls[1]?.[0] as Hex)
-    expect(sign.mock.calls.map(([, configuration]) => configuration)).toEqual(
+    expect(sign.mock.calls.map(([, installHash]) => installHash)).toEqual(
       chains.map(
         ({ chainId }) =>
           rootOf(
@@ -203,13 +218,26 @@ describe("recovery handover authorization", () => {
             chainId === mainnet.id
               ? `0x${"6b".repeat(32)}`
               : `0x${"7c".repeat(32)}`
-          ).configuration
+          ).installHash
       )
     )
+    // Each chain's saved handover names the install hash it was signed under.
+    expect(
+      rotations.map(({ chainIds, installHash }) => [chainIds, installHash])
+    ).toEqual([
+      [
+        [mainnet.id],
+        rootOf(recoveredPublicKey, `0x${"6b".repeat(32)}`).installHash
+      ],
+      [
+        [base.id],
+        rootOf(recoveredPublicKey, `0x${"7c".repeat(32)}`).installHash
+      ]
+    ])
     expect(chains.map(({ submitted }) => submitted.length)).toEqual([1, 1])
   })
 
-  it("keeps an unchanged chain's signature when a shared group splits before a reload", async () => {
+  it("keeps an unchanged chain's signature when chains signed together split before a reload", async () => {
     const chains = [createChain(mainnet, 0n), createChain(base, 0n)]
     let rotations: NonNullable<SliceWalletPendingIdHandoff["rotations"]> = []
     let interrupt = false

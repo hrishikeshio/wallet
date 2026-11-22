@@ -8,22 +8,26 @@ import {
 } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
 import { sliceWalletSimulationMulticall } from "../protocol/constants"
-import { getSliceWalletRelayScope } from "../relay/plan"
 import {
+  encodeSliceWalletAccountStateRead,
+  getSliceWalletAccountChangeScope,
+  readSliceWalletAccountState
+} from "./state"
+import {
+  type AccountChain,
   account,
-  chainWith,
-  creation,
-  main,
-  readState,
-  rowOf
-} from "../relay/test/relayFixtures"
-import { encodeSliceWalletAccountStateRead } from "./state"
+  createChains,
+  creation
+} from "./test/accountChangeFixtures"
 
-const scope = getSliceWalletRelayScope({
-  creation,
-  passkeys: [rowOf(main)],
-  row: null
-})
+const scope = getSliceWalletAccountChangeScope({ account, creation })
+const readState = (chain: AccountChain) =>
+  readSliceWalletAccountState({
+    account,
+    chainId: chain.chainId,
+    client: chain.client,
+    scope
+  })
 const views = [
   getAbiItem({ abi: iEntryPointAbi, name: "balanceOf" }),
   getAbiItem({ abi: multicall3Abi, name: "getEthBalance" })
@@ -58,13 +62,14 @@ describe("what the account holds to pay its own operations", () => {
   })
 
   test("is answered with the state, and left out of its digest", async () => {
-    const chain = chainWith()
-    const empty = await readState(chain, scope)
+    const [chain] = createChains()
+    if (chain === undefined) throw new Error("Missing chain fixture.")
+    const empty = await readState(chain)
     expect(empty.funds).toEqual({ balance: 0n, deposit: 0n })
     chain.model.mutate(({ setFunds }) =>
       setFunds({ balance: 7_000_000n, deposit: 3_000n })
     )
-    const funded = await readState(chain, scope)
+    const funded = await readState(chain)
     expect(funded.funds).toEqual({ balance: 7_000_000n, deposit: 3_000n })
     // Two chains differing only in what the account holds are in the same
     // settings: a change signed for one is the other's too.
@@ -72,9 +77,10 @@ describe("what the account holds to pay its own operations", () => {
   })
 
   test("is read where the account has no code yet", async () => {
-    const chain = chainWith([], false)
+    const [chain] = createChains([])
+    if (chain === undefined) throw new Error("Missing chain fixture.")
     chain.model.mutate(({ setFunds }) => setFunds({ balance: 5n, deposit: 0n }))
-    const state = await readState(chain, scope)
+    const state = await readState(chain)
     expect(state.deployed).toBe(false)
     expect(state.funds).toEqual({ balance: 5n, deposit: 0n })
   })

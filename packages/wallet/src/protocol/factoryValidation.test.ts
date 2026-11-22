@@ -5,7 +5,8 @@ import {
   encodeFunctionData,
   getAddress,
   type Hex,
-  http
+  http,
+  keccak256
 } from "viem"
 import { anvil } from "viem/chains"
 import { encodeSliceWalletRootValidatorData } from "./accountPrediction"
@@ -96,12 +97,16 @@ describe("Slice Wallet counterfactual factory validation", () => {
         factory: sliceWalletKernelAddresses.factory,
         factoryData: createFactoryData({ accountIndex })
       })
-      // The creation names its passkey by owner id only.
+      // The creation names its passkey by owner id only, and its install
+      // hash is the keccak of the root's install data.
       expect(result).toMatchObject({
         accountIndex,
         recoveryGuardians,
         recoveryPermissionId: recovery.permissionId,
-        rootOwner: getAddress(getSliceWalletP256SignerId(credential.publicKey))
+        rootInstallHash: keccak256(rootInstall.moduleData),
+        rootOwners: [
+          getAddress(getSliceWalletP256SignerId(credential.publicKey))
+        ]
       })
       expect(result.initConfig).toEqual([...recovery.initConfig])
     }
@@ -118,7 +123,7 @@ describe("Slice Wallet counterfactual factory validation", () => {
       initConfig: [],
       recoveryGuardians: null,
       recoveryPermissionId: null,
-      rootOwner: getAddress(getSliceWalletP256SignerId(credential.publicKey))
+      rootOwners: [getAddress(getSliceWalletP256SignerId(credential.publicKey))]
     })
   })
 
@@ -147,7 +152,7 @@ describe("Slice Wallet counterfactual factory validation", () => {
         factory: sliceWalletKernelAddresses.factory,
         factoryData: createFactoryData({
           rootData: encodeSliceWalletRootInstallData({
-            publicKey: credential.publicKey,
+            owners: [credential],
             salt: `0x${"01".repeat(32)}`
           })
         })

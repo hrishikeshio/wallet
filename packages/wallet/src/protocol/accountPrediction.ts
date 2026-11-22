@@ -19,14 +19,14 @@ import {
 } from "./weightedRoot"
 
 /**
- * The root's install data an account is created with: the main passkey under
- * the creation salt.
+ * The root's install data an account is created with: the passkey that
+ * creates it, its one owner, under the creation salt.
  */
 export const encodeSliceWalletRootValidatorData = (
   credential: SliceWalletRegisteredRootCredential
 ) =>
   encodeSliceWalletRootInstallData({
-    publicKey: credential.publicKey,
+    owners: [credential],
     salt: sliceWalletRootCreationSalt
   })
 

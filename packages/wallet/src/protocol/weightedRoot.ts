@@ -1,4 +1,3 @@
-import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import { PublicKey, WebAuthnP256 } from "ox"
 import {
   type Address,
@@ -6,7 +5,6 @@ import {
   concat,
   decodeAbiParameters,
   encodeAbiParameters,
-  getAbiItem,
   type Hex,
   hashTypedData,
   hexToBytes,
@@ -15,7 +13,6 @@ import {
   numberToHex,
   stringToBytes,
   toHex,
-  zeroAddress,
   zeroHash
 } from "viem"
 import {
@@ -32,83 +29,36 @@ import {
   getSliceWalletWeightedOperationTypedData
 } from "./weightedApproval"
 
-/**
+/*
  * WeightedValidator, the account's root: weighted key owners and a
- * threshold. Slice ID installs one owner, the main passkey, at weight 1 and
- * threshold 1. A P-256 owner's id is the low 20 bytes of keccak(x ‖ y).
+ * threshold. Every passkey of a Slice account is an owner, at weight 1 and
+ * threshold 1, so any of them signs for the account alone. A P-256 owner's
+ * id is the low 20 bytes of keccak(x ‖ y).
  *
- * Install data carries a salt, and every approval signs the configuration
- * hash, the keccak of that data: installing other data, even the same owner
- * under a new salt, voids earlier approvals, and every chain holding the same
- * data accepts the same approvals. Each change of the root picks a new salt
- * (`createSliceWalletRootSalt`), carried with the change so that every chain
- * installs the same bytes; an account's creation uses the zero salt.
+ * Install data carries a salt, and every approval signs the install hash,
+ * the keccak of the root's last install data (its creation's, or a
+ * recovery's). Owner changes (`addOwner`, `removeOwner`) keep it, so the
+ * other owners' signatures survive them; installing other data, even the
+ * same owners under a new salt, voids every earlier approval. An account is
+ * created under the zero salt, and a recovery installs under a fresh one
+ * (`createSliceWalletRootSalt`).
  *
- * These are its views of the root's configuration.
+ * The configuration hash is the root's state: the install hash at install,
+ * then the previous state hashed with each owner change's call. Chains that
+ * applied the same changes in the same order hold the same one.
  */
-const rootStateAbi = [
-  getAbiItem({ abi: weightedValidatorAbi, name: "soleOwner" }),
-  getAbiItem({ abi: weightedValidatorAbi, name: "configurationHash" })
-] as const
 
-/**
- * The reads of the root's configuration, in one call: the owner that holds
- * it alone (`soleOwner`) and its hash.
- */
-export const getSliceWalletRootStateReads = ({
-  account,
-  validator
-}: {
-  account: Address
-  validator: Address
-}) =>
-  [
-    {
-      abi: rootStateAbi,
-      address: validator,
-      args: [account],
-      functionName: "soleOwner"
-    },
-    {
-      abi: rootStateAbi,
-      address: validator,
-      args: [account],
-      functionName: "configurationHash"
-    }
-  ] as const
-
-/**
- * The owner that holds the root alone, from WeightedValidator's `soleOwner`:
- * the only owner, whatever its weight, so it carries the whole threshold.
- * Null for a root several owners share, or one with none, which the view
- * answers with the zero address.
- */
-export const getSliceWalletRootSoleOwner = (soleOwner: Address) =>
-  isAddressEqual(soleOwner, zeroAddress) ? null : soleOwner
-
-/**
- * The root as those reads give it: the owner that holds it alone
- * (`getSliceWalletRootSoleOwner`), and the configuration hash as stored
- * (zero where none is installed).
- */
-export const parseSliceWalletRootState = ([soleOwner, configuration]: readonly [
-  Address,
-  Hex
-]) => ({
-  configuration,
-  owner: getSliceWalletRootSoleOwner(soleOwner)
-})
-
-/** Whether `owner` is `publicKey`'s passkey. */
+/** Whether `publicKey`'s passkey is among `owners` (owner ids). */
 export const isSliceWalletRootOwner = ({
-  owner,
+  owners,
   publicKey
 }: {
-  owner: Address | null
+  owners: readonly Address[]
   publicKey: Hex
-}) =>
-  owner !== null &&
-  owner.toLowerCase() === getSliceWalletP256SignerId(publicKey).toLowerCase()
+}) => {
+  const id = getSliceWalletP256SignerId(publicKey)
+  return owners.some((owner) => isAddressEqual(owner, id))
+}
 
 const rootInstallParameters = [
   { name: "owners", type: "address[]" },
@@ -124,24 +74,29 @@ export const sliceWalletRootCreationSalt = zeroHash
 export const createSliceWalletRootSalt = (): Hex =>
   bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
 
+const ascending = (owners: readonly Address[]) =>
+  owners.every(
+    (owner, index) =>
+      index === 0 || BigInt(owner) > BigInt(owners[index - 1] ?? "0x0")
+  )
+
 /**
- * The owner and salt of `data` when it is exactly a root install Slice ID
- * makes: one owner at weight 1 and threshold 1, under any salt, canonically
- * encoded. Null for anything else.
+ * The owners and salt of `data` when it is exactly a root install Slice ID
+ * makes: one or more owners in strictly ascending id, each at weight 1,
+ * threshold 1, under any salt, canonically encoded. Null for anything else.
  */
 export const readSliceWalletRootInstallData = (
   data: Hex
-): { owner: Address; salt: Hex } | null => {
+): { owners: Address[]; salt: Hex } | null => {
   try {
     const [owners, weights, threshold, salt] = decodeAbiParameters(
       rootInstallParameters,
       data
     )
-    const [owner] = owners
-    return owner !== undefined &&
-      owners.length === 1 &&
-      weights.length === 1 &&
-      weights[0] === 1 &&
+    return owners.length > 0 &&
+      ascending(owners) &&
+      weights.length === owners.length &&
+      weights.every((weight) => weight === 1) &&
       threshold === 1 &&
       encodeAbiParameters(rootInstallParameters, [
         owners,
@@ -149,7 +104,7 @@ export const readSliceWalletRootInstallData = (
         threshold,
         salt
       ]).toLowerCase() === data.toLowerCase()
-      ? { owner, salt }
+      ? { owners: [...owners], salt }
       : null
   } catch {
     return null
@@ -161,45 +116,54 @@ export const isSliceWalletRootInstallData = (data: Hex) =>
   readSliceWalletRootInstallData(data) !== null
 
 /**
- * The root's install data: the main passkey, alone, at weight 1 and
- * threshold 1, under `salt`.
+ * The root's install data: `owners`' passkeys in ascending owner id, each
+ * at weight 1, threshold 1, under `salt`. It throws for no owner and for a
+ * passkey named twice.
  */
 export const encodeSliceWalletRootInstallData = ({
-  publicKey,
+  owners,
   salt
 }: {
-  publicKey: Hex
+  owners: readonly { publicKey: Hex }[]
   salt: Hex
-}) =>
-  encodeAbiParameters(rootInstallParameters, [
-    [getSliceWalletP256SignerId(publicKey)],
-    [1],
+}) => {
+  const ids = owners
+    .map(({ publicKey }) => getSliceWalletP256SignerId(publicKey))
+    .sort((left, right) => (BigInt(left) < BigInt(right) ? -1 : 1))
+  if (ids.length === 0 || !ascending(ids))
+    throw new Error("A root installs one or more distinct passkeys.")
+  return encodeAbiParameters(rootInstallParameters, [
+    ids,
+    ids.map(() => 1),
     1,
     salt
   ])
+}
 
-/** The configuration hash of the root `encodeSliceWalletRootInstallData` gives. */
-export const getSliceWalletRootConfigurationHash = (root: {
-  publicKey: Hex
+/**
+ * The install hash of the root `encodeSliceWalletRootInstallData` gives,
+ * which every approval under it signs.
+ */
+export const getSliceWalletRootInstallHash = (root: {
+  owners: readonly { publicKey: Hex }[]
   salt: Hex
 }) => keccak256(encodeSliceWalletRootInstallData(root))
 
 /**
- * The configuration hash an approval by `publicKey` signs, from what the
- * chain reads: the installed one, or, where none is (an account without
- * code), that of the root its creation installs, the passkey under the
- * creation salt.
+ * The install hash an approval signs, from what the chain reads: the
+ * installed one, or, where none is (an account without code), that of the
+ * root its creation installs, its `creationOwners` under the creation salt.
  */
-export const toSliceWalletRootConfiguration = ({
-  publicKey,
+export const toSliceWalletRootInstallHash = ({
+  creationOwners,
   read
 }: {
-  publicKey: Hex
+  creationOwners: readonly { publicKey: Hex }[]
   read: Hex
 }) =>
   read === zeroHash
-    ? getSliceWalletRootConfigurationHash({
-        publicKey,
+    ? getSliceWalletRootInstallHash({
+        owners: creationOwners,
         salt: sliceWalletRootCreationSalt
       })
     : read
@@ -207,26 +171,27 @@ export const toSliceWalletRootConfiguration = ({
 /**
  * What the root's owners sign for an operation: the hash Kernel hands the
  * root (the operation's hash, or its chain-agnostic hash in replayable mode)
- * with the configuration hash, in WeightedValidator's domain, without the
- * chain when replayable.
+ * with the install hash, in WeightedValidator's domain, without the chain
+ * when replayable. It is also the operation's leaf when one approval covers
+ * several operations (`getSliceWalletRootOperationsTree`).
  */
 export const getSliceWalletRootOperationApprovalHash = ({
   chainId,
-  configuration,
+  installHash,
   replayable,
   userOperationHash,
   validator
 }: {
   chainId: number
-  configuration: Hex
+  installHash: Hex
   replayable: boolean
   userOperationHash: Hex
   validator: Address
 }) =>
   hashTypedData(
     getSliceWalletWeightedOperationTypedData({
+      binding: installHash,
       chainId,
-      configuration,
       module: "WeightedValidator",
       replayable,
       userOperationHash,
@@ -236,17 +201,17 @@ export const getSliceWalletRootOperationApprovalHash = ({
 
 /**
  * What the root's owners sign for a message, an ERC-1271 check or Kernel's
- * install approval: Kernel's hash with the configuration hash, in
+ * install approval: Kernel's hash with the install hash, in
  * WeightedValidator's domain without the chain (Kernel's hash binds it
  * unless replayable).
  */
 export const getSliceWalletRootMessageApprovalHash = ({
-  configuration,
   hash,
+  installHash,
   validator
 }: {
-  configuration: Hex
   hash: Hex
+  installHash: Hex
   validator: Address
 }) =>
   hashTypedData({
@@ -254,12 +219,12 @@ export const getSliceWalletRootMessageApprovalHash = ({
       module: "WeightedValidator",
       verifyingContract: validator
     }),
-    message: { configurationHash: configuration, hash },
+    message: { hash, installHash },
     primaryType: "WeightedMessage",
     types: {
       WeightedMessage: [
         { name: "hash", type: "bytes32" },
-        { name: "configurationHash", type: "bytes32" }
+        { name: "installHash", type: "bytes32" }
       ]
     }
   })
@@ -271,22 +236,22 @@ export const getSliceWalletRootMessageApprovalHash = ({
  */
 export const getSliceWalletRootApprovalHash = ({
   chainId,
-  configuration,
   hash,
+  installHash,
   nonce,
   validator
 }: {
   chainId: number
-  configuration: Hex
   hash: Hex
+  installHash: Hex
   nonce?: bigint
   validator: Address
 }) =>
   nonce === undefined
-    ? getSliceWalletRootMessageApprovalHash({ configuration, hash, validator })
+    ? getSliceWalletRootMessageApprovalHash({ hash, installHash, validator })
     : getSliceWalletRootOperationApprovalHash({
         chainId,
-        configuration,
+        installHash,
         replayable: isKernelReplayableValidationMode(
           decodeKernelNonce(nonce).validationMode
         ),

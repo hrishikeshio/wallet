@@ -49,10 +49,7 @@ const accepts = (calls: readonly Call[]) =>
   isAcceptedSliceRotationUserOperation({
     chainId: 8453,
     userOperation: {
-      callData: encodeSliceWalletChangeCallData({
-        calls,
-        nonce: rootKey << 64n
-      }),
+      callData: encodeSliceWalletChangeCallData(calls),
       nonce: numberToHex(rootKey << 64n),
       sender
     }

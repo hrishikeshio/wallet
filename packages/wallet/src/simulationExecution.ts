@@ -22,8 +22,6 @@ import {
   sliceWalletSimulationStaticCallProxy,
   sliceWalletSimulationValidatorCode
 } from "./protocol/constants"
-import { getSliceWalletDevicePermissionData } from "./protocol/devicePermission"
-import { parseSliceWalletDeviceEnablingUserOperation } from "./protocol/execution/utils/sliceDeviceEnablingOperation"
 import {
   getKernelNonceValidation,
   isKernelRootValidationNonce
@@ -32,7 +30,6 @@ import type { SliceWalletProtocolValue } from "./protocol/index"
 import {
   encodeKernelEnableSignature,
   encodeKernelPermissionSignature,
-  getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
   kernelInstallAbiParameter,
   kernelModuleType,
@@ -174,12 +171,11 @@ export const getSliceWalletSimulationValidatorAddresses = (nonce: bigint) => {
     return [sliceWalletKernelAddresses.weightedValidator] as const
   }
   const { validationMode, validationType } = getKernelNonceValidation(nonce)
-  // A permission's own operation, an app grant's enabling one (0x08), or a
-  // device passkey's (0x0c): each is checked by one of these two signers.
+  // A permission's own operation, or an app grant's enabling one (0x08):
+  // each is checked by one of these two signers.
   if (
     (validationMode !== kernelValidationMode.normal &&
-      validationMode !== kernelValidationMode.enable &&
-      validationMode !== kernelValidationMode.enableReplayable) ||
+      validationMode !== kernelValidationMode.enable) ||
     validationType !== kernelValidationType.permission
   ) {
     throw new Error("Wallet simulation does not support this validation mode.")
@@ -288,45 +284,6 @@ const toSliceWalletEnableSimulationSignature = (
   })
 }
 
-/**
- * A device passkey's enabling operation, with the device's own signature
- * replaced by the simulation's: the packages and the root's approval stay as
- * prepared, so the simulation installs the device through the real approval
- * check (a spent or foreign approval fails there as it would on chain).
- */
-const toSliceWalletDeviceEnableSimulationSignature = (
-  nonce: bigint,
-  preparedSignature: Hex
-) => {
-  const enabling = parseSliceWalletDeviceEnablingUserOperation({
-    nonce,
-    signature: preparedSignature
-  })
-  if (enabling === null) return null
-  return encodeKernelEnableSignature({
-    enableSignature: enabling.approvalSignature,
-    installNonce: enabling.installNonce,
-    packages: getKernelPermissionInstalls(
-      getSliceWalletDevicePermissionData(enabling.credential)
-    ),
-    // The device permission holds one policy (DevicePolicy).
-    userOperationSignature: encodeKernelPermissionSignature({
-      policySignatures: ["0x"],
-      signerSignature: cosignedSessionDummySignature
-    })
-  })
-}
-
-/** The simulation's form of an enabling operation's prepared signature. */
-const toSliceWalletEnablingSimulationSignature = (
-  nonce: bigint,
-  preparedSignature: Hex
-) =>
-  getKernelNonceValidation(nonce).validationMode ===
-  kernelValidationMode.enableReplayable
-    ? toSliceWalletDeviceEnableSimulationSignature(nonce, preparedSignature)
-    : toSliceWalletEnableSimulationSignature(nonce, preparedSignature)
-
 export const getSliceWalletSimulationSignature = (
   nonce: bigint,
   permissionPolicyCount = maximumInstalledPermissionPolicies,
@@ -339,7 +296,7 @@ export const getSliceWalletSimulationSignature = (
     const simulationSignature =
       preparedSignature === undefined
         ? null
-        : toSliceWalletEnablingSimulationSignature(nonce, preparedSignature)
+        : toSliceWalletEnableSimulationSignature(nonce, preparedSignature)
     if (simulationSignature === null) {
       throw new Error(
         "Wallet enable-mode simulation requires its prepared signature."
@@ -374,7 +331,7 @@ export const isSliceWalletSimulationSignature = (
     kernelValidationMode.normal
   ) {
     return (
-      toSliceWalletEnablingSimulationSignature(
+      toSliceWalletEnableSimulationSignature(
         nonce,
         signature
       )?.toLowerCase() === signature.toLowerCase()

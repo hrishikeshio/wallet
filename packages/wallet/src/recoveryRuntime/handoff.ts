@@ -3,11 +3,12 @@ import {
   getKernelEntryPointNonce,
   getKernelReplayableRootNonceKey
 } from "../protocol/kernel"
+import { getSliceWalletP256SignerId } from "../protocol/p256Server"
 import { isSliceWalletRootOwner } from "../protocol/weightedRoot"
 import { sliceWalletRecoveryOperationGas } from "../recovery"
 import {
   getSliceWalletReplayableOperationHash,
-  prepareSliceWalletReplayableOperationGroups
+  prepareSliceWalletReplayableOperation
 } from "../rotation/operation"
 import {
   parseSliceWalletReplayableUserOperation,
@@ -45,17 +46,21 @@ export const resumeSliceWalletRecoveryHandoff = async ({
   save: (
     rotations: NonNullable<SliceWalletPendingIdHandoff["rotations"]>
   ) => void
-  /** The recovered root's approval of Kernel's hash under the root's configuration hash. */
-  sign: (hash: Hex, configuration: Hex) => Promise<Hex>
+  /** The recovered root's approval of Kernel's hash under the root's install hash. */
+  sign: (hash: Hex, installHash: Hex) => Promise<Hex>
 }) => {
+  const owners = [
+    getSliceWalletP256SignerId(publicKey),
+    getSliceWalletP256SignerId(recoveredPublicKey)
+  ]
   const remaining = await Promise.all(
     chains.map(async (chain) => {
-      const root = await chain.readRoot()
-      const owner = root?.owner ?? null
-      if (isSliceWalletRootOwner({ owner, publicKey })) return null
+      const root = await chain.readRoot(owners)
+      const held = root?.owners ?? []
+      if (isSliceWalletRootOwner({ owners: held, publicKey })) return null
       if (
         root === null ||
-        !isSliceWalletRootOwner({ owner, publicKey: recoveredPublicKey })
+        !isSliceWalletRootOwner({ owners: held, publicKey: recoveredPublicKey })
       )
         throw new Error(`The recovered root changed on ${chain.chain.name}.`)
       const nonce = await getKernelEntryPointNonce({
@@ -63,20 +68,20 @@ export const resumeSliceWalletRecoveryHandoff = async ({
         client: chain.publicClient,
         key: getKernelReplayableRootNonceKey()
       })
-      return { chain, configuration: root.configuration, nonce }
+      return { chain, installHash: root.installHash, nonce }
     })
   )
-  // Chains share an approval only at the same nonce and root configuration.
+  // Chains share an approval only at the same nonce and install hash.
   const contexts = new Map<
     string,
-    { chainIds: number[]; configuration: Hex; nonce: bigint }
+    { chainIds: number[]; installHash: Hex; nonce: bigint }
   >()
   for (const item of remaining) {
     if (item === null) continue
-    const key = `${item.nonce}:${item.configuration.toLowerCase()}`
+    const key = `${item.nonce}:${item.installHash.toLowerCase()}`
     const context = contexts.get(key) ?? {
       chainIds: [],
-      configuration: item.configuration,
+      installHash: item.installHash,
       nonce: item.nonce
     }
     context.chainIds.push(item.chain.chainId)
@@ -84,18 +89,14 @@ export const resumeSliceWalletRecoveryHandoff = async ({
   }
   const ready: NonNullable<SliceWalletPendingIdHandoff["rotations"]>[number][] =
     []
-  for (const { chainIds, configuration, nonce } of contexts.values()) {
-    const [group] = prepareSliceWalletReplayableOperationGroups({
+  for (const { chainIds, installHash, nonce } of contexts.values()) {
+    const prepared = prepareSliceWalletReplayableOperation({
       account,
       callData,
-      chainGas: chainIds.map((chainId) => ({
-        chainId,
-        gas: sliceWalletRecoveryOperationGas
-      })),
-      groupOf: () => "all",
+      chainIds,
+      gas: sliceWalletRecoveryOperationGas,
       nonce
     })
-    if (group === undefined) throw new Error("The handover needs an operation.")
     // Only reuse the exact canonical handover. Old nonces require a fresh
     // root signature; unrelated signed bytes never spend this payer's funds.
     const saved = rotations.find((rotation) =>
@@ -107,19 +108,19 @@ export const resumeSliceWalletRecoveryHandoff = async ({
         : parseSliceWalletReplayableUserOperation(saved.userOperation)
     const reusable =
       operation !== null &&
-      saved?.configuration.toLowerCase() === configuration.toLowerCase() &&
+      saved?.installHash.toLowerCase() === installHash.toLowerCase() &&
       isAddressEqual(operation.sender, account) &&
       operation.signature !== "0x" &&
-      getSliceWalletReplayableOperationHash(operation) === group.hash
+      getSliceWalletReplayableOperationHash(operation) === prepared.hash
     const signed = reusable
       ? operation
       : {
-          ...group.userOperation,
-          signature: await sign(group.hash, configuration)
+          ...prepared.userOperation,
+          signature: await sign(prepared.hash, installHash)
         }
     ready.push({
       chainIds,
-      configuration,
+      installHash,
       userOperation: serializeSliceWalletReplayableUserOperation(signed)
     })
     // Retain other contexts until they too have been checked or signed.

@@ -1,20 +1,17 @@
-import type {
-  SliceWalletAccountState,
-  SliceWalletRotationAuthority
-} from "../types/rotation"
-import { getSliceWalletRotationNonceKey } from "./operation"
+import { sliceWalletChainRotationNonceKey } from "../protocol/rotationNonce"
+import type { SliceWalletAccountState } from "../types/rotation"
 
-/** The acting key's next nonce in a state that was read. */
+/**
+ * The next nonce of a change's own operation on the chain a state was read
+ * from: its chain-bound rotation key, where the state stands.
+ */
 export const getSliceWalletAccountChangeNonce = ({
-  authority,
   reference
 }: {
-  authority: SliceWalletRotationAuthority
   reference: Pick<SliceWalletAccountState, "nonces">
 }) => {
-  const key = getSliceWalletRotationNonceKey(authority)
-  const sequence = reference.nonces.get(key)
+  const sequence = reference.nonces.get(sliceWalletChainRotationNonceKey)
   if (sequence === undefined)
-    throw new Error("The signer's key is outside the state that was read.")
-  return (key << 64n) | sequence
+    throw new Error("The rotation key is outside the state that was read.")
+  return (sliceWalletChainRotationNonceKey << 64n) | sequence
 }

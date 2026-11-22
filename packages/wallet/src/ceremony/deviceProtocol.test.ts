@@ -3,58 +3,65 @@ import { parseSliceWalletCeremonyDeviceResponse } from "./deviceProtocol"
 
 const nonce = `0x${"11".repeat(32)}` as const
 const credentialIdHash = `0x${"22".repeat(32)}` as const
+const account = "0x1000000000000000000000000000000000000001"
 
-describe("device ceremony protocol", () => {
-  it("accepts a bound device lifecycle result", () => {
+describe("passkey ceremony protocol", () => {
+  it("accepts a passkey's addition and removal, bound to the account and chain", () => {
+    const userOperationHash = `0x${"33".repeat(32)}` as const
     expect(
       parseSliceWalletCeremonyDeviceResponse({
-        account: "0x1000000000000000000000000000000000000001",
+        account,
         action: "add",
         chainId: 8453,
         credentialIdHash,
         nonce,
-        permissionId: "0x12345678",
         type: "slice-wallet:ceremony-device",
-        userOperationHash: `0x${"33".repeat(32)}`,
+        userOperationHash,
         version: 1
       })
-    ).toMatchObject({ action: "add", chainId: 8453, credentialIdHash })
-  })
-
-  it("rejects unknown fields and malformed permission ids", () => {
-    expect(() =>
+    ).toEqual({
+      account,
+      action: "add",
+      chainId: 8453,
+      credentialIdHash,
+      nonce,
+      type: "slice-wallet:ceremony-device",
+      userOperationHash,
+      version: 1
+    })
+    expect(
       parseSliceWalletCeremonyDeviceResponse({
-        account: "0x1000000000000000000000000000000000000001",
+        account,
         action: "remove",
-        chainId: 8453,
+        chainId: 1,
         credentialIdHash,
         nonce,
-        permissionId: "0x12",
         type: "slice-wallet:ceremony-device",
         userOperationHash: null,
         version: 1
       })
-    ).toThrow("invalid")
+    ).toMatchObject({ action: "remove", chainId: 1, userOperationHash: null })
   })
 
-  it("accepts an atomic device promotion result", () => {
-    expect(
-      parseSliceWalletCeremonyDeviceResponse({
-        account: "0x1000000000000000000000000000000000000001",
-        action: "promote",
-        chainId: 8453,
-        credentialIdHash,
-        nonce,
-        permissionId: "0x12345678",
-        revocationNotified: false,
-        type: "slice-wallet:ceremony-device",
-        userOperationHash: `0x${"44".repeat(32)}`,
-        version: 1
-      })
-    ).toMatchObject({
-      action: "promote",
+  it("refuses promotion, a device permission id and any other field", () => {
+    const base = {
+      account,
+      action: "add",
+      chainId: 8453,
       credentialIdHash,
-      revocationNotified: false
-    })
+      nonce,
+      type: "slice-wallet:ceremony-device",
+      userOperationHash: null,
+      version: 1
+    } as const
+    for (const value of [
+      { ...base, action: "promote" },
+      { ...base, permissionId: "0x12345678" },
+      { ...base, revocationNotified: false },
+      { ...base, credentialIdHash: "0x22" }
+    ])
+      expect(() => parseSliceWalletCeremonyDeviceResponse(value)).toThrow(
+        "Device ceremony response is invalid."
+      )
   })
 })

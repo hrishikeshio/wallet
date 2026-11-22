@@ -1,4 +1,3 @@
-import type { Hex } from "viem"
 import type { WalletCall } from "../protocol/index"
 
 /**
@@ -14,8 +13,7 @@ export type SliceWalletCheckoutReplacement = {
 
 /**
  * How a passkey's payment Slice ID prepared is signed, beyond the reviewed
- * calls and a key's install: the account's own upkeep around them, and the
- * device passkey that signs it.
+ * calls and a key's install: the account's own upkeep around them.
  */
 export type SliceWalletCheckoutUpkeep = {
   /**
@@ -30,9 +28,4 @@ export type SliceWalletCheckoutUpkeep = {
     after: readonly WalletCall[]
     before: readonly WalletCall[]
   }
-  /**
-   * The device passkey whose permission validates the payment, by its
-   * credential id hash: a passkey other than the main one signs it.
-   */
-  devicePasskey?: Hex
 }

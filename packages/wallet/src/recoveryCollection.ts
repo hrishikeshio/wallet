@@ -137,7 +137,7 @@ export const createSliceWalletRecoveryApprove =
     /** Read only when the hook runs, never when it is created. */
     storage: () => SliceWalletRecoveryCollectionStorage
   }): SliceWalletRecoveryApprove =>
-  async ({ finalize, groups, proposal, request: prepared }) => {
+  async ({ finalize, operations: given, proposal, request: prepared }) => {
     const { recoveryGuardians, ...fields } = prepared
     const request: SliceWalletRecoveryRequest = {
       ...fields,
@@ -146,10 +146,10 @@ export const createSliceWalletRecoveryApprove =
     }
     const operations = getSliceWalletRecoveryRequestOperations(request)
     if (
-      groups.execution.hash.toLowerCase() !==
+      given.execution.hash.toLowerCase() !==
         operations.execution.hash.toLowerCase() ||
-      (groups.creation !== undefined &&
-        groups.creation.hash.toLowerCase() !==
+      (given.creation !== undefined &&
+        given.creation.hash.toLowerCase() !==
           operations.creation.hash.toLowerCase())
     )
       throw new Error("The recovery’s operations don’t match its request.")
@@ -170,7 +170,7 @@ export const createSliceWalletRecoveryApprove =
       operations
     )
     const finalizations: SliceWalletRecoveryFinalizations = {}
-    if (groups.creation !== undefined)
+    if (given.creation !== undefined)
       finalizations.creation = {
         approval: encodeSliceWalletSecp256k1Approval(
           await finalize(typedData.creation)

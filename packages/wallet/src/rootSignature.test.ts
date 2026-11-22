@@ -34,7 +34,7 @@ import {
 import type { SliceKernelValidator } from "./protocol/types/kernel"
 import {
   compressSliceWalletP256PublicKey,
-  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootInstallHash,
   getSliceWalletRootMessageApprovalHash,
   sliceWalletRootCreationSalt
 } from "./protocol/weightedRoot"
@@ -44,8 +44,8 @@ import {
   readSliceWalletRootSignatureKey,
   verifySliceWalletRootSignature
 } from "./server"
-import { createDeviceChain } from "./test/deviceChain"
 import { signTestPasskeyApproval } from "./test/passkeyApproval"
+import { createRootChain } from "./test/rootChain"
 
 /** Local development's chain, where the manifest names the bootstrap factory. */
 const localChain = {
@@ -149,14 +149,14 @@ const createFixture = async () => {
     credentialIdHash: `0x${"aa".repeat(32)}`,
     publicKey: rootKey.publicKeyHex
   } as const
-  /** The root's configuration: the passkey the account was created with. */
-  const configuration = getSliceWalletRootConfigurationHash({
-    publicKey: credential.publicKey,
+  /** The root's install hash: the passkey the account was created with. */
+  const installHash = getSliceWalletRootInstallHash({
+    owners: [credential],
     salt: sliceWalletRootCreationSalt
   })
   /**
    * The passkey's packed approval of Kernel's `hash` as a message, under
-   * the root's configuration, as WeightedValidator takes it.
+   * the root's install hash, as WeightedValidator takes it.
    */
   const approveOver = (
     hash: Hex,
@@ -164,7 +164,7 @@ const createFixture = async () => {
       key = rootKey.privateKey,
       origin = idOrigin,
       topOrigin,
-      under = configuration
+      under = installHash
     }: {
       key?: CryptoKey
       origin?: string
@@ -174,8 +174,8 @@ const createFixture = async () => {
   ) =>
     signTestPasskeyApproval({
       challenge: getSliceWalletRootMessageApprovalHash({
-        configuration: under,
         hash,
+        installHash: under,
         validator: sliceWalletKernelAddresses.weightedValidator
       }),
       key,
@@ -198,10 +198,10 @@ const createFixture = async () => {
   } = {}) =>
     createSliceWalletRegisteredKernelAccount({
       chainId: chain.id,
-      client: createDeviceChain({
+      client: createRootChain({
         account: zeroAddress,
         chain,
-        state: { deployed, root: credential.publicKey }
+        state: { deployed, owners: [credential.publicKey] }
       }).client,
       credential,
       rootSigner: (hash) =>
@@ -225,7 +225,7 @@ const createFixture = async () => {
     verifySliceWalletRootSignature({
       account,
       chainId,
-      configuration,
+      installHash,
       hash,
       idOrigin,
       publicKey: credential.publicKey,
@@ -235,7 +235,7 @@ const createFixture = async () => {
   return {
     account,
     approveOver,
-    configuration,
+    installHash,
     contents,
     createAccount,
     hash,
@@ -252,7 +252,7 @@ const createFixture = async () => {
 
 describe("a root's typed-data signature, checked with no chain", () => {
   test("verifies for the passkey that signed, in both contents modes", async () => {
-    const { account, configuration, publicKey, root, signature, verify } =
+    const { account, installHash, publicKey, root, signature, verify } =
       await createFixture()
     expect(verify()).toBe(true)
     expect(readKernelTypedDataSignTail(signature)).toMatchObject({
@@ -266,7 +266,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
       verifySliceWalletRootSignature({
         account,
         chainId,
-        configuration,
+        installHash,
         hash: hashTypedData(grant),
         idOrigin,
         publicKey,
@@ -395,7 +395,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
       verifySliceWalletRootSignature({
         account: "0x1111111111111111111111111111111111111111",
         chainId: base.id,
-        configuration: zeroHash,
+        installHash: zeroHash,
         hash: keccak256(
           concat([
             "0x1901",
@@ -411,7 +411,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
   })
 
   test("an undeployed account's signature is the same, inside an ERC-6492 wrapper the caller takes off", async () => {
-    const { configuration, createAccount, publicKey } = await createFixture()
+    const { installHash, createAccount, publicKey } = await createFixture()
     for (const chain of [localChain, base]) {
       const undeployed = await createAccount({ chain, deployed: false })
       const account = undeployed.address
@@ -419,7 +419,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
       const given = {
         account,
         chainId: chain.id,
-        configuration,
+        installHash,
         hash: hashTypedData(permit),
         idOrigin,
         publicKey
@@ -434,10 +434,10 @@ describe("a root's typed-data signature, checked with no chain", () => {
         account,
         signature: wrapped
       })
-      if (read?.kind !== "root") throw new Error("Expected a root signature.")
-      expect(read.signature.startsWith("0x00")).toBe(true)
+      if (read === null) throw new Error("Expected a root signature.")
+      expect(read.startsWith("0x00")).toBe(true)
       expect(
-        verifySliceWalletRootSignature({ ...given, signature: read.signature })
+        verifySliceWalletRootSignature({ ...given, signature: read })
       ).toBe(true)
 
       // A deployed account's is the bare signature, in the same layout.
@@ -445,7 +445,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
       const bare = await deployed.signTypedData(permit)
       expect(
         parseSliceWalletAccountSignature({ account, signature: bare })
-      ).toEqual({ kind: "root", signature: bare })
+      ).toBe(bare)
       expect(
         verifySliceWalletRootSignature({ ...given, signature: bare })
       ).toBe(true)
@@ -454,19 +454,19 @@ describe("a root's typed-data signature, checked with no chain", () => {
           readKernelTypedDataSignTail(signature) ?? {}
         return tail
       }
-      expect(tailOf(read.signature)).toEqual(tailOf(bare))
+      expect(tailOf(read)).toEqual(tailOf(bare))
     }
   })
 
-  test("refuses another key, account, chain, digest, origin or configuration", async () => {
+  test("refuses another key, account, chain, digest, origin or install hash", async () => {
     const { account, createAccount, otherKey, permit, publicKey, verify } =
       await createFixture()
     expect(verify({ publicKey: otherKey.publicKeyHex })).toBe(false)
-    // The same passkey under another salt is another root.
+    // The same passkey under another salt is another install.
     expect(
       verify({
-        configuration: getSliceWalletRootConfigurationHash({
-          publicKey,
+        installHash: getSliceWalletRootInstallHash({
+          owners: [{ publicKey }],
           salt: `0x${"5a".repeat(32)}`
         })
       })
@@ -490,7 +490,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
     }
   })
 
-  test("refuses a device's, a validator's and a message's signature", async () => {
+  test("refuses a permission's, a validator's and a message's signature", async () => {
     const { account, approveOver, contents, hash, permit, signed, verify } =
       await createFixture()
     const tail = encodeKernelTypedDataSignTail(contents)
@@ -499,7 +499,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
 
     // The same passkey as a permission's signer: only the kind differs.
     const key = privateKeyToAccount(`0x${"66".repeat(32)}`)
-    const device = await signKernelPermissionTypedData({
+    const permitted = await signKernelPermissionTypedData({
       account,
       chainId,
       permission: {
@@ -525,8 +525,8 @@ describe("a root's typed-data signature, checked with no chain", () => {
       },
       source: permit
     })
-    expect(device.startsWith("0x0212345678")).toBe(true)
-    expect(verify({ signature: device })).toBe(false)
+    expect(permitted.startsWith("0x0212345678")).toBe(true)
+    expect(verify({ signature: permitted })).toBe(false)
     expect(
       verify({ signature: concat(["0x02", "0x12345678", assertion, tail]) })
     ).toBe(false)
@@ -710,8 +710,8 @@ describe("a root's typed-data signature, checked with no chain", () => {
       { chainId: Number.NaN },
       { idOrigin: "not an origin" },
       { idOrigin: "" },
-      { configuration: "0x1234" },
-      { configuration: undefined }
+      { installHash: "0x1234" },
+      { installHash: undefined }
     ] as unknown as Parameters<typeof verify>[0][]
     for (const given of malformed) expect(verify(given)).toBe(false)
     expect(verify()).toBe(true)

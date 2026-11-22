@@ -14,7 +14,6 @@ import {
 import { entryPoint09Address } from "viem/account-abstraction"
 import { base, optimism } from "viem/chains"
 import { parseSliceWalletCeremonyRootSignRequest } from "../ceremony/protocol"
-import { readSliceWalletDeviceState } from "../deviceState"
 import { createSliceStoreManagementPolicyDescriptor } from "../protocol/execution/commerce/policies"
 import {
   buildRecoveryPermissionInitConfig,
@@ -28,7 +27,7 @@ import {
   serializeWalletPolicyDescriptor
 } from "../protocol/index"
 import { decodeKernelNonce, kernelAccountAbi } from "../protocol/kernel"
-import { createDeviceChain } from "../test/deviceChain"
+import { createRootChain } from "../test/rootChain"
 import type {
   SliceWalletCeremonyBroker,
   SliceWalletRegistryCredential,
@@ -42,7 +41,8 @@ import type {
 import {
   assertSliceWalletDeployedCredentialIdentity,
   assertSliceWalletRegistryAccountIdentity,
-  deriveSliceWalletRegistryAccountAddress
+  deriveSliceWalletRegistryAccountAddress,
+  readSliceWalletCredentialOwnership
 } from "./accountIdentity"
 import { SliceWalletGrantRevocationUnconfirmedError } from "./errors"
 import { parseSliceWalletGrantPermissions } from "./protocol"
@@ -474,17 +474,18 @@ describe("registry-outage account identity", () => {
       })
     ).resolves.toMatchObject({ address: credential.accountAddress })
 
-    const held = createDeviceChain({
+    const held = createRootChain({
       account: credential.accountAddress,
-      state: { deployed: true, root: credential.publicKey }
+      state: { deployed: true, owners: [credential.publicKey] }
     })
-    const state = await readSliceWalletDeviceState({
+    const root = await readSliceWalletCredentialOwnership({
       account: credential.accountAddress,
+      chainId: base.id,
       client: held.client,
       credential
     })
     expect(() =>
-      assertSliceWalletDeployedCredentialIdentity({ credential, state })
+      assertSliceWalletDeployedCredentialIdentity({ credential, root })
     ).not.toThrow()
   })
 
@@ -538,24 +539,26 @@ describe("registry-outage account identity", () => {
     ).rejects.toThrow("recovery metadata is inconsistent")
   })
 
-  test("rejects a deployed account whose passkey is neither its root nor a held device", async () => {
+  test("rejects a deployed account whose root doesn't hold its passkey as an owner", async () => {
     const credential = await createCredential()
-    const held = createDeviceChain({
+    const held = createRootChain({
       account: credential.accountAddress,
-      state: { deployed: true, root: alternateRootPublicKey }
+      state: { deployed: true, owners: [alternateRootPublicKey] }
     })
-    const state = await readSliceWalletDeviceState({
+    const root = await readSliceWalletCredentialOwnership({
       account: credential.accountAddress,
+      chainId: base.id,
       client: held.client,
       credential
     })
+    expect(root.owners).toEqual([])
     expect(() =>
-      assertSliceWalletDeployedCredentialIdentity({ credential, state })
+      assertSliceWalletDeployedCredentialIdentity({ credential, root })
     ).toThrow("does not match local metadata")
   })
 
   test.each(["device", "existing_account"] as const)(
-    "accepts a %s passkey only while the chain holds its exact root or device key",
+    "accepts a %s passkey only while the chain holds it as an owner of the root",
     async (registrationKind) => {
       const original = await createCredential()
       const credential = {
@@ -563,9 +566,9 @@ describe("registry-outage account identity", () => {
         publicKey: alternateRootPublicKey,
         registrationKind
       }
-      const held = createDeviceChain({
+      const held = createRootChain({
         account: original.accountAddress,
-        state: { deployed: true, root: alternateRootPublicKey }
+        state: { deployed: true, owners: [alternateRootPublicKey] }
       })
       await expect(
         assertSliceWalletRegistryAccountIdentity({
@@ -574,10 +577,10 @@ describe("registry-outage account identity", () => {
         })
       ).resolves.toMatchObject({ address: original.accountAddress })
       expect(held.requests).toEqual(["eth_call"])
+      // Beside the passkey the account was created with.
       held.state = {
         deployed: true,
-        root: rootPublicKey,
-        permission: { publicKey: alternateRootPublicKey }
+        owners: [rootPublicKey, alternateRootPublicKey]
       }
       await expect(
         assertSliceWalletRegistryAccountIdentity({
@@ -585,21 +588,20 @@ describe("registry-outage account identity", () => {
           credential
         })
       ).resolves.toMatchObject({ address: original.accountAddress })
-      for (const permission of [
-        null,
-        { publicKey: rootPublicKey },
-        { publicKey: alternateRootPublicKey, policies: [] },
-        { publicKey: alternateRootPublicKey, signer: secondAccount }
-      ]) {
-        held.state = { deployed: true, root: rootPublicKey, permission }
+      for (const owners of [[rootPublicKey], "other"] as const) {
+        held.state = { deployed: true, owners }
         await expect(
           assertSliceWalletRegistryAccountIdentity({
             client: held.client,
             credential
           })
-        ).rejects.toThrow("does not match local metadata")
+        ).rejects.toThrow(
+          owners === "other"
+            ? "must be deployed"
+            : "does not match local metadata"
+        )
       }
-      held.state = { deployed: false, root: rootPublicKey }
+      held.state = { deployed: false, owners: [alternateRootPublicKey] }
       await expect(
         assertSliceWalletRegistryAccountIdentity({
           client: held.client,
@@ -623,27 +625,26 @@ describe("registry-outage account identity", () => {
           client: unavailable,
           credential
         })
-      ).rejects.toThrow("EntryPoint did not answer")
+      ).rejects.toThrow("RPC unavailable")
     }
   )
 
   test.each(["initial", "existing_account", "device", "sub_account"] as const)(
-    "hydrates a former %s main passkey as a chain-held device during a registry outage",
+    "hydrates a %s passkey the chain holds as an owner during a registry outage",
     async (registrationKind) => {
       const original = await createCredential()
       const credential =
         registrationKind === "initial" || registrationKind === "sub_account"
           ? { ...original, registrationKind }
           : { ...original, publicKey: alternateRootPublicKey, registrationKind }
-      const held = createDeviceChain({
+      const held = createRootChain({
         account: original.accountAddress,
         state: {
           deployed: true,
-          root:
+          owners:
             registrationKind === "initial" || registrationKind === "sub_account"
-              ? alternateRootPublicKey
-              : rootPublicKey,
-          permission: { publicKey: credential.publicKey }
+              ? [alternateRootPublicKey, credential.publicKey]
+              : [rootPublicKey, credential.publicKey]
         }
       })
       const rpcUrl = config.chains[0].rpcUrl
@@ -698,7 +699,14 @@ describe("registry-outage account identity", () => {
       } finally {
         active.destroy()
       }
-      held.state.permission = null
+      held.state = {
+        deployed: true,
+        owners: [
+          registrationKind === "initial" || registrationKind === "sub_account"
+            ? alternateRootPublicKey
+            : rootPublicKey
+        ]
+      }
       const inactive = runtime()
       try {
         expect(await inactive.getAccounts()).toEqual([])

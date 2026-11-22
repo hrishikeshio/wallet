@@ -1,6 +1,7 @@
 export * from "./account"
 export * from "./accountActivity"
 export * from "./accountTarget"
+export * from "./accountTargetCalls"
 export * from "./appAccountCalls"
 export * from "./assetReads"
 export { createSliceWalletRegistryClient } from "./browserRegistry"
@@ -25,11 +26,6 @@ export * from "./ceremony/rootSignerClient"
 export * from "./ceremony/rootSurface"
 export * from "./ceremony/sessionUnlock"
 export * from "./credential"
-export * from "./deviceAccount"
-export * from "./deviceApproval"
-export * from "./deviceSignInProof"
-export * from "./deviceState"
-export * from "./deviceValidator"
 export * from "./executionSafety"
 export {
   acquireSliceWalletSignerFrame,
@@ -46,7 +42,6 @@ export * from "./permissionAccount"
 export * from "./permissionSigners"
 export * from "./protocol/accountTarget"
 export * from "./protocol/accountTargetMarkers"
-export * from "./protocol/devicePermission"
 export {
   isSliceIdSponsorshipPaused,
   SliceIdSponsorshipRefusedError,

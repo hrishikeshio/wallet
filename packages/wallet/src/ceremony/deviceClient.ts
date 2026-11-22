@@ -15,8 +15,14 @@ import {
   waitForSliceWalletCeremonyMessage
 } from "./popup"
 
+/**
+ * Opens Slice ID's ceremony that adds a passkey to the account's owners
+ * (`add`; with no credential id hash, the passkey of another device the
+ * ceremony receives) or removes one (`remove`), and resolves with the
+ * ceremony's answer for this account and chain.
+ */
 const manageSliceWalletDevice = async (
-  action: "add" | "promote" | "remove",
+  action: "add" | "remove",
   {
     account,
     ceremonyBroker,
@@ -48,11 +54,9 @@ const manageSliceWalletDevice = async (
     window
   })
   const kind =
-    action === "promote"
-      ? "device_promote"
-      : action === "add" && credentialIdHash === undefined
-        ? "device_handoff"
-        : "device_enroll"
+    action === "add" && credentialIdHash === undefined
+      ? "device_handoff"
+      : "device_enroll"
   const run = async (
     mode: "iframe" | "popup",
     requireActiveGesture: boolean
@@ -132,7 +136,3 @@ export const addSliceWalletDevice = (
 export const removeSliceWalletDevice = (
   parameters: ManageSliceWalletDeviceParameters
 ) => manageSliceWalletDevice("remove", parameters)
-
-export const promoteSliceWalletDevice = (
-  parameters: ManageSliceWalletDeviceParameters
-) => manageSliceWalletDevice("promote", parameters)

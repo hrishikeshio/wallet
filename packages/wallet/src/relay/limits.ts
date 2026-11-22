@@ -6,13 +6,13 @@ import { sliceWalletRecoveryStopLimits } from "../recoveryStopLimits"
  * whatever the account went through.
  *
  * Each gas cap is more than 1.5 times what the two-chain Anvil run measures
- * (`scripts/relay-two-chain-e2e.ts`, which fails otherwise). A deployment,
- * an installation or an operation sent alone executes with no more than
- * `transactionGas`, and a batch with no more than `batchGas`; a chain that
- * takes its data's cost on Ethereum out of the gas limit (Arbitrum) adds
- * that gas on top. Both chains of that run measure the same gas, so its
- * figures hold no P-256 verification in Solidity: a chain that verifies so
- * adds it to an installation and to an operation's validation.
+ * (`scripts/relay-two-chain-e2e.ts`, which fails otherwise). A deployment
+ * or an operation sent alone executes with no more than `transactionGas`,
+ * and a batch with no more than `batchGas`; a chain that takes its data's
+ * cost on Ethereum out of the gas limit (Arbitrum) adds that gas on top.
+ * Both chains of that run measure the same gas, so its figures hold no
+ * P-256 verification in Solidity: a chain that verifies so adds it to an
+ * operation's validation.
  */
 export const sliceWalletRelayLimits = {
   /** The operations one `handleOps` batch carries at most. */
@@ -26,22 +26,25 @@ export const sliceWalletRelayLimits = {
   /** The chains one request names. */
   chains: 8,
   /**
-   * A deployment or an installation is sent with its simulated gas and this
-   * much room, and any transaction with the gas a chain takes for its data
-   * and this much room.
+   * The catch-up copies one chain's plan sends at most. A chain with the
+   * account's code that lacks more takes the rest from the next request;
+   * one without it is deployed only with every copy it lacks.
+   */
+  copies: 16,
+  /**
+   * A deployment is sent with its simulated gas and this much room, and any
+   * transaction with the gas a chain takes for its data and this much room.
    */
   gasHeadroom: { denominator: 100n, numerator: 125n },
   /**
    * The gas a transaction is sent with at most: KernelFactory's deployment
-   * of an account, the hand-in of one device approval, and any transaction
-   * at all.
+   * of an account, and any transaction at all.
    */
   deploymentGas: 1_500_000n,
-  installationGas: 900_000n,
   transactionGas: 2_000_000n,
   /**
-   * What Slice keeps of an operation the account pays for, by gas group
-   * (`getSliceWalletRotationGroup`): the operation is priced `percent`
+   * What Slice keeps of an operation the account pays for, on Ethereum
+   * (`l1`) and on a rollup: the operation is priced `percent`
    * above what the relayer expects to pay for its gas, and where that comes
    * to less than `minimumWei` at the operation's signed limits, the
    * difference is added to its `preVerificationGas`, which EntryPoint
@@ -52,7 +55,7 @@ export const sliceWalletRelayLimits = {
     rollup: { minimumWei: 3_000_000_000_000n, percent: 15n }
   },
   /** The signed operations one request carries, one per chain at most. */
-  operations: 4,
+  operations: 8,
   /** What one operation may hold and ask for. */
   operation: {
     /** Bytes of `callData`: ten calls of an account change. */
@@ -68,9 +71,19 @@ export const sliceWalletRelayLimits = {
      * Slice's minimum in it: the most any chain's envelope admits.
      */
     preVerificationGas: 500_000n,
-    /** Bytes of `signature`: a device permission's passkey assertion. */
+    /**
+     * Bytes of `signature`: a passkey's packed approval, with the root and
+     * proof of one approval of several operations.
+     */
     signature: 2_048,
-    verificationGasLimit: 800_000n
+    /**
+     * A passkey's approval checked without the P-256 precompile, and, for a
+     * chain's own operation that deploys the account, its creation with a
+     * recovery method of a few guardians
+     * (`sliceWalletAccountChangeGas.verificationGasLimit`). The transaction
+     * still executes with no more than `transactionGas`.
+     */
+    verificationGasLimit: 1_600_000n
   },
   /**
    * Above an operation's signed verification and call gas, for EntryPoint's
@@ -78,8 +91,6 @@ export const sliceWalletRelayLimits = {
    * before it calls the account.
    */
   operationOverheadGas: 200_000n,
-  /** The approved passkeys one request asks to install. */
-  passkeys: 4,
   /**
    * What an operation's `preVerificationGas` covers besides its own bytes
    * (`perByteGas` each): the gas a `handleOps` transaction spends on it that

@@ -4,12 +4,12 @@ import type {
   SliceWalletRecoveryGuardians
 } from "../protocol/index"
 import type { SliceRecoveryProposalStatus } from "./recovery"
-import type { SliceWalletReplayableOperationGroup } from "./rotation"
+import type { SliceWalletReplayableOperation } from "./rotation"
 
 /**
- * The passkey a recovery makes the account's root, and the salt of that
- * root's configuration: chosen once for the recovery, so every chain installs
- * the same data and shares one configuration hash.
+ * The passkey a recovery makes the root's one owner, and the salt of that
+ * install: chosen once for the recovery, so every chain installs the same
+ * data and shares one install hash.
  */
 export type SliceWalletRecoveryReplacement = {
   credentialIdHash: Hex
@@ -55,9 +55,9 @@ export type SliceWalletRecoveryRequest = {
 /** The two operations a request stands for, rebuilt from it. */
 export type SliceWalletRecoveryRequestOperations = {
   /** The operation that records the proposal (`createProposal`). */
-  creation: SliceWalletReplayableOperationGroup
+  creation: SliceWalletReplayableOperation
   /** The operation that runs the proposal once its delay passed. */
-  execution: SliceWalletReplayableOperationGroup
+  execution: SliceWalletReplayableOperation
   /** What the creation records: the execution's callData at its nonce. */
   proposal: { callData: Hex; nonce: bigint }
   /** The signer module every guardian signature names. */

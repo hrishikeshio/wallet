@@ -9,27 +9,31 @@ import {
   keccak256,
   size
 } from "viem"
-import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { getSliceWalletAccountTargetAuthority } from "./accountTarget"
+import {
+  entryPoint09Abi,
+  entryPoint09Address,
+  getUserOperationHash
+} from "viem/account-abstraction"
+import { isSliceWalletAccountTargetOwner } from "./accountTarget"
 import { decodeKernelCalls, encodeKernelCalls } from "./kernel/execution"
 import {
   parseSliceWalletAccountTargetProof,
   serializeSliceWalletAccountTargetProof,
   verifySliceWalletSignedOperation
 } from "./protocol/accountTarget"
-import { getSliceWalletDevicePermissionId } from "./protocol/devicePermission"
 import {
   type SliceKernelCall,
   type SliceWalletAccountTargetSigner,
+  type SliceWalletAccountTargetUserOperation,
   sliceWalletTimelockPolicyAddress
 } from "./protocol/index"
 import {
-  decodeKernelNonce,
-  getKernelPermissionNonceKey,
   getKernelReplayableRootNonceKey,
+  kernelEntryPoint,
   parseKernelReplayablePermissionNonce,
   splitKernelNonce
 } from "./protocol/kernel"
+import { sliceWalletChainRotationNonceKey } from "./protocol/rotationNonce"
 import {
   buildRecoveryRequestBurnCalls,
   getSliceWalletRecoveryNonceKey
@@ -38,10 +42,8 @@ import { sliceWalletRecoveryStopLimits } from "./recoveryStopLimits"
 import { sliceWalletRelayLimits } from "./relay/limits"
 import {
   assertSliceWalletReplayableUserOperation,
-  getSliceWalletReplayableOperationHash,
-  getSliceWalletRotationNonceKey
+  getSliceWalletReplayableOperationHash
 } from "./rotation/operation"
-import type { SliceWalletDeviceApproval } from "./types/device"
 import type {
   SliceWalletRecoveryStop,
   SliceWalletRecoveryStopAction,
@@ -67,36 +69,26 @@ const sameHex = (left: Hex, right: Hex) =>
 const maximumSequence = (1n << 64n) - 1n
 
 /**
- * The EntryPoint key a stop of the request on `requestKey` runs on: its
- * signer's replayable key under the request's own nonce key.
+ * The EntryPoint key a stop of the request on `requestKey` runs on: the
+ * root's replayable key under the request's own nonce key
+ * (`0x40 ‖ 0x00 ‖ 20 zero bytes ‖ request key`).
  *
- * - the main passkey's: `0x40 ‖ 0x00 ‖ 20 zero bytes ‖ request key`;
- * - a device's: `0x40 ‖ 0x02 ‖ its permission id ‖ 16 zero bytes ‖ request
- *   key`.
- *
- * Nothing else of the account is signed there: every account change runs
- * on nonce key 0, and a request's own operations under the recovery
- * permission's id. So it stands at 0 on every chain until this passkey
- * stops a request on that nonce key, whatever each chain ran before.
+ * Nothing else of the account is signed there: an account change's copies
+ * run under nonce key 0, and a request's own operations under the recovery
+ * permission's id. So it stands at 0 on every chain until an owner stops a
+ * request on that nonce key, whatever each chain ran before. Every owner
+ * signs a stop of one request on the same key: the same operation, each
+ * one's entry its own (`hashSliceWalletRecoveryStopEntry`).
  */
 export const getSliceWalletRecoveryStopNonceKey = ({
-  requestKey,
-  signer
+  requestKey
 }: {
   requestKey: bigint
-  signer: Pick<SliceWalletAccountTargetSigner, "credentialIdHash" | "kind">
 }) => {
-  // Nonce key 0 is the one account changes run on, never a request's.
+  // Nonce key 0 is the one copies run on, never a request's.
   if (requestKey < 1n)
     throw new Error("A recovery request's nonce key is 1 to 65,535.")
-  if (signer.kind === "root") return getKernelReplayableRootNonceKey(requestKey)
-  if (signer.kind === "device")
-    return getKernelPermissionNonceKey({
-      customKey: requestKey,
-      permissionId: getSliceWalletDevicePermissionId(signer.credentialIdHash),
-      replayable: true
-    })
-  throw new Error("A stop is signed by the main passkey or a device passkey.")
+  return getKernelReplayableRootNonceKey(requestKey)
 }
 
 /**
@@ -295,10 +287,9 @@ const readSignedOperation = (value: unknown) => {
  *    request is read from the first call and the whole batch rebuilt from
  *    it, so a third call, a cancel, a value, two different keys or a key
  *    that is no request's all differ;
- * 4. a signer whose device permission is not the request's own permission;
- * 5. a nonce on the signer's replayable key under that same request key
- *    (`getSliceWalletRecoveryStopNonceKey`): never the signer's key 0,
- *    another request's key, or another validation's.
+ * 4. a nonce on the root's replayable key under that same request key
+ *    (`getSliceWalletRecoveryStopNonceKey`): never key 0, another request's
+ *    key, or another validation's.
  */
 const readStop = ({
   signer,
@@ -335,36 +326,25 @@ const readStop = ({
     throw new Error(
       "A stop's calls are the two burns of one recovery request's key."
     )
-  if (
-    signer.kind === "device" &&
-    sameHex(
-      getSliceWalletDevicePermissionId(signer.credentialIdHash),
-      request.permissionId
-    )
-  )
-    throw new Error("A stop's signer is not the request's own permission.")
   const { key, sequence } = splitKernelNonce(userOperation.nonce)
   if (
     key !==
-    getSliceWalletRecoveryStopNonceKey({
-      requestKey: request.requestKey,
-      signer
-    })
+    getSliceWalletRecoveryStopNonceKey({ requestKey: request.requestKey })
   )
     throw new Error(
-      "A stop runs on its signer's replayable key under the request's own nonce key."
+      "A stop runs on the root's replayable key under the request's own nonce key."
     )
   return { request, sequence, signer, userOperation }
 }
 
 /**
- * The one-prompt stop of `request` by `signer`, unsigned, and the hash the
- * passkey signs once for every chain
+ * The one-prompt stop of `request` by `signer`, an owner of the root,
+ * unsigned, and the hash the passkey signs once for every chain
  * (`getSliceWalletReplayableOperationHash`): the account's batch of the two
  * burns of the request's key and nothing else, with no fee and `gas` (the
  * relayer's terms), at `sequence` of the stop's own key
- * (`getSliceWalletRecoveryStopNonceKey`). The sequence is 0 unless this
- * passkey already stopped a request on the same nonce key: then it is that
+ * (`getSliceWalletRecoveryStopNonceKey`). The sequence is 0 unless an
+ * owner already stopped a request on the same nonce key: then it is that
  * key's next sequence.
  *
  * It is determined by the account, the signer, the request and the
@@ -398,8 +378,7 @@ export const buildSliceWalletRecoveryStop = ({
       maxPriorityFeePerGas: 0n,
       nonce:
         (getSliceWalletRecoveryStopNonceKey({
-          requestKey: request.requestKey,
-          signer
+          requestKey: request.requestKey
         }) <<
           64n) |
         sequence,
@@ -426,8 +405,8 @@ export const buildSliceWalletRecoveryStop = ({
  * - replayable mode exactly, no fee, gas within the relayer's terms;
  * - call data that is, byte for byte, the account's batch of the two burns
  *   of one recovery request's key, rebuilt from the request and compared;
- * - a nonce on the signer's replayable key under that request's own nonce
- *   key, the signer's device permission not being the request's.
+ * - a nonce on the root's replayable key under that request's own nonce
+ *   key.
  *
  * The sequence is read, not judged: EntryPoint takes only the next. Whether
  * the signer signed it is `verifySliceWalletRecoveryStop`'s to say, and
@@ -439,8 +418,8 @@ export const parseSliceWalletRecoveryStop = (
 
 /**
  * Whether a stop's signer signed it, with no chain read: its signature
- * holds the signer's passkey assertion, made at Slice ID's origin, over the
- * operation's chain-agnostic hash, under the validation its nonce names
+ * holds the signer's passkey approval, made at Slice ID's origin, of the
+ * operation's chain-agnostic hash under the install hash it names
  * (`verifySliceWalletSignedOperation`). The stop is read again first, so
  * anything that is not a one-prompt stop answers false.
  *
@@ -477,36 +456,36 @@ export const verifySliceWalletRecoveryStop = ({
 }
 
 /**
- * A signer and its operation read as the evidence of a fee-paying stop, or
- * a throw. Each check names what the evidence is, and the first that fails
- * refuses it:
+ * A chain, a signer and its operation read as the evidence of a fee-paying
+ * stop, or a throw. Each check names what the evidence is, and the first
+ * that fails refuses it:
  *
- * 1. replayable mode exactly, with no deployment and no paymaster, and call
- *    data and a signature within the bounds of a stored stop
- *    (`sliceWalletRecoveryStopLimits`);
- * 2. a nonce on the signer's own change key: the root's replayable key or
- *    the signer's device permission's, under nonce key 0
- *    (`getSliceWalletRotationNonceKey`). Never a request's key, where a
- *    one-prompt stop runs;
- * 3. call data that is the account's batch in its one encoding, each call
+ * 1. root validation bound to its chain, on the chain-bound rotation key
+ *    (`sliceWalletChainRotationNonceKey`), and call data and a signature
+ *    within the bounds of a stored stop (`sliceWalletRecoveryStopLimits`).
+ *    Never a request's key, where a one-prompt stop runs;
+ * 2. call data that is the account's batch in its one encoding, each call
  *    one of two and no other: the account's own cancel of one of its
  *    recovery proposals (`TimelockPolicy.cancelProposal`), or the burn of a
- *    recovery request's key (`EntryPoint.incrementNonce`). No install, no
- *    uninstall, no marker, no value, no call to anything else;
- * 4. at least one request's key burned twice
+ *    recovery request's key (`EntryPoint.incrementNonce`). No owner change,
+ *    no install, no uninstall, no marker, no value, no call to anything
+ *    else;
+ * 3. at least one request's key burned twice
  *    (`getSliceWalletRecoveryStopRequests`): a cancel alone, or one burn,
  *    ends no request.
  *
- * Its fee and gas are not judged: the account paid them where it ran.
+ * Its fee, gas, deployment and paymaster are not judged: the account paid
+ * them where it ran.
  */
 const readEvidence = ({
+  chainId,
   signer,
   userOperation
 }: {
+  chainId: number
   signer: SliceWalletAccountTargetSigner
-  userOperation: SliceWalletReplayableUserOperation
+  userOperation: SliceWalletAccountTargetUserOperation
 }): SliceWalletRecoveryStopEvidence => {
-  assertSliceWalletReplayableUserOperation(userOperation)
   if (
     size(userOperation.callData) > sliceWalletRecoveryStopLimits.callDataBytes
   )
@@ -517,19 +496,10 @@ const readEvidence = ({
     throw new Error("A stored stop's signature is too long.")
   if (
     splitKernelNonce(userOperation.nonce).key !==
-    getSliceWalletRotationNonceKey(
-      signer.kind === "root"
-        ? { kind: "root" }
-        : {
-            kind: "permission",
-            permissionId: getSliceWalletDevicePermissionId(
-              signer.credentialIdHash
-            )
-          }
-    )
+    sliceWalletChainRotationNonceKey
   )
     throw new Error(
-      "The evidence of a stop runs on its signer's own change key."
+      "The evidence of a stop runs on the chain-bound rotation key."
     )
   if (!isSliceWalletRecoveryStopCalls({ userOperation }))
     throw new Error(
@@ -538,19 +508,35 @@ const readEvidence = ({
   const requests = getSliceWalletRecoveryStopRequests({ userOperation })
   if (requests.length === 0)
     throw new Error("The evidence of a stop burns a request's key twice.")
-  return { requests, signer, userOperation }
+  return { chainId, requests, signer, userOperation }
+}
+
+/**
+ * A chain-bound signed operation read from JSON: exactly
+ * `{ chainId, signer, userOperation }`, a target's proof for that chain
+ * (`parseSliceWalletAccountTargetProof`). It throws for anything else.
+ */
+const readChainOperation = (value: unknown) => {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).sort().join(",") !== "chainId,signer,userOperation" ||
+    value.chainId === null
+  )
+    throw new Error("Stop evidence is a chain, a signer and its operation.")
+  const proof = parseSliceWalletAccountTargetProof(value)
+  if (proof.chainId === null)
+    throw new Error("Stop evidence is a chain, a signer and its operation.")
+  return { ...proof, chainId: proof.chainId }
 }
 
 /**
  * The evidence of a fee-paying stop read from JSON: exactly
- * `{ signer, userOperation }`, in the wire shape of a target's proof signed
- * for no chain (`parseSliceWalletAccountTargetProof`), so with no
- * `chainId`, no deployment and no paymaster. It answers the requests it
- * ends and its signer, and it throws for anything else, any other key
- * included:
+ * `{ chainId, signer, userOperation }`, in the wire shape of a target's
+ * proof for that chain (`parseSliceWalletAccountTargetProof`). It answers
+ * the requests it ends and its signer, and it throws for anything else,
+ * any other key included:
  *
- * - replayable mode exactly, on the signer's own change key (the root's
- *   replayable key or the signer's device permission's, under nonce key 0);
+ * - root validation bound to its chain, on the chain-bound rotation key;
  * - call data that is the account's batch in its one encoding, whose calls
  *   are only the account's own proposal cancels and recovery-request burns;
  * - at least one request's key burned twice;
@@ -562,14 +548,14 @@ const readEvidence = ({
  */
 export const parseSliceWalletRecoveryStopEvidence = (
   value: unknown
-): SliceWalletRecoveryStopEvidence => readEvidence(readSignedOperation(value))
+): SliceWalletRecoveryStopEvidence => readEvidence(readChainOperation(value))
 
 /**
  * Whether the evidence's signer signed it, with no chain read: its
- * signature holds the signer's passkey assertion, made at Slice ID's
- * origin, over the operation's chain-agnostic hash, under the validation
- * its nonce names (`verifySliceWalletSignedOperation`). It is read again
- * first, so anything that is not the evidence of a stop answers false.
+ * signature holds the signer's passkey approval, made at Slice ID's origin,
+ * of the operation's hash on its chain under the install hash it names
+ * (`verifySliceWalletSignedOperation`). It is read again first, so anything
+ * that is not the evidence of a stop answers false.
  *
  * It says nothing of any chain, nor whose passkey the signer is: a root's
  * signature names no credential, so a reader that knows the signer by its
@@ -579,20 +565,19 @@ export const verifySliceWalletRecoveryStopEvidence = ({
   evidence,
   idOrigin
 }: {
-  evidence: Pick<SliceWalletRecoveryStopEvidence, "signer" | "userOperation">
+  evidence: Pick<
+    SliceWalletRecoveryStopEvidence,
+    "chainId" | "signer" | "userOperation"
+  >
   idOrigin: string
 }) => {
   try {
     const checked = parseSliceWalletRecoveryStopEvidence(
-      serializeSliceWalletRecoveryStopEntry(evidence)
+      serializeSliceWalletAccountTargetProof(evidence)
     )
     return verifySliceWalletSignedOperation({
       idOrigin,
-      operation: {
-        chainId: null,
-        signer: checked.signer,
-        userOperation: checked.userOperation
-      }
+      operation: checked
     })
   } catch {
     // An operation that is no evidence proves nothing.
@@ -601,42 +586,46 @@ export const verifySliceWalletRecoveryStopEvidence = ({
 }
 
 /**
- * One entry of an account's stored stops read from JSON: exactly
- * `{ signer, userOperation }`, and exactly one of the two forms an entry
- * takes, told apart by the nonce key its operation runs on:
+ * One entry of an account's stored stops read from JSON, exactly one of
+ * the two forms an entry takes, told apart by its shape:
  *
- * - under nonce key 0, the evidence of a fee-paying stop
+ * - `{ chainId, signer, userOperation }`, the evidence of a fee-paying stop
  *   (`parseSliceWalletRecoveryStopEvidence`);
- * - under any other, a one-prompt stop (`parseSliceWalletRecoveryStop`).
+ * - `{ signer, userOperation }`, a one-prompt stop
+ *   (`parseSliceWalletRecoveryStop`).
  *
  * It throws for anything that is neither. Whether its signer signed it is
  * `verifySliceWalletRecoveryStopEntry`'s to say.
  */
 export const parseSliceWalletRecoveryStopEntry = (
   value: unknown
-): SliceWalletRecoveryStopEntry => {
-  const signed = readSignedOperation(value)
-  return decodeKernelNonce(signed.userOperation.nonce).customKey === 0n
-    ? { form: "evidence", ...readEvidence(signed) }
-    : { form: "stop", ...readStop(signed) }
-}
+): SliceWalletRecoveryStopEntry =>
+  isRecord(value) && "chainId" in value
+    ? { form: "evidence", ...parseSliceWalletRecoveryStopEvidence(value) }
+    : { form: "stop", ...readStop(readSignedOperation(value)) }
 
 /**
  * An entry as the ID registry and a browser store it, and as a request
- * carries it: `{ signer, userOperation }` in plain JSON, quantities as hex,
- * hex in lowercase, addresses checksummed
- * (`serializeSliceWalletAccountTargetProof`'s form, with no `chainId`).
+ * carries it, in plain JSON, quantities as hex, hex in lowercase, addresses
+ * checksummed (`serializeSliceWalletAccountTargetProof`'s form): a
+ * one-prompt stop's `{ signer, userOperation }`, with no `chainId`, or the
+ * evidence's `{ chainId, signer, userOperation }`.
  * `parseSliceWalletRecoveryStopEntry` reads it back. It throws for a signer
  * or an operation that is not one.
  */
-export const serializeSliceWalletRecoveryStopEntry = ({
-  signer,
-  userOperation
-}: Pick<SliceWalletRecoveryStop, "signer" | "userOperation">) => {
+export const serializeSliceWalletRecoveryStopEntry = (
+  entry:
+    | Pick<SliceWalletRecoveryStop, "signer" | "userOperation">
+    | Pick<
+        SliceWalletRecoveryStopEvidence,
+        "chainId" | "signer" | "userOperation"
+      >
+) => {
+  if ("chainId" in entry) return serializeSliceWalletAccountTargetProof(entry)
   const wire = serializeSliceWalletAccountTargetProof({
     chainId: null,
-    signer,
-    userOperation
+    signer: entry.signer,
+    userOperation: entry.userOperation
   })
   return { signer: wire.signer, userOperation: wire.userOperation }
 }
@@ -644,27 +633,38 @@ export const serializeSliceWalletRecoveryStopEntry = ({
 /**
  * What names one entry among an account's stored stops:
  * `keccak256(abi.encode(bytes32 operationHash, bytes32 credentialIdHash))`,
- * the operation's chain-agnostic hash
- * (`getSliceWalletReplayableOperationHash`, which leaves the signature out)
- * with the credential of the passkey that signed it.
+ * the operation's hash with the credential of the passkey that signed it:
+ * a one-prompt stop's chain-agnostic hash
+ * (`getSliceWalletReplayableOperationHash`), the evidence's EntryPoint hash
+ * on its chain, both of which leave the signature out.
  *
- * The operation's hash alone would not do. A one-prompt stop by the main
- * passkey is determined by the account, the request and the sequence, so
- * the main passkey before a change and the one after sign the same
- * operation, and each one's entry runs where that passkey is the chain's
- * root: both are kept. The same passkey signing the same operation again
+ * The operation's hash alone would not do. A one-prompt stop is determined
+ * by the account, the request and the sequence, so every owner signs the
+ * same operation, and each one's entry runs where that passkey is an
+ * owner: both are kept. The same passkey signing the same operation again
  * makes other signature bytes and the same entry.
  */
-export const hashSliceWalletRecoveryStopEntry = ({
-  signer,
-  userOperation
-}: Pick<SliceWalletRecoveryStop, "signer" | "userOperation">) =>
+export const hashSliceWalletRecoveryStopEntry = (
+  entry:
+    | Pick<SliceWalletRecoveryStop, "signer" | "userOperation">
+    | Pick<
+        SliceWalletRecoveryStopEvidence,
+        "chainId" | "signer" | "userOperation"
+      >
+) =>
   keccak256(
     encodeAbiParameters(
       [{ type: "bytes32" }, { type: "bytes32" }],
       [
-        getSliceWalletReplayableOperationHash(userOperation),
-        signer.credentialIdHash.toLowerCase() as Hex
+        "chainId" in entry
+          ? getUserOperationHash({
+              chainId: entry.chainId,
+              entryPointAddress: kernelEntryPoint.address,
+              entryPointVersion: "0.9",
+              userOperation: { ...entry.userOperation, signature: "0x" }
+            })
+          : getSliceWalletReplayableOperationHash(entry.userOperation),
+        entry.signer.credentialIdHash.toLowerCase() as Hex
       ]
     )
   )
@@ -679,7 +679,7 @@ export const verifySliceWalletRecoveryStopEntry = ({
   entry,
   idOrigin
 }: {
-  entry: Pick<SliceWalletRecoveryStop, "signer" | "userOperation">
+  entry: Parameters<typeof serializeSliceWalletRecoveryStopEntry>[0]
   idOrigin: string
 }) => {
   try {
@@ -709,27 +709,21 @@ export const verifySliceWalletRecoveryStopEntry = ({
  * 3. `spent` where the stop's own key is past its sequence, and
  *    `earlier_stop_missing` where it is short of it: EntryPoint takes only
  *    the next. A stop at sequence 0 that is `spent` never ran there (the
- *    request is not ended): this passkey stopped another request on the
- *    same nonce key, and the request takes a stop at the key's next
- *    sequence. At a later sequence the bytes ran there, or cannot;
- * 4. `signer_without_authority` unless the chain holds the signer the way
- *    it signed: its root for a root's signature, a device for a device's.
- *    A device the chain's root approved (`approvals`, its registry row's)
- *    and the chain does not hold yet is `install_then_send`;
+ *    request is not ended): an owner stopped another request on the same
+ *    nonce key, and the request takes a stop at the key's next sequence. At
+ *    a later sequence the bytes ran there, or cannot;
+ * 4. `signer_without_authority` unless the signer is an owner of the
+ *    chain's root under the install hash it signed under
+ *    (`isSliceWalletAccountTargetOwner`);
  * 5. `send`.
  *
- * `state` must cover the stop's own key, the request's key, and the
- * signer's device permission with the key of each of `approvals`.
+ * `state` must cover the stop's own key, the request's key and the
+ * signer's owner slot.
  */
 export const resolveSliceWalletRecoveryStopAction = ({
-  approvals = [],
-  idOrigin,
   state,
-  stop: { request, sequence, signer, userOperation }
+  stop: { request, sequence, signer }
 }: {
-  /** The approvals the signer holds as a device: without, none counts. */
-  approvals?: readonly SliceWalletDeviceApproval[]
-  idOrigin: string
   state: SliceWalletAccountState
   stop: SliceWalletRecoveryStop
 }): SliceWalletRecoveryStopAction => {
@@ -741,31 +735,18 @@ export const resolveSliceWalletRecoveryStopAction = ({
     return stands
   }
   const stands = sequenceOf(
-    getSliceWalletRecoveryStopNonceKey({
-      requestKey: request.requestKey,
-      signer
-    })
+    getSliceWalletRecoveryStopNonceKey({ requestKey: request.requestKey })
   )
   const requestStands = sequenceOf(getSliceWalletRecoveryNonceKey(request))
   if (sequence === 0n && requestStands >= 2n) return "ended"
   if (stands > sequence) return "spent"
   if (stands < sequence) return "earlier_stop_missing"
-  const credential = {
-    credentialIdHash: signer.credentialIdHash,
-    publicKey: signer.publicKey
-  }
-  const authority = getSliceWalletAccountTargetAuthority({
-    account: userOperation.sender,
-    approvals,
-    // Read only where the account has no code, which is settled above.
-    creationRoot: credential,
-    credential,
-    idOrigin,
+  return isSliceWalletAccountTargetOwner({
+    creation: undefined,
+    credential: signer,
+    installHash: signer.installHash,
     state
   })
-  // The validation the signature was made under must be how the signer
-  // holds this chain: Kernel checks no other.
-  if (authority === null || (signer.kind === "root") !== (authority === "root"))
-    return "signer_without_authority"
-  return authority === "approved" ? "install_then_send" : "send"
+    ? "send"
+    : "signer_without_authority"
 }

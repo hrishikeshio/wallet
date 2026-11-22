@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { timelockPolicyAbi } from "@slicekit/abi/wallet"
 import {
+  encodeAbiParameters,
   encodeFunctionData,
   getAddress,
   type Hex,
@@ -21,20 +22,21 @@ import {
 } from "../protocol/kernel"
 import { getSliceWalletP256SignerId } from "../protocol/p256Server"
 import {
+  sliceWalletChainRotationNonceKey,
+  sliceWalletReplayableRotationNonceKey
+} from "../protocol/rotationNonce"
+import {
   buildRecoveryCancelCall,
   buildRecoveryRequestBurnCalls,
   buildRecoveryRotationCalls,
   getSliceWalletRecoveryNonceKey
 } from "../recovery"
 import { getSliceWalletAccountChangeNonce } from "./accountChanges"
-import { prepareSliceWalletAccountChange } from "./change"
 import { getSliceWalletRegistryAccountCreation } from "./creation"
 import { SliceWalletUnreadableInstallError } from "./installs"
 import {
-  createSliceWalletRotationEntry,
   encodeSliceWalletChangeCallData,
-  getSliceWalletRotationNonceKey,
-  prepareSliceWalletReplayableOperationGroups
+  prepareSliceWalletReplayableOperation
 } from "./operation"
 import {
   getSliceWalletAccountChangeScope,
@@ -44,20 +46,21 @@ import {
 import { signGuardianAccountChange } from "./test/accountChain"
 import {
   account,
+  addOwnerCall,
   type AccountChain as Chain,
   createChains,
   creation,
-  device,
+  creationInstallHash,
   everyChain,
   first,
   gas,
   guardian,
   include,
+  ownerOf,
   passkey,
   recovery,
-  recoveryAuthority,
   recoveryGuardians,
-  rootAuthority,
+  removeOwnerCall,
   signChange
 } from "./test/accountChangeFixtures"
 
@@ -92,24 +95,19 @@ const recoveryOf = (
   }
   // A recovery's operations charge the account nothing: one fits every chain.
   const sign = (operation: { callData: Hex; nonce: bigint }) => {
-    const groups = prepareSliceWalletReplayableOperationGroups({
+    const { hash, userOperation } = prepareSliceWalletReplayableOperation({
       account,
       ...operation,
-      chainGas: everyChain.map((chainId) => ({
-        chainId,
-        gas: { ...gas(1n), maxFeePerGas: 0n, maxPriorityFeePerGas: 0n }
-      })),
-      groupOf: () => "all"
+      chainIds: everyChain,
+      gas: gas(1n)
     })
-    return createSliceWalletRotationEntry({
-      groups,
-      signatures: new Map(
-        groups.map(({ group, hash }) => [
-          group,
-          signGuardianAccountChange(hash, recovery.permissionId)
-        ])
-      )
-    })
+    return {
+      ...operation,
+      userOperation: {
+        ...userOperation,
+        signature: signGuardianAccountChange(hash, recovery.permissionId)
+      }
+    }
   }
   return {
     creation: sign({
@@ -150,21 +148,34 @@ describe("an account's state, in one read", () => {
     // The same creation, the same state: the digest tells nothing apart.
     expect(ethereum?.digest).toBe(optimism?.digest as Hex)
     expect(base?.digest).not.toBe(ethereum?.digest as Hex)
-    // The creation's root: its passkey alone, under the creation salt.
-    expect(ethereum?.root.owner).toBe(
-      getAddress(getSliceWalletP256SignerId(first.publicKey))
-    )
-    expect(ethereum?.root.configuration).toBe(
-      keccak256(encodeSliceWalletRootValidatorData(first))
-    )
+    // The creation's root: its passkey alone, under the creation salt, its
+    // state and its install hash the same until an owner changes.
+    const installed = keccak256(encodeSliceWalletRootValidatorData(first))
+    expect(installed).toBe(creationInstallHash)
+    expect(ethereum?.root).toEqual({
+      configuration: installed,
+      installHash: installed,
+      owners: [getAddress(getSliceWalletP256SignerId(first.publicKey))],
+      removed: [],
+      threshold: 1,
+      totalWeight: 1,
+      validationId: ethereum?.root.validationId ?? null
+    })
+    expect(ethereum?.root.validationId).not.toBeNull()
     expect(base?.root).toEqual({
       configuration: zeroHash,
-      owner: null,
+      installHash: zeroHash,
+      owners: [],
+      removed: [],
+      threshold: 0,
+      totalWeight: 0,
       validationId: null
     })
-    // The root's key, the creation's validator key and its recovery's.
-    expect(ethereum?.nonces.size).toBe(3)
-    expect([...(ethereum?.nonces.values() ?? [])]).toEqual([0n, 0n, 0n])
+    // Both rotation keys, the creation's validator key and its recovery's.
+    expect(ethereum?.nonces.size).toBe(4)
+    expect(ethereum?.nonces.get(sliceWalletChainRotationNonceKey)).toBe(0n)
+    expect(ethereum?.nonces.get(sliceWalletReplayableRotationNonceKey)).toBe(0n)
+    expect([...(ethereum?.nonces.values() ?? [])]).toEqual([0n, 0n, 0n, 0n])
     const guardians = ethereum?.permissions.get(
       recovery.permissionId.toLowerCase()
     )
@@ -174,16 +185,16 @@ describe("an account's state, in one read", () => {
     )
   })
 
-  test("reads what the known changes touch: keys, permissions, guardians and proposals", async () => {
-    const phone = device(0x22)
+  test("reads what the known changes touch: owners, keys, permissions, guardians and proposals", async () => {
+    const phone = passkey(0x22)
     const proposal = {
       callData: "0x1234" as Hex,
       nonce: (recoveryRequestKey << 64n) | 1n,
       permissionId: recovery.permissionId
     }
     const entries = [
-      await signChange({ calls: phone.install, sequence: 0n, signer: first }),
-      await signChange({
+      signChange({ calls: [addOwnerCall(phone)], sequence: 0n, signer: first }),
+      signChange({
         calls: [
           buildRecoveryCancelCall({ account, ...proposal }),
           ...burnRecoveryRequest
@@ -197,14 +208,17 @@ describe("an account's state, in one read", () => {
       creation,
       entries
     })
-    expect(scope.keys).toContain(
-      getSliceWalletRotationNonceKey(phone.authority)
+    // The creation's owner and the one a change adds, by owner id.
+    expect(scope.owners).toEqual(
+      [ownerOf(first), ownerOf(phone)]
+        .map((owner) => owner.toLowerCase() as Hex)
+        .sort()
     )
-    // The request's own key, and the permission's change key besides.
+    // Both rotation keys, the request's own key, and the recovery
+    // permission's replayable key besides.
+    expect(scope.keys).toContain(sliceWalletChainRotationNonceKey)
+    expect(scope.keys).toContain(sliceWalletReplayableRotationNonceKey)
     expect(scope.keys).toContain(recoveryRequestKey)
-    expect(scope.keys).toContain(
-      getSliceWalletRotationNonceKey(recoveryAuthority)
-    )
     // A cancel alone names the request's key too: its proposal counts only
     // while EntryPoint hasn't moved past its nonce.
     expect(
@@ -212,7 +226,7 @@ describe("an account's state, in one read", () => {
         account,
         creation,
         entries: [
-          await signChange({
+          signChange({
             calls: [buildRecoveryCancelCall({ account, ...proposal })],
             sequence: 0n,
             signer: first
@@ -220,10 +234,7 @@ describe("an account's state, in one read", () => {
         ]
       }).keys
     ).toContain(recoveryRequestKey)
-    expect(scope.devicePermissionIds).toEqual([
-      phone.permissionId.toLowerCase() as Hex
-    ])
-    expect(scope.recoveryPermissionIds).toEqual([
+    expect(scope.permissionIds).toEqual([
       recovery.permissionId.toLowerCase() as Hex
     ])
     expect(scope.guardians).toEqual([
@@ -243,10 +254,111 @@ describe("an account's state, in one read", () => {
         entries: [...entries].reverse()
       })
     ).toEqual(scope)
+    // A removal names its owner, and so does a recovery's install.
+    const watch = passkey(0x33)
+    expect(
+      getSliceWalletAccountChangeScope({
+        account,
+        entries: [
+          signChange({
+            calls: [removeOwnerCall(watch)],
+            sequence: 0n,
+            signer: first
+          }),
+          {
+            callData: encodeKernelCalls(
+              buildRecoveryRotationCalls({
+                credential: phone,
+                salt: `0x${"5a".repeat(32)}`
+              })
+            ),
+            nonce: recoveryRequestKey << 64n
+          }
+        ]
+      }).owners
+    ).toEqual(
+      [ownerOf(phone), ownerOf(watch)]
+        .map((owner) => owner.toLowerCase() as Hex)
+        .sort()
+    )
+  })
+
+  test("follows owner changes: the install hash stays, the configuration hash moves, a removal is marked", async () => {
+    const [chain] = createChains()
+    if (chain === undefined) throw new Error("missing chain")
+    const phone = passkey(0x22)
+    const scope = getSliceWalletAccountChangeScope({
+      account,
+      creation,
+      owners: [ownerOf(phone)]
+    })
+    const read = () =>
+      readSliceWalletAccountState({
+        account,
+        chainId: chain.chainId,
+        client: chain.client,
+        scope
+      })
+    const before = await read()
+    expect(
+      include(
+        chain,
+        signChange({
+          calls: [addOwnerCall(phone)],
+          sequence: 0n,
+          signer: first
+        })
+      ).success
+    ).toBe(true)
+    const added = await read()
+    expect(added.root.installHash).toBe(creationInstallHash)
+    expect(added.root.configuration).toBe(
+      keccak256(
+        encodeAbiParameters(
+          [{ type: "bytes32" }, { type: "bytes32" }],
+          [creationInstallHash, keccak256(addOwnerCall(phone).data)]
+        )
+      )
+    )
+    expect(added.root.owners).toEqual(
+      [ownerOf(first), ownerOf(phone)].sort((left, right) =>
+        left.toLowerCase() < right.toLowerCase() ? -1 : 1
+      )
+    )
+    expect(added.root.totalWeight).toBe(2)
+    expect(added.digest).not.toBe(before.digest)
+    // The added passkey signs alone, under the same install hash, and
+    // removes the first.
+    expect(
+      include(
+        chain,
+        signChange({
+          calls: [removeOwnerCall(first)],
+          sequence: 1n,
+          signer: phone
+        })
+      ).success
+    ).toBe(true)
+    const removed = await read()
+    expect(removed.root.owners).toEqual([ownerOf(phone)])
+    expect(removed.root.removed).toEqual([ownerOf(first)])
+    expect(removed.root.installHash).toBe(creationInstallHash)
+    expect(removed.root.totalWeight).toBe(1)
+    // The removed passkey's approval counts no more.
+    expect(() =>
+      include(
+        chain,
+        signChange({
+          calls: [addOwnerCall(passkey(0x44))],
+          sequence: 2n,
+          signer: first
+        })
+      )
+    ).toThrow("AA24")
   })
 
   test("refuses a change the strict parser can't read", () => {
-    const nonce = getSliceWalletRotationNonceKey(rootAuthority) << 64n
+    const nonce = sliceWalletReplayableRotationNonceKey << 64n
     expect(() =>
       getSliceWalletAccountChangeScope({
         account,
@@ -254,10 +366,9 @@ describe("an account's state, in one read", () => {
         entries: [
           {
             // The account calling an unknown function of its own.
-            callData: encodeSliceWalletChangeCallData({
-              calls: [{ data: "0xdeadbeef", to: account, value: 0n }],
-              nonce
-            }),
+            callData: encodeSliceWalletChangeCallData([
+              { data: "0xdeadbeef", to: account, value: 0n }
+            ]),
             nonce
           }
         ]
@@ -274,9 +385,7 @@ describe("an account's state, in one read", () => {
     const scope = getSliceWalletAccountChangeScope({
       account,
       creation,
-      entries: [
-        await signChange({ calls: [stop], sequence: 0n, signer: first })
-      ]
+      entries: [signChange({ calls: [stop], sequence: 0n, signer: first })]
     })
     const digest = async () =>
       (
@@ -347,38 +456,24 @@ describe("an account's state, in one read", () => {
     const [orphaned, clean] = chains
     if (orphaned === undefined || clean === undefined)
       throw new Error("missing chain")
-    const phone = device(0x77)
-    const added = await signChange({
-      calls: phone.install,
-      sequence: 0n,
-      signer: first
-    })
     const { creation: proposed, proposal } = recoveryOf(passkey(0x99))
-    const ids = [phone.permissionId, recovery.permissionId].map(
-      (id) => id.toLowerCase() as Hex
-    )
+    const id = recovery.permissionId.toLowerCase() as Hex
     for (const chain of chains) {
-      include(chain, added)
       include(chain, proposed)
       const stored = chain.model.snapshot()
-      for (const id of ids) {
-        const validation = stored.validations.get(
-          getKernelPermissionValidationId(id).toLowerCase()
-        )
-        if (validation === undefined) throw new Error("missing validation")
-        validation.installed = false
-        validation.signer = zeroAddress
-        validation.policies = []
-      }
+      const validation = stored.validations.get(
+        getKernelPermissionValidationId(id).toLowerCase()
+      )
+      if (validation === undefined) throw new Error("missing validation")
+      validation.installed = false
+      validation.signer = zeroAddress
+      validation.policies = []
       if (chain === clean) {
-        for (const id of ids) {
-          stored.deviceKeys.delete(id)
-          stored.weighted.delete(id)
-          stored.timelocks.delete(id)
-          stored.callPolicies.set(id, 0)
-          for (const signer of stored.signers.keys())
-            if (signer.startsWith(`${id}:`)) stored.signers.delete(signer)
-        }
+        stored.weighted.delete(id)
+        stored.timelocks.delete(id)
+        stored.callPolicies.set(id, 0)
+        for (const signer of stored.signers.keys())
+          if (signer.startsWith(`${id}:`)) stored.signers.delete(signer)
         stored.proposals.clear()
       }
       chain.model.restore(stored)
@@ -386,24 +481,19 @@ describe("an account's state, in one read", () => {
     const scope = getSliceWalletAccountChangeScope({
       account,
       creation,
-      entries: [added, proposed]
+      entries: [proposed]
     })
     const states = await Promise.all(
       chains.map(({ chainId, client }) =>
         readSliceWalletAccountState({ account, chainId, client, scope })
       )
     )
-    expect(states[0]?.digest).toBe(states[1]?.digest)
-    const key = phone.permissionId.toLowerCase()
-    expect(states[0]?.permissions.get(key)?.installed).toBe(false)
-    expect(states[0]?.permissions.get(key)?.publicKey).not.toBeNull()
-    expect(states[1]?.permissions.get(key)?.publicKey).toBeNull()
+    expect(states[0]?.digest).toBe(states[1]?.digest as Hex)
+    expect(states[0]?.permissions.get(id)?.installed).toBe(false)
     // The proposal remains in the timelock's storage, with no authority.
     expect(orphaned.model.snapshot().proposals.size).toBe(1)
-    expect(scope.proposals).toContainEqual({
-      ...proposal,
-      permissionId: recovery.permissionId.toLowerCase() as Hex
-    })
+    expect(clean.model.snapshot().proposals.size).toBe(0)
+    expect(scope.proposals).toContainEqual({ ...proposal, permissionId: id })
   })
 
   test("fails closed when a chain doesn't answer whole", async () => {
@@ -432,26 +522,27 @@ describe("an account's state, in one read", () => {
     ).rejects.toThrow(SliceWalletAccountStateError)
   })
 
-  test("without knowing how the account was created, covers what the known changes name", async () => {
-    const phone = device(0x22)
-    const install = await signChange({
-      calls: phone.install,
-      sequence: 0n,
-      signer: first
-    })
+  test("without knowing how the account was created, covers what the known changes name", () => {
+    const phone = passkey(0x22)
     const scope = getSliceWalletAccountChangeScope({
       account,
-      entries: [install]
+      entries: [
+        signChange({
+          calls: [addOwnerCall(phone)],
+          sequence: 0n,
+          signer: first
+        })
+      ]
     })
-    expect(scope.keys).toContain(getSliceWalletRotationNonceKey(rootAuthority))
-    expect(scope.keys).toContain(
-      getSliceWalletRotationNonceKey(phone.authority)
+    expect(scope.keys).toEqual(
+      [
+        sliceWalletChainRotationNonceKey,
+        sliceWalletReplayableRotationNonceKey
+      ].sort((left, right) => (left < right ? -1 : 1))
     )
-    // The recovery it was created with is named by nothing here: unread.
-    expect(scope.recoveryPermissionIds).toEqual([])
-    expect(scope.keys).not.toContain(
-      getSliceWalletRotationNonceKey(recoveryAuthority)
-    )
+    // The creation's owner and recovery are named by nothing here: unread.
+    expect(scope.owners).toEqual([ownerOf(phone).toLowerCase() as Hex])
+    expect(scope.permissionIds).toEqual([])
     expect(() =>
       getSliceWalletAccountChangeScope({
         account: "0x00000000000000000000000000000000000000b0",
@@ -471,7 +562,7 @@ describe("an account's state, in one read", () => {
     optimism.faults.noModules = true
     const state = await read(optimism)
     expect(state.deployed).toBe(false)
-    expect([...state.nonces.values()]).toEqual([0n, 0n, 0n])
+    expect([...state.nonces.values()]).toEqual([0n, 0n, 0n, 0n])
     // An account with code whose modules don't answer is not a state.
     ethereum.faults.noModules = true
     expect(read(ethereum)).rejects.toThrow(SliceWalletAccountStateError)
@@ -490,7 +581,7 @@ describe("the account's creation, from the registry's rows", () => {
     const derived = await getSliceWalletRegistryAccountCreation({
       account,
       chainId: 8453,
-      // A device's row first: it creates another account.
+      // Another passkey's row first: it creates another account.
       credentials: [{ ...row, ...passkey(0x22), recoveryGuardians: null }, row]
     })
     expect(derived).toEqual(creation)
@@ -508,65 +599,24 @@ describe("the account's creation, from the registry's rows", () => {
   })
 })
 
-describe("a change's operations", () => {
-  test("are never prepared for development and production chains together", () => {
-    expect(
-      prepareSliceWalletAccountChange({
-        account,
-        calls: device(0x22).install,
-        chainIds: [31_337, 8453],
-        estimateGas: async () => gas(1n),
-        nonce: getSliceWalletRotationNonceKey(rootAuthority) << 64n
-      })
-    ).rejects.toThrow(/development and production/)
-  })
-})
-
-describe("the acting key's next nonce", () => {
-  test("is where the state read shows the key, and none for a key it didn't read", async () => {
+describe("a change's own operation on a chain", () => {
+  test("is at the chain-bound rotation key where the state read shows it, and none for a read without it", async () => {
     const [chain] = createChains()
     if (chain === undefined) throw new Error("missing chain")
-    const phone = device(0x22)
-    const install = await signChange({
-      calls: phone.install,
-      sequence: 0n,
-      signer: first
-    })
-    include(chain, install)
-    const read = (entries: readonly (typeof install)[]) =>
-      readSliceWalletAccountState({
-        account,
-        chainId: chain.chainId,
-        client: chain.client,
-        scope: getSliceWalletAccountChangeScope({ account, creation, entries })
-      })
-    const reference = await read([install])
-    expect(
-      splitKernelNonce(
-        getSliceWalletAccountChangeNonce({
-          authority: rootAuthority,
-          reference
-        })
-      )
-    ).toEqual({
-      key: getSliceWalletRotationNonceKey(rootAuthority),
-      sequence: 1n
+    chain.model.mutate(({ nonces }) =>
+      nonces.set(sliceWalletChainRotationNonceKey, 3n)
+    )
+    const reference = await readSliceWalletAccountState({
+      account,
+      chainId: chain.chainId,
+      client: chain.client,
+      scope: getSliceWalletAccountChangeScope({ account, creation })
     })
     expect(
-      splitKernelNonce(
-        getSliceWalletAccountChangeNonce({
-          authority: phone.authority,
-          reference
-        })
-      ).sequence
-    ).toBe(0n)
-    // A read that didn't cover the device's key tells nothing of it.
-    const narrow = await read([])
+      splitKernelNonce(getSliceWalletAccountChangeNonce({ reference }))
+    ).toEqual({ key: sliceWalletChainRotationNonceKey, sequence: 3n })
     expect(() =>
-      getSliceWalletAccountChangeNonce({
-        authority: phone.authority,
-        reference: narrow
-      })
+      getSliceWalletAccountChangeNonce({ reference: { nonces: new Map() } })
     ).toThrow("outside the state that was read")
   })
 })

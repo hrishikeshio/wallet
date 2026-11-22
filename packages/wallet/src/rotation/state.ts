@@ -2,7 +2,6 @@ import {
   iEntryPointAbi,
   scopedCallPolicyAbi,
   timelockPolicyAbi,
-  webAuthnSignerAbi,
   weightedSignerAbi,
   weightedValidatorAbi
 } from "@slicekit/abi/wallet"
@@ -17,6 +16,7 @@ import {
   encodeAbiParameters,
   encodeFunctionData,
   encodeFunctionResult,
+  getAddress,
   type Hex,
   hexToBigInt,
   isAddressEqual,
@@ -37,23 +37,27 @@ import {
 } from "../protocol/constants"
 import {
   decodeKernelNonce,
+  getKernelPermissionNonceKey,
   getKernelPermissionValidationId,
-  getKernelReplayableRootNonceKey,
   getKernelValidatorValidationId,
   kernelEntryPoint,
   kernelFactoryAbi,
   kernelModuleType,
   kernelValidationManagementAbi,
+  kernelValidatorLifecycleAbi,
   splitKernelNonce
 } from "../protocol/kernel"
 import { decodeSliceWalletRecoveryGuardians } from "../protocol/recovery"
-import { getSliceWalletRootSoleOwner } from "../protocol/weightedRoot"
+import {
+  sliceWalletChainRotationNonceKey,
+  sliceWalletReplayableRotationNonceKey
+} from "../protocol/rotationNonce"
+import { readSliceWalletRootInstallData } from "../protocol/weightedRoot"
 import type { SliceWalletPublicClient } from "../types/account"
 import type {
   SliceWalletAccountChangeScope,
   SliceWalletAccountCreation,
   SliceWalletAccountState,
-  SliceWalletAccountStateKey,
   SliceWalletAccountStateWithoutDigest,
   SliceWalletRotationEntry
 } from "../types/rotation"
@@ -63,15 +67,14 @@ import {
 } from "./installs"
 import {
   getSliceWalletRotationEntryBurns,
-  getSliceWalletRotationNonceKey,
   isSliceWalletChangeCallData
 } from "./operation"
 
 /**
  * The views one state read calls on the account, Kernel v4's (c960b42). Each
  * module's own record of it (WeightedValidator, WeightedSigner,
- * WebAuthnSigner, TimelockPolicy and ScopedCallPolicy as Slice deploys them),
- * EntryPoint's and Multicall3's are read through their own ABIs.
+ * TimelockPolicy and ScopedCallPolicy as Slice deploys them), EntryPoint's
+ * and Multicall3's are read through their own ABIs.
  */
 const kernelStateAbi = parseAbi([
   "function nonce(uint192 key) view returns (uint256)",
@@ -126,67 +129,72 @@ type InstallPackage = {
 
 /**
  * What one read of the account's state must cover, from what is known of
- * it: its creation, the signed changes known for it and any permission
- * named besides (the acting passkey's own).
+ * it: its creation, the signed changes known for it, and any owner or
+ * permission named besides (the acting passkey's own).
  *
- * - Keys: the root's, every key the creation or a change installs (read
- *   strictly: `getSliceWalletChangeInstallKeys` throws for a change it can't
- *   account for), every change's own, every key one burns and the key of
- *   every proposal read (its recovery request's own).
+ * - Keys: both rotation keys, every key the creation or a change installs
+ *   (read strictly: `getSliceWalletChangeInstallKeys` throws for a change
+ *   it can't account for), every change's own, every key one burns and the
+ *   key of every proposal read (its recovery request's own).
+ * - Owners: the root's owners the creation installs, and every owner a
+ *   change installs, adds or removes.
  * - Permissions: those keys', and any a change removes.
  * - Guardians: each recovery's, as its install names them.
  * - Proposals: those a change proposes, cancels or executes.
  *
  * Without a scan this is all a reader can know: an operation on a key no
- * entry here names goes unseen. Without `creation` (nothing at hand tells
- * how the account was created), that includes what it was created with
- * besides its root: a recovery set then is unread until a change names it.
+ * entry here names goes unseen, and so does an owner nothing here names,
+ * though the root's total weight tells that one is held. Without `creation`
+ * (nothing at hand tells how the account was created), that includes what
+ * it was created with: a recovery set then is unread until a change names
+ * it.
  */
 export const getSliceWalletAccountChangeScope = ({
   account,
   creation,
   entries = [],
+  owners: namedOwners = [],
   permissionIds = []
 }: {
   account: Address
   creation?: SliceWalletAccountCreation
   entries?: readonly Pick<SliceWalletRotationEntry, "callData" | "nonce">[]
+  /** Owner ids (`getSliceWalletP256SignerId`) to read besides. */
+  owners?: readonly Address[]
   permissionIds?: readonly Hex[]
 }): SliceWalletAccountChangeScope => {
   if (creation !== undefined && !isAddressEqual(creation.account, account))
     throw new Error("The creation is another account's.")
-  const keys = new Set<bigint>([getKernelReplayableRootNonceKey()])
-  /**
-   * Each permission and what signs for it, as its installs say: null when
-   * none here says, `mixed` when two disagree.
-   */
-  const permissions = new Map<string, "device" | "mixed" | "recovery" | null>()
+  const keys = new Set<bigint>([
+    sliceWalletChainRotationNonceKey,
+    sliceWalletReplayableRotationNonceKey
+  ])
+  const owners = new Set<string>(
+    namedOwners.map((owner) => owner.toLowerCase())
+  )
+  const permissions = new Set<string>()
   const guardians = new Map<string, { guardian: Address; permissionId: Hex }>()
   const proposals = new Map<
     string,
     { callData: Hex; nonce: bigint; permissionId: Hex }
   >()
 
-  const addPermission = (permissionId: Hex, signer?: "device" | "recovery") => {
+  const addPermission = (permissionId: Hex) => {
     const id = permissionId.toLowerCase() as Hex
     if (size(id) !== 4) return
-    const known = permissions.get(id) ?? null
-    permissions.set(
-      id,
-      signer === undefined || known === signer
-        ? known
-        : known === null
-          ? signer
-          : "mixed"
-    )
+    permissions.add(id)
     keys.add(
-      getSliceWalletRotationNonceKey({ kind: "permission", permissionId: id })
+      getKernelPermissionNonceKey({ permissionId: id, replayable: true })
     )
   }
   const addKey = (key: bigint) => {
     keys.add(key)
     const { permissionId } = decodeKernelNonce(key << 64n)
     if (permissionId !== undefined) addPermission(permissionId)
+  }
+  const addRootInstall = (data: Hex) => {
+    for (const owner of readSliceWalletRootInstallData(data)?.owners ?? [])
+      owners.add(owner.toLowerCase())
   }
   const addProposal = (proposal: {
     callData: Hex
@@ -206,26 +214,26 @@ export const getSliceWalletAccountChangeScope = ({
   const addPackages = (packages: readonly InstallPackage[]) => {
     for (const { internalData, module, moduleData, moduleType } of packages) {
       if (
+        moduleType === kernelModuleType.validator &&
+        isAddressEqual(module, sliceWalletKernelAddresses.weightedValidator)
+      ) {
+        addRootInstall(moduleData)
+        continue
+      }
+      if (
         (moduleType !== kernelModuleType.signer &&
           moduleType !== kernelModuleType.policy) ||
         size(internalData) < 4
       )
         continue
       const permissionId = slice(internalData, 0, 4)
-      const recovery =
-        moduleType === kernelModuleType.signer &&
-        isAddressEqual(module, sliceWalletKernelAddresses.weightedSigner)
-      addPermission(
-        permissionId,
-        moduleType !== kernelModuleType.signer
-          ? undefined
-          : recovery
-            ? "recovery"
-            : isAddressEqual(module, sliceWalletKernelAddresses.webAuthnSigner)
-              ? "device"
-              : undefined
+      addPermission(permissionId)
+      if (
+        moduleType !== kernelModuleType.signer ||
+        !isAddressEqual(module, sliceWalletKernelAddresses.weightedSigner) ||
+        size(moduleData) <= 32
       )
-      if (!recovery || size(moduleData) <= 32) continue
+        continue
       // The guardians its install names. An install that names them in
       // another form still has its total weight, threshold and first
       // guardian read.
@@ -243,6 +251,31 @@ export const getSliceWalletAccountChangeScope = ({
       } catch {
         // Not the canonical guardian encoding.
       }
+    }
+  }
+  /** The owners a call on the root validator installs, adds or removes. */
+  const addRootCall = (data: Hex) => {
+    try {
+      const owned = decodeFunctionData({ abi: weightedValidatorAbi, data })
+      if (
+        owned.functionName === "addOwner" ||
+        owned.functionName === "removeOwner"
+      ) {
+        owners.add(owned.args[0].toLowerCase())
+        return
+      }
+    } catch {
+      // Not an owner change.
+    }
+    try {
+      const lifecycle = decodeFunctionData({
+        abi: kernelValidatorLifecycleAbi,
+        data
+      })
+      if (lifecycle.functionName === "onInstall")
+        addRootInstall(lifecycle.args[0])
+    } catch {
+      // Neither: nothing of the root's owners.
     }
   }
 
@@ -296,6 +329,12 @@ export const getSliceWalletAccountChangeScope = ({
         }
         continue
       }
+      if (
+        isAddressEqual(call.to, sliceWalletKernelAddresses.weightedValidator)
+      ) {
+        addRootCall(data)
+        continue
+      }
       if (!isAddressEqual(call.to, sliceWalletKernelAddresses.timelockPolicy))
         continue
       try {
@@ -323,24 +362,18 @@ export const getSliceWalletAccountChangeScope = ({
       addProposal({ callData, nonce, permissionId })
   }
 
-  const signedBy = (signer: "device" | "recovery") =>
-    [...permissions.entries()]
-      .filter(([, known]) => known === signer)
-      .map(([permissionId]) => permissionId)
-      .sort() as Hex[]
   const scope: SliceWalletAccountChangeScope = {
-    devicePermissionIds: signedBy("device"),
     guardians: [...guardians.entries()]
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
       .map(([, guardian]) => guardian),
     keys: [...keys].sort((left, right) =>
       left < right ? -1 : left > right ? 1 : 0
     ),
-    permissionIds: [...permissions.keys()].sort() as Hex[],
+    owners: [...owners].sort() as Address[],
+    permissionIds: [...permissions].sort() as Hex[],
     proposals: [...proposals.entries()]
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([, proposal]) => proposal),
-    recoveryPermissionIds: signedBy("recovery")
+      .map(([, proposal]) => proposal)
   }
   const reads = planStateRead(account, scope).length
   if (reads > sliceWalletAccountStateReadLimit)
@@ -359,10 +392,11 @@ type StateRead = {
     | { type: "installNonceFloor" }
     | { type: "root" }
     | { type: "rootValidation" }
-    | { type: "rootOwner" }
     | { type: "rootConfiguration" }
+    | { type: "rootInstallHash" }
+    | { type: "rootStorage" }
+    | { type: "rootOwner"; owner: Address }
     | { type: "validation"; permissionId: Hex }
-    | { type: "deviceKey"; permissionId: Hex }
     | { type: "timelock"; permissionId: Hex }
     | { type: "timelockEpoch"; permissionId: Hex }
     | { type: "module"; permissionId: Hex }
@@ -393,14 +427,9 @@ const planStateRead = (
   const {
     scopedCallPolicy,
     timelockPolicy,
-    webAuthnSigner,
     weightedSigner,
     weightedValidator
   } = sliceWalletKernelAddresses
-  const ids = (permissionIds: readonly Hex[]) =>
-    new Set(permissionIds.map((permissionId) => permissionId.toLowerCase()))
-  const recovery = ids(scope.recoveryPermissionIds)
-  const device = ids(scope.devicePermissionIds)
   const installNonceKeys = scope.installNonceKeys ?? []
   return [
     read(
@@ -419,17 +448,41 @@ const planStateRead = (
     ),
     read(
       weightedValidator,
-      { type: "rootOwner" },
-      { abi: weightedValidatorAbi, args: [account], functionName: "soleOwner" }
-    ),
-    read(
-      weightedValidator,
       { type: "rootConfiguration" },
       {
         abi: weightedValidatorAbi,
         args: [account],
         functionName: "configurationHash"
       }
+    ),
+    read(
+      weightedValidator,
+      { type: "rootInstallHash" },
+      {
+        abi: weightedValidatorAbi,
+        args: [account],
+        functionName: "installHash"
+      }
+    ),
+    read(
+      weightedValidator,
+      { type: "rootStorage" },
+      {
+        abi: weightedValidatorAbi,
+        args: [account],
+        functionName: "weightedStorage"
+      }
+    ),
+    ...scope.owners.map((owner) =>
+      read(
+        weightedValidator,
+        { owner, type: "rootOwner" },
+        {
+          abi: weightedValidatorAbi,
+          args: [owner, account],
+          functionName: "owners"
+        }
+      )
     ),
     ...scope.keys.map((key) =>
       read(
@@ -451,60 +504,36 @@ const planStateRead = (
             functionName: "validationInfo"
           }
         ),
-        // What its signer and policies keep. A recovery's signer is the
-        // guardians' and keeps no passkey; a device's policy is DevicePolicy,
-        // which keeps nothing. A permission no install here tells apart has
-        // both read.
-        ...(recovery.has(permissionId.toLowerCase())
-          ? []
-          : [
-              read(
-                webAuthnSigner,
-                { permissionId, type: "deviceKey" },
-                {
-                  abi: webAuthnSignerAbi,
-                  args,
-                  functionName: "webAuthnSignerStorage"
-                }
-              )
-            ]),
-        ...(device.has(permissionId.toLowerCase())
-          ? []
-          : [
-              read(
-                weightedSigner,
-                { type: "module", permissionId },
-                {
-                  abi: weightedSignerAbi,
-                  args,
-                  functionName: "weightedStorage"
-                }
-              ),
-              read(
-                timelockPolicy,
-                { permissionId, type: "timelock" },
-                { abi: timelockPolicyAbi, args, functionName: "timelockConfig" }
-              ),
-              read(
-                timelockPolicy,
-                { permissionId, type: "timelockEpoch" },
-                { abi: timelockPolicyAbi, args, functionName: "currentEpoch" }
-              ),
-              read(
-                timelockPolicy,
-                { type: "module", permissionId },
-                {
-                  abi: timelockPolicyAbi,
-                  args,
-                  functionName: "configuredEntryPoint"
-                }
-              ),
-              read(
-                scopedCallPolicy,
-                { type: "module", permissionId },
-                { abi: scopedCallPolicyAbi, args, functionName: "status" }
-              )
-            ])
+        // What a recovery's signer and policies keep.
+        read(
+          weightedSigner,
+          { type: "module", permissionId },
+          { abi: weightedSignerAbi, args, functionName: "weightedStorage" }
+        ),
+        read(
+          timelockPolicy,
+          { permissionId, type: "timelock" },
+          { abi: timelockPolicyAbi, args, functionName: "timelockConfig" }
+        ),
+        read(
+          timelockPolicy,
+          { permissionId, type: "timelockEpoch" },
+          { abi: timelockPolicyAbi, args, functionName: "currentEpoch" }
+        ),
+        read(
+          timelockPolicy,
+          { type: "module", permissionId },
+          {
+            abi: timelockPolicyAbi,
+            args,
+            functionName: "configuredEntryPoint"
+          }
+        ),
+        read(
+          scopedCallPolicy,
+          { type: "module", permissionId },
+          { abi: scopedCallPolicyAbi, args, functionName: "status" }
+        )
       ]
     }),
     ...scope.guardians.map(({ guardian, permissionId }) =>
@@ -568,14 +597,6 @@ const planStateRead = (
       { abi: iEntryPointAbi, args: [account], functionName: "balanceOf" }
     )
   ]
-}
-
-const toKey = (data: Hex): SliceWalletAccountStateKey | null => {
-  const [x, y] = decodeAbiParameters(
-    [{ type: "uint256" }, { type: "uint256" }],
-    data
-  )
-  return x === 0n && y === 0n ? null : { x, y }
 }
 
 /**
@@ -648,17 +669,16 @@ export const encodeSliceWalletAccountStateRead = ({
         []
       const permissions = new Map<
         string,
-        {
-          installed: boolean
-          policies: readonly Address[]
-          publicKey: SliceWalletAccountStateKey | null
-          signer: Address
-        }
+        { installed: boolean; policies: readonly Address[]; signer: Address }
       >()
-      const root: SliceWalletAccountState["root"] = {
-        configuration: zeroHash,
-        owner: null,
-        validationId: null
+      const root = {
+        configuration: zeroHash as Hex,
+        installHash: zeroHash as Hex,
+        owners: [] as Address[],
+        removed: [] as Address[],
+        threshold: 0,
+        totalWeight: 0,
+        validationId: null as Hex | null
       }
       /** Each permission's timelock, as read: installed, and its epoch. */
       const timelocks = new Map<
@@ -743,19 +763,20 @@ export const encodeSliceWalletAccountStateRead = ({
             case "root":
               if (deployed) root.validationId = slice(data, 0, 21)
               break
-            case "rootOwner":
-              root.owner = getSliceWalletRootSoleOwner(
-                decodeFunctionResult({
-                  abi: weightedValidatorAbi,
-                  args: [account],
-                  data,
-                  functionName: "soleOwner"
-                })
-              )
+            case "rootOwner": {
+              const [weight, , removed] = decodeFunctionResult({
+                abi: weightedValidatorAbi,
+                args: [kind.owner, account],
+                data,
+                functionName: "owners"
+              })
+              if (weight > 0) root.owners.push(getAddress(kind.owner))
+              if (removed) root.removed.push(getAddress(kind.owner))
               break
+            }
             case "rootConfiguration":
-              // Configuration, not authorization context: chains holding
-              // one hash share root approvals, and the digest says so.
+              // The root's state: chains that applied the same owner changes
+              // in the same order hold the same one, and the digest says so.
               root.configuration = decodeFunctionResult({
                 abi: weightedValidatorAbi,
                 args: [account],
@@ -763,6 +784,27 @@ export const encodeSliceWalletAccountStateRead = ({
                 functionName: "configurationHash"
               })
               break
+            case "rootInstallHash":
+              // What every approval binds: chains holding one install hash
+              // share root approvals.
+              root.installHash = decodeFunctionResult({
+                abi: weightedValidatorAbi,
+                args: [account],
+                data,
+                functionName: "installHash"
+              })
+              break
+            case "rootStorage": {
+              const [totalWeight, threshold] = decodeFunctionResult({
+                abi: weightedValidatorAbi,
+                args: [account],
+                data,
+                functionName: "weightedStorage"
+              })
+              root.threshold = threshold
+              root.totalWeight = totalWeight
+              break
+            }
             case "validation": {
               const info = deployed
                 ? decodeFunctionResult({
@@ -774,11 +816,7 @@ export const encodeSliceWalletAccountStateRead = ({
               permissions.set(kind.permissionId.toLowerCase(), {
                 installed: info?.installed ?? false,
                 policies: info?.policies ?? [],
-                publicKey:
-                  permissions.get(kind.permissionId.toLowerCase())?.publicKey ??
-                  null,
-                signer:
-                  info?.signer ?? "0x0000000000000000000000000000000000000000"
+                signer: info?.signer ?? zeroAddress
               })
               if (info !== null) {
                 // A reinstall can restore the same permission with another
@@ -811,13 +849,6 @@ export const encodeSliceWalletAccountStateRead = ({
                 })
               )
               continue
-            }
-            case "deviceKey": {
-              const permission = permissions.get(
-                kind.permissionId.toLowerCase()
-              )
-              if (permission !== undefined) permission.publicKey = toKey(data)
-              break
             }
             case "timelock":
               timelock(kind.permissionId).installed = decodeFunctionResult({
@@ -975,15 +1006,18 @@ export const getSliceWalletAccountStateWithoutCode = ({
     permissions: new Map(
       scope.permissionIds.map((permissionId) => [
         permissionId.toLowerCase(),
-        {
-          installed: false,
-          policies: [],
-          publicKey: null,
-          signer: zeroAddress
-        }
+        { installed: false, policies: [], signer: zeroAddress }
       ])
     ),
-    root: { configuration: zeroHash, owner: null, validationId: null }
+    root: {
+      configuration: zeroHash,
+      installHash: zeroHash,
+      owners: [],
+      removed: [],
+      threshold: 0,
+      totalWeight: 0,
+      validationId: null
+    }
   }
 }
 

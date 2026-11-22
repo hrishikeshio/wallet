@@ -32,8 +32,8 @@
         "defaultPath": "self-funded-or-request-paymaster",
         "sliceSponsorshipForExternalOrigins": false,
         "sponsoredSecurityOperations": [
-          "device-add",
-          "device-remove",
+          "passkey-add",
+          "passkey-remove",
           "recovery-cancel",
           "session-install"
         ]
@@ -74,8 +74,8 @@
         "defaultPath": "self-funded-or-request-paymaster",
         "sliceSponsorshipForExternalOrigins": false,
         "sponsoredSecurityOperations": [
-          "device-add",
-          "device-remove",
+          "passkey-add",
+          "passkey-remove",
           "recovery-cancel",
           "session-install"
         ]
@@ -116,8 +116,8 @@
         "defaultPath": "self-funded-or-request-paymaster",
         "sliceSponsorshipForExternalOrigins": false,
         "sponsoredSecurityOperations": [
-          "device-add",
-          "device-remove",
+          "passkey-add",
+          "passkey-remove",
           "recovery-cancel",
           "session-install"
         ]
@@ -158,8 +158,8 @@
         "defaultPath": "self-funded-or-request-paymaster",
         "sliceSponsorshipForExternalOrigins": false,
         "sponsoredSecurityOperations": [
-          "device-add",
-          "device-remove",
+          "passkey-add",
+          "passkey-remove",
           "recovery-cancel",
           "session-install"
         ]

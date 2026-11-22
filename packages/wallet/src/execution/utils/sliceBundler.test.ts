@@ -176,7 +176,7 @@ const encodeInstallPermission = () =>
       [
         {
           internalData: "0x12345678",
-          module: sliceWalletKernelAddresses.devicePolicy,
+          module: sliceWalletKernelAddresses.timelockPolicy,
           moduleData: "0x",
           moduleType: 5n
         },

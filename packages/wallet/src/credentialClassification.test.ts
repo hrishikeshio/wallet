@@ -48,24 +48,15 @@ const otherOwner = getSliceWalletP256SignerId(
   `0x04${"00".repeat(31)}03${"00".repeat(31)}04`
 )
 
-/** A root's owners and weights, as WeightedValidator lists them. */
-type Root = readonly { owner: Address; weight: number }[]
+/** The owners a chain's root holds, by owner id. */
+type Root = readonly Address[]
 
 /** A root another passkey holds alone. */
-const otherRoot: Root = [{ owner: otherOwner, weight: 1 }]
+const otherRoot: Root = [otherOwner]
 /** The same, held by the classified passkey. */
-const ownRoot: Root = [{ owner: ownOwner, weight: 1 }]
-/** The classified passkey alone, carrying more weight. */
-const heavyOwnRoot: Root = [{ owner: ownOwner, weight: 2 }]
-/** A root two owners hold, the passkey first. */
-const sharedRoot: Root = [
-  { owner: ownOwner, weight: 1 },
-  { owner: otherOwner, weight: 1 }
-]
-
-/** WeightedValidator's `soleOwner`: the only owner listed, whatever its weight. */
-const soleOwnerOf = (root: Root) =>
-  root.length === 1 ? (root[0]?.owner ?? zeroAddress) : zeroAddress
+const ownRoot: Root = [ownOwner]
+/** A root two owners hold, the classified passkey among them. */
+const sharedRoot: Root = [otherOwner, ownOwner]
 
 /** Kernel's `root()` where WeightedValidator is the root. */
 const weightedRootValidation = getKernelValidatorValidationId(
@@ -78,13 +69,11 @@ const weightedRootValidation = getKernelValidatorValidationId(
 const fixture = ({
   chainId = base.id,
   deployed = true,
-  device = false,
   root = otherRoot,
   validation = weightedRootValidation
 }: {
   chainId?: number
   deployed?: boolean | "unavailable"
-  device?: boolean | "unavailable"
   root?: Root | "unavailable"
   validation?: Hex
 } = {}) => {
@@ -105,10 +94,13 @@ const fixture = ({
     multicall: async ({
       contracts
     }: {
-      contracts: readonly { functionName: string }[]
+      contracts: readonly {
+        args?: readonly (Address | Hex)[]
+        functionName: string
+      }[]
     }) => {
       batches.push(contracts.map(({ functionName }) => functionName))
-      return contracts.map(({ functionName }) => {
+      return contracts.map(({ args, functionName }) => {
         // Kernel's root validation: an account without code answers
         // nothing, which viem fails to decode.
         if (functionName === "root")
@@ -123,55 +115,41 @@ const fixture = ({
                   ),
                   status: "failure" as const
                 }
-        const result =
-          functionName !== "soleOwner"
-            ? device
-            : root === "unavailable"
-              ? root
-              : soleOwnerOf(root)
-        return result === "unavailable"
-          ? failure
-          : { result, status: "success" as const }
+        if (root === "unavailable") return failure
+        // WeightedValidator's `owners(owner, account)`: weight, next, removed.
+        const [owner] = args ?? []
+        const held = root.some((id) => id === owner)
+        return {
+          result: [held ? 1 : 0, zeroAddress, false] as const,
+          status: "success" as const
+        }
       })
     }
   }))
   return { batches, client }
 }
 
-describe("passkey classification follows the roles a chain holds", () => {
-  test.each(["initial", "sub_account", "existing_account"] as const)(
-    "classifies a former %s main passkey installed as a device as active",
+describe("passkey classification follows the owners a chain holds", () => {
+  test.each(["initial", "device", "sub_account", "existing_account"] as const)(
+    "classifies an owner of the root as active whatever its %s registration",
     async (kind) => {
-      const { batches, client } = fixture({ device: true })
-      const row = credential(kind)
-      expect(
-        await classifySliceWalletCredentialRows({
-          chainId: base.id,
-          client,
-          rows: [row]
-        })
-      ).toEqual([{ credential: row, status: "active" }])
-      expect(batches).toEqual([["root", "soleOwner", "isModuleInstalled"]])
+      for (const root of [ownRoot, sharedRoot]) {
+        const { batches, client } = fixture({ root })
+        const row = credential(kind)
+        expect(
+          await classifySliceWalletCredentialRows({
+            chainId: base.id,
+            client,
+            rows: [row]
+          })
+        ).toEqual([{ credential: row, status: "active" }])
+        expect(batches).toEqual([["root", "owners"]])
+      }
     }
   )
 
   test.each(["initial", "device", "sub_account", "existing_account"] as const)(
-    "classifies the current root as active regardless of its %s registration",
-    async (kind) => {
-      const { client } = fixture({ root: ownRoot })
-      const row = credential(kind)
-      expect(
-        await classifySliceWalletCredentialRows({
-          chainId: base.id,
-          client,
-          rows: [row]
-        })
-      ).toEqual([{ credential: row, status: "active" }])
-    }
-  )
-
-  test.each(["initial", "device", "sub_account", "existing_account"] as const)(
-    "classifies an unheld %s passkey as inactive without deriving authority from registration",
+    "classifies a %s passkey the root doesn't hold as inactive, deriving no authority from registration",
     async (kind) => {
       const { client } = fixture()
       const row = credential(kind)
@@ -187,14 +165,9 @@ describe("passkey classification follows the roles a chain holds", () => {
 
   test("takes WeightedValidator's owners for the root only while it is Kernel's root", async () => {
     const row = credential("initial")
-    for (const [root, device, status] of [
-      [ownRoot, false, "inactive"],
-      [ownRoot, "unavailable", "unavailable"],
-      // Its storage is not needed to tell the passkey holds no root.
-      ["unavailable", false, "inactive"]
-    ] as const) {
+    // Its storage is not needed to tell the passkey holds no root.
+    for (const root of [ownRoot, "unavailable"] as const) {
       const { client } = fixture({
-        device,
         root,
         validation: getKernelValidatorValidationId(`0x${"ab".repeat(20)}`)
       })
@@ -204,12 +177,12 @@ describe("passkey classification follows the roles a chain holds", () => {
           client,
           rows: [row]
         })
-      ).toEqual([{ credential: row, status }])
+      ).toEqual([{ credential: row, status: "inactive" }])
     }
   })
 
-  test("classifies the root's only owner as active whatever its weight", async () => {
-    const { client } = fixture({ root: heavyOwnRoot })
+  test("does not confuse a failed read of the owners with absence", async () => {
+    const { client } = fixture({ root: "unavailable" })
     const row = credential("initial")
     expect(
       await classifySliceWalletCredentialRows({
@@ -217,19 +190,7 @@ describe("passkey classification follows the roles a chain holds", () => {
         client,
         rows: [row]
       })
-    ).toEqual([{ credential: row, status: "active" }])
-  })
-
-  test("classifies a passkey first among several root owners as inactive", async () => {
-    const { client } = fixture({ root: sharedRoot })
-    const row = credential("initial")
-    expect(
-      await classifySliceWalletCredentialRows({
-        chainId: base.id,
-        client,
-        rows: [row]
-      })
-    ).toEqual([{ credential: row, status: "inactive" }])
+    ).toEqual([{ credential: row, status: "unavailable" }])
   })
 
   test("takes an account without code from the row's creation", async () => {
@@ -363,8 +324,8 @@ describe("passkey classification follows the roles a chain holds", () => {
     expect(batches).toEqual([])
   })
 
-  test("reads both roles of every passkey in one tolerant batch", async () => {
-    const { batches, client } = fixture({ device: true })
+  test("reads every passkey's owner slot in one tolerant batch", async () => {
+    const { batches, client } = fixture({ root: ownRoot })
     const rows = [credential("initial"), credential("existing_account")]
     expect(
       await classifySliceWalletCredentialRows({
@@ -373,53 +334,8 @@ describe("passkey classification follows the roles a chain holds", () => {
         rows
       })
     ).toEqual(rows.map((credential) => ({ credential, status: "active" })))
-    expect(batches).toEqual([
-      [
-        "root",
-        "soleOwner",
-        "isModuleInstalled",
-        "root",
-        "soleOwner",
-        "isModuleInstalled"
-      ]
-    ])
+    expect(batches).toEqual([["root", "owners", "root", "owners"]])
   })
-
-  test.each([
-    [
-      "a held device with an unreadable root",
-      { root: "unavailable", device: true },
-      "active"
-    ],
-    [
-      "the current root with an unreadable device",
-      { root: ownRoot, device: "unavailable" },
-      "active"
-    ],
-    [
-      "an unreadable root and absent device",
-      { root: "unavailable", device: false },
-      "unavailable"
-    ],
-    [
-      "a replaced root and unreadable device",
-      { root: otherRoot, device: "unavailable" },
-      "unavailable"
-    ]
-  ] as const)(
-    "does not confuse failed reads with absence: %s",
-    async (_label, state, expected) => {
-      const { client } = fixture(state)
-      const row = credential("initial")
-      expect(
-        await classifySliceWalletCredentialRows({
-          chainId: base.id,
-          client,
-          rows: [row]
-        })
-      ).toEqual([{ credential: row, status: expected }])
-    }
-  )
 })
 
 describe("a credential row's status from what the chain holds of its account", () => {
@@ -433,28 +349,13 @@ describe("a credential row's status from what the chain holds of its account", (
       read
     })
 
-  test("is active where the passkey holds the root alone or is a device, whatever its registration", async () => {
-    expect(
-      await classify("device", {
-        deployed: true,
-        deviceInstalled: false,
-        rootOwner: ownOwner
-      })
-    ).toBe("active")
-    expect(
-      await classify("initial", {
-        deployed: true,
-        deviceInstalled: true,
-        rootOwner: otherOwner
-      })
-    ).toBe("active")
-    expect(
-      await classify("initial", {
-        deployed: true,
-        deviceInstalled: false,
-        rootOwner: null
-      })
-    ).toBe("inactive")
+  test("is active where the passkey is an owner of the root, whatever its registration", async () => {
+    expect(await classify("device", { deployed: true, owner: true })).toBe(
+      "active"
+    )
+    expect(await classify("initial", { deployed: true, owner: false })).toBe(
+      "inactive"
+    )
   })
 
   test("takes an account without code from the row's creation, and leaves an unread one unavailable", async () => {

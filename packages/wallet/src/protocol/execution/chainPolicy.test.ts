@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { UserOperation } from "viem/account-abstraction"
+import { getSliceWalletChainPolicy } from "../chains"
 import {
   isSupportedSliceWalletChainId,
   validateSliceWalletExecutionGasPolicy
@@ -21,26 +22,27 @@ const validUserOperation: UserOperation<"0.9"> = {
 
 describe("Slice wallet chain policy", () => {
   test("admits only provisioned wallet chains", () => {
-    expect(isSupportedSliceWalletChainId(1)).toBe(true)
-    expect(isSupportedSliceWalletChainId(10)).toBe(true)
-    expect(isSupportedSliceWalletChainId(8453)).toBe(true)
-    expect(isSupportedSliceWalletChainId(42_161)).toBe(true)
+    // A production chain is, once its manifest admits it: the root
+    // validator the SDK installs is deployed there.
+    for (const chainId of [1, 10, 8453, 42_161])
+      expect(isSupportedSliceWalletChainId(chainId)).toBe(
+        getSliceWalletChainPolicy(chainId).admitted
+      )
     expect(isSupportedSliceWalletChainId(31_337)).toBe(true)
     expect(isSupportedSliceWalletChainId(31_338)).toBe(false)
     expect(isSupportedSliceWalletChainId(137)).toBe(false)
     expect(isSupportedSliceWalletChainId(Number.NaN)).toBe(false)
   })
 
-  test("accepts a Base checkout operation within absolute and relative caps", () => {
+  test("accepts a checkout operation within Base's absolute and relative caps", () => {
     // The development chain carries Base's caps.
-    for (const chainId of [8453, 31_337])
-      expect(
-        validateSliceWalletExecutionGasPolicy({
-          baseFeePerGas: 1_000_000_000n,
-          chainId,
-          userOperation: validUserOperation
-        })
-      ).toBeNull()
+    expect(
+      validateSliceWalletExecutionGasPolicy({
+        baseFeePerGas: 1_000_000_000n,
+        chainId: 31_337,
+        userOperation: validUserOperation
+      })
+    ).toBeNull()
   })
 
   test.each([

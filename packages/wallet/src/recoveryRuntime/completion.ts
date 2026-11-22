@@ -1,4 +1,5 @@
 import type { Address, Hex } from "viem"
+import { getSliceWalletP256SignerId } from "../protocol/p256Server"
 import { isSliceWalletRootOwner } from "../protocol/weightedRoot"
 import type {
   SliceWalletRecoverySession,
@@ -18,23 +19,32 @@ const selectedAccount = (
   )
 
 /**
- * Whether the given passkey holds the account's root alone on every chain
- * `readRoots` reads.
+ * What reads the account's root on every chain a recovery ran on, asking
+ * which of `owners` (owner ids) each holds: null for a chain with no root
+ * of WeightedValidator's.
+ */
+type SliceWalletRecoveryRootsRead = (
+  owners: readonly Address[]
+) => Promise<readonly ({ owners: readonly Address[] } | null)[]>
+
+/**
+ * Whether the given passkey is an owner of the account's root on every
+ * chain `readRoots` reads.
  */
 export const verifySliceWalletRecoveredRoot = async ({
   publicKey,
   readRoots
 }: {
   publicKey: Hex
-  readRoots: () => Promise<readonly ({ owner: Address | null } | null)[]>
+  readRoots: SliceWalletRecoveryRootsRead
 }) => {
-  const roots = await readRoots()
+  const roots = await readRoots([getSliceWalletP256SignerId(publicKey)])
   return (
     roots.length > 0 &&
     roots.every(
       (root) =>
         root !== null &&
-        isSliceWalletRootOwner({ owner: root.owner, publicKey })
+        isSliceWalletRootOwner({ owners: root.owners, publicKey })
     )
   )
 }
@@ -93,7 +103,7 @@ export const readSliceWalletRecoveryCompletion = async ({
   accountIndex: number
   invalidatedEpoch?: number
   readAuthorizationEpoch: () => Promise<number>
-  readRoots: () => Promise<readonly ({ owner: Address | null } | null)[]>
+  readRoots: SliceWalletRecoveryRootsRead
   session: SliceWalletRecoverySession | null
 }) => {
   const checkpoint = selectedAccount(session, account, accountIndex)

@@ -1,30 +1,27 @@
 export * from "./account"
 export {
-  buildSliceWalletAccountTargetCalls,
-  buildSliceWalletDeviceRemovalSteps,
-  canSliceWalletAccountTargetRootBeSet,
-  getSliceWalletAccountTargetAuthority,
   getSliceWalletAccountTargetMarkers,
-  getSliceWalletAccountTargetRootStanding,
+  getSliceWalletAccountTargetRoot,
   getSliceWalletAccountTargetScope,
   getSliceWalletAccountTargetSettings,
   holdsSliceWalletAccountTarget,
+  isSliceWalletAccountTargetOwner,
   resolveSliceWalletAccountTargetAction,
   resolveSliceWalletAccountTargetOnChain,
   selectSliceWalletAccountTargetRemoved
 } from "./accountTarget"
+export {
+  applySliceWalletAccountTargetChange,
+  buildSliceWalletAccountChangeCopyCalls,
+  buildSliceWalletAccountTargetCalls,
+  getSliceWalletAccountTargetChangeCalls
+} from "./accountTargetCalls"
 export { assertSliceWalletPreparedCheckout } from "./checkoutValidation"
 export { createSliceWalletCosignedSigner } from "./cosignedSigning"
 export {
   classifySliceWalletCredentialRow,
-  classifySliceWalletCredentialRows,
-  isSliceWalletDevicePermissionActive
+  classifySliceWalletCredentialRows
 } from "./credentialClassification"
-export {
-  parseSliceWalletDeviceApproval,
-  verifySliceWalletDeviceApproval
-} from "./deviceApproval"
-export { isSliceWalletDevicePermissionIdAvailable } from "./deviceValidator"
 export { assertSliceWalletExecutionSafety } from "./executionSafety"
 export { encodeKernelCalls } from "./kernel/execution"
 export {
@@ -52,8 +49,12 @@ export {
   readSliceWalletAccountTargetMarkers,
   sliceWalletAccountTargetVersionKey
 } from "./protocol/accountTargetMarkers"
-export { getSliceWalletDevicePermissionId } from "./protocol/devicePermission"
 export { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
+export {
+  getSliceWalletAccountChangeCopyNonce,
+  sliceWalletChainRotationNonceKey,
+  sliceWalletReplayableRotationNonceKey
+} from "./protocol/rotationNonce"
 export * from "./protocol/server"
 export type {
   SliceWalletAccountTarget,
@@ -64,10 +65,13 @@ export type {
   SliceWalletAccountTargetRemoved,
   SliceWalletAccountTargetRow
 } from "./protocol/types/accountTarget"
-export type {
-  SliceWalletAccountSignature,
-  SliceWalletDeviceSignInProof
-} from "./protocol/types/device"
+export {
+  encodeSliceWalletRootOperationsSignature,
+  getSliceWalletRootOperationsApprovalHash,
+  getSliceWalletRootOperationsRoot,
+  getSliceWalletRootOperationsTree,
+  readSliceWalletRootOperationsSignature
+} from "./protocol/weightedOperations"
 export { createSliceWalletAccountBundler } from "./provider/accountBundler"
 export { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 export { isSliceWalletRecoveryAuthorityActive } from "./recoveryAuthority"
@@ -93,10 +97,17 @@ export {
   encodeSliceWalletHandleOps,
   getSliceWalletRelayL1Gas,
   getSliceWalletRelayOperationBatchGas,
+  getSliceWalletRelayOperationHash,
   getSliceWalletRelayOperationSize,
   getSliceWalletRelayWorth,
   readSliceWalletUserOperationEvents
 } from "./relay/batch"
+export {
+  isSliceWalletRelayChangeNonce,
+  isSliceWalletRelayCopyNonce,
+  readSliceWalletRelayChangeOperation,
+  readSliceWalletRelayCopyOperation
+} from "./relay/changeOperation"
 export {
   chargesSliceWalletRelayL1Gas,
   readSliceWalletRelayDataFee,
@@ -123,18 +134,13 @@ export {
   toSliceWalletRelayClient
 } from "./relay/node"
 export {
-  getSliceWalletRelayStoredOperation,
+  getSliceWalletRelayStoredCopies,
   getSliceWalletRelayStoredStops,
-  isSliceWalletRelayChangeNonce,
   parseSliceWalletRelayOperation,
-  readSliceWalletRelayOperation,
-  readSliceWalletRelayTargetOperation
+  readSliceWalletRelayOperation
 } from "./relay/operation"
-export { parseSliceWalletRelayPasskey } from "./relay/passkey"
 export {
-  getSliceWalletRelayCreation,
   getSliceWalletRelayOperationFor,
-  getSliceWalletRelayScope,
   listSliceWalletRelaySteps,
   planSliceWalletRelay
 } from "./relay/plan"
@@ -142,6 +148,11 @@ export {
   getSliceWalletRelayOperationGas,
   getSliceWalletRelayQuote
 } from "./relay/quote"
+export {
+  getSliceWalletRelayCreation,
+  getSliceWalletRelayScope,
+  holdsSliceWalletRelayTarget
+} from "./relay/scope"
 export {
   showsSliceWalletRelayEffect,
   simulateSliceWalletRelay
@@ -155,6 +166,12 @@ export {
   getSliceWalletRelayGasLimit
 } from "./relay/transactions"
 export * from "./rootValidator"
+export {
+  getSliceWalletAccountChangeApproval,
+  getSliceWalletAccountChangeProof,
+  prepareSliceWalletAccountChange,
+  signSliceWalletAccountChange
+} from "./rotation/change"
 export { getSliceWalletAccountChangeGas } from "./rotation/estimate"
 export {
   assertSliceWalletReplayableUserOperation,
@@ -189,16 +206,13 @@ export type {
 } from "./types/account"
 export type {
   SliceWalletAccountTargetAction,
-  SliceWalletAccountTargetAuthority,
   SliceWalletAccountTargetCalls,
   SliceWalletAccountTargetChain,
+  SliceWalletAccountTargetChange,
   SliceWalletAccountTargetCreation,
-  SliceWalletAccountTargetMarkers,
-  SliceWalletAccountTargetPasskey,
-  SliceWalletAccountTargetRootStanding
+  SliceWalletAccountTargetMarkers
 } from "./types/accountTarget"
 export type { SliceWalletCheckoutUpkeep } from "./types/checkoutPayment"
-export type { SliceWalletDeviceApproval } from "./types/device"
 export type {
   CreateSliceWalletPermissionAccountParameters,
   SliceWalletCheckoutCoSignerClient,
@@ -229,7 +243,6 @@ export type {
   SliceWalletRelayOperationRequest,
   SliceWalletRelayOperationSource,
   SliceWalletRelayPasskey,
-  SliceWalletRelayPasskeyRefusal,
   SliceWalletRelayPlan,
   SliceWalletRelayQueued,
   SliceWalletRelayQuote,
@@ -240,7 +253,11 @@ export type {
   SliceWalletUserOperationEvent
 } from "./types/relay"
 export type {
+  SliceWalletAccountChangeChain,
+  SliceWalletAccountChangeOperation,
+  SliceWalletAccountChangeProofed,
   SliceWalletAccountChangeScope,
+  SliceWalletAccountChangeSkip,
   SliceWalletAccountState
 } from "./types/rotation"
 export type { SliceWalletRpcValue } from "./types/rpc"

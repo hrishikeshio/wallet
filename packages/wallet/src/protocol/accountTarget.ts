@@ -1,6 +1,5 @@
 import {
   type Address,
-  decodeAbiParameters,
   encodeAbiParameters,
   getAddress,
   type Hex,
@@ -19,23 +18,15 @@ import {
   getSliceWalletAccountTargetKey,
   readSliceWalletAccountTargetMarkers
 } from "./accountTargetMarkers"
-import { verifySliceWalletWebAuthnAssertion } from "./authorization"
 import { sliceWalletKernelAddresses } from "./constants"
-import { getSliceWalletDevicePermissionId } from "./devicePermission"
-import { parseSliceWalletDeviceEnablingUserOperation } from "./execution/utils/sliceDeviceEnablingOperation"
 import {
   kernelEntryPoint,
   kernelValidationMode,
   kernelValidationType
 } from "./kernel/constants"
-import {
-  decodeKernelNonce,
-  getKernelPermissionNonceKey,
-  getKernelReplayableRootNonceKey,
-  getKernelRootNonceKey,
-  splitKernelNonce
-} from "./kernel/nonce"
+import { decodeKernelNonce } from "./kernel/nonce"
 import { getKernelChainAgnosticUserOperationHash } from "./kernel/userOperationHash"
+import { getSliceWalletP256SignerId } from "./p256Server"
 import {
   getSliceWalletRecoveryPermissionGeneration,
   parseSliceWalletRecoveryGuardians
@@ -50,11 +41,19 @@ import type {
   SliceWalletAccountTargetUserOperation
 } from "./types/accountTarget"
 import {
+  getSliceWalletRootOperationsApprovalHash,
+  getSliceWalletRootOperationsRoot,
+  readSliceWalletRootOperationsSignature
+} from "./weightedOperations"
+import {
   getSliceWalletRootOperationApprovalHash,
   verifySliceWalletPasskeyApproval
 } from "./weightedRoot"
 
-/** The most removed device passkeys a target lists. */
+/** The most passkeys a target names as the root's owners. */
+export const sliceWalletAccountTargetOwnerLimit = 16
+
+/** The most removed passkeys a target lists. */
 export const sliceWalletAccountTargetRemovedLimit = 16
 
 /** What a target's hash starts with: the encoding's name and version. */
@@ -62,8 +61,8 @@ const targetHashTag = "slice-id-account-target-v1"
 
 /**
  * The most bytes each part of a proof's operation holds. A batch of ten
- * calls, an enable envelope and an account's creation are each a few
- * kilobytes at their widest.
+ * calls and an account's creation are each a few kilobytes at their widest,
+ * and a signature's proof adds 32 bytes for each level of its tree.
  */
 const maximumCallDataSize = 32_768
 const maximumSignatureSize = 8_192
@@ -174,12 +173,16 @@ const readList = (value: unknown, limit: number, name: string) => {
   return value as readonly unknown[]
 }
 
+const ownerIdOf = ({ publicKey }: { publicKey: Hex }) =>
+  hexToBigInt(getSliceWalletP256SignerId(publicKey))
+
 /**
  * A target read from JSON, in its canonical form, with every bound checked.
  * It throws on anything else: another key anywhere, a version that is not
- * an integer from 1, a root that is not a passkey, a recovery whose id is
- * no setup of its guardians, more than 16 removed passkeys, a removal dated
- * after the target, or the same passkey listed twice.
+ * an integer from 1, no owner or more than 16, an owner that is not a
+ * passkey, a recovery whose id is no setup of its guardians, more than 16
+ * removed passkeys, a removal dated after the target, the same passkey
+ * listed twice, or one both an owner and removed.
  *
  * It says the target is well formed, not that anyone signed it:
  * `verifySliceWalletAccountTargetProof` does.
@@ -189,18 +192,33 @@ export const parseSliceWalletAccountTarget = (
 ): SliceWalletAccountTarget => {
   const record = readRecord(
     value,
-    ["account", "recovery", "removed", "root", "rootSalt", "version"],
+    ["account", "owners", "recovery", "removed", "version"],
     "A target"
   )
   const { version } = record
   if (typeof version !== "number")
     throw new Error("A target's version is not a number.")
   assertSliceWalletAccountTargetVersion(version)
-  const rootRecord = readRecord(
-    record.root,
-    ["credentialIdHash", "publicKey"],
-    "A target's root"
+  const ownerList = readList(
+    record.owners,
+    sliceWalletAccountTargetOwnerLimit,
+    "A target's owners"
   )
+  if (ownerList.length === 0) throw new Error("A target names an owner.")
+  const owners = ownerList
+    .map((entry) => {
+      const owner = readRecord(
+        entry,
+        ["credentialIdHash", "publicKey"],
+        "A target's owner"
+      )
+      return readPasskey(
+        owner.credentialIdHash,
+        owner.publicKey,
+        "A target's owner"
+      )
+    })
+    .sort((left, right) => compare(ownerIdOf(left), ownerIdOf(right)))
   const recovery =
     record.recovery === null ? null : readRecovery(record.recovery)
 
@@ -212,7 +230,7 @@ export const parseSliceWalletAccountTarget = (
     .map((entry): SliceWalletAccountTargetRemoved => {
       const removal = readRecord(
         entry,
-        ["credentialIdHash", "version"],
+        ["credentialIdHash", "publicKey", "version"],
         "A removed passkey"
       )
       const { version: removedAt } = removal
@@ -222,10 +240,10 @@ export const parseSliceWalletAccountTarget = (
       if (removedAt > version)
         throw new Error("A passkey is removed by a later target.")
       return {
-        credentialIdHash: readHex(
+        ...readPasskey(
           removal.credentialIdHash,
-          32,
-          "A removed passkey's credential"
+          removal.publicKey,
+          "A removed passkey"
         ),
         version: removedAt
       }
@@ -236,24 +254,20 @@ export const parseSliceWalletAccountTarget = (
         hexToBigInt(right.credentialIdHash)
       )
     )
+  const passkeys = [...owners, ...removed]
   if (
-    removed.some(({ credentialIdHash }, index) => {
-      const previous = removed[index - 1]
-      return previous?.credentialIdHash === credentialIdHash
-    })
+    new Set(passkeys.map(({ credentialIdHash }) => credentialIdHash)).size !==
+      passkeys.length ||
+    new Set(passkeys.map((passkey) => ownerIdOf(passkey))).size !==
+      passkeys.length
   )
-    throw new Error("A target removes the same passkey twice.")
+    throw new Error("A target names the same passkey twice.")
 
   return {
     account: readAddress(record.account, "A target's account"),
+    owners,
     recovery,
     removed,
-    root: readPasskey(
-      rootRecord.credentialIdHash,
-      rootRecord.publicKey,
-      "A target's root"
-    ),
-    rootSalt: readHex(record.rootSalt, 32, "A target's root salt"),
     version
   }
 }
@@ -279,24 +293,37 @@ const hashOf = (
  *     string  "slice-id-account-target-v1",
  *     address account,
  *     uint64  version,
- *     bytes32 root.credentialIdHash,
- *     bytes   root.publicKey,
- *     bytes32 rootSalt,
+ *     bytes32 ownersHash,
  *     bytes32 recoveryHash,
  *     bytes32 removedHash))
  *
+ * - `ownersHash`: `keccak256(abi.encode((bytes32 credentialIdHash, bytes
+ *   publicKey)[]))`, in ascending owner id.
  * - `recoveryHash`: 32 zero bytes for no recovery, else
  *   `keccak256(abi.encode(bytes4 permissionId, address[] guardians,
  *   uint24[] weights, uint24 threshold))`, the guardians in ascending
  *   address order.
- * - `removedHash`: `keccak256(abi.encode((bytes32 credentialIdHash, uint64
- *   version)[]))`, in ascending `credentialIdHash`.
+ * - `removedHash`: `keccak256(abi.encode((bytes32 credentialIdHash, bytes
+ *   publicKey, uint64 version)[]))`, in ascending `credentialIdHash`.
  */
 export const hashSliceWalletAccountTarget = (
   target: SliceWalletAccountTarget
 ) => {
-  const { account, recovery, removed, root, rootSalt, version } =
+  const { account, owners, recovery, removed, version } =
     parseSliceWalletAccountTarget(target)
+  const passkeyComponents = [
+    { name: "credentialIdHash", type: "bytes32" },
+    { name: "publicKey", type: "bytes" }
+  ] as const
+  const ownersHash = hashOf(
+    [{ components: passkeyComponents, type: "tuple[]" }],
+    [
+      owners.map(({ credentialIdHash, publicKey }) => ({
+        credentialIdHash,
+        publicKey
+      }))
+    ]
+  )
   const recoveryHash =
     recovery === null
       ? zeroHash
@@ -317,10 +344,7 @@ export const hashSliceWalletAccountTarget = (
   const removedHash = hashOf(
     [
       {
-        components: [
-          { name: "credentialIdHash", type: "bytes32" },
-          { name: "version", type: "uint64" }
-        ],
+        components: [...passkeyComponents, { name: "version", type: "uint64" }],
         type: "tuple[]"
       }
     ],
@@ -332,8 +356,6 @@ export const hashSliceWalletAccountTarget = (
       { type: "address" },
       { type: "uint64" },
       { type: "bytes32" },
-      { type: "bytes" },
-      { type: "bytes32" },
       { type: "bytes32" },
       { type: "bytes32" }
     ],
@@ -341,9 +363,7 @@ export const hashSliceWalletAccountTarget = (
       targetHashTag,
       account,
       BigInt(version),
-      root.credentialIdHash,
-      root.publicKey,
-      rootSalt,
+      ownersHash,
       recoveryHash,
       removedHash
     ]
@@ -384,38 +404,24 @@ const readData = (value: unknown, maximum: number, name: string) => {
   return data
 }
 
-/** A signer as a proof's JSON carries it: a root's with its configuration. */
-const wireSigner = (
-  signer: SliceWalletAccountTargetSigner
-):
-  | {
-      configuration: Hex
-      credentialIdHash: Hex
-      kind: "root"
-      publicKey: Hex
-    }
-  | { credentialIdHash: Hex; kind: "device"; publicKey: Hex } =>
-  signer.kind === "root"
-    ? {
-        configuration: signer.configuration,
-        credentialIdHash: signer.credentialIdHash,
-        kind: signer.kind,
-        publicKey: signer.publicKey
-      }
-    : {
-        credentialIdHash: signer.credentialIdHash,
-        kind: signer.kind,
-        publicKey: signer.publicKey
-      }
+/** A signer as a proof's JSON carries it. */
+const wireSigner = ({
+  credentialIdHash,
+  installHash,
+  publicKey
+}: SliceWalletAccountTargetSigner): SliceWalletAccountTargetSigner => ({
+  credentialIdHash,
+  installHash,
+  publicKey
+})
 
 /**
  * A target's proof read from JSON, its fields and bounds checked. It is
  * exactly `{ chainId, signer, userOperation }`:
  *
  * - `chainId`: a chain's id, or null for a replayable operation;
- * - `signer`: `{ credentialIdHash, publicKey, kind }`, `kind` being `root`
- *   or `device`, and a root's `configuration`, the configuration hash its
- *   approval was signed under;
+ * - `signer`: `{ credentialIdHash, installHash, publicKey }`, the passkey
+ *   and the root's install hash its approval was signed under;
  * - `userOperation`: `sender`, `callData`, `signature` and, as hex
  *   quantities, `nonce`, `callGasLimit`, `verificationGasLimit`,
  *   `preVerificationGas`, `maxFeePerGas` and `maxPriorityFeePerGas`. A
@@ -444,35 +450,23 @@ export const parseSliceWalletAccountTargetProof = (
       chainId < 1)
   )
     throw new Error("A target proof's chain is a chain id or null.")
-  const kind = isRecord(record.signer) ? record.signer.kind : undefined
-  if (kind !== "device" && kind !== "root")
-    throw new Error("A target proof's signer is a root or a device.")
-  // A root's approval signs under the configuration it names; a device's
-  // names none.
   const signerRecord = readRecord(
     record.signer,
-    kind === "root"
-      ? ["configuration", "credentialIdHash", "kind", "publicKey"]
-      : ["credentialIdHash", "kind", "publicKey"],
+    ["credentialIdHash", "installHash", "publicKey"],
     "A target proof's signer"
   )
-  const passkey = readPasskey(
-    signerRecord.credentialIdHash,
-    signerRecord.publicKey,
-    "A target proof's signer"
-  )
-  const signer: SliceWalletAccountTargetSigner =
-    kind === "root"
-      ? {
-          ...passkey,
-          configuration: readHex(
-            signerRecord.configuration,
-            32,
-            "A target proof's configuration"
-          ),
-          kind
-        }
-      : { ...passkey, kind }
+  const signer: SliceWalletAccountTargetSigner = {
+    ...readPasskey(
+      signerRecord.credentialIdHash,
+      signerRecord.publicKey,
+      "A target proof's signer"
+    ),
+    installHash: readHex(
+      signerRecord.installHash,
+      32,
+      "A target proof's install hash"
+    )
+  }
 
   if (!isRecord(record.userOperation))
     throw new Error("A target proof's operation is not an object.")
@@ -588,15 +582,14 @@ const unprovableOperationFields = [
 
 /**
  * A target's proof, from one signed operation of the change that set it:
- * the fields its hash covers and its signature, with who signed it. For a
- * change signed for several groups of chains, any one of its operations
- * proves the same; store one.
+ * the fields its hash covers and its signature, with who signed it. Every
+ * operation of a change (each chain's own, and its catch-up copy) proves
+ * the same; store one.
  *
  * `chainId` is null for an operation signed in Kernel's replayable mode,
- * and the operation's chain otherwise (a device's enabling operation, with
- * its deployment and paymaster where it has them). It throws for an
- * operation a proof cannot carry. It checks no signature:
- * `verifySliceWalletAccountTargetProof` does.
+ * and the operation's chain otherwise (with its deployment and paymaster
+ * where it has them). It throws for an operation a proof cannot carry. It
+ * checks no signature: `verifySliceWalletAccountTargetProof` does.
  */
 export const buildSliceWalletAccountTargetProof = ({
   chainId,
@@ -644,82 +637,39 @@ export const buildSliceWalletAccountTargetProof = ({
   })
 }
 
-const signaturesAbiParameters = [
-  { name: "signatures", type: "bytes[]" }
-] as const
-
 /**
- * A device permission's signature, taken apart: DevicePolicy's empty slot,
- * then the passkey's assertion, in the one encoding. Null for anything else.
+ * Whether a proof's operation asks Kernel for the root's validation, in the
+ * mode its chain says: replayable for no chain, bound to it otherwise, and
+ * never one that installs modules first.
  */
-const readDeviceAssertion = (signature: Hex) => {
-  const [signatures] = decodeAbiParameters(signaturesAbiParameters, signature)
-  const [policy, assertion, ...others] = signatures
-  return policy === "0x" &&
-    assertion !== undefined &&
-    others.length === 0 &&
-    encodeAbiParameters(signaturesAbiParameters, [signatures]) === signature
-    ? assertion
-    : null
-}
-
-/**
- * The passkey assertion a proof's operation carries, for the validation its
- * nonce asks of Kernel, or null when that is not the signer's own:
- *
- * - the root's, on its replayable key or, for a chain, on its ordinary one;
- * - the signer's device permission's, on that permission's replayable key
- *   or, for a chain, its ordinary one;
- * - a device's enabling operation (mode 0x0c), for a chain, installing
- *   exactly the signer.
- */
-const readProofAssertion = ({
+const asksForRoot = ({
   chainId,
-  signer,
-  userOperation: { nonce, signature }
+  userOperation: { nonce }
 }: SliceWalletAccountTargetProof) => {
-  const { customKey, validationMode, validationType } = decodeKernelNonce(nonce)
-  const { key } = splitKernelNonce(nonce)
-  const replayable = chainId === null
-  if (signer.kind === "root")
-    return validationType === kernelValidationType.root &&
-      key ===
-        (replayable
-          ? getKernelReplayableRootNonceKey(customKey)
-          : getKernelRootNonceKey(customKey))
-      ? signature
-      : null
-  const permissionId = getSliceWalletDevicePermissionId(signer.credentialIdHash)
-  if (!replayable && validationMode === kernelValidationMode.enableReplayable) {
-    const enabling = parseSliceWalletDeviceEnablingUserOperation({
-      nonce,
-      signature
-    })
-    return enabling !== null &&
-      enabling.credential.credentialIdHash.toLowerCase() ===
-        signer.credentialIdHash &&
-      enabling.credential.publicKey.toLowerCase() === signer.publicKey
-      ? readDeviceAssertion(enabling.userOperationSignature)
-      : null
-  }
-  return key ===
-    getKernelPermissionNonceKey({ customKey, permissionId, replayable })
-    ? readDeviceAssertion(signature)
-    : null
+  const { validationMode, validationType } = decodeKernelNonce(nonce)
+  return (
+    validationType === kernelValidationType.root &&
+    validationMode ===
+      (chainId === null
+        ? kernelValidationMode.replayable
+        : kernelValidationMode.normal)
+  )
 }
 
 /**
- * Whether a signed operation's signature holds its signer's passkey
- * signature, made at Slice ID's origin, over the operation's hash: Kernel's
- * chain-agnostic hash for a replayable operation, EntryPoint's for
- * `chainId` otherwise, under the validation the operation's nonce names
- * (the root's, the signer's own device permission's, or that device's
- * enabling operation), on any nonce key of it. A root signs a packed
- * approval of that hash under the proof's configuration hash; a device, a
- * WebAuthn assertion of the hash itself. No chain is read.
+ * Whether a signed operation's signature is its signer's, an owner of the
+ * account's root, made at Slice ID's origin, with no chain read. The hash
+ * the root checks is the operation's final hash under the signer's install
+ * hash (`getSliceWalletRootOperationApprovalHash`): of Kernel's
+ * chain-agnostic hash for a replayable operation, of EntryPoint's for
+ * `chainId` otherwise. The signature is the signer's packed approval of
+ * that hash, or one approval of several operations: the prefix, a root, a
+ * proof leading from that hash to the root, and the signer's approval of
+ * the root (`readSliceWalletRootOperationsSignature`).
  *
- * It answers false for anything else. It says nothing of what the
- * operation does: that is its reader's to check, before this.
+ * The nonce must ask for the root's validation in the operation's mode, on
+ * any nonce key. It answers false for anything else. It says nothing of
+ * what the operation does: that is its reader's to check, before this.
  */
 export const verifySliceWalletSignedOperation = ({
   idOrigin,
@@ -730,8 +680,7 @@ export const verifySliceWalletSignedOperation = ({
   operation: SliceWalletAccountTargetProof
 }) => {
   try {
-    const assertion = readProofAssertion(operation)
-    if (assertion === null) return false
+    if (!asksForRoot(operation)) return false
     const { chainId, signer, userOperation } = operation
     const hash =
       chainId === null
@@ -745,26 +694,40 @@ export const verifySliceWalletSignedOperation = ({
             entryPointVersion: "0.9",
             userOperation
           })
-    if (signer.kind === "root")
+    const validator = sliceWalletKernelAddresses.weightedValidator
+    const leaf = getSliceWalletRootOperationApprovalHash({
+      // A replayable approval's domain names no chain.
+      chainId: chainId ?? 0,
+      installHash: signer.installHash,
+      replayable: chainId === null,
+      userOperationHash: hash,
+      validator
+    })
+    const several = readSliceWalletRootOperationsSignature(
+      userOperation.signature
+    )
+    if (several === null)
       return verifySliceWalletPasskeyApproval({
-        approval: assertion,
-        challenge: getSliceWalletRootOperationApprovalHash({
-          // A replayable approval's domain names no chain.
-          chainId: chainId ?? 0,
-          configuration: signer.configuration,
-          replayable: chainId === null,
-          userOperationHash: hash,
-          validator: sliceWalletKernelAddresses.weightedValidator
+        approval: userOperation.signature,
+        challenge: leaf,
+        idOrigin,
+        publicKey: signer.publicKey
+      })
+    return (
+      getSliceWalletRootOperationsRoot({
+        leaf,
+        proof: several.proof
+      }).toLowerCase() === several.root.toLowerCase() &&
+      verifySliceWalletPasskeyApproval({
+        approval: several.approvals,
+        challenge: getSliceWalletRootOperationsApprovalHash({
+          root: several.root,
+          validator
         }),
         idOrigin,
         publicKey: signer.publicKey
       })
-    return verifySliceWalletWebAuthnAssertion({
-      assertion,
-      challenge: hash,
-      idOrigin,
-      publicKey: signer.publicKey
-    })
+    )
   } catch {
     // A signature that isn't one is nobody's.
     return false
@@ -781,10 +744,11 @@ export const verifySliceWalletSignedOperation = ({
  *    (`verifySliceWalletSignedOperation`).
  *
  * It answers false for anything else, a malformed target or proof included.
- * It says nothing of any chain: whether the signer is a passkey of the
- * account, and has a say on a given chain, is the reader's to establish. A
- * root's signature names no credential, so a reader that knows the signer
- * by its `credentialIdHash` compares the key it holds for it.
+ * It says nothing of any chain: whether the signer is an owner of the
+ * account's root there, under the install hash it signed under, is the
+ * reader's to establish. A root's signature names no credential, so a
+ * reader that knows the signer by its `credentialIdHash` compares the key
+ * it holds for it.
  */
 export const verifySliceWalletAccountTargetProof = ({
   idOrigin,

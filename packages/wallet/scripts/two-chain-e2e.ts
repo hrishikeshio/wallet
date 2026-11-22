@@ -45,7 +45,7 @@ import {
   kernelValidationInfoAbi
 } from "../src/protocol/kernel"
 import {
-  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootInstallHash,
   sliceWalletRootCreationSalt
 } from "../src/protocol/weightedRoot"
 import {
@@ -61,8 +61,8 @@ const broadcaster = privateKeyToAccount(
 const recipient = "0x0000000000000000000000000000000000008128" as const
 const depositValue = 20_000_000_000_000_000n
 const rootKey = await generateSliceWalletP256KeyPair()
-const rootConfiguration = getSliceWalletRootConfigurationHash({
-  publicKey: rootKey.publicKeyHex,
+const rootInstallHash = getSliceWalletRootInstallHash({
+  owners: [{ publicKey: rootKey.publicKeyHex }],
   salt: sliceWalletRootCreationSalt
 })
 const registeredRootCredential = {
@@ -138,7 +138,7 @@ const results = await Promise.all(
       chainId,
       client: publicClient,
       publicKey: rootKey.publicKeyHex,
-      rootConfiguration,
+      rootInstallHash,
       sign: (challenge) =>
         assertTestPasskey({ challenge, key: rootKey.privateKey })
     })

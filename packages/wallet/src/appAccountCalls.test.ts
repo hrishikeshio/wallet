@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { authorizationRevocationRegistryAbi } from "@slicekit/abi/wallet"
+import {
+  authorizationRevocationRegistryAbi,
+  weightedValidatorAbi
+} from "@slicekit/abi/wallet"
 import {
   type Address,
   bytesToBigInt,
@@ -93,9 +96,6 @@ const checkoutGrant = permission(
   [sliceWalletKernelAddresses.scopedCallPolicy],
   sliceWalletKernelAddresses.cosignedSessionSigner
 )
-const device = permission("0xd1000001", [
-  sliceWalletKernelAddresses.devicePolicy
-])
 const recovery = permission(
   "0xc1000001",
   [sliceWalletKernelAddresses.timelockPolicy],
@@ -272,20 +272,16 @@ describe("an app's calls on the account", () => {
   test("never leave a grant with fewer policies, nor touch another kind of permission", async () => {
     const key = await sessionKey()
     const keys = {
-      [device.id]: key.coordinates,
       [grant.id]: key.coordinates,
       [recovery.id]: key.coordinates
     }
-    const setup = chain([grant, device, recovery], keys)
+    const setup = chain([grant, recovery], keys)
     const [firstPolicy, , signer] = uninstallsOf(grant)
     if (firstPolicy === undefined || signer === undefined)
       throw new Error("Expected the grant's uninstalls.")
     const signers = { [grant.id]: key }
     await refused(check(await operation([firstPolicy], signers), setup))
     await refused(check(await operation([firstPolicy, signer], signers), setup))
-    await refused(
-      check(await operation(uninstallsOf(device), { [device.id]: key }), setup)
-    )
     await refused(
       check(
         await operation(uninstallsOf(recovery), { [recovery.id]: key }),
@@ -298,7 +294,7 @@ describe("an app's calls on the account", () => {
     )
   })
 
-  test("refuse installs, burns of the shared key, and calls on the root or modules", async () => {
+  test("refuse installs, burns of the shared key, and calls on the root or modules, its owner changes included", async () => {
     const setup = chain([grant], {})
     const calls: readonly Call[] = [
       {
@@ -321,6 +317,25 @@ describe("an app's calls on the account", () => {
       },
       {
         data: "0x8a91b0e3",
+        to: sliceWalletKernelAddresses.weightedValidator,
+        value: 0n
+      },
+      // An app never adds an owner of the root, nor removes one.
+      {
+        data: encodeFunctionData({
+          abi: weightedValidatorAbi,
+          args: [`0x${"44".repeat(20)}`, 1],
+          functionName: "addOwner"
+        }),
+        to: sliceWalletKernelAddresses.weightedValidator,
+        value: 0n
+      },
+      {
+        data: encodeFunctionData({
+          abi: weightedValidatorAbi,
+          args: [`0x${"44".repeat(20)}`],
+          functionName: "removeOwner"
+        }),
         to: sliceWalletKernelAddresses.weightedValidator,
         value: 0n
       },

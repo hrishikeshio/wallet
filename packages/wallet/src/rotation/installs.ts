@@ -9,12 +9,12 @@ import {
 } from "viem"
 import { decodeKernelCalls } from "../kernel/execution"
 import {
+  getKernelPermissionNonceKey,
   getKernelValidatorNonceKey,
   kernelFactoryAbi,
   kernelModuleType
 } from "../protocol/kernel"
 import type { SliceWalletAccountCreation } from "../types/rotation"
-import { getSliceWalletRotationNonceKey } from "./operation"
 
 /**
  * Every Kernel v4 (c960b42) function an account runs on itself that
@@ -67,9 +67,9 @@ const getPackageKeys = (
     if (moduleType === kernelModuleType.signer)
       return size(internalData) >= 4
         ? [
-            getSliceWalletRotationNonceKey({
-              kind: "permission",
-              permissionId: slice(internalData, 0, 4)
+            getKernelPermissionNonceKey({
+              permissionId: slice(internalData, 0, 4),
+              replayable: true
             })
           ]
         : unreadable("A permission signer is installed without its id.")

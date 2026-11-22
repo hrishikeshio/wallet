@@ -1,11 +1,8 @@
 import type { Address, Hex } from "viem"
+import type { SliceWalletAccountTargetUserOperation } from "../protocol/index"
+import type { SliceWalletRelayQuote } from "./relay"
 
-/** The validation that signs a replayable change: the root, or a permission. */
-export type SliceWalletRotationAuthority =
-  | { kind: "root" }
-  | { kind: "permission"; permissionId: Hex }
-
-/** Gas limits and fees: one set for every chain of a group. */
+/** An operation's gas limits and fees. */
 export type SliceWalletRotationGas = {
   callGasLimit: bigint
   maxFeePerGas: bigint
@@ -17,7 +14,7 @@ export type SliceWalletRotationGas = {
 /**
  * A UserOperation signed in Kernel's replayable mode. It never deploys and
  * names no paymaster: every byte the hash covers is the same on each chain
- * of its group, so one signature serves them all.
+ * it runs on, so one signature serves them all.
  */
 export type SliceWalletReplayableUserOperation = SliceWalletRotationGas & {
   callData: Hex
@@ -27,12 +24,11 @@ export type SliceWalletReplayableUserOperation = SliceWalletRotationGas & {
 }
 
 /**
- * One operation for the chains of a group, and the chain-agnostic hash its
+ * One replayable operation for `chainIds`, and the chain-agnostic hash its
  * signers sign once. `userOperation` is unsigned (`signature` is "0x").
  */
-export type SliceWalletReplayableOperationGroup = {
+export type SliceWalletReplayableOperation = {
   chainIds: readonly number[]
-  group: string
   hash: Hex
   userOperation: SliceWalletReplayableUserOperation
 }
@@ -48,14 +44,11 @@ export type SliceWalletAccountCreation = {
   factoryData: Hex
 }
 
-/** A signed change: one nonce and one callData, an operation per group. */
+/** A signed replayable change: one nonce and one callData, signed once. */
 export type SliceWalletRotationEntry = {
   callData: Hex
   nonce: bigint
-  operations: readonly {
-    group: string
-    userOperation: SliceWalletReplayableUserOperation
-  }[]
+  userOperation: SliceWalletReplayableUserOperation
 }
 
 /** Where a chain included an operation, and whether its calls ran. */
@@ -97,7 +90,7 @@ export type SliceWalletRotationPayer = {
  * - `synced`: the requested configuration and pending operations verified.
  * - `undeployed`: the account has no code and the payer can't deploy it.
  * - `unpaid`: no payer for this chain.
- * - `unsigned`: the next entry has no operation for this chain's group.
+ * - `unsigned`: the next entry has no operation for this chain.
  * - `unfunded`: the payer can't cover the next entry's prefund there;
  *   `shortfall` is what it still needs, in wei.
  * - `blocked`: the next entry charges no fee (a recovery operation) and the
@@ -133,35 +126,33 @@ export type SliceWalletRotationChainOutcome = {
 
 /**
  * What one read of an account's state covers: the EntryPoint keys its
- * changes are signed on, and the permissions, guardians and recovery
- * proposals whose state decides whether a later change validates. Built
- * from the account's creation and the changes known for it; the same scope
- * must be read on every chain compared.
+ * changes are signed on, the root's owners asked about, and the
+ * permissions, guardians and recovery proposals whose state decides whether
+ * a later change validates. Built from the account's creation and the
+ * changes known for it; the same scope must be read on every chain
+ * compared.
  */
 export type SliceWalletAccountChangeScope = {
-  /** The permissions among `permissionIds` whose signer is a passkey's. */
-  devicePermissionIds: readonly Hex[]
   /** Each recovery permission's guardians, as its install names them. */
   guardians: readonly { guardian: Address; permissionId: Hex }[]
   /**
    * Kernel install-nonce keys whose next sequence is read, with Kernel's
-   * floor under them: the account target's markers and device passkeys'
-   * approval keys. Absent or empty, neither is read. They never enter the
-   * digest.
+   * floor under them: the account target's markers. Absent or empty, none
+   * is read. They never enter the digest.
    */
   installNonceKeys?: readonly bigint[]
   /** EntryPoint keys whose next sequence is read. */
   keys: readonly bigint[]
-  /** Permissions read, by id: a device passkey's or a recovery's. */
+  /**
+   * The root's owners whose slot is read, by owner id
+   * (`getSliceWalletP256SignerId`): nothing on chain lists them.
+   */
+  owners: readonly Address[]
+  /** Permissions read, by id: a recovery's, or any a change names. */
   permissionIds: readonly Hex[]
   /** Recovery proposals read: the operation each proposes. */
   proposals: readonly { callData: Hex; nonce: bigint; permissionId: Hex }[]
-  /** The permissions among `permissionIds` whose signer is the guardians'. */
-  recoveryPermissionIds: readonly Hex[]
 }
-
-/** A P-256 public key as the WebAuthn modules keep it. */
-export type SliceWalletAccountStateKey = { x: bigint; y: bigint }
 
 /**
  * An account's state on one chain, from a single read at one block: where
@@ -211,22 +202,22 @@ export type SliceWalletAccountState = {
   /** Each permission of the scope, by lowercase id. */
   permissions: ReadonlyMap<
     string,
-    {
-      installed: boolean
-      policies: readonly Address[]
-      /** The key WebAuthnSigner keeps for it: a device passkey's. */
-      publicKey: SliceWalletAccountStateKey | null
-      signer: Address
-    }
+    { installed: boolean; policies: readonly Address[]; signer: Address }
   >
   /**
-   * Kernel's root validation and WeightedValidator's configuration: the
-   * owner holding all the weight (null with none or several) and the
-   * configuration hash as stored (zero where nothing is installed).
+   * Kernel's root validation and WeightedValidator's configuration, as
+   * stored (zero where nothing is installed): its configuration hash (its
+   * state) and install hash (what every approval binds), the scope's owners
+   * holding weight and those removed for good, and its threshold and total
+   * weight, which tell whether it holds any owner the scope didn't name.
    */
   root: {
     configuration: Hex
-    owner: Address | null
+    installHash: Hex
+    owners: readonly Address[]
+    removed: readonly Address[]
+    threshold: number
+    totalWeight: number
     validationId: Hex | null
   }
 }
@@ -240,3 +231,43 @@ export type SliceWalletAccountStateWithoutDigest = Omit<
   SliceWalletAccountState,
   "digest"
 >
+
+/**
+ * A chain an account change is prepared for: its state, read through the
+ * target's scope, and the relayer's quote of an operation the account pays
+ * for there (`getSliceWalletRelayQuote`).
+ */
+export type SliceWalletAccountChangeChain = {
+  chainId: number
+  quote: SliceWalletRelayQuote
+  state: SliceWalletAccountStateWithoutDigest
+}
+
+/** One chain's own operation of an account change, bound to that chain. */
+export type SliceWalletAccountChangeOperation = {
+  chainId: number
+  userOperation: SliceWalletAccountTargetUserOperation
+}
+
+/**
+ * An operation of an account change as its one approval covers it: a
+ * chain's own, or the catch-up copy (`chainId` null, replayable).
+ */
+export type SliceWalletAccountChangeProofed = {
+  chainId: number | null
+  userOperation: SliceWalletAccountTargetUserOperation
+}
+
+/**
+ * A chain an account change has no operation of its own for, and why
+ * (`prepareSliceWalletAccountChange`).
+ */
+export type SliceWalletAccountChangeSkip = {
+  chainId: number
+  reason:
+    | "current"
+    | "no_staker"
+    | "not_priced"
+    | "signer_not_owner"
+    | "too_many_calls"
+}

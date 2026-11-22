@@ -39,6 +39,7 @@ import {
   type SliceTimelockPolicyParameters,
   type SliceWalletRecoveryGuardians,
   type SliceWalletRegisteredRootCredential,
+  sliceWalletDevelopmentChainIds,
   sliceWalletTimelockPolicyAddress
 } from "./protocol/index"
 import {
@@ -57,7 +58,7 @@ import {
 import { sliceWalletRecoveryProposalStatuses } from "./protocol/recoveryAbi"
 import { encodeSliceWalletRootInstallData } from "./protocol/weightedRoot"
 import { createSliceWalletRootValidator } from "./rootValidator"
-import { prepareSliceWalletReplayableOperationGroups } from "./rotation/operation"
+import { prepareSliceWalletReplayableOperation } from "./rotation/operation"
 import type {
   CreateDeployedRecoveryPermissionAccountParameters,
   CreateRecoveryPermissionAccountParameters,
@@ -499,10 +500,12 @@ export const buildRecoveryEnableTypedData = async (
 }
 
 /**
- * The calls that make `credential` the account's root under `salt`: the root
- * validator's uninstall and install. The same root and salt give the same
- * calls, and the same configuration hash, on every chain; each change picks
- * a new salt (`createSliceWalletRootSalt`) and carries it.
+ * The calls that make `credential` the root's one owner under `salt`: the
+ * root validator's uninstall and install. Every other owner goes, and so
+ * does every approval signed under the install before: a recovery leaves
+ * the recovered passkey alone. The same passkey and salt give the same
+ * calls, and the same install hash, on every chain; each recovery picks a
+ * new salt (`createSliceWalletRootSalt`) and carries it.
  */
 export const buildRecoveryRotationCalls = (
   {
@@ -529,10 +532,7 @@ export const buildRecoveryRotationCalls = (
       data: encodeFunctionData({
         abi: kernelValidatorLifecycleAbi,
         args: [
-          encodeSliceWalletRootInstallData({
-            publicKey: credential.publicKey,
-            salt
-          })
+          encodeSliceWalletRootInstallData({ owners: [credential], salt })
         ],
         functionName: "onInstall"
       }),
@@ -596,8 +596,7 @@ export const buildRecoveryProposalCall = ({
  * execution at 1 on every chain, whatever ran there before: one signed
  * proposal and one signed execution serve every chain, and no other
  * request's operations can take their nonces. Nonce key 0 is never a
- * request's: it stays the key a permission's own account changes run on
- * (`getSliceWalletRotationNonceKey`).
+ * request's.
  */
 export const getSliceWalletRecoveryNonceKey = ({
   permissionId,
@@ -658,29 +657,6 @@ export const buildRecoveryRequestBurnCalls = (request: {
   return [burn, burn]
 }
 
-/** One replayable operation for every chain, with the recovery gas. */
-const prepareSliceWalletRecoveryOperationGroups = ({
-  account,
-  callData,
-  chainIds,
-  nonce
-}: {
-  account: Address
-  callData: Hex
-  chainIds: readonly number[]
-  nonce: bigint
-}) =>
-  prepareSliceWalletReplayableOperationGroups({
-    account,
-    callData,
-    chainGas: chainIds.map((chainId) => ({
-      chainId,
-      gas: sliceWalletRecoveryOperationGas
-    })),
-    groupOf: () => "all",
-    nonce
-  })
-
 /**
  * One of a recovery request's two operations for every chain of `chainIds`:
  * `proposal`'s callData at its nonce, with the recovery gas. For the
@@ -689,7 +665,9 @@ const prepareSliceWalletRecoveryOperationGroups = ({
  * `getSliceWalletRecoveryRequestOperations` builds the proposal's own
  * operation the same way, from its `createProposal` call at the nonce before.
  * `attachSliceWalletRecoverySignature` completes either with the guardians'
- * signature.
+ * signature. A replayable signature is valid wherever the account stands
+ * at its nonce, so it throws for chains of development and production
+ * together.
  */
 export const prepareSliceWalletRecoveryExecution = ({
   account,
@@ -699,18 +677,25 @@ export const prepareSliceWalletRecoveryExecution = ({
   account: Address
   chainIds: readonly number[]
   proposal: SliceWalletRecoveryProposal
-}) =>
-  prepareSliceWalletRecoveryOperationGroups({
+}) => {
+  const development = chainIds.map((chainId) =>
+    (sliceWalletDevelopmentChainIds as readonly number[]).includes(chainId)
+  )
+  if (development.includes(true) && development.includes(false))
+    throw new Error("A change can't span development and production chains.")
+  return prepareSliceWalletReplayableOperation({
     account,
     callData: proposal.callData,
     chainIds,
+    gas: sliceWalletRecoveryOperationGas,
     nonce: proposal.nonce
   })
+}
 
 /**
  * A recovery operation's full signature: the recovery permission's call
  * policy and timelock slots (both empty: a proposal travels in the signed
- * callData) and the signer's signature over the group's `hash`, as the
+ * callData) and the signer's signature over the operation's `hash`, as the
  * signer module verifies it (M guardians, encoded by their signer).
  */
 export const attachSliceWalletRecoverySignature = ({

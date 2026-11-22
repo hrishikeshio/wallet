@@ -7,7 +7,6 @@ import {
   type Hex,
   isAddressEqual,
   isHex,
-  numberToHex,
   size
 } from "viem"
 import { kernelAccountAbi, kernelValidationManagementAbi } from "./kernel/abi"
@@ -21,11 +20,9 @@ import type {
 /**
  * The first byte of each kind of Kernel install-nonce key Slice uses. Kernel
  * counts every key on its own, so the kinds never meet: key 0 for app
- * grants, `0x01` for a device passkey's approvals
- * (`getSliceWalletDeviceInstallNonceKey`), `0x02` for the version of the
- * account's target, `0x03` for a target's own marker.
+ * grants, `0x02` for the version of the account's target, `0x03` for a
+ * target's own marker.
  */
-const deviceApprovalKeyKind = 0x01n
 const targetVersionKeyKind = 0x02n
 const targetKeyKind = 0x03n
 
@@ -66,9 +63,8 @@ export const getSliceWalletAccountTargetKey = (targetHash: Hex) => {
 
 /**
  * What an install-nonce key is for, or null for a key Slice gives no
- * meaning: any first byte but the four above, a version key with anything
- * after its first byte, or a device approval's key outside its one layout
- * (`[0x01][4-byte permission id][15 zero bytes][4-byte approval index]`).
+ * meaning: any first byte but the three above, or a version key with
+ * anything after its first byte.
  */
 export const readSliceWalletInstallNonceKey = (
   key: bigint
@@ -77,18 +73,10 @@ export const readSliceWalletInstallNonceKey = (
   if (key === 0n) return { kind: "grants" }
   const kind = key >> 184n
   if (kind === targetKeyKind) return { kind: "target" }
-  if (kind === targetVersionKeyKind)
-    return key === sliceWalletAccountTargetVersionKey
-      ? { kind: "targetVersion" }
-      : null
-  if (kind !== deviceApprovalKeyKind) return null
-  // Fifteen zero bytes between the permission id and the approval index.
-  if (((key >> 32n) & ((1n << 120n) - 1n)) !== 0n) return null
-  return {
-    approvalIndex: Number(key & 0xffff_ffffn),
-    kind: "deviceApproval",
-    permissionId: numberToHex((key >> 152n) & 0xffff_ffffn, { size: 4 })
-  }
+  return kind === targetVersionKeyKind &&
+    key === sliceWalletAccountTargetVersionKey
+    ? { kind: "targetVersion" }
+    : null
 }
 
 const setNonceCall = (

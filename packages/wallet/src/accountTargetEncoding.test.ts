@@ -4,14 +4,12 @@ import {
   encodeAbiParameters,
   encodeFunctionData,
   type Hex,
+  keccak256,
   toHex
 } from "viem"
 import { getUserOperationHash } from "viem/account-abstraction"
 import { encodeKernelCalls } from "./kernel/execution"
-import {
-  encodeSliceWalletSyntheticWebAuthnSignature,
-  generateSliceWalletP256KeyPair
-} from "./p256"
+import { generateSliceWalletP256KeyPair } from "./p256"
 import {
   buildSliceWalletAccountTargetProof,
   hashSliceWalletAccountTarget,
@@ -19,8 +17,10 @@ import {
   parseSliceWalletAccountTargetProof,
   serializeSliceWalletAccountTarget,
   serializeSliceWalletAccountTargetProof,
+  sliceWalletAccountTargetOwnerLimit,
   sliceWalletAccountTargetRemovedLimit,
-  verifySliceWalletAccountTargetProof
+  verifySliceWalletAccountTargetProof,
+  verifySliceWalletSignedOperation
 } from "./protocol/accountTarget"
 import {
   buildSliceWalletAccountTargetMarkerCalls,
@@ -31,36 +31,46 @@ import {
 } from "./protocol/accountTargetMarkers"
 import { sliceWalletKernelAddresses } from "./protocol/constants"
 import {
-  getSliceWalletDeviceInstallNonceKey,
-  getSliceWalletDevicePermissionData
-} from "./protocol/devicePermission"
-import {
-  encodeKernelEnableSignature,
-  encodeKernelInstallPackagesCall,
-  encodeKernelPermissionSignature,
   getKernelChainAgnosticUserOperationHash,
-  getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
   getKernelReplayableRootNonceKey,
+  getKernelRootNonceKey,
   kernelAccountAbi,
   kernelEntryPoint
 } from "./protocol/kernel"
+import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import { createRecoveryPermission } from "./protocol/recovery"
+import {
+  getSliceWalletAccountChangeCopyNonce,
+  sliceWalletChainRotationNonceKey
+} from "./protocol/rotationNonce"
 import type {
   SliceWalletAccountTarget,
   SliceWalletAccountTargetProof,
+  SliceWalletAccountTargetSigner,
   SliceWalletAccountTargetUserOperation
 } from "./protocol/types/accountTarget"
+import {
+  encodeSliceWalletRootOperationsSignature,
+  getSliceWalletRootOperationsApprovalHash,
+  getSliceWalletRootOperationsTree
+} from "./protocol/weightedOperations"
 import { getSliceWalletRootOperationApprovalHash } from "./protocol/weightedRoot"
 import { signTestPasskeyApproval } from "./test/passkeyApproval"
 
 const idOrigin = "https://id.slice.so"
-/** The account, root and lists of the vectors shared with the contract tests. */
+/** The account, owners and lists of these vectors. */
 const account = "0x2222222222222222222222222222222222222222" as const
 const root = {
   credentialIdHash: `0x${"aa".repeat(32)}`,
   publicKey: `0x04${"00".repeat(31)}03${"00".repeat(31)}04`
 } as const
+const second = {
+  credentialIdHash: `0x${"bb".repeat(32)}`,
+  publicKey: `0x04${"00".repeat(31)}05${"00".repeat(31)}06`
+} as const
+const keyOf = (byte: string) =>
+  `0x04${"00".repeat(31)}${byte}${"00".repeat(31)}${byte}` as const
 const recoveryGuardians = {
   guardians: [
     { address: "0x5555555555555555555555555555555555555555", weight: 1 },
@@ -74,69 +84,109 @@ const recovery = {
 }
 const bare: SliceWalletAccountTarget = {
   account,
+  owners: [root],
   recovery: null,
   removed: [],
-  root,
-  rootSalt: `0x${"00".repeat(32)}`,
   version: 1
 }
 /** As a writer may list it: no list in its canonical order. */
 const full: SliceWalletAccountTarget = {
   account,
+  owners: [second, root],
   recovery,
   removed: [
-    { credentialIdHash: `0x${"12".repeat(32)}`, version: 6 },
-    { credentialIdHash: `0x${"11".repeat(32)}`, version: 3 },
-    { credentialIdHash: `0x${"0f".repeat(32)}`, version: 5 }
+    {
+      credentialIdHash: `0x${"12".repeat(32)}`,
+      publicKey: keyOf("12"),
+      version: 6
+    },
+    {
+      credentialIdHash: `0x${"11".repeat(32)}`,
+      publicKey: keyOf("11"),
+      version: 3
+    },
+    {
+      credentialIdHash: `0x${"0f".repeat(32)}`,
+      publicKey: keyOf("0f"),
+      version: 5
+    }
   ],
-  root,
-  rootSalt: `0x${"5a".repeat(32)}`,
   version: 7
 }
 const bareHash =
-  "0xc6f052c0b7635f0463b53c78f195d90ff4b412860a62406d475e797656ae7eff"
+  "0xee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f7fae1a2ac9b92fcab6f"
 const fullHash =
-  "0x62938fe0ae5453c224ebca87aa0c9063d045eabbf222075a2cecc1d820959f17"
+  "0x1482f72140c42ef2bcff4dd641d0ce38f4ffa418a1ad36bc0fb9625df2e0db9b"
 
 describe("an account's target", () => {
-  test("hashes as the contract tests hash it", () => {
-    expect(recovery.permissionId).toBe("0xfda88fd2")
+  test("hashes its encoding as written out here", () => {
+    // The recovery permission's id for these guardians' first setup, under
+    // the modules the manifest pins.
+    expect(recovery.permissionId).toBe("0x8d7f3754")
     expect(hashSliceWalletAccountTarget(bare)).toBe(bareHash)
     expect(hashSliceWalletAccountTarget(full)).toBe(fullHash)
-    // The root's salt is part of what a target names.
+    // The bare hash, rebuilt from its parts.
+    const passkeys = [
+      {
+        components: [
+          { name: "credentialIdHash", type: "bytes32" },
+          { name: "publicKey", type: "bytes" }
+        ],
+        type: "tuple[]"
+      }
+    ] as const
     expect(
-      hashSliceWalletAccountTarget({ ...bare, rootSalt: full.rootSalt })
-    ).not.toBe(bareHash)
-  })
-
-  test("refuses a root salt that isn't 32 bytes", () => {
-    for (const rootSalt of ["0x1234", undefined])
-      expect(() =>
-        parseSliceWalletAccountTarget({ ...bare, rootSalt })
-      ).toThrow("root salt")
-  })
-
-  test("refuses a nullable approval index", () => {
-    expect(() =>
-      parseSliceWalletAccountTarget({
-        ...bare,
-        removed: [
-          {
-            approvalIndex: null,
-            credentialIdHash: `0x${"11".repeat(32)}`,
-            version: 1
-          }
-        ]
-      })
-    ).toThrow("is not an object of")
+      keccak256(
+        encodeAbiParameters(
+          [
+            { type: "string" },
+            { type: "address" },
+            { type: "uint64" },
+            { type: "bytes32" },
+            { type: "bytes32" },
+            { type: "bytes32" }
+          ],
+          [
+            "slice-id-account-target-v1",
+            account,
+            1n,
+            keccak256(encodeAbiParameters(passkeys, [[root]])),
+            `0x${"00".repeat(32)}`,
+            keccak256(
+              encodeAbiParameters(
+                [
+                  {
+                    components: [
+                      { name: "credentialIdHash", type: "bytes32" },
+                      { name: "publicKey", type: "bytes" },
+                      { name: "version", type: "uint64" }
+                    ],
+                    type: "tuple[]"
+                  }
+                ],
+                [[]]
+              )
+            )
+          ]
+        )
+      )
+    ).toBe(bareHash)
   })
 
   test("has one canonical form, whatever order and case it is given in", () => {
     const canonical = parseSliceWalletAccountTarget(full)
+    // Owners in ascending owner id, removals in ascending credential.
+    expect(getSliceWalletP256SignerId(root.publicKey)).toBe(
+      "0x05125c24a42d128804e4070ed6fcc8cc98166aa0"
+    )
+    expect(getSliceWalletP256SignerId(second.publicKey)).toBe(
+      "0xdbdba00b8f0b6008a03476a6a86bd6320ee6938b"
+    )
     expect(canonical).toEqual({
       account,
+      owners: [root, second],
       recovery: {
-        permissionId: "0xfda88fd2",
+        permissionId: "0x8d7f3754",
         recoveryGuardians: {
           guardians: [
             {
@@ -154,19 +204,20 @@ describe("an account's target", () => {
       removed: [
         {
           credentialIdHash: `0x${"0f".repeat(32)}`,
+          publicKey: keyOf("0f"),
           version: 5
         },
         {
           credentialIdHash: `0x${"11".repeat(32)}`,
+          publicKey: keyOf("11"),
           version: 3
         },
         {
           credentialIdHash: `0x${"12".repeat(32)}`,
+          publicKey: keyOf("12"),
           version: 6
         }
       ],
-      root,
-      rootSalt: `0x${"5a".repeat(32)}`,
       version: 7
     })
     // Plain JSON, and the same target after a round trip or in upper case.
@@ -178,12 +229,15 @@ describe("an account's target", () => {
       hashSliceWalletAccountTarget({
         ...full,
         account: account.toUpperCase().replace("0X", "0x") as Address,
-        root: {
-          credentialIdHash: root.credentialIdHash
-            .toUpperCase()
-            .replace("0X", "0x") as Hex,
-          publicKey: root.publicKey
-        }
+        owners: [
+          {
+            credentialIdHash: root.credentialIdHash
+              .toUpperCase()
+              .replace("0X", "0x") as Hex,
+            publicKey: root.publicKey
+          },
+          second
+        ]
       })
     ).toBe(fullHash)
     const lower = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd"
@@ -192,19 +246,30 @@ describe("an account's target", () => {
     ).toBe("0xABcdEFABcdEFabcdEfAbCdefabcdeFABcDEFabCD")
   })
 
-  test("names its version, account, root, recovery and each list in its hash", () => {
-    const other = `0x04${"00".repeat(31)}05${"00".repeat(31)}06` as const
+  test("names its version, account, owners, recovery and removals in its hash", () => {
+    const other = keyOf("07")
     const hashes = [
       full,
       { ...full, version: 8 },
       { ...full, account: "0x3333333333333333333333333333333333333333" },
-      { ...full, root: { ...root, publicKey: other } },
-      { ...full, root: { ...root, credentialIdHash: `0x${"ab".repeat(32)}` } },
+      { ...full, owners: [root] },
+      { ...full, owners: [root, { ...second, publicKey: other }] },
+      {
+        ...full,
+        owners: [root, { ...second, credentialIdHash: `0x${"ab".repeat(32)}` }]
+      },
       { ...full, recovery: null },
       { ...full, removed: full.removed.slice(1) },
       {
         ...full,
         removed: [{ ...full.removed[0], version: 7 }, ...full.removed.slice(1)]
+      },
+      {
+        ...full,
+        removed: [
+          { ...full.removed[0], publicKey: keyOf("13") },
+          ...full.removed.slice(1)
+        ]
       }
     ].map((target) =>
       hashSliceWalletAccountTarget(target as SliceWalletAccountTarget)
@@ -217,23 +282,59 @@ describe("an account's target", () => {
       expect(() => parseSliceWalletAccountTarget(target)).toThrow(message)
     refuses(null, "not an object")
     refuses([], "not an object")
-    refuses({ ...bare, devices: [] }, "not an object of")
-    refuses({ account, root, version: 1 }, "not an object of")
+    // What a target named before it named an owner set.
+    refuses(
+      { ...bare, root, rootSalt: `0x${"00".repeat(32)}` },
+      "not an object of"
+    )
+    refuses({ account, owners: [root], version: 1 }, "not an object of")
     refuses({ ...bare, account: "0x1234" }, "not an address")
     for (const version of [0, -1, 1.5, "1", 2 ** 53, Number.NaN])
       refuses({ ...bare, version }, "version")
-    refuses({ ...bare, root: { ...root, extra: 1 } }, "root is not an object")
+    // Owners: one at least, sixteen at most, each a passkey once.
+    refuses({ ...bare, owners: [] }, "names an owner")
+    refuses({ ...bare, owners: root }, "at most 16")
+    const owners = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        credentialIdHash: toHex(index + 1, { size: 32 }),
+        publicKey: keyOf(toHex(index + 1, { size: 1 }).slice(2))
+      }))
+    expect(
+      parseSliceWalletAccountTarget({
+        ...bare,
+        owners: owners(sliceWalletAccountTargetOwnerLimit)
+      }).owners
+    ).toHaveLength(16)
+    refuses({ ...bare, owners: owners(17) }, "at most 16")
+    refuses({ ...bare, owners: [{ ...root, extra: 1 }] }, "not an object of")
     refuses(
-      { ...bare, root: { ...root, credentialIdHash: "0x1234" } },
+      { ...bare, owners: [{ ...root, credentialIdHash: "0x1234" }] },
       "not 32 bytes"
     )
     refuses(
-      { ...bare, root: { ...root, publicKey: `0x02${"00".repeat(64)}` } },
+      { ...bare, owners: [{ ...root, publicKey: `0x02${"00".repeat(64)}` }] },
       "uncompressed P-256"
     )
     refuses(
-      { ...bare, root: { ...root, publicKey: `0x04${"00".repeat(63)}` } },
+      { ...bare, owners: [{ ...root, publicKey: `0x04${"00".repeat(63)}` }] },
       "not 65 bytes"
+    )
+    refuses({ ...bare, owners: [root, root] }, "same passkey twice")
+    // The same key under another credential, and the same credential
+    // with another key.
+    refuses(
+      {
+        ...bare,
+        owners: [root, { ...root, credentialIdHash: `0x${"ab".repeat(32)}` }]
+      },
+      "same passkey twice"
+    )
+    refuses(
+      {
+        ...bare,
+        owners: [root, { ...second, credentialIdHash: root.credentialIdHash }]
+      },
+      "same passkey twice"
     )
     // A recovery: its guardians in the SDK's form, its id one of their setups.
     refuses({ ...full, recovery: { ...recovery, extra: 1 } }, "recovery")
@@ -251,71 +352,60 @@ describe("an account's target", () => {
       },
       "between 1 and 16 guardians"
     )
-    // A stop is no part of the target: a list of stopped requests is
-    // another key, refused like any other.
+    // A stop is no part of the target.
     refuses({ ...full, stopped: [] }, "is not an object of")
-    refuses(
-      {
-        ...full,
-        stopped: [{ permissionId: recovery.permissionId, requestKey: 1 }]
-      },
-      "is not an object of"
-    )
-    // Removed passkeys: at most sixteen, an approval once, never from later.
+    // Removed passkeys: at most sixteen, each with its key, never from later.
     const removals = (count: number) =>
-      Array.from({ length: count }, (_, index) => ({
-        credentialIdHash: toHex(index + 1, { size: 32 }),
+      owners(count).map((passkey) => ({
+        ...passkey,
+        credentialIdHash: toHex(0x100 + count + 1, { size: 32 }),
         version: 1
       }))
+    const many = Array.from({ length: 17 }, (_, index) => ({
+      credentialIdHash: toHex(0x200 + index, { size: 32 }),
+      publicKey: keyOf(toHex(0x40 + index, { size: 1 }).slice(2)),
+      version: 1
+    }))
     expect(
       parseSliceWalletAccountTarget({
         ...bare,
-        removed: removals(sliceWalletAccountTargetRemovedLimit)
+        removed: many.slice(0, sliceWalletAccountTargetRemovedLimit)
       }).removed
     ).toHaveLength(16)
-    refuses({ ...bare, removed: removals(17) }, "at most 16")
+    refuses({ ...bare, removed: many }, "at most 16")
+    const [removal] = removals(1)
+    if (removal === undefined) throw new Error("Missing removal.")
     refuses(
-      { ...bare, removed: [{ ...removals(1)[0], version: 2 }] },
+      { ...bare, removed: [{ ...removal, version: 2 }] },
       "removed by a later target"
     )
-    refuses(
-      { ...bare, removed: [{ ...removals(1)[0], version: 0 }] },
-      "version"
-    )
-    for (const approvalIndex of [null, 0, 3, 4])
-      refuses(
-        { ...bare, removed: [{ ...removals(1)[0], approvalIndex }] },
-        "is not an object of"
-      )
-    refuses(
-      { ...bare, removed: [removals(1)[0], removals(1)[0]] },
-      "same passkey twice"
-    )
-    refuses(
-      { ...bare, removed: [{ ...removals(1)[0], publicKey: root.publicKey }] },
-      "not an object of"
-    )
-    // A duplicate credential is refused even with another removal version.
+    refuses({ ...bare, removed: [{ ...removal, version: 0 }] }, "version")
     refuses(
       {
-        ...full,
-        removed: [full.removed[0], { ...full.removed[0], version: 1 }]
+        ...bare,
+        removed: [{ credentialIdHash: removal.credentialIdHash, version: 1 }]
       },
+      "not an object of"
+    )
+    refuses({ ...bare, removed: [removal, removal] }, "same passkey twice")
+    // A passkey is never an owner and removed at once.
+    refuses(
+      { ...bare, removed: [{ ...root, version: 1 }] },
       "same passkey twice"
     )
   })
 })
 
 describe("a target's markers", () => {
-  test("are the keys and calls the contract tests write", () => {
+  test("are the keys and calls written out here", () => {
     expect(toHex(sliceWalletAccountTargetVersionKey, { size: 24 })).toBe(
       "0x020000000000000000000000000000000000000000000000"
     )
     expect(toHex(getSliceWalletAccountTargetKey(bareHash), { size: 24 })).toBe(
-      "0x03c6f052c0b7635f0463b53c78f195d90ff4b412860a6240"
+      "0x03ee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f7"
     )
     expect(toHex(getSliceWalletAccountTargetKey(fullHash), { size: 24 })).toBe(
-      "0x0362938fe0ae5453c224ebca87aa0c9063d045eabbf22207"
+      "0x031482f72140c42ef2bcff4dd641d0ce38f4ffa418a1ad36"
     )
     expect(
       buildSliceWalletAccountTargetMarkerCalls({
@@ -330,7 +420,7 @@ describe("a target's markers", () => {
         value: 0n
       },
       {
-        data: "0x7adc576e000000000000000003c6f052c0b7635f0463b53c78f195d90ff4b412860a62400000000000000000000000000000000000000000000000000000000000000001",
+        data: "0x7adc576e000000000000000003ee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f70000000000000000000000000000000000000000000000000000000000000001",
         to: account,
         value: 0n
       }
@@ -343,7 +433,7 @@ describe("a target's markers", () => {
       }).map(({ data }) => data)
     ).toEqual([
       "0x7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
-      "0x7adc576e00000000000000000362938fe0ae5453c224ebca87aa0c9063d045eabbf222070000000000000000000000000000000000000000000000000000000000000001"
+      "0x7adc576e0000000000000000031482f72140c42ef2bcff4dd641d0ce38f4ffa418a1ad360000000000000000000000000000000000000000000000000000000000000001"
     ])
     expect(() => getSliceWalletAccountTargetKey("0x1234")).toThrow("32 bytes")
     expect(() =>
@@ -363,27 +453,15 @@ describe("a target's markers", () => {
     expect(
       readSliceWalletInstallNonceKey(getSliceWalletAccountTargetKey(fullHash))
     ).toEqual({ kind: "target" })
-    expect(
-      readSliceWalletInstallNonceKey(
-        getSliceWalletDeviceInstallNonceKey({
-          approvalIndex: 3,
-          permissionId: "0xf2fd7058"
-        })
-      )
-    ).toEqual({
-      approvalIndex: 3,
-      kind: "deviceApproval",
-      permissionId: "0xf2fd7058"
-    })
     for (const key of [
-      // Another first byte, a version key with anything after it, a device
-      // key with a byte between its id and its index, and no key at all.
+      // Another first byte (0x01 included: no key kind of Slice's has it),
+      // a version key with anything after it, and no key at all.
       1n,
+      1n << 184n,
+      (1n << 184n) | 3n,
       4n << 184n,
       0xffn << 184n,
       sliceWalletAccountTargetVersionKey | 1n,
-      getSliceWalletDeviceInstallNonceKey({ permissionId: "0xf2fd7058" }) |
-        (1n << 32n),
       -1n,
       1n << 192n
     ])
@@ -391,15 +469,23 @@ describe("a target's markers", () => {
   })
 
   const change = {
-    data: encodeKernelInstallPackagesCall(
-      getKernelPermissionInstalls(
-        getSliceWalletDevicePermissionData({
-          credentialIdHash: `0x${"c1".repeat(32)}`,
-          publicKey: root.publicKey
-        })
-      )
-    ),
-    to: account,
+    data: encodeFunctionData({
+      abi: [
+        {
+          inputs: [
+            { name: "owner", type: "address" },
+            { name: "weight", type: "uint24" }
+          ],
+          name: "addOwner",
+          outputs: [],
+          stateMutability: "nonpayable",
+          type: "function"
+        }
+      ],
+      args: [getSliceWalletP256SignerId(second.publicKey), 1],
+      functionName: "addOwner"
+    }),
+    to: sliceWalletKernelAddresses.weightedValidator,
     value: 0n
   } as const
   const markers = buildSliceWalletAccountTargetMarkerCalls({
@@ -453,7 +539,7 @@ describe("a target's markers", () => {
       // To another address, or with value.
       [
         change,
-        { ...version, to: root.publicKey.slice(0, 42) as Address },
+        { ...version, to: second.publicKey.slice(0, 42) as Address },
         target
       ],
       [change, version, { ...target, value: 1n }],
@@ -514,43 +600,35 @@ describe("a target's markers", () => {
 })
 
 describe("a target's proof", async () => {
-  const rootKey = await generateSliceWalletP256KeyPair()
-  const deviceKey = await generateSliceWalletP256KeyPair()
-  const signerRoot = {
-    configuration: `0x${"c0".repeat(32)}`,
+  const ownerKey = await generateSliceWalletP256KeyPair()
+  const installHash = `0x${"c0".repeat(32)}` as const
+  const signer: SliceWalletAccountTargetSigner = {
     credentialIdHash: `0x${"a1".repeat(32)}`,
-    kind: "root",
-    publicKey: rootKey.publicKeyHex
-  } as const
-  const signerDevice = {
-    credentialIdHash: `0x${"d1".repeat(32)}`,
-    kind: "device",
-    publicKey: deviceKey.publicKeyHex
-  } as const
-  const devicePermission = getSliceWalletDevicePermissionData(signerDevice)
+    installHash,
+    publicKey: ownerKey.publicKeyHex
+  }
   const target: SliceWalletAccountTarget = {
     ...full,
-    root: {
-      credentialIdHash: signerRoot.credentialIdHash,
-      publicKey: signerRoot.publicKey
-    }
+    owners: [
+      second,
+      { credentialIdHash: signer.credentialIdHash, publicKey: signer.publicKey }
+    ]
   }
   const targetHash = hashSliceWalletAccountTarget(target)
   const callDataOf = (of: SliceWalletAccountTarget = target) =>
     encodeKernelCalls([
-      {
-        data: encodeKernelInstallPackagesCall(
-          getKernelPermissionInstalls(devicePermission)
-        ),
-        to: account,
-        value: 0n
-      },
+      change,
       ...buildSliceWalletAccountTargetMarkerCalls({
         account,
         targetHash: hashSliceWalletAccountTarget(of),
         version: of.version
       })
     ])
+  const change = {
+    data: "0x12345678" as Hex,
+    to: sliceWalletKernelAddresses.weightedValidator,
+    value: 0n
+  }
   const operation = (
     nonce: bigint,
     overrides: Partial<SliceWalletAccountTargetUserOperation> = {}
@@ -566,14 +644,6 @@ describe("a target's proof", async () => {
     verificationGasLimit: 3_000_000n,
     ...overrides
   })
-  const assert = (key: CryptoKey, challenge: Hex, origin = idOrigin) =>
-    encodeSliceWalletSyntheticWebAuthnSignature({
-      chainId: 8453,
-      challenge,
-      key,
-      origin,
-      rpId: new URL(origin).hostname
-    })
   const hashOf = (
     userOperation: SliceWalletAccountTargetUserOperation,
     chainId: number | null
@@ -581,60 +651,44 @@ describe("a target's proof", async () => {
     chainId === null
       ? getKernelChainAgnosticUserOperationHash({
           entryPointAddress: kernelEntryPoint.address,
-          userOperation
+          userOperation: { ...userOperation, signature: "0x" }
         })
       : getUserOperationHash({
           chainId,
           entryPointAddress: kernelEntryPoint.address,
           entryPointVersion: "0.9",
-          userOperation
+          userOperation: { ...userOperation, signature: "0x" }
         })
-  /** The root's packed approval of an operation under its configuration. */
-  const rootApproval = (
+  /** An operation's final hash, what the root checks, under `bound`. */
+  const leafOf = (
     unsigned: SliceWalletAccountTargetUserOperation,
     chainId: number | null,
-    origin = idOrigin,
-    configuration: Hex = signerRoot.configuration
+    bound: Hex = installHash
   ) =>
+    getSliceWalletRootOperationApprovalHash({
+      chainId: chainId ?? 0,
+      installHash: bound,
+      replayable: chainId === null,
+      userOperationHash: hashOf(unsigned, chainId),
+      validator: sliceWalletKernelAddresses.weightedValidator
+    })
+  const approve = (challenge: Hex, origin = idOrigin) =>
     signTestPasskeyApproval({
-      challenge: getSliceWalletRootOperationApprovalHash({
-        chainId: chainId ?? 0,
-        configuration,
-        replayable: chainId === null,
-        userOperationHash: hashOf(unsigned, chainId),
-        validator: sliceWalletKernelAddresses.weightedValidator
-      }),
-      key: rootKey.privateKey,
+      challenge,
+      key: ownerKey.privateKey,
       origin,
-      publicKey: rootKey.publicKeyHex
+      publicKey: ownerKey.publicKeyHex
     })
-  const asDevice = (signerSignature: Hex) =>
-    encodeKernelPermissionSignature({
-      policySignatures: ["0x"],
-      signerSignature
-    })
-  const proofOf = async ({
-    chainId,
-    key,
-    signer,
-    unsigned,
-    wrap = (assertion: Hex) => assertion
-  }: {
-    chainId: number | null
-    key: CryptoKey
-    signer: SliceWalletAccountTargetProof["signer"]
+  const proofOf = async (
+    chainId: number | null,
     unsigned: SliceWalletAccountTargetUserOperation
-    wrap?: (assertion: Hex) => Hex
-  }) =>
+  ) =>
     buildSliceWalletAccountTargetProof({
       chainId,
       signer,
       userOperation: {
         ...unsigned,
-        signature:
-          signer.kind === "root"
-            ? await rootApproval(unsigned, chainId)
-            : wrap(await assert(key, hashOf(unsigned, chainId)))
+        signature: await approve(leafOf(unsigned, chainId))
       }
     })
   const verifies = (
@@ -642,63 +696,13 @@ describe("a target's proof", async () => {
     of: SliceWalletAccountTarget = target
   ) => verifySliceWalletAccountTargetProof({ idOrigin, proof, target: of })
 
-  const rootReplayable = await proofOf({
-    chainId: null,
-    key: rootKey.privateKey,
-    signer: signerRoot,
-    unsigned: operation(getKernelReplayableRootNonceKey() << 64n)
+  /** A catch-up copy: replayable, no fee, at the change's index. */
+  const copyOperation = operation(getSliceWalletAccountChangeCopyNonce(7), {
+    maxFeePerGas: 0n,
+    maxPriorityFeePerGas: 0n
   })
-  const rootBound = await proofOf({
-    chainId: 8453,
-    key: rootKey.privateKey,
-    signer: signerRoot,
-    unsigned: operation(5n)
-  })
-  const deviceReplayable = await proofOf({
-    chainId: null,
-    key: deviceKey.privateKey,
-    signer: signerDevice,
-    unsigned: operation(
-      (getKernelPermissionNonceKey({
-        permissionId: devicePermission.id,
-        replayable: true
-      }) <<
-        64n) |
-        2n
-    ),
-    wrap: asDevice
-  })
-  const deviceBound = await proofOf({
-    chainId: 10,
-    key: deviceKey.privateKey,
-    signer: signerDevice,
-    unsigned: operation(
-      getKernelPermissionNonceKey({ permissionId: devicePermission.id }) << 64n
-    ),
-    wrap: asDevice
-  })
-  const enablingNonce =
-    getKernelPermissionNonceKey({
-      enable: true,
-      enableReplayable: true,
-      permissionId: devicePermission.id
-    }) << 64n
-  const envelope = (
-    assertion: Hex,
-    permission = devicePermission,
-    installKey = getSliceWalletDeviceInstallNonceKey({
-      permissionId: permission.id
-    })
-  ) =>
-    encodeKernelEnableSignature({
-      // The root's approval: Kernel's to check, not the proof's.
-      enableSignature: "0xa11ce0",
-      installNonce: installKey << 64n,
-      packages: getKernelPermissionInstalls(permission),
-      userOperationSignature: asDevice(assertion)
-    })
-  /** A device's first operation: it deploys the account and a paymaster pays. */
-  const enablingOperation = operation(enablingNonce, {
+  /** A chain's own operation that deploys the account and a paymaster pays. */
+  const ownOperation = operation(sliceWalletChainRotationNonceKey << 64n, {
     factory: "0x3000000000000000000000000000000000000003",
     factoryData: "0x1234abcd",
     paymaster: "0x4000000000000000000000000000000000000004",
@@ -706,31 +710,62 @@ describe("a target's proof", async () => {
     paymasterPostOpGasLimit: 30_000n,
     paymasterVerificationGasLimit: 60_000n
   })
-  const enabling = await proofOf({
-    chainId: 31_337,
-    key: deviceKey.privateKey,
-    signer: signerDevice,
-    unsigned: enablingOperation,
-    wrap: envelope
-  })
+  /** Another chain's own operation, at its own fees. */
+  const otherOperation = operation(
+    (sliceWalletChainRotationNonceKey << 64n) | 4n,
+    {
+      maxFeePerGas: 9_000_000n
+    }
+  )
+  const replayable = await proofOf(null, copyOperation)
+  const bound = await proofOf(8453, operation(5n))
+  /** One approval of the copy and two chains' operations. */
+  const tree = getSliceWalletRootOperationsTree([
+    leafOf(copyOperation, null),
+    leafOf(ownOperation, 31_337),
+    leafOf(otherOperation, 10)
+  ])
+  const approval = await approve(
+    getSliceWalletRootOperationsApprovalHash({
+      root: tree.root,
+      validator: sliceWalletKernelAddresses.weightedValidator
+    })
+  )
+  const several = [
+    [null, copyOperation],
+    [31_337, ownOperation],
+    [10, otherOperation]
+  ].map(([chainId, unsigned], index) =>
+    buildSliceWalletAccountTargetProof({
+      chainId: chainId as number | null,
+      signer,
+      userOperation: {
+        ...(unsigned as SliceWalletAccountTargetUserOperation),
+        signature: encodeSliceWalletRootOperationsSignature({
+          approvals: approval,
+          proof: tree.proofs[index] ?? [],
+          root: tree.root
+        })
+      }
+    })
+  )
 
-  test("shows who signed the target, for each way a change is signed", () => {
-    for (const proof of [
-      rootReplayable,
-      rootBound,
-      deviceReplayable,
-      deviceBound,
-      enabling
-    ])
+  test("shows who signed the target, alone or with one approval of several operations", () => {
+    for (const proof of [replayable, bound, ...several])
       expect(verifies(proof)).toBe(true)
-    expect(rootReplayable.chainId).toBeNull()
-    expect(enabling.userOperation.factory).toBe(
+    expect(replayable.chainId).toBeNull()
+    // Each operation of several carries its own proof to the one root.
+    expect(
+      several.map(({ userOperation }) => userOperation.signature.slice(0, 68))
+    ).toEqual(several.map(() => `0xff${tree.root.slice(2)}`))
+    expect(tree.proofs.map((proof) => proof.length)).toEqual([2, 2, 1])
+    expect(several[1]?.userOperation.factory).toBe(
       "0x3000000000000000000000000000000000000003"
     )
   })
 
   test("is plain JSON, read back to the same proof", () => {
-    for (const proof of [rootReplayable, enabling]) {
+    for (const proof of [replayable, ...several]) {
       const stored = JSON.parse(
         JSON.stringify(serializeSliceWalletAccountTargetProof(proof))
       )
@@ -738,56 +773,58 @@ describe("a target's proof", async () => {
       expect(read).toEqual(proof)
       expect(verifies(read)).toBe(true)
     }
-    expect(serializeSliceWalletAccountTargetProof(rootBound)).toEqual({
+    expect(serializeSliceWalletAccountTargetProof(bound)).toEqual({
       chainId: 8453,
-      signer: signerRoot,
+      signer,
       userOperation: {
-        callData: rootBound.userOperation.callData,
+        callData: bound.userOperation.callData,
         callGasLimit: "0xaae60",
         maxFeePerGas: "0x77359400",
         maxPriorityFeePerGas: "0xf4240",
         nonce: "0x5",
         preVerificationGas: "0x249f0",
         sender: account,
-        signature: rootBound.userOperation.signature,
+        signature: bound.userOperation.signature,
         verificationGasLimit: "0x2dc6c0"
       }
     })
     expect(
       Object.keys(
-        serializeSliceWalletAccountTargetProof(enabling).userOperation
+        serializeSliceWalletAccountTargetProof(
+          several[1] as SliceWalletAccountTargetProof
+        ).userOperation
       )
     ).toHaveLength(15)
   })
 
-  test("serves one target: its version, its hash and its account", () => {
-    expect(verifies(rootReplayable, { ...target, version: 8 })).toBe(false)
+  test("serves one target: its version, its hash and its account", async () => {
+    expect(verifies(replayable, { ...target, version: 8 })).toBe(false)
     expect(
-      verifies(rootReplayable, { ...target, removed: target.removed.slice(1) })
+      verifies(replayable, { ...target, removed: target.removed.slice(1) })
     ).toBe(false)
-    expect(verifies(rootReplayable, { ...target, recovery: null })).toBe(false)
+    expect(verifies(replayable, { ...target, recovery: null })).toBe(false)
+    expect(verifies(replayable, { ...target, owners: [second] })).toBe(false)
     expect(
-      verifies(rootReplayable, {
+      verifies(replayable, {
         ...target,
         account: "0x3333333333333333333333333333333333333333"
       })
     ).toBe(false)
     // A target that is not one proves nothing, and throws nothing.
-    expect(verifies(rootReplayable, { ...target, version: 0 })).toBe(false)
+    expect(verifies(replayable, { ...target, version: 0 })).toBe(false)
     // An operation whose batch does not end with the markers.
     const unmarked = operation(getKernelReplayableRootNonceKey() << 64n, {
-      callData: encodeKernelCalls([
-        { data: "0x", to: account, value: 0n },
-        { data: "0x", to: account, value: 0n }
-      ])
+      callData: encodeKernelCalls([change, change])
     })
     expect(targetHash).toBe(hashSliceWalletAccountTarget(target))
-    return proofOf({
-      chainId: null,
-      key: rootKey.privateKey,
-      signer: signerRoot,
-      unsigned: unmarked
-    }).then((proof) => expect(verifies(proof)).toBe(false))
+    expect(verifies(await proofOf(null, unmarked))).toBe(false)
+    // The signed operation of a change is its signer's whatever it does.
+    expect(
+      verifySliceWalletSignedOperation({
+        idOrigin,
+        operation: await proofOf(null, unmarked)
+      })
+    ).toBe(true)
   })
 
   test("is refused when anything its hash covers changed", () => {
@@ -799,181 +836,169 @@ describe("a target's proof", async () => {
         ...proof,
         userOperation: { ...proof.userOperation, ...userOperation }
       })
-    for (const proof of [rootReplayable, rootBound, enabling]) {
+    for (const proof of [replayable, bound, ...several]) {
       expect(changed(proof, { callGasLimit: 700_001n })).toBe(false)
       expect(changed(proof, { maxFeePerGas: 1n })).toBe(false)
       expect(changed(proof, { nonce: proof.userOperation.nonce + 1n })).toBe(
         false
       )
     }
-    // A deployment or a paymaster the device did not sign.
-    expect(changed(enabling, { factoryData: "0x1234abce" })).toBe(false)
-    expect(changed(enabling, { paymasterData: "0xfeee" })).toBe(false)
-    expect(changed(enabling, { paymasterPostOpGasLimit: 30_001n })).toBe(false)
-    const { factory, factoryData, ...undeploying } = enabling.userOperation
+    const [, own] = several
+    if (own === undefined) throw new Error("Missing operation.")
+    // A deployment or a paymaster the owner did not sign.
+    expect(changed(own, { factoryData: "0x1234abce" })).toBe(false)
+    expect(changed(own, { paymasterData: "0xfeee" })).toBe(false)
+    expect(changed(own, { paymasterPostOpGasLimit: 30_001n })).toBe(false)
+    const { factory, factoryData, ...undeploying } = own.userOperation
     expect(factory === undefined || factoryData === undefined).toBe(false)
-    expect(verifies({ ...enabling, userOperation: undeploying })).toBe(false)
+    expect(verifies({ ...own, userOperation: undeploying })).toBe(false)
     // A chain-bound signature is its chain's, and no replayable one.
-    expect(verifies({ ...rootBound, chainId: 10 })).toBe(false)
-    expect(verifies({ ...rootBound, chainId: null })).toBe(false)
-    expect(verifies({ ...enabling, chainId: 8453 })).toBe(false)
-    expect(verifies({ ...rootReplayable, chainId: 8453 })).toBe(false)
-    expect(verifies({ ...deviceReplayable, chainId: 8453 })).toBe(false)
+    expect(verifies({ ...bound, chainId: 10 })).toBe(false)
+    expect(verifies({ ...bound, chainId: null })).toBe(false)
+    expect(verifies({ ...own, chainId: 8453 })).toBe(false)
+    expect(verifies({ ...replayable, chainId: 8453 })).toBe(false)
   })
 
-  test("is refused for another signer, or another way of signing", async () => {
+  test("is refused for another signer, another install, another root or another way of signing", async () => {
     const stranger = await generateSliceWalletP256KeyPair()
     // Another key behind the same name.
-    expect(
-      verifies({
-        ...rootReplayable,
-        signer: { ...signerRoot, publicKey: stranger.publicKeyHex }
-      })
-    ).toBe(false)
-    expect(
-      verifies({
-        ...deviceBound,
-        signer: { ...signerDevice, publicKey: stranger.publicKeyHex }
-      })
-    ).toBe(false)
-    // A device under another credential: its permission is not the nonce's.
-    expect(
-      verifies({
-        ...deviceBound,
-        signer: { ...signerDevice, credentialIdHash: `0x${"d2".repeat(32)}` }
-      })
-    ).toBe(false)
-    expect(
-      verifies({
-        ...enabling,
-        signer: { ...signerDevice, credentialIdHash: `0x${"d2".repeat(32)}` }
-      })
-    ).toBe(false)
-    // A root's signature named a device's, and a device's a root's.
-    expect(
-      verifies({ ...rootBound, signer: { ...signerRoot, kind: "device" } })
-    ).toBe(false)
-    expect(
-      verifies({
-        ...deviceBound,
-        signer: {
-          ...signerDevice,
-          configuration: signerRoot.configuration,
-          kind: "root"
-        }
-      })
-    ).toBe(false)
-    // The root's approval named under another configuration.
-    expect(
-      verifies({
-        ...rootReplayable,
-        signer: { ...signerRoot, configuration: `0x${"c1".repeat(32)}` }
-      })
-    ).toBe(false)
+    for (const proof of [replayable, ...several])
+      expect(
+        verifies({
+          ...proof,
+          signer: { ...signer, publicKey: stranger.publicKeyHex }
+        })
+      ).toBe(false)
+    // The approval named under another install: after a recovery, every
+    // earlier signature is void.
+    for (const proof of [replayable, bound, ...several])
+      expect(
+        verifies({
+          ...proof,
+          signer: { ...signer, installHash: `0x${"c1".repeat(32)}` }
+        })
+      ).toBe(false)
     // The right passkey at another origin.
     const unsigned = operation(getKernelReplayableRootNonceKey() << 64n)
     expect(
       verifies(
         buildSliceWalletAccountTargetProof({
           chainId: null,
-          signer: signerRoot,
+          signer,
           userOperation: {
             ...unsigned,
-            signature: await rootApproval(
-              unsigned,
-              null,
+            signature: await approve(
+              leafOf(unsigned, null),
               "https://evil.example"
             )
           }
         })
       )
     ).toBe(false)
-    // Nonces that name another validation: an enable mode Slice never
-    // sends, a validator, a non-canonical root key.
-    for (const nonce of [
-      getKernelPermissionNonceKey({
-        enable: true,
-        permissionId: devicePermission.id
-      }) << 64n,
-      getKernelPermissionNonceKey({
-        enable: true,
-        enableReplayable: true,
-        permissionId: devicePermission.id,
-        replayable: true
-      }) << 64n,
-      (1n << 240n) | 1n,
-      1n << 100n
-    ]) {
-      const other = operation(nonce)
-      for (const [signer, key] of [
-        [signerRoot, rootKey.privateKey],
-        [signerDevice, deviceKey.privateKey]
-      ] as const)
-        for (const chainId of [null, 8453])
-          expect(
-            verifies(
-              buildSliceWalletAccountTargetProof({
-                chainId,
-                signer,
-                userOperation: {
-                  ...other,
-                  signature:
-                    signer.kind === "root"
-                      ? await rootApproval(other, chainId)
-                      : asDevice(await assert(key, hashOf(other, chainId)))
-                }
-              })
-            )
-          ).toBe(false)
-    }
-    // An enabling operation that installs another passkey than its signer.
-    const otherPermission = getSliceWalletDevicePermissionData({
-      credentialIdHash: signerDevice.credentialIdHash,
-      publicKey: stranger.publicKeyHex
-    })
+    // A proof that leads elsewhere, an approval of another root, a root
+    // the approval signs that no proof reaches, and the leaf approved as
+    // if alone under the prefix.
+    const [copy, own] = several
+    if (copy === undefined || own === undefined)
+      throw new Error("Missing operations.")
+    const withSignature = (
+      proof: SliceWalletAccountTargetProof,
+      signature: Hex
+    ) =>
+      verifies({
+        ...proof,
+        userOperation: { ...proof.userOperation, signature }
+      })
     expect(
-      verifies(
-        buildSliceWalletAccountTargetProof({
-          chainId: 31_337,
-          signer: signerDevice,
-          userOperation: {
-            ...enablingOperation,
-            signature: envelope(
-              await assert(
-                deviceKey.privateKey,
-                hashOf(enablingOperation, 31_337)
-              ),
-              otherPermission
-            )
-          }
+      withSignature(
+        own,
+        encodeSliceWalletRootOperationsSignature({
+          approvals: approval,
+          proof: tree.proofs[0] ?? [],
+          root: tree.root
         })
       )
     ).toBe(false)
-    // A device's signature with a second policy slot.
+    const otherRoot = `0x${"99".repeat(32)}` as const
     expect(
-      verifies(
-        buildSliceWalletAccountTargetProof({
-          chainId: 10,
-          signer: signerDevice,
-          userOperation: {
-            ...deviceBound.userOperation,
-            signature: encodeKernelPermissionSignature({
-              policySignatures: ["0x", "0x"],
-              signerSignature: await assert(
-                deviceKey.privateKey,
-                hashOf({ ...deviceBound.userOperation, signature: "0x" }, 10)
-              )
+      withSignature(
+        own,
+        encodeSliceWalletRootOperationsSignature({
+          approvals: await approve(
+            getSliceWalletRootOperationsApprovalHash({
+              root: otherRoot,
+              validator: sliceWalletKernelAddresses.weightedValidator
             })
-          }
+          ),
+          proof: tree.proofs[1] ?? [],
+          root: otherRoot
         })
       )
     ).toBe(false)
+    expect(
+      withSignature(
+        copy,
+        encodeSliceWalletRootOperationsSignature({
+          approvals: await approve(leafOf(copyOperation, null)),
+          proof: [],
+          root: leafOf(copyOperation, null)
+        })
+      )
+    ).toBe(false)
+    // A truncated prefix, and two approvals where one is.
+    expect(
+      withSignature(copy, copy.userOperation.signature.slice(0, 70) as Hex)
+    ).toBe(false)
+    expect(
+      withSignature(
+        copy,
+        encodeSliceWalletRootOperationsSignature({
+          approvals: `${approval}${approval.slice(2)}`,
+          proof: tree.proofs[0] ?? [],
+          root: tree.root
+        })
+      )
+    ).toBe(false)
+    // Nonces that name another validation, or the root in another mode:
+    // a permission's, an enable mode Slice never sends, a validator's, and a
+    // chain-bound root key signed as replayable.
+    for (const [nonce, chainId] of [
+      [
+        getKernelPermissionNonceKey({ permissionId: "0x0a0b0c0d" }) << 64n,
+        8453
+      ],
+      [
+        getKernelPermissionNonceKey({
+          permissionId: "0x0a0b0c0d",
+          replayable: true
+        }) << 64n,
+        null
+      ],
+      [
+        getKernelPermissionNonceKey({
+          enable: true,
+          enableReplayable: true,
+          permissionId: "0x0a0b0c0d"
+        }) << 64n,
+        8453
+      ],
+      [(1n << 240n) | 1n, 8453],
+      [getKernelRootNonceKey(1n) << 64n, null],
+      [getKernelReplayableRootNonceKey() << 64n, 8453]
+    ] as const) {
+      const other = operation(nonce)
+      expect(verifies(await proofOf(chainId, other))).toBe(false)
+    }
   })
 
   test("is read from JSON in one shape only", () => {
     const stored = () =>
       JSON.parse(
-        JSON.stringify(serializeSliceWalletAccountTargetProof(enabling))
+        JSON.stringify(
+          serializeSliceWalletAccountTargetProof(
+            several[1] as SliceWalletAccountTargetProof
+          )
+        )
       )
     const refuses = (
       change: (proof: ReturnType<typeof stored>) => void,
@@ -996,15 +1021,19 @@ describe("a target's proof", async () => {
     refuses((proof) => {
       delete proof.chainId
     }, "not an object of")
+    // A signer is a passkey and the install hash it signed under, no more.
     refuses((proof) => {
-      proof.signer.kind = "guardian"
-    }, "a root or a device")
+      proof.signer.kind = "root"
+    }, "not an object of")
+    refuses((proof) => {
+      delete proof.signer.installHash
+    }, "not an object of")
+    refuses((proof) => {
+      proof.signer.installHash = "0x1234"
+    }, "not 32 bytes")
     refuses((proof) => {
       proof.signer.publicKey = "0x04"
     }, "not 65 bytes")
-    refuses((proof) => {
-      proof.signer.name = "phone"
-    }, "not an object of")
     refuses((proof) => {
       proof.userOperation = []
     }, "not an object")
@@ -1067,9 +1096,9 @@ describe("a target's proof", async () => {
       expect(() =>
         buildSliceWalletAccountTargetProof({
           chainId: 8453,
-          signer: signerRoot,
+          signer,
           userOperation: {
-            ...rootBound.userOperation,
+            ...bound.userOperation,
             [field]: "0x12"
           } as SliceWalletAccountTargetUserOperation
         })
@@ -1079,9 +1108,9 @@ describe("a target's proof", async () => {
     expect(
       buildSliceWalletAccountTargetProof({
         chainId: 8453,
-        signer: { ...signerRoot, name: "main" } as never,
+        signer: { ...signer, name: "main" } as never,
         userOperation: {
-          ...rootBound.userOperation,
+          ...bound.userOperation,
           factory: undefined,
           factoryData: "0x1234",
           paymaster: null,
@@ -1089,16 +1118,17 @@ describe("a target's proof", async () => {
           paymasterVerificationGasLimit: 0n
         } as never
       })
-    ).toEqual(rootBound)
+    ).toEqual(bound)
     // A paymaster named without its other fields is hashed with them empty.
-    const { paymasterData, paymasterPostOpGasLimit, ...partial } =
-      enabling.userOperation
+    const { paymasterData, paymasterPostOpGasLimit, ...partial } = (
+      several[1] as SliceWalletAccountTargetProof
+    ).userOperation
     expect(paymasterData).toBe("0xfeed")
     expect(paymasterPostOpGasLimit).toBe(30_000n)
     expect(
       buildSliceWalletAccountTargetProof({
         chainId: 31_337,
-        signer: signerDevice,
+        signer,
         userOperation: partial
       }).userOperation
     ).toMatchObject({ paymasterData: "0x", paymasterPostOpGasLimit: 0n })

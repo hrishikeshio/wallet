@@ -1,8 +1,11 @@
+import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import { PublicKey, WebAuthnP256 } from "ox"
 import {
   type Address,
   bytesToHex,
   concat,
+  decodeFunctionResult,
+  encodeFunctionData,
   type Hex,
   hashTypedData,
   hexToBytes,
@@ -10,20 +13,26 @@ import {
   isAddressEqual,
   isHex,
   keccak256,
+  multicall3Abi,
   numberToHex,
   sha256,
   size,
   slice,
-  stringToHex
+  stringToHex,
+  zeroHash
 } from "viem"
-import { getCode, multicall } from "viem/actions"
+import { getCode, readContract } from "viem/actions"
 import { assertSliceWalletAccountIndex } from "./accountIndex"
-import { predictSliceWalletKernelAccountAddressFromInitConfig } from "./accountPrediction"
 import { getSliceWalletChainPolicy } from "./chains"
-import { sliceWalletKernelAddresses } from "./constants"
+import {
+  sliceWalletKernelAddresses,
+  sliceWalletSimulationMulticall
+} from "./constants"
 import { assertSliceWalletFactoryArgs } from "./factoryValidation"
 import { kernelRootAbi } from "./kernel/abi"
 import { kernelValidationType } from "./kernel/constants"
+import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
+import { predictKernelAddress } from "./kernel/factory"
 import { getKernelValidatorValidationId } from "./kernel/permissionState"
 import {
   getKernelTypedDataSignHash,
@@ -31,6 +40,7 @@ import {
 } from "./kernel/typedDataSign"
 import {
   decodeSliceWalletWebAuthnAssertion,
+  getSliceWalletP256SignerId,
   isSliceWalletP256LowSSignature
 } from "./p256Server"
 import { buildSliceWalletPermissionEnableTypedData } from "./permission"
@@ -43,13 +53,9 @@ import type { BuildSliceWalletPermissionEnableTypedDataParameters } from "./type
 import {
   decodeSliceWalletPasskeyApproval,
   getSliceWalletRootApprovalHash,
-  getSliceWalletRootConfigurationHash,
   getSliceWalletRootMessageApprovalHash,
-  getSliceWalletRootStateReads,
   isSliceWalletRootOwner,
-  parseSliceWalletRootState,
   sliceWalletPasskeyClientDataStart,
-  sliceWalletRootCreationSalt,
   verifySliceWalletPasskeyApproval
 } from "./weightedRoot"
 
@@ -66,17 +72,20 @@ const assertRootCredentialShape = (
 }
 
 /**
- * The root configuration hash under which `credential` holds `account`'s
- * root alone on `chainId`, or it throws. An account without code is held by
- * the root its factory data installs, which must be the credential's and
- * derive the account: its creation configuration, the passkey under the
- * creation salt (`assertSliceWalletFactoryArgs` takes no other). A deployed
- * account's is what WeightedValidator holds with its owner.
+ * The install hash under which `credential` is an owner of `account`'s root
+ * on `chainId`, or it throws: what every approval it signs for the account
+ * binds. An account without code is held by the owners its factory data
+ * installs, which must include the credential and derive the account: its
+ * creation, under the creation salt (`assertSliceWalletFactoryArgs` takes
+ * no other). A deployed account's is the install hash WeightedValidator
+ * keeps, while the credential is one of its owners.
  *
  * With `readIndexedRoot`, Slice's index answers whether the account is
- * deployed and its root, in one query, while it is current, its negatives
- * included. The chain is read only without it, or where it can't answer:
- * the account's code, then the root and its owner in one call.
+ * deployed and its owners, in one query, while it is current, its negatives
+ * included; the chain then answers only the install hash, which the index
+ * doesn't hold. Without it, or where it can't answer, the chain is read: the
+ * account's code, then the root, the credential's owner slot and the install
+ * hash in one call.
  */
 export const assertSliceWalletRootCredentialControlsAccount = async ({
   account,
@@ -122,83 +131,154 @@ export const assertSliceWalletRootCredentialControlsAccount = async ({
       factoryCredential.accountIndex !==
         assertSliceWalletAccountIndex(accountIndex) ||
       !isSliceWalletRootOwner({
-        owner: factoryCredential.rootOwner,
+        owners: factoryCredential.rootOwners,
         publicKey: credential.publicKey
       })
     ) {
       throw new Error("Wallet factory data does not contain the claimed root.")
     }
-    const derived = predictSliceWalletKernelAccountAddressFromInitConfig({
-      chainId,
-      credential,
-      factoryVersion: factoryCredential.factoryVersion,
-      index: BigInt(accountIndex),
-      initConfig: factoryCredential.initConfig
-    })
-    if (!isAddressEqual(derived, account)) {
+    if (
+      !isAddressEqual(
+        predictKernelAddress({
+          factory: accountFactory,
+          implementation: resolveSliceWalletDeployment({
+            chainId,
+            factoryVersion: factoryCredential.factoryVersion
+          }).implementation,
+          nonce: BigInt(accountIndex),
+          packages: factoryCredential.packages
+        }),
+        account
+      )
+    ) {
       throw new Error(
         "Wallet factory data does not derive the claimed account."
       )
     }
-    return getSliceWalletRootConfigurationHash({
-      publicKey: credential.publicKey,
-      salt: sliceWalletRootCreationSalt
-    })
+    return factoryCredential.rootInstallHash
   }
 
   assertRootCredentialShape(credential)
-  const root = indexed ?? (await readChainRoot({ account, chainId, client }))
-  if (
-    root.configuration === null ||
-    !isSliceWalletRootOwner({
-      owner: root.owner,
-      publicKey: credential.publicKey
-    })
-  ) {
-    throw new Error("The claimed credential is not the wallet's current root.")
-  }
-  return root.configuration
+  const owner = getSliceWalletP256SignerId(credential.publicKey)
+  const owned = (owners: readonly Address[]) =>
+    owners.some((held) => isAddressEqual(held, owner))
+  if (indexed !== null && !owned(indexed.owners))
+    throw new Error("The claimed credential is not an owner of the wallet.")
+  // The index answered the owners: the chain answers the install hash.
+  const root = await readSliceWalletRoot({
+    account,
+    chainId,
+    client,
+    owners: indexed === null ? [owner] : []
+  })
+  if (root.installHash === null || (indexed === null && !owned(root.owners)))
+    throw new Error("The claimed credential is not an owner of the wallet.")
+  return root.installHash
 }
 
 /**
- * A deployed account's root, in one call: Kernel's root validation, and
- * WeightedValidator's sole owner and configuration. They hold the root only
- * while Kernel's root is WeightedValidator: otherwise no passkey does.
+ * A deployed account's root on `chainId`, in one call (Multicall3's
+ * `aggregate3`): Kernel's root validation, WeightedValidator's install hash
+ * and which of `owners` (owner ids, `getSliceWalletP256SignerId`) hold
+ * weight. Owners hold the root only while Kernel's root is
+ * WeightedValidator: otherwise, where nothing is installed and where the
+ * account has no code, the install hash is null and no owner is held. It
+ * throws where any view fails.
  */
-const readChainRoot = async ({
+export const readSliceWalletRoot = async ({
   account,
   chainId,
-  client
+  client,
+  owners
 }: {
   account: Address
   chainId: number
   client: BuildSliceWalletPermissionEnableTypedDataParameters["client"]
+  owners: readonly Address[]
 }) => {
+  const { weightedValidator } = sliceWalletKernelAddresses
   // The registry's client names no chain: the manifest names the chain's
   // Multicall3.
   const multicallAddress =
-    getSliceWalletChainPolicy(chainId).chain.contracts?.multicall3?.address
-  const { weightedValidator } = sliceWalletKernelAddresses
-  const [kernelRoot, ...rootState] = await multicall(client, {
-    allowFailure: false,
-    contracts: [
-      { abi: kernelRootAbi, address: account, functionName: "root" },
-      ...getSliceWalletRootStateReads({ account, validator: weightedValidator })
+    getSliceWalletChainPolicy(chainId).chain.contracts?.multicall3?.address ??
+    sliceWalletSimulationMulticall
+  const [root, installHash, ...slots] = await readContract(client, {
+    abi: multicall3Abi,
+    address: multicallAddress,
+    args: [
+      [
+        {
+          allowFailure: false,
+          callData: encodeFunctionData({
+            abi: kernelRootAbi,
+            functionName: "root"
+          }),
+          target: account
+        },
+        {
+          allowFailure: false,
+          callData: encodeFunctionData({
+            abi: weightedValidatorAbi,
+            args: [account],
+            functionName: "installHash"
+          }),
+          target: weightedValidator
+        },
+        ...owners.map((owner) => ({
+          allowFailure: false,
+          callData: encodeFunctionData({
+            abi: weightedValidatorAbi,
+            args: [owner, account],
+            functionName: "owners"
+          }),
+          target: weightedValidator
+        }))
+      ]
     ],
-    ...(multicallAddress === undefined ? {} : { multicallAddress })
+    functionName: "aggregate3"
   })
-  return kernelRoot.toLowerCase() ===
-    getKernelValidatorValidationId(weightedValidator)
-    ? parseSliceWalletRootState(rootState)
-    : { configuration: null, owner: null }
+  if (root === undefined || installHash === undefined)
+    throw new Error("The chain didn't answer the root's reads.")
+  // An account without code answers nothing.
+  if (root.returnData === "0x") return { installHash: null, owners: [] }
+  const kernelRoot = decodeFunctionResult({
+    abi: kernelRootAbi,
+    data: root.returnData,
+    functionName: "root"
+  })
+  const hash = decodeFunctionResult({
+    abi: weightedValidatorAbi,
+    data: installHash.returnData,
+    functionName: "installHash"
+  })
+  if (
+    kernelRoot.toLowerCase() !==
+      getKernelValidatorValidationId(weightedValidator) ||
+    hash === zeroHash
+  )
+    return { installHash: null, owners: [] }
+  return {
+    installHash: hash,
+    owners: owners.filter((_, index) => {
+      const slot = slots[index]
+      return (
+        slot !== undefined &&
+        decodeFunctionResult({
+          abi: weightedValidatorAbi,
+          data: slot.returnData,
+          functionName: "owners"
+        })[0] > 0
+      )
+    })
+  }
 }
 
 /**
  * Whether `assertion` is the passkey `publicKey`'s WebAuthn assertion of
  * `challenge` itself, made at Slice ID's origin with user verification, in
- * the ABI encoding WebAuthnSigner takes: a device passkey's signature, or a
- * proof of a discovery or unlock challenge. A root's approval is no such
- * assertion: it is packed, of a challenge bound to the root's configuration
+ * the ABI encoding WebAuthnSigner takes: a proof of a discovery or unlock
+ * challenge. A root's approval is no such assertion: it is packed, of a
+ * challenge bound to the root's install hash
  * (`verifySliceWalletPasskeyApproval`). It reads no chain: whether that
  * passkey holds anything on an account is the caller's to establish.
  */
@@ -255,7 +335,7 @@ const isHexBytes = (value: string, length?: number): value is Hex =>
 /**
  * Whether `signature` is `account`'s root signature, on `chainId`, of the
  * typed data whose EIP-712 hash is `hash`, made by the passkey `publicKey`
- * at Slice ID's origin under the root configuration `configuration`. It
+ * at Slice ID's origin under the root's install hash `installHash`. It
  * answers true for one layout only, the one the root signs typed data in
  * (`signKernelTypedData`):
  *
@@ -268,18 +348,18 @@ const isHexBytes = (value: string, length?: number): value is Hex =>
  * 3. it is that passkey's (`verifySliceWalletPasskeyApproval`) of
  *    WeightedValidator's message challenge: Kernel's `TypedDataSign` hash of
  *    the tail for this account and chain (`getKernelTypedDataSignHash`)
- *    under `configuration`.
+ *    under `installHash`.
  *
- * The signature does not carry the configuration it was signed under: the
- * caller names the one it checks, from what it knows of the account (the
- * passkey's creation, a target's salt).
+ * The signature does not carry the install hash it was signed under: the
+ * caller names the one it checks, from what it knows of the account (its
+ * creation, a target's signer).
  *
- * It answers false for anything else, malformed input included: a device's
- * or any other permission's signature, a message's (Kernel's `PersonalSign`,
+ * It answers false for anything else, malformed input included: a
+ * permission's signature, a message's (Kernel's `PersonalSign`,
  * which has no tail), a `TypedDataSign` signed without the chain id, a
  * signature still inside an ERC-6492 wrapper
  * (`parseSliceWalletAccountSignature` takes it out), and another account,
- * chain, hash, origin, key or configuration.
+ * chain, hash, origin, key or install hash.
  *
  * It reads no chain: whether that passkey is the account's root there is
  * the caller's to establish.
@@ -287,19 +367,19 @@ const isHexBytes = (value: string, length?: number): value is Hex =>
 export const verifySliceWalletRootSignature = ({
   account,
   chainId,
-  configuration,
   hash,
   idOrigin,
+  installHash,
   publicKey,
   signature
 }: {
   account: Address
   chainId: number
-  /** The root configuration hash the approval was signed under. */
-  configuration: Hex
   /** What the account is asked about: `isValidSignature`'s first argument. */
   hash: Hex
   idOrigin: string
+  /** The root's install hash the approval was signed under. */
+  installHash: Hex
   /** The passkey's uncompressed P-256 key. */
   publicKey: Hex
   /** The account's own signature, out of any ERC-6492 wrapper. */
@@ -310,7 +390,7 @@ export const verifySliceWalletRootSignature = ({
       !isAddress(account) ||
       !Number.isSafeInteger(chainId) ||
       chainId <= 0 ||
-      !isHexBytes(configuration, 32) ||
+      !isHexBytes(installHash, 32) ||
       !isHexBytes(hash, 32) ||
       !isHexBytes(publicKey, 65) ||
       !publicKey.startsWith("0x04") ||
@@ -330,8 +410,8 @@ export const verifySliceWalletRootSignature = ({
     return verifySliceWalletPasskeyApproval({
       approval: slice(rootSignature, 1),
       challenge: getSliceWalletRootMessageApprovalHash({
-        configuration,
         hash: getKernelTypedDataSignHash({ account, chainId, ...tail }),
+        installHash,
         validator: sliceWalletKernelAddresses.weightedValidator
       }),
       idOrigin,
@@ -354,11 +434,11 @@ export const verifySliceWalletRootSignature = ({
  * low `s`.
  *
  * It does not check the approval's P-256 signature: that signs a challenge
- * bound to the root's configuration hash, which the signature does not
- * carry. Read it only from a signature a chain took (`isValidSignature`
- * under the root it held, which checks the signature and that the key is an
- * owner): only then does it tell which passkey signed. With the
- * configuration in hand, `verifySliceWalletRootSignature` checks it all.
+ * bound to the root's install hash, which the signature does not carry.
+ * Read it only from a signature a chain took (`isValidSignature` under the
+ * root it held, which checks the signature and that the key is an owner):
+ * only then does it tell which passkey signed. With the install hash in
+ * hand, `verifySliceWalletRootSignature` checks it all.
  */
 export const readSliceWalletRootSignatureKey = ({
   hash,
@@ -467,10 +547,10 @@ export const verifySliceWalletPermissionAuthorization = async ({
  * Whether `authorizationSignature` is `account`'s root approval, on
  * `chainId`, of Kernel's `challenge`: the packed approval
  * (`verifySliceWalletPasskeyApproval`), by `rootCredential` at Slice ID's
- * origin, of the hash WeightedValidator checks, under the configuration the
- * credential holds the root alone with
+ * origin, of the hash WeightedValidator checks, under the install hash the
+ * credential is an owner under
  * (`assertSliceWalletRootCredentialControlsAccount`, which throws where it
- * doesn't). With `nonce`, `challenge` is an operation's hash and the
+ * isn't one). With `nonce`, `challenge` is an operation's hash and the
  * approval an operation's, bound to the chain unless the nonce is
  * replayable; without, a message's, as Kernel checks an enable or ERC-1271
  * signature.
@@ -504,7 +584,7 @@ export const verifySliceWalletRootAuthorization = async ({
   readIndexedRoot?: SliceWalletIndexedRootReader
   rootCredential: SliceWalletRegisteredRootCredential
 }) => {
-  const configuration = await assertSliceWalletRootCredentialControlsAccount({
+  const installHash = await assertSliceWalletRootCredentialControlsAccount({
     account,
     ...(accountFactory === undefined ? {} : { accountFactory }),
     ...(accountFactoryData === undefined ? {} : { accountFactoryData }),
@@ -518,8 +598,8 @@ export const verifySliceWalletRootAuthorization = async ({
     approval: authorizationSignature,
     challenge: getSliceWalletRootApprovalHash({
       chainId,
-      configuration,
       hash: challenge,
+      installHash,
       ...(nonce === undefined ? {} : { nonce }),
       validator: sliceWalletKernelAddresses.weightedValidator
     }),

@@ -1,10 +1,12 @@
-import { isAddressEqual } from "viem"
-import { readSliceWalletDeviceState } from "../deviceState"
-import { predictSliceWalletKernelAccountAddressFromInitConfig } from "../protocol/index"
+import { type Address, isAddressEqual } from "viem"
+import { readSliceWalletRoot } from "../protocol/authorization"
+import {
+  getSliceWalletP256SignerId,
+  predictSliceWalletKernelAccountAddressFromInitConfig
+} from "../protocol/index"
 import { isSliceWalletRootOwner } from "../protocol/weightedRoot"
 import { getSliceWalletRegistryRecoveryInitConfig } from "../recovery"
 import type {
-  SliceWalletDeviceState,
   SliceWalletPublicClient,
   SliceWalletRegistryCredential
 } from "../types"
@@ -35,20 +37,44 @@ export const deriveSliceWalletRegistryAccountAddress = async ({
   }
 }
 
-/** A present chain role authenticates a credential whose creation tuple stays intact. */
+/**
+ * The owners of a deployed account's root among `credential`'s, on the
+ * client's chain: what `assertSliceWalletDeployedCredentialIdentity` reads.
+ */
+export const readSliceWalletCredentialOwnership = ({
+  account,
+  chainId,
+  client,
+  credential
+}: {
+  account: Address
+  chainId: number
+  client: SliceWalletPublicClient
+  credential: Pick<SliceWalletRegistryCredential, "publicKey">
+}) =>
+  readSliceWalletRoot({
+    account,
+    chainId,
+    client,
+    owners: [getSliceWalletP256SignerId(credential.publicKey)]
+  })
+
+/**
+ * A deployed account authenticates a credential that is an owner of its
+ * root (`readSliceWalletCredentialOwnership`).
+ */
 export const assertSliceWalletDeployedCredentialIdentity = ({
   credential,
-  state
+  root
 }: {
   credential: Pick<SliceWalletRegistryCredential, "publicKey">
-  state: SliceWalletDeviceState
+  root: Awaited<ReturnType<typeof readSliceWalletCredentialOwnership>>
 }) => {
-  if (!state.deployed)
+  if (root.installHash === null)
     throw new Error("A Slice Wallet account must be deployed.")
   if (
-    !state.installed &&
     !isSliceWalletRootOwner({
-      owner: state.rootOwner,
+      owners: root.owners,
       publicKey: credential.publicKey
     })
   )
@@ -68,12 +94,14 @@ export const assertSliceWalletRegistryAccountIdentity = async (
     credential.registrationKind === "existing_account" ||
     credential.registrationKind === "device"
   ) {
-    // Recovery and device installs keep the account's original address.
-    // Their registry rows prove no authority; its chain must hold this key.
+    // A recovery's passkey and one added after the account's creation keep
+    // the account's original address. Their registry rows prove no
+    // authority; its chain must hold this key as an owner.
     assertSliceWalletDeployedCredentialIdentity({
       credential,
-      state: await readSliceWalletDeviceState({
+      root: await readSliceWalletCredentialOwnership({
         account: credential.accountAddress,
+        chainId: parameters.chainId ?? client.chain?.id ?? 8453,
         client,
         credential
       })

@@ -1,5 +1,4 @@
 import { getSliceWalletExecutionSafetyEnvelope } from "../executionSafety"
-import { getSliceWalletRotationGroup } from "../rotation/operation"
 import type { SliceWalletRelayQuote } from "../types/relay"
 import type { SliceWalletRotationGas } from "../types/rotation"
 import { getSliceWalletRelayFees } from "./fees"
@@ -18,13 +17,11 @@ const unusedGasPenaltyPercent = 10n
 const unusedGasPenaltyThreshold = 40_000n
 
 /**
- * Slice's margin on a chain: its gas group's (`sliceWalletRelayLimits.margin`),
- * a local chain's being a rollup's.
+ * Slice's margin on a chain (`sliceWalletRelayLimits.margin`): Ethereum's,
+ * or a rollup's, a local chain's included.
  */
 const marginOf = (chainId: number) =>
-  sliceWalletRelayLimits.margin[
-    getSliceWalletRotationGroup(chainId) === "l1" ? "l1" : "rollup"
-  ]
+  sliceWalletRelayLimits.margin[chainId === 1 ? "l1" : "rollup"]
 
 /**
  * The price an operation the account pays for is signed at on a chain, from

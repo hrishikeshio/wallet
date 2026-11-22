@@ -7,8 +7,6 @@ import {
   classifySliceSmartAccountCall,
   decodeSliceWalletRootUserOperationCalls,
   encodeSliceWalletCheckoutPermissionInstallCall,
-  getKernelNonceValidation,
-  getSliceWalletDevicePermissionId,
   isAcceptedSliceRotationCall,
   isKernelPermissionValidationNonce,
   isKernelRootValidationNonce,
@@ -116,9 +114,7 @@ const isSliceWalletAccountUpkeepCall = (
  * reviews: the passkey's payment, with the Faster checkout key Slice ID
  * installs (`checkoutSession`) when the site offered it, or the same calls
  * signed with the account's key. A passkey's payment may carry the
- * account's own upkeep around them (`accountCalls`), and a device
- * passkey's names it (`devicePasskey`): its nonce is that passkey's
- * permission's.
+ * account's own upkeep around them (`accountCalls`).
  */
 export const assertSliceWalletPreparedCheckout = (
   request: {
@@ -134,7 +130,7 @@ export const assertSliceWalletPreparedCheckout = (
   },
   userOperation: SliceWalletUnsignedUserOperation,
   checkoutSession?: SliceWalletFrameSession,
-  { accountCalls, devicePasskey }: SliceWalletCheckoutUpkeep = {}
+  { accountCalls }: SliceWalletCheckoutUpkeep = {}
 ) => {
   if (Date.now() >= request.expiresAt)
     throw new SliceWalletOperationValidationError(
@@ -144,25 +140,10 @@ export const assertSliceWalletPreparedCheckout = (
     throw new SliceWalletOperationValidationError(
       "Checkout sender does not match the connected account."
     )
-  // A device passkey's payment runs on its own permission, enabled by that
-  // operation where the chain doesn't hold it yet, and never replaces one.
-  if (devicePasskey !== undefined) {
-    const { permissionId } = getKernelNonceValidation(userOperation.nonce)
-    if (
-      permissionId?.toLowerCase() !==
-        getSliceWalletDevicePermissionId(devicePasskey).toLowerCase() ||
-      request.replaces !== undefined
-    )
-      throw new SliceWalletOperationValidationError(
-        "Checkout isn't signed by the device passkey it names."
-      )
-  }
   // A payment Slice ID signed with the account's Faster checkout key pays
   // the reviewed calls alone, from a deployed account, and never replaces a
   // payment.
-  const keyed =
-    devicePasskey === undefined &&
-    isKernelPermissionValidationNonce(userOperation.nonce)
+  const keyed = isKernelPermissionValidationNonce(userOperation.nonce)
   if (
     keyed &&
     (checkoutSession !== undefined ||
@@ -173,11 +154,7 @@ export const assertSliceWalletPreparedCheckout = (
     throw new SliceWalletOperationValidationError(
       "A Faster checkout payment pays the reviewed calls alone."
     )
-  if (
-    !keyed &&
-    devicePasskey === undefined &&
-    !isKernelRootValidationNonce(userOperation.nonce)
-  )
+  if (!keyed && !isKernelRootValidationNonce(userOperation.nonce))
     throw new SliceWalletOperationValidationError(
       "Checkout requires a root-validation nonce."
     )

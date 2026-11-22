@@ -17,10 +17,17 @@ import {
  * What the weighted modules' approvals share: WeightedValidator's (the
  * root's owners) and WeightedSigner's (a permission's signers, recovery's
  * guardians among them). Both verify the same packed approvals, under an
- * EIP-712 domain of their own name, and both bind every approval to the
- * configuration hash, the keccak of their install data.
+ * EIP-712 domain of their own name, and both bind every approval to a hash
+ * of their install data (`binding`): WeightedValidator's install hash,
+ * which its owner changes keep, and WeightedSigner's configuration hash.
  */
 export type SliceWalletWeightedModule = "WeightedSigner" | "WeightedValidator"
+
+/** The name of the field each module's approvals bind its install under. */
+const bindingField = {
+  WeightedSigner: "configurationHash",
+  WeightedValidator: "installHash"
+} as const
 
 /**
  * A weighted module's EIP-712 domain. Without `chainId` it is the
@@ -42,30 +49,24 @@ export const getSliceWalletWeightedDomain = ({
   verifyingContract: getAddress(verifyingContract)
 })
 
-const operationTypes = {
-  WeightedUserOperation: [
-    { name: "userOpHash", type: "bytes32" },
-    { name: "configurationHash", type: "bytes32" }
-  ]
-} as const
-
 /**
  * An operation's final approval: the hash Kernel hands the module (the
  * operation's hash, or its chain-agnostic hash in replayable mode) with the
- * configuration hash, in the module's domain, without the chain when
+ * module's binding, in the module's domain, without the chain when
  * replayable. It binds the whole operation, its gas included.
  */
 export const getSliceWalletWeightedOperationTypedData = ({
+  binding,
   chainId,
-  configuration,
   module,
   replayable,
   userOperationHash,
   verifyingContract
 }: {
+  /** WeightedValidator's install hash, or WeightedSigner's configuration hash. */
+  binding: Hex
   /** Needed only for a chain-bound (non-replayable) operation. */
   chainId?: number
-  configuration: Hex
   module: SliceWalletWeightedModule
   replayable: boolean
   userOperationHash: Hex
@@ -73,49 +74,43 @@ export const getSliceWalletWeightedOperationTypedData = ({
 }) => {
   if (!replayable && chainId === undefined)
     throw new Error("A chain-bound approval needs its chain.")
+  const field = bindingField[module]
   return {
     domain: getSliceWalletWeightedDomain({
       ...(replayable ? {} : { chainId }),
       module,
       verifyingContract
     }),
-    message: {
-      configurationHash: configuration,
-      userOpHash: userOperationHash
-    },
+    message: { [field]: binding, userOpHash: userOperationHash },
     primaryType: "WeightedUserOperation" as const,
-    types: operationTypes
+    types: {
+      WeightedUserOperation: [
+        { name: "userOpHash", type: "bytes32" },
+        { name: field, type: "bytes32" }
+      ]
+    }
   }
 }
-
-const proposalTypes = {
-  Proposal: [
-    { name: "account", type: "address" },
-    { name: "id", type: "bytes32" },
-    { name: "callData", type: "bytes" },
-    { name: "nonce", type: "uint256" },
-    { name: "configurationHash", type: "bytes32" }
-  ]
-} as const
 
 /**
  * Every approval of an operation but the last: its account, the
  * permission's 32-byte id (zero for the root), its calls and nonce, and the
- * configuration hash. The last approval is
+ * module's binding. The last approval is
  * `getSliceWalletWeightedOperationTypedData`.
  */
 export const getSliceWalletWeightedProposalTypedData = ({
+  binding,
   chainId,
-  configuration,
   id,
   module,
   operation,
   replayable,
   verifyingContract
 }: {
+  /** WeightedValidator's install hash, or WeightedSigner's configuration hash. */
+  binding: Hex
   /** Needed only for a chain-bound (non-replayable) operation. */
   chainId?: number
-  configuration: Hex
   id: Hex
   module: SliceWalletWeightedModule
   operation: { callData: Hex; nonce: bigint; sender: Address }
@@ -124,6 +119,7 @@ export const getSliceWalletWeightedProposalTypedData = ({
 }) => {
   if (!replayable && chainId === undefined)
     throw new Error("A chain-bound approval needs its chain.")
+  const field = bindingField[module]
   return {
     domain: getSliceWalletWeightedDomain({
       ...(replayable ? {} : { chainId }),
@@ -133,12 +129,20 @@ export const getSliceWalletWeightedProposalTypedData = ({
     message: {
       account: getAddress(operation.sender),
       callData: operation.callData,
-      configurationHash: configuration,
+      [field]: binding,
       id,
       nonce: operation.nonce
     },
     primaryType: "Proposal" as const,
-    types: proposalTypes
+    types: {
+      Proposal: [
+        { name: "account", type: "address" },
+        { name: "id", type: "bytes32" },
+        { name: "callData", type: "bytes" },
+        { name: "nonce", type: "uint256" },
+        { name: field, type: "bytes32" }
+      ]
+    }
   }
 }
 

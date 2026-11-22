@@ -14,53 +14,47 @@ export type SliceWalletAccountTargetRecovery = {
 }
 
 /**
- * A removed device passkey and the target version that recorded its removal.
- * Each chain uninstalls it and burns all four approval keys from its own state.
+ * A passkey removed from the root, and the target version that removed it.
+ * A chain that still holds it as an owner takes its removal from its own
+ * state; once no chain does, the entry leaves the target.
  */
-export type SliceWalletAccountTargetRemoved = {
-  credentialIdHash: Hex
-  version: number
-}
+export type SliceWalletAccountTargetRemoved =
+  SliceWalletRegisteredRootCredential & { version: number }
 
 /**
  * Where an account's settings should stand on every chain. One per account,
- * replaced by the next: `version` grows by 1 each time. It names no chain,
- * no active device and no app grant.
+ * replaced by the next: `version` grows by 1 each time. It names no chain
+ * and no app grant.
  *
  * Plain JSON in its canonical form (`parseSliceWalletAccountTarget`): hex in
- * lowercase, addresses checksummed, `removed` in ascending
+ * lowercase, addresses checksummed, `owners` in ascending owner id
+ * (`getSliceWalletP256SignerId`) and `removed` in ascending
  * `credentialIdHash`.
  */
 export type SliceWalletAccountTarget = {
   account: Address
+  /** Every passkey of the account: the root's owners, each at weight 1. */
+  owners: readonly SliceWalletRegisteredRootCredential[]
   /** The recovery method, or null for none. */
   recovery: SliceWalletAccountTargetRecovery | null
   removed: readonly SliceWalletAccountTargetRemoved[]
-  /** The main passkey. */
-  root: SliceWalletRegisteredRootCredential
-  /**
-   * The salt the main passkey's root is installed under, the same on every
-   * chain: the creation's (zero) while the account keeps the passkey it was
-   * created with, a new random one from the target that names another.
-   */
-  rootSalt: Hex
   version: number
 }
 
 /**
- * The passkey that signed a target's change, and how it signed. `root`:
- * Kernel's root validation checked the signature, a packed approval under
- * the root `configuration` hash the chain held. `device`: the passkey's own
- * device permission did.
+ * The passkey that signed a target's change, an owner of the root, and the
+ * root's install hash its approval binds: the creation's until a recovery
+ * installs another.
  */
 export type SliceWalletAccountTargetSigner =
-  SliceWalletRegisteredRootCredential &
-    ({ kind: "device" } | { configuration: Hex; kind: "root" })
+  SliceWalletRegisteredRootCredential & { installHash: Hex }
 
 /**
  * The signed operation a target's proof keeps: the fields its hash covers,
- * and its signature. A replayable operation (signed once for every chain)
- * never deploys and names no paymaster; a chain-bound one may do both.
+ * and its signature, the owner's approval of it or of several operations
+ * with this one's proof (`encodeSliceWalletRootOperationsSignature`). A
+ * replayable operation (signed once for every chain) never deploys and
+ * names no paymaster; a chain-bound one may do both.
  */
 export type SliceWalletAccountTargetUserOperation = {
   callData: Hex
@@ -116,10 +110,9 @@ export type SliceWalletAccountTargetMarkerCalls = {
 
 /**
  * What an install-nonce key is for, by its first byte: app grants (key 0),
- * a device passkey's approvals, the target's version or a target's marker.
+ * the target's version or a target's marker.
  */
 export type SliceWalletInstallNonceKeyKind =
   | { kind: "grants" }
-  | { approvalIndex: number; kind: "deviceApproval"; permissionId: Hex }
   | { kind: "targetVersion" }
   | { kind: "target" }

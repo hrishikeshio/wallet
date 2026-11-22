@@ -3,12 +3,12 @@ import { type Hex, pad, size, toHex } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
 import { encodeKernelCalls } from "./kernel/execution"
 import { verifySliceWalletSignedOperation } from "./protocol/accountTarget"
-import { getSliceWalletDevicePermissionId } from "./protocol/devicePermission"
 import {
   getKernelPermissionNonceKey,
   getKernelReplayableRootNonceKey,
   getKernelRootNonceKey
 } from "./protocol/kernel"
+import { sliceWalletReplayableRotationNonceKey } from "./protocol/rotationNonce"
 import {
   buildRecoveryCancelCall,
   buildRecoveryRequestBurnCalls,
@@ -23,40 +23,32 @@ import {
   verifySliceWalletRecoveryStop
 } from "./recoveryStop"
 import { sliceWalletRelayLimits } from "./relay/limits"
-import { getSliceWalletRelayScope } from "./relay/plan"
+import { getSliceWalletReplayableOperationHash } from "./rotation/operation"
 import {
   account,
-  approve,
+  added,
+  approvalOf,
   chainId,
-  chainWith,
-  credentialOf,
-  deviceKeyOf,
+  first,
   idOrigin,
-  laterMain,
-  main,
-  nonceOf,
-  phone,
-  readState,
-  recovery,
+  recoveredInstallHash,
+  recoveryPermissionId,
   requestKeyOf,
   requestOf,
   signerOf,
-  signOperation,
   signStop,
+  stateWith,
   stopEntryOf,
   stopKeyOf,
-  tablet
-} from "./relay/test/relayFixtures"
-import { getSliceWalletReplayableOperationHash } from "./rotation/operation"
-import type { SliceWalletDeviceApproval } from "./types/device"
+  stranger
+} from "./test/recoveryStopFixtures"
 import type { SliceWalletRecoveryStop } from "./types/recoveryStop"
 
 /**
  * The values `OnePromptStop.t.sol` runs through Kernel and EntryPoint: its
- * request key, its recovery permission and its device permission.
+ * request key and its recovery permission.
  */
 const foundry = {
-  deviceId: "0xde71ce01",
   recoveryId: "0x7ec0ae42",
   requestKey: 0x51cen
 } as const
@@ -88,16 +80,16 @@ const foundryCallData = `0xe9ae5c53${[
 ].join("")}` as Hex
 
 const gas = sliceWalletRelayLimits.signedGas
-const rootStop = await signStop({ by: main })
-const deviceStop = await signStop({ by: phone, kind: "device" })
+const firstStop = await signStop({ by: first })
+const addedStop = await signStop({ by: added })
 const request = requestOf()
-/** The main passkey's second stop on the same nonce key. */
-const laterStop = await signStop({ by: main, sequence: 1n })
+/** The second stop on the same nonce key. */
+const laterStop = await signStop({ by: first, sequence: 1n })
 
 /** A stop's entry with fields of its own. Nothing past the shape is read. */
 const entryWith = (
   fields: Record<string, unknown>,
-  stop: SliceWalletRecoveryStop = rootStop
+  stop: SliceWalletRecoveryStop = firstStop
 ) => {
   const entry = stopEntryOf(stop)
   return {
@@ -110,56 +102,27 @@ const refuses = (entry: unknown) => {
 }
 
 describe("a stop's own key", () => {
-  test("is the signer's replayable key under the request's nonce key, as the contract test pins it", () => {
-    const root = getSliceWalletRecoveryStopNonceKey({
-      requestKey: foundry.requestKey,
-      signer: signerOf(main, "root")
+  test("is the root's replayable key under the request's nonce key, as the contract test pins it", () => {
+    const key = getSliceWalletRecoveryStopNonceKey({
+      requestKey: foundry.requestKey
     })
-    expect(root).toBe((0x40n << 184n) | foundry.requestKey)
-    // A device's: its permission id after the mode and the type.
-    expect(
-      getKernelPermissionNonceKey({
-        customKey: foundry.requestKey,
-        permissionId: foundry.deviceId,
-        replayable: true
-      })
-    ).toBe((0x4002n << 176n) | (0xde71ce01n << 144n) | foundry.requestKey)
-    const device = getSliceWalletRecoveryStopNonceKey({
-      requestKey: foundry.requestKey,
-      signer: signerOf(phone, "device")
-    })
-    expect(device).toBe(
-      (0x4002n << 176n) |
-        (BigInt(getSliceWalletDevicePermissionId(phone.credentialIdHash)) <<
-          144n) |
-        foundry.requestKey
-    )
+    expect(key).toBe((0x40n << 184n) | foundry.requestKey)
     // The request's own, under the recovery permission.
     const requestKey = getSliceWalletRecoveryNonceKey(foundryRequest)
     expect(requestKey).toBe(
       (0x4002n << 176n) | (0x7ec0ae42n << 144n) | foundry.requestKey
     )
-    // Neither the key the signer's changes run on, nor the request's.
-    expect(root).not.toBe(getKernelReplayableRootNonceKey())
-    expect(device).not.toBe(nonceOf(phone, "device") >> 64n)
-    expect(device).not.toBe(requestKey)
+    // Neither the key catch-up copies run on, nor the request's.
+    expect(key).not.toBe(sliceWalletReplayableRotationNonceKey)
+    expect(key).not.toBe(requestKey)
   })
 
-  test("is no key for nonce key 0, past 65,535, or another kind of signer", () => {
-    const signer = signerOf(main, "root")
+  test("is no key for nonce key 0 or past 65,535", () => {
     for (const requestKey of [0n, 65_536n])
-      expect(() =>
-        getSliceWalletRecoveryStopNonceKey({ requestKey, signer })
-      ).toThrow()
-    expect(
-      getSliceWalletRecoveryStopNonceKey({ requestKey: 65_535n, signer })
-    ).toBe((0x40n << 184n) | 65_535n)
-    expect(() =>
-      getSliceWalletRecoveryStopNonceKey({
-        requestKey: 1n,
-        signer: { ...signer, kind: "guardian" as never }
-      })
-    ).toThrow()
+      expect(() => getSliceWalletRecoveryStopNonceKey({ requestKey })).toThrow()
+    expect(getSliceWalletRecoveryStopNonceKey({ requestKey: 65_535n })).toBe(
+      (0x40n << 184n) | 65_535n
+    )
   })
 })
 
@@ -211,7 +174,7 @@ describe("building a stop", () => {
       gas,
       request: foundryRequest,
       sequence: 0n,
-      signer: signerOf(main, "root")
+      signer: signerOf(first)
     })
     expect(size(userOperation.callData)).toBe(612)
     expect(userOperation.callData).toBe(foundryCallData)
@@ -229,7 +192,7 @@ describe("building a stop", () => {
     expect(hash).toBe(getSliceWalletReplayableOperationHash(userOperation))
   })
 
-  test("is determined by the account, the signer, the request and the sequence", () => {
+  test("is determined by the account, the request and the sequence, whichever owner signs it", () => {
     const build = (
       given: Partial<Parameters<typeof buildSliceWalletRecoveryStop>[0]> = {}
     ) =>
@@ -238,20 +201,20 @@ describe("building a stop", () => {
         gas,
         request,
         sequence: 0n,
-        signer: signerOf(main, "root"),
+        signer: signerOf(first),
         ...given
       })
     const hashes = [
       build(),
       build({ sequence: 1n }),
       build({ request: requestOf(7n) }),
-      build({ signer: signerOf(phone, "device") }),
       build({ account: "0x00000000000000000000000000000000000000b2" })
     ].map(({ hash }) => hash)
-    expect(new Set(hashes).size).toBe(5)
-    expect(build().hash).toBe(hashes[0] as Hex)
+    expect(new Set(hashes).size).toBe(4)
+    // Every owner of the root signs the same operation.
+    expect(build({ signer: signerOf(added) }).hash).toBe(hashes[0] as Hex)
     expect(build({ sequence: 1n }).userOperation.nonce).toBe(
-      (stopKeyOf(main) << 64n) | 1n
+      (stopKeyOf() << 64n) | 1n
     )
     // What it would not read back, it does not build.
     expect(() => build({ request: requestOf(0n) })).toThrow()
@@ -259,36 +222,30 @@ describe("building a stop", () => {
     expect(() => build({ sequence: -1n })).toThrow()
     expect(() => build({ sequence: 1n << 64n })).toThrow()
     expect(() => build({ gas: { ...gas, callGasLimit: 1_000_001n } })).toThrow()
-    expect(() =>
-      build({
-        request: {
-          permissionId: getSliceWalletDevicePermissionId(
-            phone.credentialIdHash
-          ),
-          requestKey: 7n
-        },
-        signer: signerOf(phone, "device")
-      })
-    ).toThrow()
   })
 })
 
 describe("reading a stop", () => {
   test("answers its request, its signer and its sequence", async () => {
     for (const stop of [
-      rootStop,
-      deviceStop,
-      await signStop({ by: main, request: requestOf(7n), sequence: 3n })
+      firstStop,
+      addedStop,
+      await signStop({ by: first, request: requestOf(7n), sequence: 3n })
     ])
       expect(parseSliceWalletRecoveryStop(stopEntryOf(stop))).toEqual(stop)
-    expect(rootStop.request).toEqual({
-      permissionId: recovery.permissionId,
+    expect(firstStop.request).toEqual({
+      permissionId: recoveryPermissionId,
       requestKey: 0x51cen
+    })
+    expect(addedStop.signer).toEqual({
+      credentialIdHash: added.credentialIdHash,
+      installHash: signerOf(added).installHash,
+      publicKey: added.publicKey
     })
   })
 
   test("takes exactly a signer and its operation", () => {
-    const entry = stopEntryOf(rootStop)
+    const entry = stopEntryOf(firstStop)
     refuses({ ...entry, chainId: null })
     refuses({ ...entry, request })
     refuses({ userOperation: entry.userOperation })
@@ -305,8 +262,11 @@ describe("reading a stop", () => {
         paymasterVerificationGasLimit: "0x0"
       })
     )
+    // A signer without the install hash its approval binds, or with a kind.
+    const { installHash: _installHash, ...withoutInstall } = entry.signer
+    refuses({ signer: withoutInstall, userOperation: entry.userOperation })
     refuses({
-      signer: { ...entry.signer, kind: "guardian" },
+      signer: { ...entry.signer, kind: "root" },
       userOperation: entry.userOperation
     })
     refuses(entryWith({ signature: `0x${"00".repeat(2_049)}` }))
@@ -325,7 +285,7 @@ describe("reading a stop", () => {
       account,
       callData: "0x",
       nonce: requestKeyOf() << 64n,
-      permissionId: recovery.permissionId
+      permissionId: recoveryPermissionId
     })
     const key = (value: bigint) => ({
       ...burn,
@@ -341,16 +301,16 @@ describe("reading a stop", () => {
       // A burn with value, and one of another contract's nonce.
       [{ ...burn, value: 1n }, burn],
       [burn, { ...burn, to: account }],
-      // A key that is no request's: nonce key 0, a root's key, another
+      // A key that is no request's: the copies' key, a root's key, another
       // form of a permission's key, the ordinary mode.
-      Array(2).fill(key(nonceOf(phone, "device") >> 64n)),
+      Array(2).fill(key(sliceWalletReplayableRotationNonceKey)),
       Array(2).fill(key(getKernelReplayableRootNonceKey(7n))),
       Array(2).fill(key(requestKeyOf() | (1n << 16n))),
       Array(2).fill(
         key(
           getKernelPermissionNonceKey({
             customKey: 7n,
-            permissionId: recovery.permissionId
+            permissionId: recoveryPermissionId
           })
         )
       )
@@ -358,38 +318,25 @@ describe("reading a stop", () => {
       refuses(entryWith({ callData: encodeKernelCalls(calls) }))
     refuses(entryWith({ callData: "0x" }))
     // The same two burns, with bytes after them.
-    refuses(entryWith({ callData: `${rootStop.userOperation.callData}00` }))
+    refuses(entryWith({ callData: `${firstStop.userOperation.callData}00` }))
   })
 
-  test("refuses any nonce but the signer's own key under the request's", () => {
+  test("refuses any nonce but the root's replayable key under the request's", () => {
     const nonce = (key: bigint, sequence = 0n) => toHex((key << 64n) | sequence)
-    // The signer's key 0, where its account changes run.
-    refuses(entryWith({ nonce: nonce(getKernelReplayableRootNonceKey()) }))
-    refuses(entryWith({ nonce: toHex(nonceOf(phone, "device")) }, deviceStop))
-    // Another request's key, the request's own key, another signer's key.
+    // The key catch-up copies run on.
+    refuses(entryWith({ nonce: nonce(sliceWalletReplayableRotationNonceKey) }))
+    // Another request's key, the request's own key.
     refuses(entryWith({ nonce: nonce(getKernelReplayableRootNonceKey(7n)) }))
     refuses(entryWith({ nonce: nonce(requestKeyOf()) }))
-    refuses(entryWith({ nonce: nonce(stopKeyOf(phone, "device")) }))
-    refuses(
-      entryWith({ nonce: nonce(stopKeyOf(tablet, "device")) }, deviceStop)
-    )
-    refuses(entryWith({ nonce: nonce(stopKeyOf(main)) }, deviceStop))
     // The ordinary key binds an operation to its chain; enable mode
     // installs modules inline; a key in another form is another key.
     refuses(entryWith({ nonce: nonce(getKernelRootNonceKey(0x51cen)) }))
-    refuses(entryWith({ nonce: nonce(stopKeyOf(main) | (0x08n << 184n)) }))
-    refuses(entryWith({ nonce: nonce(stopKeyOf(main) | (1n << 16n)) }))
-    refuses(
-      entryWith(
-        { nonce: nonce(stopKeyOf(phone, "device") | (1n << 16n)) },
-        deviceStop
-      )
-    )
+    refuses(entryWith({ nonce: nonce(stopKeyOf() | (0x08n << 184n)) }))
+    refuses(entryWith({ nonce: nonce(stopKeyOf() | (1n << 16n)) }))
     // Any sequence of the right key is read.
     expect(
-      parseSliceWalletRecoveryStop(
-        entryWith({ nonce: nonce(stopKeyOf(main), 9n) })
-      ).sequence
+      parseSliceWalletRecoveryStop(entryWith({ nonce: nonce(stopKeyOf(), 9n) }))
+        .sequence
     ).toBe(9n)
   })
 
@@ -416,28 +363,6 @@ describe("reading a stop", () => {
       ).toBe(caps[field])
     }
   })
-
-  test("refuses a device whose permission is the request's own", async () => {
-    // The key such a stop would run on is the request's.
-    const own = {
-      permissionId: getSliceWalletDevicePermissionId(phone.credentialIdHash),
-      requestKey: 7n
-    }
-    refuses(
-      entryWith(
-        {
-          callData: encodeKernelCalls(buildRecoveryRequestBurnCalls(own)),
-          nonce: toHex(getSliceWalletRecoveryNonceKey(own) << 64n)
-        },
-        deviceStop
-      )
-    )
-    // The main passkey stops a request of that permission like any other.
-    const byMain = await signStop({ by: main, request: own })
-    expect(parseSliceWalletRecoveryStop(stopEntryOf(byMain)).request).toEqual(
-      own
-    )
-  })
 })
 
 describe("verifying a stop", () => {
@@ -445,254 +370,207 @@ describe("verifying a stop", () => {
     stop: Pick<SliceWalletRecoveryStop, "signer" | "userOperation">
   ) => verifySliceWalletRecoveryStop({ idOrigin, stop })
 
-  test("takes the signer's own signature, as the main passkey and as a device", () => {
-    expect(verify(rootStop)).toBe(true)
-    expect(verify(deviceStop)).toBe(true)
+  test("takes each owner's own signature under the install hash it names", async () => {
+    expect(verify(firstStop)).toBe(true)
+    expect(verify(addedStop)).toBe(true)
+    // After a recovery the same owner signs under the recovery's install.
+    expect(
+      verify(await signStop({ by: first, installHash: recoveredInstallHash }))
+    ).toBe(true)
   })
 
-  test("refuses the signature of another passkey, at another origin, or under the other validation", async () => {
-    const byLater = await signStop({ by: laterMain })
+  test("refuses the signature of another passkey, at another origin, or under another install hash", async () => {
     expect(
       verify({
-        signer: rootStop.signer,
+        signer: firstStop.signer,
         userOperation: {
-          ...rootStop.userOperation,
-          signature: byLater.userOperation.signature
+          ...firstStop.userOperation,
+          signature: addedStop.userOperation.signature
         }
       })
     ).toBe(false)
     // The key the entry names is the one that must have signed.
     expect(
       verify({
-        signer: { ...rootStop.signer, publicKey: laterMain.publicKey },
-        userOperation: rootStop.userOperation
+        signer: { ...firstStop.signer, publicKey: added.publicKey },
+        userOperation: firstStop.userOperation
       })
     ).toBe(false)
     expect(
-      verify(await signStop({ by: main, origin: "https://id.example.com" }))
+      verify(await signStop({ by: first, origin: "https://id.example.com" }))
     ).toBe(false)
-    // A device's assertion alone, without its permission's encoding.
-    const asRoot = await signStop({ by: phone })
+    // Signed under the creation's install, named under the recovery's.
     expect(
       verify({
-        signer: deviceStop.signer,
-        userOperation: {
-          ...deviceStop.userOperation,
-          signature: asRoot.userOperation.signature
-        }
+        signer: { ...firstStop.signer, installHash: recoveredInstallHash },
+        userOperation: firstStop.userOperation
       })
     ).toBe(false)
     expect(
       verify({
-        signer: deviceStop.signer,
-        userOperation: { ...deviceStop.userOperation, signature: "0x" }
+        signer: firstStop.signer,
+        userOperation: { ...firstStop.userOperation, signature: "0x" }
       })
     ).toBe(false)
   })
 
   test("refuses a signature made for another stop, and anything that is no stop", async () => {
-    const other = await signStop({ by: main, request: requestOf(7n) })
-    const later = await signStop({ by: main, sequence: 1n })
+    const other = await signStop({ by: first, request: requestOf(7n) })
     for (const signature of [
       other.userOperation.signature,
-      later.userOperation.signature
+      laterStop.userOperation.signature
     ])
       expect(
         verify({
-          signer: rootStop.signer,
-          userOperation: { ...rootStop.userOperation, signature }
+          signer: firstStop.signer,
+          userOperation: { ...firstStop.userOperation, signature }
         })
       ).toBe(false)
     expect(
       verify({
-        signer: rootStop.signer,
-        userOperation: { ...rootStop.userOperation, maxFeePerGas: 1n }
+        signer: firstStop.signer,
+        userOperation: { ...firstStop.userOperation, maxFeePerGas: 1n }
       })
     ).toBe(false)
-    expect(
-      verify({
-        signer: rootStop.signer,
-        userOperation: {
-          ...rootStop.userOperation,
-          nonce: getKernelReplayableRootNonceKey() << 64n
-        }
-      })
-    ).toBe(false)
-    // The same two burns on the signer's change key, signed by it: its
+    // The same two burns on the copies' key, signed by the owner: its
     // signature holds, and it is no one-prompt stop.
-    const onChangeKey = await signOperation({
-      by: main,
-      calls: buildRecoveryRequestBurnCalls(request)
-    })
+    const onCopyKey = {
+      ...firstStop.userOperation,
+      nonce: sliceWalletReplayableRotationNonceKey << 64n,
+      signature: "0x" as Hex
+    }
+    const signed = {
+      ...onCopyKey,
+      signature: await approvalOf({
+        by: first,
+        chainId: null,
+        hash: getSliceWalletReplayableOperationHash(onCopyKey)
+      })
+    }
     expect(
       verifySliceWalletSignedOperation({
         idOrigin,
         operation: {
           chainId: null,
-          signer: rootStop.signer,
-          userOperation: onChangeKey
+          signer: firstStop.signer,
+          userOperation: signed
         }
       })
     ).toBe(true)
-    expect(
-      verify({ signer: rootStop.signer, userOperation: onChangeKey })
-    ).toBe(false)
+    expect(verify({ signer: firstStop.signer, userOperation: signed })).toBe(
+      false
+    )
   })
 })
 
 describe("what a stop comes to on a chain", () => {
-  const stops = [rootStop, deviceStop, laterStop]
-  const resolve = async (
-    chain: ReturnType<typeof chainWith>,
-    stop: SliceWalletRecoveryStop,
-    approvals: readonly SliceWalletDeviceApproval[] = []
-  ) =>
-    resolveSliceWalletRecoveryStopAction({
-      approvals,
-      idOrigin,
-      state: await readState(
-        chain,
-        getSliceWalletRelayScope({
-          creation: null,
-          passkeys: [{ approvals, credential: credentialOf(phone) }],
-          row: null,
-          stops: [...stops, stop]
-        })
-      ),
-      stop
-    })
-  const standing = (
-    chain: ReturnType<typeof chainWith>,
-    sequences: readonly (readonly [bigint, bigint])[]
-  ) => {
-    chain.model.mutate(({ nonces }) => {
-      for (const [key, sequence] of sequences) nonces.set(key, sequence)
-    })
-    return chain
-  }
+  const resolve = (
+    state: ReturnType<typeof stateWith>,
+    stop: SliceWalletRecoveryStop
+  ) => resolveSliceWalletRecoveryStopAction({ state, stop })
 
-  test("is nothing where the account has no code", async () => {
-    expect(await resolve(chainWith([], false), rootStop)).toBe("no_code")
-    expect(await resolve(chainWith([], false), deviceStop)).toBe("no_code")
+  test("is nothing where the account has no code", () => {
+    expect(resolve(stateWith({ deployed: false }), firstStop)).toBe("no_code")
+    expect(resolve(stateWith({ deployed: false }), addedStop)).toBe("no_code")
   })
 
-  test("is sent where the chain holds its signer, wherever the request stands below 2", async () => {
-    expect(await resolve(chainWith(), rootStop)).toBe("send")
-    expect(await resolve(chainWith([phone]), deviceStop)).toBe("send")
+  test("is sent where its signer is an owner, wherever the request stands below 2", () => {
+    expect(resolve(stateWith(), firstStop)).toBe("send")
+    expect(resolve(stateWith({ owners: [first, added] }), addedStop)).toBe(
+      "send"
+    )
     // The proposal ran here: the key stands at 1, and the stop takes it to 3.
     expect(
-      await resolve(standing(chainWith(), [[requestKeyOf(), 1n]]), rootStop)
+      resolve(stateWith({ sequences: [[requestKeyOf(), 1n]] }), firstStop)
     ).toBe("send")
-    // Whatever the signer's own changes ran here before.
+    // Whatever the account's changes ran here before.
     expect(
-      await resolve(
-        standing(chainWith(), [[getKernelReplayableRootNonceKey(), 3n]]),
-        rootStop
+      resolve(
+        stateWith({
+          sequences: [[sliceWalletReplayableRotationNonceKey, 3n]]
+        }),
+        firstStop
       )
     ).toBe("send")
   })
 
-  test("is ended where a stop at sequence 0 finds the request's key at 2 or more", async () => {
+  test("is ended where a stop at sequence 0 finds the request's key at 2 or more", () => {
     for (const stands of [2n, 3n, 5n])
       expect(
-        await resolve(
-          standing(chainWith(), [[requestKeyOf(), stands]]),
-          rootStop
-        )
+        resolve(stateWith({ sequences: [[requestKeyOf(), stands]] }), firstStop)
       ).toBe("ended")
-    // Whether these bytes did it or another passkey's.
+    // Whether these bytes did it or another owner's.
     expect(
-      await resolve(
-        standing(chainWith(), [
-          [requestKeyOf(), 2n],
-          [stopKeyOf(main), 1n]
-        ]),
-        rootStop
+      resolve(
+        stateWith({
+          sequences: [
+            [requestKeyOf(), 2n],
+            [stopKeyOf(), 1n]
+          ]
+        }),
+        firstStop
       )
     ).toBe("ended")
-    // And before the signer is asked about: a chain that removed it.
+    // And before the signer is asked about: a chain that doesn't hold it.
     expect(
-      await resolve(standing(chainWith(), [[requestKeyOf(), 2n]]), deviceStop)
+      resolve(stateWith({ sequences: [[requestKeyOf(), 2n]] }), addedStop)
     ).toBe("ended")
   })
 
-  test("is spent past its sequence, and waits short of it", async () => {
+  test("is spent past its sequence, and waits short of it", () => {
     // Another request on the same nonce key took sequence 0 of the stop's
     // key: the request is not ended, and these bytes never will run.
     expect(
-      await resolve(standing(chainWith(), [[stopKeyOf(main), 1n]]), rootStop)
+      resolve(stateWith({ sequences: [[stopKeyOf(), 1n]] }), firstStop)
     ).toBe("spent")
     // A later stop: sent at its own sequence, wherever the request stands.
-    const again = [
-      [requestKeyOf(), 3n],
-      [stopKeyOf(main), 1n]
-    ] as const
-    expect(await resolve(standing(chainWith(), again), laterStop)).toBe("send")
     expect(
-      await resolve(
-        standing(chainWith(), [
-          [requestKeyOf(), 5n],
-          [stopKeyOf(main), 2n]
-        ]),
+      resolve(
+        stateWith({
+          sequences: [
+            [requestKeyOf(), 3n],
+            [stopKeyOf(), 1n]
+          ]
+        }),
+        laterStop
+      )
+    ).toBe("send")
+    expect(
+      resolve(
+        stateWith({
+          sequences: [
+            [requestKeyOf(), 5n],
+            [stopKeyOf(), 2n]
+          ]
+        }),
         laterStop
       )
     ).toBe("spent")
     // The first stop never reached this chain.
-    expect(await resolve(chainWith(), laterStop)).toBe("earlier_stop_missing")
+    expect(resolve(stateWith(), laterStop)).toBe("earlier_stop_missing")
   })
 
-  test("is refused where the chain does not hold its signer the way it signed", async () => {
-    // A device the chain never held, with no approval.
-    expect(await resolve(chainWith(), deviceStop)).toBe(
+  test("is refused where its signer is no owner under the install it signed under", async () => {
+    // A passkey the chain doesn't hold: not added there yet, or removed.
+    expect(resolve(stateWith(), addedStop)).toBe("signer_without_authority")
+    expect(resolve(stateWith(), await signStop({ by: stranger }))).toBe(
       "signer_without_authority"
     )
-    // The main passkey's stop where the chain's root is another passkey.
-    const byLater = await signStop({ by: laterMain })
-    expect(await resolve(chainWith([phone]), byLater)).toBe(
-      "signer_without_authority"
-    )
-    // A device's signature by the passkey the chain holds as its root, and
-    // the main passkey's by one it holds as a device.
+    // An owner whose approval binds an install the chain no longer holds: a
+    // recovery installed another, and voided every approval before it.
     expect(
-      await resolve(chainWith(), await signStop({ by: main, kind: "device" }))
+      resolve(stateWith({ installHash: recoveredInstallHash }), firstStop)
     ).toBe("signer_without_authority")
     expect(
-      await resolve(chainWith([phone]), await signStop({ by: phone }))
-    ).toBe("signer_without_authority")
+      resolve(
+        stateWith({ installHash: recoveredInstallHash }),
+        await signStop({ by: first, installHash: recoveredInstallHash })
+      )
+    ).toBe("send")
   })
 
-  test("installs first a device the chain's main passkey approved", async () => {
-    const approval = await approve(main, phone)
-    expect(await resolve(chainWith(), deviceStop, [approval])).toBe(
-      "install_then_send"
-    )
-    // Installed already, the approval is not asked about.
-    expect(await resolve(chainWith([phone]), deviceStop, [approval])).toBe(
-      "send"
-    )
-    // An approval of another main passkey, a spent one, and none.
-    expect(
-      await resolve(chainWith(), deviceStop, [await approve(laterMain, phone)])
-    ).toBe("signer_without_authority")
-    const spent = chainWith()
-    spent.model.mutate(({ installNonces }) =>
-      installNonces.set(deviceKeyOf(phone), 1n)
-    )
-    expect(await resolve(spent, deviceStop, [approval])).toBe(
-      "signer_without_authority"
-    )
-    expect(await resolve(chainWith(), deviceStop)).toBe(
-      "signer_without_authority"
-    )
-  })
-
-  test("needs the stop's keys in the read", async () => {
-    const state = await readState(
-      chainWith(),
-      getSliceWalletRelayScope({ creation: null, passkeys: [], row: null })
-    )
-    expect(() =>
-      resolveSliceWalletRecoveryStopAction({ idOrigin, state, stop: rootStop })
-    ).toThrow()
+  test("needs the stop's keys in the read", () => {
+    const state = stateWith()
+    expect(() => resolve({ ...state, nonces: new Map() }, firstStop)).toThrow()
   })
 })

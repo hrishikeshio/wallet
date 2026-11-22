@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { timelockPolicyAbi } from "@slicekit/abi/wallet"
+import { timelockPolicyAbi, weightedValidatorAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   encodeAbiParameters,
@@ -7,6 +7,7 @@ import {
   type Hex,
   numberToHex
 } from "viem"
+import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { encodeKernelCalls } from "../kernel/execution"
 import {
   buildSliceWalletAccountTargetMarkerCalls,
@@ -14,16 +15,11 @@ import {
   sliceWalletAccountTargetVersionKey
 } from "../protocol/accountTargetMarkers"
 import { sliceWalletKernelAddresses } from "../protocol/constants"
-import {
-  encodeSliceWalletDeviceApprovalBurnCall,
-  getSliceWalletDeviceInstallNonceKey
-} from "../protocol/devicePermission"
 import { sliceKernelTimelockPolicyAddress } from "../protocol/execution/utils/sliceKernelAddresses"
 import {
   isAcceptedSliceRecoveryCancellationUserOperation,
   isAcceptedSliceRotationUserOperation,
   isKernelReplayableNonce,
-  isKernelReplayablePermissionValidationNonce,
   isKernelReplayableRootValidationNonce,
   isKernelRootValidationNonce
 } from "../protocol/execution/utils/sliceUserOperationPolicy"
@@ -43,6 +39,7 @@ import {
   createRecoveryPermission,
   createSliceWalletRecoveryKeyGuardians
 } from "../protocol/recovery"
+import { sliceWalletChainRotationNonceKey } from "../protocol/rotationNonce"
 import type { SliceKernelPermissionData } from "../protocol/types/kernel"
 import { encodeSliceWalletRootInstallData } from "../protocol/weightedRoot"
 import {
@@ -58,23 +55,8 @@ const recovery = createRecoveryPermission({
     "0x5555555555555555555555555555555555555555"
   )
 })
-const device: SliceKernelPermissionData = {
-  id: "0x0a0b0c0d",
-  policies: [
-    {
-      address: sliceWalletKernelAddresses.devicePolicy,
-      data: "0x",
-      kind: "device"
-    }
-  ],
-  signer: {
-    address: sliceWalletKernelAddresses.webAuthnSigner,
-    data: "0x1234"
-  }
-}
 /** An app's session key: never a replayable change. */
 const session: SliceKernelPermissionData = {
-  ...device,
   id: "0x01020304",
   policies: [
     {
@@ -84,10 +66,33 @@ const session: SliceKernelPermissionData = {
     }
   ],
   signer: {
-    ...device.signer,
-    address: sliceWalletKernelAddresses.cosignedSessionSigner
+    address: sliceWalletKernelAddresses.cosignedSessionSigner,
+    data: "0x1234"
   }
 }
+/** A passkey's owner id, as an owner change names it. */
+const owner = "0x2222222222222222222222222222222222222222" as Address
+const ownerCall = (data: Hex) => ({
+  data,
+  to: sliceWalletKernelAddresses.weightedValidator,
+  value: 0n
+})
+const addOwner = (added: Address = owner, weight = 1) =>
+  ownerCall(
+    encodeFunctionData({
+      abi: weightedValidatorAbi,
+      args: [added, weight],
+      functionName: "addOwner"
+    })
+  )
+const removeOwner = (removed: Address = owner) =>
+  ownerCall(
+    encodeFunctionData({
+      abi: weightedValidatorAbi,
+      args: [removed],
+      functionName: "removeOwner"
+    })
+  )
 
 const rootRotation = [
   {
@@ -102,11 +107,11 @@ const rootRotation = [
   {
     data: encodeFunctionData({
       abi: kernelValidatorLifecycleAbi,
-      // The new main passkey alone, under its salt: the only install data
-      // the rule takes.
+      // The recovered passkey alone, under its salt: a set of owners at
+      // weight 1 and threshold 1 is the only install data the rule takes.
       args: [
         encodeSliceWalletRootInstallData({
-          publicKey: `0x04${"22".repeat(64)}`,
+          owners: [{ publicKey: `0x04${"22".repeat(64)}` }],
           salt: `0x${"5a".repeat(32)}`
         })
       ],
@@ -140,9 +145,6 @@ const replayableRecovery =
     permissionId: recovery.id,
     replayable: true
   }) << 64n
-const replayableDevice =
-  getKernelPermissionNonceKey({ permissionId: device.id, replayable: true }) <<
-  64n
 /** A recovery request's proposal: sequence 0 of a key of its own. */
 const recoveryRequest =
   getSliceWalletRecoveryNonceKey({
@@ -197,104 +199,145 @@ describe("replayable rotation nonces", () => {
     expect(isKernelReplayableRootValidationNonce((rootKey | 1n) << 64n)).toBe(
       false
     )
-    expect(
-      isKernelReplayablePermissionValidationNonce(replayableRecovery)
-    ).toBe(true)
-    expect(
-      isKernelReplayablePermissionValidationNonce(
-        getKernelPermissionNonceKey({ permissionId: recovery.id }) << 64n
-      )
-    ).toBe(false)
-    expect(
-      isKernelReplayablePermissionValidationNonce(
-        getKernelPermissionNonceKey({
-          customKey: 1n,
-          permissionId: recovery.id,
-          replayable: true
-        }) << 64n
-      )
-    ).toBe(false)
     expect(isKernelReplayableNonce(replayableRecovery)).toBe(true)
     expect(isKernelReplayableNonce(0n)).toBe(false)
   })
 })
 
 describe("replayable rotation admission", () => {
-  test("accepts root rotation, recovery and device changes, and cancellation", () => {
+  test("accepts root rotation, owner changes, recovery changes and cancellation on the root's key", () => {
     expect(accepts(rootRotation)).toBe(true)
-    // A root install that isn't one passkey alone under a salt is refused.
+    // A root install that isn't an owner set at weight 1 and threshold 1,
+    // under a salt, is refused: a set of several is taken.
     const [uninstall] = rootRotation
     if (uninstall === undefined) throw new Error("Expected the uninstall.")
+    const onInstall = (data: Hex) => ({
+      data: encodeFunctionData({
+        abi: kernelValidatorLifecycleAbi,
+        args: [data],
+        functionName: "onInstall"
+      }),
+      to: sliceWalletKernelAddresses.weightedValidator,
+      value: 0n
+    })
+    expect(
+      accepts([
+        uninstall,
+        onInstall(
+          encodeSliceWalletRootInstallData({
+            owners: [
+              { publicKey: `0x04${"22".repeat(64)}` },
+              { publicKey: `0x04${"33".repeat(64)}` }
+            ],
+            salt: `0x${"5a".repeat(32)}`
+          })
+        )
+      ])
+    ).toBe(true)
     for (const data of [
       `0x${"11".repeat(96)}`,
       encodeAbiParameters(
         [{ type: "address[]" }, { type: "uint24[]" }, { type: "uint24" }],
         [[`0x${"33".repeat(20)}`], [1], 1]
+      ),
+      // Two owners out of order, or at another weight.
+      encodeAbiParameters(
+        [
+          { type: "address[]" },
+          { type: "uint24[]" },
+          { type: "uint24" },
+          { type: "bytes32" }
+        ],
+        [
+          [`0x${"33".repeat(20)}`, `0x${"22".repeat(20)}`],
+          [1, 1],
+          1,
+          `0x${"5a".repeat(32)}`
+        ]
+      ),
+      encodeAbiParameters(
+        [
+          { type: "address[]" },
+          { type: "uint24[]" },
+          { type: "uint24" },
+          { type: "bytes32" }
+        ],
+        [[`0x${"22".repeat(20)}`], [2], 1, `0x${"5a".repeat(32)}`]
       )
     ] as const)
-      expect(
-        accepts([
-          uninstall,
-          {
-            data: encodeFunctionData({
-              abi: kernelValidatorLifecycleAbi,
-              args: [data],
-              functionName: "onInstall"
-            }),
-            to: sliceWalletKernelAddresses.weightedValidator,
-            value: 0n
-          }
-        ])
-      ).toBe(false)
-    expect(accepts([install(recovery)])).toBe(true)
+      expect(accepts([uninstall, onInstall(data)])).toBe(false)
+    expect(accepts([addOwner()])).toBe(true)
+    expect(accepts([removeOwner()])).toBe(true)
+    expect(accepts([addOwner(), removeOwner(`0x${"44".repeat(20)}`)])).toBe(
+      true
+    )
+    // An owner at another weight, the account itself or none.
+    expect(accepts([addOwner(owner, 2)])).toBe(false)
+    expect(accepts([addOwner(sender)])).toBe(false)
+    expect(accepts([removeOwner(sender)])).toBe(false)
+    expect(
+      accepts([addOwner("0x0000000000000000000000000000000000000000")])
+    ).toBe(false)
+    // Weights and the threshold aren't changed by Slice ID.
     expect(
       accepts([
-        install(recovery),
-        ...encodeKernelPermissionUninstallCalls(sender, device)
+        ownerCall(
+          encodeFunctionData({
+            abi: weightedValidatorAbi,
+            args: [2],
+            functionName: "setThreshold"
+          })
+        )
       ])
+    ).toBe(false)
+    expect(
+      accepts([
+        ownerCall(
+          encodeFunctionData({
+            abi: weightedValidatorAbi,
+            args: [owner, 2],
+            functionName: "setWeight"
+          })
+        )
+      ])
+    ).toBe(false)
+    expect(accepts([{ ...addOwner(), value: 1n }])).toBe(false)
+    expect(accepts([install(recovery)])).toBe(true)
+    expect(
+      accepts(encodeKernelPermissionUninstallCalls(sender, recovery))
     ).toBe(true)
-    expect(accepts([install(device)])).toBe(true)
     expect(accepts([cancel])).toBe(true)
-    // A device passkey's own changes, on its permission's key.
-    expect(accepts(rootRotation, replayableDevice)).toBe(true)
-    expect(
-      accepts(
-        [
-          ...rootRotation,
-          ...encodeKernelPermissionUninstallCalls(sender, device)
-        ],
-        replayableDevice
-      )
-    ).toBe(true)
-    expect(
-      accepts(
-        encodeKernelPermissionUninstallCalls(sender, device),
-        replayableDevice
-      )
-    ).toBe(true)
-    expect(accepts([cancel], replayableDevice)).toBe(true)
+    // A permission's nonce key 0 runs no account change.
+    expect(accepts([addOwner()], replayableRecovery)).toBe(false)
   })
 
-  test("accepts a change that carries the account target's markers and ends a device's approval", () => {
+  test("accepts a copy's moving on of the chain-bound rotation key and the target's markers", () => {
     const targetHash = `0x${"7e".repeat(32)}` as const
     const markers = buildSliceWalletAccountTargetMarkerCalls({
       account: sender,
       targetHash,
       version: 3
     })
-    const burn = encodeSliceWalletDeviceApprovalBurnCall({
-      account: sender,
-      permissionId: device.id
+    const burn = (key: bigint) => ({
+      data: encodeFunctionData({
+        abi: entryPoint09Abi,
+        args: [key],
+        functionName: "incrementNonce"
+      }),
+      to: entryPoint09Address,
+      value: 0n
     })
-    const change = [
-      ...encodeKernelPermissionUninstallCalls(sender, device),
-      burn,
+    const copy = [
+      burn(sliceWalletChainRotationNonceKey),
+      addOwner(),
       ...markers
     ]
-    for (const nonce of [replayableRoot, replayableDevice])
-      expect(accepts(change, nonce)).toBe(true)
+    expect(accepts(copy)).toBe(true)
     expect(accepts([...markers])).toBe(true)
-    expect(accepts([burn])).toBe(true)
+    // Any other key of the root's, the replayable one included, stays.
+    expect(accepts([burn(0n), ...markers])).toBe(false)
+    expect(accepts([burn(rootKey), ...markers])).toBe(false)
+    expect(accepts([burn(sliceWalletChainRotationNonceKey + 1n)])).toBe(false)
 
     const setNonce = (key: bigint, sequence: bigint, to = sender) => ({
       data: encodeFunctionData({
@@ -306,9 +349,6 @@ describe("replayable rotation admission", () => {
       value: 0n
     })
     const targetKey = getSliceWalletAccountTargetKey(targetHash)
-    const approvalKey = getSliceWalletDeviceInstallNonceKey({
-      permissionId: device.id
-    })
     expect(accepts([setNonce(sliceWalletAccountTargetVersionKey, 900n)])).toBe(
       true
     )
@@ -318,19 +358,18 @@ describe("replayable rotation admission", () => {
       // Each key at a sequence it has no use for.
       setNonce(sliceWalletAccountTargetVersionKey, 0n),
       setNonce(targetKey, 2n),
-      setNonce(approvalKey, 2n),
-      setNonce(approvalKey, 0n),
-      // Any other key.
+      // Any other key, the first byte a device approval's once took
+      // included.
       setNonce(1n, 1n),
+      setNonce(1n << 184n, 1n),
       setNonce(sliceWalletAccountTargetVersionKey | 1n, 1n),
-      setNonce(approvalKey | (1n << 32n), 1n),
       setNonce(4n << 184n, 1n),
       // Another account's key, or with value.
       setNonce(targetKey, 1n, sliceWalletKernelAddresses.timelockPolicy),
       { ...setNonce(targetKey, 1n), value: 1n }
     ]) {
       expect(accepts([refused])).toBe(false)
-      expect(accepts([...change, refused])).toBe(false)
+      expect(accepts([...copy, refused])).toBe(false)
     }
   })
 
@@ -341,7 +380,7 @@ describe("replayable rotation admission", () => {
     expect(accepts(rootRotation, recoveryRequest)).toBe(false)
     expect(accepts(rootRotation, recoveryRequest + 2n)).toBe(false)
     expect(accepts([...rootRotation, cancel], recoveryRequest + 1n)).toBe(false)
-    expect(accepts([install(device)], recoveryRequest + 1n)).toBe(false)
+    expect(accepts([install(recovery)], recoveryRequest + 1n)).toBe(false)
     expect(accepts([cancel], recoveryRequest + 1n)).toBe(false)
     expect(
       accepts(
@@ -349,13 +388,8 @@ describe("replayable rotation admission", () => {
         recoveryRequest + 1n
       )
     ).toBe(false)
-    // A permission's nonce key 0 is where its own account changes run. RPC
-    // admission cannot tell a recovery's permission id from a device's
-    // there; the installed recovery ScopedCallPolicy refuses what isn't a
-    // rotation.
-    expect(accepts(rootRotation, replayableDevice)).toBe(true)
-    expect(accepts([...rootRotation, cancel], replayableRecovery)).toBe(true)
-    expect(accepts([install(device)], replayableRecovery)).toBe(true)
+    // A permission's nonce key 0 runs nothing.
+    expect(accepts(rootRotation, replayableRecovery)).toBe(false)
   })
 
   test("refuses anything an app is granted, or any other call", () => {
@@ -460,7 +494,7 @@ describe("replayable rotation admission", () => {
     // Proposing anything but the root's rotation.
     expect(
       accepts(
-        [propose({ callData: encodeKernelCalls([install(device)]) })],
+        [propose({ callData: encodeKernelCalls([addOwner()]) })],
         recoveryRequest
       )
     ).toBe(false)

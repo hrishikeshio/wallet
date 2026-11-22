@@ -3,7 +3,6 @@ import type {
   SliceWalletCredentialRegistrationKind,
   SliceWalletRecoveryGuardians
 } from "../protocol/index"
-import type { SliceWalletDeviceApproval } from "./device"
 
 export type SliceWalletRegistryCredential = {
   accountAddress: Address
@@ -20,12 +19,10 @@ export type SliceWalletRegistryCredential = {
 /**
  * A passkey's row as the registry answers the passkey itself (once it has
  * asserted itself) or its account's own session: with what the public
- * answers leave out. `deviceApprovals` are the approvals that install the
- * passkey as a device, at most one per root that signed one; `removedAt` is
- * when the account removed the passkey, or null.
+ * answers leave out. `removedAt` is when the account removed the passkey,
+ * or null.
  */
 export type SliceWalletRegistryOwnCredential = SliceWalletRegistryCredential & {
-  deviceApprovals: readonly SliceWalletDeviceApproval[]
   removedAt: string | null
 }
 
@@ -58,14 +55,13 @@ export type SliceWalletCredentialRowClassification = {
 
 /**
  * What a chain holds of a credential row's account, as its classification
- * reads it: whether the account has code there and, where it has, the owner
- * holding its root alone (null where several hold it, or none, or where
- * Kernel's root is not WeightedValidator) and whether the row's passkey is
- * installed as a device.
+ * reads it: whether the account has code there and, where it has, whether
+ * the row's passkey is an owner of its root (never where Kernel's root is
+ * not WeightedValidator).
  */
 export type SliceWalletCredentialAccountRead =
   | { deployed: false }
-  | { deployed: true; deviceInstalled: boolean; rootOwner: Address | null }
+  | { deployed: true; owner: boolean }
 
 export type SliceWalletCredentialListAuthorization = {
   accountAddress: Address

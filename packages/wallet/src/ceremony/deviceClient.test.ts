@@ -24,7 +24,6 @@ describe("device ceremony continuation", () => {
             chainId: 8453,
             credentialIdHash: `0x${"22".repeat(32)}`,
             nonce: message.nonce,
-            permissionId: "0x12345678",
             type: "slice-wallet:ceremony-device",
             userOperationHash: null,
             version: 1

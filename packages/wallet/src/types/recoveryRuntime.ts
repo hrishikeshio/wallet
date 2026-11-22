@@ -28,7 +28,7 @@ import type {
 } from "./recovery"
 import type { SliceWalletRecoveryReplacement } from "./recoveryRequest"
 import type {
-  SliceWalletReplayableOperationGroup,
+  SliceWalletReplayableOperation,
   SliceWalletReplayableUserOperation,
   SliceWalletRotationPayer
 } from "./rotation"
@@ -157,7 +157,7 @@ export type SliceWalletRecoveredRoot = {
   credentialPublicKey: Hex
   /**
    * The salt the recovery installed the passkey's root under: with the key,
-   * it gives the root's configuration hash without a chain read.
+   * it gives the root's install hash without a chain read.
    */
   rootSalt: Hex
 }
@@ -176,12 +176,12 @@ export type SliceWalletPendingIdHandoff = {
   rootSalt: Hex
   /**
    * The recovered root's signed handover to the Slice ID passkey: one
-   * replayable operation for each group of chains whose root stands at the
-   * same nonce and configuration hash, kept until every chain ran it.
+   * replayable operation for the chains whose root stands at the same nonce
+   * and install hash, kept until every chain ran it.
    */
   rotations?: readonly {
     chainIds: readonly number[]
-    configuration: Hex
+    installHash: Hex
     userOperation: Record<string, string>
   }[]
 }
@@ -235,8 +235,14 @@ export type SliceWalletRecoveryChain = {
   payer: SliceWalletRotationPayer
   publicClient: PublicClient<Transport, Chain>
   readDeployed: () => Promise<boolean>
-  /** The root (`getSliceWalletRoot`); none before the account is deployed here. */
-  readRoot: () => Promise<{ configuration: Hex; owner: Address | null } | null>
+  /**
+   * The root (`readSliceWalletRoot`): its install hash and which of
+   * `owners` (owner ids) it holds. None before the account is deployed
+   * here, nor where Kernel's root is not WeightedValidator.
+   */
+  readRoot: (
+    owners: readonly Address[]
+  ) => Promise<{ installHash: Hex; owners: readonly Address[] } | null>
   /** The guardian signer module, the same address on every chain. */
   signerModule: Address
   /** Sends one chain-bound operation from the payer's address. */
@@ -510,9 +516,9 @@ export type SliceWalletRecoveryApprovalRequest = {
  */
 export type SliceWalletRecoveryApprove = (input: {
   finalize: (typedData: TypedDataDefinition) => Promise<Hex>
-  groups: {
-    creation?: SliceWalletReplayableOperationGroup
-    execution: SliceWalletReplayableOperationGroup
+  operations: {
+    creation?: SliceWalletReplayableOperation
+    execution: SliceWalletReplayableOperation
   }
   /** What the creation records: the execution's callData at its nonce. */
   proposal: SliceWalletRecoveryProposal

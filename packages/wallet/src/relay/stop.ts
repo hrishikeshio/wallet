@@ -2,7 +2,6 @@ import { serializeSliceWalletAccountTargetProof } from "../protocol/accountTarge
 import {
   decodeKernelNonce,
   getKernelReplayableRootNonceKey,
-  parseKernelReplayablePermissionNonce,
   splitKernelNonce
 } from "../protocol/kernel"
 import {
@@ -17,24 +16,17 @@ import type { SliceWalletRelayOperationRequest } from "../types/relay"
 
 /**
  * Whether a nonce is on a key a one-prompt stop can run on: the root's
- * replayable key or a permission's, in canonical form, under a nonce key of
- * 1 to 65,535 (a recovery request's own). Never nonce key 0, which is a
- * change's.
- *
- * By layout a permission's such key is also a recovery request's own, where
- * its guardians' proposal and execution run. The nonce alone does not tell
- * them apart: `readSliceWalletRelayStopOperation` does, which takes the key
- * only as the operation's own signer's, with the two burns as its calls.
- * The relayer sends neither a proposal nor an execution.
+ * replayable key, in canonical form, under a nonce key of 1 to 65,535 (a
+ * recovery request's own). Never nonce key 0, which an account change's
+ * catch-up copies run on. A recovery request's own proposal and execution
+ * run under the recovery permission's id, never the root's.
  */
 export const isSliceWalletRelayStopNonce = (nonce: bigint) => {
   if (nonce < 0n || nonce >> 256n !== 0n) return false
   const { customKey } = decodeKernelNonce(nonce)
-  if (customKey === 0n) return false
   return (
-    splitKernelNonce(nonce).key ===
-      getKernelReplayableRootNonceKey(customKey) ||
-    parseKernelReplayablePermissionNonce(nonce) !== null
+    customKey !== 0n &&
+    splitKernelNonce(nonce).key === getKernelReplayableRootNonceKey(customKey)
   )
 }
 
@@ -47,9 +39,7 @@ export const isSliceWalletRelayStopNonce = (nonce: bigint) => {
  * - call data that is, byte for byte, the account's batch of the two burns
  *   of one recovery request's key: no third call, no cancel, no marker, no
  *   second key, no key that is not a request's;
- * - a nonce on the signer's own replayable key (the root's, or the signer's
- *   device permission's) under that same request key, the signer's
- *   permission not being the request's.
+ * - a nonce on the root's replayable key under that same request key.
  *
  * It is then admitted when its signer signed it, with no chain read
  * (`verifySliceWalletRecoveryStop`; `signature_invalid`). The sequence is

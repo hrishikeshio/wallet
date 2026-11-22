@@ -70,8 +70,8 @@ export const getSliceWalletRecoveryApprovalTypedData = ({
   signerModule: Address
 }) =>
   getSliceWalletWeightedProposalTypedData({
+    binding: configuration,
     ...(chainId === undefined ? {} : { chainId }),
-    configuration,
     id: pad(permissionId, { dir: "right", size: 32 }),
     module: "WeightedSigner",
     operation,
@@ -99,8 +99,8 @@ export const getSliceWalletRecoveryFinalizationTypedData = ({
   userOperationHash: Hex
 }) =>
   getSliceWalletWeightedOperationTypedData({
+    binding: configuration,
     ...(chainId === undefined ? {} : { chainId }),
-    configuration,
     module: "WeightedSigner",
     replayable,
     userOperationHash,

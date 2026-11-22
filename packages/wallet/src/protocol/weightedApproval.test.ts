@@ -59,7 +59,7 @@ describe("weighted approvals", () => {
     const proposal = (replayable: boolean, chainId?: number) =>
       getSliceWalletWeightedProposalTypedData({
         ...(chainId === undefined ? {} : { chainId }),
-        configuration: challenge,
+        binding: challenge,
         id: `0x${"00".repeat(32)}`,
         module: "WeightedSigner",
         operation,
@@ -75,7 +75,7 @@ describe("weighted approvals", () => {
     expect(() => proposal(false)).toThrow("needs its chain")
     expect(() =>
       getSliceWalletWeightedOperationTypedData({
-        configuration: challenge,
+        binding: challenge,
         module: "WeightedValidator",
         replayable: false,
         userOperationHash: challenge,

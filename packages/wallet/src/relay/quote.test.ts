@@ -9,6 +9,10 @@ import {
   getSliceWalletRelayOperationGas,
   getSliceWalletRelayQuote
 } from "./quote"
+import { addOwnerOf, markersOf, second, targetAt } from "./test/relayFixtures"
+
+/** An owner's addition and the target's markers, as a change makes them. */
+const addition = [addOwnerOf(second), ...markersOf(targetAt(1))]
 
 const ceilDiv = (numerator: bigint, denominator: bigint) =>
   (numerator + denominator - 1n) / denominator
@@ -146,7 +150,7 @@ describe("a chain's quote", () => {
   })
 })
 
-/** A change of four calls, as the main passkey signs one. */
+/** An owner's addition and the markers, as a passkey signs one. */
 const changeOn = (
   chainId: number,
   fees: {
@@ -157,7 +161,11 @@ const changeOn = (
 ) => {
   const quote = getSliceWalletRelayQuote({ chainId, ...fees })
   if (quote === null) throw new Error("The chain can't be priced.")
-  const budget = getSliceWalletAccountChangeGas({ callCount: 4, chainId })
+  const budget = getSliceWalletAccountChangeGas({
+    calls: addition,
+    chainId,
+    owners: 1
+  })
   const size = getSliceWalletRelayOperationSize({
     callData: `0x${"ab".repeat(1_300)}`,
     signature: getSliceWalletRootDummySignature(chainId)
@@ -322,7 +330,11 @@ describe("an operation's gas at a quote", () => {
       maxPriorityFeePerGas: 1_000_000n
     })
     if (quote === null) throw new Error("The chain can't be priced.")
-    const budget = getSliceWalletAccountChangeGas({ callCount: 4, chainId })
+    const budget = getSliceWalletAccountChangeGas({
+      calls: addition,
+      chainId,
+      owners: 1
+    })
     const size = getSliceWalletRelayOperationSize({
       callData: `0x${"ab".repeat(1_300)}`,
       signature: getSliceWalletRootDummySignature(chainId)

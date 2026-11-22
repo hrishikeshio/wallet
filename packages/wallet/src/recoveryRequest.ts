@@ -323,18 +323,18 @@ export const getSliceWalletRecoveryRequestOperations = (
   ])
   // Each is one replayable operation with the recovery gas: an execution
   // is any callData at its nonce, so the creation is prepared the same way.
-  const [creation] = prepareSliceWalletRecoveryExecution({
+  if (request.chainIds.length === 0)
+    throw new Error("The recovery request has no chain to run on.")
+  const creation = prepareSliceWalletRecoveryExecution({
     account: request.account,
     chainIds: request.chainIds,
     proposal: { callData: creationCallData, nonce: request.nonce }
   })
-  const [execution] = prepareSliceWalletRecoveryExecution({
+  const execution = prepareSliceWalletRecoveryExecution({
     account: request.account,
     chainIds: request.chainIds,
     proposal
   })
-  if (creation === undefined || execution === undefined)
-    throw new Error("The recovery request has no chain to run on.")
   return { creation, execution, proposal, signerModule }
 }
 
@@ -900,14 +900,14 @@ export const getSliceWalletRecoveryFinishOperation = (
 ) => {
   assertFinish(finish)
   const { rotation } = rebuildRotation(finish)
-  const [execution] = prepareSliceWalletRecoveryExecution({
+  if (finish.chainIds.length === 0)
+    throw new Error("The recovery finish has no chain to run on.")
+  const { userOperation } = prepareSliceWalletRecoveryExecution({
     account: finish.account,
     chainIds: finish.chainIds,
     proposal: { callData: rotation, nonce: finish.nonce }
   })
-  if (execution === undefined)
-    throw new Error("The recovery finish has no chain to run on.")
-  return { ...execution.userOperation, signature: finish.signature }
+  return { ...userOperation, signature: finish.signature }
 }
 
 /**

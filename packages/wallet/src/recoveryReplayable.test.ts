@@ -136,22 +136,22 @@ describe("replayable recovery", () => {
   })
 
   test("a proposal is the account's createProposal of the next nonce, at the next nonce", () => {
-    const { creation: group, proposal } = operationsOf()
+    const { creation, proposal } = operationsOf()
     const key = getSliceWalletRecoveryNonceKey({ permissionId, requestKey })
     expect(proposal).toEqual({
       callData: encodeKernelCalls(calls),
       nonce: (key << 64n) | 1n
     })
     // One signature for every chain, Ethereum included.
-    expect(group.chainIds).toEqual(chainIds)
-    expect(group.userOperation.nonce).toBe(key << 64n)
-    expect(group.userOperation.callData).toBe(
+    expect(creation.chainIds).toEqual(chainIds)
+    expect(creation.userOperation.nonce).toBe(key << 64n)
+    expect(creation.userOperation.callData).toBe(
       encodeKernelCalls([
         buildRecoveryProposalCall({ ...proposal, permissionId })
       ])
     )
-    expect(group.hash).toBe(
-      getSliceWalletReplayableOperationHash(group.userOperation)
+    expect(creation.hash).toBe(
+      getSliceWalletReplayableOperationHash(creation.userOperation)
     )
   })
 
@@ -163,31 +163,32 @@ describe("replayable recovery", () => {
   })
 
   test("attaching leaves both policy slots empty and the hash alone", () => {
-    const { creation: group } = operationsOf()
+    const { creation } = operationsOf()
     const signed = attachSliceWalletRecoverySignature({
       signerSignature,
-      userOperation: group.userOperation
+      userOperation: creation.userOperation
     })
     expect(decodeSignature(signed.signature)).toEqual([
       "0x",
       "0x",
       signerSignature
     ])
-    expect(getSliceWalletReplayableOperationHash(signed)).toBe(group.hash)
+    expect(getSliceWalletReplayableOperationHash(signed)).toBe(creation.hash)
   })
 
   test("an execution runs exactly the proposal", () => {
     const { proposal } = operationsOf()
-    const groups = prepareSliceWalletRecoveryExecution({
+    const execution = prepareSliceWalletRecoveryExecution({
       account,
       chainIds,
       proposal
     })
-    expect(groups).toHaveLength(1)
-    for (const group of groups) {
-      expect(group.userOperation.callData).toBe(proposal.callData)
-      expect(group.userOperation.nonce).toBe(proposal.nonce)
-    }
+    expect(execution.chainIds).toEqual(chainIds)
+    expect(execution.userOperation.callData).toBe(proposal.callData)
+    expect(execution.userOperation.nonce).toBe(proposal.nonce)
+    expect(execution.hash).toBe(
+      getSliceWalletReplayableOperationHash(execution.userOperation)
+    )
   })
 
   test("development and production chains never share an operation", () => {

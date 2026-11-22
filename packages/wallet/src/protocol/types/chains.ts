@@ -48,7 +48,6 @@ export type SliceWalletContractDeployments = {
   readonly rateLimitPolicy: SliceWalletContractDeployment
   readonly scopedCallPolicy: SliceWalletLoggingContractDeployment
   readonly denySignaturePolicy: SliceWalletContractDeployment
-  readonly devicePolicy: SliceWalletLoggingContractDeployment
   readonly slicerRegistryHook: SliceWalletContractDeployment
   readonly sliceStaker: SliceWalletStakerDeployment
   readonly soladyP256Verifier: SliceWalletContractDeployment
@@ -76,8 +75,8 @@ export type SliceWalletFundingPolicy = {
   readonly defaultPath: "self-funded-or-request-paymaster"
   readonly sliceSponsorshipForExternalOrigins: false
   readonly sponsoredSecurityOperations: readonly (
-    | "device-add"
-    | "device-remove"
+    | "passkey-add"
+    | "passkey-remove"
     | "recovery-cancel"
     | "session-install"
   )[]

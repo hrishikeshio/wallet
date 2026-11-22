@@ -7,8 +7,8 @@ import {
   toHex
 } from "viem"
 import { toAccount } from "viem/accounts"
-import { encodeSliceWalletWebAuthnSignerData } from "./protocol/devicePermission"
 import {
+  encodeSliceWalletWebAuthnSignerData,
   type SliceKernelModularSigner,
   sliceKernelCosignedSessionSignerAddress,
   sliceWalletKernelAddresses

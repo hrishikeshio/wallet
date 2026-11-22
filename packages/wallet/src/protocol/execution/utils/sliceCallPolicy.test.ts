@@ -10,7 +10,7 @@ import {
   getSliceCoreAddress,
   sliceHookAddressList
 } from "@slicekit/abi/deployments"
-import { timelockPolicyAbi } from "@slicekit/abi/wallet"
+import { timelockPolicyAbi, weightedValidatorAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   concat,
@@ -31,10 +31,6 @@ import {
   sliceWalletAccountTargetVersionKey
 } from "../../accountTargetMarkers"
 import { sliceWalletKernelAddresses } from "../../constants"
-import {
-  encodeSliceWalletDeviceApprovalBurnCall,
-  getSliceWalletDeviceInstallNonceKey
-} from "../../devicePermission"
 import {
   kernelAccountAbi,
   kernelValidationManagementAbi,
@@ -151,7 +147,7 @@ const encodeKernelAdministration = (
         [
           {
             internalData: "0x12345678",
-            module: sliceWalletKernelAddresses.devicePolicy,
+            module: sliceWalletKernelAddresses.timelockPolicy,
             moduleData: "0x",
             moduleType: 5n
           },
@@ -356,10 +352,57 @@ describe("classifySliceSmartAccountCall", () => {
     }
   })
 
+  it("admits an owner's addition at weight 1 and its removal as the root's administration", () => {
+    const owner = `0x${"44".repeat(20)}` as const
+    const ownerCall = (data: Hex, root = true, value = 0n) =>
+      classify({
+        data,
+        root,
+        target: sliceWalletKernelAddresses.weightedValidator,
+        value
+      })
+    const addOwner = (added: Address, weight: number) =>
+      encodeFunctionData({
+        abi: weightedValidatorAbi,
+        args: [added, weight],
+        functionName: "addOwner"
+      })
+    const removeOwner = encodeFunctionData({
+      abi: weightedValidatorAbi,
+      args: [owner],
+      functionName: "removeOwner"
+    })
+    expect(ownerCall(addOwner(owner, 1))).toBe("account")
+    expect(ownerCall(removeOwner)).toBe("account")
+    // Only the root's, without value, at weight 1, for another key.
+    expect(ownerCall(addOwner(owner, 1), false)).toBe("unknown")
+    expect(ownerCall(removeOwner, true, 1n)).toBe("unknown")
+    expect(ownerCall(addOwner(owner, 2))).toBe("unknown")
+    expect(ownerCall(addOwner(sender, 1))).toBe("unknown")
+    expect(ownerCall(addOwner(zeroAddress, 1))).toBe("unknown")
+    // Weights and the threshold stay where an install put them.
+    for (const data of [
+      encodeFunctionData({
+        abi: weightedValidatorAbi,
+        args: [owner, 2],
+        functionName: "setWeight"
+      }),
+      encodeFunctionData({
+        abi: weightedValidatorAbi,
+        args: [2],
+        functionName: "setThreshold"
+      })
+    ])
+      expect(ownerCall(data)).toBe("unknown")
+  })
+
   it("admits only the existing root lifecycle targets and restrictions", () => {
-    // A root install is one passkey owner alone, under any salt.
+    // A root install is one or more passkey owners, under any salt.
     const rootData = encodeSliceWalletRootInstallData({
-      publicKey: `0x04${"22".repeat(64)}`,
+      owners: [
+        { publicKey: `0x04${"22".repeat(64)}` },
+        { publicKey: `0x04${"23".repeat(64)}` }
+      ],
       salt: `0x${"5a".repeat(32)}`
     })
     for (const [functionName, data] of [
@@ -575,24 +618,12 @@ describe("classifySliceSmartAccountCall", () => {
     })
   const targetHash = `0x${"7e".repeat(32)}` as const
   const targetKey = getSliceWalletAccountTargetKey(targetHash)
-  const approvalKey = getSliceWalletDeviceInstallNonceKey({
-    approvalIndex: 2,
-    permissionId: "0xf2fd7058"
-  })
-
-  it("admits the account target's two markers and a device approval's burn, as the SDK builds them", () => {
-    for (const call of [
-      ...buildSliceWalletAccountTargetMarkerCalls({
-        account: sender,
-        targetHash,
-        version: 7
-      }),
-      encodeSliceWalletDeviceApprovalBurnCall({
-        account: sender,
-        approvalIndex: 2,
-        permissionId: "0xf2fd7058"
-      })
-    ]) {
+  it("admits the account target's two markers, as the SDK builds them", () => {
+    for (const call of buildSliceWalletAccountTargetMarkerCalls({
+      account: sender,
+      targetHash,
+      version: 7
+    })) {
       expect(classify({ data: call.data, root: true, target: sender })).toBe(
         "account"
       )
@@ -607,7 +638,7 @@ describe("classifySliceSmartAccountCall", () => {
     }
   })
 
-  it("admits setNonce on exactly four kinds of key, each at the sequences it has a use for", () => {
+  it("admits setNonce on exactly three kinds of key, each at the sequences it has a use for", () => {
     const accepted = (key: bigint, sequence: bigint) =>
       classify({ data: setNonce(key, sequence), root: true, target: sender })
     // Key 0, app grants: any sequence above 0.
@@ -624,19 +655,14 @@ describe("classifySliceSmartAccountCall", () => {
     expect(accepted(targetKey, 1n)).toBe("account")
     for (const sequence of [0n, 2n, 2n ** 64n - 1n])
       expect(accepted(targetKey, sequence)).toBe("unknown")
-    // A device approval's key: exactly 1, which ends what was signed at 0.
-    expect(accepted(approvalKey, 1n)).toBe("account")
-    for (const sequence of [0n, 2n, 3n])
-      expect(accepted(approvalKey, sequence)).toBe("unknown")
     // No other key, at any sequence.
     for (const key of [
       1n,
       0xffffn,
       // A version key with anything after its first byte.
       sliceWalletAccountTargetVersionKey | 1n,
-      // A device approval's key outside its one layout.
-      approvalKey | (1n << 32n),
-      approvalKey | (1n << 151n),
+      // A first byte Slice gives no meaning.
+      1n << 184n,
       // Any other first byte.
       4n << 184n,
       0x40n << 184n,

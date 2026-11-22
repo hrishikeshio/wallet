@@ -14,7 +14,6 @@ export type SliceWalletPendingCeremonyKind =
   | "connect"
   | "device_enroll"
   | "device_handoff"
-  | "device_promote"
   | "grant"
   | "recovery"
   | "root_sign"
@@ -48,12 +47,10 @@ export type SliceWalletCeremonyContinuationResult =
     }
   | {
       account: Address
-      action: "add" | "promote" | "remove"
+      action: "add" | "remove"
       chainId: number
       credentialIdHash: Hex
       nonce: Hex
-      permissionId: Hex
-      revocationNotified?: boolean
       type: "slice-wallet:ceremony-device"
       userOperationHash: Hex | null
       version: 1

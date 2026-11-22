@@ -8,6 +8,7 @@ import {
   encodeFunctionResult,
   type Hex,
   hashTypedData,
+  isAddressEqual,
   multicall3Abi
 } from "viem"
 import { base } from "viem/chains"
@@ -22,7 +23,7 @@ import { buildSliceWalletPermissionEnableTypedData } from "./protocol/permission
 import {
   encodeSliceWalletPasskeyApproval,
   getSliceWalletRootApprovalHash,
-  getSliceWalletRootConfigurationHash
+  getSliceWalletRootInstallHash
 } from "./protocol/weightedRoot"
 
 describe("checkout limit enable authorization", () => {
@@ -34,28 +35,37 @@ describe("checkout limit enable authorization", () => {
       credentialIdHash: `0x${"22".repeat(32)}` as Hex,
       publicKey: rootPublicKey
     }
-    const configuration = getSliceWalletRootConfigurationHash({
-      publicKey: rootPublicKey,
+    const installHash = getSliceWalletRootInstallHash({
+      owners: [{ publicKey: rootPublicKey }],
       salt: `0x${"55".repeat(32)}`
     })
     // WeightedValidator's root, read in one Multicall3 call: the root passkey
-    // alone, under `configuration`.
+    // an owner, under `installHash`.
     const answerRootView = (data: Hex) => {
       const view = decodeFunctionData({
         abi: weightedValidatorAbi,
         data
       })
-      if (view.functionName === "soleOwner")
+      if (view.functionName === "owners")
         return encodeFunctionResult({
           abi: weightedValidatorAbi,
-          functionName: "soleOwner",
-          result: getSliceWalletP256SignerId(rootPublicKey)
+          functionName: "owners",
+          result: [
+            isAddressEqual(
+              view.args[0],
+              getSliceWalletP256SignerId(rootPublicKey)
+            )
+              ? 1
+              : 0,
+            account,
+            false
+          ]
         })
-      if (view.functionName === "configurationHash")
+      if (view.functionName === "installHash")
         return encodeFunctionResult({
           abi: weightedValidatorAbi,
-          functionName: "configurationHash",
-          result: configuration
+          functionName: "installHash",
+          result: installHash
         })
       throw new Error(`Unexpected root view ${view.functionName}`)
     }
@@ -124,8 +134,8 @@ describe("checkout limit enable authorization", () => {
     // The root's approval of the enable digest, as a message's.
     const challenge = getSliceWalletRootApprovalHash({
       chainId: base.id,
-      configuration,
       hash: hashTypedData(typedData),
+      installHash,
       validator: sliceWalletKernelAddresses.weightedValidator
     })
     const { metadata, payload } = WebAuthnP256.getSignPayload({

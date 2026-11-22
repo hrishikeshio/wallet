@@ -10,7 +10,11 @@ import {
   getSliceCoreAddress,
   sliceAnvilChain
 } from "@slicekit/abi/deployments"
-import { stakerAbi, timestampPolicyAbi } from "@slicekit/abi/wallet"
+import {
+  stakerAbi,
+  timestampPolicyAbi,
+  weightedValidatorAbi
+} from "@slicekit/abi/wallet"
 import {
   encodeCurrencyPriceBooleans,
   encodeProductBooleans,
@@ -19,14 +23,12 @@ import {
   USER_ROLE
 } from "@slicekit/commerce"
 import {
-  buildDeviceUninstallCalls,
   buildRecoveryCancelCall,
   buildRecoveryProposalUserOperation,
   buildRecoveryRotationCalls,
   buildRecoveryUserOperation,
   createDeployedRecoveryPermissionAccount,
   createSliceWalletCeremonyKernelAccount,
-  createSliceWalletDeviceKernelAccount,
   createSliceWalletPermissionAccount,
   createSliceWalletRegisteredKernelAccount,
   encodeSliceWalletSyntheticWebAuthnSignature,
@@ -34,14 +36,10 @@ import {
   getRecoveryConfig,
   getRecoveryState,
   getSliceWalletCredentialIdHash,
-  getSliceWalletDeviceApprovalChallenge,
-  getSliceWalletRoot,
   parseSliceWalletCeremonyRootSignRequest,
-  readSliceWalletDeviceState,
   type SliceWalletSignerFrameClient,
   type SliceWalletUnsignedUserOperation,
-  signSliceWalletP256,
-  toSliceWalletDeviceSigner
+  signSliceWalletP256
 } from "@slicekit/wallet"
 import {
   getSliceWalletPermissionUnavailableReason,
@@ -51,7 +49,6 @@ import {
   encodeKernelInstallPackagesCall,
   encodeKernelPermissionSignature,
   encodeKernelPermissionUninstallCalls,
-  getKernelPermissionInstallState,
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
   getKernelPermissionValidationId,
@@ -128,6 +125,7 @@ import {
   encodeSliceWalletPermissionInstallCall,
   getSliceWalletChainPolicy,
   getSliceWalletExecutionKeyState,
+  getSliceWalletP256SignerId,
   getWalletPermissionId,
   predictSliceWalletKernelAccountAddress,
   type SliceWalletFrameSession,
@@ -137,21 +135,17 @@ import {
 } from "../../src/protocol/index"
 import {
   hashSliceWalletSessionCoSign,
-  hashSliceWalletSessionProposal
+  hashSliceWalletSessionProposal,
+  readSliceWalletRoot
 } from "../../src/protocol/server"
 import type { SliceWalletProtocolValue } from "../../src/protocol/types/frame"
 import type { SliceKernelPermission } from "../../src/protocol/types/kernel"
 import {
   createSliceWalletRootSalt,
-  getSliceWalletRootConfigurationHash,
-  isSliceWalletRootOwner,
-  sliceWalletRootCreationSalt
+  isSliceWalletRootOwner
 } from "../../src/protocol/weightedRoot"
 import { createSliceWalletLocalRootSigner } from "../../src/rootValidator"
-import {
-  assertTestPasskey,
-  signTestPasskeyApproval
-} from "../../src/test/passkeyApproval"
+import { assertTestPasskey } from "../../src/test/passkeyApproval"
 
 const forkRpcUrl = process.env.KERNEL_PASSKEY_FORK_RPC_URL
 const forkSubmitterPrivateKey =
@@ -570,123 +564,99 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     ).resolves.toBe(true)
   })
 
-  it("enables and uninstalls a DevicePolicy device permission", async () => {
+  it("adds a second passkey as an owner, which then signs alone and removes the first", async () => {
     const publicClient = createForkPublicClient()
-    const {
-      account: rootAccount,
-      credential: rootCredential,
-      initConfig,
-      keyPair
-    } = await createForkAccount()
-    const deviceKey = await generateSliceWalletP256KeyPair()
-    const deviceCredential = {
+    const { account: rootAccount, credential: rootCredential } =
+      await deployForkAccount()
+    const secondKey = await generateSliceWalletP256KeyPair()
+    const secondCredential = {
       credentialIdHash: sha256(
-        stringToHex(`slice-kernel-v4-device-${accountSeed}`)
+        stringToHex(`slice-kernel-v4-second-owner-${accountSeed}`)
       ),
-      publicKey: deviceKey.publicKeyHex
+      publicKey: secondKey.publicKeyHex
     }
-    const signDeviceChallenge = (challenge: Hex) =>
-      encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: forkChain.id,
-        challenge,
-        key: deviceKey.privateKey,
-        origin: "https://id.slice.so",
-        rpId: "id.slice.so",
-        usePrecompiled: false
-      })
-    const deviceSigner = toSliceWalletDeviceSigner({
-      account: toAccount({
-        address: zeroAddress,
-        signMessage: ({ message }) =>
-          signDeviceChallenge(
-            typeof message === "string"
-              ? hashMessage(message)
-              : typeof message.raw === "string"
-                ? message.raw
-                : bytesToHex(message.raw)
-          ),
-        signTransaction: async () => {
-          throw new Error("Device permissions cannot sign transactions.")
-        },
-        signTypedData: (typedData) =>
-          signDeviceChallenge(hashTypedData(typedData))
-      }),
-      credential: deviceCredential
-    })
-    // The root approves the device once, for every chain; the device's first
-    // operation carries the approval, deploys the account and installs it.
-    const configuration = getSliceWalletRootConfigurationHash({
-      publicKey: rootCredential.publicKey,
-      salt: sliceWalletRootCreationSalt
-    })
-    const approval = {
-      configuration,
-      index: 0,
-      root: rootCredential,
-      signature: await signTestPasskeyApproval({
-        challenge: getSliceWalletDeviceApprovalChallenge({
+    const first = getSliceWalletP256SignerId(rootCredential.publicKey)
+    const second = getSliceWalletP256SignerId(secondCredential.publicKey)
+    const readOwners = async () =>
+      (
+        await readSliceWalletRoot({
           account: rootAccount.address,
-          approvalIndex: 0,
-          configuration,
-          credential: deviceCredential
-        }),
-        key: keyPair.privateKey,
-        publicKey: keyPair.publicKeyHex
-      })
-    }
-    const deviceAccount = await createSliceWalletDeviceKernelAccount({
-      account: rootAccount.address,
-      accountIndex: 0n,
-      approval,
-      chainId: forkChain.id,
-      client: publicClient,
-      credential: deviceCredential,
-      initConfig,
-      rootCredential,
-      signer: deviceSigner
-    })
-
-    await depositToEntryPoint(rootAccount.address)
-    const enableOperation = await buildUserOperation({
-      account: deviceAccount,
-      calls: [{ data: "0x", to: recipient, value: 0n }],
-      factoryArgs: await deviceAccount.getFactoryArgs()
-    })
-    expect(enableOperation.nonce >> 248n).toBe(12n)
-    expect(await submitUserOperation(enableOperation)).toBe(true)
-    // Installed: its next operation is a plain one.
-    const plainOperation = await buildUserOperation({
-      account: deviceAccount,
-      calls: [{ data: "0x", to: recipient, value: 0n }]
-    })
-    expect(plainOperation.nonce >> 248n).toBe(0n)
-    expect(await submitUserOperation(plainOperation)).toBe(true)
-
-    const uninstall = await buildDeviceUninstallCalls({
+          chainId: forkChain.id,
+          client: publicClient,
+          owners: [first, second]
+        })
+      ).owners
+    const before = await readSliceWalletRoot({
       account: rootAccount.address,
       chainId: forkChain.id,
       client: publicClient,
-      credential: deviceCredential,
-      signer: deviceSigner
+      owners: []
     })
-    expect(uninstall.calls).toHaveLength(2)
     expect(
       await submitUserOperation(
         await buildUserOperation({
           account: rootAccount,
-          calls: uninstall.calls
+          calls: [
+            {
+              data: encodeFunctionData({
+                abi: weightedValidatorAbi,
+                args: [second, 1],
+                functionName: "addOwner"
+              }),
+              to: sliceWalletKernelAddresses.weightedValidator,
+              value: 0n
+            }
+          ]
         })
       )
     ).toBe(true)
+    expect(await readOwners()).toEqual([first, second])
+    // The install hash stays: the second passkey signs under the creation's.
+    const secondAccount = await createSliceWalletRegisteredKernelAccount({
+      address: rootAccount.address,
+      chainId: forkChain.id,
+      client: publicClient,
+      credential: secondCredential,
+      rootSigner: createForkRootSigner(secondKey)
+    })
+    expect(
+      await submitUserOperation(
+        await buildUserOperation({
+          account: secondAccount,
+          calls: [
+            {
+              data: encodeFunctionData({
+                abi: weightedValidatorAbi,
+                args: [first],
+                functionName: "removeOwner"
+              }),
+              to: sliceWalletKernelAddresses.weightedValidator,
+              value: 0n
+            }
+          ]
+        })
+      )
+    ).toBe(true)
+    expect(await readOwners()).toEqual([second])
+    expect(
+      (
+        await readSliceWalletRoot({
+          account: rootAccount.address,
+          chainId: forkChain.id,
+          client: publicClient,
+          owners: []
+        })
+      ).installHash
+    ).toBe(before.installHash)
+    // The removed passkey's operations no longer validate.
     await expect(
-      buildDeviceUninstallCalls({
-        account: rootAccount.address,
-        chainId: forkChain.id,
-        client: publicClient,
-        credential: deviceCredential,
-        signer: deviceSigner
-      })
-    ).resolves.toMatchObject({ calls: [] })
+      submitUserOperation(
+        await buildUserOperation({
+          account: rootAccount,
+          calls: [{ data: "0x", to: recipient, value: 0n }]
+        })
+      )
+    ).rejects.toThrow()
   }, 240_000)
 
   it.each([true, false])(
@@ -879,13 +849,14 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       ).resolves.toMatchObject({ status: "executed" })
       expect(
         isSliceWalletRootOwner({
-          owner: (
-            await getSliceWalletRoot({
+          owners: (
+            await readSliceWalletRoot({
               account: rootAccount.address,
               chainId: forkChain.id,
-              client: publicClient
+              client: publicClient,
+              owners: [getSliceWalletP256SignerId(newCredential.publicKey)]
             })
-          ).owner,
+          ).owners,
           publicKey: newCredential.publicKey
         })
       ).toBe(true)
@@ -1735,9 +1706,6 @@ const kernelPolicyProbeArtifact =
 const kernelPolicyProbeAbi = parseAbi([
   "function snapshots(address account) view returns ((bool policyInstalled, bool signerInstalled, bool validationInstalled)[])"
 ])
-const kernelValidateUserOpAbi = parseAbi([
-  "function validateUserOp((address sender, uint256 nonce, bytes initCode, bytes callData, bytes32 accountGasLimits, uint256 preVerificationGas, bytes32 gasFees, bytes paymasterAndData, bytes signature) userOp, bytes32 userOpHash, uint256 missingAccountFunds) payable returns (uint256 validationData)"
-])
 const erc1271Abi = parseAbi([
   "function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)"
 ])
@@ -1932,150 +1900,6 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     await installP256PrecompileFallback()
   })
 
-  it("rejects a failed root enable signature before installing the permission", async () => {
-    const publicClient = createForkPublicClient()
-    const { account: rootAccount, credential: rootCredential } =
-      await deployForkAccount()
-    const deviceKey = await generateSliceWalletP256KeyPair()
-    const forgedRootKey = await generateSliceWalletP256KeyPair()
-    const deviceCredential = {
-      credentialIdHash: sha256(
-        stringToHex(`slice-kernel-v4-forged-enable-${accountSeed}`)
-      ),
-      publicKey: deviceKey.publicKeyHex
-    }
-    const signDeviceChallenge = (challenge: Hex) =>
-      encodeSliceWalletSyntheticWebAuthnSignature({
-        chainId: forkChain.id,
-        challenge,
-        key: deviceKey.privateKey,
-        origin: "https://id.slice.so",
-        rpId: "id.slice.so",
-        usePrecompiled: false
-      })
-    const deviceSigner = toSliceWalletDeviceSigner({
-      account: toAccount({
-        address: zeroAddress,
-        signMessage: ({ message }) =>
-          signDeviceChallenge(
-            typeof message === "string"
-              ? hashMessage(message)
-              : typeof message.raw === "string"
-                ? message.raw
-                : bytesToHex(message.raw)
-          ),
-        signTransaction: async () => {
-          throw new Error("Device permissions cannot sign transactions.")
-        },
-        signTypedData: (typedData) =>
-          signDeviceChallenge(hashTypedData(typedData))
-      }),
-      credential: deviceCredential
-    })
-    // The approval's digest is right and it names the root, but another
-    // passkey signed it.
-    const forgedConfiguration = getSliceWalletRootConfigurationHash({
-      publicKey: rootCredential.publicKey,
-      salt: sliceWalletRootCreationSalt
-    })
-    const forgedApproval = {
-      configuration: forgedConfiguration,
-      index: 0,
-      root: rootCredential,
-      signature: await signTestPasskeyApproval({
-        challenge: getSliceWalletDeviceApprovalChallenge({
-          account: rootAccount.address,
-          approvalIndex: 0,
-          configuration: forgedConfiguration,
-          credential: deviceCredential
-        }),
-        key: forgedRootKey.privateKey,
-        publicKey: forgedRootKey.publicKeyHex
-      })
-    }
-    const deviceAccount = await createSliceWalletDeviceKernelAccount({
-      account: rootAccount.address,
-      accountIndex: 0n,
-      approval: forgedApproval,
-      chainId: forkChain.id,
-      client: publicClient,
-      credential: deviceCredential,
-      rootCredential,
-      signer: deviceSigner
-    })
-    const userOperation = await buildUserOperation({
-      account: deviceAccount,
-      calls: [{ data: "0x", to: recipient, value: 0n }]
-    })
-    expect(userOperation.nonce >> 248n).toBe(12n)
-    const deviceStateBefore = await readSliceWalletDeviceState({
-      account: rootAccount.address,
-      client: publicClient,
-      credential: deviceCredential
-    })
-    const devicePermission = deviceAccount.permission
-    if (devicePermission === undefined) {
-      throw new Error("The device account is missing its permission.")
-    }
-    const stateBefore = await getKernelPermissionInstallState({
-      account: rootAccount.address,
-      client: publicClient,
-      permission: devicePermission
-    })
-    expect(stateBefore.installed).toBe(false)
-
-    // EntryPoint discards a failed bundle, so call validateUserOp as it would
-    // and keep the state: the forged signature must not have installed anything.
-    const testClient = createForkTestClient()
-    await testClient.impersonateAccount({ address: entryPoint09Address })
-    await testClient.setBalance({
-      address: entryPoint09Address,
-      value: parseEther("1")
-    })
-    const validation = {
-      abi: kernelValidateUserOpAbi,
-      account: entryPoint09Address,
-      address: rootAccount.address,
-      args: [
-        toPackedUserOperation(userOperation),
-        getUserOperationHash({
-          chainId: forkChain.id,
-          entryPointAddress: entryPoint09Address,
-          entryPointVersion: "0.9",
-          userOperation
-        }),
-        0n
-      ],
-      functionName: "validateUserOp"
-    } as const
-    const { result } = await publicClient.simulateContract(validation)
-    expect(result).toBe(1n)
-    const hash = await createWalletClient({
-      account: entryPoint09Address,
-      chain: forkChain,
-      transport: http(rpcUrl)
-    }).writeContract({ ...validation, gas: 3_000_000n })
-    await testClient.stopImpersonatingAccount({ address: entryPoint09Address })
-    expect(
-      (await publicClient.waitForTransactionReceipt({ hash })).status
-    ).toBe("success")
-    await expect(
-      getKernelPermissionInstallState({
-        account: rootAccount.address,
-        client: publicClient,
-        permission: devicePermission
-      })
-    ).resolves.toEqual(stateBefore)
-    // Nor did it spend the device's install nonce: a true approval still works.
-    await expect(
-      readSliceWalletDeviceState({
-        account: rootAccount.address,
-        client: publicClient,
-        credential: deviceCredential
-      })
-    ).resolves.toEqual(deviceStateBefore)
-  }, 240_000)
-
   it("revokes permission authority before Kernel runs uninstall callbacks", async () => {
     const publicClient = createForkPublicClient()
     const { account: rootAccount } = await deployForkAccount()
@@ -2208,13 +2032,14 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     }
     expect(
       isSliceWalletRootOwner({
-        owner: (
-          await getSliceWalletRoot({
+        owners: (
+          await readSliceWalletRoot({
             account: rootAccount.address,
             chainId: forkChain.id,
-            client: publicClient
+            client: publicClient,
+            owners: [getSliceWalletP256SignerId(credential.publicKey)]
           })
-        ).owner,
+        ).owners,
         publicKey: credential.publicKey
       })
     ).toBe(true)

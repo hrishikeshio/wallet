@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   encodeAbiParameters,
@@ -18,11 +19,8 @@ import {
 import { encodeKernelCalls } from "./kernel/execution"
 import { sliceWalletEntryPoint } from "./protocol"
 import { buildSliceWalletAccountTargetMarkerCalls } from "./protocol/accountTargetMarkers"
-import {
-  encodeSliceWalletDeviceApprovalBurnCall,
-  getSliceWalletDevicePermissionData
-} from "./protocol/devicePermission"
-import { encodeKernelPermissionUninstallCalls } from "./protocol/kernel"
+import { sliceWalletKernelAddresses } from "./protocol/constants"
+import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import {
   createSliceWalletTransferIdentity,
   reconcileSliceWalletTransferReceipt
@@ -376,16 +374,17 @@ describe("a send's batch", () => {
     publicKey: `0x04${"11".repeat(64)}`
   } as const
   // What brings a chain to the account's target: a removed passkey's
-  // uninstall and its approval's burn.
+  // removal from the root's owners.
   const administration = [
-    ...encodeKernelPermissionUninstallCalls(
-      account,
-      getSliceWalletDevicePermissionData(removed)
-    ),
-    encodeSliceWalletDeviceApprovalBurnCall({
-      account,
-      permissionId: getSliceWalletDevicePermissionData(removed).id
-    })
+    {
+      data: encodeFunctionData({
+        abi: weightedValidatorAbi,
+        args: [getSliceWalletP256SignerId(removed.publicKey)],
+        functionName: "removeOwner"
+      }),
+      to: sliceWalletKernelAddresses.weightedValidator,
+      value: 0n
+    }
   ]
   const read = (calls: Parameters<typeof encodeKernelCalls>[0]) =>
     getSliceWalletSendTransferCall({
@@ -444,7 +443,7 @@ describe("a send's batch", () => {
         })
       ],
       // More than one batch holds.
-      [...Array(8).fill(administration[2]), transfer, ...markers]
+      [...Array(8).fill(administration[0]), transfer, ...markers]
     ])
       expect(read(calls)).toBeNull()
   })

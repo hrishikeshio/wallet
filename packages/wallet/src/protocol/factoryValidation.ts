@@ -2,7 +2,8 @@ import {
   type Address,
   decodeFunctionData,
   type Hex,
-  isAddressEqual
+  isAddressEqual,
+  keccak256
 } from "viem"
 import { kernelFactoryAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
@@ -18,9 +19,10 @@ import {
  * Reads a counterfactual account's deployment as proofs and ERC-6492
  * signatures carry it: the KernelFactory call itself, never the Staker that
  * UserOperations deploy through, so it verifies on any chain with Kernel.
- * Its root is one passkey under the creation salt; `rootOwner` is that
- * passkey's owner id (`getSliceWalletP256SignerId`), the only part of the key
- * the creation names.
+ * Its root is its owners under the creation salt (`rootOwners`, each
+ * passkey's owner id, `getSliceWalletP256SignerId`, the only part of a key
+ * the creation names), and `rootInstallHash` the install hash every
+ * approval signs until a recovery installs another.
  */
 export const assertSliceWalletFactoryArgs = async ({
   client,
@@ -79,9 +81,11 @@ export const assertSliceWalletFactoryArgs = async ({
     accountIndex: Number(nonce),
     factoryVersion: walletDeployment.profile.id,
     initConfig,
+    packages,
     recoveryGuardians: recovery.recoveryGuardians,
     recoveryPermissionId: recovery.permissionId,
-    rootOwner: rootInstall.owner
+    rootInstallHash: keccak256(root.moduleData),
+    rootOwners: rootInstall.owners
   }
 }
 

@@ -1,18 +1,19 @@
+import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   decodeFunctionData,
+  encodeAbiParameters,
+  encodeEventTopics,
+  encodeFunctionData,
   type Hex,
   isAddressEqual,
   pad,
   toHex
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { getSliceWalletDeviceApprovalChallenge } from "../../deviceApproval"
+import { buildSliceWalletAccountChangeCopyCalls } from "../../accountTargetCalls"
 import { encodeKernelCalls } from "../../kernel/execution"
-import {
-  encodeSliceWalletSyntheticWebAuthnSignature,
-  generateSliceWalletP256KeyPair
-} from "../../p256"
+import { generateSliceWalletP256KeyPair } from "../../p256"
 import {
   buildSliceWalletAccountTargetProof,
   hashSliceWalletAccountTarget,
@@ -24,67 +25,55 @@ import {
   sliceWalletKernelAddresses,
   sliceWalletSimulationMulticall
 } from "../../protocol/constants"
-import {
-  getSliceWalletDeviceInstallNonceKey,
-  getSliceWalletDevicePermissionData,
-  getSliceWalletDevicePermissionId
-} from "../../protocol/devicePermission"
-import {
-  encodeKernelInstallPackagesCall,
-  encodeKernelPermissionSignature,
-  getKernelPermissionInstalls,
-  getKernelReplayableRootNonceKey,
-  kernelInstallByApprovalAbi,
-  splitKernelNonce
-} from "../../protocol/kernel"
+import { getSliceWalletP256SignerId } from "../../protocol/p256Server"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission
 } from "../../protocol/recovery"
+import {
+  getSliceWalletAccountChangeCopyNonce,
+  sliceWalletChainRotationNonceKey,
+  sliceWalletReplayableRotationNonceKey
+} from "../../protocol/rotationNonce"
 import type { SliceWalletRegisteredRootCredential } from "../../protocol/types/account"
 import type {
   SliceWalletAccountTarget,
   SliceWalletAccountTargetCall,
   SliceWalletAccountTargetRecovery,
   SliceWalletAccountTargetRow,
-  SliceWalletAccountTargetSigner
+  SliceWalletAccountTargetSigner,
+  SliceWalletAccountTargetUserOperation
 } from "../../protocol/types/accountTarget"
 import {
-  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootInstallHash,
   getSliceWalletRootOperationApprovalHash,
   sliceWalletRootCreationSalt
 } from "../../protocol/weightedRoot"
-import {
-  buildRecoveryRotationCalls,
-  getSliceWalletRecoveryNonceKey
-} from "../../recovery"
+import { getSliceWalletRecoveryNonceKey } from "../../recovery"
 import {
   buildSliceWalletRecoveryStop,
   getSliceWalletRecoveryStopNonceKey,
   serializeSliceWalletRecoveryStopEntry
 } from "../../recoveryStop"
-import { getSliceWalletAccountCreation } from "../../rotation/creation"
 import {
-  getSliceWalletReplayableOperationHash,
-  getSliceWalletRotationNonceKey
-} from "../../rotation/operation"
+  getSliceWalletAccountChangeApproval,
+  signSliceWalletAccountChange
+} from "../../rotation/change"
+import { getSliceWalletAccountCreation } from "../../rotation/creation"
 import { readSliceWalletAccountState } from "../../rotation/state"
 import { createAccountChain } from "../../rotation/test/accountChain"
 import { signTestPasskeyApproval } from "../../test/passkeyApproval"
-import type { SliceWalletDeviceApproval } from "../../types/device"
 import type {
   SliceWalletRecoveryStop,
   SliceWalletRecoveryStopRequest
 } from "../../types/recoveryStop"
 import type {
   SliceWalletRelayCreation,
+  SliceWalletRelayOperation,
   SliceWalletRelayOperationRequest,
   SliceWalletRelayPasskey
 } from "../../types/relay"
-import type {
-  SliceWalletAccountChangeScope,
-  SliceWalletReplayableUserOperation
-} from "../../types/rotation"
+import type { SliceWalletAccountChangeScope } from "../../types/rotation"
 import { sliceWalletRelayLimits } from "../limits"
 
 export const idOrigin = "https://id.slice.so"
@@ -105,18 +94,22 @@ export const newPasskey = async (marker: number): Promise<Passkey> => {
   }
 }
 
-export const credentialOf = ({ credentialIdHash, publicKey }: Passkey) => ({
+export const credentialOf = ({
+  credentialIdHash,
+  publicKey
+}: Passkey): SliceWalletRegisteredRootCredential => ({
   credentialIdHash,
   publicKey
 })
 
-/** The main passkey the account is created with, and a later one. */
-export const main = await newPasskey(0xa1)
-export const laterMain = await newPasskey(0xa2)
-/** Device passkeys. */
-export const phone = await newPasskey(0xd1)
-export const tablet = await newPasskey(0xd2)
-export const spare = await newPasskey(0xd3)
+/** The passkey the account is created with, and two it adds later. */
+export const first = await newPasskey(0xa1)
+export const second = await newPasskey(0xa2)
+export const third = await newPasskey(0xa3)
+
+/** A passkey's owner id, as WeightedValidator keeps it. */
+export const ownerOf = (passkey: { publicKey: Hex }) =>
+  getSliceWalletP256SignerId(passkey.publicKey)
 
 const guardians = {
   guardians: [
@@ -141,7 +134,7 @@ export const recovery: SliceWalletAccountTargetRecovery = {
 export const creation: SliceWalletRelayCreation = {
   call: getSliceWalletAccountCreation({
     chainId,
-    credential: credentialOf(main),
+    credential: credentialOf(first),
     index: 0n,
     initConfig: (
       await buildRecoveryPermissionInitConfig({
@@ -150,139 +143,101 @@ export const creation: SliceWalletRelayCreation = {
       })
     ).initConfig
   }),
-  recovery,
-  root: credentialOf(main)
+  owners: [credentialOf(first)],
+  recovery
 }
 export const { account } = creation.call
 
 /** The registry's row of the passkey the account was created with. */
 export const creationCredential = {
   accountIndex: 0,
-  ...credentialOf(main),
+  ...credentialOf(first),
   factoryVersion: sliceWalletCurrentDeploymentProfileId,
   recoveryGuardians: guardians
 }
 
-/** A passkey's assertion over `challenge`, made at Slice ID's origin. */
-export const assert = (passkey: Passkey, challenge: Hex, origin = idOrigin) =>
-  encodeSliceWalletSyntheticWebAuthnSignature({
-    chainId,
-    challenge,
-    key: passkey.key,
-    origin,
-    rpId: new URL(origin).hostname
-  })
+/** The creation's install hash, which every approval in these tests binds. */
+export const installHash = getSliceWalletRootInstallHash({
+  owners: [first],
+  salt: sliceWalletRootCreationSalt
+})
 
-/**
- * The salt a main passkey's root is installed under in these tests: the
- * creation's for the passkey the account is created with, one fixed salt for
- * any later main passkey.
- */
-export const promotionSalt = `0x${"5a".repeat(32)}` as const
-export const rootSaltOf = (passkey: { publicKey: Hex }) =>
-  passkey.publicKey === main.publicKey
-    ? sliceWalletRootCreationSalt
-    : promotionSalt
-/** The configuration hash of `passkey`'s root, under its salt. */
-export const configurationOf = (passkey: { publicKey: Hex }) =>
-  getSliceWalletRootConfigurationHash({
-    publicKey: passkey.publicKey,
-    salt: rootSaltOf(passkey)
-  })
-/**
- * `passkey` as the signer of a change of `kind`: a root names the
- * configuration its approval signs under.
- */
-export const signerOf = (
-  passkey: Passkey,
-  kind: "device" | "root"
-): SliceWalletAccountTargetSigner =>
-  kind === "root"
-    ? {
-        ...credentialOf(passkey),
-        configuration: configurationOf(passkey),
-        kind
-      }
-    : { ...credentialOf(passkey), kind }
-/** The calls that make `passkey` the root under its salt. */
-export const rotationTo = (passkey: Passkey) =>
-  buildRecoveryRotationCalls(
-    { credential: credentialOf(passkey), salt: rootSaltOf(passkey) },
-    { chainId }
-  )
-
-/**
- * `by`'s approval of `device`, as the device's registry row keeps it: signed
- * under `by`'s root configuration.
- */
-export const approve = async (
-  by: Passkey,
-  device: Passkey,
-  index = 0
-): Promise<SliceWalletDeviceApproval> => {
-  const configuration = configurationOf(by)
-  return {
-    configuration,
-    index,
-    root: credentialOf(by),
-    signature: await signTestPasskeyApproval({
-      challenge: getSliceWalletDeviceApprovalChallenge({
-        account,
-        approvalIndex: index,
-        configuration,
-        credential: credentialOf(device)
-      }),
-      key: by.key,
-      origin: idOrigin,
-      publicKey: by.publicKey
-    })
-  }
-}
+/** `passkey` as the signer of an operation, under the creation's install. */
+export const signerOf = (passkey: Passkey): SliceWalletAccountTargetSigner => ({
+  ...credentialOf(passkey),
+  installHash
+})
 
 /** A passkey's registry row, as the relayer reads it. */
 export const rowOf = (
   passkey: Passkey,
-  {
-    approvals = [],
-    removed = false
-  }: {
-    approvals?: readonly SliceWalletDeviceApproval[]
-    removed?: boolean
-  } = {}
-): SliceWalletRelayPasskey => ({
-  approvals,
-  credential: credentialOf(passkey),
-  removed
-})
+  { removed = false }: { removed?: boolean } = {}
+): SliceWalletRelayPasskey => ({ credential: credentialOf(passkey), removed })
 
-export const deviceKeyOf = (device: Passkey, approvalIndex = 0) =>
-  getSliceWalletDeviceInstallNonceKey({
-    approvalIndex,
-    permissionId: getSliceWalletDevicePermissionId(device.credentialIdHash)
-  })
-
-/** The account's own install of a device, as a change makes it. */
-export const installOf = (device: Passkey): SliceWalletAccountTargetCall => ({
-  data: encodeKernelInstallPackagesCall(
-    getKernelPermissionInstalls(
-      getSliceWalletDevicePermissionData(credentialOf(device))
-    )
-  ),
-  to: account,
+/** WeightedValidator's `addOwner` of `passkey` at weight 1. */
+export const addOwnerOf = (passkey: Passkey): SliceWalletAccountTargetCall => ({
+  data: encodeFunctionData({
+    abi: weightedValidatorAbi,
+    args: [ownerOf(passkey), 1],
+    functionName: "addOwner"
+  }),
+  to: sliceWalletKernelAddresses.weightedValidator,
   value: 0n
 })
 
-export const targetOf = (
-  overrides: Partial<SliceWalletAccountTarget> = {}
-): SliceWalletAccountTarget => ({
-  account,
-  recovery,
-  removed: [],
-  root: credentialOf(main),
-  rootSalt: rootSaltOf(overrides.root ?? main),
-  version: 1,
-  ...overrides
+/** WeightedValidator's `removeOwner` of `passkey`. */
+export const removeOwnerOf = (
+  passkey: Passkey
+): SliceWalletAccountTargetCall => ({
+  data: encodeFunctionData({
+    abi: weightedValidatorAbi,
+    args: [ownerOf(passkey)],
+    functionName: "removeOwner"
+  }),
+  to: sliceWalletKernelAddresses.weightedValidator,
+  value: 0n
 })
+
+/**
+ * The account's targets in these tests, one change each from its creation:
+ * `second` added (version 1), `third` added (2), `first` removed (3).
+ */
+export const targets: readonly SliceWalletAccountTarget[] = [
+  {
+    account,
+    owners: [credentialOf(first), credentialOf(second)],
+    recovery,
+    removed: [],
+    version: 1
+  },
+  {
+    account,
+    owners: [credentialOf(first), credentialOf(second), credentialOf(third)],
+    recovery,
+    removed: [],
+    version: 2
+  },
+  {
+    account,
+    owners: [credentialOf(second), credentialOf(third)],
+    recovery,
+    removed: [{ ...credentialOf(first), version: 3 }],
+    version: 3
+  }
+]
+
+/** The target of `version`, as the tests store it. */
+export const targetAt = (version: number) => {
+  const target = targets[version - 1]
+  if (target === undefined) throw new Error(`No target at ${version}.`)
+  return target
+}
+
+/** What a target's change starts from: the creation's for the first. */
+export const previousOf = (version: number) =>
+  version === 1
+    ? { owners: creation.owners, recovery: creation.recovery }
+    : targetAt(version - 1)
 
 export const markersOf = (target: SliceWalletAccountTarget) =>
   buildSliceWalletAccountTargetMarkerCalls({
@@ -291,81 +246,138 @@ export const markersOf = (target: SliceWalletAccountTarget) =>
     version: target.version
   })
 
-/** The nonce of a passkey's replayable change key, at `sequence`. */
-export const nonceOf = (by: Passkey, kind: "device" | "root", sequence = 0n) =>
-  ((kind === "root"
-    ? getKernelReplayableRootNonceKey()
-    : getSliceWalletRotationNonceKey({
-        kind: "permission",
-        permissionId: getSliceWalletDevicePermissionId(by.credentialIdHash)
-      })) <<
-    64n) |
-  sequence
+/** An account change's fees in these tests. */
+export const fees = {
+  maxFeePerGas: 2_000_000_000n,
+  maxPriorityFeePerGas: 1_000_000n
+}
 
 /**
- * An operation `by` signs once for every chain, with no fee and the relay's
- * gas unless `fields` says otherwise.
+ * A chain's own operation of a change, unsigned: `calls` on the chain-bound
+ * rotation key at `sequence`, with a fee, and `fields` besides.
  */
-export const signOperation = async ({
-  by,
+export const changeOf = ({
   calls,
   fields = {},
-  kind = "root",
   sequence = 0n
 }: {
-  by: Passkey
   calls: readonly SliceWalletAccountTargetCall[]
-  fields?: Partial<SliceWalletReplayableUserOperation>
-  kind?: "device" | "root"
+  fields?: Partial<SliceWalletAccountTargetUserOperation>
   sequence?: bigint
-}): Promise<SliceWalletReplayableUserOperation> => {
-  const unsigned: SliceWalletReplayableUserOperation = {
-    callData: encodeKernelCalls(calls),
-    ...sliceWalletRelayLimits.signedGas,
-    maxFeePerGas: 0n,
-    maxPriorityFeePerGas: 0n,
-    nonce: nonceOf(by, kind, sequence),
-    sender: account,
-    signature: "0x",
-    ...fields
+}): SliceWalletAccountTargetUserOperation => ({
+  callData: encodeKernelCalls(calls),
+  callGasLimit: 400_000n,
+  ...fees,
+  nonce: (sliceWalletChainRotationNonceKey << 64n) | sequence,
+  preVerificationGas: 100_000n,
+  sender: account,
+  signature: "0x",
+  verificationGasLimit: 300_000n,
+  ...fields
+})
+
+/** The catch-up copy of the change that sets `version`, unsigned. */
+export const copyOf = (
+  version: number
+): SliceWalletAccountTargetUserOperation => ({
+  callData: encodeKernelCalls(
+    buildSliceWalletAccountChangeCopyCalls({
+      chainId,
+      next: targetAt(version),
+      previous: previousOf(version)
+    })
+  ),
+  ...sliceWalletRelayLimits.signedGas,
+  maxFeePerGas: 0n,
+  maxPriorityFeePerGas: 0n,
+  nonce: getSliceWalletAccountChangeCopyNonce(version),
+  sender: account,
+  signature: "0x"
+})
+
+/**
+ * `operations` signed by `by` with one approval of them all
+ * (`getSliceWalletAccountChangeApproval`), each with its proof.
+ */
+export const signTogether = async <
+  const Operation extends {
+    chainId: number | null
+    userOperation: SliceWalletAccountTargetUserOperation
   }
+>({
+  by,
+  operations,
+  origin = idOrigin
+}: {
+  by: Passkey
+  operations: readonly Operation[]
+  origin?: string
+}) => {
+  const { challenge, proofs, root } = getSliceWalletAccountChangeApproval({
+    installHash,
+    operations
+  })
+  return signSliceWalletAccountChange({
+    approval: await signTestPasskeyApproval({
+      challenge,
+      key: by.key,
+      origin,
+      publicKey: by.publicKey
+    }),
+    operations,
+    proofs,
+    root
+  })
+}
+
+/** A request's operation of a chain's own, signed by `by` alone. */
+export const changeOperation = async ({
+  by,
+  userOperation
+}: {
+  by: Passkey
+  userOperation: SliceWalletAccountTargetUserOperation
+}): Promise<SliceWalletRelayOperationRequest> => {
+  const [signed] = await signTogether({
+    by,
+    operations: [{ chainId, userOperation }]
+  })
+  if (signed === undefined) throw new Error("Nothing was signed.")
   return {
-    ...unsigned,
-    signature: await signatureOf(
-      by,
-      kind,
-      getSliceWalletReplayableOperationHash(unsigned)
-    )
+    chainIds: [chainId],
+    signer: signerOf(by),
+    userOperation: signed.userOperation
   }
 }
 
-/** A relay request's operation: `calls`, then `target`'s markers. */
-export const targetOperation = async ({
+/** The copy of `version`'s change, signed by `by` with one approval of it alone. */
+export const signedCopy = async ({
   by,
-  calls = [],
-  chainIds = [chainId],
-  fields,
-  kind = "root",
-  sequence,
-  target
+  version
 }: {
   by: Passkey
-  calls?: readonly SliceWalletAccountTargetCall[]
-  chainIds?: readonly number[]
-  fields?: Partial<SliceWalletReplayableUserOperation>
-  kind?: "device" | "root"
-  sequence?: bigint
-  target: SliceWalletAccountTarget
-}): Promise<SliceWalletRelayOperationRequest> => ({
-  chainIds,
-  signer: signerOf(by, kind),
-  userOperation: await signOperation({
+  version: number
+}): Promise<SliceWalletRelayOperationRequest> => {
+  const [signed] = await signTogether({
     by,
-    calls: [...calls, ...markersOf(target)],
-    ...(fields === undefined ? {} : { fields }),
-    kind,
-    ...(sequence === undefined ? {} : { sequence })
+    operations: [{ chainId: null, userOperation: copyOf(version) }]
   })
+  if (signed === undefined) throw new Error("Nothing was signed.")
+  return {
+    chainIds: [chainId],
+    signer: signerOf(by),
+    userOperation: signed.userOperation
+  }
+}
+
+/** A copy as the relayer reads a stored one. */
+export const storedCopyOf = async (
+  by: Passkey,
+  version: number
+): Promise<Extract<SliceWalletRelayOperation, { kind: "copy" }>> => ({
+  ...(await signedCopy({ by, version })),
+  kind: "copy",
+  version
 })
 
 /** A recovery request of the account's own method, on `requestKey`. */
@@ -380,63 +392,26 @@ export const requestOf = (
 export const requestKeyOf = (request = requestOf()) =>
   getSliceWalletRecoveryNonceKey(request)
 
-/** The EntryPoint key of `by`'s stop of a request. */
-export const stopKeyOf = (
-  by: Passkey,
-  kind: "device" | "root" = "root",
-  request = requestOf()
-) =>
-  getSliceWalletRecoveryStopNonceKey({
-    requestKey: request.requestKey,
-    signer: signerOf(by, kind)
-  })
-
-/**
- * A passkey's signature of a replayable operation, as its kind sends it: a
- * root's packed approval under its configuration, a device's assertion.
- */
-const signatureOf = async (
-  by: Passkey,
-  kind: "device" | "root",
-  hash: Hex,
-  origin = idOrigin
-) =>
-  kind === "root"
-    ? signTestPasskeyApproval({
-        challenge: getSliceWalletRootOperationApprovalHash({
-          chainId,
-          configuration: configurationOf(by),
-          replayable: true,
-          userOperationHash: hash,
-          validator: sliceWalletKernelAddresses.weightedValidator
-        }),
-        key: by.key,
-        origin,
-        publicKey: by.publicKey
-      })
-    : encodeKernelPermissionSignature({
-        policySignatures: ["0x"],
-        signerSignature: await assert(by, hash, origin)
-      })
+/** The EntryPoint key of a stop of a request. */
+export const stopKeyOf = (request = requestOf()) =>
+  getSliceWalletRecoveryStopNonceKey({ requestKey: request.requestKey })
 
 /**
  * The one-prompt stop of `request` that `by` signs once for every chain,
- * with the relay's gas.
+ * with the relay's gas: its packed approval of the stop alone.
  */
 export const signStop = async ({
   by,
-  kind = "root",
-  origin,
+  origin = idOrigin,
   request = requestOf(),
   sequence = 0n
 }: {
   by: Passkey
-  kind?: "device" | "root"
   origin?: string
   request?: SliceWalletRecoveryStopRequest
   sequence?: bigint
 }): Promise<SliceWalletRecoveryStop> => {
-  const signer = signerOf(by, kind)
+  const signer = signerOf(by)
   const { hash, userOperation } = buildSliceWalletRecoveryStop({
     account,
     gas: sliceWalletRelayLimits.signedGas,
@@ -450,7 +425,18 @@ export const signStop = async ({
     signer,
     userOperation: {
       ...userOperation,
-      signature: await signatureOf(by, kind, hash, origin)
+      signature: await signTestPasskeyApproval({
+        challenge: getSliceWalletRootOperationApprovalHash({
+          chainId,
+          installHash,
+          replayable: true,
+          userOperationHash: hash,
+          validator: sliceWalletKernelAddresses.weightedValidator
+        }),
+        key: by.key,
+        origin,
+        publicKey: by.publicKey
+      })
     }
   }
 }
@@ -469,7 +455,7 @@ export const stopEntryOf = (
   stop: Pick<SliceWalletRecoveryStop, "signer" | "userOperation">
 ) => serializeSliceWalletRecoveryStopEntry(stop)
 
-/** The account's row: `target`, proven by `operation`. */
+/** The account's row: `target`, proven by its copy. */
 export const storedRow = (
   target: SliceWalletAccountTarget,
   { signer, userOperation }: SliceWalletRelayOperationRequest
@@ -488,8 +474,9 @@ export const wireOf = ({
   signer,
   userOperation
 }: SliceWalletRelayOperationRequest) => {
+  const replayable = (userOperation.nonce >> 248n) & 0x40n
   const proof = serializeSliceWalletAccountTargetProof({
-    chainId: null,
+    chainId: replayable === 0n ? (chainIds[0] ?? chainId) : null,
     signer,
     userOperation
   })
@@ -500,21 +487,45 @@ export const wireOf = ({
   }
 }
 
-/** A chain holding the account, with these devices installed on it. */
-export const chainWith = (
-  devices: readonly Passkey[] = [],
-  deployed = true
-) => {
+/**
+ * A chain holding the account, its root holding the creation's passkey and
+ * `added` besides, with the markers of `version` where it is given: as
+ * copies alone leave it when `copied`, by its own operations otherwise.
+ */
+export const chainWith = ({
+  added = [],
+  copied = false,
+  deployed = true,
+  version
+}: {
+  added?: readonly Passkey[]
+  copied?: boolean
+  deployed?: boolean
+  version?: number
+} = {}) => {
   const chain = createAccountChain({
     account,
     chainId,
     creation: creation.call
   })
-  if (deployed) {
-    chain.deploy()
-    if (devices.length > 0 && !chain.execute(devices.map(installOf)))
-      throw new Error("The devices were not installed.")
-  }
+  if (!deployed) return chain
+  chain.deploy()
+  if (
+    (added.length > 0 || version !== undefined) &&
+    !chain.execute([
+      ...added.map(addOwnerOf),
+      ...(version === undefined ? [] : markersOf(targetAt(version)))
+    ])
+  )
+    throw new Error("The chain's changes did not run.")
+  if (version !== undefined)
+    chain.model.mutate(({ nonces }) => {
+      // Each copy moves the chain-bound key on too; its own operations move
+      // that key alone.
+      nonces.set(sliceWalletChainRotationNonceKey, BigInt(version))
+      if (copied)
+        nonces.set(sliceWalletReplayableRotationNonceKey, BigInt(version))
+    })
   return chain
 }
 
@@ -534,7 +545,8 @@ class Reverted extends Error {}
 /**
  * What one of the relayer's transactions does to `chain` when it runs, as
  * Kernel and EntryPoint do it; it throws where the chain would revert it.
- * Signatures are not checked here: an admitted operation's were.
+ * Signatures are not checked here: an admitted operation's were. Answers
+ * whether an operation's calls ran.
  */
 export const applyRelayTransaction = (
   chain: ReturnType<typeof chainWith>,
@@ -543,55 +555,46 @@ export const applyRelayTransaction = (
   if (isAddressEqual(to, creation.call.factory)) {
     if (data.toLowerCase() !== creation.call.factoryData.toLowerCase())
       throw new Reverted("Another account's deployment.")
+    if (chain.model.deployed) throw new Reverted("Already deployed.")
     chain.deploy()
-    return
-  }
-  if (!chain.model.deployed) throw new Reverted("The account has no code.")
-  if (isAddressEqual(to, account)) {
-    const [replayable, nonce, packages] = decodeFunctionData({
-      abi: kernelInstallByApprovalAbi,
-      data
-    }).args
-    const { key, sequence } = splitKernelNonce(nonce)
-    chain.model.mutate(({ installNonces }) => {
-      // Kernel spends the approval's nonce, and takes it once.
-      if (!replayable || (installNonces.get(key) ?? 0n) !== sequence)
-        throw new Reverted("InvalidNonce")
-      if (
-        !chain.execute([
-          {
-            data: encodeKernelInstallPackagesCall(packages),
-            to: account,
-            value: 0n
-          }
-        ])
-      )
-        throw new Reverted("The installation reverted.")
-      installNonces.set(key, sequence + 1n)
-    })
-    return
+    return true
   }
   if (!isAddressEqual(to, entryPoint09Address))
     throw new Reverted("Not a transaction the relayer sends.")
-  const [[packed]] = decodeFunctionData({ abi: entryPoint09Abi, data })
-    .args as unknown as [[{ callData: Hex; nonce: bigint }]]
-  const { key, sequence } = splitKernelNonce(packed.nonce)
+  const decoded = decodeFunctionData({ abi: entryPoint09Abi, data })
+  if (decoded.functionName !== "handleOps")
+    throw new Reverted("Not a transaction the relayer sends.")
+  const [[packed]] = decoded.args
+  if (packed === undefined) throw new Reverted("No operation.")
+  if (packed.initCode !== "0x") {
+    if (chain.model.deployed)
+      throw new Reverted("AA10 sender already constructed")
+    chain.deploy()
+  } else if (!chain.model.deployed)
+    throw new Reverted("AA20 account not deployed")
+  const key = packed.nonce >> 64n
+  const sequence = packed.nonce & ((1n << 64n) - 1n)
   chain.model.mutate(({ nonces }) => {
     if ((nonces.get(key) ?? 0n) !== sequence)
       throw new Reverted("AA25 invalid account nonce")
     nonces.set(key, sequence + 1n)
   })
   // The operation is included whether or not its calls run.
-  chain.model.call(packed.callData)
+  return chain.model.call(packed.callData)
 }
 
 /**
  * A node over `chain`, as the relayer asks one: the account's state read
  * (`eth_call`) and one simulation of a plan (`eth_simulateV1`), whose
- * transactions run as `applyRelayTransaction` runs them and leave the
- * chain as it was. Every request is kept, in order.
+ * transactions run as `applyRelayTransaction` runs them, each operation
+ * logging its `UserOperationEvent`, and leave the chain as it was. Every
+ * request is kept, in order.
  */
-export const createRelayChainNode = (chain: ReturnType<typeof chainWith>) => {
+export const createRelayChainNode = (
+  chain: ReturnType<typeof chainWith>,
+  /** Each operation's EntryPoint hash, for its event, by its nonce. */
+  hashes: ReadonlyMap<bigint, Hex> = new Map()
+) => {
   const requests: { method: string; params: readonly unknown[] }[] = []
   return {
     request: async (
@@ -620,9 +623,12 @@ export const createRelayChainNode = (chain: ReturnType<typeof chainWith>) => {
                   status: "0x1"
                 }
               try {
-                applyRelayTransaction(chain, { data, to })
+                const ran = applyRelayTransaction(chain, { data, to })
                 return {
                   gasUsed: toHex(100_000 * (index + 1)),
+                  logs: isAddressEqual(to, entryPoint09Address)
+                    ? [userOperationEventOf(data, ran, hashes)]
+                    : [],
                   returnData: "0x",
                   status: "0x1"
                 }
@@ -641,3 +647,45 @@ export const createRelayChainNode = (chain: ReturnType<typeof chainWith>) => {
     requests
   }
 }
+
+/** The `UserOperationEvent` of `handleOps`' one operation. */
+const userOperationEventOf = (
+  data: Hex,
+  success: boolean,
+  hashes: ReadonlyMap<bigint, Hex>
+) => {
+  const decoded = decodeFunctionData({ abi: entryPoint09Abi, data })
+  if (decoded.functionName !== "handleOps") throw new Error("No handleOps.")
+  const [[packed]] = decoded.args
+  if (packed === undefined) throw new Error("No operation.")
+  const hash = hashes.get(packed.nonce) ?? pad("0x", { size: 32 })
+  return {
+    address: entryPoint09Address,
+    data: encodeEventData(packed.nonce, success),
+    topics: userOperationEventTopics(hash, packed.sender)
+  }
+}
+
+const userOperationEventTopics = (hash: Hex, sender: Address): Hex[] => {
+  const [topic] = encodeEventTopicsOf()
+  return [
+    topic as Hex,
+    hash,
+    pad(sender, { size: 32 }),
+    pad("0x", { size: 32 })
+  ]
+}
+
+const encodeEventTopicsOf = () =>
+  encodeEventTopics({ abi: entryPoint09Abi, eventName: "UserOperationEvent" })
+
+const encodeEventData = (nonce: bigint, success: boolean) =>
+  encodeAbiParameters(
+    [
+      { type: "uint256" },
+      { type: "bool" },
+      { type: "uint256" },
+      { type: "uint256" }
+    ],
+    [nonce, success, 1_000_000n, 100_000n]
+  )

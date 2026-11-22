@@ -6,8 +6,7 @@ export const sliceWalletDialogCeremonyRoutes = Object.freeze([
   "root",
   "recovery",
   "device-add",
-  "device-remove",
-  "device-promote"
+  "device-remove"
 ] as const)
 
 export const sliceWalletBrokerRequiredDialogRoutes = Object.freeze([

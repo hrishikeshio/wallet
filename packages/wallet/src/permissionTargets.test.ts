@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
   type Address,
-  createPublicClient,
-  custom,
   decodeAbiParameters,
   decodeFunctionData,
   encodeAbiParameters,
@@ -13,12 +11,6 @@ import {
   toFunctionSelector,
   zeroAddress
 } from "viem"
-import { privateKeyToAccount } from "viem/accounts"
-import { base } from "viem/chains"
-import {
-  createSliceWalletDeviceValidator,
-  toSliceWalletDeviceSigner
-} from "./deviceValidator"
 import {
   getSliceWalletChainPolicy,
   sliceWalletAuthorizationContractAddresses,
@@ -72,8 +64,8 @@ import {
 // whose policies and signer accept it. `toWalletPermissionPolicies` ends every
 // app grant with DenySignaturePolicy, and `assertWalletPermissionSignsNoMessages`
 // refuses a grant whose key could sign. The last tests run every permission
-// builder through it: only a device passkey's permission signs messages for the
-// account.
+// builder through it: no permission signs messages for the account, which
+// only its root's owners do.
 
 const chainId = 8453
 const account = "0x2222222222222222222222222222222222222222" as Address
@@ -100,9 +92,6 @@ type Rule = { selector: Hex; target: Address }
  * - Recovery's execution uninstalls and installs the root (WeightedValidator):
  *   that rotation is what recovery is for, and it runs only after the
  *   timelock's delay, unless the account cancels it.
- * The device permission (DevicePolicy, no ScopedCallPolicy, built by
- * `createSliceWalletDeviceValidator`) is root-equivalent by design and has no
- * rules: see the device test below.
  */
 const recoveryExceptions: readonly Rule[] = [
   {
@@ -154,29 +143,6 @@ const reachingInfrastructure = (
   )
 
 const window = { validAfter: 1_999_996_400, validUntil: 2_000_000_000 }
-
-const devicePermission = () => {
-  const credential = {
-    credentialIdHash: `0x${"66".repeat(32)}`,
-    publicKey: `0x04${"55".repeat(64)}`
-  } as const
-  return createSliceWalletDeviceValidator({
-    chainId,
-    client: createPublicClient({
-      chain: base,
-      transport: custom({
-        request: async () => {
-          throw new Error("The device permission is built offline.")
-        }
-      })
-    }),
-    credential,
-    signer: toSliceWalletDeviceSigner({
-      account: privateKeyToAccount(`0x${"11".repeat(32)}`),
-      credential
-    })
-  })
-}
 
 const descriptor = (
   calls: readonly WalletPolicyCallRule[],
@@ -314,14 +280,6 @@ describe("permission builders never reach the wallet's contracts", () => {
     )
     expect(reachingInfrastructure(callRules(policies))).toEqual([])
   })
-
-  test("the device permission is root-equivalent by design: DevicePolicy, no rules", async () => {
-    const device = await devicePermission()
-    expect(device.policies.map(({ address }) => address)).toEqual([
-      manifest.contracts.devicePolicy.address
-    ])
-    expect(callRules(device.policies)).toEqual([])
-  })
 })
 
 describe("no wallet policy rule may reach the wallet", () => {
@@ -427,7 +385,7 @@ describe("no wallet policy rule may reach the wallet", () => {
   })
 })
 
-describe("no permission but a device passkey's signs messages for the account", () => {
+describe("no permission signs messages for the account", () => {
   const noConfiguration = "0x" as const
   const sessionPublicKey = `0x04${"33".repeat(64)}` as const
   const signerId = "0x4444444444444444444444444444444444444444" as Address
@@ -630,16 +588,6 @@ describe("no permission but a device passkey's signs messages for the account", 
     })
     expect(modules.at(-1)?.address).toBe(
       manifest.contracts.cosignedSessionSigner.address
-    )
-  })
-
-  test("the device permission signs by design: nothing in it refuses", async () => {
-    const device = await devicePermission()
-    expect(walletPermissionPoliciesRefuseSignatures(device.policies)).toBe(
-      false
-    )
-    expect(device.signer.address).toBe(
-      manifest.contracts.webAuthnSigner.address
     )
   })
 })

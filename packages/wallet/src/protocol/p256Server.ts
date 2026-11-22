@@ -4,6 +4,7 @@ import {
   bytesToHex,
   concat,
   decodeAbiParameters,
+  encodeAbiParameters,
   type Hex,
   hashTypedData,
   hexToBytes,
@@ -197,3 +198,46 @@ export const normalizeSliceWalletP256Scalars = normalizeP256Scalars
  */
 export const isSliceWalletP256LowSSignature = (r: bigint, s: bigint) =>
   r > 0n && r < p256Order && s > 0n && s <= p256HalfOrder
+
+/** An uncompressed P-256 public key's coordinates. */
+export const parseSliceWalletUncompressedPublicKey = (publicKey: Hex) => {
+  const bytes = hexToBytes(publicKey)
+  if (bytes.length !== 65 || bytes[0] !== 4) {
+    throw new Error("Expected an uncompressed P-256 public key.")
+  }
+  return {
+    x: bytesToBigInt(bytes.slice(1, 33)),
+    y: bytesToBigInt(bytes.slice(33, 65))
+  }
+}
+
+/** WebAuthnSigner's install data, after the permission id. */
+const webAuthnSignerDataAbiParameters = [
+  {
+    components: [
+      { name: "pubKeyX", type: "uint256" },
+      { name: "pubKeyY", type: "uint256" }
+    ],
+    name: "WebAuthnSignerData",
+    type: "tuple"
+  },
+  { name: "authenticatorIdHash", type: "bytes32" }
+] as const
+
+/** What WebAuthnSigner keeps of a key: its coordinates and its credential's hash. */
+export const encodeSliceWalletWebAuthnSignerData = ({
+  credentialIdHash,
+  publicKey
+}: {
+  credentialIdHash: Hex
+  publicKey: Hex
+}) => {
+  const { x, y } = parseSliceWalletUncompressedPublicKey(publicKey)
+  if (hexToBytes(credentialIdHash).length !== 32) {
+    throw new Error("WebAuthn credential id hash must be 32 bytes.")
+  }
+  return encodeAbiParameters(webAuthnSignerDataAbiParameters, [
+    { pubKeyX: x, pubKeyY: y },
+    credentialIdHash
+  ])
+}

@@ -37,9 +37,12 @@
  *    Each id takes a request of its own (its own key and two operations),
  *    and each chain refuses the other id's operations. One finish link
  *    carries both signed executions: a stranger who holds only the link
- *    sends each on its own chain.
+ *    sends each on its own chain. A passkey the root added as an owner on
+ *    both chains before the recovery, like the root's own, validates
+ *    nothing after it: the recovery installs its passkey alone.
  */
 
+import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import {
   type Address,
   createPublicClient,
@@ -60,19 +63,9 @@ import {
   toPackedUserOperation
 } from "viem/account-abstraction"
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts"
-import {
-  buildSliceWalletAccountTargetCalls,
-  getSliceWalletAccountTargetScope
-} from "../src/accountTarget"
-import { getSliceWalletDeviceApprovalChallenge } from "../src/deviceApproval"
-import {
-  readSliceWalletDeviceState,
-  resolveSliceWalletDeviceAction
-} from "../src/deviceState"
 import { encodeKernelCalls } from "../src/kernel/execution"
 import { generateSliceWalletP256KeyPair } from "../src/p256"
-import { encodeSliceWalletDeviceApprovalHandIn } from "../src/protocol/accountSignature"
-import { getSliceWalletDevicePermissionId } from "../src/protocol/devicePermission"
+import { readSliceWalletRoot } from "../src/protocol/authorization"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission,
@@ -98,12 +91,13 @@ import {
   sliceWalletKernelV4Ep09R1DeploymentProfileId,
   splitKernelNonce
 } from "../src/protocol/kernel"
+import { getSliceWalletP256SignerId } from "../src/protocol/p256Server"
 import {
   createSliceWalletRootSalt,
-  getSliceWalletRootConfigurationHash,
+  getSliceWalletRootInstallHash,
   getSliceWalletRootOperationApprovalHash,
   isSliceWalletRootOwner,
-  toSliceWalletRootConfiguration
+  sliceWalletRootCreationSalt
 } from "../src/protocol/weightedRoot"
 import {
   buildRecoveryCancelCall,
@@ -136,11 +130,10 @@ import {
   getSliceWalletRecoveryWalletCandidates,
   unlockSliceWalletRecoveryWallet
 } from "../src/recoveryRuntime/unlock"
-import { getSliceWalletRoot } from "../src/rootValidator"
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
 import {
   encodeSliceWalletChangeCallData,
-  prepareSliceWalletReplayableOperationGroups,
+  prepareSliceWalletReplayableOperation,
   toSliceWalletReplayableViemUserOperation
 } from "../src/rotation/operation"
 import { createSliceWalletEoaRotationPayer } from "../src/rotation/payers"
@@ -151,7 +144,6 @@ import {
   readSliceWalletAccountState
 } from "../src/rotation/state"
 import { signTestPasskeyApproval } from "../src/test/passkeyApproval"
-import type { SliceWalletDeviceApproval } from "../src/types/device"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
   SliceWalletPendingRecovery,
@@ -230,11 +222,24 @@ const deployOn = async (
   })
 }
 
+/** The root's install hash on a chain, and which of `publicKeys` it holds. */
+const rootOn = async (
+  { chainId, client }: (typeof chains)[number],
+  account: Address,
+  publicKeys: readonly Hex[] = []
+) =>
+  readSliceWalletRoot({
+    account,
+    chainId,
+    client,
+    owners: publicKeys.map(getSliceWalletP256SignerId)
+  })
+
 const expectRootEverywhere = async (account: Address, publicKey: Hex) => {
-  for (const { chainId, client } of chains) {
-    const { owner } = await getSliceWalletRoot({ account, chainId, client })
-    if (!isSliceWalletRootOwner({ owner, publicKey }))
-      fail(`chain ${chainId}'s root is not the expected passkey.`)
+  for (const chain of chains) {
+    const { owners } = await rootOn(chain, account, [publicKey])
+    if (!isSliceWalletRootOwner({ owners, publicKey }))
+      fail(`chain ${chain.chainId}'s root is not the expected passkey.`)
   }
 }
 
@@ -354,7 +359,7 @@ const expectRefused = async (
 type Passkey = Awaited<ReturnType<typeof generateSliceWalletP256KeyPair>>
 
 /**
- * Root changes use each chain's live nonce and root configuration, sharing a
+ * Root changes use each chain's live nonce and install hash, sharing a
  * signature only where both match.
  */
 const changeRoot = async ({
@@ -375,50 +380,48 @@ const changeRoot = async ({
   )
   const contexts = new Map<
     string,
-    { chainIds: number[]; configuration: Hex; nonce: bigint }
+    { chainIds: number[]; installHash: Hex; nonce: bigint }
   >()
-  for (const { chainId, client } of selected) {
+  for (const chain of selected) {
     const nonce = await getKernelEntryPointNonce({
       account,
-      client,
+      client: chain.client,
       key: getKernelReplayableRootNonceKey()
     })
-    const configuration = toSliceWalletRootConfiguration({
-      publicKey: signer.publicKeyHex,
-      read: (await getSliceWalletRoot({ account, chainId, client }))
-        .configuration
-    })
-    const key = `${nonce}:${configuration}`
-    const context = contexts.get(key) ?? { chainIds: [], configuration, nonce }
-    context.chainIds.push(chainId)
+    // Where the account has no code, its creation's: the signer alone.
+    const installHash =
+      (await rootOn(chain, account)).installHash ??
+      getSliceWalletRootInstallHash({
+        owners: [{ publicKey: signer.publicKeyHex }],
+        salt: sliceWalletRootCreationSalt
+      })
+    const key = `${nonce}:${installHash}`
+    const context = contexts.get(key) ?? { chainIds: [], installHash, nonce }
+    context.chainIds.push(chain.chainId)
     contexts.set(key, context)
   }
-  for (const { chainIds, configuration, nonce } of contexts.values()) {
-    const [group] = prepareSliceWalletReplayableOperationGroups({
+  for (const { chainIds, installHash, nonce } of contexts.values()) {
+    const prepared = prepareSliceWalletReplayableOperation({
       account,
-      callData: encodeSliceWalletChangeCallData({ calls, nonce }),
-      nonce,
-      groupOf: () => "all",
-      chainGas: chainIds.map((chainId) => ({
-        chainId,
-        gas: {
-          callGasLimit: 1_000_000n,
-          preVerificationGas: 300_000n,
-          verificationGasLimit: 2_000_000n,
-          maxFeePerGas: 0n,
-          maxPriorityFeePerGas: 0n
-        }
-      }))
+      callData: encodeSliceWalletChangeCallData(calls),
+      chainIds,
+      gas: {
+        callGasLimit: 1_000_000n,
+        preVerificationGas: 300_000n,
+        verificationGasLimit: 2_000_000n,
+        maxFeePerGas: 0n,
+        maxPriorityFeePerGas: 0n
+      },
+      nonce
     })
-    if (group === undefined) return fail("a root change needs an operation.")
     const signed = {
-      ...group.userOperation,
+      ...prepared.userOperation,
       signature: await signTestPasskeyApproval({
         challenge: getSliceWalletRootOperationApprovalHash({
           chainId: 10,
-          configuration,
+          installHash,
           replayable: true,
-          userOperationHash: group.hash,
+          userOperationHash: prepared.hash,
           validator: sliceWalletKernelAddresses.weightedValidator
         }),
         key: signer.privateKey,
@@ -936,7 +939,7 @@ let keyRecovery: {
   let deployedWhenAsked = ""
   const approve: SliceWalletRecoveryApprove = async ({
     finalize,
-    groups,
+    operations,
     request
   }) => {
     deployedWhenAsked = (
@@ -953,11 +956,11 @@ let keyRecovery: {
       factoryVersion: request.factoryVersion
     }).manifest.contracts.weightedSigner.address
     const signerSignature = async (
-      group: NonNullable<typeof groups.creation>
+      operation: NonNullable<typeof operations.creation>
     ) => {
       const approvalTypedData = getSliceWalletRecoveryApprovalTypedData({
         configuration: request.configuration,
-        operation: group.userOperation,
+        operation: operation.userOperation,
         permissionId: request.permissionId,
         signerModule
       })
@@ -966,7 +969,7 @@ let keyRecovery: {
           configuration: request.configuration,
           replayable: true,
           signerModule,
-          userOperationHash: group.hash
+          userOperationHash: operation.hash
         }
       )
       return encodeSliceWalletRecoveryGuardianSignature({
@@ -991,10 +994,10 @@ let keyRecovery: {
       })
     }
     return {
-      ...(groups.creation === undefined
+      ...(operations.creation === undefined
         ? {}
-        : { creation: await signerSignature(groups.creation) }),
-      execution: await signerSignature(groups.execution)
+        : { creation: await signerSignature(operations.creation) }),
+      execution: await signerSignature(operations.execution)
     }
   }
   const replacements: Passkey[] = []
@@ -1137,103 +1140,30 @@ let keyRecovery: {
   )
     fail("a removed recovery permission could be installed again.")
 
-  // The main passkey to be lost started as a device, installed through
-  // approval key 0 on both chains, before becoming the main passkey.
+  // The passkey to be lost: added as an owner of the root on both chains,
+  // beside the root's own passkey, in one change it signs once.
   const lost = await generateSliceWalletP256KeyPair()
-  const lostCredential = credentialOf(lost, 13)
-  // Signed under the root configuration both chains hold since the
-  // recovered passkey's change set one salt on both.
-  const { configuration: rootConfiguration } = await getSliceWalletRoot({
-    account,
-    chainId: ten.chainId,
-    client: ten.client
-  })
-  const approval: SliceWalletDeviceApproval = {
-    configuration: rootConfiguration,
-    index: 0,
-    root: credentialOf(root, 12),
-    signature: await signTestPasskeyApproval({
-      challenge: getSliceWalletDeviceApprovalChallenge({
-        account,
-        approvalIndex: 0,
-        configuration: rootConfiguration,
-        credential: lostCredential
-      }),
-      key: root.privateKey,
-      origin: "http://localhost",
-      publicKey: root.publicKeyHex
-    })
-  }
   await changeRoot({
     account,
     calls: [
       {
-        data: encodeSliceWalletDeviceApprovalHandIn({
-          approvalIndex: 0,
-          approvalSignature: approval.signature,
-          credential: lostCredential
+        data: encodeFunctionData({
+          abi: weightedValidatorAbi,
+          args: [getSliceWalletP256SignerId(lost.publicKeyHex), 1],
+          functionName: "addOwner"
         }),
-        to: account,
+        to: sliceWalletKernelAddresses.weightedValidator,
         value: 0n
       }
     ],
     creation,
     signer: root
   })
-  // The target names the lost passkey as the main one, under one new salt
-  // every chain installs.
-  const lostRootSalt = createSliceWalletRootSalt()
-  for (const { chainId, client } of chains) {
-    const target = {
-      account,
-      recovery: {
-        permissionId: chainId === 10 ? again.id : first.id,
-        recoveryGuardians: guardians
-      },
-      removed: [],
-      root: lostCredential,
-      rootSalt: lostRootSalt,
-      version: 1
-    }
-    const state = await readSliceWalletAccountState({
-      account,
-      chainId,
-      client,
-      scope: getSliceWalletAccountTargetScope({ target })
-    })
-    if (
-      !state.permissions.get(
-        getSliceWalletDevicePermissionId(lostCredential.credentialIdHash)
-      )?.installed
-    )
-      fail(`the lost passkey was never a device on ${chainId}.`)
-    await changeRoot({
-      account,
-      calls: buildSliceWalletAccountTargetCalls({
-        acting: lostCredential,
-        chainId,
-        state,
-        target
-      }).operations.flat(),
-      creation,
-      onlyChainIds: [chainId],
-      signer: root
-    })
-    const device = await readSliceWalletDeviceState({
-      account,
-      client,
-      credential: lostCredential
-    })
-    if (
-      device.installed ||
-      splitKernelNonce(device.installNonce).sequence !== 1n
-    )
-      fail(
-        `the promoted main passkey retained a device permission or did not spend key 0 on ${chainId}.`
-      )
-  }
   await expectRootEverywhere(account, lost.publicKeyHex)
-
+  await expectRootEverywhere(account, root.publicKeyHex)
+  // The install hash both owners sign under: the addition kept it.
+  const ownedInstallHash = (await rootOn(ten, account)).installHash
+  if (ownedInstallHash === null) fail("the root holds no install.")
   const replacements: Passkey[] = []
   const storage = createStorage()
   const runtime = await createSliceWalletRecoveryRuntime({
@@ -1376,65 +1306,47 @@ let keyRecovery: {
   await expectRootEverywhere(account, (recovered as Passkey).publicKeyHex)
   if ((await requestStates(runtime)) !== "executed,executed")
     fail(`after the link's finish: ${await requestStates(runtime)}.`)
-  for (const { chainId, client } of chains) {
-    const device = await readSliceWalletDeviceState({
-      account,
-      client,
-      credential: lostCredential
-    })
-    if (
-      device.installed ||
-      resolveSliceWalletDeviceAction({
-        approval,
-        creationRoot: credentialOf(root, 12),
-        state: device
-      }).mode !== "unavailable"
-    )
-      fail(
-        `guardian recovery left the lost main passkey device authority on ${chainId}.`
-      )
+  for (const chain of chains) {
+    const { chainId, client } = chain
+    // The recovery installed its passkey alone: both earlier owners are gone.
+    const { owners } = await rootOn(chain, account, [
+      lost.publicKeyHex,
+      root.publicKeyHex
+    ])
+    if (owners.length !== 0)
+      fail(`guardian recovery left an earlier owner of the root on ${chainId}.`)
     const nonce = await getKernelEntryPointNonce({
       account,
       client,
       key: getKernelReplayableRootNonceKey()
     })
-    const [group] = prepareSliceWalletReplayableOperationGroups({
+    const prepared = prepareSliceWalletReplayableOperation({
       account,
-      callData: encodeSliceWalletChangeCallData({
-        calls: [{ data: "0x", to: zeroAddress, value: 0n }],
-        nonce
-      }),
-      nonce,
-      groupOf: () => "all",
-      chainGas: [
-        {
-          chainId,
-          gas: {
-            callGasLimit: 1_000_000n,
-            preVerificationGas: 300_000n,
-            verificationGasLimit: 2_000_000n,
-            maxFeePerGas: 0n,
-            maxPriorityFeePerGas: 0n
-          }
-        }
-      ]
+      callData: encodeSliceWalletChangeCallData([
+        { data: "0x", to: zeroAddress, value: 0n }
+      ]),
+      chainIds: [chainId],
+      gas: {
+        callGasLimit: 1_000_000n,
+        preVerificationGas: 300_000n,
+        verificationGasLimit: 2_000_000n,
+        maxFeePerGas: 0n,
+        maxPriorityFeePerGas: 0n
+      },
+      nonce
     })
-    if (group === undefined) fail("no lost-root operation was built.")
     await expectRefused(
       chainId,
       {
-        ...group.userOperation,
-        // Well formed, under the configuration it held: refused only
-        // because the guardians took the root from it.
+        ...prepared.userOperation,
+        // Well formed, under the install hash it was an owner under: refused
+        // only because the guardians installed another root.
         signature: await signTestPasskeyApproval({
           challenge: getSliceWalletRootOperationApprovalHash({
             chainId: 10,
-            configuration: getSliceWalletRootConfigurationHash({
-              publicKey: lost.publicKeyHex,
-              salt: lostRootSalt
-            }),
+            installHash: ownedInstallHash as Hex,
             replayable: true,
-            userOperationHash: group.hash,
+            userOperationHash: prepared.hash,
             validator: sliceWalletKernelAddresses.weightedValidator
           }),
           key: lost.privateKey,
@@ -1443,11 +1355,11 @@ let keyRecovery: {
         })
       },
       "AA24",
-      "the lost main passkey's root signature after guardian recovery"
+      "the lost passkey's root signature after guardian recovery"
     )
   }
   console.log(
-    "✓ a device promoted on both chains has no device permission; guardian recovery replaces it and its former main passkey can neither act as a device nor validate a root signature on either chain"
+    "✓ a passkey added as an owner on both chains in one change; guardian recovery installs the recovered passkey alone, and neither earlier owner validates a root signature on either chain"
   )
 
   // The browser that started it has nothing left to send: it only verifies.

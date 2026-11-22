@@ -38,6 +38,7 @@ import {
 import {
   decodeKernelNonce,
   getKernelReplayableRootNonceKey,
+  isKernelEnableReplayableValidationMode,
   isKernelReplayableValidationMode,
   parseKernelReplayablePermissionNonce,
   splitKernelNonce
@@ -64,10 +65,6 @@ import {
   isAcceptedSliceRecoveryProposalCall,
   isAcceptedSliceRotationCall
 } from "./sliceCallPolicy"
-import {
-  isSliceWalletChainAgnosticEnableNonce,
-  parseSliceWalletDeviceEnablingUserOperation
-} from "./sliceDeviceEnablingOperation"
 import { sliceKernelTimelockPolicyAddress } from "./sliceKernelAddresses"
 import {
   getSliceSmartAccountCalls,
@@ -270,7 +267,7 @@ export const sliceUserOperationPolicyDescription = [
   "The UserOperation callData must decode as a supported smart-account execution envelope.",
   "Deployment UserOperations must deploy through the chain's Slice Staker, which forwards canonical Slice account deployment data to the pinned KernelUUPS factory.",
   "Every account call must be an accepted Slice protocol action, any FundsModule or indexed slicer action, a generated Slice hook, or an ERC20 approve whose spender is the chain's ProductsModule, FundsModule, or configured paymaster.",
-  "Root-validated (passkey) UserOperations from a verified Slice Kernel sender may additionally install or remove allowlisted Kernel v4 permission modules, checkpoint the install nonce, end a device passkey's approval, write the account target's markers, rotate its root, cancel its own recovery timelock proposal, and burn a recovery request's nonce key.",
+  "Root-validated (passkey) UserOperations from a verified Slice Kernel sender may additionally install or remove allowlisted Kernel v4 permission modules, checkpoint the install nonce, add or remove an owner of its root, write the account target's markers, rotate its root, cancel its own recovery timelock proposal, and burn a recovery request's nonce key.",
   "EIP-7702 authorizations must be chain-scoped to the request and use a configured trusted delegate contract.",
   "Batches are capped at 10 account calls, and at least one call must target a Slice protocol contract, indexed slicer contract, generated Slice hook, or accepted account administration, so approval-only batches are not accepted."
 ].join(" ")
@@ -676,24 +673,28 @@ const verifySliceSenderAccount = async ({
 }
 
 /**
- * Whether the operation's nonce is one a Slice relay takes at all. A nonce
- * that installs modules approved without a chain id (mode bits 0x0c) is
- * taken only as a device passkey's enabling operation, exactly
- * (`parseSliceWalletDeviceEnablingUserOperation`): the one approval the
- * account's root signs for every chain. Every other nonce is the caller's
- * own policy to judge.
+ * Whether the operation's nonce is one a Slice relay takes at all: never
+ * one that installs modules approved without a chain id (mode bits 0x0c),
+ * which Slice never signs. Every other nonce is the caller's own policy to
+ * judge.
  */
-const isAcceptedSliceEnableApprovalNonce = (
-  userOperation: SliceUserOperation
-) =>
-  !isSliceWalletChainAgnosticEnableNonce(userOperation.nonce) ||
-  parseSliceWalletDeviceEnablingUserOperation(userOperation) !== null
+const isAcceptedSliceEnableApprovalNonce = ({
+  nonce
+}: Pick<SliceUserOperation, "nonce">) => {
+  const value = parseUserOperationNonce(nonce)
+  return (
+    value !== null &&
+    !isKernelEnableReplayableValidationMode(
+      decodeKernelNonce(value).validationMode
+    )
+  )
+}
 
 /**
  * Public wallet bundlers do not sponsor calls, so they constrain account
  * identity rather than call intent. Only the canonical KernelUUPS v4 account
- * and EntryPoint v0.9 deployment path are accepted, and of the operations
- * approved without a chain id, a device passkey's enabling operation alone.
+ * and EntryPoint v0.9 deployment path are accepted, and no operation that
+ * installs modules approved without a chain id.
  */
 export const isAcceptedSliceWalletSenderUserOperation = async ({
   acceptedChainIds = [defaultSliceChainId],
@@ -782,7 +783,6 @@ const getSliceUserOperationCalls = ({
 }
 
 export const isAcceptedSliceUserOperation = async ({
-  acceptPermissionAccountChanges = false,
   acceptedSenderCode = defaultAcceptedSenderCode,
   acceptedChainIds = [defaultSliceChainId],
   acceptedTokenApprovalSpenders = [],
@@ -794,14 +794,6 @@ export const isAcceptedSliceUserOperation = async ({
   requireVerifiedSender = false,
   userOperation
 }: {
-  /**
-   * Takes an installed permission's changes of the account as the root's:
-   * a device passkey's payment that turns Faster checkout on, say. The
-   * chain refuses whatever the permission may not run, so this decides only
-   * what is sponsored. Off, only the root and a device installing itself
-   * change the account here.
-   */
-  acceptPermissionAccountChanges?: boolean
   acceptedSenderCode?: readonly SliceAcceptedSenderCode[]
   acceptedChainIds?: readonly number[]
   acceptedTokenApprovalSpenders?: readonly Address[]
@@ -848,18 +840,8 @@ export const isAcceptedSliceUserOperation = async ({
   const nonce = parseUserOperationNonce(userOperation.nonce)
   if (nonce === null) return false
   if (!isAcceptedSliceEnableApprovalNonce(userOperation)) return false
+  // Only the root administers the account: any of its owners signs that.
   const isRootValidation = isKernelRootValidationNonce(nonce)
-  // A device passkey's enabling operation installs, by its own payload, a
-  // permission with DevicePolicy that the account's root approved: Kernel runs
-  // it with the root's authority over the account or not at all. So its
-  // calls are judged as the root's are, through `execute` (Kernel takes no
-  // direct self-call from a permission). An installed permission's nonce
-  // alone tells nothing of its policy: it administers here only where the
-  // caller takes its account changes (`acceptPermissionAccountChanges`).
-  const administers =
-    isRootValidation ||
-    parseSliceWalletDeviceEnablingUserOperation(userOperation) !== null ||
-    (acceptPermissionAccountChanges && isKernelPermissionValidationNonce(nonce))
   const calls = getSliceUserOperationCalls({
     allowDirectAccountAdministration: isRootValidation,
     userOperation
@@ -867,7 +849,7 @@ export const isAcceptedSliceUserOperation = async ({
   if (calls === null) return false
   const batch = classifySliceSmartAccountCallsBatch(calls, {
     acceptedTokenApprovalSpenders,
-    allowAccountAdministration: administers,
+    allowAccountAdministration: isRootValidation,
     chainId: parsedChainId,
     sender: userOperation.sender
   })
@@ -901,9 +883,9 @@ export const isAcceptedSliceUserOperation = async ({
 /**
  * Kernel v4 packs validation routing into the userop nonce:
  * [1B mode][1B validator type][20B validator id][2B key][8B sequence].
- * Root (passkey) operations use mode 0x00 + type 0x00; session-key
- * operations run in enable mode (0x08) or through a permission validator
- * (type 0x02).
+ * Root (passkey) operations use mode 0x00 + type 0x00, on any nonce key;
+ * session-key operations run in enable mode (0x08) or through a permission
+ * validator (type 0x02).
  */
 export const getKernelNonceValidation = (nonce: bigint) =>
   decodeKernelNonce(nonce)
@@ -928,16 +910,10 @@ export const isKernelPermissionValidationNonce = (nonce: bigint) => {
  * The root's replayable rotation key, exactly: Kernel checks the
  * chain-agnostic hash (mode 0x40), so the signature serves every chain. Root
  * ignores the validator bytes, so only the canonical all-zero key is taken.
+ * An account change's catch-up copy runs on it.
  */
 export const isKernelReplayableRootValidationNonce = (nonce: bigint) =>
   splitKernelNonce(nonce).key === getKernelReplayableRootNonceKey()
-
-/**
- * A permission's replayable rotation key, exactly (its canonical form,
- * nonce key 0): the key the permission's own account changes run on.
- */
-export const isKernelReplayablePermissionValidationNonce = (nonce: bigint) =>
-  parseKernelReplayablePermissionNonce(nonce)?.customKey === 0n
 
 /**
  * A recovery request's nonce: a permission's replayable key under a nonce
@@ -966,11 +942,11 @@ const hasPaymaster = (userOperation: SliceUserOperation) =>
   ].some((value) => value !== undefined && value !== null && value !== "0x")
 
 /**
- * Root/device changes and fixed guardian recovery calls, with no logging
- * contract. A change runs on the root's replayable key or a permission's
- * (nonce key 0). A recovery request runs on a key of its own and is two
- * operations and nothing else: its proposal at sequence 0, its execution
- * at 1.
+ * The account's replayable changes and fixed guardian recovery calls, with
+ * no logging contract. A change's catch-up copy runs on the root's
+ * replayable key (nonce key 0). A recovery request runs on a key of its own
+ * and is two operations and nothing else: its proposal at sequence 0, its
+ * execution at 1.
  */
 export const isAcceptedSliceRotationUserOperation = ({
   chainId,
@@ -986,11 +962,7 @@ export const isAcceptedSliceRotationUserOperation = ({
   if (
     parsedChainId === null ||
     nonce === null ||
-    !(
-      request !== null ||
-      isKernelReplayableRootValidationNonce(nonce) ||
-      isKernelReplayablePermissionValidationNonce(nonce)
-    ) ||
+    !(request !== null || isKernelReplayableRootValidationNonce(nonce)) ||
     hasDeploymentArgs(userOperation) ||
     userOperation.factoryData !== undefined ||
     userOperation.eip7702Auth !== undefined ||

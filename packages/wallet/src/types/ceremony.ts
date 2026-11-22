@@ -345,14 +345,18 @@ export type SliceWalletCeremonyRootResponse =
   | SliceWalletCeremonyErrorMessage
   | SliceWalletCeremonyPopupRequiredMessage
 
+/**
+ * A passkey's addition to the account, or its removal, as the ceremony that
+ * changed the account's owners answers: the passkey, and the hash of the
+ * operation that applied the change on `chainId`, or null where none was
+ * sent there yet.
+ */
 export type SliceWalletCeremonyDeviceMessage = {
   account: Address
-  action: "add" | "promote" | "remove"
+  action: "add" | "remove"
   chainId: number
   credentialIdHash: Hex
   nonce: Hex
-  permissionId: Hex
-  revocationNotified?: boolean
   type: "slice-wallet:ceremony-device"
   userOperationHash: Hex | null
   version: 1

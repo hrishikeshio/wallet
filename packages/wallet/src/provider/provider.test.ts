@@ -613,40 +613,45 @@ describe("Slice Wallet provider dispatch", () => {
       ],
       version: "1"
     }
-
-    expect(
-      await request(provider, "wallet_getCapabilities", [account, chainIds])
-    ).toEqual({
-      [numberToHex(base.id)]: { ...capabilities, slicePermissions },
-      [numberToHex(optimism.id)]: { ...capabilities, slicePermissions }
-    })
-    // A manifest that withdraws a chain's generic authority withdraws them.
+    // A manifest that admits a chain's generic authority offers them there,
+    // and one that withdraws it withholds them.
     const lookup = chains.getSliceWalletChainPolicy
-    const policy = spyOn(
-      chains,
-      "getSliceWalletChainPolicy"
-    ).mockImplementation((chainId: number) =>
-      chainId === optimism.id
-        ? {
-            ...lookup(chainId),
-            admitted: false,
-            authorityAdmission: {
-              checkout: false,
-              generic: false,
-              management: false
-            }
+    const admitting = (admitted: readonly number[]) =>
+      spyOn(chains, "getSliceWalletChainPolicy").mockImplementation(
+        (chainId: number) => ({
+          ...lookup(chainId),
+          admitted: admitted.includes(chainId),
+          authorityAdmission: {
+            checkout: false,
+            generic: admitted.includes(chainId),
+            management: false
           }
-        : lookup(chainId)
-    )
-    try {
-      expect(
-        await request(provider, "wallet_getCapabilities", [account, chainIds])
-      ).toEqual({
-        [numberToHex(base.id)]: { ...capabilities, slicePermissions },
-        [numberToHex(optimism.id)]: capabilities
-      })
-    } finally {
-      policy.mockRestore()
+        })
+      )
+    for (const [admitted, expected] of [
+      [
+        [base.id, optimism.id],
+        {
+          [numberToHex(base.id)]: { ...capabilities, slicePermissions },
+          [numberToHex(optimism.id)]: { ...capabilities, slicePermissions }
+        }
+      ],
+      [
+        [base.id],
+        {
+          [numberToHex(base.id)]: { ...capabilities, slicePermissions },
+          [numberToHex(optimism.id)]: capabilities
+        }
+      ]
+    ] as const) {
+      const policy = admitting(admitted)
+      try {
+        expect(
+          await request(provider, "wallet_getCapabilities", [account, chainIds])
+        ).toEqual(expected)
+      } finally {
+        policy.mockRestore()
+      }
     }
     // Ethereum isn't one of this provider's chains.
     expect(

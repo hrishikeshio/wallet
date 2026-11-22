@@ -1,15 +1,17 @@
 import { describe, expect, test } from "bun:test"
-import { concat, type Hex, zeroAddress, zeroHash } from "viem"
+import { concat, getAddress, type Hex, zeroAddress, zeroHash } from "viem"
 import { sliceWalletKernelAddresses } from "./protocol/constants"
-import { parseSliceWalletUncompressedPublicKey } from "./protocol/devicePermission"
 import {
   getKernelChainAgnosticUserOperationHash,
-  getKernelReplayableRootNonceKey,
   kernelEntryPoint
 } from "./protocol/kernel"
 import { getSliceWalletP256SignerId } from "./protocol/p256Server"
 import {
-  getSliceWalletRootConfigurationHash,
+  sliceWalletChainRotationNonceKey,
+  sliceWalletReplayableRotationNonceKey
+} from "./protocol/rotationNonce"
+import {
+  getSliceWalletRootInstallHash,
   getSliceWalletRootOperationApprovalHash,
   sliceWalletRootCreationSalt
 } from "./protocol/weightedRoot"
@@ -18,12 +20,11 @@ import {
   buildSliceWalletAccountTargetCalls,
   encodeKernelCalls,
   generateSliceWalletP256KeyPair,
-  getSliceWalletAccountTargetAuthority,
   getSliceWalletAccountTargetKey,
   getSliceWalletAccountTargetMarkers,
   getSliceWalletAccountTargetScope,
-  getSliceWalletDevicePermissionId,
   hashSliceWalletAccountTarget,
+  isSliceWalletAccountTargetOwner,
   parseSliceWalletAccountTarget,
   parseSliceWalletAccountTargetProof,
   readSliceWalletAccountState,
@@ -43,127 +44,115 @@ const chainId = 8453
 const account = "0x2222222222222222222222222222222222222222" as const
 type Credential = { credentialIdHash: Hex; publicKey: Hex }
 
-const mainKey = await generateSliceWalletP256KeyPair()
-const main = {
+const ownerKey = await generateSliceWalletP256KeyPair()
+const owner = {
   credentialIdHash: `0x${"a1".repeat(32)}`,
-  publicKey: mainKey.publicKeyHex
+  publicKey: ownerKey.publicKeyHex
 } as const
-/** A device the target removes. Its key signs nothing here. */
+/** A passkey the target removes. Its key signs nothing here. */
 const tablet = {
   credentialIdHash: `0x${"d2".repeat(32)}`,
   publicKey: `0x04${"00".repeat(31)}05${"00".repeat(31)}06`
 } as const
 const target = parseSliceWalletAccountTarget({
   account,
+  owners: [owner],
   recovery: null,
-  removed: [{ credentialIdHash: tablet.credentialIdHash, version: 1 }],
-  root: main,
-  rootSalt: sliceWalletRootCreationSalt,
+  removed: [{ ...tablet, version: 1 }],
   version: 1
 })
-const scope = getSliceWalletAccountTargetScope({
-  passkeys: [{ credential: main }],
-  target
+const scope = getSliceWalletAccountTargetScope({ target })
+/** The account's creation: the owner and the tablet. */
+const installHash = getSliceWalletRootInstallHash({
+  owners: [owner, tablet],
+  salt: sliceWalletRootCreationSalt
 })
 
 /**
  * A chain's state as one read answers it, written out by hand for the
- * scope: no client, no request. `root` is the chain's root passkey and
- * `devices` the passkeys it holds as devices; every key stands unused.
+ * scope: no client, no request. `owners` are the root's owners, every key
+ * stands at `sequence`.
  */
 const stateOf = ({
-  devices = [],
   of = scope,
-  root = main,
+  owners = [owner, tablet],
+  sequence = 0n,
   version = 0n
 }: {
-  devices?: readonly Credential[]
   of?: SliceWalletAccountChangeScope
-  root?: Credential
+  owners?: readonly Credential[]
+  sequence?: bigint
   version?: bigint
-} = {}): SliceWalletAccountState => ({
-  chainId,
-  deployed: true,
-  digest: zeroHash,
-  installNonceFloor: 0n,
-  installNonces: new Map(
-    (of.installNonceKeys ?? []).map((key) => [
-      key,
-      key === sliceWalletAccountTargetVersionKey ? version : 0n
-    ])
-  ),
-  nonces: new Map(of.keys.map((key) => [key, 0n])),
-  pendingProposals: [],
-  permissions: new Map(
-    of.permissionIds.map((permissionId) => {
-      const device = devices.find(
-        ({ credentialIdHash }) =>
-          getSliceWalletDevicePermissionId(credentialIdHash) === permissionId
-      )
-      return [
+} = {}): SliceWalletAccountState => {
+  const held = new Set(
+    owners.map(({ publicKey }) => getSliceWalletP256SignerId(publicKey))
+  )
+  return {
+    chainId,
+    deployed: true,
+    digest: zeroHash,
+    funds: { balance: 0n, deposit: 0n },
+    installNonceFloor: 0n,
+    installNonces: new Map(
+      (of.installNonceKeys ?? []).map((key) => [
+        key,
+        key === sliceWalletAccountTargetVersionKey ? version : 0n
+      ])
+    ),
+    nonces: new Map(of.keys.map((key) => [key, sequence])),
+    pendingProposals: [],
+    permissions: new Map(
+      of.permissionIds.map((permissionId) => [
         permissionId,
-        device === undefined
-          ? {
-              installed: false,
-              policies: [],
-              publicKey: null,
-              signer: zeroAddress
-            }
-          : {
-              installed: true,
-              policies: [sliceWalletKernelAddresses.devicePolicy],
-              publicKey: parseSliceWalletUncompressedPublicKey(
-                device.publicKey
-              ),
-              signer: sliceWalletKernelAddresses.webAuthnSigner
-            }
-      ]
-    })
-  ),
-  root: {
-    configuration: getSliceWalletRootConfigurationHash({
-      publicKey: root.publicKey,
-      salt: sliceWalletRootCreationSalt
-    }),
-    owner: getSliceWalletP256SignerId(root.publicKey),
-    validationId: concat(["0x01", sliceWalletKernelAddresses.weightedValidator])
+        { installed: false, policies: [], signer: zeroAddress }
+      ])
+    ),
+    root: {
+      configuration: installHash,
+      installHash,
+      owners: of.owners
+        .filter((id) => held.has(id.toLowerCase() as Hex))
+        .map((id) => getAddress(id)),
+      removed: [],
+      threshold: 1,
+      totalWeight: owners.length,
+      validationId: concat([
+        "0x01",
+        sliceWalletKernelAddresses.weightedValidator
+      ])
+    }
   }
-})
+}
 
 /** The chain the change was signed for: it still holds the tablet. */
-const signedFor = stateOf({ devices: [tablet] })
+const signedFor = stateOf()
 const built = buildSliceWalletAccountTargetCalls({
   chainId,
   state: signedFor,
   target
 })
 const [calls = []] = built.operations
-/** The row's proof: the change, signed once by the main passkey for every chain. */
+/** The row's proof: the change, signed once by the owner for every chain. */
 const unsigned = {
   callData: encodeKernelCalls(calls),
   callGasLimit: 700_000n,
   maxFeePerGas: 0n,
   maxPriorityFeePerGas: 0n,
-  nonce: getKernelReplayableRootNonceKey() << 64n,
+  nonce: sliceWalletReplayableRotationNonceKey << 64n,
   preVerificationGas: 100_000n,
   sender: account,
   signature: "0x" as Hex,
   verificationGasLimit: 2_000_000n
 }
-/** The main passkey's root on every chain: the creation's. */
-const configuration = getSliceWalletRootConfigurationHash({
-  publicKey: main.publicKey,
-  salt: sliceWalletRootCreationSalt
-})
 const signed: SliceWalletAccountTargetProof = {
   chainId: null,
-  signer: { ...main, configuration, kind: "root" },
+  signer: { ...owner, installHash },
   userOperation: {
     ...unsigned,
     signature: await signTestPasskeyApproval({
       challenge: getSliceWalletRootOperationApprovalHash({
         chainId,
-        configuration,
+        installHash,
         replayable: true,
         userOperationHash: getKernelChainAgnosticUserOperationHash({
           entryPointAddress: kernelEntryPoint.address,
@@ -171,9 +160,9 @@ const signed: SliceWalletAccountTargetProof = {
         }),
         validator: sliceWalletKernelAddresses.weightedValidator
       }),
-      key: mainKey.privateKey,
+      key: ownerKey.privateKey,
       origin: idOrigin,
-      publicKey: main.publicKey
+      publicKey: owner.publicKey
     })
   }
 }
@@ -193,24 +182,12 @@ const storedOperationServes = (state: SliceWalletAccountState) => {
   const { proof } = row
   const decision = resolveSliceWalletAccountTargetAction({
     // Nobody signs now: the passkey that acts is the one that signed.
-    acting: { credential: proof.signer },
-    creationRoot: main,
+    acting: proof.signer,
     idOrigin,
     row,
     state
   })
   if (!decision.apply) return decision.reason
-  // The operation is validated as its signer signed it: as the root.
-  if (
-    getSliceWalletAccountTargetAuthority({
-      account,
-      creationRoot: main,
-      credential: proof.signer,
-      idOrigin,
-      state
-    }) !== proof.signer.kind
-  )
-    return "another_validation"
   const { nonce } = proof.userOperation
   if (state.nonces.get(nonce >> 64n) !== (nonce & 0xffff_ffff_ffff_ffffn))
     return "another_nonce"
@@ -229,15 +206,19 @@ const storedOperationServes = (state: SliceWalletAccountState) => {
 describe("bringing a chain to the target from the server entry", () => {
   test("takes rows and a chain's state, and no client, signer or session", () => {
     expect(typeof readSliceWalletAccountState).toBe("function")
+    expect(scope.keys).toEqual([
+      sliceWalletChainRotationNonceKey,
+      sliceWalletReplayableRotationNonceKey
+    ])
     expect(
       getSliceWalletAccountTargetMarkers({
         state: signedFor,
         targetHash: hashSliceWalletAccountTarget(target)
       })
     ).toEqual({ floor: 0n, holdsTarget: false, version: 0n })
-    // The device's two uninstall calls, four approval burns and two markers.
+    // The tablet's removal and two markers.
     expect(built.operations).toHaveLength(1)
-    expect(calls).toHaveLength(8)
+    expect(calls).toHaveLength(3)
     expect(calls.slice(-2)).toEqual([...built.markers])
     expect(
       readSliceWalletAccountTargetMarkers({
@@ -251,14 +232,13 @@ describe("bringing a chain to the target from the server entry", () => {
       version: 1
     })
     expect(
-      resolveSliceWalletAccountTargetAction({
-        acting: { credential: main },
-        creationRoot: main,
-        idOrigin,
-        row,
+      isSliceWalletAccountTargetOwner({
+        creation: undefined,
+        credential: owner,
+        installHash,
         state: signedFor
       })
-    ).toEqual({ apply: true, marked: false })
+    ).toBe(true)
   })
 
   test("tells the chains the row's one signed operation serves from those it does not", () => {
@@ -266,36 +246,27 @@ describe("bringing a chain to the target from the server entry", () => {
     expect(storedOperationServes(signedFor)).toBe("serves")
     // One that never held the tablet needs other calls: the stored ones
     // would revert there, and spend the operation's nonce for nothing.
-    expect(storedOperationServes(stateOf())).toBe("other_calls")
-    // One where the signer's key already moved on.
-    const moved = stateOf({ devices: [tablet] })
-    expect(
-      storedOperationServes({
-        ...moved,
-        nonces: new Map([...moved.nonces].map(([key]) => [key, 1n]))
-      })
-    ).toBe("another_nonce")
-    // One that answers to another root, and one already at the target.
-    expect(
-      storedOperationServes(stateOf({ devices: [tablet], root: tablet }))
-    ).toBe("signer_without_authority")
+    expect(storedOperationServes(stateOf({ owners: [owner] }))).toBe(
+      "other_calls"
+    )
+    // One where the copies' key already moved on.
+    expect(storedOperationServes(stateOf({ sequence: 1n }))).toBe(
+      "another_nonce"
+    )
+    // One whose root no longer holds the signer, and one already at the
+    // target.
+    expect(storedOperationServes(stateOf({ owners: [tablet] }))).toBe(
+      "signer_without_authority"
+    )
     expect(storedOperationServes(stateOf({ version: 1n }))).toBe(
       "not_above_version"
     )
   })
 
   test("keeps the removed list bounded from what the chains' states still hold", () => {
-    // A chain that took the removal: the tablet is gone and its approval
-    // is spent, whatever version the chain is marked with.
-    const applied = {
-      ...stateOf(),
-      installNonces: new Map(
-        [...stateOf().installNonces].map(([key, sequence]) => [
-          key,
-          key === sliceWalletAccountTargetVersionKey ? sequence : 1n
-        ])
-      )
-    }
+    // A chain that took the removal: the tablet is gone, whatever version
+    // the chain is marked with.
+    const applied = stateOf({ owners: [owner] })
     expect(
       selectSliceWalletAccountTargetRemoved({
         chains: [
@@ -315,9 +286,7 @@ describe("bringing a chain to the target from the server entry", () => {
     // tablet, and the entry stays.
     expect(
       selectSliceWalletAccountTargetRemoved({
-        chains: [
-          { chainId, state: stateOf({ devices: [tablet], version: 9n }) }
-        ],
+        chains: [{ chainId, state: stateOf({ version: 9n }) }],
         removed: target.removed
       })
     ).toEqual({ removed: target.removed })

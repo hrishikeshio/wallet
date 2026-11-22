@@ -4,7 +4,6 @@ import { checkoutCeremonyFixture } from "../execution/test/checkoutCeremonyFixtu
 import { parseSliceWalletCheckoutGrant } from "../frame/protocol"
 import { encodeKernelCalls } from "../kernel/execution"
 import { buildSliceWalletAccountTargetMarkerCalls } from "../protocol/accountTargetMarkers"
-import { getSliceWalletDevicePermissionId } from "../protocol/devicePermission"
 import {
   createSliceCheckoutPolicyDescriptor,
   hashSliceWalletCheckoutTerms
@@ -437,7 +436,7 @@ test("binds a key made under the account's held terms by their hash alone", () =
   ).toThrow("version and salt")
 })
 
-test("takes a passkey's payment with the account's own upkeep around the reviewed calls, and a device passkey's on its own key", () => {
+test("takes a passkey's payment with the account's own upkeep around the reviewed calls", () => {
   const { request, userOperation } = checkoutCeremonyFixture()
   const [version, target] = buildSliceWalletAccountTargetMarkerCalls({
     account: request.account,
@@ -466,41 +465,26 @@ test("takes a passkey's payment with the account's own upkeep around the reviewe
       { accountCalls: { after: request.calls, before: [] } }
     )
   ).toThrow("account's own upkeep")
-  // A device passkey's payment runs on that passkey's permission.
-  const devicePasskey = `0x${"d1".repeat(32)}` as const
-  const signedByDevice = {
+  // A keyed payment's nonce takes no upkeep.
+  const keyed = {
     ...upkept,
-    nonce:
-      getKernelPermissionNonceKey({
-        permissionId: getSliceWalletDevicePermissionId(devicePasskey)
-      }) << 64n
+    nonce: getKernelPermissionNonceKey({ permissionId: "0x00c0ffee" }) << 64n
   }
-  expect(
-    assertSliceWalletPreparedCheckout(request, signedByDevice, undefined, {
-      accountCalls,
-      devicePasskey
-    })
-  ).toMatch(/^0x[0-9a-f]{64}$/)
   expect(() =>
-    assertSliceWalletPreparedCheckout(request, signedByDevice, undefined, {
-      accountCalls,
-      devicePasskey: `0x${"d2".repeat(32)}`
-    })
-  ).toThrow("device passkey it names")
-  // Without naming it, the same operation reads as a key's: upkeep refused.
-  expect(() =>
-    assertSliceWalletPreparedCheckout(request, signedByDevice, undefined, {
+    assertSliceWalletPreparedCheckout(request, keyed, undefined, {
       accountCalls
     })
   ).toThrow("reviewed calls alone")
   expect(
     parseSliceWalletCheckoutPrepared({
       accountCalls,
-      devicePasskey,
       nonce: request.nonce,
       type: "slice-wallet:checkout-prepared",
-      userOperation: signedByDevice,
+      userOperation: upkept,
       version: 1
     })
-  ).toMatchObject({ accountCalls, devicePasskey })
+  ).toMatchObject({
+    accountCalls,
+    userOperation: { callData: upkept.callData }
+  })
 })

@@ -3,14 +3,14 @@ import { encodeKernelCalls } from "../kernel/execution"
 import { encodeSliceWalletRootValidatorData } from "../protocol/accountPrediction"
 import {
   encodeKernelInstallPackagesCall,
-  encodeKernelPermissionUninstallCalls
+  encodeKernelPermissionUninstallCalls,
+  getKernelPermissionNonceKey
 } from "../protocol/kernel"
 import { createRecoveryPermission } from "../protocol/recovery"
 import {
   encodeSliceWalletRootInstallData,
   sliceWalletRootCreationSalt
 } from "../protocol/weightedRoot"
-import { getSliceWalletRotationNonceKey } from "./operation"
 import {
   encodeSliceWalletAccountStateRead,
   getSliceWalletAccountChangeScope,
@@ -18,18 +18,24 @@ import {
 } from "./state"
 import {
   account,
+  addOwnerCall,
   createChains,
   creation,
   first,
+  ownerOf,
   passkey,
   recovery,
-  recoveryAuthority,
   recoveryGuardians
 } from "./test/accountChangeFixtures"
 
 const permission = createRecoveryPermission({
   chainId: 8453,
   recoveryGuardians
+})
+/** The recovery permission's own replayable key. */
+const recoveryKey = getKernelPermissionNonceKey({
+  permissionId: recovery.permissionId,
+  replayable: true
 })
 
 /** Restore the same configuration through the actual managed uninstall/install calls. */
@@ -77,7 +83,7 @@ describe("current security configuration", () => {
     expect(right.digest).toBe(left.digest)
     expect(isSameSliceWalletAccountState(left, right)).toBe(true)
     restored.model.mutate(({ nonces }) => {
-      nonces.set(getSliceWalletRotationNonceKey(recoveryAuthority), 1n)
+      nonces.set(recoveryKey, 1n)
     })
     const advanced = read.decode({
       chainId: restored.chainId,
@@ -92,7 +98,7 @@ describe("current security configuration", () => {
     const { original, restored } = restoredChains()
     const proposal = {
       callData: encodeKernelCalls([{ data: "0x1234", to: account, value: 0n }]),
-      nonce: getSliceWalletRotationNonceKey(recoveryAuthority) << 64n,
+      nonce: recoveryKey << 64n,
       permissionId: recovery.permissionId
     }
     const read = encodeSliceWalletAccountStateRead({
@@ -139,7 +145,7 @@ describe("current security configuration", () => {
     restored.model.mutate(({ setRootData }) =>
       setRootData(
         encodeSliceWalletRootInstallData({
-          publicKey: passkey(0x12).publicKey,
+          owners: [passkey(0x12)],
           salt: sliceWalletRootCreationSalt
         })
       )
@@ -148,7 +154,7 @@ describe("current security configuration", () => {
     restored.model.mutate(({ setRootData }) =>
       setRootData(
         encodeSliceWalletRootInstallData({
-          publicKey: first.publicKey,
+          owners: [first],
           salt: `0x${"5a".repeat(32)}`
         })
       )
@@ -164,5 +170,43 @@ describe("current security configuration", () => {
       )
     ).toBe(true)
     expect(digest(restored)).not.toBe(digest(original))
+  })
+
+  test("reads owners added in the same order alike on every chain, and in another order apart", () => {
+    const [left, right, other] = createChains()
+    if (left === undefined || right === undefined || other === undefined)
+      throw new Error("Missing chain fixture.")
+    const phone = passkey(0x22)
+    const tablet = passkey(0x33)
+    const read = encodeSliceWalletAccountStateRead({
+      account,
+      scope: getSliceWalletAccountChangeScope({
+        account,
+        creation,
+        owners: [ownerOf(phone), ownerOf(tablet)]
+      })
+    })
+    const state = (chain: typeof left) =>
+      read.decode({
+        chainId: chain.chainId,
+        returnData: chain.model.read(read.data)
+      })
+    for (const chain of [left, right])
+      expect(chain.execute([addOwnerCall(phone), addOwnerCall(tablet)])).toBe(
+        true
+      )
+    expect(other.execute([addOwnerCall(tablet), addOwnerCall(phone)])).toBe(
+      true
+    )
+    expect(state(right).digest).toBe(state(left).digest)
+    expect(state(right).root.configuration).toBe(state(left).root.configuration)
+    // The same owners, through changes in another order: another state.
+    expect(state(other).root.owners).toEqual(state(left).root.owners)
+    expect(state(other).root.configuration).not.toBe(
+      state(left).root.configuration
+    )
+    expect(state(other).digest).not.toBe(state(left).digest)
+    // Every chain keeps the creation's install hash.
+    expect(state(other).root.installHash).toBe(state(left).root.installHash)
   })
 })

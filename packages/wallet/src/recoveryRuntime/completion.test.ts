@@ -41,9 +41,9 @@ const siblingCredential = {
   credentialPublicKey: `0x04${"cc".repeat(64)}`,
   rootSalt: `0x${"6b".repeat(32)}`
 } as const
-/** The root as a chain reads it, held alone by `publicKey`'s passkey. */
-const rootOf = (publicKey: Hex) => ({
-  owner: getSliceWalletP256SignerId(publicKey)
+/** The root as a chain reads it, its owners `publicKeys`' passkeys. */
+const rootOf = (...publicKeys: Hex[]) => ({
+  owners: publicKeys.map(getSliceWalletP256SignerId)
 })
 /** A request as the runtime journals it, for `owner`'s replacement. */
 const createRequest = (
@@ -255,6 +255,33 @@ describe("verified recovery completion", () => {
       completed: true,
       authorizationInvalidationConfirmed: true
     })
+  })
+
+  it("asks each chain about the verified passkey, and completes beside other owners", async () => {
+    const { restored } = savedCompletion()
+    const asked: (readonly Address[])[] = []
+    expect(
+      await readSliceWalletRecoveryCompletion({
+        account,
+        accountIndex: 0,
+        readAuthorizationEpoch: async () => 3,
+        // A passkey added since is an owner too: the recovery still holds.
+        readRoots: async (owners) => {
+          asked.push(owners)
+          return [
+            rootOf(idCredential.credentialPublicKey, originalKey),
+            rootOf(idCredential.credentialPublicKey)
+          ]
+        },
+        session: restored
+      })
+    ).toEqual({
+      completed: true,
+      authorizationInvalidationConfirmed: true
+    })
+    expect(asked).toEqual([
+      [getSliceWalletP256SignerId(idCredential.credentialPublicKey)]
+    ])
   })
 
   it("completes only once the root moved on every chain", async () => {

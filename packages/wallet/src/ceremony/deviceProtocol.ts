@@ -22,13 +22,10 @@ export const parseSliceWalletCeremonyDeviceResponse = (
     }
     return response
   }
-  const hasRevocationNotified = Object.hasOwn(value, "revocationNotified")
   if (
-    Object.keys(value).length !== (hasRevocationNotified ? 10 : 9) ||
+    Object.keys(value).length !== 8 ||
     value.version !== 1 ||
-    (value.action !== "add" &&
-      value.action !== "promote" &&
-      value.action !== "remove") ||
+    (value.action !== "add" && value.action !== "remove") ||
     typeof value.account !== "string" ||
     !isAddress(value.account) ||
     typeof value.chainId !== "number" ||
@@ -40,12 +37,6 @@ export const parseSliceWalletCeremonyDeviceResponse = (
     typeof value.nonce !== "string" ||
     !isHex(value.nonce, { strict: true }) ||
     hexToBytes(value.nonce).length !== 32 ||
-    typeof value.permissionId !== "string" ||
-    !isHex(value.permissionId, { strict: true }) ||
-    hexToBytes(value.permissionId).length !== 4 ||
-    (hasRevocationNotified &&
-      (value.action !== "promote" ||
-        typeof value.revocationNotified !== "boolean")) ||
     (value.userOperationHash !== null &&
       (typeof value.userOperationHash !== "string" ||
         !isHex(value.userOperationHash, { strict: true }) ||
@@ -59,10 +50,6 @@ export const parseSliceWalletCeremonyDeviceResponse = (
     chainId: value.chainId,
     credentialIdHash: value.credentialIdHash as Hex,
     nonce: value.nonce as Hex,
-    permissionId: value.permissionId as Hex,
-    ...(hasRevocationNotified
-      ? { revocationNotified: value.revocationNotified as boolean }
-      : {}),
     type: "slice-wallet:ceremony-device",
     userOperationHash: value.userOperationHash as Hex | null,
     version: 1
