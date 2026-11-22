@@ -557,7 +557,7 @@ describe("registry-outage account identity", () => {
     ).toThrow("does not match local metadata")
   })
 
-  test.each(["device", "existing_account"] as const)(
+  test.each(["added", "existing_account"] as const)(
     "accepts a %s passkey only while the chain holds it as an owner of the root",
     async (registrationKind) => {
       const original = await createCredential()
@@ -629,7 +629,7 @@ describe("registry-outage account identity", () => {
     }
   )
 
-  test.each(["initial", "existing_account", "device", "sub_account"] as const)(
+  test.each(["initial", "existing_account", "added", "sub_account"] as const)(
     "hydrates a %s passkey the chain holds as an owner during a registry outage",
     async (registrationKind) => {
       const original = await createCredential()

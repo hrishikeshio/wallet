@@ -78,7 +78,7 @@ describe("registry proof challenge commitment", () => {
     expect(
       getSliceWalletRegistryProofChallenge({
         ...base,
-        registrationKind: "device"
+        registrationKind: "added"
       })
     ).not.toBe(getSliceWalletRegistryProofChallenge(base))
   })

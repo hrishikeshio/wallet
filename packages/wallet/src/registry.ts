@@ -62,12 +62,12 @@ export const formatSliceWalletExistingCredentialAuthorization = ({
   credentialIdHash: Hex
   factoryVersion: string
   publicKey: Hex
-  registrationKind?: "device" | "existing_account"
+  registrationKind?: "added" | "existing_account"
 }) =>
   [
     "Slice Wallet Root Credential",
     "",
-    registrationKind === "device"
+    registrationKind === "added"
       ? "Authorize this credential as an owner added to the existing wallet."
       : "Authorize this credential as a root for the existing wallet.",
     "",

@@ -130,7 +130,7 @@ const fixture = ({
 }
 
 describe("passkey classification follows the owners a chain holds", () => {
-  test.each(["initial", "device", "sub_account", "existing_account"] as const)(
+  test.each(["initial", "added", "sub_account", "existing_account"] as const)(
     "classifies an owner of the root as active whatever its %s registration",
     async (kind) => {
       for (const root of [ownRoot, sharedRoot]) {
@@ -148,7 +148,7 @@ describe("passkey classification follows the owners a chain holds", () => {
     }
   )
 
-  test.each(["initial", "device", "sub_account", "existing_account"] as const)(
+  test.each(["initial", "added", "sub_account", "existing_account"] as const)(
     "classifies a %s passkey the root doesn't hold as inactive, deriving no authority from registration",
     async (kind) => {
       const { client } = fixture()
@@ -241,7 +241,7 @@ describe("passkey classification follows the owners a chain holds", () => {
       }),
       publicKey
     }
-    const device = credential("device")
+    const device = credential("added")
     const chain = (answer: "each view" | "the batch" | "none") =>
       createPublicClient({
         chain: base,
@@ -313,7 +313,7 @@ describe("passkey classification follows the owners a chain holds", () => {
 
   test("reads nothing more from a client on another chain: every row is unavailable", async () => {
     const { batches, client } = fixture({ chainId: 1, root: ownRoot })
-    const rows = [credential("initial"), credential("device")]
+    const rows = [credential("initial"), credential("added")]
     expect(
       await classifySliceWalletCredentialRows({
         chainId: base.id,
@@ -350,7 +350,7 @@ describe("a credential row's status from what the chain holds of its account", (
     })
 
   test("is active where the passkey is an owner of the root, whatever its registration", async () => {
-    expect(await classify("device", { deployed: true, owner: true })).toBe(
+    expect(await classify("added", { deployed: true, owner: true })).toBe(
       "active"
     )
     expect(await classify("initial", { deployed: true, owner: false })).toBe(
@@ -359,7 +359,7 @@ describe("a credential row's status from what the chain holds of its account", (
   })
 
   test("takes an account without code from the row's creation, and leaves an unread one unavailable", async () => {
-    expect(await classify("device", { deployed: false })).toBe("inactive")
+    expect(await classify("added", { deployed: false })).toBe("inactive")
     // The fixture's account isn't the one its creation derives.
     expect(await classify("initial", { deployed: false })).toBe("inactive")
     expect(await classify("initial", null)).toBe("unavailable")

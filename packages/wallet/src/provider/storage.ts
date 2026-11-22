@@ -170,7 +170,7 @@ export const readStoredSliceWalletAccount = (
       readRecoveryGuardians(value.recoveryGuardians) === null) ||
     (value.recoveryPermissionId === null) !==
       (value.recoveryGuardians === null) ||
-    (value.registrationKind !== "device" &&
+    (value.registrationKind !== "added" &&
       value.registrationKind !== "existing_account" &&
       value.registrationKind !== "initial" &&
       value.registrationKind !== "sub_account")

@@ -40,7 +40,7 @@ export const classifySliceWalletCredentialRow = async ({
 }): Promise<SliceWalletCredentialRowClassification["status"]> => {
   if (read === null) return "unavailable"
   if (read.deployed) return read.owner ? "active" : "inactive"
-  if (credential.registrationKind === "device") return "inactive"
+  if (credential.registrationKind === "added") return "inactive"
   try {
     const derived = await predictSliceWalletKernelAccountAddress({
       chainId,

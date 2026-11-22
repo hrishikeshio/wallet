@@ -92,7 +92,7 @@ export const assertSliceWalletRegistryAccountIdentity = async (
   const { client, credential } = parameters
   if (
     credential.registrationKind === "existing_account" ||
-    credential.registrationKind === "device"
+    credential.registrationKind === "added"
   ) {
     // A recovery's passkey and one added after the account's creation keep
     // the account's original address. Their registry rows prove no

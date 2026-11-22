@@ -2,7 +2,7 @@ import type { Address, Hex } from "viem"
 import type { SliceWalletRecoveryGuardians } from "./recovery"
 
 export type SliceWalletCredentialRegistrationKind =
-  | "device"
+  | "added"
   | "existing_account"
   | "initial"
   | "sub_account"
