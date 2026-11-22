@@ -12,6 +12,7 @@ import {
   isAddressEqual,
   multicall3Abi,
   parseAbi,
+  zeroAddress,
   zeroHash
 } from "viem"
 import { base } from "viem/chains"
@@ -27,7 +28,8 @@ import type { SliceWalletPublicClient } from "../types/account"
 const viewAbi = [
   ...parseAbi(["function root() view returns (bytes21)"]),
   getAbiItem({ abi: weightedValidatorAbi, name: "installHash" }),
-  getAbiItem({ abi: weightedValidatorAbi, name: "owners" })
+  getAbiItem({ abi: weightedValidatorAbi, name: "owners" }),
+  getAbiItem({ abi: weightedValidatorAbi, name: "weightedStorage" })
 ] as const
 
 /** One account on one chain, as far as its root goes. */
@@ -41,12 +43,15 @@ export type RootChainState = {
   owners: readonly Hex[] | "other"
   /** The salt the root was installed under: the creation's unless given. */
   salt?: Hex
+  /** The weight the owners' approvals must reach: 1 unless given. */
+  threshold?: number
 }
 
 /**
  * A chain that answers a root read for `account` from `state`, which a test
  * may replace between reads: Multicall3's `aggregate3` of the account's
- * `root()` and WeightedValidator's `installHash` and `owners`, and
+ * `root()` and WeightedValidator's `installHash`, `weightedStorage` and
+ * `owners`, each owner at weight 1, and
  * `eth_getCode`. It records every request's method.
  */
 export const createRootChain = ({
@@ -94,6 +99,19 @@ export const createRootChain = ({
                 owners: owners.map((publicKey) => ({ publicKey })),
                 salt: state.salt ?? sliceWalletRootCreationSalt
               })
+      })
+    if (call.functionName === "weightedStorage")
+      return encodeFunctionResult({
+        abi: viewAbi,
+        functionName: "weightedStorage",
+        result:
+          owners.length === 0
+            ? [0, 0, zeroAddress]
+            : [
+                owners.length,
+                state.threshold ?? 1,
+                getSliceWalletP256SignerId(owners[0] as Hex)
+              ]
       })
     if (call.functionName === "owners") {
       const [owner] = call.args

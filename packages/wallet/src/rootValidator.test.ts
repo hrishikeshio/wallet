@@ -128,7 +128,8 @@ describe("Slice wallet root validator state", () => {
       installHash: keccak256(
         encodeSliceWalletRootInstallData({ owners: [{ publicKey }], salt })
       ),
-      owners: [owner]
+      owners: [owner],
+      signers: [owner]
     })
     expect(held.requests).toEqual(["eth_call"])
     // Kernel's root another validation, or no code: no owner, no install.
@@ -143,7 +144,25 @@ describe("Slice wallet root validator state", () => {
           client: createRootChain({ account, state }).client,
           owners: [owner]
         })
-      ).toEqual({ installHash: null, owners: [] })
+      ).toEqual({ installHash: null, owners: [], signers: [] })
+  })
+
+  it("names an owner a signer only while its weight alone reaches the threshold", async () => {
+    const owner = getAddress(getSliceWalletP256SignerId(publicKey))
+    const read = (threshold: number) =>
+      readSliceWalletRoot({
+        account,
+        chainId: 8453,
+        client: createRootChain({
+          account,
+          state: { deployed: true, owners: [publicKey], threshold }
+        }).client,
+        owners: [owner]
+      })
+    expect(await read(1)).toMatchObject({ owners: [owner], signers: [owner] })
+    // At a threshold above its weight it is still an owner, but can't sign
+    // for the account alone.
+    expect(await read(2)).toMatchObject({ owners: [owner], signers: [] })
   })
 
   it("signs a held passkey's root approval under the chain's install hash, or its creation's without code", async () => {

@@ -7,12 +7,14 @@ export type SliceWalletRegisteredRootCredential = {
 
 /**
  * What Slice's index holds of an account's root on one chain: whether the
- * account is deployed there, and every owner of its root (none without a
- * root of WeightedValidator's).
+ * account is deployed there, every owner of its root (none without a root
+ * of WeightedValidator's), and which of them sign for it alone.
  */
 export type SliceWalletIndexedRoot = {
   deployed: boolean
   owners: readonly Address[]
+  /** The owners whose weight alone reaches the root's threshold. */
+  signers: readonly Address[]
 }
 
 /**

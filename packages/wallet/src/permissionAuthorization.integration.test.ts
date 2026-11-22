@@ -16,6 +16,7 @@ import {
   stringToHex,
   toFunctionSelector,
   toHex,
+  zeroAddress,
   zeroHash
 } from "viem"
 import { base } from "viem/chains"
@@ -89,6 +90,13 @@ const answerRootView = (
       abi: weightedValidatorAbi,
       functionName: "installHash",
       result: isAddressEqual(view.args[0], account) ? installHash : zeroHash
+    })
+  if (view.functionName === "weightedStorage")
+    return encodeFunctionResult({
+      abi: weightedValidatorAbi,
+      functionName: "weightedStorage",
+      // One owner at weight 1, threshold 1.
+      result: [1, 1, zeroAddress]
     })
   throw new Error(`Unexpected root view: ${view.functionName}.`)
 }
@@ -478,7 +486,8 @@ describe("Slice Wallet root authorization", () => {
     })
     const indexed = {
       deployed: true,
-      owners: [getSliceWalletP256SignerId(key.publicKeyHex)]
+      owners: [getSliceWalletP256SignerId(key.publicKeyHex)],
+      signers: [getSliceWalletP256SignerId(key.publicKeyHex)]
     }
     const asked: { account: Address; chainId: number }[] = []
     await expect(
@@ -520,7 +529,11 @@ describe("Slice Wallet root authorization", () => {
           ...input,
           authorizationSignature,
           client: unread,
-          readIndexedRoot: async () => ({ deployed: true, owners })
+          readIndexedRoot: async () => ({
+            deployed: true,
+            owners,
+            signers: owners
+          })
         })
       ).rejects.toThrow("not an owner")
     expect(chainReads).toBe(0)

@@ -14,6 +14,7 @@ import {
   multicall3Abi,
   stringToBytes,
   toHex,
+  zeroAddress,
   zeroHash
 } from "viem"
 import { getCode } from "viem/actions"
@@ -101,6 +102,13 @@ const answerCall = (state: ChainState, to: Address, data: Hex): Hex => {
           state.deployed && isAddressEqual(view.args[0], state.account)
             ? state.installHash
             : zeroHash
+      })
+    if (view.functionName === "weightedStorage")
+      return encodeFunctionResult({
+        abi: weightedValidatorAbi,
+        functionName: "weightedStorage",
+        // One owner at weight 1, threshold 1.
+        result: [1, 1, zeroAddress]
       })
     if (view.functionName !== "owners")
       throw new Error(`Unexpected root view: ${view.functionName}.`)

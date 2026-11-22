@@ -78,14 +78,15 @@ const assertRootCredentialShape = (
  * installs, which must include the credential and derive the account: its
  * creation, under the creation salt (`assertSliceWalletFactoryArgs` takes
  * no other). A deployed account's is the install hash WeightedValidator
- * keeps, while the credential is one of its owners.
+ * keeps, while the credential is an owner whose weight alone reaches the
+ * root's threshold: one approval of its own is the root's.
  *
  * With `readIndexedRoot`, Slice's index answers whether the account is
- * deployed and its owners, in one query, while it is current, its negatives
+ * deployed and which owners sign for it alone, in one query, while it is current, its negatives
  * included; the chain then answers only the install hash, which the index
  * doesn't hold. Without it, or where it can't answer, the chain is read: the
- * account's code, then the root, the credential's owner slot and the install
- * hash in one call.
+ * account's code, then the root, the install hash, the threshold and the
+ * credential's owner slot in one call.
  */
 export const assertSliceWalletRootCredentialControlsAccount = async ({
   account,
@@ -162,7 +163,7 @@ export const assertSliceWalletRootCredentialControlsAccount = async ({
   const owner = getSliceWalletP256SignerId(credential.publicKey)
   const owned = (owners: readonly Address[]) =>
     owners.some((held) => isAddressEqual(held, owner))
-  if (indexed !== null && !owned(indexed.owners))
+  if (indexed !== null && !owned(indexed.signers))
     throw new Error("The claimed credential is not an owner of the wallet.")
   // The index answered the owners: the chain answers the install hash.
   const root = await readSliceWalletRoot({
@@ -171,7 +172,7 @@ export const assertSliceWalletRootCredentialControlsAccount = async ({
     client,
     owners: indexed === null ? [owner] : []
   })
-  if (root.installHash === null || (indexed === null && !owned(root.owners)))
+  if (root.installHash === null || (indexed === null && !owned(root.signers)))
     throw new Error("The claimed credential is not an owner of the wallet.")
   return root.installHash
 }
@@ -202,7 +203,7 @@ export const readSliceWalletRoot = async ({
   const multicallAddress =
     getSliceWalletChainPolicy(chainId).chain.contracts?.multicall3?.address ??
     sliceWalletSimulationMulticall
-  const [root, installHash, ...slots] = await readContract(client, {
+  const [root, installHash, ...reads] = await readContract(client, {
     abi: multicall3Abi,
     address: multicallAddress,
     args: [
@@ -224,6 +225,20 @@ export const readSliceWalletRoot = async ({
           }),
           target: weightedValidator
         },
+        // The threshold only matters for the owners asked about.
+        ...(owners.length === 0
+          ? []
+          : [
+              {
+                allowFailure: false,
+                callData: encodeFunctionData({
+                  abi: weightedValidatorAbi,
+                  args: [account],
+                  functionName: "weightedStorage"
+                }),
+                target: weightedValidator
+              }
+            ]),
         ...owners.map((owner) => ({
           allowFailure: false,
           callData: encodeFunctionData({
@@ -240,7 +255,8 @@ export const readSliceWalletRoot = async ({
   if (root === undefined || installHash === undefined)
     throw new Error("The chain didn't answer the root's reads.")
   // An account without code answers nothing.
-  if (root.returnData === "0x") return { installHash: null, owners: [] }
+  if (root.returnData === "0x")
+    return { installHash: null, owners: [], signers: [] }
   const kernelRoot = decodeFunctionResult({
     abi: kernelRootAbi,
     data: root.returnData,
@@ -256,20 +272,34 @@ export const readSliceWalletRoot = async ({
       getKernelValidatorValidationId(weightedValidator) ||
     hash === zeroHash
   )
-    return { installHash: null, owners: [] }
-  return {
-    installHash: hash,
-    owners: owners.filter((_, index) => {
-      const slot = slots[index]
-      return (
-        slot !== undefined &&
-        decodeFunctionResult({
+    return { installHash: null, owners: [], signers: [] }
+  const [storage, ...slots] = reads
+  const threshold =
+    storage === undefined
+      ? 0
+      : decodeFunctionResult({
+          abi: weightedValidatorAbi,
+          data: storage.returnData,
+          functionName: "weightedStorage"
+        })[1]
+  const weights = owners.map((_, index) => {
+    const slot = slots[index]
+    return slot === undefined
+      ? 0
+      : decodeFunctionResult({
           abi: weightedValidatorAbi,
           data: slot.returnData,
           functionName: "owners"
-        })[0] > 0
-      )
-    })
+        })[0]
+  })
+  return {
+    installHash: hash,
+    owners: owners.filter((_, index) => (weights[index] ?? 0) > 0),
+    // Owners whose weight alone reaches the threshold: one approval of
+    // theirs is the root's.
+    signers: owners.filter(
+      (_, index) => threshold > 0 && (weights[index] ?? 0) >= threshold
+    )
   }
 }
 

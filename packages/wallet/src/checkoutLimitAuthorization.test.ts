@@ -9,7 +9,8 @@ import {
   type Hex,
   hashTypedData,
   isAddressEqual,
-  multicall3Abi
+  multicall3Abi,
+  zeroAddress
 } from "viem"
 import { base } from "viem/chains"
 import { verifySliceWalletPermissionAuthorization } from "./protocol/authorization"
@@ -66,6 +67,13 @@ describe("checkout limit enable authorization", () => {
           abi: weightedValidatorAbi,
           functionName: "installHash",
           result: installHash
+        })
+      if (view.functionName === "weightedStorage")
+        return encodeFunctionResult({
+          abi: weightedValidatorAbi,
+          functionName: "weightedStorage",
+          // One owner at weight 1, threshold 1.
+          result: [1, 1, zeroAddress]
         })
       throw new Error(`Unexpected root view ${view.functionName}`)
     }
