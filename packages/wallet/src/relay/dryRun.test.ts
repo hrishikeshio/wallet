@@ -233,6 +233,60 @@ describe("a batch's dry run", () => {
     expect(run.kept).toHaveLength(1)
   })
 
+  test("leaves an operation refused behind one of its account for the next batch, failing nothing, with those behind it", async () => {
+    const first = operationOf(1)
+    // Signed by a passkey `first` adds: it validates only once that ran.
+    const second = operationOf(2, { sender: first.sender })
+    const third = operationOf(3, { sender: first.sender })
+    const other = operationOf(4)
+    const operations = [first, second, third, other]
+    const { client, runs } = nodeOf(operations, (senders) =>
+      senders.length === 4
+        ? { failed: { code: "AA24", index: 1 }, inError: true }
+        : { ran: ran(), transactionGas: 400_000n }
+    )
+    const run = await dryRunSliceWalletRelayBatch({
+      beneficiary,
+      chainId,
+      client,
+      operations: repaidBy(operations)
+    })
+    expect(run.dropped).toEqual([])
+    expect(run.kept.map(({ operation }) => operation.userOperation)).toEqual([
+      first,
+      other
+    ])
+    expect(runs.map(({ senders }) => senders.length)).toEqual([4, 2])
+  })
+
+  test("takes the operations of its account behind one that fails out with it, for the next batch", async () => {
+    const first = operationOf(1)
+    const second = operationOf(2, { sender: first.sender })
+    const other = operationOf(3)
+    const operations = [first, second, other]
+    const { client } = nodeOf(operations, (senders) =>
+      senders.length === 3
+        ? { failed: { code: "AA23", index: 0 }, inError: true }
+        : { ran: ran(), transactionGas: 300_000n }
+    )
+    const run = await dryRunSliceWalletRelayBatch({
+      beneficiary,
+      chainId,
+      client,
+      operations: repaidBy(operations)
+    })
+    // The second is neither: the relayer fails it once the first failed.
+    expect(run.dropped).toEqual([
+      {
+        operation: { repaid: true, userOperation: first },
+        refusal: { code: "AA23", reason: "validation_failed" }
+      }
+    ])
+    expect(run.kept.map(({ operation }) => operation.userOperation)).toEqual([
+      other
+    ])
+  })
+
   test("is sent on Arbitrum with the gas the chain takes for its data, and a quarter more, beside what it executes", async () => {
     const arbitrum = 42_161
     const operations = [operationOf(1), operationOf(2)]

@@ -143,9 +143,25 @@ describe("a chain's own operation", () => {
     expect(
       await planOn({ chain, operation: await ownAddition(), row })
     ).toEqual({ reason: "nonce_mismatch", status: "refused" })
+    // A deployment of the relayer's own before it, with no copy, is no
+    // catch-up: only on a chain Slice sponsors.
+    const fresh = chainWith({ deployed: false })
+    expect(
+      stepsOf(
+        await planOn({ chain: fresh, operation: await ownAddition(), row })
+      )
+    ).toEqual(["deploy", "change"])
+    expect(
+      await planOn({
+        chain: fresh,
+        operation: await ownAddition(),
+        row,
+        sponsored: false
+      })
+    ).toEqual({ reason: "no_code", status: "refused" })
   })
 
-  test("follows the copies a chain brought up by copies lacks, where Slice pays", async () => {
+  test("follows the copies a chain brought up by copies lacks", async () => {
     const row = await rowAt(3)
     const copies = await copiesTo(3)
     // Brought up by the first copy: `second` added, marked 1, both keys at 1.
@@ -163,9 +179,18 @@ describe("a chain's own operation", () => {
     expect(
       stepsOf(await planOn({ chain, copies, operation: removal, row }))
     ).toEqual(["copy 2", "change"])
+    // A catch-up is Slice's on a chain it doesn't sponsor too.
     expect(
-      await planOn({ chain, copies, operation: removal, row, sponsored: false })
-    ).toEqual({ reason: "not_sponsored", status: "refused" })
+      stepsOf(
+        await planOn({
+          chain,
+          copies,
+          operation: removal,
+          row,
+          sponsored: false
+        })
+      )
+    ).toEqual(["copy 2", "change"])
     // Without the copy that fills the gap.
     expect(
       await planOn({
@@ -248,11 +273,11 @@ describe("copies alone", () => {
       reason: "behind",
       status: "refused"
     })
-    // Only Slice deploys and sends what charges no fee.
-    expect(await planOn({ chain, copies, row, sponsored: false })).toEqual({
-      reason: "no_code",
-      status: "refused"
-    })
+    // A catch-up, its deployment with it, is Slice's on a chain it doesn't
+    // sponsor too.
+    expect(
+      stepsOf(await planOn({ chain, copies, row, sponsored: false }))
+    ).toEqual(["deploy", "copy 1", "copy 2", "copy 3"])
   })
 
   test("follow a chain's own operations no more, and a chain in line is current", async () => {
@@ -349,7 +374,7 @@ describe("stops", () => {
 })
 
 describe("the steps a request could come to", () => {
-  test("are the deployment and copies where Slice pays, the operation and stored stops", async () => {
+  test("are the deployment and copies, the operation, and stored stops where Slice sponsors the chain", async () => {
     const copies = await copiesTo(2)
     const operation = await ownAddition()
     const stop = await signStop({ by: first })
@@ -379,8 +404,10 @@ describe("the steps a request could come to", () => {
         creation,
         sponsored: false,
         stops: [stop]
-      })
-    ).toEqual([])
+      }).map((step) =>
+        step.kind === "deploy" ? "deploy" : step.operation.kind
+      )
+    ).toEqual(["deploy", "copy", "copy"])
     expect(
       listSliceWalletRelaySteps({
         account,

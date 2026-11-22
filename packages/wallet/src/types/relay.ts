@@ -129,15 +129,15 @@ export type SliceWalletRelayStep =
 /**
  * Why nothing is sent on a chain, from one read of it:
  * - `no_code`: the account has no code there, and nothing deploys it: the
- *   request names a stop for the chain (a stop deploys nothing), or Slice
- *   pays for no deployment there and no operation deploys it;
+ *   request names a stop for the chain (a stop deploys nothing), or a
+ *   change that doesn't deploy it and needs no copy, on a chain Slice
+ *   doesn't sponsor;
  * - `no_creation`: the account has no code there and no row derives it;
  * - `signer_without_authority`: the operation's signer is no owner there
  *   under the install hash it signed under, even after the copies the
  *   chain lacks;
- * - `not_sponsored`: the request needs what only Slice pays for (an
- *   operation that charges no fee, a deployment, the copies a chain lacks)
- *   and Slice pays for none there;
+ * - `not_sponsored`: the request names a stop, which Slice pays for only
+ *   on a chain it sponsors, and it doesn't sponsor this one;
  * - `nonce_mismatch`: the chain does not stand at the operation's nonce,
  *   after the copies it lacks (for a stop: an earlier stop on the same key
  *   has not run there, or another took its sequence and the request is not

@@ -296,13 +296,30 @@ const cut = (
 ) => cutSliceWalletRelayBatch({ chainId, maxFeePerGas, queue })
 
 describe("the next batch", () => {
-  test("is the queue's ready operations, first queued first, one of an account", () => {
+  test("is the queue's ready operations, first queued first, an account's in their order", () => {
     expect(
       cut([
         queued(1),
         queued(2, { ready: false }),
         queued(3, { account: accountOf(1) }),
         queued(4)
+      ])
+    ).toEqual([queued(1).hash, queued(3).hash, queued(4).hash])
+    // One left out, not ready or past the batch's gas, holds its account's
+    // behind it: they go only after it.
+    expect(
+      cut([
+        queued(1, { ready: false }),
+        queued(2),
+        queued(3, { account: accountOf(1) })
+      ])
+    ).toEqual([queued(2).hash])
+    expect(
+      cut([
+        queued(1, { gas: 7_900_000n }),
+        queued(2, { gas: 7_900_000n }),
+        queued(3, { account: accountOf(2), gas: 100_000n }),
+        queued(4, { gas: 100_000n })
       ])
     ).toEqual([queued(1).hash, queued(4).hash])
   })

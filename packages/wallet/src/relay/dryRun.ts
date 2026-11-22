@@ -1,4 +1,4 @@
-import type { Address, Hex } from "viem"
+import { type Address, type Hex, isAddressEqual } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
 import type { SliceWalletAccountTargetUserOperation } from "../protocol/index"
 import type { SliceWalletPublicClient } from "../types/account"
@@ -118,12 +118,34 @@ type DryRunOperation = {
 }
 
 /**
+ * `operations` without `leaving` and the operations of its account behind
+ * it, which go only after it.
+ */
+const without = <Operation extends DryRunOperation>(
+  operations: readonly Operation[],
+  leaving: Operation
+) => {
+  const at = operations.indexOf(leaving)
+  return operations.filter(
+    (operation, index) =>
+      index < at ||
+      (index > at &&
+        !isAddressEqual(
+          operation.userOperation.sender,
+          leaving.userOperation.sender
+        ))
+  )
+}
+
+/**
  * The batch the relayer may sign, from the operations it was cut with, by
  * running it before anything is signed, with the gas it executes with once
  * mined:
  *
  * - an operation EntryPoint refuses (`FailedOp`) leaves the batch with its
- *   AA code, and the rest run again;
+ *   AA code, and the rest run again. Behind an operation of its account in
+ *   the batch, it may validate only once that one ran (signed by a passkey
+ *   it adds): it leaves for the next batch instead, failing nothing;
  * - an operation whose calls revert leaves it too (`calls_reverted`): the
  *   account would pay for nothing;
  * - with `price`, a batch of operations that pay the relayer back is kept
@@ -134,8 +156,10 @@ type DryRunOperation = {
  * A batch that reverts naming no operation runs its head alone, the rest
  * left for the next batch (neither kept nor dropped); a head that reverts
  * alone, or an operation that ran with no event, leaves as
- * `validation_failed`. Every run that sends nothing leaves the batch at
- * least one operation shorter, so it runs at most once for each operation.
+ * `validation_failed`. Whatever leaves takes its account's operations
+ * behind it out too, left for the next batch: they go only after it. Every
+ * run that sends nothing leaves the batch at least one operation shorter,
+ * so it runs at most once for each operation.
  *
  * The batch kept is answered with the gas limit it is sent with
  * (`getSliceWalletRelayBatchGasLimit`): `readDataFee` is asked for its
@@ -192,11 +216,17 @@ export const dryRunSliceWalletRelayBatch = async <
       const { failure } = simulated
       const offender = failure === null ? undefined : current[failure.index]
       if (offender !== undefined && failure !== null) {
-        dropped.push({
-          operation: offender,
-          refusal: { code: failure.code, reason: "validation_failed" }
-        })
-        current = current.filter((operation) => operation !== offender)
+        const behind = current
+          .slice(0, failure.index)
+          .some(({ userOperation }) =>
+            isAddressEqual(userOperation.sender, offender.userOperation.sender)
+          )
+        if (!behind)
+          dropped.push({
+            operation: offender,
+            refusal: { code: failure.code, reason: "validation_failed" }
+          })
+        current = without(current, offender)
         continue
       }
       // The batch reverted naming no operation: its head runs alone, and
@@ -228,14 +258,14 @@ export const dryRunSliceWalletRelayBatch = async <
     // relayer can account for: it leaves as EntryPoint refused it.
     const unaccounted = kept.filter(({ event }) => event === undefined)
     if (unaccounted.length > 0) {
-      for (const { operation } of unaccounted)
+      for (const { operation } of unaccounted) {
+        if (!current.includes(operation)) continue
         dropped.push({
           operation,
           refusal: { code: "no_event", reason: "validation_failed" }
         })
-      current = current.filter((operation) =>
-        unaccounted.every((entry) => entry.operation !== operation)
-      )
+        current = without(current, operation)
+      }
       continue
     }
     const accounted = kept.flatMap(({ event, operation }) =>
@@ -243,11 +273,11 @@ export const dryRunSliceWalletRelayBatch = async <
     )
     const reverted = accounted.filter(({ event }) => !event.success)
     if (reverted.length > 0) {
-      for (const { operation } of reverted)
+      for (const { operation } of reverted) {
+        if (!current.includes(operation)) continue
         dropped.push({ operation, refusal: { reason: "calls_reverted" } })
-      current = current.filter((operation) =>
-        reverted.every((entry) => entry.operation !== operation)
-      )
+        current = without(current, operation)
+      }
       continue
     }
     const worthy = price !== undefined && current.every(({ repaid }) => repaid)
@@ -294,7 +324,7 @@ export const dryRunSliceWalletRelayBatch = async <
     const leaving = accounted[lowest]?.operation
     if (leaving === undefined) break
     dropped.push({ operation: leaving, refusal: { reason: "fee_below_cost" } })
-    current = current.filter((operation) => operation !== leaving)
+    current = without(current, leaving)
   }
   return {
     data: null,
