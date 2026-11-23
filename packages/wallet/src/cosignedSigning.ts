@@ -77,13 +77,14 @@ export const createSliceWalletCosignedSigner = ({
       throw new Error(
         "User operation sender does not match the wallet session."
       )
-    // Slice co-signs within this window, so no proposal outlives it.
+    // Slice co-signs within this window, and only before the key ends, so
+    // no proposal outlives either.
     if (
       validUntil <= now() ||
       validUntil >
         Math.min(
           now() + sliceWalletManagementCoSignValiditySec,
-          session.expiresAt
+          session.expiresAt - 1
         )
     )
       throw new Error("Proposal validity is outside the co-sign window.")

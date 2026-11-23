@@ -26,6 +26,7 @@ const walletContractFunctionSignatures = [
   "DELEGATION_VERIFIER()",
   "IMMUTABLE_ECDSA()",
   "KERNEL_FACTORY()",
+  "MAX_OWNERS()",
   "REVOKE_TYPEHASH()",
   "UUPS()",
   "accountId()",

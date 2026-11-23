@@ -22,9 +22,6 @@ export const sliceKernelCosignedSessionSignerAddress =
 export const sliceKernelTimelockPolicyAddress =
   sliceWalletKernelAddresses.timelockPolicy satisfies Address
 
-export const sliceKernelSlicerRegistryHookAddress =
-  sliceWalletKernelAddresses.slicerRegistryHook satisfies Address
-
 /** Canonical Slice Kernel lane: Kernel v4 accounts on EntryPoint v0.9. */
 export const sliceKernelConfig = {
   addresses: sliceKernelAddresses,

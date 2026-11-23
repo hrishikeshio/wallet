@@ -101,6 +101,8 @@ describe("calldata behind executeUserOp", () => {
     expect(
       unwrapKernelExecuteUserOp(`${kernelExecuteUserOpSelector}e9ae5c53`)
     ).toBe("0xe9ae5c53")
+    // The selector alone: nothing behind it, which no caller reads as calls.
+    expect(unwrapKernelExecuteUserOp(kernelExecuteUserOpSelector)).toBe("0x")
   })
 
   test("leaves any other calldata as it is", () => {

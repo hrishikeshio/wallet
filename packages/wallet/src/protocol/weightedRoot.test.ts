@@ -11,8 +11,7 @@ import {
   pad,
   sha256,
   slice,
-  toHex,
-  zeroHash
+  toHex
 } from "viem"
 import {
   compressSliceWalletP256PublicKey,
@@ -27,7 +26,6 @@ import {
   isSliceWalletRootOwner,
   readSliceWalletRootInstallData,
   sliceWalletRootCreationSalt,
-  toSliceWalletRootInstallHash,
   verifySliceWalletPasskeyApproval
 } from "./weightedRoot"
 
@@ -324,34 +322,6 @@ describe("the weighted root", () => {
         installHash
       )
     )
-  })
-
-  test("an account without code signs under the install its creation makes", () => {
-    const publicKey = concat([
-      "0x04",
-      pad("0x03", { size: 32 }),
-      pad("0x04", { size: 32 })
-    ])
-    const installed = keccak256(toHex("installed"))
-    expect(
-      toSliceWalletRootInstallHash({
-        creationOwners: [{ publicKey }],
-        read: zeroHash
-      })
-    ).toBe(
-      keccak256(
-        encodeSliceWalletRootInstallData({
-          owners: [{ publicKey }],
-          salt: sliceWalletRootCreationSalt
-        })
-      )
-    )
-    expect(
-      toSliceWalletRootInstallHash({
-        creationOwners: [{ publicKey }],
-        read: installed
-      })
-    ).toBe(installed)
   })
 
   test("packs a passkey assertion the way the validator verifies it", async () => {

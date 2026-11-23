@@ -16,8 +16,6 @@ const validator = "0xfAaC6eB30Dc3f6A12AE24486F99EA4fEa82A886e" as const
 const modeOf = (key: bigint) => decodeKernelNonce(key << 64n).validationMode
 
 describe("Kernel validation modes in a nonce", () => {
-  // The same literals as DeviceSelfInstall.t.sol's
-  // testTheWalletSdksDeviceApprovalEncodingIsTheOneKernelChecks.
   test("an enabling operation under a chain-agnostic approval is mode 0x0c", () => {
     const key = getKernelPermissionNonceKey({
       enable: true,

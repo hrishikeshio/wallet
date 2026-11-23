@@ -151,25 +151,6 @@ export const getSliceWalletRootInstallHash = (root: {
 }) => keccak256(encodeSliceWalletRootInstallData(root))
 
 /**
- * The install hash an approval signs, from what the chain reads: the
- * installed one, or, where none is (an account without code), that of the
- * root its creation installs, its `creationOwners` under the creation salt.
- */
-export const toSliceWalletRootInstallHash = ({
-  creationOwners,
-  read
-}: {
-  creationOwners: readonly { publicKey: Hex }[]
-  read: Hex
-}) =>
-  read === zeroHash
-    ? getSliceWalletRootInstallHash({
-        owners: creationOwners,
-        salt: sliceWalletRootCreationSalt
-      })
-    : read
-
-/**
  * What the root's owners sign for an operation: the hash Kernel hands the
  * root (the operation's hash, or its chain-agnostic hash in replayable mode)
  * with the install hash, in WeightedValidator's domain, without the chain

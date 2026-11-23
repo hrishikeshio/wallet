@@ -75,7 +75,7 @@ const burnRecoveryRequest = buildRecoveryRequestBurnCalls(recoveryRequest)
 
 /**
  * A recovery, as its guardians sign it once for every chain: the proposal
- * to make `next` the main passkey at the start of the request's own key,
+ * to make `next` the root's only owner at the start of the request's own key,
  * its execution at the nonce after, and the owner's call that stops it.
  */
 const recoveryOf = (

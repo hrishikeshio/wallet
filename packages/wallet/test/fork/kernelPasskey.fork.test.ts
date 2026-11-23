@@ -648,15 +648,16 @@ runForkTests("KernelUUPS v4 Base fork", () => {
         })
       ).installHash
     ).toBe(before.installHash)
-    // The removed passkey's operations no longer validate.
-    await expect(
-      submitUserOperation(
+    // The removed passkey's operations no longer validate: its approval
+    // holds no weight, and EntryPoint refuses the signature.
+    expect(
+      await getHandleOpsRejection(
         await buildUserOperation({
           account: rootAccount,
           calls: [{ data: "0x", to: recipient, value: 0n }]
         })
       )
-    ).rejects.toThrow()
+    ).toMatchObject({ errorName: "FailedOp", reason: "AA24 signature error" })
   }, 240_000)
 
   it.each([true, false])(
@@ -1894,7 +1895,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
     const probe = await installKernelPolicyProbe("lifecycle-probe")
     const permission = {
       id: slice(keccak256(probe), 0, 4),
-      policies: [{ address: probe, data: "0x", kind: "device" }],
+      policies: [{ address: probe, data: "0x", kind: "call" }],
       signer: { address: probe, data: "0x" }
     } as const
     const validationId = getKernelPermissionValidationId(permission.id)
@@ -2128,7 +2129,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
           data: window,
           kind: "timestamp"
         },
-        { address: windowProbe, data: window, kind: "device" }
+        { address: windowProbe, data: window, kind: "call" }
       ],
       signer: {
         account: toAccount({

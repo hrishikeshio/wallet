@@ -47,12 +47,14 @@ export const kernelExecuteUserOpSelector = "0x8dd7712f" as const
 
 /**
  * The execution behind `executeUserOp`, or the calldata as it is: what
- * Kernel runs either way.
+ * Kernel runs either way. Empty behind a selector with nothing after it.
  */
 export const unwrapKernelExecuteUserOp = (callData: Hex): Hex =>
   size(callData) >= 4 &&
   slice(callData, 0, 4).toLowerCase() === kernelExecuteUserOpSelector
-    ? slice(callData, 4)
+    ? size(callData) === 4
+      ? "0x"
+      : slice(callData, 4)
     : callData
 
 /** Kernel's scope of a hook that wraps one validation's executions. */

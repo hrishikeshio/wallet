@@ -84,20 +84,6 @@ export const sliceWalletWebAuthnDummySignature =
       "0x13085a59125258551c2c6c1a9a2dfe55b47f15da2771433e9280f0083916e2a4"
   })
 
-const sliceWalletDevelopmentWebAuthnDummySignature =
-  encodeSliceWalletWebAuthnDummySignature({
-    origin: "http://localhost",
-    rpIdHash:
-      "0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763"
-  })
-
-export const getSliceWalletWebAuthnDummySignature = (chainId: number) =>
-  sliceWalletDevelopmentChainIds.includes(
-    chainId as (typeof sliceWalletDevelopmentChainIds)[number]
-  )
-    ? sliceWalletDevelopmentWebAuthnDummySignature
-    : sliceWalletWebAuthnDummySignature
-
 /**
  * A root approval for estimation: a passkey approval in the packed form, at
  * the largest size a real assertion has, from a valid key whose signature

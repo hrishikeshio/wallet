@@ -117,7 +117,7 @@ describe("a chain's quote", () => {
     ).toBeNull()
   })
 
-  test("keeps 15% and a minimum for each gas group, a local chain's a rollup's", () => {
+  test("keeps 15% and a minimum on Ethereum and on a rollup, a local chain's a rollup's", () => {
     expect(sliceWalletRelayLimits.margin).toEqual({
       l1: { minimumWei: 10_000_000_000_000n, percent: 15n },
       rollup: { minimumWei: 3_000_000_000_000n, percent: 15n }

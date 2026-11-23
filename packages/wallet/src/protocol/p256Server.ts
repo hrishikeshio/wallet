@@ -119,7 +119,7 @@ export const verifySliceWalletP256 = async ({
   )
 }
 
-const checkoutProposalTypes = {
+const sessionProposalTypes = {
   Proposal: [
     { name: "account", type: "address" },
     { name: "id", type: "bytes32" },
@@ -129,7 +129,7 @@ const checkoutProposalTypes = {
   ]
 } as const
 
-const checkoutCoSignTypes = {
+const sessionCoSignTypes = {
   CoSign: [
     { name: "userOperationHash", type: "bytes32" },
     { name: "validUntil", type: "uint48" }
@@ -166,7 +166,7 @@ export const hashSliceWalletSessionProposal = ({
       validUntil
     },
     primaryType: "Proposal",
-    types: checkoutProposalTypes
+    types: sessionProposalTypes
   })
 
 export const hashSliceWalletSessionCoSign = ({
@@ -187,7 +187,7 @@ export const hashSliceWalletSessionCoSign = ({
     },
     message: { userOperationHash, validUntil },
     primaryType: "CoSign",
-    types: checkoutCoSignTypes
+    types: sessionCoSignTypes
   })
 
 export const normalizeSliceWalletP256Scalars = normalizeP256Scalars

@@ -29,7 +29,7 @@ import {
   createSliceWalletLocalRootSigner,
   createSliceWalletRootValidator,
   getSliceWalletRootDummySignature,
-  getSliceWalletWebAuthnDummySignature
+  sliceWalletWebAuthnDummySignature
 } from "./rootValidator"
 import { assertTestPasskey } from "./test/passkeyApproval"
 import { createRootChain } from "./test/rootChain"
@@ -41,7 +41,7 @@ const p256Order =
   0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
 
 describe("Slice wallet root validator state", () => {
-  it("uses environment-matched origin and RP data in device stub assertions", () => {
+  it("uses Slice ID's origin and RP data in a WebAuthn signer's stub assertion", () => {
     const parameters = [
       { name: "authenticatorData", type: "bytes" },
       { name: "clientDataJSON", type: "string" },
@@ -50,29 +50,19 @@ describe("Slice wallet root validator state", () => {
       { name: "s", type: "uint256" },
       { name: "usePrecompiled", type: "bool" }
     ] as const
-    const [productionAuthData, productionClientData] = decodeAbiParameters(
+    const [authData, clientData] = decodeAbiParameters(
       parameters,
-      getSliceWalletWebAuthnDummySignature(base.id)
-    )
-    const [developmentAuthData, developmentClientData] = decodeAbiParameters(
-      parameters,
-      getSliceWalletWebAuthnDummySignature(anvil.id)
+      sliceWalletWebAuthnDummySignature
     )
 
-    expect(productionAuthData).toStartWith(
+    expect(authData).toStartWith(
       "0x13085a59125258551c2c6c1a9a2dfe55b47f15da2771433e9280f0083916e2a4"
     )
-    expect(productionClientData).toContain('"origin":"https://id.slice.so"')
-    expect(developmentAuthData).toStartWith(
-      "0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763"
-    )
-    expect(developmentClientData).toContain('"origin":"http://localhost"')
-    // An embedded prompt's client data, with Chrome's extra key: the device
-    // signs no more than its operation was estimated with.
-    for (const clientData of [productionClientData, developmentClientData]) {
-      expect(clientData).toContain('"crossOrigin":true,"topOrigin":')
-      expect(clientData).toContain('"other_keys_can_be_added_here"')
-    }
+    expect(clientData).toContain('"origin":"https://id.slice.so"')
+    // An embedded prompt's client data, with Chrome's extra key: the
+    // authenticator signs no more than its operation was estimated with.
+    expect(clientData).toContain('"crossOrigin":true,"topOrigin":')
+    expect(clientData).toContain('"other_keys_can_be_added_here"')
   })
 
   it("estimates the root with a packed approval at a real one's size, for the chain's origin", () => {

@@ -219,6 +219,23 @@ describe("the wallet's infrastructure", () => {
         )
       ).toBe(true)
   })
+
+  test("answers to every function of the root's validator, its bound on owners included", () => {
+    for (const signature of [
+      "MAX_OWNERS()",
+      "addOwner(address,uint24)",
+      "removeOwner(address)",
+      "setWeight(address,uint24)",
+      "setThreshold(uint24)",
+      "installHash(address)",
+      "configurationHash(address)"
+    ])
+      expect(
+        sliceWalletInfrastructureSelectors.has(
+          toFunctionSelector(signature).toLowerCase() as Hex
+        )
+      ).toBe(true)
+  })
 })
 
 describe("permission builders never reach the wallet's contracts", () => {

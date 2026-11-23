@@ -86,9 +86,9 @@ export const connectSliceWalletRecoveryChain = ({
   /**
    * The root's install hash and which of `owners` it holds; none before the
    * account is deployed here, nor where its root is no WeightedValidator's.
+   * One request: an account without code answers the read with nothing.
    */
   const readRoot: SliceWalletRecoveryChain["readRoot"] = async (owners) => {
-    if (!(await readDeployed())) return null
     const root = await readSliceWalletRoot({
       account,
       chainId,

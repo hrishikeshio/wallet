@@ -58,7 +58,7 @@ import {
   encodeSliceWalletPasskeyApproval,
   getSliceWalletRootApprovalHash,
   getSliceWalletRootInstallHash,
-  toSliceWalletRootInstallHash
+  sliceWalletRootCreationSalt
 } from "./protocol/weightedRoot"
 import { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 import { getSliceWalletCredentialIdHash } from "./registry"
@@ -408,17 +408,17 @@ const authorizeLikeSliceId = async ({
   // and its root signer wraps the enable digest as a message.
   const installHash =
     signedConfiguration ??
-    toSliceWalletRootInstallHash({
-      creationOwners: [credential],
-      read:
-        (
-          await readSliceWalletRoot({
-            account: session.account,
-            chainId,
-            client,
-            owners: []
-          })
-        ).installHash ?? zeroHash
+    (
+      await readSliceWalletRoot({
+        account: session.account,
+        chainId,
+        client,
+        owners: []
+      })
+    ).installHash ??
+    getSliceWalletRootInstallHash({
+      owners: [credential],
+      salt: sliceWalletRootCreationSalt
     })
   const enableSignature = passkey.approve({
     challenge: getSliceWalletRootApprovalHash({
@@ -674,9 +674,9 @@ describe("Slice ID checkout permission enable authorization", () => {
       ...wallet,
       chainId,
       // The creation's root, which the root's change replaced.
-      installHash: toSliceWalletRootInstallHash({
-        creationOwners: [wallet.registry],
-        read: zeroHash
+      installHash: getSliceWalletRootInstallHash({
+        owners: [wallet.registry],
+        salt: sliceWalletRootCreationSalt
       }),
       frame,
       idOrigin: localIdOrigin

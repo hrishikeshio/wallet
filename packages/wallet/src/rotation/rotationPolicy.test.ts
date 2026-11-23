@@ -338,6 +338,23 @@ describe("replayable rotation admission", () => {
     expect(accepts([burn(0n), ...markers])).toBe(false)
     expect(accepts([burn(rootKey), ...markers])).toBe(false)
     expect(accepts([burn(sliceWalletChainRotationNonceKey + 1n)])).toBe(false)
+    // At EntryPoint alone, with no value, and only its `incrementNonce`.
+    const moveOn = burn(sliceWalletChainRotationNonceKey)
+    expect(accepts([{ ...moveOn, to: sender }, ...markers])).toBe(false)
+    expect(accepts([{ ...moveOn, value: 1n }, ...markers])).toBe(false)
+    expect(
+      accepts([
+        {
+          ...moveOn,
+          data: encodeFunctionData({
+            abi: entryPoint09Abi,
+            args: [sender, sliceWalletChainRotationNonceKey],
+            functionName: "getNonce"
+          })
+        },
+        ...markers
+      ])
+    ).toBe(false)
 
     const setNonce = (key: bigint, sequence: bigint, to = sender) => ({
       data: encodeFunctionData({
@@ -358,8 +375,7 @@ describe("replayable rotation admission", () => {
       // Each key at a sequence it has no use for.
       setNonce(sliceWalletAccountTargetVersionKey, 0n),
       setNonce(targetKey, 2n),
-      // Any other key, the first byte a device approval's once took
-      // included.
+      // Any other key.
       setNonce(1n, 1n),
       setNonce(1n << 184n, 1n),
       setNonce(sliceWalletAccountTargetVersionKey | 1n, 1n),

@@ -37,6 +37,7 @@ import {
   sliceWalletEntryPoint
 } from "../src/protocol/index"
 import { getSliceWalletP256SignerId } from "../src/protocol/p256Server"
+import { readSliceWalletRootOperationsSignature } from "../src/protocol/weightedOperations"
 import {
   getSliceWalletRootInstallHash,
   sliceWalletRootCreationSalt
@@ -142,7 +143,10 @@ const installHash = getSliceWalletRootInstallHash({
   salt: sliceWalletRootCreationSalt
 })
 
-/** Every passkey prompt the changes take: one each. */
+/**
+ * Every passkey prompt the changes take, counted as the distinct approvals
+ * their operations carry: one each.
+ */
 let prompts = 0
 
 /** `passkey`'s account on `chain`, signing with its own key. */
@@ -250,8 +254,6 @@ const change = async (
     installHash,
     operations
   })
-  // The one prompt, for both chains.
-  prompts += 1
   const signed = signSliceWalletAccountChange({
     approval: await signTestPasskeyApproval({
       challenge: approval.challenge,
@@ -264,6 +266,15 @@ const change = async (
     proposals: approval.proposals,
     root: approval.root
   })
+  // Each operation, both chains' and the copy, carries the approval of one
+  // root: the one prompt.
+  prompts += new Set(
+    signed.map(
+      ({ userOperation }) =>
+        readSliceWalletRootOperationsSignature(userOperation.signature)
+          ?.approvals ?? fail("an operation isn't signed under one approval.")
+    )
+  ).size
   for (const chain of chains) {
     const own = signed.find(({ chainId }) => chainId === chain.chainId)
     if (own === undefined) return fail("a chain's operation went missing.")

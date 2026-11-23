@@ -47,26 +47,6 @@ export const kernelFactoryAbi = [
   }
 ] as const
 
-/**
- * Kernel v4's install by the root's approval (c960b42): `signature` is the
- * root's over `InstallPackages(nonce, packages)`, under a domain without the
- * chain id when `replayable`. It checks no caller.
- */
-export const kernelInstallByApprovalAbi = [
-  {
-    inputs: [
-      { name: "replayable", type: "bool" },
-      { name: "nonce", type: "uint256" },
-      kernelInstallAbiParameter,
-      { name: "signature", type: "bytes" }
-    ],
-    name: "installModule",
-    outputs: [],
-    stateMutability: "payable",
-    type: "function"
-  }
-] as const
-
 export const kernelValidationManagementAbi = [
   {
     inputs: [kernelInstallAbiParameter],

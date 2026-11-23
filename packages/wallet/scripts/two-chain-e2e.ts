@@ -133,7 +133,7 @@ const results = await Promise.all(
       )
     })
     // The root's packed approvals, under the configuration the account is
-    // created with: the main passkey under the creation salt.
+    // created with: the passkey that creates it under the creation salt.
     const rootSigner = createSliceWalletLocalRootSigner({
       chainId,
       client: publicClient,

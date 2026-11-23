@@ -9,11 +9,7 @@ import {
   keccak256,
   size
 } from "viem"
-import {
-  entryPoint09Abi,
-  entryPoint09Address,
-  getUserOperationHash
-} from "viem/account-abstraction"
+import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { isSliceWalletAccountTargetOwner } from "./accountTarget"
 import { decodeKernelCalls, encodeKernelCalls } from "./kernel/execution"
 import {
@@ -29,7 +25,6 @@ import {
 } from "./protocol/index"
 import {
   getKernelReplayableRootNonceKey,
-  kernelEntryPoint,
   parseKernelReplayablePermissionNonce,
   splitKernelNonce
 } from "./protocol/kernel"
@@ -39,6 +34,7 @@ import {
   getSliceWalletRecoveryNonceKey
 } from "./recovery"
 import { sliceWalletRecoveryStopLimits } from "./recoveryStopLimits"
+import { getSliceWalletRelayOperationHash } from "./relay/batch"
 import { sliceWalletRelayLimits } from "./relay/limits"
 import {
   assertSliceWalletReplayableUserOperation,
@@ -657,12 +653,7 @@ export const hashSliceWalletRecoveryStopEntry = (
       [{ type: "bytes32" }, { type: "bytes32" }],
       [
         "chainId" in entry
-          ? getUserOperationHash({
-              chainId: entry.chainId,
-              entryPointAddress: kernelEntryPoint.address,
-              entryPointVersion: "0.9",
-              userOperation: { ...entry.userOperation, signature: "0x" }
-            })
+          ? getSliceWalletRelayOperationHash(entry)
           : getSliceWalletReplayableOperationHash(entry.userOperation),
         entry.signer.credentialIdHash.toLowerCase() as Hex
       ]

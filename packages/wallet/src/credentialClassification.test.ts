@@ -241,7 +241,7 @@ describe("passkey classification follows the owners a chain holds", () => {
       }),
       publicKey
     }
-    const device = credential("added")
+    const added = credential("added")
     const chain = (answer: "each view" | "the batch" | "none") =>
       createPublicClient({
         chain: base,
@@ -277,11 +277,11 @@ describe("passkey classification follows the owners a chain holds", () => {
         await classifySliceWalletCredentialRows({
           chainId: base.id,
           client: chain(answer),
-          rows: [created, device]
+          rows: [created, added]
         })
       ).toEqual([
         { credential: created, status: statuses[0] },
-        { credential: device, status: statuses[1] }
+        { credential: added, status: statuses[1] }
       ])
   })
 

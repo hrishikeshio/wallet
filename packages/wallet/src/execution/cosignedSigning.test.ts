@@ -293,6 +293,37 @@ describe("shared browser and hosted store-management signer", () => {
         userOperation: { ...userOperation, maxFeePerGas: 1n << 128n }
       })
     ).rejects.toThrow("exceeds the gas safety envelope")
+    // A minute before the key ends: the proposal ends before the key does,
+    // as Slice's co-signer takes it.
+    const ending = createSliceWalletCosignedSigner({
+      appOrigin: "https://id.slice.so",
+      privateKey: key.privateKey,
+      session: management,
+      now: () => management.expiresAt - 60
+    })
+    await expect(
+      ending.signManagementOperation({
+        ...operation,
+        validUntil: management.expiresAt
+      })
+    ).rejects.toThrow("Proposal validity is outside the co-sign window.")
+    expect(
+      (
+        await ending.signManagementOperation({
+          ...operation,
+          validUntil: management.expiresAt - 1
+        })
+      ).proposalHash
+    ).toBe(
+      hashSliceWalletSessionProposal({
+        account,
+        callData: userOperation.callData,
+        chainId: 8453,
+        nonce: 7n,
+        permissionId: management.permissionId,
+        validUntil: management.expiresAt - 1
+      })
+    )
     const ended = createSliceWalletCosignedSigner({
       appOrigin: "https://id.slice.so",
       privateKey: key.privateKey,

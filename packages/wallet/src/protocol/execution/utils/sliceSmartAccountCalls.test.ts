@@ -54,5 +54,10 @@ describe("an operation's calls", () => {
     const wrapped = concat(["0x8dd7712f", "0xdeadbeef"])
     expect(getSliceSmartAccountCalls(wrapped)).toBeNull()
     expect(isSliceSmartAccountExecutionCallData(wrapped)).toBe(true)
+    // The selector with nothing behind it reads as no calls, not a failure.
+    expect(getSliceSmartAccountCalls(kernelExecuteUserOpSelector)).toBeNull()
+    expect(
+      isSliceSmartAccountExecutionCallData(kernelExecuteUserOpSelector)
+    ).toBe(true)
   })
 })

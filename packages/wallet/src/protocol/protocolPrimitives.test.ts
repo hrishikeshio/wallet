@@ -38,7 +38,7 @@ const expectedPermissionVectors = {
       "0x805c27a938c265d35fcc13095a3160bdd4ffb06bbd8c2a9ded5764c185cbd745",
       "0xcd6e4188c5ec35569f943924cadf7a2745388f2395213d8071e6162bcb309bcc",
       "0x77b0a59c1db5b3e51309552817380414cc56c0a7c6c54e56d64545104a55a690",
-      // CosignedSessionSigner at 0x34549A…aEAFF4, with the key and co-signer.
+      // CosignedSessionSigner at 0xc1b090…496bA1, with the key and co-signer.
       "0xe7069d1c681fb4e931c25e99c08f3f10932ca7c9d6bc06dd89d3b1f9f17a122e"
     ],
     typedDataHash:
