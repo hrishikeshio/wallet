@@ -137,7 +137,9 @@ export const storedTargetOf = (
  *   (`readSliceWalletAccountTargetMarkers`). The change may be no call: a
  *   target that keeps the owners and recovery method it starts from (one
  *   that uninstalls a method only an index knew of) moves the key and sets
- *   the markers alone;
+ *   the markers alone. Whether it is the change its target makes from the
+ *   settings before it is for whoever holds those settings to say: the ID
+ *   registry, before it stores the copy;
  * - signed by its signer (`verifySliceWalletSignedOperation`;
  *   `signature_invalid`).
  *
