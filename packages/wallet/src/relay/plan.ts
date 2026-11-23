@@ -68,9 +68,10 @@ const sequenceOf = (state: SliceWalletAccountState, key: bigint) => {
  *   stands, its signer an owner there under the install hash it signed
  *   under (`signer_without_authority`). Where it stands below, the copies
  *   that fill the gap run first: the chain must be on the copy track (its
- *   replayable rotation key at the version it is marked with) and the
- *   stored copies must hold them, in order (`nonce_mismatch`). Above it,
- *   `nonce_mismatch`. Its markers, where
+ *   replayable rotation key at the version it is marked with), the gap no
+ *   more than `sliceWalletRelayLimits.copies` and the stored copies must
+ *   hold them, in order (`nonce_mismatch`). Above it, `nonce_mismatch`.
+ *   Its markers, where
  *   it has them, must be above the version those copies leave
  *   (`not_above_version`). A change that deploys the account runs only
  *   where it has no code (`nonce_mismatch`).
@@ -115,8 +116,8 @@ export const planSliceWalletRelay = ({
   /** The account's stored target and its proof, or null for none. */
   row: SliceWalletAccountTargetRow | null
   /**
-   * Whether Slice sponsors this chain: a stop, and a deployment no copy
-   * needs.
+   * Whether Slice sponsors this chain: copies alone, a stop, and a
+   * deployment before a change that needs no copy.
    */
   sponsored: boolean
   state: SliceWalletAccountState
@@ -193,7 +194,12 @@ export const planSliceWalletRelay = ({
     if (deploys && state.deployed) return refused("nonce_mismatch")
     const { sequence } = splitKernelNonce(change.userOperation.nonce)
     const gap = sequence - chainKey
-    if (gap < 0n || gap > BigInt(lacking.length) || !inOrder(Number(gap)))
+    if (
+      gap < 0n ||
+      gap > BigInt(sliceWalletRelayLimits.copies) ||
+      gap > BigInt(lacking.length) ||
+      !inOrder(Number(gap))
+    )
       return refused("nonce_mismatch")
     // A deployment with no copy after it is no catch-up.
     if (deployment.length > 0 && gap === 0n && !sponsored)

@@ -103,9 +103,10 @@ export const readSliceWalletRelayOperation = (
  * 2. its sender is the account (`not_account_operation`);
  * 3. its fees are within the caps of every chain it names, its priority
  *    fee no more than its most, or both 0 (`fee_above_cap`);
- * 4. its signed gas limits are within the relay's (a copy or a stop, which
- *    charge no fee, within `signedGas`), its paymaster's within its chain's, and what
- *    its transaction executes with them
+ * 4. its signed gas limits are within the relay's (a copy, which charges
+ *    no fee, within a change's call gas and `signedGas`' verification gas;
+ *    a stop within `signedGas`), its paymaster's within its chain's, and
+ *    what its transaction executes with them
  *    (`getSliceWalletRelayOperationBatchGas`) within `transactionGas`
  *    (`gas_above_cap`);
  * 5. it is a kind the relayer sends, each on keys of its own and read by
@@ -169,15 +170,18 @@ export const parseSliceWalletRelayOperation = ({
   )
     return refuse("fee_above_cap")
   // A chain's own change, with a fee or covered by another chain's, is
-  // signed at a change's limits; a copy or a stop, at no more than Slice
-  // signs one with (`signedGas`).
+  // signed at a change's limits; a copy, at the call gas its calls take, a
+  // change's at most, and a stop at no more than Slice signs one with
+  // (`signedGas`). Neither deploys, so neither verifies more than
+  // `signedGas` allows.
   const change = paid || isSliceWalletRelayChangeNonce(userOperation.nonce)
+  const copy = !change && isSliceWalletRelayCopyNonce(userOperation.nonce)
   const { signedGas } = sliceWalletRelayLimits
   if (
     userOperation.verificationGasLimit >
       (change ? limits.verificationGasLimit : signedGas.verificationGasLimit) ||
     userOperation.callGasLimit >
-      (change ? limits.callGasLimit : signedGas.callGasLimit) ||
+      (change || copy ? limits.callGasLimit : signedGas.callGasLimit) ||
     userOperation.preVerificationGas > limits.preVerificationGas ||
     !chainIds.every((chainId) => {
       const envelope = getSliceWalletExecutionSafetyEnvelope(chainId)
@@ -212,7 +216,7 @@ export const parseSliceWalletRelayOperation = ({
             operation: { signer, userOperation },
             row
           }) ?? refuse("not_admitted"))
-    if (isSliceWalletRelayCopyNonce(userOperation.nonce))
+    if (copy)
       return (
         readSliceWalletRelayCopyOperation({
           account,

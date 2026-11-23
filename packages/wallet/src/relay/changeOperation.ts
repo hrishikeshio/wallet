@@ -131,10 +131,13 @@ export const storedTargetOf = (
  *   account's copies;
  * - the account's batch, in its one encoding, of the account's move on its
  *   chain-bound rotation key (`sliceWalletChainRotationNonceKey`), then the
- *   change, one or more calls a replayable change may make on every chain
- *   it names (`isAcceptedSliceRotationCall`) and none a burn or a cancel,
- *   then the two markers of the target it sets
- *   (`readSliceWalletAccountTargetMarkers`);
+ *   change, calls a replayable change may make on every chain it names
+ *   (`isAcceptedSliceRotationCall`) and none a burn or a cancel, then the
+ *   two markers of the target it sets
+ *   (`readSliceWalletAccountTargetMarkers`). The change may be no call: a
+ *   target that keeps the owners and recovery method it starts from (one
+ *   that uninstalls a method only an index knew of) moves the key and sets
+ *   the markers alone;
  * - signed by its signer (`verifySliceWalletSignedOperation`;
  *   `signature_invalid`).
  *
@@ -177,7 +180,6 @@ export const readSliceWalletRelayCopyOperation = ({
     first.value !== 0n ||
     !isAddressEqual(first.target, entryPoint09Address) ||
     first.data.toLowerCase() !== rotationKeyMove ||
-    change.length === 0 ||
     !change.every(
       (call) =>
         !isBurn(call) &&

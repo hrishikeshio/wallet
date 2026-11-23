@@ -84,6 +84,14 @@ export const getSliceWalletRootOperationsTree = (leaves: readonly Hex[]) => {
   return { proofs, root: top.node }
 }
 
+/**
+ * The levels of the deepest proof in a tree of `leaves` leaves
+ * (`getSliceWalletRootOperationsTree`): what an operation's signature is
+ * priced with before the tree is built. 0 for one leaf.
+ */
+export const getSliceWalletRootOperationsProofLevels = (leaves: number) =>
+  leaves <= 1 ? 0 : Math.ceil(Math.log2(leaves))
+
 /** The root a proof leads to from `leaf`. */
 export const getSliceWalletRootOperationsRoot = ({
   leaf,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { parseGwei } from "viem"
+import { type Hex, pad, parseGwei, toHex } from "viem"
 import { buildSliceWalletAccountChangeCopyCalls } from "../accountTargetCalls"
 import { decodeKernelCalls, encodeKernelCalls } from "../kernel/execution"
 import {
@@ -9,18 +9,27 @@ import {
 import { sliceWalletKernelAddresses } from "../protocol/constants"
 import { getSliceWalletUserOperationFactoryArgs } from "../protocol/factoryValidation"
 import { splitKernelNonce } from "../protocol/kernel"
+import { createRecoveryPermission } from "../protocol/recovery"
 import {
   getSliceWalletAccountChangeCopyNonce,
   sliceWalletChainRotationNonceKey,
   sliceWalletReplayableRotationNonceKey
 } from "../protocol/rotationNonce"
 import type { SliceWalletAccountTarget } from "../protocol/types/accountTarget"
-import { getSliceWalletRootOperationsApprovalHash } from "../protocol/weightedOperations"
-import { getSliceWalletRelayOperationSize } from "../relay/batch"
+import {
+  encodeSliceWalletRootOperationsSignature,
+  getSliceWalletRootOperationsApprovalHash,
+  readSliceWalletRootOperationsSignature
+} from "../protocol/weightedOperations"
+import {
+  getSliceWalletRelayOperationBatchGas,
+  getSliceWalletRelayOperationSize
+} from "../relay/batch"
 import {
   getSliceWalletRelayCatchUpGas,
   getSliceWalletRelayOperationCost
 } from "../relay/cover"
+import { sliceWalletRelayLimits } from "../relay/limits"
 import {
   getSliceWalletRelayOperationGas,
   getSliceWalletRelayQuote
@@ -36,7 +45,10 @@ import {
   prepareSliceWalletAccountChange,
   signSliceWalletAccountChange
 } from "./change"
-import { getSliceWalletAccountChangeDummySignature } from "./changeSponsorship"
+import {
+  getSliceWalletAccountChangeDummySignature,
+  isWithinSliceWalletRelayBounds
+} from "./changeSponsorship"
 import { getSliceWalletAccountChangeGas } from "./estimate"
 import { signRootAccountChange } from "./test/accountChain"
 import { addOwnerCall } from "./test/accountChangeFixtures"
@@ -192,6 +204,73 @@ describe("an account change's operations", () => {
       key: sliceWalletReplayableRotationNonceKey,
       sequence: 0n
     })
+    // Its gas from its own calls, the same on every chain: the move on the
+    // rotation key (35,000), phone's addition (55,000), the markers
+    // (2 × 35,000) and Kernel's batch (40,000); its approval checked
+    // without the precompile (385,000) with a proof two levels deep.
+    expect({
+      callGasLimit: prepared.copy.callGasLimit,
+      preVerificationGas: prepared.copy.preVerificationGas,
+      verificationGasLimit: prepared.copy.verificationGasLimit
+    }).toEqual({
+      callGasLimit: 200_000n,
+      preVerificationGas: 0n,
+      verificationGasLimit: 389_000n
+    })
+  })
+
+  test("sign the copy at the gas its calls take, within what the relayer's transaction executes", async () => {
+    // Sixteen guardians: the most call gas a change takes.
+    const sixteen = {
+      guardians: Array.from({ length: 16 }, (_, index) => ({
+        address: pad(toHex(index + 1), { size: 20 }),
+        weight: 1
+      })),
+      threshold: 1
+    }
+    const wide = target({
+      recovery: {
+        permissionId: createRecoveryPermission({
+          chainId: 8453,
+          recoveryGuardians: sixteen
+        }).id,
+        recoveryGuardians: sixteen
+      }
+    })
+    const prepared = prepareSliceWalletAccountChange({
+      chains: [await stateOf(on(8453), wide, 8453)],
+      creation: fullCreation,
+      previous: creation,
+      signer: credentialOf(first),
+      target: wide
+    })
+    const { copy } = prepared
+    expect({
+      callGasLimit: copy.callGasLimit,
+      verificationGasLimit: copy.verificationGasLimit
+    }).toEqual(
+      getSliceWalletAccountChangeGas({
+        calls: decodeKernelCalls(copy.callData).map(({ data, to }) => ({
+          data: data ?? "0x",
+          to
+        })),
+        chainId: null,
+        owners: 1,
+        proofLevels: 1
+      })
+    )
+    // Past the call gas a stop is signed with, at a change's most, and its
+    // transaction within the relayer's.
+    expect(copy.callGasLimit).toBeGreaterThan(
+      sliceWalletRelayLimits.signedGas.callGasLimit
+    )
+    expect(copy.callGasLimit).toBe(
+      sliceWalletRelayLimits.operation.callGasLimit
+    )
+    expect(copy.verificationGasLimit).toBe(387_000n)
+    expect(getSliceWalletRelayOperationBatchGas(copy)).toBeLessThanOrEqual(
+      sliceWalletRelayLimits.transactionGas
+    )
   })
 
   test("deploy the account, through the chain's Staker, where it has no code and the signer is one of its creation's owners", async () => {
@@ -319,6 +398,46 @@ describe("an account change's operations", () => {
     expect(pricey.skipped).toEqual([{ chainId: 8453, reason: "not_priced" }])
   })
 
+  test("leave out, before the prompt, an operation the relayer's transaction can't execute and one priced past its chain's envelope", async () => {
+    // A recovery swap that deploys the account: its creation and the swap
+    // take more gas than the relayer's transaction executes.
+    const swapped = target({ recovery: nextRecovery })
+    const deploying = prepareSliceWalletAccountChange({
+      chains: [
+        await stateOf(on(8453), swapped, 8453),
+        await stateOf(on(10, [], false), swapped, 10)
+      ],
+      creation: fullCreation,
+      previous: creation,
+      signer: credentialOf(first),
+      target: swapped
+    })
+    expect(deploying.skipped).toEqual([
+      { chainId: 10, reason: "too_many_calls" }
+    ])
+    expect(deploying.operations.map(({ chainId }) => chainId)).toEqual([8453])
+    // The same swap on Ethereum at 20 gwei: its price passes the chain's
+    // cost ceiling. The other chains' operations are still prepared.
+    const pricey = prepareSliceWalletAccountChange({
+      chains: [
+        await stateOf(on(8453), swapped, 8453),
+        await stateOf(on(1), swapped, 1, "20")
+      ],
+      creation: fullCreation,
+      previous: creation,
+      signer: credentialOf(first),
+      target: swapped
+    })
+    expect(pricey.skipped).toEqual([{ chainId: 1, reason: "not_priced" }])
+    expect(pricey.operations.map(({ chainId }) => chainId)).toEqual([8453])
+    // Every operation prepared is one the relayer admits.
+    for (const { chainId, userOperation } of [
+      ...deploying.operations,
+      ...pricey.operations
+    ])
+      expect(isWithinSliceWalletRelayBounds(chainId, userOperation)).toBe(true)
+  })
+
   test("uninstall the recovery method a change replaces, named by the settings it starts from", async () => {
     const swapped = target({ recovery: nextRecovery })
     const prepared = prepareSliceWalletAccountChange({
@@ -348,6 +467,43 @@ describe("an account change's operations", () => {
       "uninstall:weightedSigner",
       "installModule",
       ...markerNames
+    ])
+  })
+
+  test("go behind no more copies than a relay sends before one operation", async () => {
+    // A chain at the creation, on the copy track; phone, added by an
+    // earlier change, signs the next.
+    const behind = async (lacking: number) => {
+      const previous = target({
+        owners: [credentialOf(first), credentialOf(phone)],
+        version: lacking
+      })
+      const next = target({
+        owners: [
+          credentialOf(first),
+          credentialOf(phone),
+          credentialOf(tablet)
+        ],
+        version: lacking + 1
+      })
+      return prepareSliceWalletAccountChange({
+        chains: [await stateOf(on(8453), next, 8453)],
+        creation: fullCreation,
+        previous,
+        signer: credentialOf(phone),
+        target: next
+      })
+    }
+    const most = await behind(sliceWalletRelayLimits.copies)
+    expect(most.skipped).toEqual([])
+    expect(
+      splitKernelNonce(most.operations[0]?.userOperation.nonce ?? 0n)
+    ).toEqual({
+      key: sliceWalletChainRotationNonceKey,
+      sequence: BigInt(sliceWalletRelayLimits.copies)
+    })
+    expect((await behind(sliceWalletRelayLimits.copies + 1)).skipped).toEqual([
+      { chainId: 8453, reason: "signer_not_owner" }
     ])
   })
 
@@ -390,7 +546,10 @@ describe("an account change's operations", () => {
             }),
             verificationGasLimit: userOperation.verificationGasLimit
           },
-          deployment: chainId === 42_161 ? creationCall.factoryData : null,
+          deployment:
+            chainId === 42_161
+              ? { factoryData: creationCall.factoryData, guardians: 1 }
+              : null,
           quote: quoteOf(chainId, "0.01")
         })
       )
@@ -582,5 +741,61 @@ describe("one approval of a change", () => {
     expect(() => base.include(onBase.userOperation)).toThrow("AA25")
     // A chain's operation is that chain's alone.
     expect(() => on(10).include(onBase.userOperation)).toThrow("AA24")
+  })
+
+  test("validates only where both of an operation's proofs lead to the roots it names, as WeightedValidator does", async () => {
+    const prepared = prepareSliceWalletAccountChange({
+      chains: [await stateOf(on(8453), addPhone, 8453)],
+      creation: fullCreation,
+      previous: creation,
+      signer: credentialOf(first),
+      target: addPhone
+    })
+    const operations: SliceWalletAccountChangeProofed[] = [
+      { chainId: null, userOperation: prepared.copy },
+      ...prepared.operations
+    ]
+    const tree = getSliceWalletAccountChangeApproval({
+      installHash,
+      operations
+    })
+    const [, signed] = signSliceWalletAccountChange({
+      ...tree,
+      approval: signRootAccountChange(tree.challenge, coordinatesOf(first)),
+      operations
+    })
+    if (signed === undefined) throw new Error("Missing operation.")
+    const read = readSliceWalletRootOperationsSignature(
+      signed.userOperation.signature
+    )
+    if (read === null) throw new Error("Not one approval of several.")
+    const withProposal = (proposal: { proof: Hex[]; root: Hex }) => ({
+      ...signed.userOperation,
+      signature: encodeSliceWalletRootOperationsSignature({
+        approvals: read.approvals,
+        proof: read.proof,
+        proposal,
+        root: read.root
+      })
+    })
+    // Another proposals' root, and a proof from the operation's proposal
+    // hash that reaches none.
+    expect(() =>
+      on(8453).include(
+        withProposal({ proof: [], root: `0x${"ab".repeat(32)}` })
+      )
+    ).toThrow("AA24")
+    expect(() =>
+      on(8453).include(
+        withProposal({
+          proof: [`0x${"cd".repeat(32)}`],
+          root: read.proposal.root
+        })
+      )
+    ).toThrow("AA24")
+    expect(
+      on(8453).include(withProposal({ proof: [], root: read.proposal.root }))
+        .success
+    ).toBe(true)
   })
 })

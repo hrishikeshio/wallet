@@ -59,7 +59,10 @@ import {
   getSliceWalletRootOperationsRoot,
   readSliceWalletRootOperationsSignature
 } from "../../protocol/weightedOperations"
-import { getSliceWalletRootOperationApprovalHash } from "../../protocol/weightedRoot"
+import {
+  getSliceWalletRootOperationApprovalHash,
+  getSliceWalletRootProposalHash
+} from "../../protocol/weightedRoot"
 import { parseJsonRpcPayload } from "../../rpc/readPayload"
 import type { SliceWalletPublicClient } from "../../types/account"
 import type {
@@ -586,11 +589,27 @@ const createAccountModel = (account: Address, chainId: number) => {
       const several = readSliceWalletRootOperationsSignature(
         operation.signature
       )
+      // As WeightedValidator: each branch's proof leads from the
+      // operation's own hash, its final one and its proposal one, to the
+      // root it names, whatever the number of approvals.
+      const proposalLeaf = getSliceWalletRootProposalHash({
+        chainId,
+        installHash: rootRecord.installHash,
+        replayable: isKernelReplayableValidationMode(
+          decodeKernelNonce(operation.nonce).validationMode
+        ),
+        userOperation: operation,
+        validator: sliceWalletKernelAddresses.weightedValidator
+      })
       const valid =
         several === null
           ? ownersApproval(leaf, operation.signature)
           : getSliceWalletRootOperationsRoot({ leaf, proof: several.proof }) ===
               several.root.toLowerCase() &&
+            getSliceWalletRootOperationsRoot({
+              leaf: proposalLeaf,
+              proof: several.proposal.proof
+            }) === several.proposal.root.toLowerCase() &&
             ownersApproval(
               getSliceWalletRootOperationsApprovalHash({
                 root: several.root,

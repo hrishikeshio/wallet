@@ -1,7 +1,5 @@
-import { getAddress, type Hex, parseGwei } from "viem"
+import { getAddress, type Hex } from "viem"
 import { getUserOperationHash } from "viem/account-abstraction"
-import { estimateFeesPerGas } from "viem/actions"
-import { getAction } from "viem/utils"
 import {
   getSliceWalletAccountTargetMarkers,
   isSliceWalletAccountTargetOwner
@@ -11,7 +9,6 @@ import {
   buildSliceWalletAccountTargetCalls,
   getSliceWalletAccountTargetChangeCalls
 } from "../accountTargetCalls"
-import { assertSliceWalletExecutionSafety } from "../executionSafety"
 import { encodeKernelCalls } from "../kernel/execution"
 import {
   buildSliceWalletAccountTargetProof,
@@ -33,22 +30,24 @@ import {
 } from "../protocol/kernel"
 import {
   getSliceWalletAccountChangeCopyNonce,
-  sliceWalletChainRotationNonceKey,
   sliceWalletReplayableRotationNonceKey
 } from "../protocol/rotationNonce"
 import {
   encodeSliceWalletRootOperationsSignature,
   getSliceWalletRootOperationsApprovalHash,
+  getSliceWalletRootOperationsProofLevels,
   getSliceWalletRootOperationsTree
 } from "../protocol/weightedOperations"
 import {
   getSliceWalletRootOperationApprovalHash,
   getSliceWalletRootProposalHash
 } from "../protocol/weightedRoot"
-import { getSliceWalletRelayOperationSize } from "../relay/batch"
+import {
+  getSliceWalletRelayOperationBatchGas,
+  getSliceWalletRelayOperationSize
+} from "../relay/batch"
 import { getSliceWalletRelayCatchUpGas } from "../relay/cover"
 import { sliceWalletRelayLimits } from "../relay/limits"
-import type { SliceWalletPublicClient } from "../types/account"
 import type { SliceWalletAccountTargetCreation } from "../types/accountTarget"
 import type { SliceWalletRecoveryStopRequest } from "../types/recoveryStop"
 import type {
@@ -59,6 +58,7 @@ import type {
   SliceWalletAccountCreation,
   SliceWalletReplayableUserOperation
 } from "../types/rotation"
+import { getSliceWalletAccountChangeNonce } from "./accountChanges"
 import {
   getSliceWalletAccountChangeDummySignature,
   isWithinSliceWalletRelayBounds,
@@ -67,39 +67,13 @@ import {
 import { getSliceWalletAccountChangeGas } from "./estimate"
 
 /**
- * A chain's fees for an operation of an account change, with room for its
- * base fee to double before the operation lands. EntryPoint charges the fee
- * in force, so the room costs only prefund.
- */
-export const estimateSliceWalletRotationFees = async (
-  client: SliceWalletPublicClient
-) => {
-  const fees = await getAction(
-    client,
-    estimateFeesPerGas,
-    "estimateFeesPerGas"
-  )({ chain: client.chain })
-  const maxPriorityFeePerGas = fees.maxPriorityFeePerGas ?? parseGwei("0.1")
-  const maxFeePerGas = (fees.maxFeePerGas ?? parseGwei("1")) * 2n
-  return {
-    maxFeePerGas:
-      maxFeePerGas > maxPriorityFeePerGas ? maxFeePerGas : maxPriorityFeePerGas,
-    maxPriorityFeePerGas
-  }
-}
-
-const uncovered = (what: string): never => {
-  throw new Error(
-    `The account's state was read without ${what}: read it through getSliceWalletAccountTargetScope.`
-  )
-}
-
-/**
  * How many of the account's catch-up copies a chain lacks before the change
  * that sets `version`, where copies alone bring it up: its replayable
  * rotation key stands at the version it is marked with (every change it
- * took was a copy), below `version - 1`. Null for a chain that took any
- * change of its own, or is in line already: copies no longer line up there.
+ * took was a copy), below `version - 1`, by no more than a relay sends
+ * before one operation (`sliceWalletRelayLimits.copies`). Null for a chain
+ * that took any change of its own, is in line already or lacks more: copies
+ * don't bring it up.
  */
 const copiesBehind = ({
   state,
@@ -108,20 +82,22 @@ const copiesBehind = ({
   state: SliceWalletAccountChangeChain["state"]
   version: number
 }) => {
-  const copies =
-    state.nonces.get(sliceWalletReplayableRotationNonceKey) ??
-    uncovered("the replayable rotation key")
+  const copies = state.nonces.get(sliceWalletReplayableRotationNonceKey)
+  if (copies === undefined)
+    throw new Error(
+      "The account's state was read without the replayable rotation key: read it through getSliceWalletAccountTargetScope."
+    )
   const { version: marked } = getSliceWalletAccountTargetMarkers({
     state,
     targetHash: null
   })
   const lacking = BigInt(version - 1) - marked
-  return copies === marked && lacking > 0n ? Number(lacking) : null
+  return copies === marked &&
+    lacking > 0n &&
+    lacking <= BigInt(sliceWalletRelayLimits.copies)
+    ? Number(lacking)
+    : null
 }
-
-/** The levels of the deepest proof in a tree of `leaves` leaves. */
-const proofLevelsOf = (leaves: number) =>
-  leaves <= 1 ? 0 : Math.ceil(Math.log2(leaves))
 
 /**
  * Every operation of one account change, unsigned, signed later by one
@@ -142,25 +118,32 @@ const proofLevelsOf = (leaves: number) =>
  * - **The catch-up copy** (`copy`): the change itself, the same on every
  *   chain and charging nothing, for a chain brought up from its creation by
  *   copies alone: replayable, at the change's index in the account's copies
- *   (`getSliceWalletAccountChangeCopyNonce`), with the relay's zero-fee gas
- *   (`sliceWalletRelayLimits.signedGas`). Its calls
- *   (`buildSliceWalletAccountChangeCopyCalls`) start from `previous`: the
- *   stored target's settings, or the creation's for an account's first.
+ *   (`getSliceWalletAccountChangeCopyNonce`), its gas from its calls and the
+ *   previous settings' owners, its approval checked without the precompile
+ *   on any chain (`getSliceWalletAccountChangeGas`), and no
+ *   `preVerificationGas`. Its calls (`buildSliceWalletAccountChangeCopyCalls`)
+ *   start from `previous`: the stored target's settings, or the creation's
+ *   for an account's first.
  *
  * Where the signer is no owner of a chain's root as it stands (where the
  * account has no code, none of its creation's), and copies alone brought
  * the chain where it is, its operation is the change itself on top of the
  * copies it lacks, at the rotation key's sequence they leave: the relay
- * sends the chain's deployment and those copies first.
+ * sends the chain's deployment and those copies first, at most
+ * `sliceWalletRelayLimits.copies` of them.
  *
- * A chain is left out with its reason (`skipped`):
+ * A chain is left out with its reason (`skipped`), before anything is
+ * signed:
  * - `current`: it needs nothing;
  * - `signer_not_owner`: the signer is no owner there, and copies don't
- *   bring it up;
+ *   bring it up (it lacks more than a relay sends before one operation);
  * - `no_staker`: the account has no code there and the chain has no Slice
  *   Staker to deploy it through;
- * - `too_many_calls`: its calls don't fit one operation;
- * - `not_priced`: its quote prices no such operation.
+ * - `too_many_calls`: its calls don't fit one operation, in number or in
+ *   the gas the relayer's transaction executes it with
+ *   (`sliceWalletRelayLimits.transactionGas`);
+ * - `not_priced`: its quote prices no such operation, or the price takes it
+ *   past its chain's safety envelope.
  */
 export const prepareSliceWalletAccountChange = ({
   chains,
@@ -201,23 +184,28 @@ export const prepareSliceWalletAccountChange = ({
 } => {
   const account = getAddress(target.account)
   const [first] = chains
+  // Every chain's operation and the copy are leaves of the one tree.
+  const proofLevels = getSliceWalletRootOperationsProofLevels(chains.length + 1)
+  const copyCalls = buildSliceWalletAccountChangeCopyCalls({
+    chainId: first?.chainId ?? 8453,
+    ...(factoryVersion === undefined ? {} : { factoryVersion }),
+    next: target,
+    previous
+  })
   const copy: SliceWalletReplayableUserOperation = {
-    callData: encodeKernelCalls(
-      buildSliceWalletAccountChangeCopyCalls({
-        chainId: first?.chainId ?? 8453,
-        ...(factoryVersion === undefined ? {} : { factoryVersion }),
-        next: target,
-        previous
-      })
-    ),
-    callGasLimit: sliceWalletRelayLimits.signedGas.callGasLimit,
+    ...getSliceWalletAccountChangeGas({
+      calls: copyCalls,
+      chainId: null,
+      owners: previous.owners.length,
+      proofLevels
+    }),
+    callData: encodeKernelCalls(copyCalls),
     maxFeePerGas: 0n,
     maxPriorityFeePerGas: 0n,
     nonce: getSliceWalletAccountChangeCopyNonce(target.version),
-    preVerificationGas: sliceWalletRelayLimits.signedGas.preVerificationGas,
+    preVerificationGas: 0n,
     sender: account,
-    signature: "0x",
-    verificationGasLimit: sliceWalletRelayLimits.signedGas.verificationGasLimit
+    signature: "0x"
   }
   // The methods a chain may hold besides the target's: the previous
   // settings' and the creation's are always among them, so a change that
@@ -227,8 +215,6 @@ export const prepareSliceWalletAccountChange = ({
     ...(previous.recovery === null ? [] : [previous.recovery]),
     ...(creation.recovery === null ? [] : [creation.recovery])
   ]
-  // Every chain's operation and the copy are leaves of the one tree.
-  const proofLevels = proofLevelsOf(chains.length + 1)
   const operations: SliceWalletAccountChangeOperation[] = []
   const skipped: SliceWalletAccountChangeSkip[] = []
   for (const { chainId, quote, state } of chains) {
@@ -318,9 +304,6 @@ export const prepareSliceWalletAccountChange = ({
       skip("too_many_calls")
       continue
     }
-    const sequence =
-      state.nonces.get(sliceWalletChainRotationNonceKey) ??
-      uncovered("the chain-bound rotation key")
     const limits = getSliceWalletAccountChangeGas({
       calls,
       chainId,
@@ -338,13 +321,21 @@ export const prepareSliceWalletAccountChange = ({
           : previous.owners.length,
       proofLevels
     })
+    // Sent alone, the relayer's transaction executes it within its cap.
+    if (
+      getSliceWalletRelayOperationBatchGas(limits) >
+      sliceWalletRelayLimits.transactionGas
+    ) {
+      skip("too_many_calls")
+      continue
+    }
     const unsigned = {
       callData: encodeKernelCalls(calls),
       ...(deployment === null ? {} : deployment),
       // After the copies it lacks, each of which moves this key on once.
       nonce:
-        (sliceWalletChainRotationNonceKey << 64n) |
-        (sequence + BigInt(behind ?? 0)),
+        getSliceWalletAccountChangeNonce({ reference: state }) +
+        BigInt(behind ?? 0),
       sender: account
     }
     // It repays the catch-up the relayer sends before it: the copies it
@@ -366,7 +357,13 @@ export const prepareSliceWalletAccountChange = ({
               }),
               verificationGasLimit: limits.verificationGasLimit
             },
-            deployment: state.deployed ? null : creation.call.factoryData,
+            deployment: state.deployed
+              ? null
+              : {
+                  factoryData: creation.call.factoryData,
+                  guardians:
+                    creation.recovery?.recoveryGuardians.guardians.length ?? 0
+                },
             quote
           })
     const gas = priceSliceWalletAccountChangeOperation({
@@ -382,16 +379,13 @@ export const prepareSliceWalletAccountChange = ({
       continue
     }
     const userOperation = { ...unsigned, ...gas, signature: "0x" as const }
-    // A catch-up's charge may take it past its chain's envelope: it isn't
-    // priced there. Anything else past it is a bug.
-    if (
-      repaysGas > 0n &&
-      !isWithinSliceWalletRelayBounds(chainId, userOperation)
-    ) {
+    // Its price, a catch-up's charge in it, may take it past its chain's
+    // envelope (Ethereum's cost ceiling at a high base fee): it isn't priced
+    // there.
+    if (!isWithinSliceWalletRelayBounds(chainId, userOperation)) {
       skip("not_priced")
       continue
     }
-    assertSliceWalletExecutionSafety({ chainId, userOperation })
     operations.push({
       chainId,
       ...(repaysGas > 0n ? { repaysGas } : {}),

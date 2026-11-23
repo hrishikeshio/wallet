@@ -149,13 +149,29 @@ const callGasOf = (
 }
 
 /**
+ * What an account's creation costs within the validation of the operation
+ * that deploys it, or the relayer's deployment of it: Slice's Staker
+ * forwarding KernelFactory's deployment of the proxy and Kernel's install
+ * of the root, and of the recovery method it is created with, by its
+ * `guardians` (0 for none).
+ */
+export const getSliceWalletAccountCreationGas = (guardians: number) =>
+  sliceWalletAccountChangeGas.verificationGasLimit.deployment +
+  (guardians === 0
+    ? 0n
+    : budget.recoveryInstall +
+      budget.recoveryInstallPerGuardian * BigInt(guardians - 1))
+
+/**
  * An account change's gas limits on `chainId`, for its `calls` and the
  * number of owners the root holds there before it (`owners`), the levels of
  * its signature's proof (`proofLevels`, 0 for an approval of the operation
  * alone) and, for an operation that deploys the account, the guardians of
  * the recovery method it is created with (`deploys`: 0 for none): what each
  * call costs, by its kind (`sliceWalletAccountChangeGas`), within the
- * relay's cap on call gas, and what the creation costs in validation.
+ * relay's cap on call gas, and what the creation costs in validation. With
+ * `chainId` null, the gas of an operation replayable on every chain (a
+ * catch-up copy): its approval is checked without the precompile.
  */
 export const getSliceWalletAccountChangeGas = ({
   calls,
@@ -165,7 +181,7 @@ export const getSliceWalletAccountChangeGas = ({
   proofLevels = 0
 }: {
   calls: readonly Pick<SliceKernelCall, "data" | "to">[]
-  chainId: number
+  chainId: number | null
   deploys?: { guardians: number }
   owners: number
   proofLevels?: number
@@ -189,18 +205,16 @@ export const getSliceWalletAccountChangeGas = ({
     (total, call) => total + callGasOf(call, owners),
     budget.batch
   )
-  const { deployment, perProofLevel, precompile, solidity } =
+  const { perProofLevel, precompile, solidity } =
     sliceWalletAccountChangeGas.verificationGasLimit
   const creation =
     deploys === undefined
       ? 0n
-      : deployment +
-        (deploys.guardians === 0
-          ? 0n
-          : budget.recoveryInstall +
-            budget.recoveryInstallPerGuardian * BigInt(deploys.guardians - 1))
+      : getSliceWalletAccountCreationGas(deploys.guardians)
   const verificationGasLimit =
-    (isSliceWalletRip7212Available(chainId) ? precompile : solidity) +
+    (chainId !== null && isSliceWalletRip7212Available(chainId)
+      ? precompile
+      : solidity) +
     perProofLevel * BigInt(proofLevels) +
     creation
   // A creation with the most guardians measures under the relay's cap

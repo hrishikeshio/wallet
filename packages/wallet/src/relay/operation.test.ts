@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { encodeFunctionData } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { encodeKernelCalls } from "../kernel/execution"
+import { buildSliceWalletAccountChangeCopyCalls } from "../accountTargetCalls"
+import { decodeKernelCalls, encodeKernelCalls } from "../kernel/execution"
 import {
   getKernelPermissionNonceKey,
   getKernelReplayableRootNonceKey,
@@ -16,6 +17,7 @@ import {
   isSliceWalletRelayChangeNonce,
   isSliceWalletRelayCopyNonce
 } from "./changeOperation"
+import { sliceWalletRelayLimits } from "./limits"
 import {
   getSliceWalletRelayStoredCopies,
   parseSliceWalletRelayOperation,
@@ -30,6 +32,7 @@ import {
   changeOperation,
   copyOf,
   creation,
+  credentialOf,
   first,
   idOrigin,
   markersOf,
@@ -389,6 +392,148 @@ describe("a catch-up copy", () => {
         row: await firstRow()
       })
     ).toEqual({ refused: "target_mismatch" })
+  })
+
+  test("is signed with the call gas its calls take, a change's at most, and a stop with what Slice signs one with", async () => {
+    const row = await firstRow()
+    const copyAt = async (
+      gas: Pick<
+        ReturnType<typeof copyOf>,
+        "callGasLimit" | "verificationGasLimit"
+      >
+    ) => {
+      const [signed] = await signTogether({
+        by: first,
+        operations: [{ chainId: null, userOperation: { ...copyOf(1), ...gas } }]
+      })
+      if (signed === undefined) throw new Error("Unsigned.")
+      const operation = {
+        chainIds: [chainId],
+        signer: signerOf(first),
+        userOperation: signed.userOperation
+      }
+      return parseSliceWalletRelayOperation({
+        account,
+        idOrigin,
+        operation,
+        passkeys,
+        row
+      })
+    }
+    const { operation, signedGas } = sliceWalletRelayLimits
+    // A recovery of sixteen guardians takes a change's most call gas.
+    const widest = {
+      callGasLimit: operation.callGasLimit,
+      verificationGasLimit: 400_000n
+    }
+    expect(await copyAt(widest)).toMatchObject({
+      operation: { kind: "copy", version: 1 }
+    })
+    expect(
+      await copyAt({ ...widest, callGasLimit: operation.callGasLimit + 1n })
+    ).toEqual({ refused: "gas_above_cap" })
+    // No copy deploys: its verification gas stays within a stop's.
+    expect(
+      await copyAt({
+        callGasLimit: signedGas.callGasLimit,
+        verificationGasLimit: signedGas.verificationGasLimit + 1n
+      })
+    ).toEqual({ refused: "gas_above_cap" })
+    // Its transaction within the relayer's: 1,300,000, 800,000 and
+    // EntryPoint's 200,000 are past 2,000,000.
+    expect(
+      await copyAt({
+        callGasLimit: operation.callGasLimit,
+        verificationGasLimit: signedGas.verificationGasLimit
+      })
+    ).toEqual({ refused: "gas_above_cap" })
+    const stop = stopOperation(await signStop({ by: first }))
+    expect(
+      parseSliceWalletRelayOperation({
+        account,
+        idOrigin,
+        operation: {
+          ...stop,
+          userOperation: {
+            ...stop.userOperation,
+            callGasLimit: signedGas.callGasLimit + 1n
+          }
+        },
+        passkeys,
+        row: null
+      })
+    ).toEqual({ refused: "gas_above_cap" })
+  })
+
+  test("may make no change, where the target keeps the settings it starts from: the key's move and the markers alone", async () => {
+    // The creation's owners and recovery method again: a removal of a
+    // method only an index knew of changes nothing a copy carries.
+    const kept = {
+      ...targetAt(1),
+      owners: [credentialOf(first)],
+      recovery: creation.recovery
+    }
+    const unsigned = {
+      ...copyOf(1),
+      callData: encodeKernelCalls(
+        buildSliceWalletAccountChangeCopyCalls({
+          chainId,
+          next: kept,
+          previous: { owners: creation.owners, recovery: creation.recovery }
+        })
+      )
+    }
+    expect(decodeKernelCalls(unsigned.callData)).toHaveLength(3)
+    const [signed] = await signTogether({
+      by: first,
+      operations: [{ chainId: null, userOperation: unsigned }]
+    })
+    if (signed === undefined) throw new Error("Unsigned.")
+    const copy = {
+      chainIds: [chainId],
+      signer: signerOf(first),
+      userOperation: signed.userOperation
+    }
+    expect(
+      parseSliceWalletRelayOperation({
+        account,
+        idOrigin,
+        operation: copy,
+        passkeys,
+        row: storedRow(kept, copy)
+      })
+    ).toEqual({ operation: { ...copy, kind: "copy", version: 1 } })
+    // The key's move alone, without the markers, is still no copy.
+    const [bare] = await signTogether({
+      by: first,
+      operations: [
+        {
+          chainId: null,
+          userOperation: {
+            ...unsigned,
+            callData: encodeKernelCalls(
+              decodeKernelCalls(unsigned.callData)
+                .slice(0, 1)
+                .map(({ data, to, value }) => ({
+                  data: data ?? "0x",
+                  to,
+                  value: value ?? 0n
+                }))
+            )
+          }
+        }
+      ]
+    })
+    if (bare === undefined) throw new Error("Unsigned.")
+    expect(
+      parseSliceWalletRelayOperation({
+        account,
+        idOrigin,
+        operation: { ...copy, userOperation: bare.userOperation },
+        passkeys,
+        row: storedRow(kept, copy)
+      })
+    ).toEqual({ refused: "not_admitted" })
   })
 
   test("stored copies are read in the order of their versions, one each, whoever signed them", async () => {

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { keccak256, toHex } from "viem"
+import { buildSliceWalletAccountTargetMarkerCalls } from "../protocol/accountTargetMarkers"
 import {
   getKernelStakerFactoryArgs,
   resolveSliceWalletDeployment
@@ -10,6 +12,7 @@ import type {
   SliceWalletRelayOperation,
   SliceWalletRelayPlan
 } from "../types/relay"
+import { sliceWalletRelayLimits } from "./limits"
 import {
   getSliceWalletRelayOperationFor,
   listSliceWalletRelaySteps,
@@ -218,6 +221,91 @@ describe("a chain's own operation", () => {
         row: await rowAt(2)
       })
     ).toEqual({ reason: "not_above_version", status: "refused" })
+  })
+
+  test("goes behind the deployment and the copies a chain without code lacks, all the way to the stored target", async () => {
+    const row = await rowAt(3)
+    const copies = await copiesTo(3)
+    const chain = chainWith({ deployed: false })
+    // Second removes first after the two copies that add second and third:
+    // the account pays for all of it, on a chain Slice sponsors nothing on.
+    const removal: SliceWalletRelayOperation = {
+      ...(await changeOperation({
+        by: second,
+        userOperation: changeOf({
+          calls: [removeOwnerOf(first), ...markersOf(targetAt(3))],
+          sequence: 2n
+        })
+      })),
+      kind: "change"
+    }
+    expect(
+      stepsOf(
+        await planOn({
+          chain,
+          copies,
+          operation: removal,
+          row,
+          sponsored: false
+        })
+      )
+    ).toEqual(["deploy", "copy 1", "copy 2", "change"])
+    // A change that leaves the fresh account short of the stored target.
+    const short: SliceWalletRelayOperation = {
+      ...(await changeOperation({
+        by: second,
+        userOperation: changeOf({
+          calls: [addOwnerOf(third), ...markersOf(targetAt(2))],
+          sequence: 1n
+        })
+      })),
+      kind: "change"
+    }
+    expect(
+      await planOn({ chain, copies, operation: short, row, sponsored: false })
+    ).toEqual({ reason: "behind", status: "refused" })
+  })
+
+  test("goes behind no more copies than a plan sends, each a step a status read names", async () => {
+    const row = await rowAt(1)
+    const [stored] = await copiesTo(1)
+    if (stored === undefined) throw new Error("No copy.")
+    const { copies: most, statusSteps } = sliceWalletRelayLimits
+    // A copy at every version the gap needs; the plan reads their versions.
+    const copies = Array.from({ length: most + 1 }, (_, index) => ({
+      ...stored,
+      version: index + 1
+    }))
+    const behind = async (gap: number): Promise<SliceWalletRelayOperation> => ({
+      ...(await changeOperation({
+        by: first,
+        userOperation: changeOf({
+          calls: [
+            addOwnerOf(second),
+            ...buildSliceWalletAccountTargetMarkerCalls({
+              account,
+              targetHash: keccak256(toHex(gap)),
+              version: gap + 1
+            })
+          ],
+          sequence: BigInt(gap)
+        })
+      })),
+      kind: "change"
+    })
+    const chain = chainWith()
+    const planned = stepsOf(
+      await planOn({ chain, copies, operation: await behind(most), row })
+    )
+    expect(planned).toEqual([
+      ...copies.slice(0, most).map(({ version }) => `copy ${version}`),
+      "change"
+    ])
+    // With the deployment, the most steps a chain's plan sends.
+    expect(statusSteps).toBe(most + 2)
+    expect(
+      await planOn({ chain, copies, operation: await behind(most + 1), row })
+    ).toEqual({ reason: "nonce_mismatch", status: "refused" })
   })
 
   test("deploys the account itself where it has no code, and nowhere else", async () => {

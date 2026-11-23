@@ -1,6 +1,12 @@
 import { sliceWalletRecoveryStopLimits } from "../recoveryStopLimits"
 
 /**
+ * The catch-up copies one chain's plan sends at most: before a chain's own
+ * operation, or alone where Slice sponsors the chain.
+ */
+const copies = 16
+
+/**
  * Every bound of the Slice relayer's own transactions. A relay request, an
  * operation it carries and each transaction sent for it stay within these,
  * whatever the account went through.
@@ -26,11 +32,13 @@ export const sliceWalletRelayLimits = {
   /** The chains one request names. */
   chains: 8,
   /**
-   * The catch-up copies one chain's plan sends at most. A chain with the
-   * account's code that lacks more takes the rest from the next request;
-   * one without it is deployed only with every copy it lacks.
+   * The catch-up copies one chain's plan sends at most. Where Slice
+   * sponsors the chain, one with the account's code that lacks more takes
+   * the rest from the next request, and one without it is deployed only
+   * with every copy it lacks; a chain's own operation goes behind no more
+   * than these, and a chain that lacks more takes none.
    */
-  copies: 16,
+  copies,
   /**
    * A deployment is sent with its simulated gas and this much room, and any
    * transaction with the gas a chain takes for its data and this much room.
@@ -107,12 +115,16 @@ export const sliceWalletRelayLimits = {
   /** Bytes of the JSON body accepted by both relay entrypoints. */
   requestBodyBytes: 98_304,
   /** Bytes of a status read's JSON body: `chains` reads of `statusSteps` ids. */
-  statusBodyBytes: 8_192,
-  /** The step ids a status read names on one chain. */
-  statusSteps: 7,
+  statusBodyBytes: 12_288,
   /**
-   * What a zero-fee operation is signed with: the same limits on every
-   * chain, so it needs no estimate and no chain to be reachable when it is
+   * The step ids a status read names on one chain: the most a plan sends
+   * there, a deployment, `copies` and an operation.
+   */
+  statusSteps: copies + 2,
+  /**
+   * What a one-prompt stop is signed with, and the verification gas a
+   * catch-up copy is signed with at most: the same limits on every chain,
+   * so a stop needs no estimate and no chain to be reachable when it is
    * signed. Its fees are 0.
    */
   signedGas: {

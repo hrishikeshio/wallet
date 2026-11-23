@@ -68,6 +68,7 @@ export type {
 export {
   encodeSliceWalletRootOperationsSignature,
   getSliceWalletRootOperationsApprovalHash,
+  getSliceWalletRootOperationsProofLevels,
   getSliceWalletRootOperationsRoot,
   getSliceWalletRootOperationsTree,
   readSliceWalletRootOperationsSignature
@@ -111,7 +112,8 @@ export {
 export {
   chargesSliceWalletRelayL1Gas,
   readSliceWalletRelayDataFee,
-  readSliceWalletRelayDataFeePerByte
+  readSliceWalletRelayDataFeePerByte,
+  readSliceWalletRelayDataFees
 } from "./relay/dataFee"
 export {
   dryRunSliceWalletRelayBatch,
@@ -150,8 +152,7 @@ export {
 } from "./relay/quote"
 export {
   getSliceWalletRelayCreation,
-  getSliceWalletRelayScope,
-  holdsSliceWalletRelayTarget
+  getSliceWalletRelayScope
 } from "./relay/scope"
 export {
   showsSliceWalletRelayEffect,
