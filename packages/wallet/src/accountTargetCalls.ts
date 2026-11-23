@@ -296,7 +296,7 @@ export const buildSliceWalletAccountTargetCalls = ({
    * Requests to end on this chain, from the account's stored stops
    * (`getSliceWalletRecoveryStopRequests`). The caller names only those of
    * an entry it verified whose signer is an owner on this chain, read from
-   * this chain (`isSliceWalletAccountTargetOwner`). An entry's signature
+   * this chain (`hasSliceWalletAccountTargetAuthority`). An entry's signature
    * shows that the key written in it signed it, not whose key that is, and
    * the passkey that sends these calls signs them itself: a request named
    * on an entry's signature alone lets whoever stores the entries have that

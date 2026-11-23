@@ -536,13 +536,16 @@ is what `readSliceWalletAccountState` must cover.
 says whether a passkey applies a row to a chain: the proof verifies,
 Kernel's install-nonce floor is 0, the chain's version marker is not above
 the row's (nor at it with another target), the row's signer is an owner
-there under the install hash it signed under, and so is the acting passkey
-(`isSliceWalletAccountTargetOwner`). It answers `{ apply: true, marked }`,
-or `proof_invalid`, `floor_raised`, `not_above_version` (with `inLine`),
-`signer_without_authority` or `acting_without_authority`. The markers never
-say a chain is in line: `holdsSliceWalletAccountTarget` does, from the
-chain's state (its root holds exactly the target's owners, and the target's
-recovery method and no other one named).
+there whose weight alone reaches the threshold, under the install hash it
+signed under, and so is the acting passkey
+(`hasSliceWalletAccountTargetAuthority`; `isSliceWalletAccountTargetOwner`
+says only whether the root holds the passkey). It answers
+`{ apply: true, marked }`, or `proof_invalid`, `floor_raised`,
+`not_above_version` (with `inLine`), `signer_without_authority` or
+`acting_without_authority`. The markers never say a chain is in line:
+`holdsSliceWalletAccountTarget` does, from the chain's state (its root holds
+exactly the target's owners, and the target's recovery method and no other
+one named).
 
 **What a client builds.** `buildSliceWalletAccountTargetCalls` builds, only
 where the chain differs and in this order: each stop's cancel and burns, each
@@ -591,8 +594,9 @@ two forms, told apart by its shape (`parseSliceWalletRecoveryStopEntry`):
   sends a one-prompt stop's own bytes leaves it to the chain, which
   validates the signature against its owners; a passkey that takes an
   entry's burns into an operation of its own signs them itself, so it takes
-  them only where the entry's signer is an owner of the chain it acts on,
-  under the install hash it signed under (`isSliceWalletAccountTargetOwner`).
+  them only where the entry's signer is an owner of the chain it acts on
+  whose weight alone reaches the threshold, under the install hash it signed
+  under (`hasSliceWalletAccountTargetAuthority`).
 - `hashSliceWalletRecoveryStopEntry` names an entry: the operation's hash
   with its signer's credential, so two owners' entries of one stop are each
   their own.

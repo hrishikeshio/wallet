@@ -1,7 +1,7 @@
 import { type Address, isAddressEqual } from "viem"
 import {
   getSliceWalletAccountTargetMarkers,
-  isSliceWalletAccountTargetOwner
+  hasSliceWalletAccountTargetAuthority
 } from "../accountTarget"
 import { parseSliceWalletAccountTarget } from "../protocol/accountTarget"
 import { readSliceWalletAccountTargetMarkers } from "../protocol/accountTargetMarkers"
@@ -216,7 +216,7 @@ export const planSliceWalletRelay = ({
     // the simulation says whether it is.
     if (
       gap === 0n &&
-      !isSliceWalletAccountTargetOwner({
+      !hasSliceWalletAccountTargetAuthority({
         creation: targetReadingOf(creation).creation,
         credential: change.signer,
         installHash: change.signer.installHash,

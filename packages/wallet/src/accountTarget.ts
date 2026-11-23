@@ -241,34 +241,47 @@ export const getSliceWalletAccountTargetRoot = ({
   }
 }
 
+/** A passkey asked about on one chain's root, and the install it signed under. */
+type OwnerQuestion = {
+  creation: SliceWalletAccountTargetCreation | undefined
+  credential: SliceWalletRegisteredRootCredential
+  installHash?: Hex
+  state: SliceWalletAccountStateWithoutDigest
+}
+
 /**
- * Whether `credential` is an owner of the root the chain holds
- * (`getSliceWalletAccountTargetRoot`) whose weight alone reaches the
- * threshold, and, with `installHash`, under that install: only then does
- * its approval signed under it count there. Every owner holds weight 1, so
- * a deployed root's threshold must be 1; a creation's is. The state must
- * name the passkey (`getSliceWalletAccountTargetScope`).
+ * Whether the root the chain holds (`getSliceWalletAccountTargetRoot`)
+ * holds `credential` as an owner, with its weight, and, with
+ * `installHash`, under that install: the passkey is on the account there,
+ * whatever the threshold. Whether its approval counts there alone is
+ * `hasSliceWalletAccountTargetAuthority`'s to say. The state must name the
+ * passkey (`getSliceWalletAccountTargetScope`).
  */
 export const isSliceWalletAccountTargetOwner = ({
   creation,
   credential,
   installHash,
   state
-}: {
-  creation: SliceWalletAccountTargetCreation | undefined
-  credential: SliceWalletRegisteredRootCredential
-  installHash?: Hex
-  state: SliceWalletAccountStateWithoutDigest
-}) => {
+}: OwnerQuestion) => {
   const root = getSliceWalletAccountTargetRoot({ creation, state })
   if (root === null) return false
   return (
-    (!state.deployed || state.root.threshold <= 1) &&
     root.owners.includes(ownerIdOf(credential)) &&
     (installHash === undefined ||
       root.installHash.toLowerCase() === installHash.toLowerCase())
   )
 }
+
+/**
+ * Whether `credential` is an owner of the root the chain holds whose weight
+ * alone reaches the threshold (`isSliceWalletAccountTargetOwner`), and,
+ * with `installHash`, under that install: only then does its approval
+ * signed under it count there. Every owner holds weight 1, so a deployed
+ * root's threshold must be 1; a creation's is.
+ */
+export const hasSliceWalletAccountTargetAuthority = (question: OwnerQuestion) =>
+  (!question.state.deployed || question.state.root.threshold <= 1) &&
+  isSliceWalletAccountTargetOwner(question)
 
 /** Whether a chain holds a recovery method: Slice's two policies and signer. */
 export const holdsSliceWalletRecoveryMethod = (
@@ -397,9 +410,10 @@ export const holdsSliceWalletAccountTarget = ({
  *    all be applied yet (`holdsSliceWalletAccountTarget`): the missing
  *    steps are then sent with no markers (`marked`), since setting them
  *    again would revert the batch;
- * 3. `signer`, when given, is an owner of the chain's root under the
- *    install hash it signed under (`isSliceWalletAccountTargetOwner`);
- * 4. `acting` is an owner there.
+ * 3. `signer`, when given, is an owner of the chain's root whose weight
+ *    alone reaches the threshold, under the install hash it signed under
+ *    (`hasSliceWalletAccountTargetAuthority`);
+ * 4. so is `acting`.
  *
  * A passkey that writes a new target asks this of each chain with no
  * `signer`: it is the signer.
@@ -452,7 +466,7 @@ export const resolveSliceWalletAccountTargetOnChain = ({
     return { apply: false, inLine: true, reason: "not_above_version" }
   if (
     signer !== undefined &&
-    !isSliceWalletAccountTargetOwner({
+    !hasSliceWalletAccountTargetAuthority({
       creation,
       credential: signer,
       installHash: signer.installHash,
@@ -460,7 +474,13 @@ export const resolveSliceWalletAccountTargetOnChain = ({
     })
   )
     return { apply: false, reason: "signer_without_authority" }
-  if (!isSliceWalletAccountTargetOwner({ creation, credential: acting, state }))
+  if (
+    !hasSliceWalletAccountTargetAuthority({
+      creation,
+      credential: acting,
+      state
+    })
+  )
     return { apply: false, reason: "acting_without_authority" }
   return { apply: true, marked }
 }

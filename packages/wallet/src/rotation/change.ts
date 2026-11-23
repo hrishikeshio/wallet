@@ -2,7 +2,7 @@ import { getAddress, type Hex } from "viem"
 import { getUserOperationHash } from "viem/account-abstraction"
 import {
   getSliceWalletAccountTargetMarkers,
-  isSliceWalletAccountTargetOwner
+  hasSliceWalletAccountTargetAuthority
 } from "../accountTarget"
 import {
   buildSliceWalletAccountChangeCopyCalls,
@@ -118,9 +118,10 @@ const copiesBehind = ({
  * - **The catch-up copy** (`copy`): the change itself, the same on every
  *   chain and charging nothing, for a chain brought up from its creation by
  *   copies alone: replayable, at the change's index in the account's copies
- *   (`getSliceWalletAccountChangeCopyNonce`), its gas from its calls and the
- *   previous settings' owners, its approval checked without the precompile
- *   on any chain (`getSliceWalletAccountChangeGas`), and no
+ *   (`getSliceWalletAccountChangeCopyNonce`), its gas from its calls,
+ *   however many it makes, and the previous settings' owners, its approval
+ *   checked without the precompile on any chain
+ *   (`getSliceWalletAccountChangeGas`), and no
  *   `preVerificationGas`. Its calls (`buildSliceWalletAccountChangeCopyCalls`)
  *   start from `previous`: the stored target's settings, or the creation's
  *   for an account's first.
@@ -229,7 +230,7 @@ export const prepareSliceWalletAccountChange = ({
           factoryData: creation.call.factoryData,
           ...(factoryVersion === undefined ? {} : { factoryVersion })
         })
-    const owner = isSliceWalletAccountTargetOwner({
+    const owner = hasSliceWalletAccountTargetAuthority({
       creation,
       credential: signer,
       state

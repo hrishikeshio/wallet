@@ -4,6 +4,7 @@ export {
   getSliceWalletAccountTargetRoot,
   getSliceWalletAccountTargetScope,
   getSliceWalletAccountTargetSettings,
+  hasSliceWalletAccountTargetAuthority,
   holdsSliceWalletAccountTarget,
   isSliceWalletAccountTargetOwner,
   resolveSliceWalletAccountTargetAction,

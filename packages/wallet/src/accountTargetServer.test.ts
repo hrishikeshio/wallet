@@ -24,7 +24,7 @@ import {
   getSliceWalletAccountTargetMarkers,
   getSliceWalletAccountTargetScope,
   hashSliceWalletAccountTarget,
-  isSliceWalletAccountTargetOwner,
+  hasSliceWalletAccountTargetAuthority,
   parseSliceWalletAccountTarget,
   parseSliceWalletAccountTargetProof,
   readSliceWalletAccountState,
@@ -232,7 +232,7 @@ describe("bringing a chain to the target from the server entry", () => {
       version: 1
     })
     expect(
-      isSliceWalletAccountTargetOwner({
+      hasSliceWalletAccountTargetAuthority({
         creation: undefined,
         credential: owner,
         installHash,

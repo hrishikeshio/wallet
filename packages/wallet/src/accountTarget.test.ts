@@ -12,6 +12,7 @@ import {
   getSliceWalletAccountTargetRoot,
   getSliceWalletAccountTargetScope,
   getSliceWalletAccountTargetSettings,
+  hasSliceWalletAccountTargetAuthority,
   holdsSliceWalletAccountTarget,
   isSliceWalletAccountTargetBehindChain,
   isSliceWalletAccountTargetOwner,
@@ -461,13 +462,17 @@ describe("the root a chain holds", () => {
     expect(
       getSliceWalletAccountTargetRoot({ creation, state: elsewhere })
     ).toBeNull()
-    expect(
-      isSliceWalletAccountTargetOwner({
-        creation,
-        credential: credentialOf(first),
-        state: elsewhere
-      })
-    ).toBe(false)
+    for (const predicate of [
+      isSliceWalletAccountTargetOwner,
+      hasSliceWalletAccountTargetAuthority
+    ])
+      expect(
+        predicate({
+          creation,
+          credential: credentialOf(first),
+          state: elsewhere
+        })
+      ).toBe(false)
   })
 
   test("counts an owner under the install hash it signed under, never a removed one", async () => {
@@ -488,30 +493,39 @@ describe("the root a chain holds", () => {
     expect(await owner(phone, `0x${"c1".repeat(32)}`)).toBe(false)
     expect(chain.execute([removeOwnerCall(phone)])).toBe(true)
     expect(await owner(phone)).toBe(false)
-    // Where one approval no longer reaches the root's threshold, no owner
-    // signs alone.
+    // Where one approval no longer reaches the root's threshold, the owner
+    // is still on the account there, but signs nothing alone.
     const shared = (await stateFor(chain, of)).state
+    const question = {
+      creation,
+      credential: credentialOf(first),
+      installHash,
+      state: { ...shared, root: { ...shared.root, threshold: 2 } }
+    }
+    expect(isSliceWalletAccountTargetOwner(question)).toBe(true)
+    expect(hasSliceWalletAccountTargetAuthority(question)).toBe(false)
     expect(
-      isSliceWalletAccountTargetOwner({
-        creation,
-        credential: credentialOf(first),
-        state: { ...shared, root: { ...shared.root, threshold: 2 } }
-      })
-    ).toBe(false)
-    // Where the account has no code, the creation's owners alone.
+      hasSliceWalletAccountTargetAuthority({ ...question, state: shared })
+    ).toBe(true)
+    // Where the account has no code, the creation's owners alone, each
+    // with the creation's threshold of 1.
     const empty = (await stateFor(chainWith([], false), of)).state
     for (const [passkey, expected] of [
       [first, true],
       [phone, false]
     ] as const)
-      expect(
-        isSliceWalletAccountTargetOwner({
-          creation,
-          credential: credentialOf(passkey),
-          installHash,
-          state: empty
-        })
-      ).toBe(expected)
+      for (const predicate of [
+        isSliceWalletAccountTargetOwner,
+        hasSliceWalletAccountTargetAuthority
+      ])
+        expect(
+          predicate({
+            creation,
+            credential: credentialOf(passkey),
+            installHash,
+            state: empty
+          })
+        ).toBe(expected)
   })
 })
 
@@ -641,6 +655,28 @@ describe("whether a passkey applies a target to a chain", () => {
         ).state
       })
     ).toEqual({ apply: false, reason: "acting_without_authority" })
+  })
+
+  test("refuses where no owner's approval reaches the root's threshold alone", async () => {
+    const row = await rowOf(added)
+    const { state } = await stateFor(chainWith(), added)
+    const shared = { ...state, root: { ...state.root, threshold: 2 } }
+    const action = (signed: boolean) =>
+      resolveSliceWalletAccountTargetOnChain({
+        acting: credentialOf(first),
+        creation,
+        ...(signed ? { signer: row.proof.signer } : {}),
+        state: shared,
+        target: added
+      })
+    expect(action(true)).toEqual({
+      apply: false,
+      reason: "signer_without_authority"
+    })
+    expect(action(false)).toEqual({
+      apply: false,
+      reason: "acting_without_authority"
+    })
   })
 
   test("refuses a row whose proof is not its target's", async () => {
@@ -860,6 +896,30 @@ describe("the removed passkeys the next target lists", () => {
         removed
       })
     ).toEqual({ removed: [] })
+  })
+
+  test("keep an entry a chain's root holds, whatever its threshold", async () => {
+    const removed = [entry(phone, 2)]
+    const [held] = await statesOf(
+      [{ chain: chainWith([phone]), chainId: 1 }],
+      removed
+    )
+    if (held?.state == null || !held.state.deployed)
+      throw new Error("The chain wasn't read.")
+    expect(
+      selectSliceWalletAccountTargetRemoved({
+        chains: [
+          {
+            ...held,
+            state: {
+              ...held.state,
+              root: { ...held.state.root, threshold: 2 }
+            }
+          }
+        ],
+        removed
+      })
+    ).toEqual({ removed })
   })
 
   test("keep every entry a chain without the account, or one not read, holds back", async () => {

@@ -10,7 +10,7 @@ import {
   size
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
-import { isSliceWalletAccountTargetOwner } from "./accountTarget"
+import { hasSliceWalletAccountTargetAuthority } from "./accountTarget"
 import { decodeKernelCalls, encodeKernelCalls } from "./kernel/execution"
 import {
   parseSliceWalletAccountTargetProof,
@@ -704,8 +704,8 @@ export const verifySliceWalletRecoveryStopEntry = ({
  *    nonce key, and the request takes a stop at the key's next sequence. At
  *    a later sequence the bytes ran there, or cannot;
  * 4. `signer_without_authority` unless the signer is an owner of the
- *    chain's root under the install hash it signed under
- *    (`isSliceWalletAccountTargetOwner`);
+ *    chain's root whose weight alone reaches the threshold, under the
+ *    install hash it signed under (`hasSliceWalletAccountTargetAuthority`);
  * 5. `send`.
  *
  * `state` must cover the stop's own key, the request's key and the
@@ -732,7 +732,7 @@ export const resolveSliceWalletRecoveryStopAction = ({
   if (sequence === 0n && requestStands >= 2n) return "ended"
   if (stands > sequence) return "spent"
   if (stands < sequence) return "earlier_stop_missing"
-  return isSliceWalletAccountTargetOwner({
+  return hasSliceWalletAccountTargetAuthority({
     creation: undefined,
     credential: signer,
     installHash: signer.installHash,
