@@ -16,6 +16,7 @@ import { getWalletPermissionId } from "../protocol/policy"
 import type {
   SliceWalletBridgeChallenge,
   SliceWalletBridgeEndResponse,
+  SliceWalletBridgeError,
   SliceWalletBridgeGrantProofResponse,
   SliceWalletBridgeRecord,
   SliceWalletBridgeRegistrationProofResponse,
@@ -665,10 +666,8 @@ export const parseSliceWalletCeremonyRootSignRequest = (
   const managementOffer = (() => {
     if (input.managementOffer === undefined) return undefined
     const offer = record(input.managementOffer, "Root management offer")
-    assertKeys(offer, ["permissionId"])
-    return {
-      permissionId: hexValue(offer.permissionId, "Offered permission id", 4)
-    }
+    assertKeys(offer, ["signerId"])
+    return { signerId: addressValue(offer.signerId, "Offered signer id") }
   })()
   const grantRevocationProofs = (() => {
     if (input.grantRevocationProofs === undefined) return undefined
@@ -917,6 +916,22 @@ export const parseSliceWalletBridgeRecord = (
   }
 }
 
+/** The frame's error answer to a bridge request, `label` naming the request's. */
+const parseBridgeError = (
+  input: ReturnType<typeof record>,
+  label: string
+): SliceWalletBridgeError => {
+  assertKeys(input, ["error", "type", "version"])
+  if (input.type !== "slice-wallet:bridge-error" || input.version !== 1) {
+    throw new Error(`${label} is invalid.`)
+  }
+  return {
+    error: stringValue(input.error, label),
+    type: "slice-wallet:bridge-error",
+    version: 1
+  }
+}
+
 /**
  * The frame's answer to a review's new end for its key
  * (`slice-wallet:bridge-set-end`): the key's record under that end, as
@@ -929,15 +944,7 @@ export const parseSliceWalletBridgeEndResponse = (
   const input = record(value, "Signer end response")
   if (input.type === "slice-wallet:bridge-record")
     return parseSliceWalletBridgeRecord(value, challenge)
-  assertKeys(input, ["error", "type", "version"])
-  if (input.type !== "slice-wallet:bridge-error" || input.version !== 1) {
-    throw new Error("Signer end error is invalid.")
-  }
-  return {
-    error: stringValue(input.error, "Signer end error"),
-    type: "slice-wallet:bridge-error",
-    version: 1
-  }
+  return parseBridgeError(input, "Signer end error")
 }
 
 export const parseSliceWalletBridgeGrantProofResponse = (
@@ -953,15 +960,7 @@ export const parseSliceWalletBridgeGrantProofResponse = (
       version: 1
     }
   }
-  assertKeys(input, ["error", "type", "version"])
-  if (input.type !== "slice-wallet:bridge-error" || input.version !== 1) {
-    throw new Error("Signer grant-proof error is invalid.")
-  }
-  return {
-    error: stringValue(input.error, "Signer grant-proof error"),
-    type: "slice-wallet:bridge-error",
-    version: 1
-  }
+  return parseBridgeError(input, "Signer grant-proof error")
 }
 
 export const parseSliceWalletBridgeRegistrationProofResponse = (
@@ -979,15 +978,7 @@ export const parseSliceWalletBridgeRegistrationProofResponse = (
       version: 1
     }
   }
-  assertKeys(input, ["error", "type", "version"])
-  if (input.type !== "slice-wallet:bridge-error" || input.version !== 1) {
-    throw new Error("Signer registration-proof error is invalid.")
-  }
-  return {
-    error: stringValue(input.error, "Signer registration-proof error"),
-    type: "slice-wallet:bridge-error",
-    version: 1
-  }
+  return parseBridgeError(input, "Signer registration-proof error")
 }
 
 /** The frame's answer to `getCheckoutKey`: the key's session and API row, or null. */

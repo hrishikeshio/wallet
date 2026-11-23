@@ -221,9 +221,7 @@ export const createSliceWalletCeremonyRootSigner =
           : { grantRevocationProofs }),
         ...(managementOffer === null
           ? {}
-          : {
-              managementOffer: { permissionId: managementOffer.permissionId }
-            }),
+          : { managementOffer: { signerId: managementOffer.signerId } }),
         nonce,
         request,
         type: "slice-wallet:root-sign-request",

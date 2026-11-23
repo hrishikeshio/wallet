@@ -1087,7 +1087,7 @@ describe("root signer with a warm dialog", () => {
         parseSliceWalletCeremonyRootSignRequest(
           warm.received[1] as SliceWalletProtocolValue
         ).managementOffer
-      ).toEqual({ permissionId: offered.permissionId })
+      ).toEqual({ signerId: offered.signerId })
     } finally {
       warm.cache.destroy()
       warm.ports.port1.close()
@@ -1130,6 +1130,15 @@ describe("root signer with a warm dialog", () => {
       expect(
         readSliceWalletManagementOfferAuthorization(error)?.session.expiresAt
       ).toBe(offered.policy.validAfter + 90 * 86_400)
+      // The move gave the key another permission id; the offer names it by
+      // its signer id, which a request retried after the move still names.
+      expect(moved.permissionId).not.toBe(offered.permissionId)
+      expect(moved.signerId).toBe(offered.signerId)
+      expect(
+        parseSliceWalletCeremonyRootSignRequest(
+          warm.received[1] as SliceWalletProtocolValue
+        ).managementOffer
+      ).toEqual({ signerId: moved.signerId })
     } finally {
       warm.cache.destroy()
       warm.ports.port1.close()

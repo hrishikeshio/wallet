@@ -317,14 +317,15 @@ export type SliceWalletCeremonyRootSignRequest = {
   grantRevocationProofs?: readonly SliceWalletGrantRevocationProof[]
   /**
    * For an operation of a Slice app's store calls: the store-management key
-   * the app's signer frame holds pending, by its permission id. Slice ID
-   * reads the key from the frame itself and may offer to enable it with the
-   * same approval, for as long as the person chooses, replying with the
-   * key's authorization instead of a signature. Where the person chose
-   * another end than the key's, Slice ID moves it in the frame first, which
-   * changes the key's permission id.
+   * the app's signer frame holds pending, by its signer id. Slice ID reads
+   * the key from the frame itself and may offer to enable it with the same
+   * approval, for as long as the person chooses, replying with the key's
+   * authorization instead of a signature. Where the person chose another
+   * end than the key's, Slice ID moves it in the frame first, which changes
+   * the key's permission id but not its signer id: a request retried after
+   * the move offers the same key.
    */
-  managementOffer?: { permissionId: Hex }
+  managementOffer?: { signerId: Address }
   nonce: Hex
   request: SliceWalletRootSignatureRequest
   surface?: "checkout_frame"

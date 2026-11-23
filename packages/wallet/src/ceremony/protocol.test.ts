@@ -677,11 +677,12 @@ describe("wallet ceremony protocol parser", () => {
     ).toThrow("unknown field")
   })
 
-  it("takes a store-management offer on an app's operation alone, by its four-byte permission id", () => {
+  it("takes a store-management offer on an app's operation alone, by its key's signer id", () => {
+    const signerId = "0x00000000000000000000000000000000000000a1"
     const request = {
       account,
       chainId: 8453,
-      managementOffer: { permissionId: "0xa1b2c3d4" },
+      managementOffer: { signerId },
       nonce,
       request: {
         purpose: "user_operation",
@@ -702,7 +703,7 @@ describe("wallet ceremony protocol parser", () => {
 
     expect(
       parseSliceWalletCeremonyRootSignRequest(request).managementOffer
-    ).toEqual({ permissionId: "0xa1b2c3d4" })
+    ).toEqual({ signerId })
     expect(() =>
       parseSliceWalletCeremonyRootSignRequest({
         ...request,
@@ -712,13 +713,13 @@ describe("wallet ceremony protocol parser", () => {
     expect(() =>
       parseSliceWalletCeremonyRootSignRequest({
         ...request,
-        managementOffer: { permissionId: "0xa1b2" }
+        managementOffer: { signerId: "0xa1b2c3d4" }
       })
-    ).toThrow()
+    ).toThrow("Offered signer id must be an address.")
     expect(() =>
       parseSliceWalletCeremonyRootSignRequest({
         ...request,
-        managementOffer: { permissionId: "0xa1b2c3d4", policy: "0x" }
+        managementOffer: { signerId, permissionId: "0xa1b2c3d4" }
       })
     ).toThrow("unknown field")
   })

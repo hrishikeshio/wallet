@@ -557,6 +557,30 @@ describe("registry-outage account identity", () => {
     ).toThrow("does not match local metadata")
   })
 
+  test("rejects an owner whose weight alone doesn't reach the root's threshold", async () => {
+    const credential = await createCredential()
+    const held = createRootChain({
+      account: credential.accountAddress,
+      state: {
+        deployed: true,
+        owners: [credential.publicKey, alternateRootPublicKey],
+        threshold: 2
+      }
+    })
+    const root = await readSliceWalletCredentialOwnership({
+      account: credential.accountAddress,
+      chainId: base.id,
+      client: held.client,
+      credential
+    })
+    // An owner, but one approval of its is not the root's.
+    expect(root.owners).toHaveLength(1)
+    expect(root.signers).toEqual([])
+    expect(() =>
+      assertSliceWalletDeployedCredentialIdentity({ credential, root })
+    ).toThrow("does not match local metadata")
+  })
+
   test.each(["added", "existing_account"] as const)(
     "accepts a %s passkey only while the chain holds it as an owner of the root",
     async (registrationKind) => {
@@ -2184,7 +2208,7 @@ describe("store-management offers at runtime", () => {
       expect(onSubmitted).not.toHaveBeenCalled()
       expect(rootRequests).toHaveLength(1)
       expect(rootRequests[0]?.managementOffer).toEqual({
-        permissionId: management.permissionId
+        signerId: management.signerId
       })
       expect(bundlerRequests).not.toContain("eth_sendUserOperation")
 

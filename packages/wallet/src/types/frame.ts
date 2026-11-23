@@ -432,13 +432,16 @@ export type SliceWalletBridgeEndRequest = {
   version: 1
 }
 
+/** The frame's answer to a bridge request it refuses or fails. */
+export type SliceWalletBridgeError = {
+  error: string
+  type: "slice-wallet:bridge-error"
+  version: 1
+}
+
 export type SliceWalletBridgeEndResponse =
   | SliceWalletBridgeRecord
-  | {
-      error: string
-      type: "slice-wallet:bridge-error"
-      version: 1
-    }
+  | SliceWalletBridgeError
 
 export type SliceWalletBridgeGrantProofRequest = {
   expiresAt: number
@@ -455,11 +458,7 @@ export type SliceWalletBridgeGrantProofResponse =
       type: "slice-wallet:bridge-grant-proof"
       version: 1
     }
-  | {
-      error: string
-      type: "slice-wallet:bridge-error"
-      version: 1
-    }
+  | SliceWalletBridgeError
 
 export type SliceWalletBridgeRegistrationProofRequest = {
   accountIndex: number
@@ -478,11 +477,7 @@ export type SliceWalletBridgeRegistrationProofResponse =
       type: "slice-wallet:bridge-registration-proof"
       version: 1
     }
-  | {
-      error: string
-      type: "slice-wallet:bridge-error"
-      version: 1
-    }
+  | SliceWalletBridgeError
 
 export type SliceWalletBridgeUnlockChallenge = {
   account: Address
