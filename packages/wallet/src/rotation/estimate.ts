@@ -171,7 +171,11 @@ export const getSliceWalletAccountCreationGas = (guardians: number) =>
  * call costs, by its kind (`sliceWalletAccountChangeGas`), within the
  * relay's cap on call gas, and what the creation costs in validation. With
  * `chainId` null, the gas of an operation replayable on every chain (a
- * catch-up copy): its approval is checked without the precompile.
+ * catch-up copy): its approval is checked without the precompile, and its
+ * calls are not bounded in number as a chain's own operation's are, since
+ * a copy makes the whole change from the settings it starts from (a
+ * recovered passkey's first change removes every owner the recovery
+ * replaced).
  */
 export const getSliceWalletAccountChangeGas = ({
   calls,
@@ -188,7 +192,7 @@ export const getSliceWalletAccountChangeGas = ({
 }) => {
   if (
     calls.length < 1 ||
-    calls.length > maxAcceptedSliceCallsPerBatch ||
+    (chainId !== null && calls.length > maxAcceptedSliceCallsPerBatch) ||
     !Number.isSafeInteger(owners) ||
     owners < 0 ||
     !Number.isSafeInteger(proofLevels) ||

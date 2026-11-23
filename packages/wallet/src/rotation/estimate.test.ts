@@ -164,6 +164,56 @@ describe("an account change's gas", () => {
     )
   })
 
+  test("sizes a catch-up copy by every call it makes, past what one chain's operation holds, within the cap", () => {
+    // A copy from settings with nine owners to one recovered passkey: the
+    // key's move, the passkey's addition, nine removals and the markers.
+    const copy = [
+      burn,
+      added,
+      ...Array.from({ length: 9 }, (_, index) =>
+        removeOwnerCall(passkey(0x40 + index))
+      ),
+      ...markers
+    ]
+    expect(copy.length).toBeGreaterThan(maxAcceptedSliceCallsPerBatch)
+    expect(
+      getSliceWalletAccountChangeGas({
+        calls: copy,
+        chainId: null,
+        owners: 9
+      }).callGasLimit
+    ).toBe(
+      budget.batch +
+        budget.burn +
+        budget.ownerAddition +
+        9n * (budget.ownerRemoval + 9n * budget.ownerRemovalPerOwner) +
+        2n * budget.marker
+    )
+    // Twenty removals of twenty-one owners take more than the relay's cap:
+    // the cap, as any other operation's.
+    expect(
+      getSliceWalletAccountChangeGas({
+        calls: [
+          burn,
+          ...Array.from({ length: 20 }, (_, index) =>
+            removeOwnerCall(passkey(0x60 + index))
+          ),
+          ...markers
+        ],
+        chainId: null,
+        owners: 21
+      }).callGasLimit
+    ).toBe(sliceWalletRelayLimits.operation.callGasLimit)
+    // One chain's own operation holds no more than a batch.
+    expect(() =>
+      getSliceWalletAccountChangeGas({
+        calls: copy,
+        chainId: 8453,
+        owners: 9
+      })
+    ).toThrow("An account change makes")
+  })
+
   test("refuses no call, too many, and a count of owners or levels that is none", () => {
     for (const parameters of [
       { calls: [], owners: 1 },

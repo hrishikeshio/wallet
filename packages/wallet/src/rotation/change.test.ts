@@ -21,6 +21,7 @@ import {
   getSliceWalletRootOperationsApprovalHash,
   readSliceWalletRootOperationsSignature
 } from "../protocol/weightedOperations"
+import { encodeSliceWalletRootInstallData } from "../protocol/weightedRoot"
 import {
   getSliceWalletRelayOperationBatchGas,
   getSliceWalletRelayOperationSize
@@ -51,7 +52,11 @@ import {
 } from "./changeSponsorship"
 import { getSliceWalletAccountChangeGas } from "./estimate"
 import { signRootAccountChange } from "./test/accountChain"
-import { addOwnerCall } from "./test/accountChangeFixtures"
+import {
+  addOwnerCall,
+  passkey,
+  removeOwnerCall
+} from "./test/accountChangeFixtures"
 import {
   account,
   type Chain,
@@ -271,6 +276,61 @@ describe("an account change's operations", () => {
     expect(getSliceWalletRelayOperationBatchGas(copy)).toBeLessThanOrEqual(
       sliceWalletRelayLimits.transactionGas
     )
+  })
+
+  test("sign a copy of more calls than one chain's operation holds: a recovered passkey's first change", async () => {
+    // The stored target names nine passkeys; a recovery replaced them all
+    // with phone. Phone's first change copies from those settings: the
+    // key's move, phone's addition, nine removals and the markers.
+    const replaced = [
+      credentialOf(first),
+      ...Array.from({ length: 8 }, (_, index) => {
+        const { credentialIdHash, publicKey } = passkey(0x40 + index)
+        return { credentialIdHash, publicKey }
+      })
+    ]
+    const previous = target({ owners: replaced })
+    const recovered = target({
+      owners: [credentialOf(phone)],
+      removed: replaced.map((owner) => ({ ...owner, version: 2 })),
+      version: 2
+    })
+    const chain = on(8453)
+    chain.model.mutate(({ setRootData }) =>
+      setRootData(
+        encodeSliceWalletRootInstallData({
+          owners: [phone],
+          salt: `0x${"5a".repeat(32)}`
+        })
+      )
+    )
+    const prepared = prepareSliceWalletAccountChange({
+      chains: [await stateOf(chain, recovered, 8453)],
+      creation: fullCreation,
+      previous,
+      signer: credentialOf(phone),
+      target: recovered
+    })
+    expect(prepared.skipped).toEqual([])
+    expect(prepared.operations.map(({ chainId }) => chainId)).toEqual([8453])
+    const calls = decodeKernelCalls(prepared.copy.callData)
+    expect(calls.length).toBe(13)
+    expect(calls.map(callName)).toEqual([
+      "incrementNonce:rotation",
+      nameOf(addOwnerCall(phone)),
+      ...replaced.map((owner) => nameOf(removeOwnerCall(owner))).sort(),
+      ...markerNames
+    ])
+    // Kernel's batch (40,000), the key's move (35,000), phone's addition
+    // (55,000), nine removals of nine owners (9 × 62,000) and the markers
+    // (2 × 35,000); its approval without the precompile, one level deep.
+    expect({
+      callGasLimit: prepared.copy.callGasLimit,
+      verificationGasLimit: prepared.copy.verificationGasLimit
+    }).toEqual({ callGasLimit: 758_000n, verificationGasLimit: 387_000n })
+    expect(
+      getSliceWalletRelayOperationBatchGas(prepared.copy)
+    ).toBeLessThanOrEqual(sliceWalletRelayLimits.transactionGas)
   })
 
   test("deploy the account, through the chain's Staker, where it has no code and the signer is one of its creation's owners", async () => {
