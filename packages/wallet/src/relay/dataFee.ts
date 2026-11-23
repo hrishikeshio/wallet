@@ -4,12 +4,15 @@ import {
   encodeFunctionData,
   type Hex,
   keccak256,
+  multicall3Abi,
   parseAbi,
   size,
   toHex
 } from "viem"
 import { entryPoint09Address } from "viem/account-abstraction"
 import { arbitrum, base, optimism } from "viem/chains"
+import { getSliceWalletChainPolicy } from "../protocol/chains"
+import { sliceWalletSimulationMulticall } from "../protocol/constants"
 import type { SliceWalletPublicClient } from "../types/account"
 
 /** OP Stack's predeploy that prices a transaction's data on Ethereum. */
@@ -98,6 +101,70 @@ export const readSliceWalletRelayDataFee = async ({
     functionName: "gasEstimateL1Component"
   })
   return { feeWei: gasEstimateForL1 * baseFee, l1Gas: gasEstimateForL1 }
+}
+
+/**
+ * `readSliceWalletRelayDataFee` for each of several transactions' `data`,
+ * in their order, in as few requests as the chain allows: on OP Stack one
+ * `eth_call` of Multicall3's `aggregate3` of every transaction's
+ * `getL1FeeUpperBound`; on Arbitrum one `eth_call` of `NodeInterface` for
+ * each, which the node serves to a direct call alone; on Ethereum and the
+ * local chain none. It throws where any read fails.
+ */
+export const readSliceWalletRelayDataFees = async ({
+  chainId,
+  client,
+  data
+}: {
+  chainId: number
+  client: SliceWalletPublicClient
+  data: readonly Hex[]
+}): Promise<{ feeWei: bigint; l1Gas: bigint }[]> => {
+  const kind = dataFeeKindOf(chainId)
+  if (kind === null || data.length === 0)
+    return data.map(() => ({ feeWei: 0n, l1Gas: 0n }))
+  if (kind === "arbitrum")
+    return Promise.all(
+      data.map((one) =>
+        readSliceWalletRelayDataFee({ chainId, client, data: one })
+      )
+    )
+  const multicall =
+    getSliceWalletChainPolicy(chainId).chain.contracts?.multicall3?.address ??
+    sliceWalletSimulationMulticall
+  const results = decodeFunctionResult({
+    abi: multicall3Abi,
+    data: await call(
+      client,
+      multicall,
+      encodeFunctionData({
+        abi: multicall3Abi,
+        args: [
+          data.map((one) => ({
+            allowFailure: false,
+            callData: encodeFunctionData({
+              abi: dataFeeAbi,
+              args: [BigInt(size(one))],
+              functionName: "getL1FeeUpperBound"
+            }),
+            target: gasPriceOracle
+          }))
+        ],
+        functionName: "aggregate3"
+      })
+    ),
+    functionName: "aggregate3"
+  })
+  if (results.length !== data.length)
+    throw new Error("The chain didn't answer every data fee.")
+  return results.map(({ returnData }) => ({
+    feeWei: decodeFunctionResult({
+      abi: dataFeeAbi,
+      data: returnData,
+      functionName: "getL1FeeUpperBound"
+    }),
+    l1Gas: 0n
+  }))
 }
 
 /** The bytes a data-fee rate is read for: about one operation's. */

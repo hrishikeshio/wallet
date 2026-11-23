@@ -5,7 +5,9 @@ import {
   custom,
   decodeFunctionData,
   encodeAbiParameters,
+  encodeFunctionResult,
   type Hex,
+  multicall3Abi,
   parseAbi,
   toHex
 } from "viem"
@@ -13,7 +15,8 @@ import { entryPoint09Address } from "viem/account-abstraction"
 import {
   chargesSliceWalletRelayL1Gas,
   readSliceWalletRelayDataFee,
-  readSliceWalletRelayDataFeePerByte
+  readSliceWalletRelayDataFeePerByte,
+  readSliceWalletRelayDataFees
 } from "./dataFee"
 
 const abi = parseAbi([
@@ -92,6 +95,80 @@ describe("a chain's data fee", () => {
       ).toBe(0n)
     }
     expect(calls).toEqual([])
+  })
+
+  test("for several transactions is one Multicall3 read on OP Stack, one read each on Arbitrum, none elsewhere", async () => {
+    const sizes = [1_952, 400, 7_000]
+    const several = sizes.map((bytes) => toHex(new Uint8Array(bytes).fill(1)))
+    // GasPriceOracle's bound, by size, through Multicall3's aggregate3.
+    const op = nodeOf(({ data: callData }) => {
+      const [calls] = decodeFunctionData({
+        abi: multicall3Abi,
+        data: callData
+      }).args as readonly [readonly { callData: Hex; target: Address }[]]
+      return encodeFunctionResult({
+        abi: multicall3Abi,
+        functionName: "aggregate3",
+        result: calls.map(({ callData: inner, target }) => {
+          expect(target).toBe("0x420000000000000000000000000000000000000F")
+          const [bytes] = decodeFunctionData({ abi, data: inner })
+            .args as readonly [bigint]
+          return {
+            returnData: encodeAbiParameters(
+              [{ type: "uint256" }],
+              [bytes * 1_000n]
+            ),
+            success: true
+          }
+        })
+      })
+    })
+    expect(
+      await readSliceWalletRelayDataFees({
+        chainId: 8453,
+        client: op.client,
+        data: several
+      })
+    ).toEqual(
+      sizes.map((bytes) => ({ feeWei: BigInt(bytes) * 1_000n, l1Gas: 0n }))
+    )
+    expect(op.calls).toHaveLength(1)
+    expect(op.calls[0]?.to).toBe("0xca11bde05977b3631167028862be2a173976ca11")
+    // NodeInterface answers a direct call alone: one for each.
+    const arbitrum = nodeOf(({ data: callData }) => {
+      const [, , inner] = decodeFunctionData({ abi, data: callData })
+        .args as readonly [Address, boolean, Hex]
+      return encodeAbiParameters(
+        [{ type: "uint64" }, { type: "uint256" }, { type: "uint256" }],
+        [BigInt((inner.length - 2) / 2), 10n, 0n]
+      )
+    })
+    expect(
+      await readSliceWalletRelayDataFees({
+        chainId: 42_161,
+        client: arbitrum.client,
+        data: several
+      })
+    ).toEqual(
+      sizes.map((bytes) => ({
+        feeWei: BigInt(bytes) * 10n,
+        l1Gas: BigInt(bytes)
+      }))
+    )
+    expect(arbitrum.calls.map(({ to }) => to)).toEqual(
+      sizes.map(() => "0x00000000000000000000000000000000000000C8")
+    )
+    const none = nodeOf(() => {
+      throw new Error("Nothing is read.")
+    })
+    expect(
+      await readSliceWalletRelayDataFees({
+        chainId: 1,
+        client: none.client,
+        data: several
+      })
+    ).toEqual(sizes.map(() => ({ feeWei: 0n, l1Gas: 0n })))
+    expect(none.calls).toEqual([])
   })
 
   test("for one byte is the fee for 1,024 bytes over 1,024, rounded up", async () => {

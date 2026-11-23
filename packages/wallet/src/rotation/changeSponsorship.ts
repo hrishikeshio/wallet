@@ -1,3 +1,4 @@
+import { size } from "viem"
 import type { PaymasterClient } from "viem/account-abstraction"
 import { assertSliceWalletExecutionSafety } from "../executionSafety"
 import type { SliceWalletAccountTargetUserOperation } from "../protocol/index"
@@ -101,9 +102,11 @@ export const isWithinSliceWalletRelayBounds = (
  * it will be signed. Slice's relayer sends it, and EntryPoint repays the
  * relayer from the paymaster's deposit.
  *
- * Null where the operation can't be priced with the paymaster's fields, or
- * they'd take it past its chain's safety envelope or the relayer's gas for
- * one operation: it stays the account's to pay. A paymaster that refuses or
+ * Null where the operation can't be priced with the paymaster's fields (a
+ * stub that names no verification gas for the paymaster, or final data
+ * longer than the stub's, whose bytes it wasn't priced for), or they'd take
+ * it past its chain's safety envelope or the relayer's gas for one
+ * operation: it stays the account's to pay. A paymaster that refuses or
  * fails throws, as its client does.
  */
 export const sponsorSliceWalletAccountChangeOperation = async ({
@@ -137,12 +140,17 @@ export const sponsorSliceWalletAccountChangeOperation = async ({
     verificationGasLimit: userOperation.verificationGasLimit
   }
   const stub = await paymaster.getPaymasterStubData(request)
-  if (!("paymaster" in stub) || stub.paymaster === undefined) return null
+  if (
+    !("paymaster" in stub) ||
+    stub.paymaster === undefined ||
+    stub.paymasterVerificationGasLimit === undefined
+  )
+    return null
   const fields = {
     paymaster: stub.paymaster,
     paymasterData: stub.paymasterData ?? "0x",
     paymasterPostOpGasLimit: stub.paymasterPostOpGasLimit ?? 0n,
-    paymasterVerificationGasLimit: stub.paymasterVerificationGasLimit ?? 0n
+    paymasterVerificationGasLimit: stub.paymasterVerificationGasLimit
   }
   const gas = priceSliceWalletAccountChangeOperation({
     chainId,
@@ -163,7 +171,12 @@ export const sponsorSliceWalletAccountChangeOperation = async ({
     paymasterPostOpGasLimit: fields.paymasterPostOpGasLimit,
     paymasterVerificationGasLimit: fields.paymasterVerificationGasLimit
   })
-  if (!("paymaster" in final) || final.paymaster === undefined) return null
+  if (
+    !("paymaster" in final) ||
+    final.paymaster === undefined ||
+    size(final.paymasterData ?? "0x") > size(fields.paymasterData)
+  )
+    return null
   const sponsored = {
     ...priced,
     paymaster: final.paymaster,

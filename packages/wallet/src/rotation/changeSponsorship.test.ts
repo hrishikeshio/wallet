@@ -157,6 +157,36 @@ describe("a change's operation with a paymaster", () => {
     ])
   })
 
+  test("stays the account's where the stub names no gas for the paymaster, or its final data outgrows what was priced", async () => {
+    const { operation, proofLevels } = await prepared()
+    const unnamed = paymasterOf({
+      isFinal: true,
+      paymasterVerificationGasLimit: undefined
+    })
+    expect(
+      await sponsorSliceWalletAccountChangeOperation({
+        operation,
+        paymaster: unnamed.paymaster,
+        proofLevels,
+        quote
+      })
+    ).toBeNull()
+    // Priced for the stub's 96 bytes; the final data is 97.
+    const longer = paymasterOf(
+      { isFinal: false },
+      { paymasterData: `0x${"cd".repeat(97)}` }
+    )
+    expect(
+      await sponsorSliceWalletAccountChangeOperation({
+        operation,
+        paymaster: longer.paymaster,
+        proofLevels,
+        quote
+      })
+    ).toBeNull()
+    expect(longer.asked.data).toHaveLength(1)
+  })
+
   test("stays the account's where the paymaster's gas would pass the relayer's for one operation", async () => {
     const { operation, proofLevels } = await prepared()
     const { asked, paymaster } = paymasterOf({
