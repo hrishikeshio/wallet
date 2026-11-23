@@ -14,17 +14,11 @@ import type {
 } from "./frame"
 
 /**
- * Signs for a co-signed key (CosignedSessionSigner): its proposals, a
+ * Signs for a co-signed key (CosignedSessionSigner): a
  * checkout key's co-sign requests and a store-management key's operations.
  * Each method refuses a key of another kind.
  */
 export type SliceWalletCosignedSigner = {
-  signSessionProposal: (
-    params: Extract<
-      SliceWalletFrameRequest,
-      { method: "signSessionProposal" }
-    >["params"]
-  ) => Promise<{ proposalHash: Hex; signature: Hex }>
   signManagementOperation: (
     params: Extract<
       SliceWalletFrameRequest,

@@ -1,4 +1,4 @@
-import { concat, type Hex, isHex, slice, toHex } from "viem"
+import { concat, type Hex, isHex, toHex } from "viem"
 import type { UserOperation } from "viem/account-abstraction"
 import {
   getSliceWalletPermissionUnavailableReason,
@@ -231,54 +231,15 @@ export const createSliceWalletPermissionAccount = async (
     return nonce
   }
 
-  /** A co-signed key's signer when it isn't the frame's: hosted, or Slice ID's own. */
-  const cosignedSigner =
-    parameters.mode === "checkout"
-      ? parameters.checkoutSigner
-      : parameters.mode === "management"
-        ? parameters.managementSigner
-        : undefined
-
+  // Every key's stub is its static dummy signature: an estimate can't verify a
+  // co-signed key's half anyway, and a real one would authorize the calls
+  // until the key expires.
   const getStubSignature: typeof account.getStubSignature = async (
     userOperation
-  ) => {
-    const wrapSignature = await assertUsable(userOperation?.nonce)
-    if (
-      mode === "generic" ||
-      userOperation?.callData === undefined ||
-      userOperation.nonce === undefined
-    ) {
-      return wrapSignature(
-        toPermissionSignature(permission.signer.stubSignature)
-      )
-    }
-    // The key's own proposal, so the estimate verifies both signatures.
-    const proposal = {
-      callData: userOperation.callData,
-      nonce: userOperation.nonce,
-      sender: userOperation.sender ?? address,
-      session: frameSessionKey,
-      validUntil: session.expiresAt
-    }
-    const signProposal = async () => {
-      if (cosignedSigner !== undefined)
-        return cosignedSigner.signSessionProposal(proposal)
-      if (frameClient === undefined)
-        throw new Error("Wallet signer is unavailable.")
-      return getFrameSignatureResult(
-        await frameClient.request({
-          method: "signSessionProposal",
-          params: proposal
-        })
-      )
-    }
-    const result = await signProposal()
-    return wrapSignature(
-      toPermissionSignature(
-        concat([result.signature, slice(permission.signer.stubSignature, 64)])
-      )
+  ) =>
+    (await assertUsable(userOperation?.nonce))(
+      toPermissionSignature(permission.signer.stubSignature)
     )
-  }
 
   const signUserOperation: typeof account.signUserOperation = async (
     userOperation

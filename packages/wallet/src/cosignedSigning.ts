@@ -5,6 +5,7 @@ import { signSliceWalletP256 } from "./p256"
 import { decodeErc7579WalletCalls } from "./protocol/calls"
 import { sliceWalletEntryPoint } from "./protocol/constants"
 import { validateSliceWalletCheckoutSessionCalls } from "./protocol/execution/commerce/checkout"
+import { sliceWalletManagementCoSignValiditySec } from "./protocol/execution/session"
 import { hashSliceWalletCoSignRequest } from "./protocol/frame/messages"
 import { hashSliceWalletSessionProposal } from "./protocol/p256Server"
 import { assertWalletCallsMatchPolicy } from "./protocol/policy"
@@ -67,40 +68,6 @@ export const createSliceWalletCosignedSigner = ({
   decodeScopedCalls?: SliceWalletSignerFrameControllerOptions["decodeScopedCalls"]
   validateCheckoutCalls?: SliceWalletSignerFrameControllerOptions["validateCheckoutCalls"]
 }): SliceWalletCosignedSigner => ({
-  async signSessionProposal(
-    params: Extract<
-      SliceWalletFrameRequest,
-      { method: "signSessionProposal" }
-    >["params"]
-  ) {
-    if (session.grantKind !== "checkout" && session.grantKind !== "management")
-      throw new Error("Only checkout and store-management keys sign proposals.")
-    if (!isCosignedSessionCurrent(session, now()))
-      throw new Error("Wallet session is not currently valid.")
-    if (!isAddressEqual(params.sender, session.account)) {
-      throw new Error("Proposal sender does not match the wallet session.")
-    }
-    if (params.validUntil <= now() || params.validUntil > session.expiresAt) {
-      throw new Error("Proposal validity is outside the wallet session.")
-    }
-    if (session.grantKind === "checkout")
-      validateCheckoutCalls(decodeScopedCalls(params.callData), session)
-    else assertManagementCalls(session, params.callData, decodeScopedCalls)
-    const proposalHash = hashSliceWalletSessionProposal({
-      account: session.account,
-      callData: params.callData,
-      chainId: session.chainId,
-      nonce: params.nonce,
-      permissionId: session.permissionId,
-      validUntil: params.validUntil
-    })
-    const signature = await signSliceWalletP256({
-      cryptoImpl,
-      key: privateKey,
-      message: hexToBytes(proposalHash)
-    })
-    return { proposalHash, signature }
-  },
   async signManagementOperation({ userOperation, validUntil }) {
     if (session.grantKind !== "management")
       throw new Error("Only store-management keys sign management operations.")
@@ -110,8 +77,16 @@ export const createSliceWalletCosignedSigner = ({
       throw new Error(
         "User operation sender does not match the wallet session."
       )
-    if (validUntil <= now() || validUntil > session.expiresAt)
-      throw new Error("Proposal validity is outside the wallet session.")
+    // Slice co-signs within this window, so no proposal outlives it.
+    if (
+      validUntil <= now() ||
+      validUntil >
+        Math.min(
+          now() + sliceWalletManagementCoSignValiditySec,
+          session.expiresAt
+        )
+    )
+      throw new Error("Proposal validity is outside the co-sign window.")
     assertManagementCalls(session, userOperation.callData, decodeScopedCalls)
     assertSliceWalletExecutionSafety({
       chainId: session.chainId,

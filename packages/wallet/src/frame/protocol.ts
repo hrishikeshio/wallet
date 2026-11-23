@@ -385,21 +385,6 @@ export const parseSliceWalletFrameRequest = (
       version: 1
     }
   }
-  if (method === "signSessionProposal") {
-    assertKeys(params, ["callData", "nonce", "sender", "session", "validUntil"])
-    return {
-      id,
-      method,
-      params: {
-        callData: hexValue(params.callData, "Proposal call data"),
-        nonce: bigintValue(params.nonce, "Proposal account nonce"),
-        sender: addressValue(params.sender, "Proposal sender"),
-        session: parseSessionKey(params.session),
-        validUntil: integerValue(params.validUntil, "Proposal validity")
-      },
-      version: 1
-    }
-  }
   if (method === "signManagementOperation") {
     assertKeys(params, ["session", "userOperation", "validUntil"])
     return {

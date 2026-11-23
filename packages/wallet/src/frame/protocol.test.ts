@@ -202,12 +202,19 @@ describe("signer-frame protocol parser", () => {
   it("accepts only the session key in signing requests", () => {
     const signingRequest = {
       id: "request-2",
-      method: "signSessionProposal",
+      method: "signManagementOperation",
       params: {
-        callData: "0x",
-        nonce: 0n,
-        sender: account,
-        session: { account, chainId: 8453, grantKind: "checkout" },
+        session: { account, chainId: 8453, grantKind: "management" },
+        userOperation: {
+          callData: "0x",
+          callGasLimit: 100_000n,
+          maxFeePerGas: 1n,
+          maxPriorityFeePerGas: 1n,
+          nonce: 0n,
+          preVerificationGas: 50_000n,
+          sender: account,
+          verificationGasLimit: 100_000n
+        },
         validUntil: 200
       },
       version: 1
@@ -215,8 +222,24 @@ describe("signer-frame protocol parser", () => {
 
     expect(parseSliceWalletFrameRequest(signingRequest)).toMatchObject({
       id: "request-2",
-      method: "signSessionProposal"
+      method: "signManagementOperation"
     })
+    // A key signs no bare proposal: its half leaves only inside an operation
+    // Slice co-signs.
+    expect(() =>
+      parseSliceWalletFrameRequest({
+        id: "request-2",
+        method: "signSessionProposal",
+        params: {
+          callData: "0x",
+          nonce: 0n,
+          sender: account,
+          session: { account, chainId: 8453, grantKind: "checkout" },
+          validUntil: 200
+        },
+        version: 1
+      })
+    ).toThrow()
     expect(() =>
       parseSliceWalletFrameRequest({
         ...signingRequest,

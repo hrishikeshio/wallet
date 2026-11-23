@@ -633,7 +633,6 @@ export const attachSliceWalletSignerFrame = ({
           )
         : await getStoredSession(request.params.session)
     if (
-      request.method === "signSessionProposal" ||
       request.method === "signManagementOperation" ||
       request.method === "signCoSignRequest"
     ) {
@@ -646,8 +645,6 @@ export const attachSliceWalletSignerFrame = ({
         decodeScopedCalls,
         validateCheckoutCalls
       })
-      if (request.method === "signSessionProposal")
-        return signer.signSessionProposal(request.params)
       if (request.method === "signManagementOperation")
         return signer.signManagementOperation(request.params)
       return signer.signCoSignRequest(request.params)

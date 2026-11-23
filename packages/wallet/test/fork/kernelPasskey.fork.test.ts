@@ -937,16 +937,6 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const frameClient: SliceWalletSignerFrameClient = {
       destroy: () => {},
       request: async (request) => {
-        if (request.method === "signSessionProposal") {
-          const proposalHash = getProposal(request.params)
-          return {
-            proposalHash,
-            signature: await signSliceWalletP256({
-              key: sessionKey.privateKey,
-              message: hexToBytes(proposalHash)
-            })
-          }
-        }
         if (request.method === "signCoSignRequest") {
           const userOperationHash = getUserOperationHash({
             chainId: forkChain.id,
@@ -1551,8 +1541,6 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const frameClient: SliceWalletSignerFrameClient = {
       destroy: () => {},
       request: async (request) => {
-        if (request.method === "signSessionProposal")
-          return propose(request.params)
         if (request.method === "signManagementOperation")
           return {
             ...(await propose({

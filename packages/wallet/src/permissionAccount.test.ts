@@ -289,12 +289,6 @@ describe("Kernel v4 permission lifecycle", () => {
         destroy: () => undefined,
         request: mock(async (request) => {
           frameMethods.push(request.method)
-          if (request.method === "signSessionProposal") {
-            return {
-              proposalHash,
-              signature: `0x${"77".repeat(64)}` as Hex
-            }
-          }
           if (request.method === "signCoSignRequest") {
             return {
               proofSignature: `0x${"88".repeat(64)}` as Hex,
@@ -373,7 +367,8 @@ describe("Kernel v4 permission lifecycle", () => {
         signature: preparedSignature
       })
 
-      expect(frameMethods).toEqual(["signSessionProposal", "signCoSignRequest"])
+      // The stub is the static dummy: the frame signs only the payment.
+      expect(frameMethods).toEqual(["signCoSignRequest"])
       expect(createChallenge).toHaveBeenCalledWith("permission-1")
       expect(coSign).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -568,9 +563,6 @@ describe("Kernel v4 permission lifecycle", () => {
         },
         signManagementOperation: async () => {
           throw new Error("A removed key must not be signed for.")
-        },
-        signSessionProposal: async () => {
-          throw new Error("A removed key must not be signed for.")
         }
       },
       mode: "management",
@@ -704,10 +696,7 @@ describe("Kernel v4 permission lifecycle", () => {
     expect(userOperationSignature).toContain(
       `${"77".repeat(64)}${"bb".repeat(65)}`
     )
-    expect(frameMethods).toEqual([
-      "signSessionProposal",
-      "signManagementOperation"
-    ])
+    expect(frameMethods).toEqual(["signManagementOperation"])
     expect(coSign).toHaveBeenCalledTimes(1)
     expect(reads).toEqual({ code: 1, entryPointNonce: 1, keyState: 1 })
     expect(onExecutionKeyRemoved).not.toHaveBeenCalled()
@@ -819,7 +808,7 @@ describe("Kernel v4 permission lifecycle", () => {
         validUntil
       })
 
-    test("estimates with the key's own proposal, then signs it with Slice's co-signature for two minutes", async () => {
+    test("estimates with the signer's dummy signature, then signs the key's proposal with Slice's co-signature for two minutes", async () => {
       setSystemTime(new Date(now * 1_000))
       try {
         const {
@@ -840,23 +829,13 @@ describe("Kernel v4 permission lifecycle", () => {
             validUntil
           })
 
-        // The stub: the key's real proposal until the session ends, then
-        // the signer's dummy co-signature and deadline.
+        // The stub is the signer's dummy signature, with no proposal the
+        // key signed: one would authorize the calls until the session ends.
         const stub = decodePermissionSignature(
           await accountClient.getStubSignature(operation)
         )
-        const stubSigner = stub.at(-1) ?? "0x"
-        expect(size(stubSigner)).toBe(135)
-        expect(
-          await verifySliceWalletP256({
-            message: hexToBytes(proposalAt(session.expiresAt)),
-            publicKey: key.publicKeyHex,
-            signature: slice(stubSigner, 0, 64)
-          })
-        ).toBe(true)
-        expect(slice(stubSigner, 64)).toBe(
-          slice(cosignedSessionDummySignature, 64)
-        )
+        expect(stub.at(-1)).toBe(cosignedSessionDummySignature)
+        expect(signManagementOperation).not.toHaveBeenCalled()
 
         const signature = await accountClient.signUserOperation({
           ...operation,

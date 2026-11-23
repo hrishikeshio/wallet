@@ -2043,18 +2043,6 @@ describe("isolated signer-frame controller", () => {
           params: sessionKey,
           version: 1
         },
-        {
-          id: "propose",
-          method: "signSessionProposal",
-          params: {
-            callData: "0x",
-            nonce: 1n,
-            sender: account,
-            session: sessionKey,
-            validUntil: 150
-          },
-          version: 1
-        },
         coSignRequest("co-sign", 1n),
         { id: "clear", method: "clearSession", params: sessionKey, version: 1 },
         {

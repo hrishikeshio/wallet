@@ -238,18 +238,6 @@ export type SliceWalletFrameRequest =
     }
   | {
       id: string
-      method: "signSessionProposal"
-      params: {
-        callData: Hex
-        nonce: bigint
-        sender: Address
-        session: SliceWalletFrameSessionKey
-        validUntil: number
-      }
-      version: 1
-    }
-  | {
-      id: string
       /**
        * A store-management key's operation: the frame checks it against the
        * key's policy and signs its proposal for Slice's co-signer, ending at

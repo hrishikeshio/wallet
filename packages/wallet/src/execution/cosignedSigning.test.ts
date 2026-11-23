@@ -71,17 +71,51 @@ const signer = createSliceWalletCosignedSigner({
   session,
   now: () => now
 })
-const params = {
-  sender: account,
-  callData: callData(),
-  nonce: 0n,
-  validUntil: now + 60,
-  session: { account, chainId: 8453, grantKind: "checkout" as const }
-} as const
+const checkoutSession = {
+  account,
+  chainId: 8453,
+  grantKind: "checkout" as const
+}
+/** A co-sign request for a purchase, issued at `at`, valid for a minute. */
+const coSignRequest = (
+  userOperation: Partial<SliceWalletUnsignedUserOperation> = {},
+  at = now
+) => ({
+  challenge: `0x${"22".repeat(32)}` as const,
+  challengeExpiresAt: at + 60,
+  challengeIssuedAt: at,
+  walletPermissionId: "permission",
+  session: checkoutSession,
+  userOperation: {
+    callData: callData(),
+    callGasLimit: 100_000n,
+    maxFeePerGas: 1n,
+    maxPriorityFeePerGas: 1n,
+    nonce: 0n,
+    preVerificationGas: 50_000n,
+    sender: account,
+    verificationGasLimit: 100_000n,
+    ...userOperation
+  },
+  validUntil: at + 60,
+  windowEndExclusive: at + 86_400,
+  windowId: "window",
+  windowStart: at
+})
 
 describe("shared browser and hosted checkout signer", () => {
   it("signs a canonical buyer-bound purchase with the dedicated P-256 key", async () => {
-    const signed = await signer.signSessionProposal(params)
+    const signed = await signer.signCoSignRequest(coSignRequest())
+    expect(signed.proposalHash).toBe(
+      hashSliceWalletSessionProposal({
+        account,
+        callData: callData(),
+        chainId: 8453,
+        nonce: 0n,
+        permissionId: session.permissionId,
+        validUntil: now + 60
+      })
+    )
     expect(
       await verifySliceWalletP256({
         message: hexToBytes(signed.proposalHash),
@@ -92,22 +126,22 @@ describe("shared browser and hosted checkout signer", () => {
   })
   it("rejects another buyer, sender, expired window, future session and non-purchase calldata", async () => {
     await expect(
-      signer.signSessionProposal({ ...params, sender: zeroAddress })
+      signer.signCoSignRequest(coSignRequest({ sender: zeroAddress }))
     ).rejects.toThrow("sender")
     await expect(
-      signer.signSessionProposal({
-        ...params,
-        callData: callData(zeroAddress)
-      })
+      signer.signCoSignRequest(
+        coSignRequest({ callData: callData(zeroAddress) })
+      )
     ).rejects.toThrow()
     await expect(
-      signer.signSessionProposal({ ...params, validUntil: now })
-    ).rejects.toThrow("validity")
+      signer.signCoSignRequest({ ...coSignRequest(), validUntil: now })
+    ).rejects.toThrow("expiration is invalid")
     await expect(
-      signer.signSessionProposal({
-        ...params,
-        callData: encodeKernelCalls([{ to: account, value: 1n, data: "0x" }])
-      })
+      signer.signCoSignRequest(
+        coSignRequest({
+          callData: encodeKernelCalls([{ to: account, value: 1n, data: "0x" }])
+        })
+      )
     ).rejects.toThrow()
     const future = createSliceWalletCosignedSigner({
       appOrigin: "https://id.slice.so",
@@ -115,7 +149,7 @@ describe("shared browser and hosted checkout signer", () => {
       session,
       now: () => now - 2
     })
-    await expect(future.signSessionProposal(params)).rejects.toThrow(
+    await expect(future.signCoSignRequest(coSignRequest())).rejects.toThrow(
       "not currently valid"
     )
   })
@@ -129,39 +163,10 @@ describe("shared browser and hosted checkout signer", () => {
       })
     const { validAfter } = session.policy
     await expect(
-      at(validAfter).signSessionProposal({
-        ...params,
-        validUntil: validAfter + 60
-      })
+      at(validAfter).signCoSignRequest(coSignRequest({}, validAfter))
     ).rejects.toThrow("not currently valid")
     await expect(
-      at(validAfter).signCoSignRequest({
-        challenge: `0x${"22".repeat(32)}`,
-        challengeExpiresAt: validAfter + 60,
-        challengeIssuedAt: validAfter,
-        walletPermissionId: "permission",
-        session: params.session,
-        userOperation: {
-          callData: params.callData,
-          callGasLimit: 100_000n,
-          maxFeePerGas: 1n,
-          maxPriorityFeePerGas: 1n,
-          nonce: 0n,
-          preVerificationGas: 50_000n,
-          sender: account,
-          verificationGasLimit: 100_000n
-        },
-        validUntil: validAfter + 60,
-        windowEndExclusive: validAfter + 86_400,
-        windowId: "window",
-        windowStart: validAfter
-      })
-    ).rejects.toThrow("not currently valid")
-    await expect(
-      at(validAfter + 1).signSessionProposal({
-        ...params,
-        validUntil: validAfter + 61
-      })
+      at(validAfter + 1).signCoSignRequest(coSignRequest({}, validAfter + 1))
     ).resolves.toMatchObject({ signature: expect.any(String) })
   })
 })
@@ -277,10 +282,11 @@ describe("shared browser and hosted store-management signer", () => {
     ).rejects.toThrow(
       "User operation sender does not match the wallet session."
     )
-    for (const validUntil of [now, management.expiresAt + 1])
+    // Slice co-signs for at most two minutes, and never past the key's end.
+    for (const validUntil of [now, now + 121, management.expiresAt + 1])
       await expect(
         managementSigner.signManagementOperation({ ...operation, validUntil })
-      ).rejects.toThrow("Proposal validity is outside the wallet session.")
+      ).rejects.toThrow("Proposal validity is outside the co-sign window.")
     await expect(
       managementSigner.signManagementOperation({
         ...operation,
@@ -298,38 +304,7 @@ describe("shared browser and hosted store-management signer", () => {
     )
   })
 
-  it("signs a store-management key's proposal held to its policy, and refuses an app's grant", async () => {
-    const proposal = {
-      callData: removeProduct(),
-      nonce: 7n,
-      sender: account,
-      session: sessionKey,
-      validUntil: management.expiresAt
-    }
-    const signed = await managementSigner.signSessionProposal(proposal)
-    expect(signed.proposalHash).toBe(
-      hashSliceWalletSessionProposal({
-        account,
-        callData: proposal.callData,
-        chainId: 8453,
-        nonce: 7n,
-        permissionId: management.permissionId,
-        validUntil: management.expiresAt
-      })
-    )
-    expect(
-      await verifySliceWalletP256({
-        message: hexToBytes(signed.proposalHash),
-        publicKey: key.publicKeyHex,
-        signature: signed.signature
-      })
-    ).toBe(true)
-    await expect(
-      managementSigner.signSessionProposal({
-        ...proposal,
-        callData: removeProduct(2914n)
-      })
-    ).rejects.toThrow("delegated policy")
+  it("refuses a store-management key's co-sign requests, and every request of an app's grant", async () => {
     // Only a checkout key asks Slice to co-sign a payment.
     await expect(
       managementSigner.signCoSignRequest({
@@ -376,12 +351,11 @@ describe("shared browser and hosted store-management signer", () => {
       now: () => now
     })
     await expect(
-      genericSigner.signSessionProposal({
-        ...proposal,
-        callData: encodeKernelCalls([{ to: store, value: 1n, data: "0x" }]),
+      genericSigner.signCoSignRequest({
+        ...coSignRequest(),
         session: { ...sessionKey, grantKind: "generic" }
       })
-    ).rejects.toThrow("Only checkout and store-management keys sign proposals.")
+    ).rejects.toThrow("Only checkout sessions may request co-signing.")
     await expect(
       genericSigner.signManagementOperation({
         ...operation,

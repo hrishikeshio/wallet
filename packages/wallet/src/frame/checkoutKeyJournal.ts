@@ -67,7 +67,6 @@ export const createSliceWalletStoredCosignedSigner = ({
     grantKind: record.session.grantKind
   } satisfies SliceWalletFrameSessionKey
   return {
-    signSessionProposal: signer.signSessionProposal,
     signManagementOperation: signer.signManagementOperation,
     signCoSignRequest: async (params) => {
       // Read again: another document may have paid with this key since.
