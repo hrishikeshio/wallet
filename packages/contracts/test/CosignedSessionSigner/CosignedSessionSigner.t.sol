@@ -45,7 +45,7 @@ contract CosignedSessionSignerTest is Test {
     bytes32 private constant USER_OP_HASH = keccak256("slice-user-op");
     uint48 private constant VALID_UNTIL = 2_000_000_000;
     bytes4 private constant ERC1271_INVALID = 0xffffffff;
-    address private constant PINNED_CREATE2_ADDRESS = 0x34549A9371b4B62ACfc126a239d1C1F43aeEAFF4;
+    address private constant PINNED_CREATE2_ADDRESS = 0xc1b090731D952F8a457A630d209011dF95496bA1;
 
     CosignedSessionSignerHarness private signer;
     uint256 private sessionX;
@@ -223,6 +223,16 @@ contract CosignedSessionSignerTest is Test {
 
         vm.expectRevert(CosignedSessionSigner.InvalidCoSigner.selector);
         install(OTHER_PERMISSION_ID, sessionX, sessionY, address(0));
+    }
+
+    /// @dev Kernel passes `bytes32(bytes4 permissionId)`, so an id with low bytes set is refused.
+    function testRefusesIdsKernelCannotReach() public {
+        bytes32 unreachable = bytes32(uint256(2));
+        vm.expectRevert(abi.encodeWithSelector(CosignedSessionSigner.InvalidPermissionId.selector, unreachable));
+        install(unreachable, sessionX, sessionY, coSigner);
+        unreachable = bytes32(bytes.concat(bytes4(0x12345678), bytes28(uint224(1))));
+        vm.expectRevert(abi.encodeWithSelector(CosignedSessionSigner.InvalidPermissionId.selector, unreachable));
+        install(unreachable, sessionX, sessionY, coSigner);
     }
 
     function testReinstallAndUninstall() public {

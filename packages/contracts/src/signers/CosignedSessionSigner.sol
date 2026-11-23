@@ -9,6 +9,7 @@
 // - Both signatures bind a per-operation deadline returned as ERC-4337 validation data.
 // - ECDSA co-signatures reject high-s values, matching P256.verifySignature's canonicality check.
 // - ERC-1271 and stateless validation are disabled: a co-signed session key never signs messages for the account.
+// - An id Kernel can't reach (any of its low 28 bytes set) is refused at install, as in WeightedSigner.
 pragma solidity ^0.8.30;
 
 import {ECDSA} from "solady/utils/ECDSA.sol";
@@ -48,6 +49,7 @@ contract CosignedSessionSigner is EIP712, SignerBase {
     error InvalidInstallDataLength();
     error InvalidSessionPublicKey();
     error InvalidCoSigner();
+    error InvalidPermissionId(bytes32 id);
 
     mapping(bytes32 id => mapping(address kernel => CosignedSessionSignerStorage)) public configuration;
 
@@ -55,7 +57,10 @@ contract CosignedSessionSigner is EIP712, SignerBase {
         return ("CosignedSessionSigner", "0.0.1");
     }
 
+    /// @dev Kernel reaches a permission's modules with `bytes32(bytes4 permissionId)`, so an id with
+    ///      any of its low 28 bytes set could never be used and is refused.
     function _signerOninstall(bytes32 id, bytes calldata data) internal override {
+        if (uint256(id) << 32 != 0) revert InvalidPermissionId(id);
         if (_isInitialized(id, msg.sender)) revert AlreadyInitialized(msg.sender);
         if (data.length != INSTALL_DATA_LENGTH) revert InvalidInstallDataLength();
 

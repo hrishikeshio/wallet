@@ -177,7 +177,7 @@ describe("Slice Wallet chain manifest", () => {
       // The co-signed session signer has no runtime recorded on any chain;
       // store management's hook runs on Base alone.
       expect(contracts.cosignedSessionSigner).toEqual({
-        address: "0x34549A9371b4B62ACfc126a239d1C1F43aeEAFF4",
+        address: "0xc1b090731D952F8a457A630d209011dF95496bA1",
         runtimeCodeHash: null
       })
       expect(contracts.slicerRegistryHook.address).toBe(
