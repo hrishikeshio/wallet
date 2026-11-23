@@ -488,6 +488,16 @@ describe("the root a chain holds", () => {
     expect(await owner(phone, `0x${"c1".repeat(32)}`)).toBe(false)
     expect(chain.execute([removeOwnerCall(phone)])).toBe(true)
     expect(await owner(phone)).toBe(false)
+    // Where one approval no longer reaches the root's threshold, no owner
+    // signs alone.
+    const shared = (await stateFor(chain, of)).state
+    expect(
+      isSliceWalletAccountTargetOwner({
+        creation,
+        credential: credentialOf(first),
+        state: { ...shared, root: { ...shared.root, threshold: 2 } }
+      })
+    ).toBe(false)
     // Where the account has no code, the creation's owners alone.
     const empty = (await stateFor(chainWith([], false), of)).state
     for (const [passkey, expected] of [

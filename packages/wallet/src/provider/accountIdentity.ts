@@ -61,7 +61,8 @@ export const readSliceWalletCredentialOwnership = ({
 
 /**
  * A deployed account authenticates a credential that is an owner of its
- * root (`readSliceWalletCredentialOwnership`).
+ * root whose weight alone reaches the threshold: one approval of its is the
+ * root's (`readSliceWalletCredentialOwnership`).
  */
 export const assertSliceWalletDeployedCredentialIdentity = ({
   credential,
@@ -74,7 +75,7 @@ export const assertSliceWalletDeployedCredentialIdentity = ({
     throw new Error("A Slice Wallet account must be deployed.")
   if (
     !isSliceWalletRootOwner({
-      owners: root.owners,
+      owners: root.signers,
       publicKey: credential.publicKey
     })
   )

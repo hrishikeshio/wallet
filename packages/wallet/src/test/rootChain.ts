@@ -41,6 +41,12 @@ export type RootChainState = {
    * `other` for an account whose root is another validation.
    */
   owners: readonly Hex[] | "other"
+  /**
+   * The passkeys the root was installed with, whose install data its
+   * install hash is the keccak of: `owners` unless given. Owners added or
+   * removed since keep that hash.
+   */
+  installed?: readonly Hex[]
   /** The salt the root was installed under: the creation's unless given. */
   salt?: Hex
   /** The weight the owners' approvals must reach: 1 unless given. */
@@ -96,7 +102,9 @@ export const createRootChain = ({
           owners.length === 0
             ? zeroHash
             : getSliceWalletRootInstallHash({
-                owners: owners.map((publicKey) => ({ publicKey })),
+                owners: (state.installed ?? owners).map((publicKey) => ({
+                  publicKey
+                })),
                 salt: state.salt ?? sliceWalletRootCreationSalt
               })
       })

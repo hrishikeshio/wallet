@@ -243,9 +243,11 @@ export const getSliceWalletAccountTargetRoot = ({
 
 /**
  * Whether `credential` is an owner of the root the chain holds
- * (`getSliceWalletAccountTargetRoot`), and, with `installHash`, under that
- * install: only then does its approval signed under it count there. The
- * state must name the passkey (`getSliceWalletAccountTargetScope`).
+ * (`getSliceWalletAccountTargetRoot`) whose weight alone reaches the
+ * threshold, and, with `installHash`, under that install: only then does
+ * its approval signed under it count there. Every owner holds weight 1, so
+ * a deployed root's threshold must be 1; a creation's is. The state must
+ * name the passkey (`getSliceWalletAccountTargetScope`).
  */
 export const isSliceWalletAccountTargetOwner = ({
   creation,
@@ -261,6 +263,7 @@ export const isSliceWalletAccountTargetOwner = ({
   const root = getSliceWalletAccountTargetRoot({ creation, state })
   if (root === null) return false
   return (
+    (!state.deployed || state.root.threshold <= 1) &&
     root.owners.includes(ownerIdOf(credential)) &&
     (installHash === undefined ||
       root.installHash.toLowerCase() === installHash.toLowerCase())
