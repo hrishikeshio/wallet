@@ -385,8 +385,8 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
         next = offset + 33 + uint256(uint8(signature[offset + 32])) * 32;
         if (signature.length < next) return (false, bytes32(0), 0);
         bytes32 node = leaf;
-        for (uint256 at = offset + 33; at < next; at += 32) {
-            bytes32 sibling = bytes32(signature[at:at + 32]);
+        for (uint256 position = offset + 33; position < next; position += 32) {
+            bytes32 sibling = bytes32(signature[position:position + 32]);
             node = node < sibling ? keccak256(abi.encode(node, sibling)) : keccak256(abi.encode(sibling, node));
         }
         reached = node == root;
