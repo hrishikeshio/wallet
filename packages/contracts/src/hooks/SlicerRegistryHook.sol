@@ -21,7 +21,7 @@ interface ISlicerIdentity {
 /// @dev A Kernel v4 scoped execution hook, so Kernel runs it within `executeUserOp`, before the permission's calls,
 ///      and reads of the target and SliceCore happen during execution, never during validation. It checks targets
 ///      only: the permission's ScopedCallPolicy sets the selectors, values and parameters it may call. It checks no
-///      ERC-1271 signature: DenySignaturePolicy, beside it, refuses those.
+///      ERC-1271 signature: the permission's signer, CosignedSessionSigner, refuses every one.
 contract SlicerRegistryHook is IScopedExecutionHook {
     ISliceCoreRegistry private constant SLICE_CORE = ISliceCoreRegistry(0x5Cef0380cE0aD3DAEefef8bDb85dBDeD7965adf9);
 

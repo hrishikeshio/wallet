@@ -30,7 +30,7 @@ yet; the wallet manifests record their addresses only:
 - `CosignedSessionSigner`: the fixed 2-of-2 signer of Faster checkout and
   store-management keys, combining a P-256 session key with Slice's ECDSA
   policy co-signer, whose approval of each operation carries a deadline
-  returned as `validUntil`.
+  returned as `validUntil`. It refuses every ERC-1271 signature.
 - `WeightedValidator` and `WeightedSigner`: upstream weighted aggregation and
   storage, with a shared decoder for packed ECDSA,
   passkey and raw P-256 approvals. P-256 keys arrive compressed and a passkey
@@ -41,25 +41,35 @@ yet; the wallet manifests record their addresses only:
   (`WeightedSigner`, per permission id and account); `WeightedValidator.owners(owner, account)`
   and `WeightedSigner.signers(signer, id, account)` read a member's weight and the next in its list. Install
   data is `abi.encode(address[] members, uint24[] weights, uint24 threshold, bytes32 salt)`,
-  and every approval (operation, message and Kernel install) signs the configuration hash,
-  the keccak of that data, in place of upstream's configuration epoch (message approvals
-  wrap Kernel's hash, and for `WeightedSigner` the permission id). Installing other
-  data, even the same members under a new salt, voids every earlier approval, while
-  every chain that installed the same data accepts the same approvals however it got
-  there, so a chain synced straight to an account's latest configuration shares its
-  approvals. Only the canonical encoding installs, so a configuration has one hash.
-  Reinstalling byte-identical data keeps approvals: whoever installs picks a new salt
-  for each change. Approvals before the last cover the operation's account, calls,
-  nonce and configuration hash; the last covers the whole operation.
+  and only its canonical encoding installs. Every approval (operation, message and
+  Kernel install) signs a hash in place of upstream's configuration epoch (message
+  approvals wrap Kernel's hash, and for `WeightedSigner` the permission id):
+  `WeightedSigner`'s configuration hash, the keccak of its install data, and
+  `WeightedValidator`'s install hash (`installHash(account)`), the keccak of the root's
+  last install data. Installing other data, even the same members under a new salt,
+  voids every earlier approval, while every chain that installed the same data accepts
+  the same approvals however it got there. Reinstalling byte-identical data keeps
+  approvals: whoever installs picks a new salt for each install.
+  The account changes its root's owners one at a time, calling `addOwner`,
+  `removeOwner`, `setWeight` and `setThreshold` itself. Adding and removing an owner
+  and lowering a weight keep the install hash, so the other owners' approvals stand;
+  setting the threshold or raising a weight rekeys it, voiding every earlier approval.
+  A removed owner is never added or installed back, and a root holds at most 256
+  owners. `configurationHash` follows every change, the same on every chain that
+  applies the same changes in the same order. Approvals before the last cover the
+  operation's account, calls, nonce and the hash they sign under; the last covers the
+  whole operation. One `WeightedValidator` approval can cover several operations, such
+  as the same change on several chains, through two Merkle roots: the last signs the
+  root of their final hashes, the others the root of their proposal hashes.
   Uninstalling an empty configuration is a no-op, so recovery's fixed
   `[onUninstall, onInstall]` batch also restores a root left empty. Each install
   emits its members and weights (`OwnerAdded` on `WeightedValidator`, `SignerAdded`
   on `WeightedSigner`, with the permission id), then
   `ConfigurationInstalled` with its hash, threshold and total weight; each
   removal emits its members (`OwnerRemoved`, `SignerRemoved`), then
-  `ConfigurationRemoved` (which clears the hash). `WeightedValidator.soleOwner(account)` names the owner that holds a root
-  alone, whatever its weight, and zero for several owners or none: a chain read of the
-  root's owner in one call, beside its `configurationHash`. `WeightedSigner` refuses an id Kernel can't reach: Kernel passes
+  `ConfigurationRemoved` (which clears the hash), and each owner change its owner's
+  event, then `ConfigurationInstalled` with the new state. `WeightedSigner` and
+  `CosignedSessionSigner` refuse an id Kernel can't reach: Kernel passes
   `bytes32(bytes4 permissionId)`, so an id with any of its low 28 bytes set is refused.
 - `DomainSignaturePolicy`: expiring ERC-1271 authority for selected EIP-712
   domains, checked by reconstructing Kernel's nested ERC-7739 digest. It
@@ -111,8 +121,8 @@ yet; the wallet manifests record their addresses only:
   `executeUserOp`, before the calls, so its reads of the target and SliceCore
   happen during execution: the permission's validation reads no storage outside
   the account, and an operation it refuses is included and reverts. Install and
-  removal data is the Kernel hook id alone. It checks no ERC-1271 signature, so
-  the permission also carries `DenySignaturePolicy`.
+  removal data is the Kernel hook id alone. It checks no ERC-1271 signature: the
+  permission's signer, `CosignedSessionSigner`, refuses every one.
 - `GasPolicy`: PR #61's policy, with one local inlined so it compiles without
   via-IR. Each operation's maximum cost (every gas limit, the paymaster's
   included, at its maximum fee: what EntryPoint may take from the account) comes

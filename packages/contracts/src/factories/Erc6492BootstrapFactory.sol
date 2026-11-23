@@ -28,10 +28,10 @@ contract Erc6492BootstrapFactory {
     address public constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
 
     /// @notice Creates the account where it has no code, then makes one call to it.
-    /// @dev For a preparation that must do more than deploy: a device passkey's
-    /// signature validates only once the account was handed the root's approval
-    /// of it (Kernel's `installModule` with a signature, which checks no
-    /// caller). KernelFactory answers an existing account's address and changes
+    /// @dev For a preparation that must do more than deploy: a signature that
+    /// validates only once the account made one call, such as Kernel's
+    /// `installModule` with the root's approval, which checks no caller.
+    /// KernelFactory answers an existing account's address and changes
     /// nothing. A failed call reverts with the account's own error, so a
     /// verifier's simulation fails as the plain calls would.
     function deployAndCall(KernelInstall[] calldata packages, uint256 nonce, bytes calldata data)
