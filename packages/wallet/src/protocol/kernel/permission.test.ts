@@ -5,6 +5,12 @@ import {
   decodeFunctionData,
   toFunctionSelector
 } from "viem"
+import { decodeSliceWalletRootUserOperationCalls } from "../calls"
+import {
+  classifySliceSmartAccountCallsBatch,
+  isAcceptedSliceCallsOutcome
+} from "../execution/utils/sliceCallPolicy"
+import { getSliceSmartAccountCalls } from "../execution/utils/sliceSmartAccountCalls"
 import type { SliceKernelPermissionData } from "../types/kernel"
 import { kernelAccountAbi } from "./abi"
 import { kernelModuleType } from "./constants"
@@ -101,8 +107,30 @@ describe("calldata behind executeUserOp", () => {
     expect(
       unwrapKernelExecuteUserOp(`${kernelExecuteUserOpSelector}e9ae5c53`)
     ).toBe("0xe9ae5c53")
-    // The selector alone: nothing behind it, which no caller reads as calls.
+    // The selector alone: nothing behind it. No decoder reads calls from
+    // it; a root operation's reader sees one empty self-call, and the
+    // policies refuse it.
     expect(unwrapKernelExecuteUserOp(kernelExecuteUserOpSelector)).toBe("0x")
+    expect(getSliceSmartAccountCalls(kernelExecuteUserOpSelector)).toBeNull()
+    const calls = decodeSliceWalletRootUserOperationCalls({
+      account,
+      callData: kernelExecuteUserOpSelector
+    })
+    expect(calls).toEqual([{ data: "0x", to: account, value: 0n }])
+    const batch = classifySliceSmartAccountCallsBatch(
+      calls.map(({ data, to, value }) => ({
+        data: data ?? "0x",
+        target: to,
+        value: value ?? 0n
+      })),
+      // Even where the root's own administration of the account is admitted.
+      { allowAccountAdministration: true, chainId: 8453, sender: account }
+    )
+    expect(batch).toMatchObject({ unknownTargets: [account] })
+    if (batch.status !== "classified") throw new Error("Not classified.")
+    expect(
+      isAcceptedSliceCallsOutcome({ batch, unknownTargetsAreSlicers: [false] })
+    ).toBe(false)
   })
 
   test("leaves any other calldata as it is", () => {
