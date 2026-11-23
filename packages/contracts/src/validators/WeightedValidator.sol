@@ -4,12 +4,14 @@
 // Changes: mixed-key approvals via the shared WeightedThresholdBase; every approval (operation,
 // message and install) bound to the install hash, a salted hash of the install data, in place of
 // upstream's configuration epoch, from canonically encoded data only; owners added, removed and
-// reweighted one at a time keeping the install hash, a removed owner never returning; one approval
-// for several operations through Merkle roots of their hashes, upstream's split kept (the last
-// approval binds the full operations, the others their calls); Slice module name/domain;
-// uninstalling an empty configuration is a no-op; ConfigurationInstalled and ConfigurationRemoved
-// events, with a configuration hash that follows every change. Storage layout and weights stay
-// upstream's.
+// reweighted one at a time, adding, removing and lowering a weight keeping the install hash and
+// setting the threshold or raising a weight rekeying it, a removed owner never returning; at most
+// 256 owners; one approval for several operations through Merkle roots of their hashes, upstream's
+// split kept (the last approval binds the full operations, the others their calls); Slice module
+// name/domain; uninstalling an empty configuration is a no-op; ConfigurationInstalled and
+// ConfigurationRemoved events, with a configuration hash that follows every change. Weights and
+// the linked list of owners stay upstream's; the storage adds an owner count, a removed mark and
+// the install and configuration hashes in place of upstream's epoch.
 // Upstream's guardian names renamed for the root's owners: `owners`, `OwnerStorage`, events, errors.
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/validators/WeightedECDSAValidator.sol
 // EntryPoint v0.9 only: the final approval uses the raw userOpHash.
@@ -397,8 +399,9 @@ contract WeightedValidator is EIP712, WeightedThresholdBase, IValidator {
     }
 
     /// @notice ERC-1271 validation, also used for Kernel's install approvals. Owners sign Kernel's
-    ///         hash wrapped with the install hash, so a new install voids message and install
-    ///         approvals as it voids operation approvals, and owner changes keep them. The wrapper
+    ///         hash wrapped with the install hash, so a new install, a threshold set or a weight
+    ///         raised voids message and install approvals as it voids operation approvals, and
+    ///         adding or removing an owner or lowering a weight keeps them. The wrapper
     ///         leaves out the chain: Kernel's hash already binds the account and, unless replayable,
     ///         the chain. Strictly ascending signers, ordering checked before weight is counted.
     function isValidSignatureWithSender(address, bytes32 hash, bytes calldata data) external view returns (bytes4) {

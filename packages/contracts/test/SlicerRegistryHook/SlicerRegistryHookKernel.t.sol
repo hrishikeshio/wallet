@@ -33,6 +33,10 @@ interface IKernelV4ValidationInfo {
 
 interface IKernelV4Modules {
     function uninstallModule(uint256 moduleType, address module, bytes calldata deInitData) external payable;
+    function isModuleInstalled(uint256 moduleType, address module, bytes calldata additionalContext)
+        external
+        view
+        returns (bool);
 }
 
 /// @dev SliceCore's registry of Slicers by id, etched at SliceCore's address.
@@ -130,6 +134,18 @@ contract SlicerRegistryHookKernelTest is WeightedOwnersFixture {
         assertEq(sessionX, x);
         assertEq(sessionY, y);
         assertEq(coSigner, vm.addr(CO_SIGNER));
+    }
+
+    /// @dev Kernel keys a validation's scoped hook by its target, the scope and the permission's ValidationId, which
+    ///      is how the wallet SDK asks whether a key's hook is installed (`getKernelPermissionInstallContext`).
+    function testKernelFindsTheHookByItsTarget() public view {
+        IKernelV4Modules modules = IKernelV4Modules(account);
+        assertTrue(modules.isModuleInstalled(11, address(hook), abi.encodePacked(hex"01", _validationId(PERMISSION))));
+        // Not by the permission's id alone, nor under a permission the account never installed.
+        assertFalse(modules.isModuleInstalled(11, address(hook), abi.encodePacked(PERMISSION)));
+        assertFalse(
+            modules.isModuleInstalled(11, address(hook), abi.encodePacked(hex"01", _validationId(bytes4(0xa1100003))))
+        );
     }
 
     function testManagementCallsOnACanonicalSlicerExecute() public {

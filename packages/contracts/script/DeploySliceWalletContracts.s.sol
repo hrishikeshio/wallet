@@ -38,7 +38,7 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
     uint256 private constant PARENT_EXECUTOR = 1 << 10;
     uint256 private constant SCOPED_CALL_POLICY = 1 << 11;
     uint256 private constant GAS_POLICY = 1 << 12;
-    uint256 private constant COSIGNED_CHECKOUT_SIGNER = 1 << 13;
+    uint256 private constant COSIGNED_SESSION_SIGNER = 1 << 13;
     uint256 private constant GRANT_SIGNATURE_POLICY = 1 << 14;
     uint256 private constant ALL_CONTRACTS = (1 << 15) - 1;
 
@@ -55,7 +55,7 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
     bytes32 private constant PARENT_EXECUTOR_SALT = keccak256("slice.kernel.parent-executor.v1");
     bytes32 private constant SCOPED_CALL_POLICY_SALT = keccak256("slice.kernel.scoped-call-policy.v1");
     bytes32 private constant GAS_POLICY_SALT = keccak256("slice.kernel.gas-policy.v1");
-    bytes32 private constant COSIGNED_CHECKOUT_SIGNER_SALT = keccak256("slice.kernel.cosigned-session-signer.v1");
+    bytes32 private constant COSIGNED_SESSION_SIGNER_SALT = keccak256("slice.kernel.cosigned-session-signer.v1");
     bytes32 private constant GRANT_SIGNATURE_POLICY_SALT = keccak256("slice.kernel.grant-signature-policy.v1");
 
     function run() external returns (address[15] memory deployed) {
@@ -94,9 +94,9 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
         if (deploymentMask & GAS_POLICY != 0) {
             deployed[12] = _deployCreate2(GAS_POLICY_SALT, type(GasPolicy).creationCode, "GasPolicy");
         }
-        if (deploymentMask & COSIGNED_CHECKOUT_SIGNER != 0) {
+        if (deploymentMask & COSIGNED_SESSION_SIGNER != 0) {
             deployed[13] = _deployCreate2(
-                COSIGNED_CHECKOUT_SIGNER_SALT, type(CosignedSessionSigner).creationCode, "CosignedSessionSigner"
+                COSIGNED_SESSION_SIGNER_SALT, type(CosignedSessionSigner).creationCode, "CosignedSessionSigner"
             );
         }
         if (deploymentMask & GRANT_SIGNATURE_POLICY != 0) {

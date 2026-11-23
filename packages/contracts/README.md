@@ -21,8 +21,9 @@ The deployed Slice-owned contracts are:
 - `DelegationVerifier`: stateless verification of ERC-8395 grant proofs, with
   its own notes in [`src/verification/README.md`](./src/verification/README.md).
 
-The contracts below, the weighted-owner modules among them, are not deployed
-yet; the wallet manifests record their addresses only:
+The contracts below are deployed too, at their manifest addresses on every
+production chain, except `CosignedSessionSigner` and `SlicerRegistryHook`,
+deployed on Base alone:
 
 - `TimelockPolicy`: delayed, guardian-cancellable recovery proposals and
   execution windows. It is kernel-7579-plugins PR #61's TimelockPolicy, adapted
@@ -32,21 +33,23 @@ yet; the wallet manifests record their addresses only:
   policy co-signer, whose approval of each operation carries a deadline
   returned as `validUntil`. It refuses every ERC-1271 signature.
 - `WeightedValidator` and `WeightedSigner`: upstream weighted aggregation and
-  storage, with a shared decoder for packed ECDSA,
+  linked lists of members, with a shared decoder for packed ECDSA,
   passkey and raw P-256 approvals. P-256 keys arrive compressed and a passkey
   approval carries only the client data after its challenge, which keeps
   counterfactual sign-in proofs small. The wire format is documented in
   [`WeightedThresholdBase.sol`](./src/base/WeightedThresholdBase.sol). Their members
   are the account's owners (`WeightedValidator`, the root) and each permission's signers
   (`WeightedSigner`, per permission id and account); `WeightedValidator.owners(owner, account)`
-  and `WeightedSigner.signers(signer, id, account)` read a member's weight and the next in its list. Install
+  and `WeightedSigner.signers(signer, id, account)` read a member's weight and the next in its list,
+  and for an owner whether it was removed. Install
   data is `abi.encode(address[] members, uint24[] weights, uint24 threshold, bytes32 salt)`,
   and only its canonical encoding installs. Every approval (operation, message and
   Kernel install) signs a hash in place of upstream's configuration epoch (message
   approvals wrap Kernel's hash, and for `WeightedSigner` the permission id):
   `WeightedSigner`'s configuration hash, the keccak of its install data, and
   `WeightedValidator`'s install hash (`installHash(account)`), the keccak of the root's
-  last install data. Installing other data, even the same members under a new salt,
+  last install data, then that hashed with each call that set the threshold or raised
+  a weight. Installing other data, even the same members under a new salt,
   voids every earlier approval, while every chain that installed the same data accepts
   the same approvals however it got there. Reinstalling byte-identical data keeps
   approvals: whoever installs picks a new salt for each install.
@@ -175,10 +178,11 @@ module event records what the calling account reported. Read root and module
 state from the account when a decision depends on them.
 
 Message verification soft-fails for an unknown signer, allowing Kernel’s ordinary
-then replayable ERC-7739 attempts; malformed encodings can still revert. Equal
-configuration hashes mean byte-identical install data, so a replayable approval counts
-exactly where the same configuration is installed. A chain holding another
-configuration needs its own approvals.
+then replayable ERC-7739 attempts; malformed encodings can still revert. A replayable
+approval counts exactly where the hash it signs is the chain's: for `WeightedSigner`,
+the configuration hash of byte-identical install data; for `WeightedValidator`, the
+install hash of byte-identical install data and the same rekeying calls since, its
+signer an owner there. A chain holding another configuration needs its own approvals.
 
 It also deploys Slice's Kernel Staker: upstream Kernel's `Staker`, vendored
 from the pinned commit without source changes, compiled with this project's
