@@ -17,8 +17,9 @@ import {
 
 const account: Address = "0x00000000000000000000000000000000000000a1"
 const head = 1_000n
-// By default the fixture makes a block every 2 seconds, the block time viem's
-// Base chain gives: 30 seconds behind the latest is 15 blocks.
+// By default the fixture makes a block every 2 seconds, the block time its
+// chain states: 30 seconds behind the latest is 15 blocks.
+const blockTimeChain = { ...base, blockTime: 2_000 }
 const settled = 985n
 const nonce = (5n << 64n) + 7n
 
@@ -31,7 +32,7 @@ const chain = ({
 }) => {
   const reads: string[] = []
   const client = createClient({
-    chain: base,
+    chain: blockTimeChain,
     transport: custom({
       request: async ({
         method,

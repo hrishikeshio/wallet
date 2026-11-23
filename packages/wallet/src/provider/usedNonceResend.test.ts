@@ -22,6 +22,8 @@ import { base } from "viem/chains"
 import { createSliceWalletAccountBundler } from "./accountBundler"
 import { sendAgainOnUsedNonce } from "./usedNonceResend"
 
+// The fixture's clock makes a block every 2 seconds; its chain states as much.
+const blockTimeChain = { ...base, blockTime: 2_000 }
 const usedNonce = "AA25 invalid account nonce"
 const acceptedHash = `0x${"11".repeat(32)}` as Hex
 const gas = {
@@ -104,7 +106,7 @@ const setup = async ({
     { preconnect: () => {} }
   )
   const client = createPublicClient({
-    chain: base,
+    chain: blockTimeChain,
     transport: custom(
       {
         request: async ({
@@ -175,7 +177,7 @@ const setup = async ({
         createSliceWalletAccountBundler({
           account: signer,
           bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
-          chain: base,
+          chain: blockTimeChain,
           client,
           transportForUrl: (url) => http(url, { fetchFn })
         }).sendUserOperation({
