@@ -453,7 +453,7 @@ describe("Slice wallet account ceremony-extension coordination", () => {
  * Slice ID's frame as the host's surface cache hands it over, already
  * prepared: `frame` is the document's end of the channel.
  */
-const createFrame = (ready = true) => {
+const createFrame = (ready = true, hostModal = false) => {
   const channel = new MessageChannel()
   channel.port1.start()
   channel.port2.start()
@@ -476,14 +476,14 @@ const createFrame = (ready = true) => {
   } satisfies SliceWalletCeremonySurface
   const nonce = `0x${"77".repeat(32)}` as const
   const surfaceCache = {
-    claim: async () => ({
+    claim: mock(async () => ({
       nonce,
       port: channel.port1,
       prepared: true,
       ready,
       surface
-    }),
-    destroy: () => {},
+    })),
+    destroy: mock(() => {}),
     take: () => undefined,
     warm: async () => {}
   } satisfies SliceWalletAccountSurfaceCache
@@ -511,7 +511,8 @@ const createFrame = (ready = true) => {
         ceremonyMode: "iframe",
         chainId: 8453,
         document: {
-          querySelector: () => null,
+          querySelector: (selector: string) =>
+            hostModal && selector === "dialog:modal" ? ({} as Element) : null,
           querySelectorAll: () => []
         } as unknown as Document,
         extension,
@@ -521,6 +522,7 @@ const createFrame = (ready = true) => {
         window
       }),
     received,
+    surfaceCache,
     reply: () =>
       send({
         account,
@@ -544,6 +546,19 @@ it("reports the visible account card once even when its chooser is still loading
   frame.reply()
   expect((await connected).accountAddress).toBe(account)
   expect(onReady).toHaveBeenCalledTimes(1)
+})
+
+it("under a host modal, lets the cache match its frame instead of discarding it", async () => {
+  // The cache keys each frame by whether a host modal was open when it was
+  // made: one made under the modal can open above it.
+  const frame = createFrame(true, true)
+  const onReady = mock(() => {})
+  const connected = frame.connect({ prepared: {} }, onReady)
+  await settle(() => onReady.mock.calls.length === 1)
+  frame.reply()
+  expect((await connected).accountAddress).toBe(account)
+  expect(frame.surfaceCache.claim).toHaveBeenCalledTimes(1)
+  expect(frame.surfaceCache.destroy).not.toHaveBeenCalled()
 })
 
 describe("Slice wallet account ceremony wallet list in place", () => {
