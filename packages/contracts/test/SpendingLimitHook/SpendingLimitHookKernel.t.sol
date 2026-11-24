@@ -469,7 +469,7 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(op);
         assertEq(before - _accountValue(), paid);
-        assertEq(_gasLeft(APP_PERMISSION), GAS_BUDGET);
+        assertEq(_gasLeft(PERMISSION), GAS_BUDGET - charged);
     }
 
     /// @dev The budget is written during validation, in storage associated with the account.
