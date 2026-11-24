@@ -141,25 +141,6 @@ test("only a nonce-bound rendered message marks the surface ready", async () => 
   }
 })
 
-test("an opening that waits for rendered content still shows only on its nonce-bound reveal", async () => {
-  const f = fixture()
-  try {
-    await f.cache.warm(f.input)
-    const opened = await f.cache.claim({ ...f.input, revealOnReady: false })
-    expect(opened?.ready).toBe(false)
-    expect(f.surface.reveal).not.toHaveBeenCalled()
-    f.ports.port2.postMessage({
-      type: "slice-wallet:ceremony-reveal",
-      version: 1,
-      nonce: opened?.nonce
-    })
-    await new Promise((resolve) => setTimeout(resolve, 5))
-    expect(f.surface.reveal).toHaveBeenCalledTimes(1)
-  } finally {
-    f.dispose()
-  }
-})
-
 test("refresh replaces stale consent during prewarm rather than discarding it on click", async () => {
   const first = fixture()
   const second = fixture()

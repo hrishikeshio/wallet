@@ -75,7 +75,10 @@ export type SliceWalletAccountSurfaceCache = {
     extension?: SliceWalletCeremonyExtensionInput,
     signerReady?: Promise<void>
   ) => Promise<void>
-  /** Activates the matching warm document if it has loaded; never waits. */
+  /**
+   * Activates and shows the matching warm document if it has loaded; never
+   * waits.
+   */
   take: (
     input: OpenSliceWalletCeremonyChannelParameters,
     extension?: SliceWalletCeremonyExtensionInput
