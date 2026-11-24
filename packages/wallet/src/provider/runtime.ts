@@ -85,6 +85,7 @@ import {
   unauthorizedProviderRequest
 } from "./errors"
 import { revokeSliceWalletGrantState } from "./grantRevocation"
+import { getSliceWalletGrantLimits } from "./protocol"
 import { forwardSliceWalletRpc, forwardSliceWalletRpcThrough } from "./rpc"
 import {
   clearStoredSliceWalletAccount,
@@ -325,6 +326,10 @@ const toPublicGrant = (
   expiresAt: grant.expiresAt,
   permissionId: grant.permissionId,
   permissions: grant.permissions,
+  ...getSliceWalletGrantLimits(
+    grant.permissions,
+    deserializeWalletPolicyDescriptor(grant.policy)
+  ),
   version: "1"
 })
 

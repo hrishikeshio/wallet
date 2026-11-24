@@ -18,9 +18,13 @@ import type {
   SliceWalletAppPermissionJsonValue,
   SliceWalletAppPermissionPolicyDescriptor,
   SliceWalletAppPermissionRecord,
-  SliceWalletAppPermissionRegistrationAuthorizationInput
+  SliceWalletAppPermissionRegistrationAuthorizationInput,
+  SliceWalletAppPermissionSpending
 } from "./types/appPermission"
-import type { WalletPolicyJsonValue } from "./types/policy"
+import type {
+  WalletPolicyDescriptor,
+  WalletPolicyJsonValue
+} from "./types/policy"
 
 export const sliceWalletAppPermissionStatuses = [
   "authorized",
@@ -121,6 +125,18 @@ export const normalizeSliceWalletAppOrigin = (value: string) => {
   return url.origin
 }
 
+/** An app grant's description as the registry keeps it: every limit named. */
+const toAppPermissionPolicyDescriptor = (
+  policy: WalletPolicyDescriptor
+): SliceWalletAppPermissionPolicyDescriptor => {
+  const { feeLimit, spendingLimits, ...serialized } =
+    serializeWalletPolicyDescriptor(policy)
+  if (feeLimit === undefined || spendingLimits === undefined) {
+    throw new Error("Generic permission policy is missing its limits.")
+  }
+  return { ...serialized, feeLimit, grantKind: "generic", spendingLimits }
+}
+
 export const normalizeSliceWalletAppPermissionIdentity = (
   identity: SliceWalletAppPermissionIdentity
 ): SliceWalletAppPermissionIdentity => {
@@ -159,10 +175,7 @@ export const normalizeSliceWalletAppPermissionIdentity = (
     appOrigin: normalizeSliceWalletAppOrigin(identity.appOrigin),
     chainId: positiveInteger(identity.chainId, "Permission chain id"),
     permissionId,
-    policy: {
-      ...serializeWalletPolicyDescriptor(policy),
-      grantKind: "generic"
-    } satisfies SliceWalletAppPermissionPolicyDescriptor,
+    policy: toAppPermissionPolicyDescriptor(policy),
     policyHash,
     signerAddress: expectedSigner,
     signerPublicKey
@@ -257,6 +270,7 @@ export const parseSliceWalletAppPermissionRecord = (
       "revokedAt",
       "signerAddress",
       "signerPublicKey",
+      "spending",
       "status"
     ],
     "Application permission record"
@@ -329,8 +343,41 @@ export const parseSliceWalletAppPermissionRecord = (
     id: input.id,
     revocationUserOperationHash,
     revokedAt,
+    spending: parseAppPermissionSpending(input.spending),
     status
   }
+}
+
+/** Only tokens its limits name, once each, with a count and a window. */
+const parseAppPermissionSpending = (
+  value: SliceWalletAppPermissionJsonValue | undefined
+): SliceWalletAppPermissionSpending[] | null => {
+  if (value === null) return null
+  if (!Array.isArray(value) || value.length > 16) {
+    throw new Error("Application permission spending is invalid.")
+  }
+  return value.map((item) => {
+    const entry = record(item, "Application permission spending")
+    assertOnlyKeys(
+      entry,
+      ["spent", "token", "window"],
+      "Application permission spending"
+    )
+    if (
+      typeof entry.spent !== "string" ||
+      !/^\d+$/.test(entry.spent) ||
+      typeof entry.window !== "number" ||
+      !Number.isSafeInteger(entry.window) ||
+      entry.window < 0
+    ) {
+      throw new Error("Application permission spending is invalid.")
+    }
+    return {
+      spent: BigInt(entry.spent).toString(),
+      token: address(entry.token, "Spending token"),
+      window: entry.window
+    }
+  })
 }
 
 const toAppPermissionIdentityFields = (

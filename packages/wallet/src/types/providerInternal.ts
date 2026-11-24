@@ -39,7 +39,15 @@ export type SliceWalletProviderConfig = {
   window?: Window
 }
 
-export type StoredGenericGrant = Omit<SliceWalletPermissionGrant, "version"> & {
+export type StoredGenericGrant = Pick<
+  SliceWalletPermissionGrant,
+  | "account"
+  | "chainId"
+  | "createdAt"
+  | "expiresAt"
+  | "permissionId"
+  | "permissions"
+> & {
   enableNonce: string
   enableSignature: Hex
   policy: SerializedWalletPolicyDescriptor

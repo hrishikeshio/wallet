@@ -199,6 +199,16 @@ const parseRequestAccounts = (
   return parseConnectBranding(input)
 }
 
+/** What `wallet_connect`'s `grantPermissions` capability carries. */
+const grantCapabilityKeys = new Set([
+  "expiry",
+  "feeLimit",
+  "optional",
+  "permissions",
+  "rateLimit",
+  "spendingLimits"
+])
+
 const parseWalletConnect = (
   params: SliceWalletProviderRequestArguments["params"]
 ) => {
@@ -243,12 +253,10 @@ const parseWalletConnect = (
         typeof capability !== "object" ||
         capability === null ||
         Array.isArray(capability) ||
-        Object.keys(capability).some(
-          (key) =>
-            key !== "expiry" && key !== "optional" && key !== "permissions"
-        ) ||
+        Object.keys(capability).some((key) => !grantCapabilityKeys.has(key)) ||
         !("expiry" in capability) ||
         !("permissions" in capability) ||
+        !("spendingLimits" in capability) ||
         (Reflect.get(capability, "optional") !== undefined &&
           typeof Reflect.get(capability, "optional") !== "boolean")
       ) {
@@ -262,10 +270,11 @@ const parseWalletConnect = (
       grantPermissions = {
         optional: grantCapability.optional === true,
         params: [
-          {
-            expiry: grantCapability.expiry,
-            permissions: grantCapability.permissions
-          }
+          Object.fromEntries(
+            Object.entries(grantCapability).filter(
+              ([key]) => key !== "optional"
+            )
+          )
         ]
       }
       continue
@@ -735,8 +744,7 @@ export const createSliceWalletProviderInternal = (
                     supportedTemplates: [
                       "native-transfer",
                       "erc20-transfer",
-                      "erc20-approve",
-                      "erc20-transfer-from"
+                      "erc20-approve"
                     ],
                     version: "1"
                   }

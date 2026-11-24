@@ -6,12 +6,14 @@ import {
   hexToBigInt,
   isAddressEqual,
   keccak256,
+  maxUint128,
   maxUint256,
   pad,
   slice,
   toFunctionSelector,
   zeroAddress
 } from "viem"
+import { getSliceWalletChainPolicy } from "./chains"
 import { sliceWalletKernelAddresses } from "./constants"
 import { kernelCallPolicyPermissionsAbiParameter } from "./kernel/abi"
 import type {
@@ -24,9 +26,11 @@ import type {
   WalletGrantKind,
   WalletPolicyCallRule,
   WalletPolicyDescriptor,
+  WalletPolicyFeeLimit,
   WalletPolicyJsonValue,
   WalletPolicyParameterCondition,
-  WalletPolicyParameterRule
+  WalletPolicyParameterRule,
+  WalletPolicySpendingLimit
 } from "./types/policy"
 import { isSliceWalletInfrastructureCall } from "./walletInfrastructure"
 
@@ -36,9 +40,11 @@ export type {
   WalletGrantKind,
   WalletPolicyCallRule,
   WalletPolicyDescriptor,
+  WalletPolicyFeeLimit,
   WalletPolicyJsonValue,
   WalletPolicyParameterCondition,
-  WalletPolicyParameterRule
+  WalletPolicyParameterRule,
+  WalletPolicySpendingLimit
 } from "./types/policy"
 
 type WalletPolicyJsonRecord = {
@@ -58,6 +64,8 @@ const walletPermissionActivationSkewSeconds = 300
 const maximumKernelCallRuleBytes = 127 * 32
 
 export const walletPolicyWildcardTarget = zeroAddress
+
+export const unrestrictedNativeValueLimit = maxUint256
 
 export const getWalletPermissionValidAfter = (nowMs = Date.now()) =>
   Math.max(0, Math.floor(nowMs / 1_000) - walletPermissionActivationSkewSeconds)
@@ -212,6 +220,57 @@ const parseSerializedWalletPolicyCallRule = (value: WalletPolicyJsonValue) => {
   }
 }
 
+const getWalletPolicyJsonAmount = (
+  value: WalletPolicyJsonValue | undefined,
+  label: string
+) => {
+  const parsed = getWalletPolicyJsonString(value, label)
+  if (!/^\d+$/.test(parsed)) {
+    throw new Error(`${label} must be an unsigned integer.`)
+  }
+  return parsed
+}
+
+const parseSerializedWalletPolicyFeeLimit = (
+  value: WalletPolicyJsonValue
+): NonNullable<SerializedWalletPolicyDescriptor["feeLimit"]> => {
+  const input = getWalletPolicyJsonRecord(value, "Wallet policy fee limit")
+  if ("sponsor" in input) {
+    assertWalletPolicyJsonKeys(input, ["sponsor"])
+    return {
+      sponsor: getWalletPolicyJsonAddress(
+        input.sponsor,
+        "Wallet policy fee sponsor"
+      )
+    }
+  }
+  assertWalletPolicyJsonKeys(input, ["total"])
+  return {
+    total: getWalletPolicyJsonAmount(input.total, "Wallet policy fee total")
+  }
+}
+
+const parseSerializedWalletPolicySpendingLimit = (
+  value: WalletPolicyJsonValue
+) => {
+  const input = getWalletPolicyJsonRecord(value, "Wallet policy spending limit")
+  assertWalletPolicyJsonKeys(input, ["allowance", "periodSec", "token"])
+  return {
+    allowance: getWalletPolicyJsonAmount(
+      input.allowance,
+      "Wallet policy spending allowance"
+    ),
+    periodSec: getWalletPolicyJsonInteger(
+      input.periodSec,
+      "Wallet policy spending period"
+    ),
+    token: getWalletPolicyJsonAddress(
+      input.token,
+      "Wallet policy spending token"
+    )
+  }
+}
+
 export const parseSerializedWalletPolicyDescriptor = (
   value: WalletPolicyJsonValue
 ): WalletPolicyDescriptor => {
@@ -227,7 +286,7 @@ export const parseSerializedWalletPolicyDescriptor = (
       "validUntil",
       "version"
     ],
-    ["rateLimit"]
+    ["feeLimit", "rateLimit", "spendingLimits"]
   )
   if (input.version !== 1) throw new Error("Unsupported wallet policy version.")
   if (
@@ -260,6 +319,17 @@ export const parseSerializedWalletPolicyDescriptor = (
   return deserializeWalletPolicyDescriptor({
     account: getWalletPolicyJsonAddress(input.account, "Wallet policy account"),
     ...(rateLimit === undefined ? {} : { rateLimit }),
+    ...(input.feeLimit === undefined
+      ? {}
+      : { feeLimit: parseSerializedWalletPolicyFeeLimit(input.feeLimit) }),
+    ...(input.spendingLimits === undefined
+      ? {}
+      : {
+          spendingLimits: getWalletPolicyJsonArray(
+            input.spendingLimits,
+            "Wallet policy spending limits"
+          ).map(parseSerializedWalletPolicySpendingLimit)
+        }),
     calls: getWalletPolicyJsonArray(input.calls, "Wallet policy calls").map(
       parseSerializedWalletPolicyCallRule
     ),
@@ -283,7 +353,8 @@ export const parseSerializedWalletPolicyDescriptor = (
 export const serializeWalletPolicyDescriptor = (
   descriptor: WalletPolicyDescriptor
 ): SerializedWalletPolicyDescriptor => {
-  const normalized = normalizeWalletPolicyDescriptor(descriptor)
+  const { feeLimit, spendingLimits, ...normalized } =
+    normalizeWalletPolicyDescriptor(descriptor)
   return {
     ...normalized,
     calls: normalized.calls.map((call) => ({
@@ -293,23 +364,68 @@ export const serializeWalletPolicyDescriptor = (
         params: [...rule.params]
       })),
       valueLimit: call.valueLimit.toString()
-    }))
+    })),
+    ...(feeLimit === undefined
+      ? {}
+      : {
+          feeLimit:
+            "sponsor" in feeLimit
+              ? { sponsor: feeLimit.sponsor }
+              : { total: feeLimit.total.toString() }
+        }),
+    ...(spendingLimits === undefined
+      ? {}
+      : {
+          spendingLimits: spendingLimits.map((limit) => ({
+            ...limit,
+            allowance: limit.allowance.toString()
+          }))
+        })
   }
 }
 
-export const deserializeWalletPolicyDescriptor = (
-  descriptor: SerializedWalletPolicyDescriptor
-): WalletPolicyDescriptor =>
+const toUnsignedBigInt = (value: string, label: string) => {
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`${label} must be an unsigned integer.`)
+  }
+  return BigInt(value)
+}
+
+export const deserializeWalletPolicyDescriptor = ({
+  feeLimit,
+  spendingLimits,
+  ...descriptor
+}: SerializedWalletPolicyDescriptor): WalletPolicyDescriptor =>
   normalizeWalletPolicyDescriptor({
     ...descriptor,
-    calls: descriptor.calls.map((call) => {
-      if (!/^\d+$/.test(call.valueLimit)) {
-        throw new Error(
-          "Wallet policy value limit must be an unsigned integer."
-        )
-      }
-      return { ...call, valueLimit: BigInt(call.valueLimit) }
-    })
+    calls: descriptor.calls.map((call) => ({
+      ...call,
+      valueLimit: toUnsignedBigInt(call.valueLimit, "Wallet policy value limit")
+    })),
+    ...(feeLimit === undefined
+      ? {}
+      : {
+          feeLimit:
+            "sponsor" in feeLimit
+              ? { sponsor: feeLimit.sponsor }
+              : {
+                  total: toUnsignedBigInt(
+                    feeLimit.total,
+                    "Wallet policy fee total"
+                  )
+                }
+        }),
+    ...(spendingLimits === undefined
+      ? {}
+      : {
+          spendingLimits: spendingLimits.map((limit) => ({
+            ...limit,
+            allowance: toUnsignedBigInt(
+              limit.allowance,
+              "Wallet policy spending allowance"
+            )
+          }))
+        })
   })
 
 const grantKindCode = {
@@ -357,6 +473,38 @@ const policyEncodingParameters = [
   { name: "rateCount", type: "uint48" }
 ] as const
 
+/**
+ * What an app grant's description adds after the common fields, so its
+ * permission id covers its limits: the hook's (token, allowance, period)
+ * list and `GasPolicy`'s sponsor and budget (zero for the other).
+ */
+const genericPolicyEncodingParameters = [
+  ...policyEncodingParameters,
+  {
+    components: [
+      { name: "token", type: "address" },
+      { name: "allowance", type: "uint256" },
+      { name: "period", type: "uint48" }
+    ],
+    name: "spendingLimits",
+    type: "tuple[]"
+  },
+  { name: "feeSponsor", type: "address" },
+  { name: "feeTotal", type: "uint128" }
+] as const
+
+/** The periods an app's spending limit may reset on: a day and a week. */
+export const walletSpendingLimitPeriods = [86_400, 604_800] as const
+
+const spendingLimitAbiParameter = {
+  components: [
+    { name: "token", type: "address" },
+    { name: "allowance", type: "uint256" },
+    { name: "period", type: "uint48" }
+  ],
+  type: "tuple[]"
+} as const
+
 const normalizeRule = (
   rule: WalletPolicyParameterRule
 ): WalletPolicyParameterRule => {
@@ -393,16 +541,21 @@ const compareCallRules = (
 
 const erc20TransferSelector = toFunctionSelector("transfer(address,uint256)")
 const erc20ApproveSelector = toFunctionSelector("approve(address,uint256)")
-const erc20TransferFromSelector = toFunctionSelector(
-  "transferFrom(address,address,uint256)"
-)
 
 const isCanonicalAddressParameter = (value: Hex) =>
   /^0x0{24}[0-9a-f]{40}$/.test(value)
 
+/**
+ * An app grant's rules name what they reach, never how much: a recipient for
+ * the native currency, or a token and its recipient or spender. Amounts are
+ * `SpendingLimitHook`'s, per period, across every call of a batch.
+ */
 const assertGenericCallRule = (call: WalletPolicyCallRule) => {
   if (call.selector === "0x00000000") {
-    if (call.parameterRules.length !== 0 || call.valueLimit <= 0n) {
+    if (
+      call.parameterRules.length !== 0 ||
+      call.valueLimit !== unrestrictedNativeValueLimit
+    ) {
       throw new Error("Generic native-transfer rule is non-canonical.")
     }
     return
@@ -413,30 +566,87 @@ const assertGenericCallRule = (call: WalletPolicyCallRule) => {
   if (call.valueLimit !== 0n) {
     throw new Error("Generic ERC-20 rules cannot transfer native value.")
   }
-  const expectedOffsets =
-    call.selector === erc20TransferFromSelector
-      ? [0, 32, 64]
-      : call.selector === erc20TransferSelector ||
-          call.selector === erc20ApproveSelector
-        ? [0, 32]
-        : null
+  const [rule, ...rest] = call.parameterRules
   if (
-    expectedOffsets === null ||
-    call.parameterRules.length !== expectedOffsets.length ||
-    call.parameterRules.some(
-      (rule, index) =>
-        rule.offset !== expectedOffsets[index] ||
-        rule.params.length !== 1 ||
-        (index < expectedOffsets.length - 1
-          ? rule.condition !== "equal" ||
-            !isCanonicalAddressParameter(rule.params[0] as Hex)
-          : rule.condition !== "less_than_or_equal" ||
-            hexToBigInt(rule.params[0] as Hex) <= 0n)
-    )
+    (call.selector !== erc20TransferSelector &&
+      call.selector !== erc20ApproveSelector) ||
+    rule === undefined ||
+    rest.length !== 0 ||
+    rule.offset !== 0 ||
+    rule.condition !== "equal" ||
+    rule.params.length !== 1 ||
+    !isCanonicalAddressParameter(rule.params[0] as Hex)
   ) {
     throw new Error("Generic ERC-20 call rule is non-canonical.")
   }
 }
+
+/** The token a generic rule moves: the zero address for native transfers. */
+const genericRuleToken = (call: WalletPolicyCallRule) =>
+  call.selector === "0x00000000" ? zeroAddress : call.target
+
+const normalizeGenericLimits = (
+  descriptor: WalletPolicyDescriptor,
+  calls: readonly WalletPolicyCallRule[]
+) => {
+  const { feeLimit, spendingLimits } = descriptor
+  if (feeLimit === undefined || spendingLimits === undefined) {
+    throw new Error("An app permission requires its spending and fee limits.")
+  }
+  const tokens = new Set(
+    calls.map((call) => genericRuleToken(call).toLowerCase())
+  )
+  const limits = spendingLimits
+    .map(
+      (limit): WalletPolicySpendingLimit => ({
+        allowance: limit.allowance,
+        periodSec: limit.periodSec,
+        token: limit.token.toLowerCase() as Address
+      })
+    )
+    .sort((left, right) =>
+      left.token < right.token ? -1 : left.token > right.token ? 1 : 0
+    )
+  if (
+    new Set(limits.map(({ token }) => token)).size !== limits.length ||
+    limits.some(
+      (limit) =>
+        !tokens.has(limit.token) ||
+        limit.allowance <= 0n ||
+        limit.allowance > maxUint256 ||
+        !walletSpendingLimitPeriods.includes(
+          limit.periodSec as (typeof walletSpendingLimitPeriods)[number]
+        )
+    )
+  ) {
+    throw new Error(
+      "Spending limits name each limited token of the permission once, with an amount and a day or a week."
+    )
+  }
+  let fee: WalletPolicyFeeLimit
+  if ("sponsor" in feeLimit) {
+    if (isAddressEqual(feeLimit.sponsor, zeroAddress)) {
+      throw new Error("A fee sponsor must be a paymaster address.")
+    }
+    fee = { sponsor: feeLimit.sponsor.toLowerCase() as Address }
+  } else {
+    if (feeLimit.total <= 0n || feeLimit.total > maxUint128) {
+      throw new Error("A fee limit must be between 1 wei and uint128 maximum.")
+    }
+    fee = { total: feeLimit.total }
+  }
+  return { feeLimit: fee, spendingLimits: limits }
+}
+
+/**
+ * The fee limit an app grant gets when the app names none: the account pays,
+ * up to the chain's default (0.001 ETH on a rollup, 0.005 ETH on Ethereum).
+ */
+export const getDefaultWalletPermissionFeeLimit = (
+  chainId: number
+): WalletPolicyFeeLimit => ({
+  total: getSliceWalletChainPolicy(chainId).appPermissions.defaultFeeLimitWei
+})
 
 export const normalizeWalletPolicyDescriptor = (
   descriptor: WalletPolicyDescriptor
@@ -460,18 +670,23 @@ export const normalizeWalletPolicyDescriptor = (
     throw new Error("Generic wallet policies support at most 16 call rules.")
   }
   if (
-    (descriptor.grantKind === "generic" &&
-      descriptor.rateLimit === undefined) ||
-    (descriptor.rateLimit !== undefined &&
-      (!Number.isSafeInteger(descriptor.rateLimit.count) ||
-        descriptor.rateLimit.count < 1 ||
-        descriptor.rateLimit.count > 100 ||
-        !Number.isSafeInteger(descriptor.rateLimit.intervalSec) ||
-        descriptor.rateLimit.intervalSec < 60 ||
-        descriptor.rateLimit.intervalSec >
-          descriptor.validUntil - descriptor.validAfter))
+    descriptor.rateLimit !== undefined &&
+    (!Number.isSafeInteger(descriptor.rateLimit.count) ||
+      descriptor.rateLimit.count < 1 ||
+      descriptor.rateLimit.count > 100 ||
+      !Number.isSafeInteger(descriptor.rateLimit.intervalSec) ||
+      descriptor.rateLimit.intervalSec < 60 ||
+      descriptor.rateLimit.intervalSec >
+        descriptor.validUntil - descriptor.validAfter)
   ) {
     throw new Error("Wallet policy call-count limit is invalid.")
+  }
+  if (
+    descriptor.grantKind !== "generic" &&
+    (descriptor.feeLimit !== undefined ||
+      descriptor.spendingLimits !== undefined)
+  ) {
+    throw new Error("Only app permissions carry spending and fee limits.")
   }
 
   const calls = descriptor.calls
@@ -532,22 +747,36 @@ export const normalizeWalletPolicyDescriptor = (
   if (calls.some((call) => call.valueLimit < 0n)) {
     throw new Error("Wallet policy value limits must be unsigned.")
   }
-  if (descriptor.grantKind === "generic") {
-    for (const call of calls) assertGenericCallRule(call)
+  if (descriptor.grantKind !== "generic") {
+    return {
+      ...descriptor,
+      account: descriptor.account.toLowerCase() as Address,
+      calls
+    }
   }
-
+  for (const call of calls) assertGenericCallRule(call)
   return {
     ...descriptor,
     account: descriptor.account.toLowerCase() as Address,
-    calls
+    calls,
+    ...normalizeGenericLimits(descriptor, calls)
   }
 }
+
+const toEncodedSpendingLimits = (
+  limits: readonly WalletPolicySpendingLimit[]
+) =>
+  limits.map((limit) => ({
+    allowance: limit.allowance,
+    period: limit.periodSec,
+    token: limit.token
+  }))
 
 export const encodeWalletPolicyDescriptor = (
   descriptor: WalletPolicyDescriptor
 ): Hex => {
   const normalized = normalizeWalletPolicyDescriptor(descriptor)
-  return encodeAbiParameters(policyEncodingParameters, [
+  const common = [
     normalized.version,
     BigInt(normalized.chainId),
     normalized.account,
@@ -567,6 +796,18 @@ export const encodeWalletPolicyDescriptor = (
     })),
     normalized.rateLimit?.intervalSec ?? 0,
     normalized.rateLimit?.count ?? 0
+  ] as const
+  const { feeLimit, spendingLimits } = normalized
+  // Checkout and store-management keys keep the encoding, and so the ids,
+  // they were installed under.
+  if (feeLimit === undefined || spendingLimits === undefined) {
+    return encodeAbiParameters(policyEncodingParameters, common)
+  }
+  return encodeAbiParameters(genericPolicyEncodingParameters, [
+    ...common,
+    toEncodedSpendingLimits(spendingLimits),
+    "sponsor" in feeLimit ? feeLimit.sponsor : zeroAddress,
+    "total" in feeLimit ? feeLimit.total : 0n
   ])
 }
 
@@ -692,6 +933,29 @@ export const toWalletPermissionPolicies = (
     })
   }
 
+  // GasPolicy's (allowed, enforcePaymaster, allowedPaymaster): a sponsor's
+  // paymaster on every operation, with no budget to run out, or the
+  // account's budget for the grant's whole life, charged each operation's
+  // most it can cost.
+  if (normalized.feeLimit !== undefined) {
+    const sponsor =
+      "sponsor" in normalized.feeLimit ? normalized.feeLimit.sponsor : null
+    policies.push({
+      address: sliceWalletKernelAddresses.gasPolicy,
+      data: encodeAbiParameters(
+        [
+          { name: "allowed", type: "uint128" },
+          { name: "enforcePaymaster", type: "bool" },
+          { name: "allowedPaymaster", type: "address" }
+        ],
+        "total" in normalized.feeLimit
+          ? [normalized.feeLimit.total, false, zeroAddress]
+          : [maxUint128, true, sponsor ?? zeroAddress]
+      ),
+      kind: "gas"
+    })
+  }
+
   // An app grant's policies above let every ERC-1271 signature through; a
   // co-signed key's signer refuses them itself.
   if (normalized.grantKind === "generic") {
@@ -711,15 +975,34 @@ export const toWalletPermissionPolicies = (
 /**
  * The hook Kernel runs around a permission's executions: for a
  * store-management key, SlicerRegistryHook, which checks as the calls run
- * that a store's own calls reach a store SliceCore lists. Other grants have
- * none.
+ * that a store's own calls reach a store SliceCore lists; for an app grant
+ * that limits a token, SpendingLimitHook with those limits. Other grants
+ * have none: the hook refuses an empty list.
  */
 export const toWalletPermissionHook = (
   descriptor: WalletPolicyDescriptor
-): SliceKernelPermissionData["hook"] =>
-  normalizeWalletPolicyDescriptor(descriptor).grantKind === "management"
-    ? { address: sliceWalletKernelAddresses.slicerRegistryHook, data: "0x" }
-    : undefined
+): SliceKernelPermissionData["hook"] => {
+  const normalized = normalizeWalletPolicyDescriptor(descriptor)
+  if (normalized.grantKind === "management") {
+    return {
+      address: sliceWalletKernelAddresses.slicerRegistryHook,
+      data: "0x"
+    }
+  }
+  if (
+    normalized.spendingLimits === undefined ||
+    normalized.spendingLimits.length === 0
+  ) {
+    return undefined
+  }
+  return {
+    address: sliceWalletKernelAddresses.spendingLimitHook,
+    data: encodeAbiParameters(
+      [spendingLimitAbiParameter],
+      [toEncodedSpendingLimits(normalized.spendingLimits)]
+    )
+  }
+}
 
 /** The policies Kernel records for a permission, in install order. */
 export const getWalletPermissionInstallConfiguration = (
@@ -738,12 +1021,6 @@ const equalAddressRule = (offset: number, address: Address) => ({
   params: [pad(address, { size: 32 })]
 })
 
-const maximumAmountRule = (offset: number, maximum: bigint) => ({
-  condition: "less_than_or_equal" as const,
-  offset,
-  params: [pad(`0x${maximum.toString(16)}`, { size: 32 })]
-})
-
 export const createPositiveAmountRule = (offset: number) => ({
   condition: "greater_than" as const,
   offset,
@@ -751,71 +1028,38 @@ export const createPositiveAmountRule = (offset: number) => ({
 })
 
 export const createNativeTransferCallRule = ({
-  maximumValue,
   recipient
 }: {
-  maximumValue: bigint
   recipient: Address
 }): WalletPolicyCallRule => ({
   parameterRules: [],
   selector: "0x00000000",
   target: recipient,
-  valueLimit: maximumValue
+  valueLimit: unrestrictedNativeValueLimit
 })
 
 export const createErc20TransferCallRule = ({
-  maximumAmount,
   recipient,
   token
 }: {
-  maximumAmount: bigint
   recipient: Address
   token: Address
 }): WalletPolicyCallRule => ({
-  parameterRules: [
-    equalAddressRule(0, recipient),
-    maximumAmountRule(32, maximumAmount)
-  ],
+  parameterRules: [equalAddressRule(0, recipient)],
   selector: erc20TransferSelector,
   target: token,
   valueLimit: 0n
 })
 
 export const createErc20ApproveCallRule = ({
-  maximumAmount,
   spender,
   token
 }: {
-  maximumAmount: bigint
   spender: Address
   token: Address
 }): WalletPolicyCallRule => ({
-  parameterRules: [
-    equalAddressRule(0, spender),
-    maximumAmountRule(32, maximumAmount)
-  ],
+  parameterRules: [equalAddressRule(0, spender)],
   selector: erc20ApproveSelector,
-  target: token,
-  valueLimit: 0n
-})
-
-export const createErc20TransferFromCallRule = ({
-  account,
-  maximumAmount,
-  recipient,
-  token
-}: {
-  account: Address
-  maximumAmount: bigint
-  recipient: Address
-  token: Address
-}): WalletPolicyCallRule => ({
-  parameterRules: [
-    equalAddressRule(0, account),
-    equalAddressRule(32, recipient),
-    maximumAmountRule(64, maximumAmount)
-  ],
-  selector: erc20TransferFromSelector,
   target: token,
   valueLimit: 0n
 })
@@ -891,5 +1135,3 @@ export const assertWalletCallsMatchPolicy = (
     assertWalletCallMatchesRule(call, matchingRule)
   }
 }
-
-export const unrestrictedNativeValueLimit = maxUint256

@@ -34,7 +34,10 @@ import type {
   StoredGenericGrantRotationPhase,
   StoredWalletCall
 } from "../types/providerInternal"
-import { parseSliceWalletGrantPermissions } from "./protocol"
+import {
+  getSliceWalletGrantLimits,
+  parseSliceWalletGrantPermissions
+} from "./protocol"
 
 const accountStorageKey = "slice.wallet.provider.v4.account"
 const grantStorageKey = (chainId: number, account: Address) =>
@@ -270,7 +273,11 @@ const parseStoredSliceWalletGrant = (
       params: [
         {
           expiry: value.expiresAt,
-          permissions: value.permissions
+          permissions: value.permissions,
+          ...getSliceWalletGrantLimits(
+            value.permissions as readonly SliceWalletGenericPermission[],
+            policy
+          )
         }
       ]
     })

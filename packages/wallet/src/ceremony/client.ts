@@ -61,8 +61,20 @@ const batchPolicyFingerprint = (session: SliceWalletFrameSession) =>
         target: call.target.toLowerCase(),
         valueLimit: call.valueLimit.toString()
       })),
+      feeLimit:
+        session.policy.feeLimit === undefined
+          ? null
+          : "sponsor" in session.policy.feeLimit
+            ? { sponsor: session.policy.feeLimit.sponsor.toLowerCase() }
+            : { total: session.policy.feeLimit.total.toString() },
       grantKind: session.policy.grantKind,
       rateLimit: session.policy.rateLimit ?? null,
+      spendingLimits:
+        session.policy.spendingLimits?.map((limit) => ({
+          allowance: limit.allowance.toString(),
+          periodSec: limit.periodSec,
+          token: limit.token.toLowerCase()
+        })) ?? null,
       validAfter: session.policy.validAfter,
       validUntil: session.policy.validUntil,
       version: session.policy.version

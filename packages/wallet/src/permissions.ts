@@ -1,11 +1,13 @@
 export * from "./permissions/actions"
 export * from "./permissions/builders"
 export type {
+  SliceWalletFeeLimit,
   SliceWalletGenericPermission,
-  SliceWalletGenericPermissionRule,
   SliceWalletGenericRateLimit,
   SliceWalletGrantPermissionsRequest,
   SliceWalletPermissionCapabilities,
   SliceWalletPermissionGrant,
-  SliceWalletPermissionRequestInput
+  SliceWalletPermissionRequestInput,
+  SliceWalletSpendingLimit,
+  SliceWalletSpendingLimitPeriod
 } from "./types"

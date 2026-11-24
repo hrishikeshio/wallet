@@ -3,7 +3,6 @@ import type { Address, Hex } from "viem"
 import {
   createSliceWalletPermissionRequest,
   erc20ApprovePermission,
-  erc20TransferFromPermission,
   erc20TransferPermission,
   getPermissions,
   grantPermissions,
@@ -19,31 +18,29 @@ import type {
 
 const account = "0x1000000000000000000000000000000000000001" as Address
 const recipient = "0x2000000000000000000000000000000000000002" as Address
-const token = "0x3000000000000000000000000000000000000003" as Address
+// Base's USDC, one of the tokens Slice ID approves for now.
+const token = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" as Address
 const now = 1_800_000_000
 
 const permissionRequest = createSliceWalletPermissionRequest(
   {
     expiry: now + 3_600,
+    feeLimit: { amount: 1_000_000_000_000_000n },
     rateLimit: { count: 2, intervalSec: 300 },
     rules: [
-      nativeTransferPermission({ maximumValue: 10n, recipient }),
+      nativeTransferPermission({ recipient }),
       erc20TransferPermission({
-        maximumAmount: 15n,
         recipient,
         token
       }),
       erc20ApprovePermission({
-        maximumAmount: 20n,
         spender: recipient,
         token
-      }),
-      erc20TransferFromPermission({
-        account,
-        maximumAmount: 25n,
-        recipient,
-        token
       })
+    ],
+    spendingLimits: [
+      { amount: "unlimited", token: "native" },
+      { amount: 20_000_000n, period: "day", token }
     ]
   },
   now
@@ -54,8 +51,11 @@ const grant: SliceWalletPermissionGrant = {
   chainId: 8453,
   createdAt: now,
   expiresAt: now + 3_600,
+  feeLimit: { amount: "0x38d7ea4c68000" },
   permissionId: "0x12345678",
   permissions: permissionRequest.permissions,
+  rateLimit: { count: 2, intervalSec: 300 },
+  spendingLimits: permissionRequest.spendingLimits,
   version: "1"
 }
 
@@ -65,8 +65,7 @@ const capabilities = {
       supportedTemplates: [
         "native-transfer",
         "erc20-transfer",
-        "erc20-approve",
-        "erc20-transfer-from"
+        "erc20-approve"
       ],
       version: "1"
     }
@@ -100,75 +99,67 @@ describe("published Slice permission SDK", () => {
   test("builds canonical wire permissions from domain values", () => {
     expect(permissionRequest).toEqual({
       expiry: now + 3_600,
+      feeLimit: { amount: "0x38d7ea4c68000" },
       permissions: [
         {
-          data: {
-            maximumValue: "0xa",
-            recipient,
-            template: "native-transfer"
-          },
-          policies: [
-            {
-              data: { count: 2, intervalSec: 300 },
-              type: "rate-limit"
-            }
-          ],
+          data: { recipient, template: "native-transfer" },
           type: "slice-call"
         },
         {
-          data: {
-            maximumAmount: "0xf",
-            recipient,
-            template: "erc20-transfer",
-            token
-          },
-          policies: [
-            {
-              data: { count: 2, intervalSec: 300 },
-              type: "rate-limit"
-            }
-          ],
+          data: { recipient, template: "erc20-transfer", token },
           type: "slice-call"
         },
         {
-          data: {
-            maximumAmount: "0x14",
-            spender: recipient,
-            template: "erc20-approve",
-            token
-          },
-          policies: [
-            {
-              data: { count: 2, intervalSec: 300 },
-              type: "rate-limit"
-            }
-          ],
-          type: "slice-call"
-        },
-        {
-          data: {
-            account,
-            maximumAmount: "0x19",
-            recipient,
-            template: "erc20-transfer-from",
-            token
-          },
-          policies: [
-            {
-              data: { count: 2, intervalSec: 300 },
-              type: "rate-limit"
-            }
-          ],
+          data: { spender: recipient, template: "erc20-approve", token },
           type: "slice-call"
         }
+      ],
+      rateLimit: { count: 2, intervalSec: 300 },
+      spendingLimits: [
+        { amount: "unlimited", token: "native" },
+        { amount: "0x1312d00", period: "day", token }
       ]
     } as const)
+    // Without a fee limit or rate limit the request carries neither; the
+    // wallet applies its default fee limit.
+    expect(
+      createSliceWalletPermissionRequest(
+        {
+          expiry: now + 3_600,
+          rules: [nativeTransferPermission({ recipient })],
+          spendingLimits: [
+            { amount: 10n ** 16n, period: "week", token: "native" }
+          ]
+        },
+        now
+      )
+    ).toEqual({
+      expiry: now + 3_600,
+      permissions: [
+        { data: { recipient, template: "native-transfer" }, type: "slice-call" }
+      ],
+      spendingLimits: [
+        { amount: "0x2386f26fc10000", period: "week", token: "native" }
+      ]
+    })
+    expect(
+      createSliceWalletPermissionRequest(
+        {
+          expiry: now + 3_600,
+          feeLimit: { sponsor: recipient },
+          rules: [nativeTransferPermission({ recipient })],
+          spendingLimits: [{ amount: "unlimited", token: "native" }]
+        },
+        now
+      ).feeLimit
+    ).toEqual({ sponsor: recipient })
     expect(() =>
       createSliceWalletPermissionRequest(
         {
           expiry: now + 3_600,
           rateLimit: { count: 101, intervalSec: 300 },
-          rules: [nativeTransferPermission({ maximumValue: 1n, recipient })]
+          rules: [nativeTransferPermission({ recipient })],
+          spendingLimits: [{ amount: "unlimited", token: "native" }]
         },
         now
       )
@@ -176,6 +167,17 @@ describe("published Slice permission SDK", () => {
       // A total for the grant's whole life, not operations over a period.
       "Rate limit must use a count of 1 to 100 operations in total and an interval of 60 seconds up to the grant lifetime."
     )
+    expect(() =>
+      createSliceWalletPermissionRequest(
+        {
+          expiry: now + 3_600,
+          feeLimit: { amount: 0n },
+          rules: [nativeTransferPermission({ recipient })],
+          spendingLimits: [{ amount: "unlimited", token: "native" }]
+        },
+        now
+      )
+    ).toThrow("Fee limit must be more than zero")
   })
 
   test("discovers support before using lifecycle methods", async () => {

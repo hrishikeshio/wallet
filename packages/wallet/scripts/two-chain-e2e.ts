@@ -36,7 +36,8 @@ import {
   getWalletPermissionValidAfter,
   type SliceWalletFrameSession,
   sliceWalletEntryPoint,
-  sliceWalletKernelAddresses
+  sliceWalletKernelAddresses,
+  toWalletPermissionPolicies
 } from "../src/protocol/index"
 import {
   encodeKernelPermissionSignature,
@@ -226,10 +227,13 @@ const results = await Promise.all(
     const validUntil = Math.floor(Date.now() / 1_000) + 3_600
     const policy = {
       account: account.address,
-      calls: [createNativeTransferCallRule({ maximumValue: 1n, recipient })],
+      calls: [createNativeTransferCallRule({ recipient })],
       chainId,
+      // Room for a local chain's fees: GasPolicy charges each operation's most.
+      feeLimit: { total: 10n ** 18n },
       grantKind: "generic",
       rateLimit: { count: 1, intervalSec: 3_600 },
+      spendingLimits: [],
       validAfter: getWalletPermissionValidAfter(),
       validUntil,
       version: 1
@@ -332,7 +336,7 @@ const results = await Promise.all(
     })
     const lastPolicy = policies.at(-1)
     if (
-      policies.length !== 4 ||
+      policies.length !== toWalletPermissionPolicies(session.policy).length ||
       lastPolicy === undefined ||
       !isAddressEqual(
         lastPolicy,

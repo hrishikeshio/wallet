@@ -6,6 +6,7 @@ import {
   hexToBigInt,
   hexToBytes,
   keccak256,
+  maxUint256,
   slice,
   toHex,
   zeroAddress
@@ -108,12 +109,14 @@ describe("the revocation the provider sends", () => {
         parameterRules: [],
         selector: "0x00000000",
         target: recipient,
-        valueLimit: 1n
+        valueLimit: maxUint256
       }
     ],
     chainId,
+    feeLimit: { total: 10n ** 15n },
     grantKind: "generic",
     rateLimit: { count: 1, intervalSec: 3600 },
+    spendingLimits: [],
     validAfter: 1_800_000_000,
     validUntil: 1_800_003_600,
     version: 1

@@ -159,16 +159,21 @@ Recovery deploys through `KernelFactory` directly too: its payer sends the deplo
 
 Any HTTPS application can request a generic permission. Loopback HTTP origins are accepted for local development. Integration requires no Slice app registration, API key, app ID, or domain approval; the wallet host handles the visible consent ceremony and metadata persistence.
 
-The application supplies one to 16 rules built from four templates:
+The application supplies one to 16 rules built from three templates. Each names what the key may do, never how much:
 
-- native transfer;
-- ERC-20 `transfer`;
-- ERC-20 `approve`;
-- ERC-20 `transferFrom`.
+- native transfer to one recipient;
+- ERC-20 `transfer` of one token to one recipient;
+- ERC-20 `approve` of one token for one spender. The allowance stays until the account revokes it, after the grant ends too.
 
-Every grant has one shared limit on its UserOperations, `rateLimit: { count, intervalSec }`, and an `expiry` no later than the end of year 9999 (`sliceWalletGrantLatestEndSec`); Slice ID's review says how long a grant lasts when that is more than 30 days. The name is the upstream policy's (`RateLimitPolicy`); what it enforces is a budget for the grant's whole life, not a rate per period. `count` (1–100) is how many UserOperations the grant can ever run. The first can run as soon as the grant is approved, and one more becomes available every `intervalSec` (60 seconds through the grant lifetime) after that, counted from the grant's start: one not used yet stays available, so several can run close together after a pause, and nothing refills once `count` have run. An operation whose turn comes after `expiry` never runs: keep `(count - 1) × intervalSec` shorter than the lifetime for all `count` to become available before the grant ends. The limit counts delegated UserOperations, not inner calls. One-use access is `count: 1` with an interval equal to the requested lifetime. Each browser keeps one active grant for each exact origin, account and chain. A new grant is added beside the ones other devices hold, which stay active. When it replaces this browser's own earlier grant, the provider revokes that one onchain: two passkey prompts, one when the old grant was never used (deleting its key ends it). Revocation uninstalls a grant that has been used; a grant never used ends when its key is deleted.
+A grant may name any token. Slice ID approves ETH, USDC and, on Base, EURC for now (`getSliceWalletPermissionTokens`).
 
-The browser key is a non-extractable P-256 key isolated by exact origin, account, chain, and grant kind. Generic execution requires its signature plus Slice's `ScopedCallPolicy` and the standard Kernel-compatible Timestamp and Rate Limit policies. ScopedCallPolicy validates every leg of an atomic batch against the granted rules; value and amount limits apply per inner call, while the limit on operations counts the batch as one UserOperation. The key signs UserOperations only: every app grant ends with `DenySignaturePolicy`, a Slice policy without state or configuration that passes every operation and refuses every signature request, so the account's ERC-1271 answer to any message or typed data signed with the key (a token permit, an off-chain order) is invalid. `assertWalletPermissionSignsNoMessages` refuses to build a grant whose policies would let a message through; messages are signed by the passkey. The consent ceremony displays the canonical origin, chain, expiry, raw target/token and recipient/spender addresses, maximum amount, operation, and the limit on operations: how many in total, and how often one more becomes available. The app never supplies a signer, permission ID, policy hash, enable signature, or UserOperation. Registry metadata is not execution authority, so an already installed, locally hydrated grant remains usable through an auth-registry outage.
+How much is the grant's `spendingLimits`: one for each token its rules name, either an amount per `day` or `week`, or `"unlimited"`. `SpendingLimitHook` counts a limited token across every call of every operation, batches included: transfers out of the account and allowance increases, and ETH as the account's net outflow. A day resets at 00:00 UTC, a week on Thursday at 00:00 UTC. An operation that would go past a limit reverts. An unlimited token is left out of the hook, and Slice ID's review flags it; a grant whose tokens are all unlimited installs no hook.
+
+Who pays the grant's network fees is its `feeLimit`, which `GasPolicy` enforces. `{ sponsor }` names a paymaster every operation must use, so the account never pays; the key refuses to sign an operation without it. `{ amount }` lets the account pay up to `amount` wei over the grant's whole life, each operation counted at the most it can cost (all its gas limits × `maxFeePerGas`). Without one, the account pays up to the chain's default (`appPermissions.defaultFeeLimitWei`): 0.001 ETH on rollups, 0.005 ETH on Ethereum. Once the budget is spent, the grant's operations are refused and the app asks for a new grant.
+
+Every grant has an `expiry` no later than the end of year 9999 (`sliceWalletGrantLatestEndSec`); Slice ID's review says how long a grant lasts when that is more than 30 days. A grant may also limit its UserOperations with `rateLimit: { count, intervalSec }`, which counts operations, never amounts. The name is the upstream policy's (`RateLimitPolicy`); what it enforces is a budget for the grant's whole life, not a rate per period. `count` (1–100) is how many UserOperations the grant can ever run. The first can run as soon as the grant is approved, and one more becomes available every `intervalSec` (60 seconds through the grant lifetime) after that, counted from the grant's start: one not used yet stays available, so several can run close together after a pause, and nothing refills once `count` have run. An operation whose turn comes after `expiry` never runs: keep `(count - 1) × intervalSec` shorter than the lifetime for all `count` to become available before the grant ends. The limit counts delegated UserOperations, not inner calls. One-use access is `count: 1` with an interval equal to the requested lifetime. Each browser keeps one active grant for each exact origin, account and chain. A new grant is added beside the ones other devices hold, which stay active. When it replaces this browser's own earlier grant, the provider revokes that one onchain: two passkey prompts, one when the old grant was never used (deleting its key ends it). Revocation uninstalls a grant that has been used; a grant never used ends when its key is deleted.
+
+The browser key is a non-extractable P-256 key isolated by exact origin, account, chain, and grant kind. Generic execution requires its signature plus Slice's `ScopedCallPolicy`, the standard Kernel-compatible Timestamp policy and `GasPolicy`, the Rate Limit policy where the grant has one, and `SpendingLimitHook` where it limits a token. ScopedCallPolicy validates every leg of an atomic batch against the granted rules; the hook counts the whole batch against each limit, and the limit on operations counts it as one UserOperation. The key signs UserOperations only: every app grant ends with `DenySignaturePolicy`, a Slice policy without state or configuration that passes every operation and refuses every signature request, so the account's ERC-1271 answer to any message or typed data signed with the key (a token permit, an off-chain order) is invalid. `assertWalletPermissionSignsNoMessages` refuses to build a grant whose policies would let a message through; messages are signed by the passkey. The consent ceremony displays the canonical origin, chain, expiry, raw target/token and recipient/spender addresses, each token's limit and period or that it is unlimited, who pays fees and up to how much, and any limit on operations: how many in total, and how often one more becomes available. The app never supplies a signer, permission ID, policy hash, enable signature, or UserOperation. Registry metadata is not execution authority, so an already installed, locally hydrated grant remains usable through an auth-registry outage.
 
 Apps never change the account: Slice ID's root window refuses an app operation that calls the account or one of its wallet contracts, except whole uninstalls of installed app grants, each proven by that grant's own session key over the operation's call data (`grantRevocationProofs`, signed without a prompt by the signer frame's `signGrantRevocationProof`).
 
@@ -183,8 +188,7 @@ Apps never change the account: Slice ID's root window refuses an app operation t
     supportedTemplates: [
       "native-transfer",
       "erc20-transfer",
-      "erc20-approve",
-      "erc20-transfer-from"
+      "erc20-approve"
     ]
   }
 }
@@ -212,13 +216,14 @@ const [account] = (await provider.request({
 
 const request = createSliceWalletPermissionRequest({
   expiry: Math.floor(Date.now() / 1_000) + 3_600,
-  // Five operations in total: one at once, one more every 10 minutes.
-  rateLimit: { count: 5, intervalSec: 600 },
   rules: [
     nativeTransferPermission({
-      maximumValue: 10_000_000_000_000_000n,
       recipient: "0x1111111111111111111111111111111111111111"
     })
+  ],
+  // Up to 0.01 ETH a day.
+  spendingLimits: [
+    { token: "native", amount: 10_000_000_000_000_000n, period: "day" }
   ]
 })
 
@@ -269,18 +274,24 @@ const client = createWalletClient({
   transport: custom(provider)
 }).extend(sliceWalletPermissionActions)
 
+// USDC on Base.
+const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+
 await client.grantPermissions(
   createSliceWalletPermissionRequest({
-    expiry: Math.floor(Date.now() / 1_000) + 86_400,
+    expiry: Math.floor(Date.now() / 1_000) + 7 * 86_400,
+    // Fees up to 0.001 ETH over the grant's life.
+    feeLimit: { amount: 1_000_000_000_000_000n },
     // Ten transfers in total: one at once, one more every hour.
     rateLimit: { count: 10, intervalSec: 3_600 },
     rules: [
       erc20TransferPermission({
-        token: "0x2222222222222222222222222222222222222222",
-        recipient: "0x3333333333333333333333333333333333333333",
-        maximumAmount: 1_000_000n
+        token: usdc,
+        recipient: "0x3333333333333333333333333333333333333333"
       })
-    ]
+    ],
+    // Up to 5 USDC a week.
+    spendingLimits: [{ token: usdc, amount: 5_000_000n, period: "week" }]
   })
 )
 
@@ -288,7 +299,7 @@ await client.grantPermissions(
 const { id } = await client.sendCalls({
   calls: [
     {
-      to: "0x2222222222222222222222222222222222222222",
+      to: usdc,
       data: "0xa9059cbb000000000000000000000000333333333333333333333333333333333333333300000000000000000000000000000000000000000000000000000000000f4240"
     }
   ]
@@ -306,9 +317,9 @@ if (current) {
 
 EIP-5792 is only the call envelope and status protocol. Applications send the standard version `2.0.0` fields—`from`, `chainId`, `atomicRequired`, and `calls[{to,data,value}]`—through EIP-1193, Viem, or Wagmi. Slice Wallet selects the authority and constructs the Kernel UserOperation internally.
 
-A non-empty request executes without another prompt only when every call matches an active generic descriptor. Matching multi-call requests execute as one atomic UserOperation and consume one rate-limit unit. An empty list is rejected. An unmatched target, selector, recipient, spender, value or amount, an expired grant, or a chain/rate mismatch uses the existing visible root-confirmation path. A call to the account itself or to one of its wallet contracts is refused before any ceremony. The wallet never decomposes a multi-call request into separately permissioned operations and never falls through to a checkout or management key.
+A non-empty request executes without another prompt only when every call matches an active generic descriptor. Matching multi-call requests execute as one atomic UserOperation and consume one rate-limit unit where the grant has a rate limit. An empty list is rejected. An unmatched target, selector, recipient or spender, an expired grant, or a chain/rate mismatch uses the existing visible root-confirmation path. A call to the account itself or to one of its wallet contracts is refused before any ceremony. The wallet never decomposes a multi-call request into separately permissioned operations and never falls through to a checkout or management key.
 
-Paymaster sponsorship is optional and does not change permission scope or validity. A request may use the standard paymaster capability with a canonical JSON-compatible context. Permission deadlines apply equally to self-funded and sponsored operations.
+A request may use the standard paymaster capability with a canonical JSON-compatible context. A grant with a fee sponsor executes only with that sponsor's paymaster; any other grant's operations may be sponsored or self-funded, and sponsorship never changes their scope. Permission deadlines apply equally to self-funded and sponsored operations.
 
 Slice commerce applications do not consume generic grants. Shop, Dashboard, API, and automation flows use their dedicated checkout, management, API, or automation authorities.
 

@@ -526,13 +526,14 @@ describe("classifySliceSmartAccountCall", () => {
       account: sender,
       calls: [
         createNativeTransferCallRule({
-          maximumValue: 1n,
           recipient: unknownTarget
         })
       ],
       chainId: base.id,
+      feeLimit: { total: 10n ** 15n },
       grantKind: "generic",
       rateLimit: { count: 1, intervalSec: 60 },
+      spendingLimits: [],
       validAfter: 1_999_996_400,
       validUntil: 2_000_000_000,
       version: 1

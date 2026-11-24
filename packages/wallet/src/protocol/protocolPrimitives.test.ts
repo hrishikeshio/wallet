@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test"
-import { createPublicClient, custom, hashTypedData, keccak256 } from "viem"
+import {
+  createPublicClient,
+  custom,
+  hashTypedData,
+  keccak256,
+  zeroAddress
+} from "viem"
 import { base } from "viem/chains"
 import { predictSliceWalletKernelAccountAddressFromInitConfig } from "./accountPrediction"
 import { encodeKernelInstall } from "./kernel/factory"
@@ -45,16 +51,21 @@ const expectedPermissionVectors = {
       "0x0db995b819c86725590e3e5c7cfde61dd17f3aa1650447384d5d22edcc939e97"
   },
   generic: {
-    permissionId: "0xc10a5a5d",
+    permissionId: "0x78195f76",
+    // ScopedCallPolicy, TimestampPolicy, RateLimitPolicy, GasPolicy with the
+    // account's fee budget, DenySignaturePolicy, the WebAuthn signer, then
+    // SpendingLimitHook with the ETH limit.
     installHashes: [
-      "0x84875dccd729f6bf3588e0dce6e17b1233531c074da83b3b73bcdbcd8a04fdc6",
-      "0x51f40a1a78854770130d1dc6b29c507a492977659c169cfd8b8b027c6b3f53be",
-      "0xc5eb4713cdc0b1864ed77bfff3db02202457b6bad389b6b983da3ff2a6d2ef0f",
-      "0xf1cdc664bc685b8e79a050c0322839385864a07c87f31b59f1f2f24a8bf2f87c",
-      "0x272df41318da369c2e7669c921f4cbced0783833e31b3ac23ffa2752fb9800e9"
+      "0xb7a4a1e1e119d2885de122e168b0822fa66a59be77e732bdad07cbe9a02e6d4c",
+      "0xd5c4f7597dacb9b6d26d355a4371036703b2aa7d3df2a7323a6e61c324bb6fc2",
+      "0x6abfb3dd0c0f2ff3bef16cfe620a90045f4f2ba2f15fce409573bc8b413a5bc1",
+      "0x4ce987bad0249dd091f2f7e70c1bad92427a39d0f88d534bdbb13be89d6b8bf6",
+      "0x299f7e693216c2df90b24ced88e1d84b0abcf2165bb057317bf880eb73a0c91b",
+      "0x7913198bec999949931c14beb6a4fb9fff55d9b604322f3c07d092381ac83874",
+      "0x37426da2913d1849fda42b932f03fa9afa05853c9797373d439dde6b01ccda5a"
     ],
     typedDataHash:
-      "0x65b1864079960d57baff59a8518dcf2419fe05ab5d63b918417de975432089f3"
+      "0x8ebb3a6adcdddcd650a9cd3096b1696dfd28252d7ab8ec3e49708b9bef96e4a5"
   },
   management: {
     permissionId: "0x42979a97",
@@ -86,13 +97,33 @@ const hashInstalls = (installs: readonly SliceKernelInstall[]) =>
 const createSession = (grantKind: WalletGrantKind) => {
   const policy = {
     account,
-    calls: [createNativeTransferCallRule({ maximumValue: 1n, recipient })],
+    // A co-signed key's vectors keep the rule and encoding they were pinned
+    // with; an app's grant names its recipient, with its limits beside.
+    calls:
+      grantKind === "generic"
+        ? [createNativeTransferCallRule({ recipient })]
+        : [
+            {
+              parameterRules: [],
+              selector: "0x00000000",
+              target: recipient,
+              valueLimit: 1n
+            }
+          ],
     chainId: base.id,
     grantKind,
     rateLimit: { count: 1, intervalSec: 60 },
     validAfter: 1_999_996_400,
     validUntil: 2_000_000_000,
-    version: 1
+    version: 1,
+    ...(grantKind === "generic"
+      ? {
+          feeLimit: { total: 10n ** 15n },
+          spendingLimits: [
+            { allowance: 10n ** 16n, periodSec: 86_400, token: zeroAddress }
+          ]
+        }
+      : {})
   } satisfies WalletPolicyDescriptor
   return {
     account,

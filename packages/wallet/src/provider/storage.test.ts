@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { Address, Hex } from "viem"
+import { type Address, type Hex, maxUint256, zeroAddress } from "viem"
 import {
   getSliceWalletP256SignerId,
   getWalletPermissionId,
@@ -57,12 +57,16 @@ const createGrant = (sessionPublicKey = publicKey) => {
         parameterRules: [],
         selector: "0x00000000",
         target,
-        valueLimit: 1n
+        valueLimit: maxUint256
       }
     ],
     chainId: 8453,
+    feeLimit: { total: 10n ** 15n },
     grantKind: "generic",
     rateLimit: { count: 1, intervalSec: 3600 },
+    spendingLimits: [
+      { allowance: 10n ** 16n, periodSec: 86_400, token: zeroAddress }
+    ],
     validAfter: 1_800_000_000,
     validUntil: 1_800_003_600,
     version: 1
@@ -79,16 +83,9 @@ const createGrant = (sessionPublicKey = publicKey) => {
     permissions: [
       {
         data: {
-          maximumValue: "0x1" as Hex,
           recipient: target,
           template: "native-transfer" as const
         },
-        policies: [
-          {
-            data: { count: 1, intervalSec: 3600 },
-            type: "rate-limit" as const
-          }
-        ],
         type: "slice-call" as const
       }
     ],
@@ -282,11 +279,12 @@ describe("portable wallet provider storage", () => {
       params: [
         {
           expiry,
-          permissions: [
-            {
-              ...currentPermission,
-              data: { ...currentPermission.data, maximumValue: "0x2" }
-            }
+          feeLimit: { amount: "0x38d7ea4c68000" },
+          permissions: [currentPermission],
+          rateLimit: { count: 1, intervalSec: 3600 },
+          // A larger limit than the predecessor's.
+          spendingLimits: [
+            { amount: "0x470de4df820000", period: "week", token: "native" }
           ]
         }
       ]

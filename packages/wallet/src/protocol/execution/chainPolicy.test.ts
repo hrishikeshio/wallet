@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { UserOperation } from "viem/account-abstraction"
 import { getSliceWalletChainPolicy } from "../chains"
 import {
+  getSliceWalletAccountPaidMaxFee,
   isSupportedSliceWalletChainId,
   validateSliceWalletExecutionGasPolicy
 } from "./chainPolicy"
@@ -134,5 +135,27 @@ describe("Slice wallet chain policy", () => {
         userOperation: validUserOperation
       })
     ).toBe("unsupported_checkout_chain")
+  })
+})
+
+describe("an operation's account-paid fee", () => {
+  test("is its prefund when no paymaster pays, and nothing when one does", () => {
+    // (1,000,000 + 2,000,000 + 100,000) gas at 1 gwei; the paymaster's
+    // limits don't count without one.
+    expect(getSliceWalletAccountPaidMaxFee(validUserOperation)).toBe(
+      3_100_000_000_000_000n
+    )
+    expect(
+      getSliceWalletAccountPaidMaxFee({
+        ...validUserOperation,
+        paymaster: "0x0000000000000000000000000000000000000000"
+      })
+    ).toBe(3_100_000_000_000_000n)
+    expect(
+      getSliceWalletAccountPaidMaxFee({
+        ...validUserOperation,
+        paymaster: "0x5555555555555555555555555555555555555555"
+      })
+    ).toBe(0n)
   })
 })

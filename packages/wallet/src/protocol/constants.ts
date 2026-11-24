@@ -56,6 +56,7 @@ export const sliceWalletKernelAddresses = {
   erc6492BootstrapFactory:
     baseManifest.contracts.erc6492BootstrapFactory.address,
   factory: baseManifest.contracts.kernelFactory.address,
+  gasPolicy: baseManifest.contracts.gasPolicy.address,
   immutableEcdsaImplementation:
     baseManifest.contracts.kernelImmutableEcdsa.address,
   implementation: baseManifest.contracts.kernelImplementation.address,
@@ -64,6 +65,7 @@ export const sliceWalletKernelAddresses = {
   scopedCallPolicy: baseManifest.contracts.scopedCallPolicy.address,
   denySignaturePolicy: baseManifest.contracts.denySignaturePolicy.address,
   slicerRegistryHook: baseManifest.contracts.slicerRegistryHook.address,
+  spendingLimitHook: baseManifest.contracts.spendingLimitHook.address,
   timelockPolicy: baseManifest.contracts.timelockPolicy.address,
   timestampPolicy: baseManifest.contracts.timestampPolicy.address,
   webAuthnSigner: baseManifest.contracts.webAuthnSigner.address,

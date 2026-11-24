@@ -17,11 +17,17 @@ export type SliceWalletAppPermissionPolicyDescriptor = {
     valueLimit: string
   }[]
   chainId: number
+  feeLimit: { sponsor: Address } | { total: string }
   grantKind: "generic"
   rateLimit?: {
     count: number
     intervalSec: number
   }
+  spendingLimits: {
+    allowance: string
+    periodSec: number
+    token: Address
+  }[]
   validAfter: number
   validUntil: number
   version: 1
@@ -48,8 +54,21 @@ export type SliceWalletAppPermissionRecord =
     id: string
     revocationUserOperationHash: Hex | null
     revokedAt: string | null
+    /**
+     * What its spending limits have counted, as Slice's index holds it: for
+     * each limited token, the total `spent` in the period `window` (block
+     * time / the limit's period) it last spent in. Null where the index
+     * can't answer.
+     */
+    spending: SliceWalletAppPermissionSpending[] | null
     status: SliceWalletAppPermissionStatus
   }
+
+export type SliceWalletAppPermissionSpending = {
+  spent: string
+  token: Address
+  window: number
+}
 
 export type SliceWalletAppPermissionRegistrationAuthorizationInput =
   SliceWalletAppPermissionIdentity & {

@@ -91,7 +91,13 @@ export type SliceKernelModularSigner = SliceKernelModularSignerData & {
 export type SliceKernelPolicy = {
   address: Address
   data: Hex
-  kind: "call" | "rate-limit" | "deny-signature" | "timelock" | "timestamp"
+  kind:
+    | "call"
+    | "deny-signature"
+    | "gas"
+    | "rate-limit"
+    | "timelock"
+    | "timestamp"
 }
 
 export type SliceKernelPermissionData = {

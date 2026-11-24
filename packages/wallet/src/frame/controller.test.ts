@@ -337,10 +337,12 @@ describe("isolated signer-frame controller", () => {
 
     const policy = {
       account,
-      calls: [createNativeTransferCallRule({ maximumValue: 1n, recipient })],
+      calls: [createNativeTransferCallRule({ recipient })],
       chainId: 8453,
+      feeLimit: { total: 10n ** 15n },
       grantKind: "generic",
       rateLimit: { count: 1, intervalSec: 60 },
+      spendingLimits: [],
       validAfter: Math.floor(Date.now() / 1_000) - 300,
       validUntil: Math.floor(Date.now() / 1_000) + 3_600,
       version: 1
@@ -509,9 +511,7 @@ describe("isolated signer-frame controller", () => {
         coSignerAddress: recipient,
         policy: {
           account,
-          calls: [
-            createNativeTransferCallRule({ maximumValue: 1n, recipient })
-          ],
+          calls: [createNativeTransferCallRule({ recipient })],
           chainId: 8453,
           grantKind: "checkout",
           validAfter: 90,
@@ -593,10 +593,12 @@ describe("isolated signer-frame controller", () => {
     // at once; the SDK's own five minutes and the consent's ten pass.
     const generic = {
       account,
-      calls: [createNativeTransferCallRule({ maximumValue: 1n, recipient })],
+      calls: [createNativeTransferCallRule({ recipient })],
       chainId: 8453,
+      feeLimit: { total: 10n ** 15n },
       grantKind: "generic",
       rateLimit: { count: 30, intervalSec: 86_400 },
+      spendingLimits: [],
       validAfter: now - 15 * 86_400,
       validUntil: now + 15 * 86_400,
       version: 1
@@ -637,10 +639,12 @@ describe("isolated signer-frame controller", () => {
     await connected
     const policy = {
       account,
-      calls: [createNativeTransferCallRule({ maximumValue: 1n, recipient })],
+      calls: [createNativeTransferCallRule({ recipient })],
       chainId: 8453,
+      feeLimit: { total: 10n ** 15n },
       grantKind: "generic",
       rateLimit: { count: 1, intervalSec: 60 },
+      spendingLimits: [],
       validAfter: Math.floor(Date.now() / 1_000) - 300,
       validUntil: Math.floor(Date.now() / 1_000) + 3_600,
       version: 1
@@ -1870,10 +1874,12 @@ describe("isolated signer-frame controller", () => {
 
     const policy = {
       account,
-      calls: [createNativeTransferCallRule({ maximumValue: 1n, recipient })],
+      calls: [createNativeTransferCallRule({ recipient })],
       chainId: 8453,
+      feeLimit: { total: 10n ** 15n },
       grantKind: "generic",
       rateLimit: { count: 1, intervalSec: 60 },
+      spendingLimits: [],
       validAfter: 90,
       validUntil: 1_000,
       version: 1

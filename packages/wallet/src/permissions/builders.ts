@@ -2,15 +2,16 @@ import {
   type Address,
   getAddress,
   isAddress,
+  maxUint128,
   maxUint256,
   numberToHex
 } from "viem"
 import { sliceWalletGrantLatestEndSec } from "../protocol/index"
 import type {
   SliceWalletGenericPermission,
-  SliceWalletGenericPermissionRule,
   SliceWalletGrantPermissionsRequest,
-  SliceWalletPermissionRequestInput
+  SliceWalletPermissionRequestInput,
+  SliceWalletSpendingLimit
 } from "../types"
 
 const normalizeAddress = (value: Address, label: string) => {
@@ -18,22 +19,23 @@ const normalizeAddress = (value: Address, label: string) => {
   return getAddress(value).toLowerCase() as Address
 }
 
-const normalizeAmount = (value: bigint, label: string) => {
-  if (value <= 0n || value > maxUint256) {
-    throw new Error(`${label} must be between 1 and uint256 maximum.`)
+const normalizeAmount = (
+  value: bigint,
+  label: string,
+  maximum = maxUint256
+) => {
+  if (value <= 0n || value > maximum) {
+    throw new Error(`${label} must be more than zero and fit its limit.`)
   }
   return numberToHex(value)
 }
 
 export const nativeTransferPermission = ({
-  maximumValue,
   recipient
 }: {
-  maximumValue: bigint
   recipient: Address
-}): SliceWalletGenericPermissionRule => ({
+}): SliceWalletGenericPermission => ({
   data: {
-    maximumValue: normalizeAmount(maximumValue, "Maximum native value"),
     recipient: normalizeAddress(recipient, "Native transfer recipient"),
     template: "native-transfer"
   },
@@ -41,16 +43,13 @@ export const nativeTransferPermission = ({
 })
 
 export const erc20TransferPermission = ({
-  maximumAmount,
   recipient,
   token
 }: {
-  maximumAmount: bigint
   recipient: Address
   token: Address
-}): SliceWalletGenericPermissionRule => ({
+}): SliceWalletGenericPermission => ({
   data: {
-    maximumAmount: normalizeAmount(maximumAmount, "Maximum token amount"),
     recipient: normalizeAddress(recipient, "Token recipient"),
     template: "erc20-transfer",
     token: normalizeAddress(token, "Token address")
@@ -59,16 +58,13 @@ export const erc20TransferPermission = ({
 })
 
 export const erc20ApprovePermission = ({
-  maximumAmount,
   spender,
   token
 }: {
-  maximumAmount: bigint
   spender: Address
   token: Address
-}): SliceWalletGenericPermissionRule => ({
+}): SliceWalletGenericPermission => ({
   data: {
-    maximumAmount: normalizeAmount(maximumAmount, "Maximum token amount"),
     spender: normalizeAddress(spender, "Token spender"),
     template: "erc20-approve",
     token: normalizeAddress(token, "Token address")
@@ -76,29 +72,14 @@ export const erc20ApprovePermission = ({
   type: "slice-call"
 })
 
-export const erc20TransferFromPermission = ({
-  account,
-  maximumAmount,
-  recipient,
-  token
-}: {
-  account: Address
-  maximumAmount: bigint
-  recipient: Address
-  token: Address
-}): SliceWalletGenericPermissionRule => ({
-  data: {
-    account: normalizeAddress(account, "Token source account"),
-    maximumAmount: normalizeAmount(maximumAmount, "Maximum token amount"),
-    recipient: normalizeAddress(recipient, "Token recipient"),
-    template: "erc20-transfer-from",
-    token: normalizeAddress(token, "Token address")
-  },
-  type: "slice-call"
-})
-
 export const createSliceWalletPermissionRequest = (
-  { expiry, rateLimit, rules }: SliceWalletPermissionRequestInput,
+  {
+    expiry,
+    feeLimit,
+    rateLimit,
+    rules,
+    spendingLimits
+  }: SliceWalletPermissionRequestInput,
   now = Math.floor(Date.now() / 1_000)
 ): SliceWalletGrantPermissionsRequest => {
   if (
@@ -114,28 +95,48 @@ export const createSliceWalletPermissionRequest = (
     throw new Error("A permission request requires between 1 and 16 rules.")
   }
   if (
-    !Number.isSafeInteger(rateLimit.count) ||
-    rateLimit.count < 1 ||
-    rateLimit.count > 100 ||
-    !Number.isSafeInteger(rateLimit.intervalSec) ||
-    rateLimit.intervalSec < 60 ||
-    rateLimit.intervalSec > expiry - now
+    rateLimit !== undefined &&
+    (!Number.isSafeInteger(rateLimit.count) ||
+      rateLimit.count < 1 ||
+      rateLimit.count > 100 ||
+      !Number.isSafeInteger(rateLimit.intervalSec) ||
+      rateLimit.intervalSec < 60 ||
+      rateLimit.intervalSec > expiry - now)
   ) {
     throw new Error(
       "Rate limit must use a count of 1 to 100 operations in total and an interval of 60 seconds up to the grant lifetime."
     )
   }
-  const policy = {
-    data: { ...rateLimit },
-    type: "rate-limit" as const
-  }
   return {
     expiry,
-    permissions: rules.map(
-      (rule): SliceWalletGenericPermission => ({
-        ...rule,
-        policies: [policy]
-      })
-    )
+    ...(feeLimit === undefined
+      ? {}
+      : {
+          feeLimit:
+            "sponsor" in feeLimit
+              ? { sponsor: normalizeAddress(feeLimit.sponsor, "Fee sponsor") }
+              : {
+                  amount: normalizeAmount(
+                    feeLimit.amount,
+                    "Fee limit",
+                    maxUint128
+                  )
+                }
+        }),
+    permissions: rules,
+    ...(rateLimit === undefined ? {} : { rateLimit: { ...rateLimit } }),
+    spendingLimits: spendingLimits.map((limit): SliceWalletSpendingLimit => {
+      const token =
+        limit.token === "native"
+          ? "native"
+          : normalizeAddress(limit.token, "Spending limit token")
+      return limit.amount === "unlimited"
+        ? { amount: "unlimited", token }
+        : {
+            amount: normalizeAmount(limit.amount, "Spending limit"),
+            period: limit.period,
+            token
+          }
+    })
   }
 }

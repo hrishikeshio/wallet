@@ -84,6 +84,13 @@ export type SliceWalletFundingPolicy = {
 
 export type SliceWalletChainManifest = {
   readonly admitted: boolean
+  readonly appPermissions: {
+    /**
+     * What an app permission's operations may cost the account in all when
+     * the app names no fee limit, in wei.
+     */
+    readonly defaultFeeLimitWei: bigint
+  }
   readonly authorityAdmission: {
     readonly checkout: boolean
     readonly generic: boolean

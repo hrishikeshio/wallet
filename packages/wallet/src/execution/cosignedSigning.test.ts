@@ -355,12 +355,12 @@ describe("shared browser and hosted store-management signer", () => {
     // An app's generic grant signs alone: it proposes nothing to Slice.
     const genericPolicy = {
       account,
-      calls: [
-        createNativeTransferCallRule({ maximumValue: 1n, recipient: store })
-      ],
+      calls: [createNativeTransferCallRule({ recipient: store })],
       chainId: 8453,
+      feeLimit: { total: 10n ** 15n },
       grantKind: "generic",
       rateLimit: { count: 1, intervalSec: 60 },
+      spendingLimits: [],
       validAfter: now - 1,
       validUntil: now + 600,
       version: 1

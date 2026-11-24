@@ -54,11 +54,12 @@ const parseChainId = (value: SliceWalletProviderValue | undefined) => {
 const assertOnlyKeys = (
   value: ProviderRecord,
   keys: readonly string[],
+  optional: readonly string[],
   label: string
 ) => {
-  const allowed = new Set(keys)
+  const allowed = new Set([...keys, ...optional])
   if (
-    Object.keys(value).length !== keys.length ||
+    keys.some((key) => !(key in value)) ||
     Object.keys(value).some((key) => !allowed.has(key))
   ) {
     throw new Error(`${label} has an invalid shape.`)
@@ -77,10 +78,13 @@ const parseGrant = (
       "chainId",
       "createdAt",
       "expiresAt",
+      "feeLimit",
       "permissionId",
       "permissions",
+      "spendingLimits",
       "version"
     ],
+    ["rateLimit"],
     "Slice permission grant"
   )
   if (
@@ -107,15 +111,30 @@ const parseGrant = (
     account: input.account,
     chainId: input.chainId,
     now: input.createdAt,
-    params: [{ expiry: input.expiresAt, permissions: input.permissions }]
+    params: [
+      {
+        expiry: input.expiresAt,
+        feeLimit: input.feeLimit,
+        permissions: input.permissions,
+        ...(input.rateLimit === undefined
+          ? {}
+          : { rateLimit: input.rateLimit }),
+        spendingLimits: input.spendingLimits
+      }
+    ]
   })
   return {
     account: input.account,
     chainId: input.chainId,
     createdAt: input.createdAt,
     expiresAt: input.expiresAt,
+    feeLimit: parsedRequest.feeLimit,
     permissionId: input.permissionId.toLowerCase() as Hex,
     permissions: parsedRequest.permissions,
+    ...(parsedRequest.rateLimit === undefined
+      ? {}
+      : { rateLimit: parsedRequest.rateLimit }),
+    spendingLimits: parsedRequest.spendingLimits,
     version: "1"
   }
 }
@@ -182,7 +201,7 @@ const assertPermissionCapability = async (
     Reflect.get(permissionCapability, "version") !== "1" ||
     !Array.isArray(supportedTemplates) ||
     supportedTemplates.join(",") !==
-      "native-transfer,erc20-transfer,erc20-approve,erc20-transfer-from"
+      "native-transfer,erc20-transfer,erc20-approve"
   ) {
     throw new SliceWalletPermissionUnsupportedWalletError()
   }

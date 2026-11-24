@@ -882,7 +882,6 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       account: rootAccount.address,
       calls: [
         createErc20ApproveCallRule({
-          maximumAmount: 123n,
           spender: productsModule,
           token: usdc
         })
@@ -1090,14 +1089,16 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       account: rootAccount.address,
       calls: [
         createErc20ApproveCallRule({
-          maximumAmount: 321n,
           spender: productsModule,
           token: usdc
         })
       ],
       chainId: forkChain.id,
+      // Room for a local chain's fees: GasPolicy charges each operation's most.
+      feeLimit: { total: 10n ** 18n },
       grantKind: "generic",
       rateLimit: { count: 10, intervalSec: 60 },
+      spendingLimits: [],
       validAfter: blockTimestamp - 60,
       validUntil: blockTimestamp + 86_400,
       version: 1
@@ -1271,14 +1272,16 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       account: rootAccount.address,
       calls: [
         createErc20ApproveCallRule({
-          maximumAmount: 321n,
           spender: productsModule,
           token: usdc
         })
       ],
       chainId: forkChain.id,
+      // Room for a local chain's fees: GasPolicy charges each operation's most.
+      feeLimit: { total: 10n ** 18n },
       grantKind: "generic",
       rateLimit: { count: 10, intervalSec: 60 },
+      spendingLimits: [],
       validAfter: blockTimestamp - 60,
       validUntil: blockTimestamp + 86_400,
       version: 1

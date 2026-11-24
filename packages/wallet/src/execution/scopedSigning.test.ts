@@ -43,12 +43,12 @@ const key = await generateSliceWalletP256KeyPair()
 // An app's generic grant: the only kind whose key signs alone.
 const policy: WalletPolicyDescriptor = {
   account,
-  calls: [
-    createErc20TransferCallRule({ maximumAmount: 1_000n, recipient, token })
-  ],
+  calls: [createErc20TransferCallRule({ recipient, token })],
   chainId: 8453,
+  feeLimit: { total: 10n ** 15n },
   grantKind: "generic",
   rateLimit: { count: 10, intervalSec: 60 },
+  spendingLimits: [],
   validAfter: now - 10,
   validUntil: now + 3_600,
   version: 1
@@ -63,17 +63,18 @@ const session: SliceWalletFrameSession = {
   publicKey: key.publicKeyHex,
   signerId: key.signerId
 }
-const callData = (amount = 1_000n) =>
+const callData = (amount = 1_000n, to: Hex = recipient) =>
   encodeKernelCalls([
     {
       to: token,
       data: encodeFunctionData({
         abi: erc20Abi,
         functionName: "transfer",
-        args: [recipient, amount]
+        args: [to, amount]
       })
     }
   ])
+const otherRecipient = "0x4444444444444444444444444444444444444444"
 const operation: SliceWalletUnsignedUserOperation = {
   sender: account,
   callData: callData(),
@@ -134,7 +135,13 @@ describe("transport-neutral scoped signing", () => {
   test("rejects policy, sender, expiry and safety violations before signing", async () => {
     const signer = mock(signHash)
     for (const input of [
-      { session, userOperation: { ...operation, callData: callData(1_001n) } },
+      {
+        session,
+        userOperation: {
+          ...operation,
+          callData: callData(1_000n, otherRecipient)
+        }
+      },
       {
         session,
         userOperation: {
@@ -212,6 +219,76 @@ describe("transport-neutral scoped signing", () => {
     expect(signer).not.toHaveBeenCalled()
   })
 
+  test("leaves amounts to the hook: any amount to a named recipient is signed", async () => {
+    const signer = mock(signHash)
+    await expect(
+      signSliceWalletScopedUserOperation({
+        session,
+        userOperation: { ...operation, callData: callData(10n ** 30n) },
+        now,
+        signHash: signer
+      })
+    ).resolves.toMatchObject({ userOperationHash: expect.any(String) })
+    expect(signer).toHaveBeenCalledTimes(1)
+  })
+
+  test("signs a sponsored grant's operation only with its sponsor's paymaster", async () => {
+    const sponsor = "0x5555555555555555555555555555555555555555" as const
+    const sponsoredPolicy: WalletPolicyDescriptor = {
+      ...policy,
+      feeLimit: { sponsor }
+    }
+    const sponsored: SliceWalletFrameSession = {
+      ...session,
+      permissionId: getWalletPermissionId(sponsoredPolicy, key.signerId),
+      policy: sponsoredPolicy
+    }
+    const paymasterFields = {
+      paymasterData: "0x" as Hex,
+      paymasterPostOpGasLimit: 10_000n,
+      paymasterVerificationGasLimit: 50_000n
+    }
+    const signer = mock(signHash)
+    // GasPolicy would refuse these at validation: they're never signed.
+    const unsponsored: SliceWalletUnsignedUserOperation[] = [
+      operation,
+      { ...operation, ...paymasterFields, paymaster: otherRecipient }
+    ]
+    for (const userOperation of unsponsored) {
+      await expect(
+        signSliceWalletScopedUserOperation({
+          session: sponsored,
+          userOperation,
+          now,
+          signHash: signer
+        })
+      ).rejects.toThrow("paid by its sponsor's paymaster")
+    }
+    expect(signer).not.toHaveBeenCalled()
+    await expect(
+      signSliceWalletScopedUserOperation({
+        session: sponsored,
+        userOperation: {
+          ...operation,
+          ...paymasterFields,
+          paymaster: "0x5555555555555555555555555555555555555555"
+        },
+        now,
+        signHash: signer
+      })
+    ).resolves.toMatchObject({ userOperationHash: expect.any(String) })
+    expect(signer).toHaveBeenCalledTimes(1)
+    // An account-paid grant takes an operation with or without a paymaster.
+    await expect(
+      signSliceWalletScopedUserOperation({
+        session,
+        userOperation: { ...operation, ...paymasterFields, paymaster: sponsor },
+        now,
+        signHash: signer
+      })
+    ).resolves.toMatchObject({ userOperationHash: expect.any(String) })
+  })
+
   test("opens the session strictly after validAfter, as EntryPoint v0.9 does", async () => {
     const signer = mock(signHash)
     await expect(
@@ -279,7 +356,7 @@ describe("transport-neutral scoped signing", () => {
     await expect(
       wallet.signUserOperation({
         ...operation,
-        callData: callData(1_001n),
+        callData: callData(1_000n, otherRecipient),
         signature: "0x"
       })
     ).rejects.toThrow()

@@ -154,7 +154,11 @@ const descriptor = (
   grantKind,
   rateLimit: { count: 1, intervalSec: 60 },
   version: 1,
-  ...window
+  ...window,
+  // Only an app's grant carries spending and fee limits.
+  ...(grantKind === "generic"
+    ? { feeLimit: { total: 10n ** 15n }, spendingLimits: [] }
+    : {})
 })
 
 describe("the wallet's infrastructure", () => {
@@ -256,16 +260,14 @@ describe("permission builders never reach the wallet's contracts", () => {
     const policies = toWalletPermissionPolicies(
       descriptor([
         createErc20TransferCallRule({
-          maximumAmount: 10n,
           recipient,
           token: usdc
         }),
         createErc20ApproveCallRule({
-          maximumAmount: 10n,
           spender: recipient,
           token: usdc
         }),
-        createNativeTransferCallRule({ maximumValue: 1n, recipient })
+        createNativeTransferCallRule({ recipient })
       ])
     )
     expect(reachingInfrastructure(callRules(policies))).toEqual([])
@@ -303,11 +305,10 @@ describe("no wallet policy rule may reach the wallet", () => {
   test("refuses the account as a target", () => {
     for (const rule of [
       createErc20TransferCallRule({
-        maximumAmount: 10n,
         recipient,
         token: account
       }),
-      createNativeTransferCallRule({ maximumValue: 1n, recipient: account })
+      createNativeTransferCallRule({ recipient: account })
     ])
       expect(() => toWalletPermissionPolicies(descriptor([rule]))).toThrow(
         refusal
@@ -338,7 +339,6 @@ describe("no wallet policy rule may reach the wallet", () => {
             toWalletPermissionPolicies({
               ...descriptor([
                 createErc20TransferCallRule({
-                  maximumAmount: 10n,
                   recipient,
                   token: address
                 })
@@ -360,7 +360,6 @@ describe("no wallet policy rule may reach the wallet", () => {
         valueLimit: 0n
       })),
       createErc20TransferCallRule({
-        maximumAmount: 10n,
         recipient,
         token: delegationVerifier
       })
@@ -406,10 +405,13 @@ describe("no permission signs messages for the account", () => {
   const noConfiguration = "0x" as const
   const sessionPublicKey = `0x04${"33".repeat(64)}` as const
   const signerId = "0x4444444444444444444444444444444444444444" as Address
-  const appPolicy = descriptor([
-    createErc20TransferCallRule({ maximumAmount: 10n, recipient, token: usdc }),
-    createNativeTransferCallRule({ maximumValue: 1n, recipient })
-  ])
+  const appPolicy: WalletPolicyDescriptor = {
+    ...descriptor([
+      createErc20TransferCallRule({ recipient, token: usdc }),
+      createNativeTransferCallRule({ recipient })
+    ]),
+    spendingLimits: [{ allowance: 20_000_000n, periodSec: 86_400, token: usdc }]
+  }
   const checkoutPolicy = createSliceCheckoutPolicyDescriptor({
     account,
     chainId,
@@ -439,6 +441,7 @@ describe("no permission signs messages for the account", () => {
       ["call", manifest.contracts.scopedCallPolicy.address],
       ["timestamp", manifest.contracts.timestampPolicy.address],
       ["rate-limit", manifest.contracts.rateLimitPolicy.address],
+      ["gas", manifest.contracts.gasPolicy.address],
       ["deny-signature", manifest.contracts.denySignaturePolicy.address]
     ])
     expect(policies.at(-1)?.data).toBe(noConfiguration)
@@ -461,15 +464,18 @@ describe("no permission signs messages for the account", () => {
       manifest.contracts.scopedCallPolicy.address,
       manifest.contracts.timestampPolicy.address,
       manifest.contracts.rateLimitPolicy.address,
+      manifest.contracts.gasPolicy.address,
       manifest.contracts.denySignaturePolicy.address,
-      manifest.contracts.webAuthnSigner.address
+      manifest.contracts.webAuthnSigner.address,
+      // Kernel installs the permission's hook once the validation is.
+      manifest.contracts.spendingLimitHook.address
     ])
-    expect(modules[3]).toEqual({
+    expect(modules[4]).toEqual({
       address: manifest.contracts.denySignaturePolicy.address,
       data: noConfiguration,
       permissionId: pad(permissionId, { dir: "right", size: 32 })
     })
-    expect(walletPermissionPoliciesRefuseSignatures(modules.slice(0, -1))).toBe(
+    expect(walletPermissionPoliciesRefuseSignatures(modules.slice(0, -2))).toBe(
       true
     )
   })

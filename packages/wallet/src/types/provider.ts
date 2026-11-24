@@ -168,47 +168,57 @@ export type SliceWalletProviderEnvironment = {
 
 export type SliceWalletGenericPermissionData =
   | {
-      maximumValue: Hex
       recipient: Address
       template: "native-transfer"
     }
   | {
-      maximumAmount: Hex
       recipient: Address
       template: "erc20-transfer"
       token: Address
     }
   | {
-      maximumAmount: Hex
       spender: Address
       template: "erc20-approve"
       token: Address
     }
-  | {
-      account: Address
-      maximumAmount: Hex
-      recipient: Address
-      template: "erc20-transfer-from"
-      token: Address
-    }
 
-/** A grant's limit on operations, as a request carries it on each permission. */
-export type SliceWalletGenericRateLimitPolicy = {
-  data: SliceWalletGenericRateLimit
-  type: "rate-limit"
-}
-
+/**
+ * What an app's key may do: send to one recipient, or let one spender take a
+ * token. How much is the grant's `spendingLimits`.
+ */
 export type SliceWalletGenericPermission = {
   data: SliceWalletGenericPermissionData
-  policies: readonly SliceWalletGenericRateLimitPolicy[]
   required?: boolean
   type: "slice-call"
 }
 
-export type SliceWalletGenericPermissionRule = Omit<
-  SliceWalletGenericPermission,
-  "policies"
->
+export type SliceWalletSpendingLimitPeriod = "day" | "week"
+
+/**
+ * How much of one token a grant may move, counted across every call of every
+ * operation: transfers out and allowance increases, the native currency as
+ * the account's net outflow. A day resets at 00:00 UTC, a week on Thursday
+ * at 00:00 UTC. `"unlimited"` lets it move any amount, which Slice ID flags.
+ */
+export type SliceWalletSpendingLimit = {
+  /** The token, or `"native"` for the chain's native currency. */
+  token: Address | "native"
+} & (
+  | {
+      /** Base units, as a hex quantity. */
+      amount: Hex
+      period: SliceWalletSpendingLimitPeriod
+    }
+  | { amount: "unlimited" }
+)
+
+/**
+ * Who pays the grant's network fees: a sponsor's paymaster on every
+ * operation (the account never pays), or the account, up to `amount` wei
+ * over the grant's whole life. Without one, the account pays up to one
+ * operation at the network's ceiling.
+ */
+export type SliceWalletFeeLimit = { sponsor: Address } | { amount: Hex }
 
 /**
  * A grant's limit on its UserOperations, as ZeroDev's `RateLimitPolicy`
@@ -225,7 +235,8 @@ export type SliceWalletGenericPermissionRule = Omit<
  *   `count` to become available before it ends.
  *
  * `{ count: 5, intervalSec: 600 }` is five operations in all: one at once,
- * the fifth from 40 minutes on. It is never "five every 10 minutes".
+ * the fifth from 40 minutes on. It is never "five every 10 minutes". It
+ * counts operations, never amounts.
  */
 export type SliceWalletGenericRateLimit = {
   /** UserOperations the grant can ever run, 1 to 100: a total. */
@@ -239,14 +250,23 @@ export type SliceWalletGenericRateLimit = {
 
 export type SliceWalletGrantPermissionsRequest = {
   expiry: number
+  feeLimit?: SliceWalletFeeLimit
   permissions: readonly SliceWalletGenericPermission[]
+  rateLimit?: SliceWalletGenericRateLimit
+  /** One for each token the permissions name, and none for another. */
+  spendingLimits: readonly SliceWalletSpendingLimit[]
 }
 
 export type SliceWalletPermissionRequestInput = {
   expiry: number
+  feeLimit?: { sponsor: Address } | { amount: bigint }
   /** How many operations the grant runs in total, and when each can. */
-  rateLimit: SliceWalletGenericRateLimit
-  rules: readonly SliceWalletGenericPermissionRule[]
+  rateLimit?: SliceWalletGenericRateLimit
+  rules: readonly SliceWalletGenericPermission[]
+  spendingLimits: readonly ({ token: Address | "native" } & (
+    | { amount: bigint; period: SliceWalletSpendingLimitPeriod }
+    | { amount: "unlimited" }
+  ))[]
 }
 
 export type SliceWalletPermissionGrant = {
@@ -254,8 +274,12 @@ export type SliceWalletPermissionGrant = {
   chainId: number
   createdAt: number
   expiresAt: number
+  /** The grant's fees, the default included when the app named none. */
+  feeLimit: SliceWalletFeeLimit
   permissionId: Hex
   permissions: readonly SliceWalletGenericPermission[]
+  rateLimit?: SliceWalletGenericRateLimit
+  spendingLimits: readonly SliceWalletSpendingLimit[]
   version: "1"
 }
 
@@ -263,8 +287,7 @@ export type SliceWalletPermissionCapabilities = {
   supportedTemplates: readonly [
     "native-transfer",
     "erc20-transfer",
-    "erc20-approve",
-    "erc20-transfer-from"
+    "erc20-approve"
   ]
   version: "1"
 }

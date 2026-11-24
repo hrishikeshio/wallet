@@ -1,4 +1,5 @@
 import { isSupportedSliceCheckoutChainId } from "@slicekit/abi/deployments"
+import { isAddressEqual, zeroAddress } from "viem"
 import type { UserOperation } from "viem/account-abstraction"
 import {
   getSliceWalletChainPolicy,
@@ -82,3 +83,26 @@ export const validateSliceWalletExecutionGasPolicy = ({
 
   return null
 }
+
+/**
+ * The most an operation's fee can take from the account: its prefund, every
+ * gas limit at its maximum fee per gas, when no paymaster pays; nothing when
+ * one does. Slice's co-signer counts it toward a checkout's spending limits.
+ */
+export const getSliceWalletAccountPaidMaxFee = (
+  userOperation: Pick<
+    UserOperation<"0.9">,
+    | "callGasLimit"
+    | "maxFeePerGas"
+    | "paymaster"
+    | "preVerificationGas"
+    | "verificationGasLimit"
+  >
+) =>
+  userOperation.paymaster === undefined ||
+  isAddressEqual(userOperation.paymaster, zeroAddress)
+    ? (userOperation.callGasLimit +
+        userOperation.verificationGasLimit +
+        userOperation.preVerificationGas) *
+      userOperation.maxFeePerGas
+    : 0n

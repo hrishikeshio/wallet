@@ -136,6 +136,11 @@ const entries = chainIds.map((chainId) => {
     })
   ) as Record<IndexedWalletContractName, number | null>
 
+  if (!/^[1-9]\d*$/.test(policyChain.appPermissions.defaultFeeLimitWei)) {
+    throw new Error(
+      `Wallet chain ${chainId} needs a default fee limit for app permissions.`
+    )
+  }
   if (
     !/^\d+$/.test(policyChain.sliceStaker.minimumStakeWei) ||
     policyChain.sliceStaker.minimumUnstakeDelaySec <
@@ -168,6 +173,7 @@ const entries = chainIds.map((chainId) => {
 
   return {
     admitted,
+    appPermissions: policyChain.appPermissions,
     authorityAdmission: {
       checkout: checkoutAuthorityAdmitted,
       generic: genericAuthorityAdmitted,
@@ -254,10 +260,14 @@ import type {
   SliceWalletContractDeployments
 } from "./types/chains"
 
-const parseBigIntFields = (manifest: Omit<SliceWalletChainManifest, "executionSafety"> & {
+const parseBigIntFields = (manifest: Omit<SliceWalletChainManifest, "appPermissions" | "executionSafety"> & {
+  appPermissions: { readonly defaultFeeLimitWei: string }
   executionSafety: { readonly [Key in keyof SliceWalletChainManifest["executionSafety"]]: string }
 }): SliceWalletChainManifest => ({
   ...manifest,
+  appPermissions: Object.freeze({
+    defaultFeeLimitWei: BigInt(manifest.appPermissions.defaultFeeLimitWei)
+  }),
   executionSafety: Object.freeze({
     maxCallGasLimit: BigInt(manifest.executionSafety.maxCallGasLimit),
     maxFeePerGas: BigInt(manifest.executionSafety.maxFeePerGas),

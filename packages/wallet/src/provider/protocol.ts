@@ -4,8 +4,10 @@ import {
   hexToBigInt,
   isAddress,
   isHex,
+  maxUint128,
   maxUint256,
-  numberToHex
+  numberToHex,
+  zeroAddress
 } from "viem"
 import {
   sliceWalletGrantLatestEndSec,
@@ -14,15 +16,18 @@ import {
 import {
   createErc20ApproveCallRule,
   createErc20TransferCallRule,
-  createErc20TransferFromCallRule,
   createNativeTransferCallRule,
+  getDefaultWalletPermissionFeeLimit,
   getWalletPermissionValidAfter,
   normalizeWalletPolicyDescriptor
 } from "../protocol/policy"
 import { isSliceWalletInfrastructureTarget } from "../protocol/walletInfrastructure"
 import type {
+  SliceWalletFeeLimit,
   SliceWalletGenericPermission,
-  SliceWalletProviderValue
+  SliceWalletProviderValue,
+  SliceWalletSpendingLimit,
+  SliceWalletSpendingLimitPeriod
 } from "../types"
 import type { SliceWalletRequestPaymasterService } from "../types/bundler"
 import type {
@@ -413,13 +418,8 @@ export const parseSliceWalletTransaction = (
 
 const parseRateLimit = (
   value: SliceWalletProviderValue | undefined
-): WalletPolicyDescriptor["rateLimit"] => {
-  const policy = record(value, "Rate-limit policy")
-  assertKeys(policy, ["data", "type"])
-  if (policy.type !== "rate-limit") {
-    throw invalidProviderRequest("Unsupported permission policy.")
-  }
-  const data = record(policy.data, "Rate-limit policy data")
+): NonNullable<WalletPolicyDescriptor["rateLimit"]> => {
+  const data = record(value, "Rate limit")
   assertKeys(data, ["count", "intervalSec"])
   const count = integer(data.count, "Rate-limit count")
   const intervalSec = integer(data.intervalSec, "Rate-limit interval")
@@ -435,7 +435,7 @@ const parseGenericPermission = (
   value: SliceWalletProviderValue
 ): SliceWalletGenericPermission => {
   const permission = record(value, "Wallet permission")
-  assertKeys(permission, ["data", "policies", "type"], ["required"])
+  assertKeys(permission, ["data", "type"], ["required"])
   if (permission.type !== "slice-call") {
     throw invalidProviderRequest("Unsupported wallet permission type.")
   }
@@ -445,122 +445,109 @@ const parseGenericPermission = (
   ) {
     throw invalidProviderRequest("Permission required flag must be boolean.")
   }
-  const policies = array(permission.policies, "Permission policies")
-  if (policies.length !== 1) {
-    throw invalidProviderRequest(
-      "Every permission requires exactly one common rate limit."
-    )
-  }
-  const parsedPolicies = policies.map((policy) => {
-    const data = parseRateLimit(policy)
-    if (data === undefined) {
-      throw invalidProviderRequest("Rate-limit policy is invalid.")
-    }
-    return { data, type: "rate-limit" as const }
-  })
   const data = record(permission.data, "Permission data")
   const template = string(data.template, "Permission template")
   if (template === "native-transfer") {
-    assertKeys(data, ["maximumValue", "recipient", "template"])
+    assertKeys(data, ["recipient", "template"])
     return {
       data: {
-        maximumValue: normalizePositiveQuantity(
-          data.maximumValue,
-          "Maximum native value"
-        ),
         recipient: address(data.recipient, "Native transfer recipient"),
         template
       },
-      policies: parsedPolicies,
       type: "slice-call"
     }
   }
   if (template === "erc20-transfer") {
-    assertKeys(data, ["maximumAmount", "recipient", "template", "token"])
+    assertKeys(data, ["recipient", "template", "token"])
     return {
       data: {
-        maximumAmount: normalizePositiveQuantity(
-          data.maximumAmount,
-          "Maximum amount"
-        ),
         recipient: address(data.recipient, "Token recipient"),
         template,
         token: address(data.token, "Token address")
       },
-      policies: parsedPolicies,
       type: "slice-call"
     }
   }
   if (template === "erc20-approve") {
-    assertKeys(data, ["maximumAmount", "spender", "template", "token"])
+    assertKeys(data, ["spender", "template", "token"])
     return {
       data: {
-        maximumAmount: normalizePositiveQuantity(
-          data.maximumAmount,
-          "Maximum amount"
-        ),
         spender: address(data.spender, "Token spender"),
         template,
         token: address(data.token, "Token address")
       },
-      policies: parsedPolicies,
-      type: "slice-call"
-    }
-  }
-  if (template === "erc20-transfer-from") {
-    assertKeys(data, [
-      "account",
-      "maximumAmount",
-      "recipient",
-      "template",
-      "token"
-    ])
-    return {
-      data: {
-        account: address(data.account, "Token source account"),
-        maximumAmount: normalizePositiveQuantity(
-          data.maximumAmount,
-          "Maximum amount"
-        ),
-        recipient: address(data.recipient, "Token recipient"),
-        template,
-        token: address(data.token, "Token address")
-      },
-      policies: parsedPolicies,
       type: "slice-call"
     }
   }
   throw invalidProviderRequest("Unsupported wallet permission template.")
 }
 
+const parseSpendingLimit = (
+  value: SliceWalletProviderValue
+): SliceWalletSpendingLimit => {
+  const limit = record(value, "Spending limit")
+  const token =
+    limit.token === "native" ? "native" : address(limit.token, "Spending token")
+  if (limit.amount === "unlimited") {
+    assertKeys(limit, ["amount", "token"])
+    return { amount: "unlimited", token }
+  }
+  assertKeys(limit, ["amount", "period", "token"])
+  if (limit.period !== "day" && limit.period !== "week") {
+    throw invalidProviderRequest(
+      "A spending limit's period must be a day or a week."
+    )
+  }
+  return {
+    amount: normalizePositiveQuantity(limit.amount, "Spending limit"),
+    period: limit.period,
+    token
+  }
+}
+
+const parseFeeLimit = (
+  value: SliceWalletProviderValue | undefined
+): SliceWalletFeeLimit => {
+  const fee = record(value, "Fee limit")
+  if ("sponsor" in fee) {
+    assertKeys(fee, ["sponsor"])
+    return { sponsor: address(fee.sponsor, "Fee sponsor") }
+  }
+  assertKeys(fee, ["amount"])
+  const amount = normalizePositiveQuantity(fee.amount, "Fee limit")
+  if (hexToBigInt(amount) > maxUint128) {
+    throw invalidProviderRequest("A fee limit must fit uint128.")
+  }
+  return { amount }
+}
+
+const spendingPeriodSeconds = {
+  day: 86_400,
+  week: 604_800
+} as const satisfies Record<SliceWalletSpendingLimitPeriod, number>
+
+/** The token a permission moves, `"native"` for the native currency. */
+const permissionToken = ({ data }: SliceWalletGenericPermission) =>
+  data.template === "native-transfer" ? "native" : data.token
+
+const toPolicyToken = (token: SliceWalletSpendingLimit["token"]) =>
+  token === "native" ? zeroAddress : token
+
 export const toSliceWalletGenericPermissionCallRule = (
   permission: SliceWalletGenericPermission
 ) => {
   const data = permission.data
   if (data.template === "native-transfer") {
-    return createNativeTransferCallRule({
-      maximumValue: hexToBigInt(data.maximumValue),
-      recipient: data.recipient
-    })
+    return createNativeTransferCallRule({ recipient: data.recipient })
   }
   if (data.template === "erc20-transfer") {
     return createErc20TransferCallRule({
-      maximumAmount: hexToBigInt(data.maximumAmount),
       recipient: data.recipient,
       token: data.token
     })
   }
-  if (data.template === "erc20-approve") {
-    return createErc20ApproveCallRule({
-      maximumAmount: hexToBigInt(data.maximumAmount),
-      spender: data.spender,
-      token: data.token
-    })
-  }
-  return createErc20TransferFromCallRule({
-    account: data.account,
-    maximumAmount: hexToBigInt(data.maximumAmount),
-    recipient: data.recipient,
+  return createErc20ApproveCallRule({
+    spender: data.spender,
     token: data.token
   })
 }
@@ -589,7 +576,11 @@ export const parseSliceWalletGrantPermissions = ({
     )
   }
   const input = record(items[0], "Permission request")
-  assertKeys(input, ["expiry", "permissions"], ["signer"])
+  assertKeys(
+    input,
+    ["expiry", "permissions", "spendingLimits"],
+    ["feeLimit", "rateLimit", "signer"]
+  )
   if (input.signer !== undefined) {
     throw invalidProviderRequest(
       "Slice Wallet creates its permission signer inside the isolated frame."
@@ -618,34 +609,115 @@ export const parseSliceWalletGrantPermissions = ({
       "Permission request contains no supported permissions."
     )
   }
-  const limits = permissions
-    .flatMap((permission) => permission.policies)
-    .map((policy) => policy.data)
-  const rateLimit = limits[0]
+
+  // One limit for each token the permissions name. A limit for a token only
+  // an optional permission this wallet left out named goes with it.
+  const tokens = new Set(permissions.map(permissionToken))
+  const requestedLimits = array(input.spendingLimits, "Spending limits").map(
+    parseSpendingLimit
+  )
   if (
-    rateLimit === undefined ||
-    rateLimit.intervalSec > expiresAt - now ||
-    limits.some(
-      (limit) =>
-        limit.count !== rateLimit.count ||
-        limit.intervalSec !== rateLimit.intervalSec
-    )
+    new Set(requestedLimits.map(({ token }) => token)).size !==
+    requestedLimits.length
   ) {
+    throw invalidProviderRequest("Name each token's spending limit once.")
+  }
+  const spendingLimits = requestedLimits.filter(({ token }) =>
+    tokens.has(token)
+  )
+  if (spendingLimits.length !== tokens.size) {
     throw invalidProviderRequest(
-      "All permissions in one grant must share the same rate limit."
+      "Every token a permission names needs a spending limit, an amount or unlimited."
     )
   }
-  return {
-    permissions,
-    policy: normalizeWalletPolicyDescriptor({
+
+  const rateLimit =
+    input.rateLimit === undefined ? undefined : parseRateLimit(input.rateLimit)
+  if (rateLimit !== undefined && rateLimit.intervalSec > expiresAt - now) {
+    throw invalidProviderRequest(
+      "The rate limit's interval must fit within the grant's lifetime."
+    )
+  }
+  const requestedFee =
+    input.feeLimit === undefined ? undefined : parseFeeLimit(input.feeLimit)
+  const policyFee =
+    requestedFee === undefined
+      ? getDefaultWalletPermissionFeeLimit(chainId)
+      : "sponsor" in requestedFee
+        ? { sponsor: requestedFee.sponsor }
+        : { total: hexToBigInt(requestedFee.amount) }
+
+  let policy: WalletPolicyDescriptor
+  try {
+    policy = normalizeWalletPolicyDescriptor({
       account,
       calls: permissions.map(toSliceWalletGenericPermissionCallRule),
       chainId,
+      feeLimit: policyFee,
       grantKind: "generic" as const,
-      rateLimit,
+      ...(rateLimit === undefined ? {} : { rateLimit }),
+      spendingLimits: spendingLimits.flatMap((limit) =>
+        limit.amount === "unlimited"
+          ? []
+          : [
+              {
+                allowance: hexToBigInt(limit.amount),
+                periodSec: spendingPeriodSeconds[limit.period],
+                token: toPolicyToken(limit.token)
+              }
+            ]
+      ),
       validAfter: getWalletPermissionValidAfter(now * 1_000),
       validUntil: expiresAt,
       version: 1 as const
     })
+  } catch (error) {
+    throw invalidProviderRequest(
+      error instanceof Error ? error.message : "Permission request is invalid."
+    )
+  }
+  const feeLimit: SliceWalletFeeLimit =
+    "sponsor" in policyFee
+      ? { sponsor: policyFee.sponsor }
+      : { amount: numberToHex(policyFee.total) }
+  return {
+    feeLimit,
+    permissions,
+    policy,
+    ...(rateLimit === undefined ? {} : { rateLimit }),
+    spendingLimits
+  }
+}
+
+/**
+ * A stored grant's limits as the app asked for them: one spending limit for
+ * each token its permissions name, unlimited where the hook lists none, and
+ * its fee and rate limits.
+ */
+export const getSliceWalletGrantLimits = (
+  permissions: readonly SliceWalletGenericPermission[],
+  policy: WalletPolicyDescriptor
+) => {
+  const tokens = [...new Set(permissions.map(permissionToken))]
+  const spendingLimits = tokens.map((token): SliceWalletSpendingLimit => {
+    const limit = policy.spendingLimits?.find(
+      (candidate) =>
+        candidate.token.toLowerCase() === toPolicyToken(token).toLowerCase()
+    )
+    if (limit === undefined) return { amount: "unlimited", token }
+    const period =
+      limit.periodSec === spendingPeriodSeconds.day ? "day" : "week"
+    return { amount: numberToHex(limit.allowance), period, token }
+  })
+  const fee =
+    policy.feeLimit ?? getDefaultWalletPermissionFeeLimit(policy.chainId)
+  const feeLimit: SliceWalletFeeLimit =
+    "sponsor" in fee
+      ? { sponsor: fee.sponsor }
+      : { amount: numberToHex(fee.total) }
+  return {
+    feeLimit,
+    ...(policy.rateLimit === undefined ? {} : { rateLimit: policy.rateLimit }),
+    spendingLimits
   }
 }

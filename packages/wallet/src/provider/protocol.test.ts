@@ -7,6 +7,7 @@ import {
 import type { SliceWalletProviderValue } from "../types"
 import { SliceWalletProviderRpcError } from "./errors"
 import {
+  getSliceWalletGrantLimits,
   parseSliceWalletGrantPermissions,
   parseSliceWalletSendCalls,
   parseSliceWalletTransaction
@@ -14,7 +15,9 @@ import {
 
 const account = "0x0000000000000000000000000000000000000001" as Address
 const recipient = "0x0000000000000000000000000000000000000002" as Address
-const token = "0x0000000000000000000000000000000000000003" as Address
+// Base's USDC, one of the tokens Slice ID approves for now.
+const token = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" as Address
+const unlistedToken = "0x0000000000000000000000000000000000000003" as Address
 const chainId = 8453
 const now = 1_800_000_000
 
@@ -73,34 +76,33 @@ describe("portable wallet provider protocol", () => {
           permissions: [
             {
               data: {
-                maximumValue: numberToHex(1_000_000n),
                 recipient,
                 template: "native-transfer"
               },
-              policies: [
-                {
-                  data: { count: 10, intervalSec: 3600 },
-                  type: "rate-limit"
-                }
-              ],
               required: false,
               type: "slice-call"
             },
             {
               data: {
-                maximumAmount: numberToHex(500n),
                 recipient,
                 template: "erc20-transfer",
                 token
               },
-              policies: [
-                {
-                  data: { count: 10, intervalSec: 3600 },
-                  type: "rate-limit"
-                }
-              ],
+              type: "slice-call"
+            },
+            {
+              data: {
+                spender: recipient,
+                template: "erc20-approve",
+                token
+              },
               type: "slice-call"
             }
+          ],
+          rateLimit: { count: 10, intervalSec: 3600 },
+          spendingLimits: [
+            { amount: "unlimited", token: "native" },
+            { amount: "0x1312d00", period: "day", token }
           ]
         }
       ])
@@ -108,31 +110,43 @@ describe("portable wallet provider protocol", () => {
 
     expect(parsed.policy.grantKind).toBe("generic")
     expect(parsed.policy.rateLimit).toEqual({ count: 10, intervalSec: 3600 })
-    expect(parsed.policy.calls).toHaveLength(2)
+    expect(parsed.rateLimit).toEqual({ count: 10, intervalSec: 3600 })
+    expect(parsed.policy.calls).toHaveLength(3)
     expect(parsed.permissions[0]).not.toHaveProperty("required")
+    // One limit per token: ETH unlimited (out of the hook), USDC 20 a day.
+    expect(parsed.policy.spendingLimits).toEqual([
+      { allowance: 20_000_000n, periodSec: 86_400, token }
+    ])
+    expect(parsed.spendingLimits).toEqual([
+      { amount: "unlimited", token: "native" },
+      { amount: "0x1312d00", period: "day", token }
+    ])
+    // No fee limit asked: the account pays, up to Base's default of 0.001 ETH.
+    expect(parsed.policy.feeLimit).toEqual({ total: 1_000_000_000_000_000n })
+    expect(parsed.feeLimit).toEqual({ amount: "0x38d7ea4c68000" })
+    const transfer = {
+      inputs: [
+        { name: "to", type: "address" },
+        { name: "amount", type: "uint256" }
+      ],
+      name: "transfer",
+      outputs: [{ name: "", type: "bool" }],
+      stateMutability: "nonpayable",
+      type: "function"
+    } as const
     const allowedCalls = [
-      { data: "0x" as Hex, to: recipient, value: 1_000_000n },
+      { data: "0x" as Hex, to: recipient, value: 10n ** 24n },
       {
         data: encodeFunctionData({
-          abi: [
-            {
-              inputs: [
-                { name: "to", type: "address" },
-                { name: "amount", type: "uint256" }
-              ],
-              name: "transfer",
-              outputs: [{ name: "", type: "bool" }],
-              stateMutability: "nonpayable",
-              type: "function"
-            }
-          ],
-          args: [recipient, 500n],
+          abi: [transfer],
+          args: [recipient, 10n ** 30n],
           functionName: "transfer"
         }),
         to: token,
         value: 0n
       }
     ]
+    // The rules name recipients; amounts are the hook's, per period.
     for (const call of allowedCalls) {
       expect(() =>
         assertWalletCallsMatchPolicy([call], parsed.policy)
@@ -141,6 +155,218 @@ describe("portable wallet provider protocol", () => {
     expect(() =>
       assertWalletCallsMatchPolicy(allowedCalls, parsed.policy)
     ).not.toThrow()
+  })
+
+  test("takes a week, a sponsor or an amount, and no rate limit", () => {
+    const parse = (input: { [key: string]: SliceWalletProviderValue }) =>
+      parseSliceWalletGrantPermissions({
+        account,
+        chainId,
+        now,
+        params: [
+          {
+            expiry: now + 3600,
+            permissions: [
+              {
+                data: { recipient, template: "native-transfer" },
+                type: "slice-call"
+              }
+            ],
+            ...input
+          }
+        ]
+      })
+    const weekly = parse({
+      feeLimit: { sponsor: account },
+      spendingLimits: [
+        { amount: "0xde0b6b3a7640000", period: "week", token: "native" }
+      ]
+    })
+    expect(weekly.policy.spendingLimits).toEqual([
+      {
+        allowance: 10n ** 18n,
+        periodSec: 604_800,
+        token: "0x0000000000000000000000000000000000000000"
+      }
+    ])
+    expect(weekly.policy.feeLimit).toEqual({ sponsor: account })
+    expect(weekly.feeLimit).toEqual({ sponsor: account })
+    expect(weekly.policy.rateLimit).toBeUndefined()
+    expect(weekly).not.toHaveProperty("rateLimit")
+
+    const paid = parse({
+      feeLimit: { amount: "0x38d7ea4c68000" },
+      spendingLimits: [{ amount: "unlimited", token: "native" }]
+    })
+    expect(paid.policy.feeLimit).toEqual({ total: 10n ** 15n })
+    expect(paid.policy.spendingLimits).toEqual([])
+    expect(paid.feeLimit).toEqual({ amount: "0x38d7ea4c68000" })
+
+    for (const [input, message] of [
+      [{ spendingLimits: [] }, "needs a spending limit"],
+      [
+        {
+          spendingLimits: [
+            { amount: "unlimited", token: "native" },
+            { amount: "unlimited", token: "native" }
+          ]
+        },
+        "once"
+      ],
+      [
+        {
+          spendingLimits: [{ amount: "0x1", period: "month", token: "native" }]
+        },
+        "a day or a week"
+      ],
+      [
+        { spendingLimits: [{ amount: "0x0", period: "day", token: "native" }] },
+        "greater than zero"
+      ],
+      [
+        {
+          spendingLimits: [
+            { amount: "unlimited", period: "day", token: "native" }
+          ]
+        },
+        "unknown field"
+      ],
+      [
+        {
+          feeLimit: { amount: `0x1${"0".repeat(32)}` },
+          spendingLimits: [{ amount: "unlimited", token: "native" }]
+        },
+        "fit uint128"
+      ],
+      [
+        {
+          feeLimit: { sponsor: account, amount: "0x1" },
+          spendingLimits: [{ amount: "unlimited", token: "native" }]
+        },
+        "unknown field"
+      ]
+    ] as const) {
+      expect(() => parse(input)).toThrow(message)
+    }
+    // A limit for a token no permission names is left out with the
+    // permission that named it.
+    expect(
+      parse({
+        spendingLimits: [
+          { amount: "unlimited", token: "native" },
+          { amount: "0x1", period: "day", token }
+        ]
+      }).spendingLimits
+    ).toEqual([{ amount: "unlimited", token: "native" }])
+  })
+
+  test("reads a stored grant's limits back as the app asked for them", () => {
+    const request = {
+      expiry: now + 3600,
+      feeLimit: { sponsor: account },
+      permissions: [
+        {
+          data: { recipient, template: "native-transfer" },
+          type: "slice-call"
+        },
+        {
+          data: { recipient, template: "erc20-transfer", token },
+          type: "slice-call"
+        },
+        {
+          data: { spender: recipient, template: "erc20-approve", token },
+          type: "slice-call"
+        }
+      ],
+      rateLimit: { count: 3, intervalSec: 600 },
+      spendingLimits: [
+        { amount: "unlimited", token: "native" },
+        { amount: "0x1312d00", period: "week", token }
+      ]
+    } as const
+    const parsed = parseSliceWalletGrantPermissions({
+      account,
+      chainId,
+      now,
+      params: [request]
+    })
+    // One limit per token, in the order the permissions name them.
+    expect(
+      getSliceWalletGrantLimits(parsed.permissions, parsed.policy)
+    ).toEqual({
+      feeLimit: { sponsor: account },
+      rateLimit: { count: 3, intervalSec: 600 },
+      spendingLimits: [
+        { amount: "unlimited", token: "native" },
+        { amount: "0x1312d00", period: "week", token }
+      ]
+    })
+    // Parsing what it reads back gives the same description.
+    const reparsed = parseSliceWalletGrantPermissions({
+      account,
+      chainId,
+      now,
+      params: [
+        {
+          expiry: request.expiry,
+          permissions: parsed.permissions,
+          ...getSliceWalletGrantLimits(parsed.permissions, parsed.policy)
+        }
+      ]
+    })
+    expect(reparsed.policy).toEqual(parsed.policy)
+    // The default fee limit reads back as the amount it is.
+    const defaulted = parseSliceWalletGrantPermissions({
+      account,
+      chainId,
+      now,
+      params: [
+        {
+          expiry: request.expiry,
+          permissions: [request.permissions[0]],
+          spendingLimits: [{ amount: "unlimited", token: "native" }]
+        }
+      ]
+    })
+    expect(
+      getSliceWalletGrantLimits(defaulted.permissions, defaulted.policy)
+    ).toEqual({
+      feeLimit: { amount: "0x38d7ea4c68000" },
+      spendingLimits: [{ amount: "unlimited", token: "native" }]
+    })
+  })
+
+  test("refuses pulls from other wallets, and takes any token", () => {
+    const parse = (data: { [key: string]: SliceWalletProviderValue }) =>
+      parseSliceWalletGrantPermissions({
+        account,
+        chainId,
+        now,
+        params: [
+          {
+            expiry: now + 3600,
+            permissions: [{ data, type: "slice-call" }],
+            spendingLimits: [
+              {
+                amount: "unlimited",
+                token: typeof data.token === "string" ? data.token : "native"
+              }
+            ]
+          }
+        ]
+      })
+    expect(() =>
+      parse({ account, recipient, template: "erc20-transfer-from", token })
+    ).toThrow("Unsupported wallet permission template")
+    // Slice ID's consent decides which tokens it approves.
+    expect(
+      parse({ recipient, template: "erc20-transfer", token: unlistedToken })
+        .policy.calls[0]?.target
+    ).toBe(unlistedToken)
+    // The old per-call maximum is no longer a field of the templates.
+    expect(() =>
+      parse({ maximumValue: "0x1", recipient, template: "native-transfer" })
+    ).toThrow("unknown field")
   })
 
   test("rejects parent-provided signers and opaque required permissions", () => {
@@ -156,7 +382,8 @@ describe("portable wallet provider protocol", () => {
           {
             expiry: now + 3600,
             permissions: [],
-            signer: { data: account, type: "address" }
+            signer: { data: account, type: "address" },
+            spendingLimits: []
           }
         ])
       })
@@ -170,11 +397,11 @@ describe("portable wallet provider protocol", () => {
             permissions: [
               {
                 data: { target: token },
-                policies: [],
                 required: true,
                 type: "contract-call"
               }
-            ]
+            ],
+            spendingLimits: []
           }
         ])
       })
@@ -192,25 +419,18 @@ describe("portable wallet provider protocol", () => {
           permissions: [
             {
               data: { target: token },
-              policies: [],
               required: false,
               type: "contract-call"
             },
             {
               data: {
-                maximumValue: "0x1",
                 recipient,
                 template: "native-transfer"
               },
-              policies: [
-                {
-                  data: { count: 1, intervalSec: 3600 },
-                  type: "rate-limit"
-                }
-              ],
               type: "slice-call"
             }
-          ]
+          ],
+          spendingLimits: [{ amount: "unlimited", token: "native" }]
         }
       ])
     })
@@ -224,27 +444,28 @@ describe("portable wallet provider protocol", () => {
   test("enforces canonical generic grant ceilings at the provider boundary", () => {
     const permission = {
       data: {
-        maximumValue: "0x1",
         recipient,
         template: "native-transfer"
       },
-      policies: [
-        {
-          data: { count: 1, intervalSec: 60 },
-          type: "rate-limit"
-        }
-      ],
       type: "slice-call"
     } as const
     const parse = (
       permissions: SliceWalletProviderValue[],
-      expiry = now + 3_600
+      expiry = now + 3_600,
+      rateLimit: SliceWalletProviderValue = { count: 1, intervalSec: 60 }
     ) =>
       parseSliceWalletGrantPermissions({
         account,
         chainId,
         now,
-        params: [{ expiry, permissions }]
+        params: [
+          {
+            expiry,
+            permissions,
+            rateLimit,
+            spendingLimits: [{ amount: "unlimited", token: "native" }]
+          }
+        ]
       })
 
     // A grant may last past 30 days, up to the end of year 9999.
@@ -259,32 +480,11 @@ describe("portable wallet provider protocol", () => {
       "between 1 and 16"
     )
     expect(() =>
-      parse([
-        {
-          ...permission,
-          policies: [
-            {
-              data: { count: 101, intervalSec: 60 },
-              type: "rate-limit"
-            }
-          ]
-        }
-      ])
+      parse([permission], now + 3_600, { count: 101, intervalSec: 60 })
     ).toThrow("count 1 to 100")
     expect(() =>
-      parse([
-        permission,
-        {
-          ...permission,
-          policies: [
-            {
-              data: { count: 1, intervalSec: 61 },
-              type: "rate-limit"
-            }
-          ]
-        }
-      ])
-    ).toThrow("same rate limit")
+      parse([permission], now + 3_600, { count: 1, intervalSec: 3_601 })
+    ).toThrow("fit within the grant's lifetime")
     expect(() =>
       parse([
         {
@@ -492,7 +692,7 @@ describe("portable wallet provider protocol", () => {
     )
   })
 
-  test("accepts only canonical public maximum amounts", () => {
+  test("reads an approval's spender and token, without an amount", () => {
     const parsed = parseSliceWalletGrantPermissions({
       account,
       chainId,
@@ -503,28 +703,24 @@ describe("portable wallet provider protocol", () => {
           permissions: [
             {
               data: {
-                maximumAmount: "0x19",
                 spender: recipient,
                 template: "erc20-approve",
                 token
               },
-              policies: [
-                {
-                  data: { count: 1, intervalSec: 60 },
-                  type: "rate-limit"
-                }
-              ],
               type: "slice-call"
             }
-          ]
+          ],
+          spendingLimits: [{ amount: "0x64", period: "week", token }]
         }
       ])
     })
     expect(parsed.permissions[0]?.data).toEqual({
-      maximumAmount: "0x19" as Hex,
       spender: recipient,
       template: "erc20-approve",
       token
     })
+    expect(parsed.policy.spendingLimits).toEqual([
+      { allowance: 100n, periodSec: 604_800, token }
+    ])
   })
 })

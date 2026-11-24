@@ -182,6 +182,46 @@ contract ScopedCallPolicyTest is Test {
         assertEq(policy.checkUserOpPolicy(id, op), 0);
     }
 
+    /// @dev App grants name recipients with EQUAL alone; checkout keys still rely on GREATER_THAN
+    ///      (positive approvals), and every condition must keep refusing what it excludes.
+    function testEveryParameterConditionIsEnforced() public {
+        bytes32 id = bytes32(bytes4(0x33333333));
+        bytes4 selector = 0x11223344;
+        ParamRule[] memory paramRules = new ParamRule[](4);
+        paramRules[0] = ParamRule(ParamCondition.GREATER_THAN, 0, _word(0));
+        paramRules[1] = ParamRule(ParamCondition.LESS_THAN_OR_EQUAL, 0, _word(100));
+        paramRules[2] = ParamRule(ParamCondition.EQUAL, 32, _word(uint256(uint160(address(recipient)))));
+        paramRules[3] = ParamRule(ParamCondition.NOT_EQUAL, 64, _word(7));
+        Permission[] memory rules = new Permission[](1);
+        rules[0] = Permission(CallType.wrap(0), address(recipient), selector, 0, paramRules);
+        policy.onInstall(bytes.concat(id, abi.encode(rules)));
+
+        assertEq(policy.checkUserOpPolicy(id, _call(selector, 50, address(recipient), 8)), 0);
+        vm.expectRevert(ScopedCallPolicy.CallViolatesParamRule.selector);
+        policy.checkUserOpPolicy(id, _call(selector, 0, address(recipient), 8));
+        vm.expectRevert(ScopedCallPolicy.CallViolatesParamRule.selector);
+        policy.checkUserOpPolicy(id, _call(selector, 101, address(recipient), 8));
+        vm.expectRevert(ScopedCallPolicy.CallViolatesParamRule.selector);
+        policy.checkUserOpPolicy(id, _call(selector, 50, address(0xdead), 8));
+        vm.expectRevert(ScopedCallPolicy.CallViolatesParamRule.selector);
+        policy.checkUserOpPolicy(id, _call(selector, 50, address(recipient), 7));
+    }
+
+    function _word(uint256 value) private pure returns (bytes32[] memory params) {
+        params = new bytes32[](1);
+        params[0] = bytes32(value);
+    }
+
+    function _call(bytes4 selector, uint256 amount, address to, uint256 other)
+        private
+        view
+        returns (PackedUserOperation memory)
+    {
+        return _op(
+            0, abi.encodePacked(address(recipient), uint256(0), abi.encodeWithSelector(selector, amount, to, other))
+        );
+    }
+
     function testInactiveAndDeprecatedIdsFailClosed() public {
         PackedUserOperation memory op = _op(0, abi.encodePacked(address(recipient), uint256(0)));
         vm.expectRevert(bytes(""));

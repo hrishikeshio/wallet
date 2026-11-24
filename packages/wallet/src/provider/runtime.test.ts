@@ -8,6 +8,7 @@ import {
   encodeAbiParameters,
   encodeFunctionResult,
   type Hex,
+  maxUint256,
   multicall3Abi,
   numberToHex
 } from "viem"
@@ -187,12 +188,14 @@ const createRotationGrant = (publicKey: Hex): StoredGenericGrant => {
         parameterRules: [],
         selector: "0x00000000",
         target: secondAccount,
-        valueLimit: 1n
+        valueLimit: maxUint256
       }
     ],
     chainId: base.id,
+    feeLimit: { total: 10n ** 15n },
     grantKind: "generic",
     rateLimit: { count: 1, intervalSec: 3600 },
+    spendingLimits: [],
     validAfter: 1_800_000_000,
     validUntil: 1_800_003_600,
     version: 1
@@ -209,16 +212,9 @@ const createRotationGrant = (publicKey: Hex): StoredGenericGrant => {
     permissions: [
       {
         data: {
-          maximumValue: "0x1",
           recipient: secondAccount,
           template: "native-transfer"
         },
-        policies: [
-          {
-            data: { count: 1, intervalSec: 3600 },
-            type: "rate-limit"
-          }
-        ],
         type: "slice-call"
       }
     ],
@@ -1623,16 +1619,14 @@ describe("generic grants at runtime", () => {
           permissions: [
             {
               data: {
-                maximumValue: "0x1",
                 recipient,
                 template: "native-transfer"
               },
-              policies: [
-                { data: { count: 1, intervalSec: 3_600 }, type: "rate-limit" }
-              ],
               type: "slice-call"
             }
-          ]
+          ],
+          rateLimit: { count: 1, intervalSec: 3_600 },
+          spendingLimits: [{ amount: "unlimited", token: "native" }]
         }
       ]
     })
@@ -1866,8 +1860,12 @@ describe("generic grants at runtime", () => {
         chainId: grant.chainId,
         createdAt: grant.createdAt,
         expiresAt: grant.expiresAt,
+        // The chain's default: the account pays, up to 0.001 ETH.
+        feeLimit: { amount: numberToHex(1_000_000_000_000_000n) },
         permissionId: grant.permissionId,
         permissions: grant.permissions,
+        rateLimit: { count: 1, intervalSec: 3_600 },
+        spendingLimits: [{ amount: "unlimited", token: "native" }],
         version: "1"
       })
       expect(frameRequests).toContain("getSession")

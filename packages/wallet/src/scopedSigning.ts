@@ -46,6 +46,19 @@ export const signSliceWalletScopedUserOperation = async ({
     decodeCalls(userOperation.callData),
     session.policy
   )
+  // GasPolicy refuses another paymaster, or none, at validation: an
+  // operation that can't be included is never signed.
+  const fee = session.policy.feeLimit
+  if (
+    fee !== undefined &&
+    "sponsor" in fee &&
+    (userOperation.paymaster === undefined ||
+      !isAddressEqual(userOperation.paymaster, fee.sponsor))
+  ) {
+    throw new Error(
+      "This permission's fees are paid by its sponsor's paymaster."
+    )
+  }
   assertSliceWalletExecutionSafety({ chainId: session.chainId, userOperation })
   const userOperationHash = getUserOperationHash({
     chainId: session.chainId,

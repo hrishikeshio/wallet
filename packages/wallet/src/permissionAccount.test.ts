@@ -41,6 +41,7 @@ import {
   hashSliceWalletSessionProposal,
   type SliceWalletFrameSession,
   sliceWalletEntryPoint,
+  sliceWalletKernelAddresses,
   verifySliceWalletP256
 } from "./protocol/index"
 import {
@@ -68,12 +69,12 @@ const session = {
   permissionId: "0x12345678",
   policy: {
     account,
-    calls: [
-      createNativeTransferCallRule({ maximumValue: 1n, recipient: signer })
-    ],
+    calls: [createNativeTransferCallRule({ recipient: signer })],
     chainId: base.id,
+    feeLimit: { total: 10n ** 15n },
     grantKind: "generic",
     rateLimit: { count: 1, intervalSec: 60 },
+    spendingLimits: [],
     validAfter: 1_999_996_400,
     validUntil: 2_000_000_000,
     version: 1
@@ -259,7 +260,45 @@ describe("Kernel v4 permission lifecycle", () => {
       5n,
       5n,
       5n,
+      5n,
       6n
+    ])
+    expect(installs[3]?.module).toBe(sliceWalletKernelAddresses.gasPolicy)
+
+    // A limited token adds SpendingLimitHook, installed after the signer.
+    const limited = await buildSliceWalletPermissionInstallCalls({
+      account,
+      client: undeployedClient,
+      session: {
+        ...session,
+        policy: {
+          ...session.policy,
+          spendingLimits: [
+            { allowance: 10n ** 16n, periodSec: 86_400, token: zeroAddress }
+          ]
+        }
+      }
+    })
+    const limitedCall = decodeFunctionData({
+      abi: kernelAccountAbi,
+      data: limited.calls[0]?.data ?? "0x"
+    })
+    if (
+      limitedCall.functionName !== "installModule" ||
+      typeof limitedCall.args[0] === "bigint"
+    ) {
+      throw new Error("Expected a Kernel installation package batch.")
+    }
+    expect(
+      limitedCall.args[0].map((install) => [install.moduleType, install.module])
+    ).toEqual([
+      [5n, sliceWalletKernelAddresses.scopedCallPolicy],
+      [5n, sliceWalletKernelAddresses.timestampPolicy],
+      [5n, sliceWalletKernelAddresses.rateLimitPolicy],
+      [5n, sliceWalletKernelAddresses.gasPolicy],
+      [5n, sliceWalletKernelAddresses.denySignaturePolicy],
+      [6n, sliceWalletKernelAddresses.webAuthnSigner],
+      [11n, sliceWalletKernelAddresses.spendingLimitHook]
     ])
   })
 

@@ -1,32 +1,47 @@
 import { describe, expect, it } from "bun:test"
 import {
   type Address,
+  encodeAbiParameters,
   encodeFunctionData,
   encodePacked,
   erc20Abi,
+  keccak256,
+  maxUint128,
+  maxUint256,
+  pad,
   toFunctionSelector,
   zeroAddress
 } from "viem"
+import { sliceWalletKernelAddresses } from "./constants"
 import {
   assertWalletCallsMatchPolicy,
   createErc20ApproveCallRule,
   createErc20TransferCallRule,
-  createErc20TransferFromCallRule,
   createNativeTransferCallRule,
+  deserializeWalletPolicyDescriptor,
   encodeWalletPolicyDescriptor,
+  getDefaultWalletPermissionFeeLimit,
   getWalletPermissionId,
   getWalletPermissionValidAfter,
+  getWalletPolicyHash,
+  normalizeWalletPolicyDescriptor,
+  parseSerializedWalletPolicyDescriptor,
+  serializeWalletPolicyDescriptor,
+  toWalletPermissionHook,
   toWalletPermissionPolicies,
   walletPolicyWildcardTarget
 } from "./policy"
-import type { WalletPolicyDescriptor } from "./types"
+import type { WalletPolicyDescriptor, WalletPolicyJsonValue } from "./types"
 
 const account = "0x1000000000000000000000000000000000000001" as Address
 const recipient = "0x2000000000000000000000000000000000000002" as Address
 const otherRecipient = "0x3000000000000000000000000000000000000003" as Address
-const token = "0x4000000000000000000000000000000000000004" as Address
+// Base's USDC, one of the tokens Slice ID approves for now.
+const token = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" as Address
+const unlistedToken = "0x4000000000000000000000000000000000000004" as Address
 const spender = "0x5000000000000000000000000000000000000005" as Address
 const signer = "0x6000000000000000000000000000000000000006" as Address
+const sponsor = "0x7000000000000000000000000000000000000007" as Address
 
 const descriptor = (
   calls: WalletPolicyDescriptor["calls"]
@@ -34,20 +49,34 @@ const descriptor = (
   account,
   calls,
   chainId: 8453,
+  feeLimit: { total: 10n ** 15n },
   grantKind: "generic",
   rateLimit: { count: 1, intervalSec: 60 },
+  spendingLimits: [],
   validAfter: 100,
   validUntil: 200,
   version: 1
 })
 
+/** A key Slice co-signs carries no spending or fee limits. */
+const unlimited = (
+  kind: "checkout" | "management",
+  calls: WalletPolicyDescriptor["calls"]
+): WalletPolicyDescriptor => {
+  const {
+    feeLimit: _fee,
+    spendingLimits: _spending,
+    ...rest
+  } = descriptor(calls)
+  return { ...rest, grantKind: kind }
+}
+
+const transfer = createErc20TransferCallRule({ recipient, token })
+const approve = createErc20ApproveCallRule({ spender, token })
+const native = createNativeTransferCallRule({ recipient })
+
 describe("normalized wallet policies", () => {
   it("rejects a call rule ScopedCallPolicy would store outside the account's associated storage", () => {
-    const transfer = createErc20TransferCallRule({
-      maximumAmount: 100n,
-      recipient,
-      token
-    })
     const parameterRule = transfer.parameterRules[0]
     if (parameterRule === undefined) throw new Error("Missing transfer rule.")
     const boundaryCall = {
@@ -57,11 +86,7 @@ describe("normalized wallet policies", () => {
         offset: offset * 32
       }))
     }
-    const policy = {
-      ...descriptor([transfer]),
-      calls: [boundaryCall],
-      grantKind: "checkout" as const
-    }
+    const policy = unlimited("checkout", [boundaryCall])
     expect(toWalletPermissionPolicies(policy)).toHaveLength(3)
     expect(() =>
       toWalletPermissionPolicies({
@@ -82,16 +107,6 @@ describe("normalized wallet policies", () => {
   })
 
   it("encodes deterministically and maps to Kernel v4 policies", () => {
-    const transfer = createErc20TransferCallRule({
-      maximumAmount: 100n,
-      recipient,
-      token
-    })
-    const approve = createErc20ApproveCallRule({
-      maximumAmount: 200n,
-      spender,
-      token
-    })
     const first = descriptor([transfer, approve])
     const second = descriptor([approve, transfer])
 
@@ -104,18 +119,31 @@ describe("normalized wallet policies", () => {
     expect(
       getWalletPermissionId(first, "0x7000000000000000000000000000000000000007")
     ).not.toBe(getWalletPermissionId(first, signer))
+    // Each chain lists its own USDC; ETH names the same token everywhere.
+    const nativeOnly = descriptor([native])
+    expect(
+      getWalletPermissionId({ ...nativeOnly, chainId: 10 }, signer)
+    ).not.toBe(getWalletPermissionId(nativeOnly, signer))
+    // A permission may name any token: Slice ID's consent decides which it
+    // approves.
     expect(getWalletPermissionId({ ...first, chainId: 10 }, signer)).not.toBe(
       getWalletPermissionId(first, signer)
     )
 
     const policies = toWalletPermissionPolicies(first)
-    expect(policies).toHaveLength(4)
     expect(policies.map((policy) => policy.kind)).toEqual([
       "call",
       "timestamp",
       "rate-limit",
+      "gas",
       "deny-signature"
     ])
+    // The rate limit is optional: without one, RateLimitPolicy isn't
+    // installed.
+    const { rateLimit: _, ...withoutRate } = first
+    expect(
+      toWalletPermissionPolicies(withoutRate).map((policy) => policy.kind)
+    ).toEqual(["call", "timestamp", "gas", "deny-signature"])
   })
 
   it("gives RateLimitPolicy a budget for the grant's whole life: its interval, its total and the grant's start", () => {
@@ -124,9 +152,7 @@ describe("normalized wallet policies", () => {
     // operation, and resets neither: `count` operations in total, the k-th
     // valid after start + (k - 1) * interval. Never `count` a period.
     const policy = toWalletPermissionPolicies({
-      ...descriptor([
-        createNativeTransferCallRule({ maximumValue: 2n, recipient })
-      ]),
+      ...descriptor([native]),
       rateLimit: { count: 5, intervalSec: 600 },
       validAfter: 1_000,
       validUntil: 4_600
@@ -136,34 +162,21 @@ describe("normalized wallet policies", () => {
     )
   })
 
-  it("accepts only the constrained native and ERC-20 templates", () => {
-    const policy = descriptor([
-      createNativeTransferCallRule({ maximumValue: 2n, recipient }),
-      createErc20TransferCallRule({
-        maximumAmount: 100n,
-        recipient,
-        token
-      }),
-      createErc20ApproveCallRule({
-        maximumAmount: 50n,
-        spender,
-        token
-      }),
-      createErc20TransferFromCallRule({
-        account,
-        maximumAmount: 75n,
-        recipient,
-        token
-      })
+  it("names what a call reaches, never how much it moves", () => {
+    const policy = descriptor([native, transfer, approve])
+    // No per-call maximum: amounts are the hook's, per period, across a
+    // whole batch.
+    expect(native.valueLimit).toBe(maxUint256)
+    expect(transfer.parameterRules).toEqual([
+      { condition: "equal", offset: 0, params: [pad(recipient, { size: 32 })] }
     ])
-
     const allowedCalls = [
-      { to: recipient, value: 2n },
+      { to: recipient, value: 10n ** 30n },
       {
         data: encodeFunctionData({
           abi: erc20Abi,
           functionName: "transfer",
-          args: [recipient, 100n]
+          args: [recipient, maxUint256]
         }),
         to: token
       },
@@ -171,15 +184,7 @@ describe("normalized wallet policies", () => {
         data: encodeFunctionData({
           abi: erc20Abi,
           functionName: "approve",
-          args: [spender, 50n]
-        }),
-        to: token
-      },
-      {
-        data: encodeFunctionData({
-          abi: erc20Abi,
-          functionName: "transferFrom",
-          args: [account, recipient, 75n]
+          args: [spender, maxUint256]
         }),
         to: token
       }
@@ -206,7 +211,6 @@ describe("normalized wallet policies", () => {
         policy
       )
     ).toThrow("parameter")
-
     expect(() =>
       assertWalletCallsMatchPolicy(
         [
@@ -214,7 +218,7 @@ describe("normalized wallet policies", () => {
             data: encodeFunctionData({
               abi: erc20Abi,
               functionName: "approve",
-              args: [spender, 51n]
+              args: [otherRecipient, 1n]
             }),
             to: token
           }
@@ -222,14 +226,331 @@ describe("normalized wallet policies", () => {
         policy
       )
     ).toThrow("parameter")
+    expect(() =>
+      assertWalletCallsMatchPolicy(
+        [
+          {
+            data: encodeFunctionData({
+              abi: erc20Abi,
+              functionName: "transferFrom",
+              args: [account, recipient, 1n]
+            }),
+            to: token
+          }
+        ],
+        policy
+      )
+    ).toThrow("not present")
+  })
+
+  it("refuses per-call maximums and pulls in an app's rules", () => {
+    const withMaximum = {
+      ...transfer,
+      parameterRules: [
+        ...transfer.parameterRules,
+        {
+          condition: "less_than_or_equal" as const,
+          offset: 32,
+          params: [pad("0x64", { size: 32 })]
+        }
+      ]
+    }
+    expect(() =>
+      encodeWalletPolicyDescriptor(descriptor([withMaximum]))
+    ).toThrow("non-canonical")
+    expect(() =>
+      encodeWalletPolicyDescriptor(
+        descriptor([{ ...native, valueLimit: 10n ** 16n }])
+      )
+    ).toThrow("non-canonical")
+    expect(() =>
+      encodeWalletPolicyDescriptor(
+        descriptor([
+          {
+            parameterRules: [
+              {
+                condition: "equal",
+                offset: 0,
+                params: [pad(account, { size: 32 })]
+              }
+            ],
+            selector: toFunctionSelector(
+              "transferFrom(address,address,uint256)"
+            ),
+            target: token,
+            valueLimit: 0n
+          }
+        ])
+      )
+    ).toThrow("non-canonical")
+  })
+
+  it("names any token, each limited at most once", () => {
+    expect(
+      normalizeWalletPolicyDescriptor(
+        descriptor([
+          createErc20TransferCallRule({ recipient, token: unlistedToken })
+        ])
+      ).calls[0]?.target
+    ).toBe(unlistedToken)
+    const limit = { allowance: 20_000_000n, periodSec: 86_400, token }
+    const invalid: WalletPolicyDescriptor["spendingLimits"][] = [
+      // A token no rule names.
+      [{ ...limit, token: zeroAddress }],
+      [limit, limit],
+      [{ ...limit, periodSec: 3_600 }],
+      [{ ...limit, periodSec: 30 * 86_400 }],
+      [{ ...limit, allowance: 0n }]
+    ]
+    for (const spendingLimits of invalid) {
+      expect(() =>
+        encodeWalletPolicyDescriptor({
+          ...descriptor([transfer]),
+          spendingLimits
+        })
+      ).toThrow("Spending limits name each limited token")
+    }
+    const { feeLimit: _, ...withoutFee } = descriptor([transfer])
+    expect(() => encodeWalletPolicyDescriptor(withoutFee)).toThrow(
+      "requires its spending and fee limits"
+    )
+    expect(() =>
+      encodeWalletPolicyDescriptor({
+        ...descriptor([transfer]),
+        feeLimit: { total: maxUint128 + 1n }
+      })
+    ).toThrow("fee limit")
+    expect(() =>
+      encodeWalletPolicyDescriptor({
+        ...descriptor([transfer]),
+        feeLimit: { sponsor: zeroAddress }
+      })
+    ).toThrow("paymaster address")
+    expect(() =>
+      encodeWalletPolicyDescriptor({
+        ...unlimited("checkout", [transfer]),
+        spendingLimits: []
+      })
+    ).toThrow("Only app permissions carry spending and fee limits")
+  })
+
+  it("covers every limit in the permission id", () => {
+    const base: WalletPolicyDescriptor = {
+      ...descriptor([native, transfer]),
+      spendingLimits: [
+        { allowance: 20_000_000n, periodSec: 86_400, token },
+        { allowance: 10n ** 16n, periodSec: 604_800, token: zeroAddress }
+      ]
+    }
+    const id = getWalletPermissionId(base, signer)
+    const [usdc, eth] = base.spendingLimits ?? []
+    if (usdc === undefined || eth === undefined) throw new Error("No limits.")
+    const variants: WalletPolicyDescriptor[] = [
+      { ...base, spendingLimits: [{ ...usdc, allowance: 20_000_001n }, eth] },
+      { ...base, spendingLimits: [{ ...usdc, periodSec: 604_800 }, eth] },
+      // The same limits, ETH left unlimited.
+      { ...base, spendingLimits: [usdc] },
+      { ...base, feeLimit: { total: 10n ** 15n + 1n } },
+      { ...base, feeLimit: { sponsor } }
+    ]
+    const ids = variants.map((variant) =>
+      getWalletPermissionId(variant, signer)
+    )
+    expect(new Set([id, ...ids]).size).toBe(variants.length + 1)
+    // Order doesn't matter: limits are sorted by token.
+    expect(
+      getWalletPermissionId({ ...base, spendingLimits: [eth, usdc] }, signer)
+    ).toBe(id)
+  })
+
+  it("keeps a checkout or store-management key's encoding, and so its id", () => {
+    // The encoding these keys were installed under, before app limits.
+    const policy = unlimited("checkout", [native])
+    const previous = encodeAbiParameters(
+      [
+        { name: "version", type: "uint8" },
+        { name: "chainId", type: "uint256" },
+        { name: "account", type: "address" },
+        { name: "grantKind", type: "uint8" },
+        { name: "validAfter", type: "uint48" },
+        { name: "validUntil", type: "uint48" },
+        {
+          components: [
+            { name: "callType", type: "bytes1" },
+            { name: "target", type: "address" },
+            { name: "selector", type: "bytes4" },
+            { name: "valueLimit", type: "uint256" },
+            {
+              components: [
+                { name: "condition", type: "uint8" },
+                { name: "offset", type: "uint64" },
+                { name: "params", type: "bytes32[]" }
+              ],
+              name: "rules",
+              type: "tuple[]"
+            }
+          ],
+          name: "calls",
+          type: "tuple[]"
+        },
+        { name: "rateInterval", type: "uint48" },
+        { name: "rateCount", type: "uint48" }
+      ],
+      [
+        1,
+        8453n,
+        account.toLowerCase() as Address,
+        0,
+        100,
+        200,
+        [
+          {
+            callType: "0x00",
+            rules: [],
+            selector: "0x00000000",
+            target: recipient,
+            valueLimit: maxUint256
+          }
+        ],
+        60,
+        1
+      ]
+    )
+    expect(encodeWalletPolicyDescriptor(policy)).toBe(previous)
+    expect(getWalletPolicyHash(policy)).toBe(keccak256(previous))
+    expect(
+      toWalletPermissionPolicies(policy).map((entry) => entry.kind)
+    ).toEqual(["call", "timestamp", "rate-limit"])
+    expect(toWalletPermissionHook(policy)).toBeUndefined()
+  })
+
+  it("installs GasPolicy as the grant's fees say", () => {
+    const gas = (policy: WalletPolicyDescriptor) =>
+      toWalletPermissionPolicies(policy).find(({ kind }) => kind === "gas")
+    const parameters = [
+      { type: "uint128" },
+      { type: "bool" },
+      { type: "address" }
+    ] as const
+    expect(gas(descriptor([native]))).toEqual({
+      address: sliceWalletKernelAddresses.gasPolicy,
+      // The account pays, up to its budget for the grant's whole life.
+      data: encodeAbiParameters(parameters, [10n ** 15n, false, zeroAddress]),
+      kind: "gas"
+    })
+    expect(gas({ ...descriptor([native]), feeLimit: { sponsor } })).toEqual({
+      address: sliceWalletKernelAddresses.gasPolicy,
+      // The sponsor's paymaster on every operation, with no budget to run
+      // out.
+      data: encodeAbiParameters(parameters, [
+        maxUint128,
+        true,
+        sponsor.toLowerCase() as Address
+      ]),
+      kind: "gas"
+    })
+    // 0.001 ETH on a rollup, 0.005 ETH on Ethereum.
+    for (const chainId of [8453, 10, 42161]) {
+      expect(getDefaultWalletPermissionFeeLimit(chainId)).toEqual({
+        total: 1_000_000_000_000_000n
+      })
+    }
+    expect(getDefaultWalletPermissionFeeLimit(1)).toEqual({
+      total: 5_000_000_000_000_000n
+    })
+  })
+
+  it("installs SpendingLimitHook with the limited tokens only", () => {
+    const policy: WalletPolicyDescriptor = {
+      ...descriptor([native, transfer, approve]),
+      spendingLimits: [
+        { allowance: 20_000_000n, periodSec: 86_400, token },
+        { allowance: 10n ** 16n, periodSec: 604_800, token: zeroAddress }
+      ]
+    }
+    expect(toWalletPermissionHook(policy)).toEqual({
+      address: sliceWalletKernelAddresses.spendingLimitHook,
+      data: encodeAbiParameters(
+        [
+          {
+            components: [
+              { name: "token", type: "address" },
+              { name: "allowance", type: "uint256" },
+              { name: "period", type: "uint48" }
+            ],
+            type: "tuple[]"
+          }
+        ],
+        [
+          [
+            { allowance: 10n ** 16n, period: 604_800, token: zeroAddress },
+            { allowance: 20_000_000n, period: 86_400, token }
+          ]
+        ]
+      )
+    })
+    // USDC alone limited: ETH is left out of the hook, which skips it.
+    expect(
+      toWalletPermissionHook({
+        ...policy,
+        spendingLimits: [{ allowance: 1n, periodSec: 86_400, token }]
+      })
+    ).toEqual({
+      address: sliceWalletKernelAddresses.spendingLimitHook,
+      data: encodeAbiParameters(
+        [
+          {
+            components: [
+              { name: "token", type: "address" },
+              { name: "allowance", type: "uint256" },
+              { name: "period", type: "uint48" }
+            ],
+            type: "tuple[]"
+          }
+        ],
+        [[{ allowance: 1n, period: 86_400, token }]]
+      )
+    })
+    // Every token unlimited: no hook, which would refuse an empty list.
+    expect(toWalletPermissionHook(descriptor([native, transfer]))).toBe(
+      undefined
+    )
+    expect(toWalletPermissionHook(unlimited("management", [transfer]))).toEqual(
+      {
+        address: sliceWalletKernelAddresses.slicerRegistryHook,
+        data: "0x"
+      }
+    )
+  })
+
+  it("round-trips limits through their JSON form", () => {
+    const policy: WalletPolicyDescriptor = {
+      ...descriptor([native, transfer]),
+      feeLimit: { sponsor },
+      spendingLimits: [{ allowance: 20_000_000n, periodSec: 86_400, token }]
+    }
+    const serialized = serializeWalletPolicyDescriptor(policy)
+    expect(serialized.feeLimit).toEqual({
+      sponsor: sponsor.toLowerCase() as Address
+    })
+    expect(serialized.spendingLimits).toEqual([
+      { allowance: "20000000", periodSec: 86_400, token }
+    ])
+    const json = JSON.parse(JSON.stringify(serialized)) as WalletPolicyJsonValue
+    expect(
+      getWalletPolicyHash(parseSerializedWalletPolicyDescriptor(json))
+    ).toBe(getWalletPolicyHash(policy))
+    expect(
+      getWalletPolicyHash(
+        deserializeWalletPolicyDescriptor({
+          ...serialized,
+          feeLimit: { total: "1000" }
+        })
+      )
+    ).toBe(getWalletPolicyHash({ ...policy, feeLimit: { total: 1_000n } }))
   })
 
   it("rejects duplicate rules and invalid validity windows", () => {
-    const transfer = createErc20TransferCallRule({
-      maximumAmount: 100n,
-      recipient,
-      token
-    })
     expect(() =>
       encodeWalletPolicyDescriptor(descriptor([transfer, transfer]))
     ).toThrow("duplicate")
@@ -247,7 +568,6 @@ describe("normalized wallet policies", () => {
       encodeWalletPolicyDescriptor(
         descriptor([
           createErc20TransferCallRule({
-            maximumAmount: 100n,
             recipient,
             token: zeroAddress
           })
@@ -259,12 +579,8 @@ describe("normalized wallet policies", () => {
   it("prefers exact-target rules over management wildcard rules", () => {
     const transferSelector = toFunctionSelector("transfer(address,uint256)")
     const policy: WalletPolicyDescriptor = {
-      ...descriptor([
-        createErc20TransferCallRule({
-          maximumAmount: 100n,
-          recipient,
-          token
-        }),
+      ...unlimited("management", [
+        transfer,
         {
           parameterRules: [],
           selector: transferSelector,
@@ -272,10 +588,9 @@ describe("normalized wallet policies", () => {
           valueLimit: 0n
         }
       ]),
-      grantKind: "management",
       rateLimit: undefined
     }
-    const transfer = (target: Address, to: Address) => ({
+    const call = (target: Address, to: Address) => ({
       data: encodeFunctionData({
         abi: erc20Abi,
         functionName: "transfer",
@@ -286,12 +601,12 @@ describe("normalized wallet policies", () => {
 
     expect(() =>
       assertWalletCallsMatchPolicy(
-        [transfer(otherRecipient, otherRecipient)],
+        [call(otherRecipient, otherRecipient)],
         policy
       )
     ).not.toThrow()
     expect(() =>
-      assertWalletCallsMatchPolicy([transfer(token, otherRecipient)], policy)
+      assertWalletCallsMatchPolicy([call(token, otherRecipient)], policy)
     ).toThrow("parameter")
   })
 

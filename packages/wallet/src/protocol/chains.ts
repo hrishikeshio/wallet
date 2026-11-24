@@ -8,13 +8,20 @@ import type {
 } from "./types/chains"
 
 const parseBigIntFields = (
-  manifest: Omit<SliceWalletChainManifest, "executionSafety"> & {
+  manifest: Omit<
+    SliceWalletChainManifest,
+    "appPermissions" | "executionSafety"
+  > & {
+    appPermissions: { readonly defaultFeeLimitWei: string }
     executionSafety: {
       readonly [Key in keyof SliceWalletChainManifest["executionSafety"]]: string
     }
   }
 ): SliceWalletChainManifest => ({
   ...manifest,
+  appPermissions: Object.freeze({
+    defaultFeeLimitWei: BigInt(manifest.appPermissions.defaultFeeLimitWei)
+  }),
   executionSafety: Object.freeze({
     maxCallGasLimit: BigInt(manifest.executionSafety.maxCallGasLimit),
     maxFeePerGas: BigInt(manifest.executionSafety.maxFeePerGas),
@@ -144,6 +151,9 @@ const canonicalContracts = {
 const deployments = [
   {
     admitted: true,
+    appPermissions: {
+      defaultFeeLimitWei: "5000000000000000"
+    },
     authorityAdmission: {
       checkout: false,
       generic: true,
@@ -263,6 +273,9 @@ const deployments = [
   },
   {
     admitted: true,
+    appPermissions: {
+      defaultFeeLimitWei: "1000000000000000"
+    },
     authorityAdmission: {
       checkout: false,
       generic: true,
@@ -382,6 +395,9 @@ const deployments = [
   },
   {
     admitted: true,
+    appPermissions: {
+      defaultFeeLimitWei: "1000000000000000"
+    },
     authorityAdmission: {
       checkout: true,
       generic: true,
@@ -503,6 +519,9 @@ const deployments = [
   },
   {
     admitted: true,
+    appPermissions: {
+      defaultFeeLimitWei: "1000000000000000"
+    },
     authorityAdmission: {
       checkout: false,
       generic: true,

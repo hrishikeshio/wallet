@@ -86,6 +86,7 @@ const acceptedKernelValidationManagementFunctions = [
 
 const acceptedKernelPolicyModules = [
   sliceWalletKernelAddresses.scopedCallPolicy,
+  sliceWalletKernelAddresses.gasPolicy,
   sliceWalletKernelAddresses.rateLimitPolicy,
   sliceWalletKernelAddresses.denySignaturePolicy,
   sliceWalletKernelAddresses.timelockPolicy,
@@ -195,9 +196,12 @@ const isAcceptedKernelModule = (moduleType: bigint, module: Address) => {
       isAddressEqual(candidate, module)
     )
   }
-  // A store-management key's scoped execution hook.
+  // A store-management key's or an app grant's scoped execution hook.
   if (moduleType === 11n) {
-    return isAddressEqual(module, sliceWalletKernelAddresses.slicerRegistryHook)
+    return (
+      isAddressEqual(module, sliceWalletKernelAddresses.slicerRegistryHook) ||
+      isAddressEqual(module, sliceWalletKernelAddresses.spendingLimitHook)
+    )
   }
   return false
 }

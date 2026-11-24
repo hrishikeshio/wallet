@@ -239,7 +239,7 @@ export const parseSliceWalletPolicyDescriptor = (
       "validUntil",
       "version"
     ],
-    ["rateLimit"]
+    ["feeLimit", "rateLimit", "spendingLimits"]
   )
   if (input.version !== 1) throw new Error("Unsupported wallet policy version.")
 
@@ -253,9 +253,44 @@ export const parseSliceWalletPolicyDescriptor = (
     }
   }
 
+  let feeLimit: WalletPolicyDescriptor["feeLimit"]
+  if (input.feeLimit !== undefined) {
+    const value = record(input.feeLimit, "Policy fee limit")
+    if ("sponsor" in value) {
+      assertKeys(value, ["sponsor"])
+      feeLimit = { sponsor: addressValue(value.sponsor, "Policy fee sponsor") }
+    } else {
+      assertKeys(value, ["total"])
+      feeLimit = { total: bigintValue(value.total, "Policy fee total") }
+    }
+  }
+
   return normalizeWalletPolicyDescriptor({
     account: addressValue(input.account, "Policy account"),
     ...(rateLimit === undefined ? {} : { rateLimit }),
+    ...(feeLimit === undefined ? {} : { feeLimit }),
+    ...(input.spendingLimits === undefined
+      ? {}
+      : {
+          spendingLimits: arrayValue(
+            input.spendingLimits,
+            "Policy spending limits"
+          ).map((item) => {
+            const limit = record(item, "Policy spending limit")
+            assertKeys(limit, ["allowance", "periodSec", "token"])
+            return {
+              allowance: bigintValue(
+                limit.allowance,
+                "Policy spending allowance"
+              ),
+              periodSec: integerValue(
+                limit.periodSec,
+                "Policy spending period"
+              ),
+              token: addressValue(limit.token, "Policy spending token")
+            }
+          })
+        }),
     calls: arrayValue(input.calls, "Policy calls").map(parseCallRule),
     chainId: integerValue(input.chainId, "Policy chain id"),
     grantKind: grantKindValue(input.grantKind),

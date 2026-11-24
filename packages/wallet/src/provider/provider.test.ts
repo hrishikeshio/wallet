@@ -115,8 +115,10 @@ const publicGrant = {
   chainId: base.id,
   createdAt: 1_800_000_000,
   expiresAt: 1_800_003_600,
+  feeLimit: { amount: "0x1" as const },
   permissionId,
   permissions: [],
+  spendingLimits: [],
   version: "1" as const
 }
 
@@ -146,8 +148,10 @@ const createRuntime = () => {
       chainId: base.id,
       createdAt: publicGrant.createdAt,
       expiresAt: publicGrant.expiresAt,
+      feeLimit: publicGrant.feeLimit,
       permissionId,
       permissions: [],
+      spendingLimits: [],
       version: "1" as const
     })
   )
@@ -512,18 +516,16 @@ describe("Slice Wallet provider dispatch", () => {
       permissions: [
         {
           data: {
-            maximumValue: "0x1",
             recipient: "0x0000000000000000000000000000000000000002",
             template: "native-transfer"
           },
-          policies: [
-            {
-              data: { count: 1, intervalSec: 60 },
-              type: "rate-limit"
-            }
-          ],
           type: "slice-call"
         }
+      ],
+      feeLimit: { sponsor: "0x0000000000000000000000000000000000000003" },
+      rateLimit: { count: 1, intervalSec: 60 },
+      spendingLimits: [
+        { amount: "0x2386f26fc10000", period: "day", token: "native" }
       ]
     } as const
     const { createGrant, provider } = createProvider()
@@ -543,8 +545,10 @@ describe("Slice Wallet provider dispatch", () => {
               chainId: base.id,
               createdAt: publicGrant.createdAt,
               expiresAt: publicGrant.expiresAt,
+              feeLimit: publicGrant.feeLimit,
               permissionId,
               permissions: [],
+              spendingLimits: [],
               version: "1"
             }
           }
@@ -552,6 +556,18 @@ describe("Slice Wallet provider dispatch", () => {
       ]
     })
     expect(createGrant.mock.calls[0]?.[1]).toEqual({ reuseMatching: true })
+    // The capability's limits reach the grant's description.
+    expect(createGrant.mock.calls[0]?.[0].policy).toMatchObject({
+      feeLimit: { sponsor: "0x0000000000000000000000000000000000000003" },
+      rateLimit: { count: 1, intervalSec: 60 },
+      spendingLimits: [
+        {
+          allowance: 10n ** 16n,
+          periodSec: 86_400,
+          token: "0x0000000000000000000000000000000000000000"
+        }
+      ]
+    })
 
     const optional = createProvider()
     expect(
@@ -561,7 +577,8 @@ describe("Slice Wallet provider dispatch", () => {
             grantPermissions: {
               expiry,
               optional: true,
-              permissions: []
+              permissions: [],
+              spendingLimits: []
             }
           },
           version: "1"
@@ -608,8 +625,7 @@ describe("Slice Wallet provider dispatch", () => {
       supportedTemplates: [
         "native-transfer",
         "erc20-transfer",
-        "erc20-approve",
-        "erc20-transfer-from"
+        "erc20-approve"
       ],
       version: "1"
     }

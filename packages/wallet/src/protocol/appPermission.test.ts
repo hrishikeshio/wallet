@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { maxUint256, zeroAddress } from "viem"
 import {
   hashSliceWalletAppPermissionRegistration,
   hashSliceWalletAppPermissionRequest,
@@ -28,12 +29,16 @@ const policyDescriptor = {
       parameterRules: [],
       selector: "0x00000000" as const,
       target: recipient,
-      valueLimit: 10n
+      valueLimit: maxUint256
     }
   ],
   chainId: 8453,
+  feeLimit: { total: 10n ** 15n },
   grantKind: "generic" as const,
   rateLimit: { count: 1, intervalSec: 3_600 },
+  spendingLimits: [
+    { allowance: 10n ** 16n, periodSec: 86_400, token: zeroAddress }
+  ],
   validAfter: 1_800_000_000,
   validUntil: 1_800_003_600,
   version: 1 as const
@@ -46,7 +51,11 @@ const identity: SliceWalletAppPermissionIdentity = {
   permissionId: getWalletPermissionId(policyDescriptor, signerAddress),
   policy: {
     ...serializeWalletPolicyDescriptor(policyDescriptor),
-    grantKind: "generic"
+    feeLimit: { total: "1000000000000000" },
+    grantKind: "generic",
+    spendingLimits: [
+      { allowance: "10000000000000000", periodSec: 86_400, token: zeroAddress }
+    ]
   },
   policyHash: getWalletPolicyHash(policyDescriptor),
   signerAddress,
@@ -78,6 +87,15 @@ describe("Slice wallet app-permission contract", () => {
         displayOrigin: identity.appOrigin
       } as SliceWalletAppPermissionJsonValue)
     ).toThrow("unknown or missing")
+    // The registry's record names every limit; one that drops them isn't a
+    // permission's description.
+    const { spendingLimits: _, ...withoutLimits } = identity.policy
+    expect(() =>
+      parseSliceWalletAppPermissionIdentity({
+        ...identity,
+        policy: withoutLimits
+      } as SliceWalletAppPermissionJsonValue)
+    ).toThrow()
     expect(
       parseSliceWalletAppPermissionRecord({
         ...identity,
@@ -88,6 +106,7 @@ describe("Slice wallet app-permission contract", () => {
         id: "12345678-1234-1234-1234-123456789abc",
         revocationUserOperationHash: null,
         revokedAt: null,
+        spending: null,
         status: "authorized"
       })
     ).toMatchObject({ ...identity, status: "authorized" })

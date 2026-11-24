@@ -13,7 +13,8 @@ import {
 
 const account = "0x1000000000000000000000000000000000000001" as Address
 const recipient = "0x2000000000000000000000000000000000000002" as Address
-const token = "0x3000000000000000000000000000000000000003" as Address
+// Base's USDC: app permissions name only allowlisted tokens.
+const token = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" as Address
 
 const request = {
   id: "request-1",
@@ -23,14 +24,15 @@ const request = {
       account,
       calls: [
         createErc20TransferCallRule({
-          maximumAmount: 100n,
           recipient,
           token
         })
       ],
       chainId: 8453,
+      feeLimit: { total: 10n ** 15n },
       grantKind: "generic",
       rateLimit: { count: 1, intervalSec: 60 },
+      spendingLimits: [{ allowance: 20_000_000n, periodSec: 86_400, token }],
       validAfter: 100,
       validUntil: 200,
       version: 1
@@ -44,8 +46,51 @@ describe("signer-frame protocol parser", () => {
     expect(parseSliceWalletFrameRequest(request)).toMatchObject({
       id: "request-1",
       method: "createSession",
+      params: {
+        policy: {
+          feeLimit: { total: 10n ** 15n },
+          spendingLimits: [{ allowance: 20_000_000n, periodSec: 86_400, token }]
+        }
+      },
       version: 1
     })
+    const sponsor = "0x4000000000000000000000000000000000000004" as Address
+    expect(
+      parseSliceWalletFrameRequest({
+        ...request,
+        params: {
+          policy: { ...request.params.policy, feeLimit: { sponsor } }
+        }
+      })
+    ).toMatchObject({ params: { policy: { feeLimit: { sponsor } } } })
+  })
+
+  it("rejects unknown limit fields and an app grant without its limits", () => {
+    for (const policy of [
+      { ...request.params.policy, feeLimit: { sponsor: account, total: 1n } },
+      {
+        ...request.params.policy,
+        spendingLimits: [
+          {
+            allowance: 1n,
+            periodSec: 86_400,
+            token,
+            window: 0
+          }
+        ]
+      }
+    ]) {
+      expect(() =>
+        parseSliceWalletFrameRequest({ ...request, params: { policy } })
+      ).toThrow("unknown field")
+    }
+    const { spendingLimits: _, ...withoutLimits } = request.params.policy
+    expect(() =>
+      parseSliceWalletFrameRequest({
+        ...request,
+        params: { policy: withoutLimits }
+      })
+    ).toThrow("requires its spending and fee limits")
   })
 
   it("rejects unknown top-level and nested policy fields", () => {

@@ -1,7 +1,8 @@
 import { describe, expect, it, mock } from "bun:test"
-import type { Address, Hex } from "viem"
+import { type Address, type Hex, zeroAddress } from "viem"
 import {
   createErc20ApproveCallRule,
+  createNativeTransferCallRule,
   getSliceWalletP256SignerId,
   getWalletPermissionId,
   type SliceWalletPermissionAuthorization,
@@ -9,6 +10,7 @@ import {
 } from "../protocol/index"
 import { createSliceWalletCeremonyBroker } from "./broker"
 import {
+  assertSliceWalletBatchSessions,
   authorizeSliceWalletSession,
   authorizeSliceWalletSessions
 } from "./client"
@@ -21,7 +23,7 @@ const publicKey = `0x04${"11".repeat(64)}` as Hex
 const signerId = getSliceWalletP256SignerId(publicKey)
 const policy = {
   account,
-  calls: [createErc20ApproveCallRule({ maximumAmount: 100n, spender, token })],
+  calls: [createErc20ApproveCallRule({ spender, token })],
   chainId: 8453,
   grantKind: "checkout",
   validAfter: 100,
@@ -381,11 +383,10 @@ describe("authorizeSliceWalletSession", () => {
   it("rejects a multichain batch whose policy differs", async () => {
     const secondPublicKey = `0x04${"66".repeat(64)}` as Hex
     const secondSignerId = getSliceWalletP256SignerId(secondPublicKey)
+    // Another spender on the second chain.
     const secondPolicy = {
       ...policy,
-      calls: [
-        createErc20ApproveCallRule({ maximumAmount: 1_000n, spender, token })
-      ],
+      calls: [createErc20ApproveCallRule({ spender: coSigner, token })],
       chainId: 10
     } as const
     await expect(
@@ -404,6 +405,53 @@ describe("authorizeSliceWalletSession", () => {
         window: harnesslessWindow
       })
     ).rejects.toThrow("same policy")
+  })
+
+  it("discloses an app grant's limits as part of the batch's one policy", () => {
+    const app = (chainId: number, allowance: bigint) => {
+      const appPolicy = {
+        account,
+        calls: [createNativeTransferCallRule({ recipient: spender })],
+        chainId,
+        feeLimit: { total: 10n ** 15n },
+        grantKind: "generic",
+        spendingLimits: [{ allowance, periodSec: 86_400, token: zeroAddress }],
+        validAfter: 100,
+        validUntil: 200,
+        version: 1
+      } as const
+      return {
+        account,
+        chainId,
+        expiresAt: 200,
+        grantKind: "generic",
+        permissionId: getWalletPermissionId(appPolicy, signerId),
+        policy: appPolicy,
+        publicKey,
+        signerId
+      } as const
+    }
+    expect(() =>
+      assertSliceWalletBatchSessions([
+        app(8453, 10n ** 16n),
+        app(10, 10n ** 16n)
+      ])
+    ).not.toThrow()
+    expect(() =>
+      assertSliceWalletBatchSessions([
+        app(8453, 10n ** 16n),
+        app(10, 10n ** 17n)
+      ])
+    ).toThrow("same policy")
+    expect(() =>
+      assertSliceWalletBatchSessions([
+        app(8453, 10n ** 16n),
+        {
+          ...app(10, 10n ** 16n),
+          policy: { ...app(10, 10n ** 16n).policy, feeLimit: { total: 1n } }
+        }
+      ])
+    ).toThrow("same policy")
   })
 
   it("forces direct broker-less batch iframe requests into a popup", async () => {
