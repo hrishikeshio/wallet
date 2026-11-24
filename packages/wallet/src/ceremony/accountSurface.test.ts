@@ -58,8 +58,43 @@ test("prewarm stays hidden, reuses only its matching channel, and is consumed on
     expect(taken?.port).toBe(f.ports.port1)
     expect(f.cache.take(f.input)).toBeUndefined()
     expect(taken?.ready).toBe(false)
+    expect(f.surface.reveal).toHaveBeenCalledTimes(1)
+    f.ports.port2.postMessage({
+      type: "slice-wallet:ceremony-reveal",
+      version: 1,
+      nonce: taken?.nonce
+    })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(f.surface.reveal).toHaveBeenCalledTimes(1)
+  } finally {
+    f.dispose()
+  }
+})
+
+test("a host modal opened during a claim requires a new top-layer frame", async () => {
+  const f = fixture()
+  const loading = Promise.withResolvers<void>()
+  const cache = createAccountSurfaceCache(async (input) => {
+    await loading.promise
+    return f.open(input)
+  })
+  const querySelector = mock((): Element | null => null)
+  const input = {
+    ...f.input,
+    document: { querySelector } as Pick<Document, "querySelector"> as Document
+  }
+  try {
+    const warming = cache.warm(input)
+    const opening = cache.claim(input)
+    querySelector.mockReturnValue({} as HTMLDialogElement)
+    loading.resolve()
+    await warming
+    expect(await opening).toBeUndefined()
+    expect(querySelector).toHaveBeenCalledWith("dialog:modal")
+    expect(f.surface.close).toHaveBeenCalledTimes(1)
     expect(f.surface.reveal).not.toHaveBeenCalled()
   } finally {
+    cache.destroy()
     f.dispose()
   }
 })
@@ -100,6 +135,25 @@ test("only a nonce-bound rendered message marks the surface ready", async () => 
     await new Promise((resolve) => setTimeout(resolve, 5))
     expect(f.surface.reveal).not.toHaveBeenCalled()
     expect(f.cache.take(f.input)?.ready).toBe(true)
+    expect(f.surface.reveal).toHaveBeenCalledTimes(1)
+  } finally {
+    f.dispose()
+  }
+})
+
+test("an opening that waits for rendered content still shows only on its nonce-bound reveal", async () => {
+  const f = fixture()
+  try {
+    await f.cache.warm(f.input)
+    const opened = await f.cache.claim({ ...f.input, revealOnReady: false })
+    expect(opened?.ready).toBe(false)
+    expect(f.surface.reveal).not.toHaveBeenCalled()
+    f.ports.port2.postMessage({
+      type: "slice-wallet:ceremony-reveal",
+      version: 1,
+      nonce: opened?.nonce
+    })
+    await new Promise((resolve) => setTimeout(resolve, 5))
     expect(f.surface.reveal).toHaveBeenCalledTimes(1)
   } finally {
     f.dispose()
@@ -193,6 +247,7 @@ test("a request adopts the prewarmed document while it still loads instead of lo
     const warming = cache.warm(f.input, { prepare })
     // A synchronous take cannot wait: it still discards a loading document.
     const claimed = cache.claim(f.input, { prepare })
+    expect(f.surface.reveal).not.toHaveBeenCalled()
     // Once adopted, the loading document is no longer warm for anyone else.
     expect(await cache.claim(f.input, { prepare })).toBeUndefined()
     release()
@@ -203,6 +258,7 @@ test("a request adopts the prewarmed document while it still loads instead of lo
     expect(taken?.nonce).toBe(f.open.mock.calls[0]?.[0].nonce)
     // The request, not the warm, delivers the preparation.
     expect(taken?.prepared).toBe(false)
+    expect(f.surface.reveal).toHaveBeenCalledTimes(1)
     expect(f.surface.close).not.toHaveBeenCalled()
     const received: unknown[] = []
     f.ports.port2.onmessage = (event) => received.push(event.data)

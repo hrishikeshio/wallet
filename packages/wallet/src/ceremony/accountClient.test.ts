@@ -453,7 +453,7 @@ describe("Slice wallet account ceremony-extension coordination", () => {
  * Slice ID's frame as the host's surface cache hands it over, already
  * prepared: `frame` is the document's end of the channel.
  */
-const createFrame = () => {
+const createFrame = (ready = true) => {
   const channel = new MessageChannel()
   channel.port1.start()
   channel.port2.start()
@@ -480,7 +480,7 @@ const createFrame = () => {
       nonce,
       port: channel.port1,
       prepared: true,
-      ready: true,
+      ready,
       surface
     }),
     destroy: () => {},
@@ -502,7 +502,10 @@ const createFrame = () => {
   const send = (message: Record<string, SliceWalletProtocolValue>) =>
     channel.port2.postMessage({ ...message, nonce, version: 1 })
   return {
-    connect: (extension: SliceWalletCeremonyExtensionInput) =>
+    connect: (
+      extension: SliceWalletCeremonyExtensionInput,
+      onReady?: () => void
+    ) =>
       connectSliceWalletAccount({
         allowWalletSelection: true,
         ceremonyMode: "iframe",
@@ -513,6 +516,7 @@ const createFrame = () => {
         } as unknown as Document,
         extension,
         fetch: registryFetch,
+        onReady,
         surfaceCache,
         window
       }),
@@ -530,6 +534,17 @@ const createFrame = () => {
     surface
   }
 }
+
+it("reports the visible account card once even when its chooser is still loading", async () => {
+  const frame = createFrame(false)
+  const onReady = mock(() => {})
+  const connected = frame.connect({ prepared: {} }, onReady)
+  await settle(() => onReady.mock.calls.length === 1)
+  frame.send({ type: "slice-wallet:ceremony-reveal" })
+  frame.reply()
+  expect((await connected).accountAddress).toBe(account)
+  expect(onReady).toHaveBeenCalledTimes(1)
+})
 
 describe("Slice wallet account ceremony wallet list in place", () => {
   const sheet = { height: 868, width: 600 }

@@ -125,8 +125,7 @@ const runSliceWalletAccountCeremony = async ({
       path,
       popupName: "slice-wallet-connect",
       window,
-      signal: ceremonySignal,
-      revealOnReady: false
+      signal: ceremonySignal
     }
     // A hidden non-modal frame cannot be reused above a newly opened host modal.
     if (mode === "iframe" && document?.querySelector("dialog:modal"))
@@ -139,7 +138,9 @@ const runSliceWalletAccountCeremony = async ({
     const { port, surface } =
       warm ?? (await openSliceWalletCeremonyChannel(channelInput))
     if (warm) nonce = warm.nonce
-    if (warm?.ready) onReady?.()
+    // The styled document already shows its chooser or its disabled shell.
+    // A popup reports its first chooser from the document, as before.
+    if (mode === "iframe") onReady?.()
     // While the ceremony says leaving would lose its progress, this page asks
     // before it unloads, until the ceremony says otherwise or ends.
     let leaveWarning: ((event: BeforeUnloadEvent) => void) | null = null
@@ -226,10 +227,11 @@ const runSliceWalletAccountCeremony = async ({
       try {
         if (parseSliceWalletCeremonyRevealMessage(value).nonce !== nonce)
           return false
-        surface.reveal()
         // The sheet shows again after the wallet list's Back.
-        if (listReturned === undefined) onReady?.()
-        else listReturned()
+        if (listReturned !== undefined) {
+          surface.reveal()
+          listReturned()
+        } else if (mode === "popup") onReady?.()
         return true
       } catch {}
       try {

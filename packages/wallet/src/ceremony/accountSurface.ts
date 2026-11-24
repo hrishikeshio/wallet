@@ -34,6 +34,7 @@ export const createAccountSurfaceCache = (
     ready: boolean
     sent: boolean
     active: boolean
+    revealOnRender?: boolean
     disposed: boolean
     abort: AbortController
   }
@@ -47,7 +48,11 @@ export const createAccountSurfaceCache = (
     pending.channel?.surface.close()
     pending = undefined
   }
-  const keyOf = (input: Input) => input.path
+  // A frame created outside the top layer would be inert behind a host modal.
+  const keyOf = ({ path, document, window }: Input) =>
+    (document ?? window.document)?.querySelector?.("dialog:modal")
+      ? `modal:${path}`
+      : path
   const warm = async (
     input: Input,
     extension?: ConnectSliceWalletAccountParameters["extension"],
@@ -113,8 +118,8 @@ export const createAccountSurfaceCache = (
                 entry.nonce
               )
                 return
+              if (entry.revealOnRender && !entry.ready) channel.surface.reveal()
               entry.ready = true
-              if (entry.active) channel.surface.reveal()
             } catch {
               if (entry.active) return
               // Unsupported/blocked hidden dialogs can terminate before a user
@@ -178,8 +183,11 @@ export const createAccountSurfaceCache = (
     entry.channel?.surface.closed !== true &&
     entry.channel?.surface.unbound?.aborted !== true &&
     (!entry.prepare || entry.prepare === extension?.prepare)
-  const activate = (entry: Entry, channel: Channel) => {
-    if (entry.ready) channel.surface.reveal()
+  const activate = (entry: Entry, channel: Channel, input: Input) => {
+    // The handshake comes from a styled document. An explicit opening can
+    // show its static card while React finishes the chooser.
+    if (entry.ready || input.revealOnReady !== false) channel.surface.reveal()
+    else entry.revealOnRender = true
     channel.port.postMessage({
       type: "slice-wallet:ceremony-activate",
       version: 1,
@@ -204,7 +212,7 @@ export const createAccountSurfaceCache = (
     pending = undefined
     clearTimeout(entry.timer)
     entry.active = true
-    return activate(entry, entry.channel)
+    return activate(entry, entry.channel, input)
   }
   const claim: SliceWalletAccountSurfaceCache["claim"] = async (
     input,
@@ -244,6 +252,7 @@ export const createAccountSurfaceCache = (
     const channel = (entry as { channel?: Channel }).channel
     if (
       entry.disposed ||
+      entry.key !== keyOf(input) ||
       channel === undefined ||
       channel.surface.closed ||
       channel.surface.unbound?.aborted === true
@@ -252,7 +261,7 @@ export const createAccountSurfaceCache = (
       channel?.surface.close()
       return undefined
     }
-    return activate(entry, channel)
+    return activate(entry, channel, input)
   }
   return { claim, warm, take, destroy }
 }

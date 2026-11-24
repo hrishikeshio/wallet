@@ -386,7 +386,7 @@ export type AuthorizeSliceWalletSessionsParameters = Omit<
 }
 
 export type ConnectSliceWalletAccountParameters = {
-  /** The reviewed account UI is ready for user input, not merely its bridge. */
+  /** The account card is visible, so the host can clear its opening indicator. */
   onReady?: () => void
   signal?: AbortSignal
   surfaceCache?: SliceWalletAccountSurfaceCache
