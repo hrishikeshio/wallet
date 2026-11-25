@@ -588,8 +588,12 @@ In this order, on every supported chain:
    - Before sending anything on a chain it checks that the deployer can cover
      each transaction's gas limit times its maximum fee, and stops otherwise.
    - Once every chain is recorded, it verifies every contract it owns, the
-     Staker included, on each chain's explorer and on Sourcify, confirming the
-     ones already verified, and fails while any isn't. Commit the recorded
+     Staker included, on each chain's explorer and on Sourcify, and fails while
+     any isn't. Each chain's `explorerVerified` in `deployments/addresses.json`
+     records the addresses each verifier has verified; a contract's CREATE2
+     address changes with its code, so a rerun skips those and asks neither
+     verifier again. A verifier that refuses for too many requests gets one,
+     two, then four minutes before the next attempt. Commit the recorded
      `deployments/addresses.json` and the regenerated chain manifest before
      rerunning it.
 
