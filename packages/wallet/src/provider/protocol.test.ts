@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { type Address, encodeFunctionData, type Hex, numberToHex } from "viem"
+import {
+  type Address,
+  encodeFunctionData,
+  type Hex,
+  isAddressEqual,
+  numberToHex,
+  pad
+} from "viem"
 import {
   assertWalletCallsMatchPolicy,
-  sliceWalletGrantLatestEndSec
+  sliceWalletGrantLatestEndSec,
+  sliceWalletPermit2Address
 } from "../protocol/index"
 import type { SliceWalletProviderValue } from "../types"
 import { SliceWalletProviderRpcError } from "./errors"
@@ -93,7 +101,7 @@ describe("portable wallet provider protocol", () => {
             {
               data: {
                 spender: recipient,
-                template: "erc20-approve",
+                template: "permit2-allowance",
                 token
               },
               type: "slice-call"
@@ -111,7 +119,26 @@ describe("portable wallet provider protocol", () => {
     expect(parsed.policy.grantKind).toBe("generic")
     expect(parsed.policy.rateLimit).toEqual({ count: 10, intervalSec: 3600 })
     expect(parsed.rateLimit).toEqual({ count: 10, intervalSec: 3600 })
-    expect(parsed.policy.calls).toHaveLength(3)
+    // The allowance installs two rules: approving Permit2 on the token, and
+    // the spender's Permit2 allowance, whose expiry can't pass the grant's.
+    expect(parsed.policy.calls).toHaveLength(4)
+    expect(
+      parsed.policy.calls.find(({ target }) =>
+        isAddressEqual(target, sliceWalletPermit2Address)
+      )?.parameterRules
+    ).toEqual([
+      { condition: "equal", offset: 0, params: [pad(token, { size: 32 })] },
+      {
+        condition: "equal",
+        offset: 32,
+        params: [pad(recipient, { size: 32 })]
+      },
+      {
+        condition: "less_than_or_equal",
+        offset: 96,
+        params: [numberToHex(now + 3600, { size: 32 })]
+      }
+    ])
     expect(parsed.permissions[0]).not.toHaveProperty("required")
     // One limit per token: ETH unlimited (out of the hook), USDC 20 a day.
     expect(parsed.policy.spendingLimits).toEqual([
@@ -274,7 +301,7 @@ describe("portable wallet provider protocol", () => {
           type: "slice-call"
         },
         {
-          data: { spender: recipient, template: "erc20-approve", token },
+          data: { spender: recipient, template: "permit2-allowance", token },
           type: "slice-call"
         }
       ],
@@ -704,7 +731,7 @@ describe("portable wallet provider protocol", () => {
             {
               data: {
                 spender: recipient,
-                template: "erc20-approve",
+                template: "permit2-allowance",
                 token
               },
               type: "slice-call"
@@ -716,7 +743,7 @@ describe("portable wallet provider protocol", () => {
     })
     expect(parsed.permissions[0]?.data).toEqual({
       spender: recipient,
-      template: "erc20-approve",
+      template: "permit2-allowance",
       token
     })
     expect(parsed.policy.spendingLimits).toEqual([

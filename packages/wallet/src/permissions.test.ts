@@ -2,11 +2,11 @@ import { describe, expect, mock, test } from "bun:test"
 import type { Address, Hex } from "viem"
 import {
   createSliceWalletPermissionRequest,
-  erc20ApprovePermission,
   erc20TransferPermission,
   getPermissions,
   grantPermissions,
   nativeTransferPermission,
+  permit2AllowancePermission,
   SliceWalletPermissionUnsupportedWalletError,
   sliceWalletPermissionActions
 } from "./permissions"
@@ -33,7 +33,7 @@ const permissionRequest = createSliceWalletPermissionRequest(
         recipient,
         token
       }),
-      erc20ApprovePermission({
+      permit2AllowancePermission({
         spender: recipient,
         token
       })
@@ -65,7 +65,7 @@ const capabilities = {
       supportedTemplates: [
         "native-transfer",
         "erc20-transfer",
-        "erc20-approve"
+        "permit2-allowance"
       ],
       version: "1"
     }
@@ -110,7 +110,7 @@ describe("published Slice permission SDK", () => {
           type: "slice-call"
         },
         {
-          data: { spender: recipient, template: "erc20-approve", token },
+          data: { spender: recipient, template: "permit2-allowance", token },
           type: "slice-call"
         }
       ],

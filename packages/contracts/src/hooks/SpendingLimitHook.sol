@@ -4,9 +4,11 @@
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/00746ff559ada1c730d0a860287c3f3b0dec31e4/hooks/spendlingLimits/src/SpendingLimit.sol
 // Changes: upstream's lifetime, account-wide limit on balance
 // changes becomes a per-permission, per-period budget on Kernel v4 scoped callbacks. Native
-// value is still charged as net balance outflow; ERC-20 transfers and allowance increases are
-// charged from the calls, so a spender's later pull isn't charged again. Overlapping checks
-// and self/delegate calls are rejected so execution cannot replace the configuration being checked.
+// value is still charged as net balance outflow; ERC-20 transfers are charged from the calls.
+// A spender's authority goes only through Permit2: each allowance is charged in full to the
+// period it is set in and must expire within it, so a spender's pull, which never reaches the
+// account, can't take more in a period than that period's limit. Overlapping checks and
+// self/delegate calls are rejected so execution cannot replace the configuration being checked.
 // The check in progress lives in transient storage, so one that never completes ends with its
 // transaction. Installs, removals and charges emit events.
 pragma solidity ^0.8.30;
@@ -27,25 +29,19 @@ struct SpendingLimit {
 
 /// @title SpendingLimitHook
 /// @author jacopo.eth
-/// @notice Limits native net outflow and standard ERC-20 transfers and allowance grants each period.
-/// @dev Compose with ScopedCallPolicy, GasPolicy and DenySignaturePolicy. Spender pulls use authority
-///      already granted and are not charged again, even in later operations. Call rules must exclude
-///      unlisted assets, unintended spender authority and nonstandard token mutation mechanisms.
-///      Fee-on-transfer, rebasing and callback tokens are unsupported. After an external call,
-///      later approvals are charged conservatively because it may have consumed the old allowance.
-///      Operation gas, EntryPoint prefund and paymaster fees are outside this execution budget:
-///      GasPolicy bounds what the permission's operations may cost.
+/// @notice Limits native net outflow, standard ERC-20 transfers and Permit2 allowances each period.
+/// @dev Compose with ScopedCallPolicy, GasPolicy and DenySignaturePolicy. A listed token's ERC-20
+///      approval may name Permit2 alone, which moves tokens only under its own allowances or the
+///      account's signature; each Permit2 allowance is charged in full and expires by the end of
+///      the period it is set in. Call rules must exclude unlisted assets, unintended spender
+///      authority and nonstandard token mutation mechanisms. Fee-on-transfer, rebasing and
+///      callback tokens are unsupported. Operation gas, EntryPoint prefund and paymaster fees are
+///      outside this execution budget: GasPolicy bounds what the permission's operations may cost.
 contract SpendingLimitHook is IScopedExecutionHook {
     struct LimitState {
         SpendingLimit limit;
         uint256 window;
         uint256 spent;
-    }
-
-    struct Approval {
-        uint256 tokenIndex;
-        address spender;
-        uint256 allowance;
     }
 
     error AlreadyInitialized(address account);
@@ -77,6 +73,12 @@ contract SpendingLimitHook is IScopedExecutionHook {
     /// @dev Seed of each account's transient slot for the check in progress: the hash of the
     ///      permission id and the context `preCheck` returned, zero between checks.
     bytes32 private constant ACTIVE_CONTEXT_SEED = keccak256("slice.kernel.spending-limit-hook.active-context");
+
+    /// @dev Uniswap's Permit2, at this address on every chain.
+    address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+
+    /// @dev Permit2's `approve(address token, address spender, uint160 amount, uint48 expiration)`.
+    bytes4 internal constant PERMIT2_APPROVE = 0x87517c45;
 
     function onInstall(bytes calldata data) external payable override {
         if (_activeContext(msg.sender) != 0) revert ActiveExecution();
@@ -201,24 +203,14 @@ contract SpendingLimitHook is IScopedExecutionHook {
         returns (uint256[] memory spending)
     {
         spending = new uint256[](length);
-        Approval[] memory approvals = new Approval[](calls.length);
-        uint256 count;
-        bool externalCall;
         for (uint256 i; i < calls.length; i++) {
-            uint256 index;
-            while (index < length && spendingLimit[index][id][msg.sender].limit.token != calls[i].target) {
-                index++;
-            }
-            if (index == length || calls[i].target == address(0)) {
-                // A spender can consume an allowance in this call. Do not assume it remains
-                // available when pricing a subsequent grant, even if the final allowance matches.
-                externalCall = true;
-                for (uint256 j; j < count; j++) {
-                    approvals[j].allowance = 0;
-                }
+            bytes memory data = calls[i].callData;
+            if (calls[i].target == PERMIT2) {
+                _chargePermit2Allowance(id, length, data, spending);
                 continue;
             }
-            bytes memory data = calls[i].callData;
+            uint256 index = _limitIndex(id, length, calls[i].target);
+            if (index == length || calls[i].target == address(0)) continue;
             bytes4 selector = bytes4(data);
             if (selector == ERC20.transfer.selector) {
                 if (data.length != 68) revert InvalidExecution();
@@ -231,20 +223,37 @@ contract SpendingLimitHook is IScopedExecutionHook {
                 if (from == msg.sender && to != msg.sender) spending[index] += amount;
             } else {
                 if (selector != ERC20.approve.selector || data.length != 68) revert InvalidExecution();
-                (address spender, uint256 amount) = abi.decode(LibBytes.slice(data, 4), (address, uint256));
-                // The account can transfer directly; approving itself only aliases that authority.
-                if (spender == msg.sender) revert InvalidExecution();
-                uint256 j;
-                while (j < count && (approvals[j].tokenIndex != index || approvals[j].spender != spender)) j++;
-                if (j == count) {
-                    approvals[count++] = Approval(
-                        index, spender, externalCall ? 0 : ERC20(calls[i].target).allowance(msg.sender, spender)
-                    );
-                }
-                // Only an increase is new authority; lowering an allowance never refunds the budget.
-                if (amount > approvals[j].allowance) spending[index] += amount - approvals[j].allowance;
-                approvals[j].allowance = amount;
+                (address spender,) = abi.decode(LibBytes.slice(data, 4), (address, uint256));
+                // Permit2 moves the token only under its own allowances, charged below, or the
+                // account's signature: approving it grants nothing on its own.
+                if (spender != PERMIT2) revert InvalidExecution();
             }
+        }
+    }
+
+    /// @dev Charges a Permit2 allowance on a listed token in full to the current period and
+    ///      requires it to expire within that period: what a spender can take in a period is
+    ///      at most what the period granted. An unlisted token is unlimited.
+    function _chargePermit2Allowance(bytes32 id, uint256 length, bytes memory data, uint256[] memory spending)
+        private
+        view
+    {
+        if (bytes4(data) != PERMIT2_APPROVE || data.length != 132) revert InvalidExecution();
+        (address token, address spender, uint160 amount, uint48 expiration) =
+            abi.decode(LibBytes.slice(data, 4), (address, address, uint160, uint48));
+        uint256 index = _limitIndex(id, length, token);
+        if (index == length) return;
+        // The account can transfer directly; allowing itself only aliases that authority.
+        if (spender == msg.sender) revert InvalidExecution();
+        uint256 period = spendingLimit[index][id][msg.sender].limit.period;
+        // Permit2 reads an expiration of zero as this block's timestamp.
+        if (expiration > (block.timestamp / period + 1) * period - 1) revert InvalidExecution();
+        spending[index] += amount;
+    }
+
+    function _limitIndex(bytes32 id, uint256 length, address token) private view returns (uint256 index) {
+        while (index < length && spendingLimit[index][id][msg.sender].limit.token != token) {
+            index++;
         }
     }
 }

@@ -744,7 +744,7 @@ export const createSliceWalletProviderInternal = (
                     supportedTemplates: [
                       "native-transfer",
                       "erc20-transfer",
-                      "erc20-approve"
+                      "permit2-allowance"
                     ],
                     version: "1"
                   }

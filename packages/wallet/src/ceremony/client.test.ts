@@ -1,7 +1,7 @@
 import { describe, expect, it, mock } from "bun:test"
 import { type Address, type Hex, zeroAddress } from "viem"
 import {
-  createErc20ApproveCallRule,
+  createErc20TransferCallRule,
   createNativeTransferCallRule,
   getSliceWalletP256SignerId,
   getWalletPermissionId,
@@ -23,7 +23,7 @@ const publicKey = `0x04${"11".repeat(64)}` as Hex
 const signerId = getSliceWalletP256SignerId(publicKey)
 const policy = {
   account,
-  calls: [createErc20ApproveCallRule({ spender, token })],
+  calls: [createErc20TransferCallRule({ recipient: spender, token })],
   chainId: 8453,
   grantKind: "checkout",
   validAfter: 100,
@@ -383,10 +383,10 @@ describe("authorizeSliceWalletSession", () => {
   it("rejects a multichain batch whose policy differs", async () => {
     const secondPublicKey = `0x04${"66".repeat(64)}` as Hex
     const secondSignerId = getSliceWalletP256SignerId(secondPublicKey)
-    // Another spender on the second chain.
+    // Another recipient on the second chain.
     const secondPolicy = {
       ...policy,
-      calls: [createErc20ApproveCallRule({ spender: coSigner, token })],
+      calls: [createErc20TransferCallRule({ recipient: coSigner, token })],
       chainId: 10
     } as const
     await expect(

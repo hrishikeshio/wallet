@@ -31,9 +31,9 @@ import {
 } from "./protocol/permission"
 import {
   assertWalletPermissionSignsNoMessages,
-  createErc20ApproveCallRule,
   createErc20TransferCallRule,
   createNativeTransferCallRule,
+  createPermit2AllowanceCallRules,
   getWalletPermissionId,
   toWalletPermissionPolicies,
   walletPermissionPoliciesRefuseSignatures
@@ -263,9 +263,10 @@ describe("permission builders never reach the wallet's contracts", () => {
           recipient,
           token: usdc
         }),
-        createErc20ApproveCallRule({
+        ...createPermit2AllowanceCallRules({
           spender: recipient,
-          token: usdc
+          token: usdc,
+          validUntil: window.validUntil
         }),
         createNativeTransferCallRule({ recipient })
       ])

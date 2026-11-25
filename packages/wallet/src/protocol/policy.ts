@@ -8,13 +8,17 @@ import {
   keccak256,
   maxUint128,
   maxUint256,
+  numberToHex,
   pad,
   slice,
   toFunctionSelector,
   zeroAddress
 } from "viem"
 import { getSliceWalletChainPolicy } from "./chains"
-import { sliceWalletKernelAddresses } from "./constants"
+import {
+  sliceWalletKernelAddresses,
+  sliceWalletPermit2Address
+} from "./constants"
 import { kernelCallPolicyPermissionsAbiParameter } from "./kernel/abi"
 import type {
   SliceKernelPermissionData,
@@ -541,16 +545,37 @@ const compareCallRules = (
 
 const erc20TransferSelector = toFunctionSelector("transfer(address,uint256)")
 const erc20ApproveSelector = toFunctionSelector("approve(address,uint256)")
+const permit2ApproveSelector = toFunctionSelector(
+  "approve(address,address,uint160,uint48)"
+)
 
 const isCanonicalAddressParameter = (value: Hex) =>
   /^0x0{24}[0-9a-f]{40}$/.test(value)
 
+const isEqualAddressRule = (
+  rule: WalletPolicyParameterRule | undefined,
+  offset: number,
+  address?: Address
+): rule is WalletPolicyParameterRule =>
+  rule !== undefined &&
+  rule.offset === offset &&
+  rule.condition === "equal" &&
+  rule.params.length === 1 &&
+  isCanonicalAddressParameter(rule.params[0] as Hex) &&
+  (address === undefined ||
+    isAddressEqual(`0x${(rule.params[0] as Hex).slice(26)}`, address))
+
 /**
  * An app grant's rules name what they reach, never how much: a recipient for
- * the native currency, or a token and its recipient or spender. Amounts are
- * `SpendingLimitHook`'s, per period, across every call of a batch.
+ * the native currency, a token's recipient, or a token's spender through
+ * Permit2, whose allowance ends with the grant. Approving Permit2 itself
+ * grants nothing on its own. Amounts are `SpendingLimitHook`'s, per period,
+ * across every call of a batch.
  */
-const assertGenericCallRule = (call: WalletPolicyCallRule) => {
+const assertGenericCallRule = (
+  call: WalletPolicyCallRule,
+  validUntil: number
+) => {
   if (call.selector === "0x00000000") {
     if (
       call.parameterRules.length !== 0 ||
@@ -566,24 +591,48 @@ const assertGenericCallRule = (call: WalletPolicyCallRule) => {
   if (call.valueLimit !== 0n) {
     throw new Error("Generic ERC-20 rules cannot transfer native value.")
   }
-  const [rule, ...rest] = call.parameterRules
+  const [rule, spender, expiration, ...rest] = call.parameterRules
+  if (isAddressEqual(call.target, sliceWalletPermit2Address)) {
+    if (
+      call.selector !== permit2ApproveSelector ||
+      !isEqualAddressRule(rule, 0) ||
+      !isEqualAddressRule(spender, 32) ||
+      expiration === undefined ||
+      expiration.offset !== 96 ||
+      expiration.condition !== "less_than_or_equal" ||
+      expiration.params.length !== 1 ||
+      hexToBigInt(expiration.params[0] as Hex) !== BigInt(validUntil) ||
+      rest.length !== 0
+    ) {
+      throw new Error(
+        "Generic Permit2 rule must name a token and spender, and end with the grant."
+      )
+    }
+    return
+  }
   if (
-    (call.selector !== erc20TransferSelector &&
-      call.selector !== erc20ApproveSelector) ||
-    rule === undefined ||
-    rest.length !== 0 ||
-    rule.offset !== 0 ||
-    rule.condition !== "equal" ||
-    rule.params.length !== 1 ||
-    !isCanonicalAddressParameter(rule.params[0] as Hex)
+    !(
+      call.selector === erc20TransferSelector ||
+      (call.selector === erc20ApproveSelector &&
+        isEqualAddressRule(rule, 0, sliceWalletPermit2Address))
+    ) ||
+    !isEqualAddressRule(rule, 0) ||
+    spender !== undefined
   ) {
     throw new Error("Generic ERC-20 call rule is non-canonical.")
   }
 }
 
-/** The token a generic rule moves: the zero address for native transfers. */
+/**
+ * The token a generic rule moves: the zero address for native transfers, the
+ * token a Permit2 allowance names, or the rule's own token.
+ */
 const genericRuleToken = (call: WalletPolicyCallRule) =>
-  call.selector === "0x00000000" ? zeroAddress : call.target
+  call.selector === "0x00000000"
+    ? zeroAddress
+    : isAddressEqual(call.target, sliceWalletPermit2Address)
+      ? (`0x${(call.parameterRules[0]?.params[0] ?? "0x").slice(26)}` as Address)
+      : call.target
 
 const normalizeGenericLimits = (
   descriptor: WalletPolicyDescriptor,
@@ -754,7 +803,7 @@ export const normalizeWalletPolicyDescriptor = (
       calls
     }
   }
-  for (const call of calls) assertGenericCallRule(call)
+  for (const call of calls) assertGenericCallRule(call, descriptor.validUntil)
   return {
     ...descriptor,
     account: descriptor.account.toLowerCase() as Address,
@@ -1051,18 +1100,43 @@ export const createErc20TransferCallRule = ({
   valueLimit: 0n
 })
 
-export const createErc20ApproveCallRule = ({
+/**
+ * The rules that let `spender` take `token` through Permit2 while the grant
+ * lasts: the account approves Permit2 on the token, which grants nothing on
+ * its own, and sets the spender's Permit2 allowance, whose expiry may not pass
+ * `validUntil`. SpendingLimitHook charges each allowance in full to the
+ * period it is set in, and refuses one that outlasts that period.
+ */
+export const createPermit2AllowanceCallRules = ({
   spender,
-  token
+  token,
+  validUntil
 }: {
   spender: Address
   token: Address
-}): WalletPolicyCallRule => ({
-  parameterRules: [equalAddressRule(0, spender)],
-  selector: erc20ApproveSelector,
-  target: token,
-  valueLimit: 0n
-})
+  validUntil: number
+}): WalletPolicyCallRule[] => [
+  {
+    parameterRules: [equalAddressRule(0, sliceWalletPermit2Address)],
+    selector: erc20ApproveSelector,
+    target: token,
+    valueLimit: 0n
+  },
+  {
+    parameterRules: [
+      equalAddressRule(0, token),
+      equalAddressRule(32, spender),
+      {
+        condition: "less_than_or_equal",
+        offset: 96,
+        params: [numberToHex(validUntil, { size: 32 })]
+      }
+    ],
+    selector: permit2ApproveSelector,
+    target: sliceWalletPermit2Address,
+    valueLimit: 0n
+  }
+]
 
 export const assertWalletCallMatchesRule = (
   call: WalletCall,

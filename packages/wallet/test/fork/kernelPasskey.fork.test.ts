@@ -94,6 +94,7 @@ import {
   slice,
   stringToHex,
   type TypedDataDefinition,
+  toFunctionSelector,
   zeroAddress
 } from "viem"
 import {
@@ -118,7 +119,7 @@ import {
   buildSliceWalletPermissionEnableTypedData,
   buildSliceWalletPermissionRevocationCalls,
   buildSliceWalletPermissionUninstallCalls,
-  createErc20ApproveCallRule,
+  createPermit2AllowanceCallRules,
   createSliceCheckoutPolicyDescriptor,
   createSliceStoreManagementPolicyDescriptor,
   createSliceWalletRecoveryKeyGuardians,
@@ -131,6 +132,7 @@ import {
   type SliceWalletFrameSession,
   sliceKernelConfig,
   sliceWalletKernelAddresses,
+  sliceWalletPermit2Address,
   toWalletPermissionPolicies
 } from "../../src/protocol/index"
 import {
@@ -881,10 +883,18 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const policy = {
       account: rootAccount.address,
       calls: [
-        createErc20ApproveCallRule({
-          spender: productsModule,
-          token: usdc
-        })
+        {
+          parameterRules: [
+            {
+              condition: "equal",
+              offset: 0,
+              params: [pad(productsModule, { size: 32 })]
+            }
+          ],
+          selector: toFunctionSelector("approve(address,uint256)"),
+          target: usdc,
+          valueLimit: 0n
+        }
       ],
       chainId: forkChain.id,
       grantKind: "checkout",
@@ -1087,12 +1097,11 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const blockTimestamp = Number((await publicClient.getBlock()).timestamp)
     const policy = {
       account: rootAccount.address,
-      calls: [
-        createErc20ApproveCallRule({
-          spender: productsModule,
-          token: usdc
-        })
-      ],
+      calls: createPermit2AllowanceCallRules({
+        spender: productsModule,
+        token: usdc,
+        validUntil: blockTimestamp + 86_400
+      }),
       chainId: forkChain.id,
       // Room for a local chain's fees: GasPolicy charges each operation's most.
       feeLimit: { total: 10n ** 18n },
@@ -1243,7 +1252,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
           {
             data: encodeFunctionData({
               abi: erc20Abi,
-              args: [productsModule, 321n],
+              args: [sliceWalletPermit2Address, 321n],
               functionName: "approve"
             }),
             to: usdc,
@@ -1270,12 +1279,11 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const blockTimestamp = Number((await publicClient.getBlock()).timestamp)
     const policy = {
       account: rootAccount.address,
-      calls: [
-        createErc20ApproveCallRule({
-          spender: productsModule,
-          token: usdc
-        })
-      ],
+      calls: createPermit2AllowanceCallRules({
+        spender: productsModule,
+        token: usdc,
+        validUntil: blockTimestamp + 86_400
+      }),
       chainId: forkChain.id,
       // Room for a local chain's fees: GasPolicy charges each operation's most.
       feeLimit: { total: 10n ** 18n },

@@ -15,6 +15,7 @@ import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {GasPolicy} from "../../src/policies/GasPolicy.sol";
 import {SpendingLimitHook, SpendingLimit} from "../../src/hooks/SpendingLimitHook.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
+import {TestPermit2} from "../utils/TestPermit2.sol";
 
 interface IKernelV4Modules {
     error InvalidVid(bytes21 validationId);
@@ -67,7 +68,8 @@ contract SponsorPaymaster {
 
 /// @dev An app grant in `@slicekit/wallet`'s layout (`toWalletPermissionPolicies`,
 ///      `toWalletPermissionHook`) on Kernel v4 (c960b42): ScopedCallPolicy with call rules that name
-///      what they reach and never how much (a token's recipient or spender, or a native recipient),
+///      what they reach and never how much (a token's recipient, a token's spender through Permit2,
+///      whose allowance can't outlast the grant, or a native recipient),
 ///      ZeroDev's TimestampPolicy and, when the app asks for one, RateLimitPolicy (kernel-7579-plugins
 ///      00746ff5), PR #61's GasPolicy for its fees, Slice's DenySignaturePolicy, a session key behind
 ///      PR #61's WebAuthnSigner, and SpendingLimitHook as the permission's scoped hook for each limited
@@ -85,6 +87,7 @@ abstract contract AppGrantFixture is KernelV4Harness {
     uint128 internal constant FEE_BUDGET = 0.01 ether;
     address internal constant RECIPIENT = address(0xbeef);
     address internal constant SPENDER = address(0xa9900);
+    address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
 
     /// @dev What the app asked for beside its call rules.
     struct GrantOptions {
@@ -118,6 +121,7 @@ abstract contract AppGrantFixture is KernelV4Harness {
         denySignaturePolicy = new DenySignaturePolicy();
         spendingLimitHook = new SpendingLimitHook();
         webAuthnSigner = new WebAuthnSigner();
+        new TestPermit2().etch(vm);
         token = new GrantToken();
         validAfter = uint48(block.timestamp);
         validUntil = uint48(block.timestamp + 1 days);
@@ -208,17 +212,34 @@ abstract contract AppGrantFixture is KernelV4Harness {
     }
 
     /// @dev The SDK's app-grant rules, `callRules` of them: the token's transfer to RECIPIENT, its
-    ///      approval of SPENDER, then native transfers, each to a recipient of its own.
+    ///      approval of Permit2 and SPENDER's Permit2 allowance on it, then native transfers, each to
+    ///      a recipient of its own.
     function _callRules(uint256 callRules) internal view returns (bytes memory) {
         Permission[] memory permissions = new Permission[](callRules);
         for (uint256 i = 0; i < callRules; i++) {
             permissions[i] = i == 0
                 ? _tokenRule(address(token), ERC20.transfer.selector, RECIPIENT)
                 : i == 1
-                    ? _tokenRule(address(token), ERC20.approve.selector, SPENDER)
-                    : _nativeRule(address(uint160(0x10000 + i)));
+                    ? _tokenRule(address(token), ERC20.approve.selector, PERMIT2)
+                    : i == 2 ? _permit2Rule(address(token), SPENDER) : _nativeRule(address(uint160(0x10000 + i)));
         }
         return abi.encode(permissions);
+    }
+
+    /// @dev A Permit2 allowance as the SDK writes it: its token and spender, and an expiry no later
+    ///      than the grant's end.
+    function _permit2Rule(address target, address spender) internal view returns (Permission memory) {
+        ParamRule[] memory rules = new ParamRule[](3);
+        rules[0] = _rule(ParamCondition.EQUAL, 0, bytes32(uint256(uint160(target))));
+        rules[1] = _rule(ParamCondition.EQUAL, 32, bytes32(uint256(uint160(spender))));
+        rules[2] = _rule(ParamCondition.LESS_THAN_OR_EQUAL, 96, bytes32(uint256(validUntil)));
+        return Permission({
+            callType: CallType.wrap(0x00),
+            target: PERMIT2,
+            selector: TestPermit2.approve.selector,
+            valueLimit: 0,
+            rules: rules
+        });
     }
 
     /// @dev An ERC-20 rule as the SDK writes it: its recipient or spender, and no amount.

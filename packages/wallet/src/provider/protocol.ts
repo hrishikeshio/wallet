@@ -14,9 +14,9 @@ import {
   type WalletPolicyDescriptor
 } from "../protocol/index"
 import {
-  createErc20ApproveCallRule,
   createErc20TransferCallRule,
   createNativeTransferCallRule,
+  createPermit2AllowanceCallRules,
   getDefaultWalletPermissionFeeLimit,
   getWalletPermissionValidAfter,
   normalizeWalletPolicyDescriptor
@@ -468,7 +468,7 @@ const parseGenericPermission = (
       type: "slice-call"
     }
   }
-  if (template === "erc20-approve") {
+  if (template === "permit2-allowance") {
     assertKeys(data, ["spender", "template", "token"])
     return {
       data: {
@@ -533,22 +533,27 @@ const permissionToken = ({ data }: SliceWalletGenericPermission) =>
 const toPolicyToken = (token: SliceWalletSpendingLimit["token"]) =>
   token === "native" ? zeroAddress : token
 
-export const toSliceWalletGenericPermissionCallRule = (
-  permission: SliceWalletGenericPermission
+/** The call rules a permission installs; a Permit2 allowance ends with the grant. */
+const toSliceWalletGenericPermissionCallRules = (
+  permission: SliceWalletGenericPermission,
+  validUntil: number
 ) => {
   const data = permission.data
   if (data.template === "native-transfer") {
-    return createNativeTransferCallRule({ recipient: data.recipient })
+    return [createNativeTransferCallRule({ recipient: data.recipient })]
   }
   if (data.template === "erc20-transfer") {
-    return createErc20TransferCallRule({
-      recipient: data.recipient,
-      token: data.token
-    })
+    return [
+      createErc20TransferCallRule({
+        recipient: data.recipient,
+        token: data.token
+      })
+    ]
   }
-  return createErc20ApproveCallRule({
+  return createPermit2AllowanceCallRules({
     spender: data.spender,
-    token: data.token
+    token: data.token,
+    validUntil
   })
 }
 
@@ -651,7 +656,9 @@ export const parseSliceWalletGrantPermissions = ({
   try {
     policy = normalizeWalletPolicyDescriptor({
       account,
-      calls: permissions.map(toSliceWalletGenericPermissionCallRule),
+      calls: permissions.flatMap((permission) =>
+        toSliceWalletGenericPermissionCallRules(permission, expiresAt)
+      ),
       chainId,
       feeLimit: policyFee,
       grantKind: "generic" as const,

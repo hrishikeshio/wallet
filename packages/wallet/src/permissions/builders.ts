@@ -57,7 +57,13 @@ export const erc20TransferPermission = ({
   type: "slice-call"
 })
 
-export const erc20ApprovePermission = ({
+/**
+ * Lets `spender` take `token` through Permit2 while the grant lasts: each
+ * allowance the key sets counts in full toward the token's spending limit
+ * and ends with the period it is set in, and with the grant. The spender
+ * pulls with Permit2's `transferFrom`.
+ */
+export const permit2AllowancePermission = ({
   spender,
   token
 }: {
@@ -66,7 +72,7 @@ export const erc20ApprovePermission = ({
 }): SliceWalletGenericPermission => ({
   data: {
     spender: normalizeAddress(spender, "Token spender"),
-    template: "erc20-approve",
+    template: "permit2-allowance",
     token: normalizeAddress(token, "Token address")
   },
   type: "slice-call"

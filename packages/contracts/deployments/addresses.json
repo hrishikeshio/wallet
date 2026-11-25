@@ -74,7 +74,7 @@
       "address": "0x015f01B7944C936Da3b5a6b34Cf33769C129652a"
     },
     "spendingLimitHook": {
-      "address": "0x661dBE51e5b0b769fc422D2feDdF78e1de5a6798"
+      "address": "0xdebb959779279F01ff3534E39d88dA8A3682Abb3"
     },
     "parentExecutor": {
       "address": "0x8EcdfA0A6381469372E7fCA40257fc337C4FfAD6"
@@ -116,7 +116,7 @@
         "weightedValidator": "0xf17c8f94a63d1662141a3c312372f36fc4b4af75c93abaceb7b7e519d0f46ee9",
         "weightedSigner": "0xafdf49c55800964a868845ecf0dd8be4a0b96d91fa2b6ef3a2e65d02a86d22cf",
         "domainSignaturePolicy": "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
-        "spendingLimitHook": "0x1bbbc350d8ba740b7f090e8481b967f8a22e55a42a231a8aec9edb18e51799e4",
+        "spendingLimitHook": null,
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
@@ -130,7 +130,7 @@
         "scopedCallPolicy": 26445932,
         "domainSignaturePolicy": 26445927,
         "grantSignaturePolicy": 26445936,
-        "spendingLimitHook": 26445928,
+        "spendingLimitHook": null,
         "parentExecutor": 26445930,
         "gasPolicy": 26445933
       },
@@ -170,7 +170,7 @@
         "weightedValidator": "0x68b6444ed6fe87423ee8e17ecc7bd8ba8618508afb5f2642fd3accdd724020c4",
         "weightedSigner": "0x15b43c3e84b4133a14f98e3461ef09554437945e499287b88687e69abf1d966a",
         "domainSignaturePolicy": "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
-        "spendingLimitHook": "0x1bbbc350d8ba740b7f090e8481b967f8a22e55a42a231a8aec9edb18e51799e4",
+        "spendingLimitHook": null,
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
@@ -184,7 +184,7 @@
         "scopedCallPolicy": 159727200,
         "domainSignaturePolicy": 159727197,
         "grantSignaturePolicy": 159727202,
-        "spendingLimitHook": 159727198,
+        "spendingLimitHook": null,
         "parentExecutor": 159727199,
         "gasPolicy": 159727201
       },
@@ -224,7 +224,7 @@
         "weightedValidator": "0x484ed46c582c8cbd9b9ceb0044addeedf256c3d359cdaab4c4ea413fed88a391",
         "weightedSigner": "0x90f9f55576bb5deb50cda4c8182692459ac5f38610d5e85e7d50a4d4190f147b",
         "domainSignaturePolicy": "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
-        "spendingLimitHook": "0x1bbbc350d8ba740b7f090e8481b967f8a22e55a42a231a8aec9edb18e51799e4",
+        "spendingLimitHook": null,
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
@@ -238,7 +238,7 @@
         "scopedCallPolicy": 59314228,
         "domainSignaturePolicy": 59314201,
         "grantSignaturePolicy": 59314256,
-        "spendingLimitHook": 59314209,
+        "spendingLimitHook": null,
         "parentExecutor": 59314221,
         "gasPolicy": 59314236
       },
@@ -278,7 +278,7 @@
         "weightedValidator": "0x9fd681dcdd5d4c294af34c09fa3073f1d3cd4309147af0d28de5ad2e58ff5399",
         "weightedSigner": "0x62d13da1012797aceafa8250352b0291dbe86976610876a5acfbe245a83b3634",
         "domainSignaturePolicy": "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
-        "spendingLimitHook": "0x1bbbc350d8ba740b7f090e8481b967f8a22e55a42a231a8aec9edb18e51799e4",
+        "spendingLimitHook": null,
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0x27dd6aa1330b294edf2f60708ce0cf5cf7bcdb9f88b20779f5dff5d55f5cbd68",
@@ -292,7 +292,7 @@
         "scopedCallPolicy": 525487151,
         "domainSignaturePolicy": 525487146,
         "grantSignaturePolicy": 525487156,
-        "spendingLimitHook": 525487147,
+        "spendingLimitHook": null,
         "parentExecutor": 525487149,
         "gasPolicy": 525487153
       },

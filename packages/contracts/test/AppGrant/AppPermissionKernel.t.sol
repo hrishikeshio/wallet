@@ -7,6 +7,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {ScopedCallPolicy, Permission} from "../../src/policies/ScopedCallPolicy.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
+import {TestPermit2} from "../utils/TestPermit2.sol";
 import {AppGrantFixture, GrantToken, SponsorPaymaster} from "./AppGrantFixture.sol";
 
 /// @dev An app permission as `@slicekit/wallet` installs it, on Kernel v4 (c960b42) through
@@ -73,12 +74,24 @@ contract AppPermissionKernelTest is AppGrantFixture {
     }
 
     /// @dev The rules hold the recipient and the spender; the amount is the hook's.
+    /// @dev A spender takes the token only through Permit2, under an allowance that ends with the grant.
     function testTheRulesNameTheRecipientAndTheSpender() public {
         _expectRuleViolation(_transfer(address(token), STRANGER, 1));
-        _expectRuleViolation(_execute(_single(address(token), 0, abi.encodeCall(ERC20.approve, (STRANGER, 1)))));
+        _expectRuleViolation(_execute(_single(address(token), 0, abi.encodeCall(ERC20.approve, (SPENDER, 1)))));
+        _expectRuleViolation(_execute(_single(PERMIT2, 0, _allowance(STRANGER, 1, validUntil))));
+        _expectRuleViolation(_execute(_single(PERMIT2, 0, _allowance(SPENDER, 1, validUntil + 1))));
 
-        _submit(_appOp(_execute(_single(address(token), 0, abi.encodeCall(ERC20.approve, (SPENDER, 30))))));
-        assertEq(token.allowance(account, SPENDER), 30);
+        uint48 endOfDay = uint48((block.timestamp / PERIOD + 1) * PERIOD - 1);
+        address[] memory targets = new address[](2);
+        targets[0] = address(token);
+        targets[1] = PERMIT2;
+        bytes[] memory data = new bytes[](2);
+        data[0] = abi.encodeCall(ERC20.approve, (PERMIT2, type(uint256).max));
+        data[1] = _allowance(SPENDER, 30, endOfDay);
+        _submit(_appOp(_execute(_batch(targets, data))));
+        (uint160 allowed, uint48 expiration,) = TestPermit2(PERMIT2).allowance(account, address(token), SPENDER);
+        assertEq(allowed, 30);
+        assertEq(expiration, endOfDay);
         assertEq(_spent(account, APP_ID), 30);
     }
 
@@ -127,15 +140,15 @@ contract AppPermissionKernelTest is AppGrantFixture {
         assertEq(_spent(account, APP_ID), 80);
     }
 
-    /// @dev A token the hook doesn't list moves in any amount, an unlimited approval included,
-    ///      and the limited token stays limited beside it.
+    /// @dev A token the hook doesn't list moves in any amount, and the limited token stays limited
+    ///      beside it.
     function testAnUnlimitedTokenMovesWithoutLimit() public {
         _submit(
-            _appOp(_execute(_single(address(free), 0, abi.encodeCall(ERC20.approve, (SPENDER, type(uint256).max)))))
+            _appOp(_execute(_single(address(free), 0, abi.encodeCall(ERC20.approve, (PERMIT2, type(uint256).max)))))
         );
         _submit(_appOp(_transfer(address(free), RECIPIENT, 400_000)));
         _submit(_appOp(_transfer(address(free), RECIPIENT, 600_000)));
-        assertEq(free.allowance(account, SPENDER), type(uint256).max);
+        assertEq(free.allowance(account, PERMIT2), type(uint256).max);
         assertEq(free.balanceOf(RECIPIENT), 1_000_000);
         assertEq(_spent(account, APP_ID), 0);
 
@@ -218,15 +231,20 @@ contract AppPermissionKernelTest is AppGrantFixture {
 
     // ==================== Helpers ====================
 
-    /// @dev The limited token's transfer to RECIPIENT and approval of SPENDER, and the same of the
-    ///      free token.
+    /// @dev The limited token's transfer to RECIPIENT, its approval of Permit2 and SPENDER's Permit2
+    ///      allowance on it, and the free token's transfer and approval of Permit2.
     function _rules() private view returns (bytes memory) {
-        Permission[] memory permissions = new Permission[](4);
+        Permission[] memory permissions = new Permission[](5);
         permissions[0] = _tokenRule(address(token), ERC20.transfer.selector, RECIPIENT);
-        permissions[1] = _tokenRule(address(token), ERC20.approve.selector, SPENDER);
+        permissions[1] = _tokenRule(address(token), ERC20.approve.selector, PERMIT2);
         permissions[2] = _tokenRule(address(free), ERC20.transfer.selector, RECIPIENT);
-        permissions[3] = _tokenRule(address(free), ERC20.approve.selector, SPENDER);
+        permissions[3] = _tokenRule(address(free), ERC20.approve.selector, PERMIT2);
+        permissions[4] = _permit2Rule(address(token), SPENDER);
         return abi.encode(permissions);
+    }
+
+    function _allowance(address spender, uint160 amount, uint48 expiration) private view returns (bytes memory) {
+        return abi.encodeCall(TestPermit2.approve, (address(token), spender, amount, expiration));
     }
 
     /// @dev `count` transfers of `amount` of the token to `to`, in one batch.

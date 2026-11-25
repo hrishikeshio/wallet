@@ -9,15 +9,19 @@ import {
   maxUint128,
   maxUint256,
   pad,
+  parseAbi,
   toFunctionSelector,
   zeroAddress
 } from "viem"
-import { sliceWalletKernelAddresses } from "./constants"
+import {
+  sliceWalletKernelAddresses,
+  sliceWalletPermit2Address
+} from "./constants"
 import {
   assertWalletCallsMatchPolicy,
-  createErc20ApproveCallRule,
   createErc20TransferCallRule,
   createNativeTransferCallRule,
+  createPermit2AllowanceCallRules,
   deserializeWalletPolicyDescriptor,
   encodeWalletPolicyDescriptor,
   getDefaultWalletPermissionFeeLimit,
@@ -72,7 +76,16 @@ const unlimited = (
 }
 
 const transfer = createErc20TransferCallRule({ recipient, token })
-const approve = createErc20ApproveCallRule({ spender, token })
+// Approving Permit2 on the token, and the spender's Permit2 allowance, which
+// ends with the grant (descriptor's validUntil).
+const allowance = createPermit2AllowanceCallRules({
+  spender,
+  token,
+  validUntil: 200
+})
+const permit2Abi = parseAbi([
+  "function approve(address token, address spender, uint160 amount, uint48 expiration)"
+])
 const native = createNativeTransferCallRule({ recipient })
 
 describe("normalized wallet policies", () => {
@@ -107,8 +120,8 @@ describe("normalized wallet policies", () => {
   })
 
   it("encodes deterministically and maps to Kernel v4 policies", () => {
-    const first = descriptor([transfer, approve])
-    const second = descriptor([approve, transfer])
+    const first = descriptor([transfer, ...allowance])
+    const second = descriptor([...allowance, transfer])
 
     expect(encodeWalletPolicyDescriptor(first)).toBe(
       encodeWalletPolicyDescriptor(second)
@@ -163,7 +176,7 @@ describe("normalized wallet policies", () => {
   })
 
   it("names what a call reaches, never how much it moves", () => {
-    const policy = descriptor([native, transfer, approve])
+    const policy = descriptor([native, transfer, ...allowance])
     // No per-call maximum: amounts are the hook's, per period, across a
     // whole batch.
     expect(native.valueLimit).toBe(maxUint256)
@@ -184,9 +197,17 @@ describe("normalized wallet policies", () => {
         data: encodeFunctionData({
           abi: erc20Abi,
           functionName: "approve",
-          args: [spender, maxUint256]
+          args: [sliceWalletPermit2Address, maxUint256]
         }),
         to: token
+      },
+      {
+        data: encodeFunctionData({
+          abi: permit2Abi,
+          functionName: "approve",
+          args: [token, spender, 2n ** 160n - 1n, 200]
+        }),
+        to: sliceWalletPermit2Address
       }
     ] as const
     for (const call of allowedCalls) {
@@ -226,6 +247,26 @@ describe("normalized wallet policies", () => {
         policy
       )
     ).toThrow("parameter")
+    // Another spender, or an allowance that outlasts the grant.
+    for (const args of [
+      [token, otherRecipient, 1n, 200],
+      [token, spender, 1n, 201]
+    ] as const)
+      expect(() =>
+        assertWalletCallsMatchPolicy(
+          [
+            {
+              data: encodeFunctionData({
+                abi: permit2Abi,
+                functionName: "approve",
+                args
+              }),
+              to: sliceWalletPermit2Address
+            }
+          ],
+          policy
+        )
+      ).toThrow("parameter")
     expect(() =>
       assertWalletCallsMatchPolicy(
         [
@@ -241,6 +282,43 @@ describe("normalized wallet policies", () => {
         policy
       )
     ).toThrow("not present")
+  })
+
+  it("lets a spender take a token only through a Permit2 allowance that ends with the grant", () => {
+    // A plain approval of the spender.
+    expect(() =>
+      encodeWalletPolicyDescriptor(
+        descriptor([
+          {
+            ...transfer,
+            selector: toFunctionSelector("approve(address,uint256)"),
+            parameterRules: [
+              {
+                condition: "equal",
+                offset: 0,
+                params: [pad(spender, { size: 32 })]
+              }
+            ]
+          }
+        ])
+      )
+    ).toThrow("non-canonical")
+    const [, permit2Allowance] = allowance
+    if (permit2Allowance === undefined) throw new Error("Missing Permit2 rule.")
+    // One that may outlast the grant, or names no expiry at all.
+    for (const parameterRules of [
+      permit2Allowance.parameterRules.map((rule) =>
+        rule.offset === 96
+          ? { ...rule, params: [pad("0xc9", { size: 32 })] }
+          : rule
+      ),
+      permit2Allowance.parameterRules.filter((rule) => rule.offset !== 96)
+    ])
+      expect(() =>
+        encodeWalletPolicyDescriptor(
+          descriptor([{ ...permit2Allowance, parameterRules }])
+        )
+      ).toThrow("end with the grant")
   })
 
   it("refuses per-call maximums and pulls in an app's rules", () => {
@@ -462,7 +540,7 @@ describe("normalized wallet policies", () => {
 
   it("installs SpendingLimitHook with the limited tokens only", () => {
     const policy: WalletPolicyDescriptor = {
-      ...descriptor([native, transfer, approve]),
+      ...descriptor([native, transfer, ...allowance]),
       spendingLimits: [
         { allowance: 20_000_000n, periodSec: 86_400, token },
         { allowance: 10n ** 16n, periodSec: 604_800, token: zeroAddress }

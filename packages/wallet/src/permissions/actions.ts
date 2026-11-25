@@ -201,7 +201,7 @@ const assertPermissionCapability = async (
     Reflect.get(permissionCapability, "version") !== "1" ||
     !Array.isArray(supportedTemplates) ||
     supportedTemplates.join(",") !==
-      "native-transfer,erc20-transfer,erc20-approve"
+      "native-transfer,erc20-transfer,permit2-allowance"
   ) {
     throw new SliceWalletPermissionUnsupportedWalletError()
   }

@@ -12,6 +12,7 @@ import {ScopedCallPolicy, Permission, ParamRule, CallType} from "../../src/polic
 import {DenySignaturePolicy} from "../../src/policies/DenySignaturePolicy.sol";
 import {GasPolicy} from "../../src/policies/GasPolicy.sol";
 import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
+import {TestPermit2} from "../utils/TestPermit2.sol";
 import {IWeightedMessageAccount, WeightedOwnersFixture} from "../WeightedOwners/WeightedOwnersFixture.sol";
 
 contract BudgetToken is ERC20 {
@@ -39,8 +40,16 @@ contract BudgetToken is ERC20 {
 }
 
 contract BudgetSpender {
-    function spend(ERC20 token, uint256 amount) external {
-        token.transferFrom(msg.sender, address(this), amount);
+    address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+
+    /// @dev Takes `amount` from `from` through Permit2, as a spender does on its own.
+    function pull(ERC20 token, address from, uint160 amount) public {
+        TestPermit2(PERMIT2).transferFrom(from, address(this), amount, address(token));
+    }
+
+    /// @dev Takes `amount` from its caller within the caller's own operation.
+    function spend(ERC20 token, uint160 amount) external {
+        pull(token, msg.sender, amount);
     }
 }
 
@@ -48,6 +57,7 @@ contract BudgetSpender {
 ///      and DenySignaturePolicy. The hook called directly is in SpendingLimitHook.t.sol.
 contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
     bytes4 private constant APP_PERMISSION = 0xa1100002;
+    address private constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     /// @dev Each permission's lifetime budget for what its operations may cost the account.
     uint128 private constant GAS_BUDGET = 0.01 ether;
     uint256 private constant POLICIES = 3;
@@ -70,6 +80,7 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         deny = new DenySignaturePolicy();
         token = new BudgetToken();
         spender = new BudgetSpender();
+        new TestPermit2().etch(vm);
         KernelInstall[] memory packages = new KernelInstall[](11);
         packages[0] = _rootInstall(address(validator), _config(BOB, 1));
         _permission(packages, 1, PERMISSION, ALICE, 0);
@@ -141,128 +152,111 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         assertEq(charges, 1);
     }
 
-    function testApprovalAloneConsumesBudgetAndCannotExceedIt() public {
-        _send(_approve(80));
-        assertEq(token.allowance(account, address(spender)), 80);
-        assertEq(_spent(PERMISSION), 80);
-        _send(_approve(101));
-        assertEq(token.allowance(account, address(spender)), 80);
-        assertEq(_spent(PERMISSION), 80);
-        _send(_approve(100));
-        assertEq(token.allowance(account, address(spender)), 100);
-        assertEq(_spent(PERMISSION), 100);
-    }
-
-    function testApprovalRevocationDoesNotRefundSpentBudget() public {
-        _send(_approve(80));
-        _send(_approve(0));
-        assertEq(token.allowance(account, address(spender)), 0);
-        assertEq(_spent(PERMISSION), 80);
-        _send(_approve(21));
-        assertEq(token.allowance(account, address(spender)), 0);
-        _send(_approve(20));
-        assertEq(token.allowance(account, address(spender)), 20);
-        assertEq(_spent(PERMISSION), 100);
-    }
-
-    function testRepeatedApprovalOfSameSpenderIsCountedOnce() public {
-        address[] memory targets = new address[](2);
-        targets[0] = address(token);
-        targets[1] = address(token);
-        bytes[] memory data = new bytes[](2);
-        data[0] = abi.encodeCall(ERC20.approve, (address(spender), 70));
-        data[1] = abi.encodeCall(ERC20.approve, (address(spender), 100));
-        _send(_batch(targets, data));
-        assertEq(token.allowance(account, address(spender)), 100);
-        assertEq(_spent(PERMISSION), 100);
-    }
-
-    function testApproveAndSpendChargesGrantOnlyOnce() public {
-        address[] memory targets = new address[](2);
-        targets[0] = address(token);
-        targets[1] = address(spender);
-        bytes[] memory data = new bytes[](2);
-        data[0] = abi.encodeCall(ERC20.approve, (address(spender), 100));
-        data[1] = abi.encodeCall(BudgetSpender.spend, (token, 60));
-        _send(_batch(targets, data));
-        assertEq(token.balanceOf(address(spender)), 60);
-        assertEq(token.allowance(account, address(spender)), 40);
-        assertEq(_spent(PERMISSION), 100);
-    }
-
-    function testLaterAllowanceConsumptionIsNotChargedAgain() public {
-        _send(_approve(80));
-        _send(_single(address(spender), 0, abi.encodeCall(BudgetSpender.spend, (token, 60))));
-        assertEq(token.balanceOf(address(spender)), 60);
-        assertEq(token.allowance(account, address(spender)), 20);
-        assertEq(_spent(PERMISSION), 80);
-        _send(_transfer(20));
-        assertEq(token.balanceOf(address(0xBEEF)), 20);
-        assertEq(_spent(PERMISSION), 100);
-    }
-
-    function testAllowanceConsumptionInNewPeriodDoesNotUseNewBudget() public {
-        _send(_approve(100));
-        vm.warp(11 days);
-        _send(_single(address(spender), 0, abi.encodeCall(BudgetSpender.spend, (token, 100))));
-        assertEq(token.balanceOf(address(spender)), 100);
+    function testApprovingPermit2IsNotChargedAndGrantsNothingOnItsOwn() public {
+        _send(_approvePermit2());
+        assertEq(token.allowance(account, PERMIT2), type(uint256).max);
         assertEq(_spent(PERMISSION), 0);
-        _send(_transfer(100));
+        // Without a Permit2 allowance, the spender takes nothing.
+        vm.expectRevert(abi.encodeWithSelector(TestPermit2.AllowanceExpired.selector, 0));
+        spender.pull(token, account, 1);
+    }
+
+    function testAPermit2AllowanceIsChargedInFullAndCannotExceedThePeriod() public {
+        _send(_approvePermit2());
+        _send(_allow(80, _endOfPeriod()));
+        assertEq(_allowed(), 80);
+        assertEq(_spent(PERMISSION), 80);
+        // Setting it again is new authority, charged in full: 30 more passes the period's 100.
+        _send(_allow(30, _endOfPeriod()));
+        assertEq(_allowed(), 80);
+        assertEq(_spent(PERMISSION), 80);
+        _send(_allow(20, _endOfPeriod()));
+        assertEq(_allowed(), 20);
         assertEq(_spent(PERMISSION), 100);
     }
 
-    function testRevocationCannotDiscountDirectTransferInSameBatch() public {
-        _send(_approve(80));
-        address[] memory targets = new address[](2);
-        targets[0] = address(token);
-        targets[1] = address(token);
-        bytes[] memory data = new bytes[](2);
-        data[0] = abi.encodeCall(ERC20.approve, (address(spender), 0));
-        data[1] = abi.encodeCall(ERC20.transfer, (address(0xBEEF), 21));
-        _send(_batch(targets, data));
-        assertEq(token.allowance(account, address(spender)), 80);
-        assertEq(token.balanceOf(address(0xBEEF)), 0);
-        assertEq(_spent(PERMISSION), 80);
+    /// @dev An allowance left unused ends with its period, so periods never add up: the next
+    ///      period's limit is all a spender can take then.
+    function testAnUnusedAllowanceEndsWithItsPeriodAndNeverAddsUp() public {
+        _send(_approvePermit2());
+        uint48 firstEnd = _endOfPeriod();
+        _send(_allow(100, firstEnd));
+        vm.warp(block.timestamp + 1 days);
+        vm.expectRevert(abi.encodeWithSelector(TestPermit2.AllowanceExpired.selector, firstEnd));
+        spender.pull(token, account, 1);
+        // More than one period's limit is refused, whatever went unused before.
+        _send(_allow(200, _endOfPeriod()));
+        assertEq(_allowed(), 100);
+        assertEq(_expiry(), firstEnd);
+        _send(_allow(100, _endOfPeriod()));
+        spender.pull(token, account, 100);
+        assertEq(token.balanceOf(address(spender)), 100);
+        assertEq(_spent(PERMISSION), 100);
     }
 
-    function testConsumedAllowanceCannotBeReplenishedForFreeInSameBatch() public {
+    function testAnAllowanceOutlastingItsPeriodIsRefused() public {
+        _send(_approvePermit2());
+        _send(_allow(10, _endOfPeriod() + 1));
+        assertEq(_allowed(), 0);
+        assertEq(_spent(PERMISSION), 0);
+        vm.expectRevert(SpendingLimitHook.InvalidExecution.selector);
+        vm.prank(account);
+        hook.preCheck(_hookId(PERMISSION), address(0), 0, _allow(10, _endOfPeriod() + 1));
+        // Permit2 reads zero as this block's timestamp, within the period.
+        _send(_allow(10, 0));
+        assertEq(_spent(PERMISSION), 10);
+    }
+
+    /// @dev Each grant is charged in full, never only its increase, so pulls between grants
+    ///      can't take a period past its limit.
+    function testPullsBetweenGrantsNeverPassThePeriodsLimit() public {
+        _send(_approvePermit2());
+        _send(_allow(60, _endOfPeriod()));
+        spender.pull(token, account, 60);
+        _send(_allow(60, _endOfPeriod()));
+        assertEq(_allowed(), 0);
+        _send(_allow(40, _endOfPeriod()));
+        spender.pull(token, account, 40);
+        assertEq(token.balanceOf(address(spender)), 100);
+        assertEq(_spent(PERMISSION), 100);
+    }
+
+    function testAllowAndPullInOneOperationChargesTheGrantOnce() public {
         address[] memory targets = new address[](3);
         targets[0] = address(token);
-        targets[1] = address(spender);
-        targets[2] = address(token);
+        targets[1] = PERMIT2;
+        targets[2] = address(spender);
         bytes[] memory data = new bytes[](3);
-        data[0] = abi.encodeCall(ERC20.approve, (address(spender), 100));
-        data[1] = abi.encodeCall(BudgetSpender.spend, (token, 60));
-        data[2] = abi.encodeCall(ERC20.approve, (address(spender), 60));
+        data[0] = abi.encodeCall(ERC20.approve, (PERMIT2, type(uint256).max));
+        data[1] = abi.encodeCall(TestPermit2.approve, (address(token), address(spender), 100, _endOfPeriod()));
+        data[2] = abi.encodeCall(BudgetSpender.spend, (token, 60));
         _send(_batch(targets, data));
-        assertEq(token.balanceOf(address(spender)), 0);
-        assertEq(token.allowance(account, address(spender)), 0);
+        assertEq(token.balanceOf(address(spender)), 60);
+        assertEq(_allowed(), 40);
+        assertEq(_spent(PERMISSION), 100);
+    }
+
+    function testAnUnlimitedTokensPermit2AllowanceIsNotCharged() public {
+        _send(_single(PERMIT2, 0, abi.encodeCall(TestPermit2.approve, (address(0xCAFE), address(spender), 1000, 0))));
+        (uint160 amount,,) = TestPermit2(PERMIT2).allowance(account, address(0xCAFE), address(spender));
+        assertEq(amount, 1000);
         assertEq(_spent(PERMISSION), 0);
     }
 
-    function testGrantAfterExternalCallIsConservativelyChargedInFull() public {
-        _send(_approve(80));
-        vm.warp(11 days);
-        address[] memory targets = new address[](2);
-        targets[0] = address(spender);
-        targets[1] = address(token);
-        bytes[] memory data = new bytes[](2);
-        data[0] = abi.encodeCall(BudgetSpender.spend, (token, 60));
-        data[1] = abi.encodeCall(ERC20.approve, (address(spender), 80));
-        _send(_batch(targets, data));
-        assertEq(token.balanceOf(address(spender)), 60);
-        assertEq(token.allowance(account, address(spender)), 80);
-        assertEq(_spent(PERMISSION), 80);
-    }
-
-    function testApprovalsChargeIncreasesOnlyAndNonstandardAdjustmentsAreRefused() public {
-        _send(_approve(80));
-        _send(_approve(20));
-        assertEq(token.allowance(account, address(spender)), 20);
-        assertEq(_spent(PERMISSION), 80);
-        _send(_approve(40));
-        assertEq(token.allowance(account, address(spender)), 40);
-        assertEq(_spent(PERMISSION), 100);
+    function testErc20ApprovalsOfAnyoneButPermit2AndAllowanceAdjustmentsAreRefused() public {
+        _send(_single(address(token), 0, abi.encodeCall(ERC20.approve, (address(spender), 10))));
+        assertEq(token.allowance(account, address(spender)), 0);
+        address[3] memory spenders = [address(spender), account, address(0xBEEF)];
+        for (uint256 i; i < spenders.length; i++) {
+            vm.expectRevert(SpendingLimitHook.InvalidExecution.selector);
+            vm.prank(account);
+            hook.preCheck(
+                _hookId(PERMISSION),
+                address(0),
+                0,
+                _single(address(token), 0, abi.encodeCall(ERC20.approve, (spenders[i], 1)))
+            );
+        }
         bytes4[2] memory adjustments = [BudgetToken.increaseAllowance.selector, BudgetToken.decreaseAllowance.selector];
         for (uint256 i; i < adjustments.length; i++) {
             vm.expectRevert(SpendingLimitHook.InvalidExecution.selector);
@@ -273,6 +267,18 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
                 0,
                 _single(address(token), 0, abi.encodeWithSelector(adjustments[i], address(spender), 1))
             );
+        }
+    }
+
+    function testPermit2CallsOtherThanAnotherSpendersAllowanceAreRefused() public {
+        bytes[2] memory refused = [
+            abi.encodeCall(TestPermit2.approve, (address(token), account, 1, _endOfPeriod())),
+            abi.encodeCall(TestPermit2.transferFrom, (account, address(0xBEEF), 1, address(token)))
+        ];
+        for (uint256 i; i < refused.length; i++) {
+            vm.expectRevert(SpendingLimitHook.InvalidExecution.selector);
+            vm.prank(account);
+            hook.preCheck(_hookId(PERMISSION), address(0), 0, _single(PERMIT2, 0, refused[i]));
         }
     }
 
@@ -488,10 +494,11 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         private
         view
     {
-        Permission[] memory rules = new Permission[](7);
+        Permission[] memory rules = new Permission[](8);
         rules[0] = Permission(CallType.wrap(0), address(token), ERC20.transfer.selector, 0, new ParamRule[](0));
         rules[1] = Permission(CallType.wrap(0), address(token), ERC20.approve.selector, 0, new ParamRule[](0));
         rules[2] = Permission(CallType.wrap(0), address(spender), BudgetSpender.spend.selector, 0, new ParamRule[](0));
+        rules[7] = Permission(CallType.wrap(0), PERMIT2, TestPermit2.approve.selector, 0, new ParamRule[](0));
         rules[3] = Permission(CallType.wrap(0), address(0xBEEF), bytes4(0), 1 ether, new ParamRule[](0));
         rules[4] = Permission(CallType.wrap(0), address(token), ERC20.transferFrom.selector, 0, new ParamRule[](0));
         rules[5] =
@@ -521,8 +528,28 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         return _single(address(token), 0, abi.encodeCall(ERC20.transfer, (address(0xBEEF), amount)));
     }
 
-    function _approve(uint256 amount) private view returns (bytes memory) {
-        return _single(address(token), 0, abi.encodeCall(ERC20.approve, (address(spender), amount)));
+    function _approvePermit2() private view returns (bytes memory) {
+        return _single(address(token), 0, abi.encodeCall(ERC20.approve, (PERMIT2, type(uint256).max)));
+    }
+
+    /// @dev The spender's Permit2 allowance of `amount`, until `expiration`.
+    function _allow(uint160 amount, uint48 expiration) private view returns (bytes memory) {
+        return _single(
+            PERMIT2, 0, abi.encodeCall(TestPermit2.approve, (address(token), address(spender), amount, expiration))
+        );
+    }
+
+    /// @dev The last second of the current day, the token limit's period.
+    function _endOfPeriod() private view returns (uint48) {
+        return uint48((block.timestamp / 1 days + 1) * 1 days - 1);
+    }
+
+    function _allowed() private view returns (uint160 amount) {
+        (amount,,) = TestPermit2(PERMIT2).allowance(account, address(token), address(spender));
+    }
+
+    function _expiry() private view returns (uint48 expiration) {
+        (, expiration,) = TestPermit2(PERMIT2).allowance(account, address(token), address(spender));
     }
 
     function _spent(bytes4 permission) private view returns (uint256 spent) {

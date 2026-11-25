@@ -101,13 +101,12 @@ deployed on Base alone:
   operation. A grant's ERC-1271 envelope grows by about 450 bytes (1,345 bytes
   with one audience, against 897 for a domain-only one).
 - `SpendingLimitHook`: per-permission periodic budgets for native net outflow,
-  direct standard ERC-20 transfers and allowance increases through `approve`
-  (`increaseAllowance`/`decreaseAllowance` are refused). An approval consumes budget
-  when granted; subsequent spender pulls do not consume it again, including inside
-  another wrapped operation. If an external call precedes a renewed approval in one
-  batch, the renewed grant is charged conservatively in full: the hook cannot know
-  how much the intermediate call consumed. Put approvals before spender calls to
-  avoid that ambiguity. The check in progress between `preCheck` and `postCheck`
+  direct standard ERC-20 transfers and Permit2 allowances. A listed token's ERC-20
+  `approve` may name only Permit2, which grants nothing on its own
+  (`increaseAllowance`/`decreaseAllowance` are refused). Each Permit2 `approve` of
+  a listed token is charged in full to the current period and must expire within
+  it, so a spender, whose pull never runs on the account, takes at most what the
+  period granted. The check in progress between `preCheck` and `postCheck`
   lives in transient storage, so one that is never closed ends with its
   transaction. Gas, EntryPoint prefunding and paymaster fees are separate:
   a holder who signs its own operations sets their fees, so every permission that

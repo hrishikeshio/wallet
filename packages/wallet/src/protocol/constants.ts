@@ -12,6 +12,15 @@ export const sliceWalletGrantLatestEndSec = 253_402_300_799
 
 const baseManifest = getSliceWalletChainPolicy(8453)
 
+/**
+ * Uniswap's Permit2, at this address on every chain: an app permission lets
+ * a spender take a token only through Permit2's allowances, which expire.
+ * SpendingLimitHook names the same address; `@slicekit/abi/deployments`'
+ * `permit2Address` is pinned equal to it by a test.
+ */
+export const sliceWalletPermit2Address =
+  "0x000000000022D473030F116dDEE9F6B43aC78BA3" as const
+
 export const sliceWalletKernelVersion =
   baseManifest.contracts.kernelImplementation.version
 export { sliceWalletCurrentDeploymentProfileId }

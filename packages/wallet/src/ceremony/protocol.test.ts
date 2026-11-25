@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { type Address, type Hex, zeroAddress } from "viem"
 import {
-  createErc20ApproveCallRule,
+  createErc20TransferCallRule,
   getSliceWalletP256SignerId,
   getWalletPermissionId,
   type SliceWalletProtocolValue
@@ -53,7 +53,7 @@ it("parses activation with a strict version, nonce and field set", () => {
 })
 const policy = {
   account,
-  calls: [createErc20ApproveCallRule({ spender, token })],
+  calls: [createErc20TransferCallRule({ recipient: spender, token })],
   chainId: 8453,
   grantKind: "checkout",
   validAfter: 100,

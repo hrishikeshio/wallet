@@ -178,13 +178,14 @@ export type SliceWalletGenericPermissionData =
     }
   | {
       spender: Address
-      template: "erc20-approve"
+      template: "permit2-allowance"
       token: Address
     }
 
 /**
  * What an app's key may do: send to one recipient, or let one spender take a
- * token. How much is the grant's `spendingLimits`.
+ * token through Permit2 while the grant lasts. How much is the grant's
+ * `spendingLimits`.
  */
 export type SliceWalletGenericPermission = {
   data: SliceWalletGenericPermissionData
@@ -287,7 +288,7 @@ export type SliceWalletPermissionCapabilities = {
   supportedTemplates: readonly [
     "native-transfer",
     "erc20-transfer",
-    "erc20-approve"
+    "permit2-allowance"
   ]
   version: "1"
 }
