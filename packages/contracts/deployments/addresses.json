@@ -119,7 +119,7 @@
         "spendingLimitHook": "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
-        "gasPolicy": null,
+        "gasPolicy": "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
         "cosignedSessionSigner": null,
         "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
       },
@@ -132,7 +132,7 @@
         "grantSignaturePolicy": 26445936,
         "spendingLimitHook": 26491738,
         "parentExecutor": 26445930,
-        "gasPolicy": null
+        "gasPolicy": 26493775
       },
       "sliceStaker": {
         "owner": "0x49c037287Ee60231Ca049651c147c9eC5BAEc47F",
@@ -144,7 +144,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 26491814
+        "verifiedAtBlock": 26493775
       },
       "explorerVerified": {
         "etherscan": [
@@ -157,7 +157,7 @@
           "0x8ecdfa0a6381469372e7fca40257fc337c4ffad6",
           "0xa2ff6eaebc7d9a148041d28522868d3543e9e37b",
           "0xb2a9330825d6aabbf7cc7004bc0916291c3322ad",
-          "0xc8e0bb5206110135ab46c62485b111936da4235d",
+          "0xd7d40810cd4ab04349efc235b5513010eff3f2d8",
           "0xdddcbf4e7f844a60fb29441d073dc7fd39df8b58",
           "0xe0a3da23878746ed230a9189674690baa75abfd7",
           "0xeea907fdfc9e7155117993f8ff6494dc4efb91e7",
@@ -173,7 +173,7 @@
           "0x8ecdfa0a6381469372e7fca40257fc337c4ffad6",
           "0xa2ff6eaebc7d9a148041d28522868d3543e9e37b",
           "0xb2a9330825d6aabbf7cc7004bc0916291c3322ad",
-          "0xc8e0bb5206110135ab46c62485b111936da4235d",
+          "0xd7d40810cd4ab04349efc235b5513010eff3f2d8",
           "0xdddcbf4e7f844a60fb29441d073dc7fd39df8b58",
           "0xe0a3da23878746ed230a9189674690baa75abfd7",
           "0xeea907fdfc9e7155117993f8ff6494dc4efb91e7",
@@ -207,7 +207,7 @@
         "spendingLimitHook": "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
-        "gasPolicy": null,
+        "gasPolicy": "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
         "cosignedSessionSigner": null,
         "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
       },
@@ -220,7 +220,7 @@
         "grantSignaturePolicy": 159727202,
         "spendingLimitHook": 160002712,
         "parentExecutor": 159727199,
-        "gasPolicy": null
+        "gasPolicy": 160014982
       },
       "sliceStaker": {
         "owner": "0x49c037287Ee60231Ca049651c147c9eC5BAEc47F",
@@ -232,7 +232,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 160003171
+        "verifiedAtBlock": 160014982
       },
       "explorerVerified": {
         "etherscan": [
@@ -245,7 +245,7 @@
           "0x8ecdfa0a6381469372e7fca40257fc337c4ffad6",
           "0xa2ff6eaebc7d9a148041d28522868d3543e9e37b",
           "0xb2a9330825d6aabbf7cc7004bc0916291c3322ad",
-          "0xc8e0bb5206110135ab46c62485b111936da4235d",
+          "0xd7d40810cd4ab04349efc235b5513010eff3f2d8",
           "0xdddcbf4e7f844a60fb29441d073dc7fd39df8b58",
           "0xe0a3da23878746ed230a9189674690baa75abfd7",
           "0xeea907fdfc9e7155117993f8ff6494dc4efb91e7",
@@ -261,7 +261,7 @@
           "0x8ecdfa0a6381469372e7fca40257fc337c4ffad6",
           "0xa2ff6eaebc7d9a148041d28522868d3543e9e37b",
           "0xb2a9330825d6aabbf7cc7004bc0916291c3322ad",
-          "0xc8e0bb5206110135ab46c62485b111936da4235d",
+          "0xd7d40810cd4ab04349efc235b5513010eff3f2d8",
           "0xdddcbf4e7f844a60fb29441d073dc7fd39df8b58",
           "0xe0a3da23878746ed230a9189674690baa75abfd7",
           "0xeea907fdfc9e7155117993f8ff6494dc4efb91e7",
@@ -295,7 +295,7 @@
         "spendingLimitHook": "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
-        "gasPolicy": null,
+        "gasPolicy": "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
         "cosignedSessionSigner": "0xfd28a34ee0fcc1913c66ba27b4bbaf0fa9e1c825c2312f4037b516b32f62e7ed",
         "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
       },
@@ -308,7 +308,7 @@
         "grantSignaturePolicy": 59314256,
         "spendingLimitHook": 62069241,
         "parentExecutor": 59314221,
-        "gasPolicy": null
+        "gasPolicy": 62191954
       },
       "sliceStaker": {
         "owner": "0x49c037287Ee60231Ca049651c147c9eC5BAEc47F",
@@ -320,7 +320,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 62073819
+        "verifiedAtBlock": 62191958
       },
       "explorerVerified": {
         "etherscan": [
@@ -335,7 +335,7 @@
           "0xaf2d796b4f8fc40d1c7b3f725904cf480e1d2e16",
           "0xb2a9330825d6aabbf7cc7004bc0916291c3322ad",
           "0xc1b090731d952f8a457a630d209011df95496ba1",
-          "0xc8e0bb5206110135ab46c62485b111936da4235d",
+          "0xd7d40810cd4ab04349efc235b5513010eff3f2d8",
           "0xdddcbf4e7f844a60fb29441d073dc7fd39df8b58",
           "0xe0a3da23878746ed230a9189674690baa75abfd7",
           "0xeea907fdfc9e7155117993f8ff6494dc4efb91e7",
@@ -353,7 +353,7 @@
           "0xaf2d796b4f8fc40d1c7b3f725904cf480e1d2e16",
           "0xb2a9330825d6aabbf7cc7004bc0916291c3322ad",
           "0xc1b090731d952f8a457a630d209011df95496ba1",
-          "0xc8e0bb5206110135ab46c62485b111936da4235d",
+          "0xd7d40810cd4ab04349efc235b5513010eff3f2d8",
           "0xdddcbf4e7f844a60fb29441d073dc7fd39df8b58",
           "0xe0a3da23878746ed230a9189674690baa75abfd7",
           "0xeea907fdfc9e7155117993f8ff6494dc4efb91e7",
@@ -387,7 +387,7 @@
         "spendingLimitHook": "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
-        "gasPolicy": null,
+        "gasPolicy": "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
         "cosignedSessionSigner": null,
         "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
       },
@@ -400,7 +400,7 @@
         "grantSignaturePolicy": 525487156,
         "spendingLimitHook": 527401081,
         "parentExecutor": 525487149,
-        "gasPolicy": null
+        "gasPolicy": 527494509
       },
       "sliceStaker": {
         "owner": "0x49c037287Ee60231Ca049651c147c9eC5BAEc47F",
@@ -412,7 +412,7 @@
         "kernelReleaseCommit": "c960b42d2ed4adb0d5328f6e762962debdf8e57a",
         "p256CanaryPassed": true,
         "rip7212Available": true,
-        "verifiedAtBlock": 527404426
+        "verifiedAtBlock": 527494510
       },
       "explorerVerified": {
         "etherscan": [
@@ -425,7 +425,7 @@
           "0x8ecdfa0a6381469372e7fca40257fc337c4ffad6",
           "0xa2ff6eaebc7d9a148041d28522868d3543e9e37b",
           "0xb2a9330825d6aabbf7cc7004bc0916291c3322ad",
-          "0xc8e0bb5206110135ab46c62485b111936da4235d",
+          "0xd7d40810cd4ab04349efc235b5513010eff3f2d8",
           "0xdddcbf4e7f844a60fb29441d073dc7fd39df8b58",
           "0xe0a3da23878746ed230a9189674690baa75abfd7",
           "0xeea907fdfc9e7155117993f8ff6494dc4efb91e7",
@@ -441,7 +441,7 @@
           "0x8ecdfa0a6381469372e7fca40257fc337c4ffad6",
           "0xa2ff6eaebc7d9a148041d28522868d3543e9e37b",
           "0xb2a9330825d6aabbf7cc7004bc0916291c3322ad",
-          "0xc8e0bb5206110135ab46c62485b111936da4235d",
+          "0xd7d40810cd4ab04349efc235b5513010eff3f2d8",
           "0xdddcbf4e7f844a60fb29441d073dc7fd39df8b58",
           "0xe0a3da23878746ed230a9189674690baa75abfd7",
           "0xeea907fdfc9e7155117993f8ff6494dc4efb91e7",

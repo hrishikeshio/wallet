@@ -200,7 +200,7 @@ const deployments = [
       grantSignaturePolicy: 26445936,
       spendingLimitHook: 26491738,
       parentExecutor: 26445930,
-      gasPolicy: null
+      gasPolicy: 26493775
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -264,7 +264,8 @@ const deployments = [
         "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
       scopedCallPolicy:
         "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
-      gasPolicy: null,
+      gasPolicy:
+        "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
       cosignedSessionSigner: null,
       grantSignaturePolicy:
         "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
@@ -321,7 +322,7 @@ const deployments = [
       grantSignaturePolicy: 159727202,
       spendingLimitHook: 160002712,
       parentExecutor: 159727199,
-      gasPolicy: null
+      gasPolicy: 160014982
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -385,7 +386,8 @@ const deployments = [
         "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
       scopedCallPolicy:
         "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
-      gasPolicy: null,
+      gasPolicy:
+        "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
       cosignedSessionSigner: null,
       grantSignaturePolicy:
         "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
@@ -442,7 +444,7 @@ const deployments = [
       grantSignaturePolicy: 59314256,
       spendingLimitHook: 62069241,
       parentExecutor: 59314221,
-      gasPolicy: null
+      gasPolicy: 62191954
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -507,7 +509,8 @@ const deployments = [
         "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
       scopedCallPolicy:
         "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
-      gasPolicy: null,
+      gasPolicy:
+        "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
       cosignedSessionSigner:
         "0xfd28a34ee0fcc1913c66ba27b4bbaf0fa9e1c825c2312f4037b516b32f62e7ed",
       grantSignaturePolicy:
@@ -566,7 +569,7 @@ const deployments = [
       grantSignaturePolicy: 525487156,
       spendingLimitHook: 527401081,
       parentExecutor: 525487149,
-      gasPolicy: null
+      gasPolicy: 527494509
     },
     executionSafety: {
       maxCallGasLimit: "3000000",
@@ -630,7 +633,8 @@ const deployments = [
         "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
       scopedCallPolicy:
         "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
-      gasPolicy: null,
+      gasPolicy:
+        "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
       cosignedSessionSigner: null,
       grantSignaturePolicy:
         "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
