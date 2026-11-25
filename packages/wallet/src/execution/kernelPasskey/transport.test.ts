@@ -56,6 +56,8 @@ const paymasterStubData = {
 } satisfies GetPaymasterStubDataReturnType
 const transactionReceipt = createTestTransactionReceipt(transactionHash)
 const successfulBundlerReceipt = {
+  // A paymaster paid: the account paid nothing.
+  actualGasCost: 0n,
   receipt: transactionReceipt,
   success: true
 } satisfies SliceKernelPasskeyBundlerReceipt
@@ -214,6 +216,7 @@ describe("createSliceKernelPasskeyTransport", () => {
         }): Promise<SliceKernelPasskeyBundlerReceipt> => {
           expect(hash).toBe(userOperationHash)
           return {
+            actualGasCost: 0n,
             reason: "Slice purchase reverted",
             receipt: transactionReceipt,
             success: false
@@ -236,6 +239,82 @@ describe("createSliceKernelPasskeyTransport", () => {
       success: false,
       transactionHash
     })
+  })
+
+  it("reports the fee the account paid where no paymaster paid it", async () => {
+    const transportPaidBy = (paymaster?: Address) =>
+      createSliceKernelPasskeyTransport({
+        account,
+        bundlerUrl,
+        client,
+        createBundlerClient: () => ({
+          sendUserOperation: mock(async (): Promise<Hex> => userOperationHash),
+          waitForUserOperationReceipt: mock(async () => ({
+            actualGasCost: 1_400_000_000_000n,
+            ...(paymaster === undefined ? {} : { paymaster }),
+            receipt: transactionReceipt,
+            success: true
+          }))
+        })
+      })
+    const read = (paymaster?: Address) =>
+      transportPaidBy(paymaster).waitForExecutionReceipt({
+        executionId: userOperationHash
+      })
+
+    expect((await read()).accountPaidFee).toBe(1_400_000_000_000n)
+    expect(
+      (await read("0x0000000000000000000000000000000000000000")).accountPaidFee
+    ).toBe(1_400_000_000_000n)
+    expect(await read(otherAddress)).not.toHaveProperty("accountPaidFee")
+  })
+
+  it("sends to the passkey what the account can't fund, and what Slice's co-signer refuses past the key's limits", async () => {
+    const failPreparation = async (failure: Error, sponsored: boolean) =>
+      (await createSliceKernelPasskeyTransport({
+        account: signingAccount,
+        bundlerUrl,
+        client,
+        createPaymasterClient: () => ({
+          getPaymasterData: mock(async () => paymasterData),
+          getPaymasterStubData: mock(async () => paymasterStubData)
+        }),
+        createBundlerClient: () => ({
+          prepareUserOperation: mock(async () => {
+            throw failure
+          }),
+          sendPreparedUserOperation: mock(
+            async (): Promise<Hex> => userOperationHash
+          ),
+          sendUserOperation: mock(async (): Promise<Hex> => userOperationHash),
+          waitForUserOperationReceipt: mock(
+            async () => successfulBundlerReceipt
+          )
+        })
+      })
+        .submitCalls({
+          ...createKernelUserOperationRequest(),
+          ...(sponsored ? { paymasterUrl } : {})
+        })
+        .then(
+          () => null,
+          (caught: SliceAccountClientExecutionError) => caught
+        )) as SliceAccountClientExecutionError
+    const unfunded = new Error("UserOperation reverted during simulation", {
+      cause: new Error("AA21 didn't pay prefund")
+    })
+
+    // No paymaster: the account pays.
+    const accountPays = await failPreparation(unfunded, false)
+    expect(accountPays.fallbackReason).toBe("unfunded")
+    expect(accountPays.wasBroadcast).toBe(false)
+    // Where a paymaster pays, the account's balance isn't why it failed.
+    expect((await failPreparation(unfunded, true)).fallbackReason).toBeNull()
+    for (const code of ["fee_allowance_exceeded", "gas_limits_exceeded"])
+      expect(
+        (await failPreparation(new Error(`{"error":"${code}"}`), true))
+          .fallbackReason
+      ).toBe("outside-policy")
   })
 
   it("marks preparation failures as definitely not broadcast", async () => {

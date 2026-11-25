@@ -55,6 +55,8 @@ const request = (paymasterUrl: string) => ({
   paymasterUrl
 })
 const receipt = async () => ({
+  // A paymaster paid: the account paid nothing.
+  actualGasCost: 0n,
   receipt: createTestTransactionReceipt(`0x${"bb".repeat(32)}`),
   success: true
 })

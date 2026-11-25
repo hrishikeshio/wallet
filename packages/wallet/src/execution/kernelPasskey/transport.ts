@@ -3,6 +3,7 @@ import {
   BaseError,
   encodeAbiParameters,
   type Hex,
+  isAddressEqual,
   keccak256,
   parseAbiParameters,
   RpcRequestError,
@@ -165,9 +166,42 @@ const assertRetryPreservesProposal = ({
   }
 }
 
+// Refusals of Slice's co-signer that the passkey can approve: fees past the
+// key's network-fee allowance, or gas past the chain's envelope.
+const passkeyApprovesRejection =
+  /\b(?:fee_allowance_exceeded|gas_limits_exceeded)\b/
+// The account can't fund an operation no paymaster pays (EntryPoint AA21).
+const unfundedRejection = /\bAA21\b|didn't pay prefund|insufficient funds/i
+
+const getErrorMessages = (error: Error) => {
+  const messages: string[] = []
+  const seen = new Set<Error>()
+  let current: Error | undefined = error
+  while (current !== undefined && !seen.has(current)) {
+    seen.add(current)
+    messages.push(current.message)
+    current = current.cause instanceof Error ? current.cause : undefined
+  }
+  return messages.join(" ")
+}
+
+/**
+ * Why an operation that failed before it was sent goes to the passkey
+ * instead: its co-signer's refusal the passkey can approve, or an account that
+ * can't pay the fee no paymaster pays, which the passkey's ceremony asks to
+ * fund. Undefined leaves the failure as it is.
+ */
+const getPreparationFallbackReason = (error: Error, accountPays: boolean) => {
+  const messages = getErrorMessages(error)
+  if (passkeyApprovesRejection.test(messages)) return "outside-policy" as const
+  if (accountPays && unfundedRejection.test(messages))
+    return "unfunded" as const
+  return undefined
+}
+
 const toPreBroadcastExecutionError = (
   error: Error,
-  fallbackReason?: "bundler-rejected"
+  fallbackReason?: "bundler-rejected" | "outside-policy" | "unfunded"
 ) =>
   new SliceAccountClientExecutionError(error.message, {
     cause: error,
@@ -291,10 +325,16 @@ export const createSliceKernelPasskeyTransport = ({
             return prepareAndSignCalls()
           })
         } catch (error) {
-          throw toPreBroadcastExecutionError(
+          const preparationError =
             error instanceof Error
               ? error
               : new Error("Kernel user operation preparation failed.")
+          throw toPreBroadcastExecutionError(
+            preparationError,
+            getPreparationFallbackReason(
+              preparationError,
+              paymaster === undefined
+            )
           )
         }
 
@@ -437,7 +477,14 @@ export const createSliceKernelPasskeyTransport = ({
         )
       )
 
+      // What the account paid for gas, where no paymaster paid it.
+      const accountPaidFee =
+        receipt.paymaster === undefined ||
+        isAddressEqual(receipt.paymaster, zeroAddress)
+          ? receipt.actualGasCost
+          : 0n
       const mappedReceipt = {
+        ...(accountPaidFee === 0n ? {} : { accountPaidFee }),
         ...(receipt.reason === undefined
           ? {}
           : { revertReason: receipt.reason }),

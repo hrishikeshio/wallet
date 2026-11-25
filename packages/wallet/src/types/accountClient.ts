@@ -45,6 +45,8 @@ export type SliceAccountClientSendCallsParameters = {
 }
 
 export type SliceAccountClientExecutionResult = {
+  /** The network fee the account paid, in wei, where no paymaster paid it. */
+  accountPaidFee?: bigint
   executionId: Hex
   /**
    * The receipt of the transaction that included the operation, where the
@@ -81,6 +83,8 @@ export type SliceAccountClientExecutionReceiptRequest = {
 }
 
 export type SliceAccountClientExecutionReceipt = {
+  /** The network fee the account paid, in wei, where no paymaster paid it. */
+  accountPaidFee?: bigint
   /** The receipt of the transaction that included the operation. */
   receipt?: TransactionReceipt
   revertReason?: string
@@ -125,7 +129,7 @@ export type SliceKernelPasskeyPaymasterClient = Pick<
 
 export type SliceKernelPasskeyBundlerReceipt = Pick<
   UserOperationReceipt<"0.9">,
-  "reason" | "receipt" | "success"
+  "actualGasCost" | "paymaster" | "reason" | "receipt" | "success"
 >
 
 export type SliceKernelPasskeySendUserOperationParameters = {

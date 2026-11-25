@@ -12,7 +12,16 @@ import type {
 } from "../../types/accountClient"
 
 export class SliceAccountClientExecutionError extends Error {
-  readonly fallbackReason: "bundler-rejected" | "outside-policy" | null
+  /**
+   * Why the passkey can send what failed: the bundler refused it, it lies
+   * outside the key's policy or Slice's co-signing limits, or the account
+   * can't pay a fee no paymaster pays.
+   */
+  readonly fallbackReason:
+    | "bundler-rejected"
+    | "outside-policy"
+    | "unfunded"
+    | null
   readonly wasBroadcast: boolean
   readonly account?: Address
   readonly userOperationHash?: Hex
@@ -35,7 +44,7 @@ export class SliceAccountClientExecutionError extends Error {
       replaceable
     }: {
       cause?: Error
-      fallbackReason?: "bundler-rejected" | "outside-policy"
+      fallbackReason?: "bundler-rejected" | "outside-policy" | "unfunded"
       wasBroadcast: boolean
       account?: Address
       userOperationHash?: Hex
@@ -157,6 +166,9 @@ export const createKernelPasskeySliceAccountClient = ({
     }
 
     return {
+      ...(receipt.accountPaidFee === undefined
+        ? {}
+        : { accountPaidFee: receipt.accountPaidFee }),
       executionId,
       ...(receipt.receipt === undefined ? {} : { receipt: receipt.receipt }),
       transactionHash: receipt.transactionHash
