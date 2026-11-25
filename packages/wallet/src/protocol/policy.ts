@@ -701,11 +701,10 @@ const normalizeGenericLimits = (
  * The fee limit an app grant gets when the app names none: the account pays,
  * up to the chain's default (0.001 ETH on a rollup, 0.005 ETH on Ethereum).
  */
-export const getDefaultWalletPermissionFeeLimit = (
-  chainId: number
-): WalletPolicyFeeLimit => ({
-  total: getSliceWalletChainPolicy(chainId).appPermissions.defaultFeeLimitWei
-})
+export const getDefaultWalletPermissionFeeLimit = (chainId: number) =>
+  ({
+    total: getSliceWalletChainPolicy(chainId).appPermissions.defaultFeeLimitWei
+  }) satisfies WalletPolicyFeeLimit
 
 export const normalizeWalletPolicyDescriptor = (
   descriptor: WalletPolicyDescriptor
