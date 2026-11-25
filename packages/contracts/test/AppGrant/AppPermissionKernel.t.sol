@@ -95,6 +95,29 @@ contract AppPermissionKernelTest is AppGrantFixture {
         assertEq(_spent(account, APP_ID), 30);
     }
 
+    /// @dev Every Permit2 spender relies on the token's approval of Permit2: the key may only set it
+    ///      to the largest amount, so another spender's allowance keeps working.
+    function testTheKeyNeverLowersTheTokensPermit2Approval() public {
+        address other = address(0xa9901);
+        vm.startPrank(account);
+        token.approve(PERMIT2, type(uint256).max);
+        TestPermit2(PERMIT2).approve(address(token), other, 50, uint48(block.timestamp + 1 days));
+        vm.stopPrank();
+        uint256[2] memory lower = [uint256(0), 49];
+        for (uint256 i = 0; i < lower.length; i++) {
+            _expectRuleViolation(
+                _execute(_single(address(token), 0, abi.encodeCall(ERC20.approve, (PERMIT2, lower[i]))))
+            );
+        }
+        _submit(
+            _appOp(_execute(_single(address(token), 0, abi.encodeCall(ERC20.approve, (PERMIT2, type(uint256).max)))))
+        );
+        assertEq(token.allowance(account, PERMIT2), type(uint256).max);
+        vm.prank(other);
+        TestPermit2(PERMIT2).transferFrom(account, other, 50, address(token));
+        assertEq(token.balanceOf(other), 50);
+    }
+
     function testAnUnlistedCallIsRejected() public {
         PackedUserOperation memory op =
             _appOp(_execute(_single(address(rootValidator), 0, abi.encodeCall(WeightedValidator.onUninstall, ("")))));
@@ -236,9 +259,9 @@ contract AppPermissionKernelTest is AppGrantFixture {
     function _rules() private view returns (bytes memory) {
         Permission[] memory permissions = new Permission[](5);
         permissions[0] = _tokenRule(address(token), ERC20.transfer.selector, RECIPIENT);
-        permissions[1] = _tokenRule(address(token), ERC20.approve.selector, PERMIT2);
+        permissions[1] = _permit2ApprovalRule(address(token));
         permissions[2] = _tokenRule(address(free), ERC20.transfer.selector, RECIPIENT);
-        permissions[3] = _tokenRule(address(free), ERC20.approve.selector, PERMIT2);
+        permissions[3] = _permit2ApprovalRule(address(free));
         permissions[4] = _permit2Rule(address(token), SPENDER);
         return abi.encode(permissions);
     }

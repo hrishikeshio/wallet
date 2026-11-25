@@ -610,14 +610,24 @@ const assertGenericCallRule = (
     }
     return
   }
+  // Approving Permit2 takes the largest amount alone: every Permit2 spender
+  // relies on that approval, so a key may never lower it.
+  const approvesPermit2 =
+    call.selector === erc20ApproveSelector &&
+    isEqualAddressRule(rule, 0, sliceWalletPermit2Address) &&
+    spender !== undefined &&
+    spender.offset === 32 &&
+    spender.condition === "equal" &&
+    spender.params.length === 1 &&
+    hexToBigInt(spender.params[0] as Hex) === maxUint256 &&
+    expiration === undefined
   if (
     !(
-      call.selector === erc20TransferSelector ||
-      (call.selector === erc20ApproveSelector &&
-        isEqualAddressRule(rule, 0, sliceWalletPermit2Address))
-    ) ||
-    !isEqualAddressRule(rule, 0) ||
-    spender !== undefined
+      approvesPermit2 ||
+      (call.selector === erc20TransferSelector &&
+        isEqualAddressRule(rule, 0) &&
+        spender === undefined)
+    )
   ) {
     throw new Error("Generic ERC-20 call rule is non-canonical.")
   }
@@ -1102,9 +1112,10 @@ export const createErc20TransferCallRule = ({
 
 /**
  * The rules that let `spender` take `token` through Permit2 while the grant
- * lasts: the account approves Permit2 on the token, which grants nothing on
- * its own, and sets the spender's Permit2 allowance, whose expiry may not pass
- * `validUntil`. SpendingLimitHook charges each allowance in full to the
+ * lasts: the account approves Permit2 on the token for the largest amount
+ * only, which grants nothing on its own and never lowers what other Permit2
+ * spenders rely on, and sets the spender's Permit2 allowance, whose expiry may
+ * not pass `validUntil`. SpendingLimitHook charges each allowance in full to the
  * period it is set in, and refuses one that outlasts that period.
  */
 export const createPermit2AllowanceCallRules = ({
@@ -1117,7 +1128,14 @@ export const createPermit2AllowanceCallRules = ({
   validUntil: number
 }): WalletPolicyCallRule[] => [
   {
-    parameterRules: [equalAddressRule(0, sliceWalletPermit2Address)],
+    parameterRules: [
+      equalAddressRule(0, sliceWalletPermit2Address),
+      {
+        condition: "equal",
+        offset: 32,
+        params: [numberToHex(maxUint256, { size: 32 })]
+      }
+    ],
     selector: erc20ApproveSelector,
     target: token,
     valueLimit: 0n

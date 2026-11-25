@@ -51,6 +51,11 @@ contract GrantToken is ERC20 {
     function mint(address to, uint256 amount) external {
         _mint(to, amount);
     }
+
+    /// @dev A standard ERC-20: its owner approves Permit2 as any spender.
+    function _givePermit2InfiniteAllowance() internal pure override returns (bool) {
+        return false;
+    }
 }
 
 /// @dev A paymaster that sponsors every operation from its EntryPoint deposit.
@@ -220,10 +225,21 @@ abstract contract AppGrantFixture is KernelV4Harness {
             permissions[i] = i == 0
                 ? _tokenRule(address(token), ERC20.transfer.selector, RECIPIENT)
                 : i == 1
-                    ? _tokenRule(address(token), ERC20.approve.selector, PERMIT2)
+                    ? _permit2ApprovalRule(address(token))
                     : i == 2 ? _permit2Rule(address(token), SPENDER) : _nativeRule(address(uint160(0x10000 + i)));
         }
         return abi.encode(permissions);
+    }
+
+    /// @dev The token's approval of Permit2 as the SDK writes it: the largest amount alone, which
+    ///      every Permit2 spender relies on, so a key never lowers it.
+    function _permit2ApprovalRule(address target) internal pure returns (Permission memory) {
+        ParamRule[] memory rules = new ParamRule[](2);
+        rules[0] = _rule(ParamCondition.EQUAL, 0, bytes32(uint256(uint160(PERMIT2))));
+        rules[1] = _rule(ParamCondition.EQUAL, 32, bytes32(type(uint256).max));
+        return Permission({
+            callType: CallType.wrap(0x00), target: target, selector: ERC20.approve.selector, valueLimit: 0, rules: rules
+        });
     }
 
     /// @dev A Permit2 allowance as the SDK writes it: its token and spender, and an expiry no later

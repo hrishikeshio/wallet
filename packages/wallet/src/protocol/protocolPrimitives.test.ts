@@ -62,10 +62,10 @@ const expectedPermissionVectors = {
       "0x4ce987bad0249dd091f2f7e70c1bad92427a39d0f88d534bdbb13be89d6b8bf6",
       "0x299f7e693216c2df90b24ced88e1d84b0abcf2165bb057317bf880eb73a0c91b",
       "0x7913198bec999949931c14beb6a4fb9fff55d9b604322f3c07d092381ac83874",
-      "0xda425547eea33eb36ca79e5dd9d5e43ae1a81915e84aa839418bcc3bad93e688"
+      "0x97ee12ce8079a30bd8d88ba51719f60df90eba3368bdc871ec3de63da8bff2e4"
     ],
     typedDataHash:
-      "0xc6a98f6047e65da2ff8667cdaf71da8b965a71c50e508c3f89d75e334a0d6ece"
+      "0x6f62e9fc6773ddfdb3d0ed370b7a28e9204516ddcffe0516931a294e66ef2473"
   },
   management: {
     permissionId: "0x42979a97",

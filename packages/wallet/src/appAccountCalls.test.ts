@@ -18,7 +18,8 @@ import {
 } from "./appAccountCalls"
 import {
   sliceWalletAuthorizationContractAddresses,
-  sliceWalletKernelAddresses
+  sliceWalletKernelAddresses,
+  sliceWalletPermit2Address
 } from "./protocol/index"
 import {
   encodeKernelPermissionUninstallCalls,
@@ -76,7 +77,8 @@ const sessionKey = async () => {
 const permission = (
   id: Hex,
   policies: readonly Address[],
-  signer: Address = sliceWalletKernelAddresses.webAuthnSigner
+  signer: Address = sliceWalletKernelAddresses.webAuthnSigner,
+  hook?: Address
 ) =>
   ({
     id,
@@ -84,6 +86,7 @@ const permission = (
       address,
       data: `0x0${index + 1}` as Hex
     })),
+    ...(hook === undefined ? {} : { hook: { address: hook, data: "0x5678" } }),
     signer: { address: signer, data: "0x1234" }
   }) as unknown as SliceKernelPermissionData
 
@@ -130,7 +133,9 @@ const chain = (
               installed: held !== undefined,
               nonce: 0,
               policies: held?.policies.map((policy) => policy.address) ?? [],
-              scopedExecutionHook: account,
+              scopedExecutionHook:
+                held?.hook?.address ??
+                "0x0000000000000000000000000000000000000000",
               signer:
                 held?.signer.address ??
                 "0x0000000000000000000000000000000000000000"
@@ -229,6 +234,42 @@ describe("an app's calls on the account", () => {
       setup
     )
     expect(setup.state.reads).toBe(1)
+  })
+
+  test("an app revokes a grant with a spending limit: its hook first, then the rest, then Permit2's lockdown", async () => {
+    const limited = permission(
+      "0xa1000003",
+      [sliceWalletKernelAddresses.scopedCallPolicy],
+      sliceWalletKernelAddresses.webAuthnSigner,
+      sliceWalletKernelAddresses.spendingLimitHook
+    )
+    const key = await sessionKey()
+    const setup = chain([limited], { [limited.id]: key.coordinates })
+    // Stands for the lockdown of the allowances its key may have set.
+    const lockdown = {
+      data: "0xcc53287f" as Hex,
+      to: sliceWalletPermit2Address,
+      value: 0n
+    }
+    const calls = [...uninstallsOf(limited), lockdown]
+    expect(
+      readSliceWalletGrantRevocation({ account, calls })?.map(
+        ({ uninstalls }) => uninstalls.map(({ moduleType }) => moduleType)
+      )
+    ).toEqual([[11n, 5n, 6n]])
+    await check(await operation(calls, { [limited.id]: key }), setup)
+    // Leaving the hook installed, or uninstalling one the chain doesn't
+    // hold, is refused.
+    const [, ...withoutHook] = uninstallsOf(limited)
+    await refused(
+      check(await operation(withoutHook, { [limited.id]: key }), setup)
+    )
+    const unhooked = chain([{ ...limited, hook: undefined }], {
+      [limited.id]: key.coordinates
+    })
+    await refused(
+      check(await operation(calls, { [limited.id]: key }), unhooked)
+    )
   })
 
   test("nothing else runs between a grant's first uninstall and its signer's", async () => {

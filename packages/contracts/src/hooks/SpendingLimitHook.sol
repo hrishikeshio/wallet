@@ -245,6 +245,8 @@ contract SpendingLimitHook is IScopedExecutionHook {
         if (index == length) return;
         // The account can transfer directly; allowing itself only aliases that authority.
         if (spender == msg.sender) revert InvalidExecution();
+        // Permit2 never lowers an allowance of the largest uint160 as its spender pulls.
+        if (amount == type(uint160).max) revert InvalidExecution();
         uint256 period = spendingLimit[index][id][msg.sender].limit.period;
         // Permit2 reads an expiration of zero as this block's timestamp.
         if (expiration > (block.timestamp / period + 1) * period - 1) revert InvalidExecution();

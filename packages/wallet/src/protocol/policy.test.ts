@@ -303,8 +303,38 @@ describe("normalized wallet policies", () => {
         ])
       )
     ).toThrow("non-canonical")
-    const [, permit2Allowance] = allowance
-    if (permit2Allowance === undefined) throw new Error("Missing Permit2 rule.")
+    const [permit2Approval, permit2Allowance] = allowance
+    if (permit2Approval === undefined || permit2Allowance === undefined)
+      throw new Error("Missing Permit2 rules.")
+    // Approving Permit2 for less than the largest amount, which every Permit2
+    // spender relies on: a rule that allows it, and a call that tries.
+    expect(() =>
+      encodeWalletPolicyDescriptor(
+        descriptor([
+          {
+            ...permit2Approval,
+            parameterRules: permit2Approval.parameterRules.slice(0, 1)
+          },
+          permit2Allowance
+        ])
+      )
+    ).toThrow("non-canonical")
+    for (const amount of [0n, 5n])
+      expect(() =>
+        assertWalletCallsMatchPolicy(
+          [
+            {
+              data: encodeFunctionData({
+                abi: erc20Abi,
+                functionName: "approve",
+                args: [sliceWalletPermit2Address, amount]
+              }),
+              to: token
+            }
+          ],
+          descriptor(allowance)
+        )
+      ).toThrow("parameter")
     // One that may outlast the grant, or names no expiry at all.
     for (const parameterRules of [
       permit2Allowance.parameterRules.map((rule) =>

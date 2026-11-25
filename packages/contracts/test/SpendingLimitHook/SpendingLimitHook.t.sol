@@ -55,6 +55,7 @@ contract SpendingLimitHookTest is Test {
     bytes32 private constant ID = bytes32(bytes4(0xa1100001));
     bytes32 private constant OTHER_ID = bytes32(bytes4(0xa1100002));
     address private constant TOKEN = address(0x70C3);
+    address private constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     SpendingLimitHook private hook;
 
     function setUp() public {
@@ -148,12 +149,42 @@ contract SpendingLimitHookTest is Test {
     }
 
     /// @dev An account of its own for the hook, with a token limit of 100 and a native one.
+    /// @dev Permit2 reads the largest uint160 as an allowance no pull lowers: the hook refuses it
+    ///      for a limited token, however large the limit, and charges the next smaller amount as any.
+    function testPermit2sUnlimitedAllowanceIsRefusedForALimitedToken() public {
+        HookDriver driver = new HookDriver(hook);
+        SpendingLimit[] memory limits = new SpendingLimit[](1);
+        limits[0] = SpendingLimit(TOKEN, type(uint256).max, 1 days);
+        driver.install(bytes.concat(ID, abi.encode(limits)));
+        uint48 end = uint48((block.timestamp / 1 days + 1) * 1 days - 1);
+        vm.expectRevert(SpendingLimitHook.InvalidExecution.selector);
+        driver.preCheck(ID, _permit2Allowance(type(uint160).max, end));
+        driver.check(ID, _permit2Allowance(type(uint160).max - 1, end));
+        (,, uint256 spent) = hook.spendingLimit(0, ID, address(driver));
+        assertEq(spent, type(uint160).max - 1);
+    }
+
     function _driver() private returns (HookDriver driver) {
         driver = new HookDriver(hook);
         SpendingLimit[] memory limits = new SpendingLimit[](2);
         limits[0] = SpendingLimit(TOKEN, 100, 1 days);
         limits[1] = SpendingLimit(address(0), 1 ether, 1 days);
         driver.install(bytes.concat(ID, abi.encode(limits)));
+    }
+
+    /// @dev Permit2's `approve(token, spender, amount, expiration)` of TOKEN, as the account's one call.
+    function _permit2Allowance(uint160 amount, uint48 expiration) private pure returns (bytes memory) {
+        return abi.encodeCall(
+            IERC7579Account.execute,
+            (
+                bytes32(0),
+                abi.encodePacked(
+                    PERMIT2,
+                    uint256(0),
+                    abi.encodeWithSelector(bytes4(0x87517c45), TOKEN, address(0xBEEF), amount, expiration)
+                )
+            )
+        );
     }
 
     function _transfer(uint256 amount) private pure returns (bytes memory) {

@@ -37,6 +37,11 @@ contract BudgetToken is ERC20 {
         _approve(msg.sender, spender, allowance(msg.sender, spender) - amount);
         return true;
     }
+
+    /// @dev A standard ERC-20: its owner approves Permit2 as any spender.
+    function _givePermit2InfiniteAllowance() internal pure override returns (bool) {
+        return false;
+    }
 }
 
 contract BudgetSpender {

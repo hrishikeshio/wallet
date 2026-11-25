@@ -74,7 +74,7 @@
       "address": "0x015f01B7944C936Da3b5a6b34Cf33769C129652a"
     },
     "spendingLimitHook": {
-      "address": "0xdebb959779279F01ff3534E39d88dA8A3682Abb3"
+      "address": "0xFdD9646783A7713EE672048D5132494Db276bc36"
     },
     "parentExecutor": {
       "address": "0x8EcdfA0A6381469372E7fCA40257fc337C4FfAD6"

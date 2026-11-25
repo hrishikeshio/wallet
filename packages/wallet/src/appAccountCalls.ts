@@ -15,12 +15,14 @@ import {
   numberToHex,
   pad,
   size,
-  slice
+  slice,
+  zeroAddress
 } from "viem"
 import { multicall } from "viem/actions"
 import { getAction } from "viem/utils"
 import { sliceWalletKernelAddresses } from "./protocol/index"
 import {
+  getKernelPermissionHookTarget,
   getKernelPermissionValidationId,
   kernelModuleType,
   kernelPermissionExecuteSelector,
@@ -127,7 +129,8 @@ export const readSliceWalletGrantRevocation = ({
     const [moduleType, module, deInitData] = decoded.args
     if (
       moduleType !== kernelModuleType.policy &&
-      moduleType !== kernelModuleType.signer
+      moduleType !== kernelModuleType.signer &&
+      moduleType !== kernelModuleType.hook
     )
       return null
     let installData: Hex
@@ -140,16 +143,24 @@ export const readSliceWalletGrantRevocation = ({
     } catch {
       return null
     }
-    if (size(installData) < 32 || size(internalData) < 4) return null
-    const permissionId = slice(internalData, 0, 4)
-    const expectedInternal =
-      moduleType === kernelModuleType.signer
+    const hook = moduleType === kernelModuleType.hook
+    // A scoped hook is keyed by its target, the permission's validation id
+    // behind its scope; a policy and a signer by the permission id.
+    if (size(installData) < 32 || size(internalData) < (hook ? 22 : 4))
+      return null
+    const permissionId = slice(internalData, hook ? 2 : 0, hook ? 6 : 4)
+    const expectedInternal = hook
+      ? getKernelPermissionHookTarget(permissionId)
+      : moduleType === kernelModuleType.signer
         ? concat([permissionId, kernelPermissionExecuteSelector])
         : permissionId
     if (
       internalData.toLowerCase() !== expectedInternal.toLowerCase() ||
       slice(installData, 0, 32).toLowerCase() !==
-        pad(permissionId, { dir: "right", size: 32 }).toLowerCase()
+        pad(hook ? expectedInternal : permissionId, {
+          dir: "right",
+          size: 32
+        }).toLowerCase()
     )
       return null
     uninstalls.push({ module, moduleType, permissionId })
@@ -190,9 +201,10 @@ export const readSliceWalletGrantRevocation = ({
  * chain has them now:
  *
  * - each uninstalled permission is installed, with an app grant's signer and
- *   none of a recovery method's policies, and the calls
- *   uninstall every one of its policies (last installed first) and then its
- *   signer, so the operation never leaves a grant with fewer policies;
+ *   none of a recovery method's policies, and the calls uninstall its scoped
+ *   hook, where it has one, every one of its policies (last installed first)
+ *   and then its signer, so the operation never leaves a grant with fewer
+ *   policies or without its hook;
  * - each comes with a proof signed by the grant's own session key, as its
  *   signer keeps it, over `getSliceWalletGrantRevocationProofMessage` for this
  *   operation's call data.
@@ -263,9 +275,20 @@ export const assertSliceWalletAppAccountCalls = async ({
     const info = validation.result as {
       installed: boolean
       policies: readonly Address[]
+      scopedExecutionHook: Address
       signer: Address
     }
+    // Kernel removes a permission's hook first, then its policies, last
+    // installed first, then its signer.
     const expected = [
+      ...(isAddressEqual(info.scopedExecutionHook, zeroAddress)
+        ? []
+        : [
+            {
+              module: info.scopedExecutionHook,
+              moduleType: kernelModuleType.hook
+            }
+          ]),
       ...[...info.policies].reverse().map((module) => ({
         module,
         moduleType: kernelModuleType.policy

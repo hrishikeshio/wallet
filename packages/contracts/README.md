@@ -104,9 +104,10 @@ deployed on Base alone:
   direct standard ERC-20 transfers and Permit2 allowances. A listed token's ERC-20
   `approve` may name only Permit2, which grants nothing on its own
   (`increaseAllowance`/`decreaseAllowance` are refused). Each Permit2 `approve` of
-  a listed token is charged in full to the current period and must expire within
-  it, so a spender, whose pull never runs on the account, takes at most what the
-  period granted. The check in progress between `preCheck` and `postCheck`
+  a listed token is charged in full to the current period, must expire within
+  it and may not be Permit2's unlimited amount (the largest uint160, which no
+  pull lowers), so a spender, whose pull never runs on the account, takes at
+  most what the period granted. The check in progress between `preCheck` and `postCheck`
   lives in transient storage, so one that is never closed ends with its
   transaction. Gas, EntryPoint prefunding and paymaster fees are separate:
   a holder who signs its own operations sets their fees, so every permission that

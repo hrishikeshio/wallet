@@ -65,14 +65,18 @@ const validationHookScope = "0x01" as const
  * the scope and the permission's `ValidationId` (22 bytes), and the hook is
  * handed its id, those bytes padded to 32, ahead of its own data.
  */
+/**
+ * What Kernel keys a permission's scoped hook by: the validation scope, then
+ * the permission's `ValidationId` (22 bytes).
+ */
+export const getKernelPermissionHookTarget = (permissionId: Hex) =>
+  concat([validationHookScope, getKernelPermissionValidationId(permissionId)])
+
 const toPermissionHookInstall = (
   permissionId: Hex,
   hook: NonNullable<SliceKernelPermissionData["hook"]>
 ): SliceKernelInstall => {
-  const target = concat([
-    validationHookScope,
-    getKernelPermissionValidationId(permissionId)
-  ])
+  const target = getKernelPermissionHookTarget(permissionId)
   return {
     internalData: target,
     module: hook.address,
