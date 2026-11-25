@@ -198,7 +198,7 @@ const deployments = [
       scopedCallPolicy: 26445932,
       domainSignaturePolicy: 26445927,
       grantSignaturePolicy: 26445936,
-      spendingLimitHook: null,
+      spendingLimitHook: 26491738,
       parentExecutor: 26445930,
       gasPolicy: 26445933
     },
@@ -258,7 +258,8 @@ const deployments = [
         "0xafdf49c55800964a868845ecf0dd8be4a0b96d91fa2b6ef3a2e65d02a86d22cf",
       domainSignaturePolicy:
         "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
-      spendingLimitHook: null,
+      spendingLimitHook:
+        "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
       parentExecutor:
         "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
       scopedCallPolicy:
@@ -319,7 +320,7 @@ const deployments = [
       scopedCallPolicy: 159727200,
       domainSignaturePolicy: 159727197,
       grantSignaturePolicy: 159727202,
-      spendingLimitHook: null,
+      spendingLimitHook: 160002712,
       parentExecutor: 159727199,
       gasPolicy: 159727201
     },
@@ -379,7 +380,8 @@ const deployments = [
         "0x15b43c3e84b4133a14f98e3461ef09554437945e499287b88687e69abf1d966a",
       domainSignaturePolicy:
         "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
-      spendingLimitHook: null,
+      spendingLimitHook:
+        "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
       parentExecutor:
         "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
       scopedCallPolicy:
@@ -440,7 +442,7 @@ const deployments = [
       scopedCallPolicy: 59314228,
       domainSignaturePolicy: 59314201,
       grantSignaturePolicy: 59314256,
-      spendingLimitHook: null,
+      spendingLimitHook: 62069241,
       parentExecutor: 59314221,
       gasPolicy: 59314236
     },
@@ -501,7 +503,8 @@ const deployments = [
         "0x90f9f55576bb5deb50cda4c8182692459ac5f38610d5e85e7d50a4d4190f147b",
       domainSignaturePolicy:
         "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
-      spendingLimitHook: null,
+      spendingLimitHook:
+        "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
       parentExecutor:
         "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
       scopedCallPolicy:
@@ -564,7 +567,7 @@ const deployments = [
       scopedCallPolicy: 525487151,
       domainSignaturePolicy: 525487146,
       grantSignaturePolicy: 525487156,
-      spendingLimitHook: null,
+      spendingLimitHook: 527401081,
       parentExecutor: 525487149,
       gasPolicy: 525487153
     },
@@ -624,7 +627,8 @@ const deployments = [
         "0x62d13da1012797aceafa8250352b0291dbe86976610876a5acfbe245a83b3634",
       domainSignaturePolicy:
         "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
-      spendingLimitHook: null,
+      spendingLimitHook:
+        "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
       parentExecutor:
         "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
       scopedCallPolicy:
