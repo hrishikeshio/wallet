@@ -296,19 +296,21 @@ const installP256PrecompileFallback = async () => {
 const buildUserOperation = async ({
   account,
   callData,
+  callGasLimit = 2_000_000n,
   calls = [],
   factoryArgs = {}
 }: {
   account: OperationAccount
   /** Raw account call data, signed in place of encoded `calls`. */
   callData?: Hex
+  callGasLimit?: bigint
   calls?: ForkCalls
   factoryArgs?: Awaited<ReturnType<ForkAccount["getFactoryArgs"]>>
 }) => {
   const fees = await createForkPublicClient().estimateFeesPerGas()
   const unsigned = {
     callData: callData ?? (await account.encodeCalls(calls)),
-    callGasLimit: 2_000_000n,
+    callGasLimit,
     ...factoryArgs,
     maxFeePerGas: fees.maxFeePerGas ?? parseGwei("1"),
     maxPriorityFeePerGas: fees.maxPriorityFeePerGas ?? parseGwei("0.1"),
@@ -1319,6 +1321,9 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       await submitBundledUserOperation(
         await buildUserOperation({
           account: rootAccount,
+          // Two grants' rules, a Permit2 allowance's among them, take more
+          // than the default; Base's envelope allows 3M.
+          callGasLimit: 3_000_000n,
           calls: [
             encodeSliceWalletPermissionInstallCall(purchase),
             encodeSliceWalletPermissionInstallCall(store)

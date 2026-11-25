@@ -8,10 +8,13 @@ import {
   isAddressEqual,
   keccak256,
   pad,
+  parseAbi,
+  slice,
   zeroAddress
 } from "viem"
 import { multicall } from "viem/actions"
 import { getAction } from "viem/utils"
+import { sliceWalletPermit2Address } from "./constants"
 import { getSliceWalletCheckoutGrantTermsHash } from "./execution/checkoutLimits"
 import { kernelAccountAbi } from "./kernel/abi"
 import { resolveSliceWalletDeployment } from "./kernel/deploymentProfiles"
@@ -152,16 +155,77 @@ export const buildSliceWalletPermissionEnableTypedData = async ({
   })
 }
 
+const permit2LockdownAbi = parseAbi([
+  "struct TokenSpenderPair { address token; address spender; }",
+  "function lockdown(TokenSpenderPair[] approvals)"
+])
+
+/**
+ * Permit2's `lockdown` of every allowance an app grant's rules let its key
+ * set, each token and spender: an allowance outlives an uninstall until it
+ * expires, so ending the grant sets them to zero. None for a grant that sets
+ * no Permit2 allowance.
+ */
+const encodePermit2AllowanceLockdownCalls = (
+  session: SliceWalletFrameSession
+) => {
+  const addressAt = (
+    rule: SliceWalletFrameSession["policy"]["calls"][number],
+    offset: number
+  ) => {
+    const value = rule.parameterRules.find(
+      (parameter) => parameter.offset === offset
+    )?.params[0]
+    if (value === undefined)
+      throw new Error("A Permit2 allowance rule names its token and spender.")
+    return slice(value, 12)
+  }
+  const approvals = session.policy.calls
+    .filter((rule) => isAddressEqual(rule.target, sliceWalletPermit2Address))
+    .map((rule) => ({
+      spender: addressAt(rule, 32),
+      token: addressAt(rule, 0)
+    }))
+  return approvals.length === 0
+    ? []
+    : [
+        {
+          data: encodeFunctionData({
+            abi: permit2LockdownAbi,
+            args: [approvals],
+            functionName: "lockdown"
+          }),
+          to: sliceWalletPermit2Address as Address,
+          value: 0n
+        }
+      ]
+}
+
+/**
+ * The calls that end a session's permission on a chain that holds it: its
+ * uninstall, then Permit2's lockdown of the allowances its key may have set.
+ */
+const encodePermissionEndCalls = (
+  account: Address,
+  session: SliceWalletFrameSession,
+  permission: SliceKernelPermissionData
+) => [
+  ...encodeKernelPermissionUninstallCalls(account, permission),
+  ...encodePermit2AllowanceLockdownCalls(session)
+]
+
 /**
  * The calls that uninstall a session's permission, for one the chain is
  * known to hold: no read. A call for a permission the chain doesn't hold
- * reverts its batch.
+ * reverts its batch. An app grant's Permit2 allowances are set to zero with
+ * it.
  */
 export const encodeSliceWalletPermissionUninstallCalls = (
   session: SliceWalletFrameSession
 ) =>
-  encodeKernelPermissionUninstallCalls(
+  encodePermissionEndCalls(
     session.account,
+    session,
     createPermissionData(session)
   )
 
@@ -182,7 +246,7 @@ export const buildSliceWalletPermissionUninstallCalls = async ({
   })
   return {
     calls: state.installed
-      ? encodeKernelPermissionUninstallCalls(account, permission)
+      ? encodePermissionEndCalls(account, session, permission)
       : [],
     permissionId: permission.id
   }
@@ -300,7 +364,9 @@ export const buildSliceWalletPermissionRevocationCalls = async ({
     account,
     installNonce: state.installNonce
   })
-  const uninstall = encodeKernelPermissionUninstallCalls(account, permission)
+  // An app grant's Permit2 allowances end with it, set to zero in the same
+  // operation.
+  const uninstall = encodePermissionEndCalls(account, session, permission)
   const alternatives = {
     checkpoint: [checkpoint],
     uninstall

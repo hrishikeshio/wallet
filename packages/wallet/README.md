@@ -163,7 +163,7 @@ The application supplies one to 16 rules built from three templates. Each names 
 
 - native transfer to one recipient;
 - ERC-20 `transfer` of one token to one recipient;
-- a spender's Permit2 allowance on one token (`permit2-allowance`): approving Permit2 on the token, which lets no one take anything on its own, and the spender's allowance in Permit2, whose expiry can't pass the grant's end. The spender pulls with Permit2's `transferFrom`. A grant holds one such allowance.
+- a spender's Permit2 allowance on one token (`permit2-allowance`): approving Permit2 on the token, which lets no one take anything on its own, and the spender's allowance in Permit2, whose expiry can't pass the grant's end. Revoking the grant sets the allowance to zero with Permit2's `lockdown`, in the operation that uninstalls it. The spender pulls with Permit2's `transferFrom`. A grant holds one such allowance.
 
 A grant may name any token. Slice ID approves ETH, USDC and, on Base, EURC for now (`getSliceWalletPermissionTokens`).
 

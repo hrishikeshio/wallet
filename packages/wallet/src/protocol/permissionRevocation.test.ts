@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { decodeFunctionData, type Hex } from "viem"
+import { decodeFunctionData, type Hex, parseAbi } from "viem"
 import { base } from "viem/chains"
+import { sliceWalletPermit2Address } from "./constants"
 import { kernelAccountAbi } from "./kernel/abi"
 import {
   areSliceWalletPermissionRevocationCalls,
   buildSliceWalletPermissionRevocationCalls
 } from "./permission"
-import { createNativeTransferCallRule } from "./policy"
+import {
+  createNativeTransferCallRule,
+  createPermit2AllowanceCallRules
+} from "./policy"
 import type { SliceWalletFrameSession } from "./types/frame"
 import type { SliceKernelClient } from "./types/kernel"
 
@@ -14,7 +18,12 @@ const account = "0x2222222222222222222222222222222222222222" as const
 const recipient = "0x1111111111111111111111111111111111111111" as const
 
 /** A generic session; `byte` tells two permissions of the account apart. */
-const sessionFor = (byte: string) =>
+const sessionFor = (
+  byte: string,
+  calls: SliceWalletFrameSession["policy"]["calls"] = [
+    createNativeTransferCallRule({ recipient })
+  ]
+) =>
   ({
     account,
     chainId: base.id,
@@ -23,7 +32,7 @@ const sessionFor = (byte: string) =>
     permissionId: `0x${byte.repeat(4)}`,
     policy: {
       account,
-      calls: [createNativeTransferCallRule({ recipient })],
+      calls,
       chainId: base.id,
       feeLimit: { total: 10n ** 15n },
       grantKind: "generic",
@@ -123,6 +132,63 @@ describe("revoking a permission", () => {
       needsCheckpoint: false,
       revoked: true
     })
+  })
+})
+
+describe("revoking an app grant that sets Permit2 allowances", () => {
+  // Base's USDC, checksummed as calldata decodes it.
+  const token = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as const
+  const spender = "0x3333333333333333333333333333333333333333" as const
+  const lockdownAbi = parseAbi([
+    "struct TokenSpenderPair { address token; address spender; }",
+    "function lockdown(TokenSpenderPair[] approvals)"
+  ])
+
+  test("sets them to zero in the operation that uninstalls it", async () => {
+    const revocation = await buildSliceWalletPermissionRevocationCalls({
+      account,
+      client: accountState(4n, true),
+      enableNonce: 3n,
+      session: sessionFor("b1", [
+        createNativeTransferCallRule({ recipient }),
+        ...createPermit2AllowanceCallRules({
+          spender,
+          token,
+          validUntil: 2_000_000_000
+        })
+      ])
+    })
+    const lockdown = revocation.calls.at(-1)
+    expect(lockdown?.to).toBe(sliceWalletPermit2Address)
+    expect(
+      decodeFunctionData({ abi: lockdownAbi, data: lockdown?.data ?? "0x" })
+        .args
+    ).toEqual([[{ spender, token }]])
+    expect(revocation.calls).toEqual(revocation.alternatives.uninstall)
+    // A revocation is the uninstall and the lockdown together.
+    expect(
+      areSliceWalletPermissionRevocationCalls({
+        calls: revocation.calls,
+        revocations: [revocation]
+      })
+    ).toBe(true)
+    expect(
+      areSliceWalletPermissionRevocationCalls({
+        calls: revocation.calls.slice(0, -1),
+        revocations: [revocation]
+      })
+    ).toBe(false)
+  })
+
+  test("adds nothing for a grant that sets none", async () => {
+    const revocation = await revocationOf("b2", {
+      enableNonce: 3n,
+      installNonce: 4n,
+      installed: true
+    })
+    expect(
+      revocation.calls.some(({ to }) => to === sliceWalletPermit2Address)
+    ).toBe(false)
   })
 })
 
