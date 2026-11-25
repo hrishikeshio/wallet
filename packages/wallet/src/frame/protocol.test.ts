@@ -29,7 +29,7 @@ const request = {
         })
       ],
       chainId: 8453,
-      feeLimit: { total: 10n ** 15n },
+      feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
       grantKind: "generic",
       rateLimit: { count: 1, intervalSec: 60 },
       spendingLimits: [{ allowance: 20_000_000n, periodSec: 86_400, token }],
@@ -48,7 +48,7 @@ describe("signer-frame protocol parser", () => {
       method: "createSession",
       params: {
         policy: {
-          feeLimit: { total: 10n ** 15n },
+          feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
           spendingLimits: [{ allowance: 20_000_000n, periodSec: 86_400, token }]
         }
       },

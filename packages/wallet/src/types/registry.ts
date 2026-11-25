@@ -1,6 +1,7 @@
 import type { Address, Hex } from "viem"
 import type {
   SliceWalletCredentialRegistrationKind,
+  SliceWalletNetworkFeeSetting,
   SliceWalletRecoveryGuardians
 } from "../protocol/index"
 
@@ -15,6 +16,16 @@ export type SliceWalletRegistryCredential = {
   recoveryPermissionId: Hex | null
   registrationKind: SliceWalletCredentialRegistrationKind
 }
+
+/**
+ * A passkey's registration as the public lookup answers it, with its
+ * account's network fee setting (null while unset), which the account's app
+ * grants are composed from and Slice's co-signers follow.
+ */
+export type SliceWalletRegistryCredentialLookup =
+  SliceWalletRegistryCredential & {
+    networkFees: SliceWalletNetworkFeeSetting | null
+  }
 
 /**
  * A passkey's row as the registry answers the passkey itself (once it has

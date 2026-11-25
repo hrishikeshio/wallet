@@ -413,7 +413,7 @@ describe("authorizeSliceWalletSession", () => {
         account,
         calls: [createNativeTransferCallRule({ recipient: spender })],
         chainId,
-        feeLimit: { total: 10n ** 15n },
+        feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
         grantKind: "generic",
         spendingLimits: [{ allowance, periodSec: 86_400, token: zeroAddress }],
         validAfter: 100,
@@ -448,7 +448,10 @@ describe("authorizeSliceWalletSession", () => {
         app(8453, 10n ** 16n),
         {
           ...app(10, 10n ** 16n),
-          policy: { ...app(10, 10n ** 16n).policy, feeLimit: { total: 1n } }
+          policy: {
+            ...app(10, 10n ** 16n).policy,
+            feeLimit: { allowance: 1n, periodSec: 604_800 }
+          }
         }
       ])
     ).toThrow("same policy")

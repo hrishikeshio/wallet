@@ -9,6 +9,7 @@ import {
   numberToHex,
   zeroAddress
 } from "viem"
+import type { SliceWalletNetworkFeeSetting } from "../protocol/index"
 import {
   sliceWalletGrantLatestEndSec,
   type WalletPolicyDescriptor
@@ -17,7 +18,7 @@ import {
   createErc20TransferCallRule,
   createNativeTransferCallRule,
   createPermit2AllowanceCallRules,
-  getDefaultWalletPermissionFeeLimit,
+  getSliceWalletGrantFeeLimit,
   getWalletPermissionValidAfter,
   normalizeWalletPolicyDescriptor
 } from "../protocol/policy"
@@ -505,20 +506,33 @@ const parseSpendingLimit = (
   }
 }
 
+/**
+ * An app's request names its paymaster alone; a granted fee, as a stored
+ * grant reads back, also the account's allowance and its period.
+ */
 const parseFeeLimit = (
-  value: SliceWalletProviderValue | undefined
+  value: SliceWalletProviderValue | undefined,
+  granted: boolean
 ): SliceWalletFeeLimit => {
   const fee = record(value, "Fee limit")
-  if ("sponsor" in fee) {
+  const sponsor =
+    fee.sponsor === undefined ? undefined : address(fee.sponsor, "Fee sponsor")
+  if (!granted || !("amount" in fee)) {
     assertKeys(fee, ["sponsor"])
-    return { sponsor: address(fee.sponsor, "Fee sponsor") }
+    if (sponsor === undefined)
+      throw invalidProviderRequest("A fee limit names the app's paymaster.")
+    return { sponsor }
   }
-  assertKeys(fee, ["amount"])
-  const amount = normalizePositiveQuantity(fee.amount, "Fee limit")
+  assertKeys(fee, ["amount", "period"], ["sponsor"])
+  const amount = normalizePositiveQuantity(fee.amount, "Fee allowance")
   if (hexToBigInt(amount) > maxUint128) {
-    throw invalidProviderRequest("A fee limit must fit uint128.")
+    throw invalidProviderRequest("A fee allowance must fit uint128.")
   }
-  return { amount }
+  const period = string(fee.period, "Fee period")
+  if (period !== "day" && period !== "week") {
+    throw invalidProviderRequest("A fee allowance resets each day or week.")
+  }
+  return { amount, period, ...(sponsor === undefined ? {} : { sponsor }) }
 }
 
 const spendingPeriodSeconds = {
@@ -566,11 +580,20 @@ const isOptionalPermission = (value: SliceWalletProviderValue) =>
 export const parseSliceWalletGrantPermissions = ({
   account,
   chainId,
+  granted = false,
+  networkFees = null,
   now,
   params
 }: {
   account: Address
   chainId: number
+  /** A stored grant read back: its fees stay as they were granted. */
+  granted?: boolean
+  /**
+   * The account's network fee setting, which composes an app's request's
+   * fees: null while unset, Slice's allowance for the chain.
+   */
+  networkFees?: SliceWalletNetworkFeeSetting | null
   now: number
   params: SliceWalletProviderValue | undefined
 }) => {
@@ -644,13 +667,34 @@ export const parseSliceWalletGrantPermissions = ({
     )
   }
   const requestedFee =
-    input.feeLimit === undefined ? undefined : parseFeeLimit(input.feeLimit)
+    input.feeLimit === undefined
+      ? undefined
+      : parseFeeLimit(input.feeLimit, granted)
   const policyFee =
     requestedFee === undefined
-      ? getDefaultWalletPermissionFeeLimit(chainId)
-      : "sponsor" in requestedFee
-        ? { sponsor: requestedFee.sponsor }
-        : { total: hexToBigInt(requestedFee.amount) }
+      ? getSliceWalletGrantFeeLimit({ chainId, networkFees })
+      : "amount" in requestedFee
+        ? {
+            allowance: hexToBigInt(requestedFee.amount),
+            periodSec: spendingPeriodSeconds[requestedFee.period],
+            ...(requestedFee.sponsor === undefined
+              ? {}
+              : { sponsor: requestedFee.sponsor })
+          }
+        : // A granted fee that names no allowance is the app's paymaster's
+          // alone.
+          granted
+          ? { sponsor: requestedFee.sponsor }
+          : getSliceWalletGrantFeeLimit({
+              chainId,
+              networkFees,
+              sponsor: requestedFee.sponsor
+            })
+  if (policyFee === null) {
+    throw invalidProviderRequest(
+      "This app doesn't pay network fees, and the account's settings don't let apps spend its ETH on them."
+    )
+  }
 
   let policy: WalletPolicyDescriptor
   try {
@@ -683,18 +727,26 @@ export const parseSliceWalletGrantPermissions = ({
       error instanceof Error ? error.message : "Permission request is invalid."
     )
   }
-  const feeLimit: SliceWalletFeeLimit =
-    "sponsor" in policyFee
-      ? { sponsor: policyFee.sponsor }
-      : { amount: numberToHex(policyFee.total) }
   return {
-    feeLimit,
+    feeLimit: toSliceWalletFeeLimit(policyFee),
     permissions,
     policy,
     ...(rateLimit === undefined ? {} : { rateLimit }),
     spendingLimits
   }
 }
+
+/** A granted fee as the app reads it: amounts in hex, a day or a week. */
+const toSliceWalletFeeLimit = (
+  fee: NonNullable<WalletPolicyDescriptor["feeLimit"]>
+): SliceWalletFeeLimit =>
+  "allowance" in fee
+    ? {
+        amount: numberToHex(fee.allowance),
+        period: fee.periodSec === spendingPeriodSeconds.day ? "day" : "week",
+        ...(fee.sponsor === undefined ? {} : { sponsor: fee.sponsor })
+      }
+    : { sponsor: fee.sponsor }
 
 /**
  * A stored grant's limits as the app asked for them: one spending limit for
@@ -716,14 +768,11 @@ export const getSliceWalletGrantLimits = (
       limit.periodSec === spendingPeriodSeconds.day ? "day" : "week"
     return { amount: numberToHex(limit.allowance), period, token }
   })
-  const fee =
-    policy.feeLimit ?? getDefaultWalletPermissionFeeLimit(policy.chainId)
-  const feeLimit: SliceWalletFeeLimit =
-    "sponsor" in fee
-      ? { sponsor: fee.sponsor }
-      : { amount: numberToHex(fee.total) }
+  if (policy.feeLimit === undefined) {
+    throw new Error("An app grant names who pays its network fees.")
+  }
   return {
-    feeLimit,
+    feeLimit: toSliceWalletFeeLimit(policy.feeLimit),
     ...(policy.rateLimit === undefined ? {} : { rateLimit: policy.rateLimit }),
     spendingLimits
   }

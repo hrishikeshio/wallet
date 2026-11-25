@@ -24,7 +24,8 @@ import {
   createPermit2AllowanceCallRules,
   deserializeWalletPolicyDescriptor,
   encodeWalletPolicyDescriptor,
-  getDefaultWalletPermissionFeeLimit,
+  exceedsSliceWalletNetworkFeeLimit,
+  getSliceWalletGrantFeeLimit,
   getWalletPermissionId,
   getWalletPermissionValidAfter,
   getWalletPolicyHash,
@@ -53,7 +54,7 @@ const descriptor = (
   account,
   calls,
   chainId: 8453,
-  feeLimit: { total: 10n ** 15n },
+  feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
   grantKind: "generic",
   rateLimit: { count: 1, intervalSec: 60 },
   spendingLimits: [],
@@ -425,9 +426,9 @@ describe("normalized wallet policies", () => {
     expect(() =>
       encodeWalletPolicyDescriptor({
         ...descriptor([transfer]),
-        feeLimit: { total: maxUint128 + 1n }
+        feeLimit: { allowance: maxUint128 + 1n, periodSec: 604_800 }
       })
-    ).toThrow("fee limit")
+    ).toThrow("fee allowance")
     expect(() =>
       encodeWalletPolicyDescriptor({
         ...descriptor([transfer]),
@@ -458,7 +459,7 @@ describe("normalized wallet policies", () => {
       { ...base, spendingLimits: [{ ...usdc, periodSec: 604_800 }, eth] },
       // The same limits, ETH left unlimited.
       { ...base, spendingLimits: [usdc] },
-      { ...base, feeLimit: { total: 10n ** 15n + 1n } },
+      { ...base, feeLimit: { allowance: 10n ** 15n + 1n, periodSec: 604_800 } },
       { ...base, feeLimit: { sponsor } }
     ]
     const ids = variants.map((variant) =>
@@ -538,12 +539,18 @@ describe("normalized wallet policies", () => {
     const parameters = [
       { type: "uint128" },
       { type: "bool" },
-      { type: "address" }
+      { type: "address" },
+      { type: "uint48" }
     ] as const
     expect(gas(descriptor([native]))).toEqual({
       address: sliceWalletKernelAddresses.gasPolicy,
-      // The account pays, up to its budget for the grant's whole life.
-      data: encodeAbiParameters(parameters, [10n ** 15n, false, zeroAddress]),
+      // The account pays what no paymaster does, up to its allowance a week.
+      data: encodeAbiParameters(parameters, [
+        10n ** 15n,
+        false,
+        zeroAddress,
+        604_800
+      ]),
       kind: "gas"
     })
     expect(gas({ ...descriptor([native]), feeLimit: { sponsor } })).toEqual({
@@ -553,19 +560,58 @@ describe("normalized wallet policies", () => {
       data: encodeAbiParameters(parameters, [
         maxUint128,
         true,
-        sponsor.toLowerCase() as Address
+        sponsor.toLowerCase() as Address,
+        0
       ]),
       kind: "gas"
     })
-    // 0.001 ETH on a rollup, 0.005 ETH on Ethereum.
+    // The account's setting decides who else pays. Unset: up to 0.001 ETH
+    // a week on a rollup and 0.005 ETH on Ethereum, after the app's
+    // paymaster.
     for (const chainId of [8453, 10, 42161]) {
-      expect(getDefaultWalletPermissionFeeLimit(chainId)).toEqual({
-        total: 1_000_000_000_000_000n
-      })
+      expect(
+        getSliceWalletGrantFeeLimit({ chainId, networkFees: null })
+      ).toEqual({ allowance: 1_000_000_000_000_000n, periodSec: 604_800 })
     }
-    expect(getDefaultWalletPermissionFeeLimit(1)).toEqual({
-      total: 5_000_000_000_000_000n
+    expect(
+      getSliceWalletGrantFeeLimit({ chainId: 1, networkFees: null, sponsor })
+    ).toEqual({
+      allowance: 5_000_000_000_000_000n,
+      periodSec: 604_800,
+      sponsor
     })
+    // Its own allowance and period, on every chain.
+    const daily = { allowance: "2000000000000000", periodSec: 86_400 }
+    for (const chainId of [1, 8453])
+      expect(
+        getSliceWalletGrantFeeLimit({ chainId, networkFees: daily, sponsor })
+      ).toEqual({
+        allowance: 2_000_000_000_000_000n,
+        periodSec: 86_400,
+        sponsor
+      })
+    // Past Slice's limit, a week's worth compared with the smallest
+    // chain's: only the account itself may set it.
+    expect(exceedsSliceWalletNetworkFeeLimit(null)).toBe(false)
+    for (const [allowance, periodSec, exceeds] of [
+      ["0", 86_400, false],
+      ["1000000000000000", 604_800, false],
+      ["1000000000000001", 604_800, true],
+      // A day's counts seven times over.
+      ["142857142857142", 86_400, false],
+      ["142857142857143", 86_400, true]
+    ] as const)
+      expect(exceedsSliceWalletNetworkFeeLimit({ allowance, periodSec })).toBe(
+        exceeds
+      )
+    // Zero: the app's paymaster alone, or no one.
+    const none = { allowance: "0", periodSec: 604_800 }
+    expect(
+      getSliceWalletGrantFeeLimit({ chainId: 1, networkFees: none, sponsor })
+    ).toEqual({ sponsor })
+    expect(
+      getSliceWalletGrantFeeLimit({ chainId: 1, networkFees: none })
+    ).toBeNull()
   })
 
   it("installs SpendingLimitHook with the limited tokens only", () => {
@@ -652,10 +698,15 @@ describe("normalized wallet policies", () => {
       getWalletPolicyHash(
         deserializeWalletPolicyDescriptor({
           ...serialized,
-          feeLimit: { total: "1000" }
+          feeLimit: { allowance: "1000", periodSec: 604_800 }
         })
       )
-    ).toBe(getWalletPolicyHash({ ...policy, feeLimit: { total: 1_000n } }))
+    ).toBe(
+      getWalletPolicyHash({
+        ...policy,
+        feeLimit: { allowance: 1_000n, periodSec: 604_800 }
+      })
+    )
   })
 
   it("rejects duplicate rules and invalid validity windows", () => {

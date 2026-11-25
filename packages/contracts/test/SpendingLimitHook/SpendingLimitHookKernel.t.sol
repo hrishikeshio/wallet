@@ -511,7 +511,7 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
         rules[6] =
             Permission(CallType.wrap(0), address(token), BudgetToken.decreaseAllowance.selector, 0, new ParamRule[](0));
         packages[start] = _policyInstall(id, address(calls), abi.encode(rules));
-        packages[start + 1] = _policyInstall(id, address(gas), abi.encode(GAS_BUDGET, false, address(0)));
+        packages[start + 1] = _policyInstall(id, address(gas), abi.encode(GAS_BUDGET, false, address(0), uint48(0)));
         packages[start + 2] = _policyInstall(id, address(deny), "");
         packages[start + 3] = _signerInstall(id, address(signer), _config(key, kind));
         SpendingLimit[] memory limits = new SpendingLimit[](2);
@@ -601,6 +601,6 @@ contract SpendingLimitHookKernelTest is WeightedOwnersFixture {
     }
 
     function _gasLeft(bytes4 permission) private view returns (uint128 allowed) {
-        (allowed,,) = gas.gasPolicyConfig(bytes32(permission), account);
+        (allowed,,,,,) = gas.gasPolicyConfig(bytes32(permission), account);
     }
 }

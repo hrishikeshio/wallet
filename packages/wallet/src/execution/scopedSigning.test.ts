@@ -30,6 +30,7 @@ import {
   sliceWalletEntryPoint,
   verifySliceWalletP256
 } from "../protocol/index"
+import { getKernelPermissionNonceKey } from "../protocol/kernel"
 import type { SliceWalletFrameSession } from "../protocol/types/frame"
 import type { WalletPolicyDescriptor } from "../protocol/types/policy"
 import { signSliceWalletScopedUserOperation } from "../scopedSigning"
@@ -45,7 +46,7 @@ const policy: WalletPolicyDescriptor = {
   account,
   calls: [createErc20TransferCallRule({ recipient, token })],
   chainId: 8453,
-  feeLimit: { total: 10n ** 15n },
+  feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
   grantKind: "generic",
   rateLimit: { count: 10, intervalSec: 60 },
   spendingLimits: [],
@@ -75,10 +76,16 @@ const callData = (amount = 1_000n, to: Hex = recipient) =>
     }
   ])
 const otherRecipient = "0x4444444444444444444444444444444444444444"
+/** The grant's nonce for the fee week `week`, this week by default. */
+const nonceIn = (week = Math.floor(now / 604_800)) =>
+  getKernelPermissionNonceKey({
+    feeWindow: BigInt(week),
+    permissionId: session.permissionId
+  }) << 64n
 const operation: SliceWalletUnsignedUserOperation = {
   sender: account,
   callData: callData(),
-  nonce: 0n,
+  nonce: nonceIn(),
   callGasLimit: 100_000n,
   verificationGasLimit: 100_000n,
   preVerificationGas: 50_000n,
@@ -287,6 +294,53 @@ describe("transport-neutral scoped signing", () => {
         signHash: signer
       })
     ).resolves.toMatchObject({ userOperationHash: expect.any(String) })
+  })
+
+  test("signs an operation the account pays only for the current fee period", async () => {
+    const signer = mock(signHash)
+    const week = Math.floor(now / 604_800)
+    for (const other of [week + 1, week - 1, 0]) {
+      await expect(
+        signSliceWalletScopedUserOperation({
+          session,
+          userOperation: { ...operation, nonce: nonceIn(other) },
+          now,
+          signHash: signer
+        })
+      ).rejects.toThrow("fee period other than the current one")
+    }
+    expect(signer).not.toHaveBeenCalled()
+    // The same operation at the next period's first second is that period's.
+    const next = (week + 1) * 604_800
+    await expect(
+      signSliceWalletScopedUserOperation({
+        session: {
+          ...session,
+          expiresAt: next + 3_600,
+          policy: { ...policy, validUntil: next + 3_600 }
+        },
+        userOperation: { ...operation, nonce: nonceIn(week + 1) },
+        now: next,
+        signHash: signer
+      })
+    ).resolves.toMatchObject({ userOperationHash: expect.any(String) })
+    // A paymaster's operation costs the account nothing: any period is signed.
+    await expect(
+      signSliceWalletScopedUserOperation({
+        session,
+        userOperation: {
+          ...operation,
+          nonce: nonceIn(week + 1),
+          paymaster: "0x5555555555555555555555555555555555555555",
+          paymasterData: "0x",
+          paymasterPostOpGasLimit: 10_000n,
+          paymasterVerificationGasLimit: 50_000n
+        },
+        now,
+        signHash: signer
+      })
+    ).resolves.toMatchObject({ userOperationHash: expect.any(String) })
+    expect(signer).toHaveBeenCalledTimes(2)
   })
 
   test("opens the session strictly after validAfter, as EntryPoint v0.9 does", async () => {

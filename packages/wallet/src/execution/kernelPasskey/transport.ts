@@ -167,9 +167,10 @@ const assertRetryPreservesProposal = ({
 }
 
 // Refusals of Slice's co-signer that the passkey can approve: fees past the
-// key's network-fee allowance, or gas past the chain's envelope.
+// key's network-fee allowance, or whose allowance couldn't be read, or gas
+// past the chain's envelope.
 const passkeyApprovesRejection =
-  /\b(?:fee_allowance_exceeded|gas_limits_exceeded)\b/
+  /\b(?:fee_allowance_exceeded|fee_setting_unavailable|gas_limits_exceeded)\b/
 // The account can't fund an operation no paymaster pays (EntryPoint AA21).
 const unfundedRejection = /\bAA21\b|didn't pay prefund|insufficient funds/i
 

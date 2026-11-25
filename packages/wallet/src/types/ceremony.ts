@@ -16,7 +16,7 @@ import type {
   SliceWalletCeremonyBroker,
   SliceWalletPopupRequiredReason
 } from "./pendingCeremony"
-import type { SliceWalletRegistryCredential } from "./registry"
+import type { SliceWalletRegistryCredentialLookup } from "./registry"
 
 export type SliceWalletCeremonyMode = "auto" | "iframe" | "popup"
 
@@ -296,11 +296,12 @@ export type SliceWalletCeremonyAccountResponse =
   | SliceWalletCeremonyErrorMessage
   | SliceWalletCeremonyPopupRequiredMessage
 
-export type SliceWalletConnectedAccount = SliceWalletRegistryCredential & {
-  /** The account's name in Slice ID when it connected; null when unnamed. */
-  name: string | null
-  extension?: SliceWalletProtocolValue
-}
+export type SliceWalletConnectedAccount =
+  SliceWalletRegistryCredentialLookup & {
+    /** The account's name in Slice ID when it connected; null when unnamed. */
+    name: string | null
+    extension?: SliceWalletProtocolValue
+  }
 
 export type SliceWalletExtensionRoute = {
   channel: "chromium-extension"

@@ -287,7 +287,8 @@ describe("Slice Wallet chain manifest", () => {
 
   test("records where the indexer reads each logging module from: its deployment block", () => {
     // Slice's modules that log for wallet accounts, each with the block the
-    // deployment command recorded it at on each production chain.
+    // deployment command recorded it at on each production chain; none
+    // until it's deployed at its address.
     const loggingModules = [
       "domainSignaturePolicy",
       "gasPolicy",
@@ -308,20 +309,48 @@ describe("Slice Wallet chain manifest", () => {
         .sort()
     const deploymentBlocks = {
       1: [
-        26445927, 26445933, 26445936, 26445930, 26445932, 26491738, 26445924,
-        26445926, 26474535
+        26445927,
+        null,
+        26445936,
+        26445930,
+        26445932,
+        26491738,
+        26445924,
+        26445926,
+        26474535
       ],
       10: [
-        159727197, 159727201, 159727202, 159727199, 159727200, 160002712,
-        159727194, 159727196, 159899218
+        159727197,
+        null,
+        159727202,
+        159727199,
+        159727200,
+        160002712,
+        159727194,
+        159727196,
+        159899218
       ],
       8453: [
-        59314201, 59314236, 59314256, 59314221, 59314228, 62069241, 59314172,
-        59314190, 61034297
+        59314201,
+        null,
+        59314256,
+        59314221,
+        59314228,
+        62069241,
+        59314172,
+        59314190,
+        61034297
       ],
       42161: [
-        525487146, 525487153, 525487156, 525487149, 525487151, 527401081,
-        525487131, 525487143, 526667657
+        525487146,
+        null,
+        525487156,
+        525487149,
+        525487151,
+        527401081,
+        525487131,
+        525487143,
+        526667657
       ]
     } as const
     for (const [chainId, blocks] of Object.entries(deploymentBlocks)) {

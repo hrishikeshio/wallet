@@ -14,18 +14,26 @@ import {
   toFunctionSelector,
   zeroAddress
 } from "viem"
-import { getSliceWalletChainPolicy } from "./chains"
+import {
+  getSliceWalletChainPolicy,
+  sliceWalletDevelopmentChainIds,
+  sliceWalletSupportedChainIds
+} from "./chains"
 import {
   sliceWalletKernelAddresses,
   sliceWalletPermit2Address
 } from "./constants"
-import { kernelCallPolicyPermissionsAbiParameter } from "./kernel/abi"
+import {
+  gasPolicyConfigurationParameters,
+  kernelCallPolicyPermissionsAbiParameter
+} from "./kernel/abi"
 import type {
   SliceKernelPermissionData,
   SliceKernelPolicy
 } from "./types/kernel"
 import type {
   SerializedWalletPolicyDescriptor,
+  SliceWalletNetworkFeeSetting,
   WalletCall,
   WalletGrantKind,
   WalletPolicyCallRule,
@@ -239,18 +247,27 @@ const parseSerializedWalletPolicyFeeLimit = (
   value: WalletPolicyJsonValue
 ): NonNullable<SerializedWalletPolicyDescriptor["feeLimit"]> => {
   const input = getWalletPolicyJsonRecord(value, "Wallet policy fee limit")
-  if ("sponsor" in input) {
+  const sponsor =
+    input.sponsor === undefined
+      ? undefined
+      : getWalletPolicyJsonAddress(input.sponsor, "Wallet policy fee sponsor")
+  if (!("allowance" in input)) {
     assertWalletPolicyJsonKeys(input, ["sponsor"])
-    return {
-      sponsor: getWalletPolicyJsonAddress(
-        input.sponsor,
-        "Wallet policy fee sponsor"
-      )
-    }
+    if (sponsor === undefined)
+      throw new Error("Wallet policy fee limit names no payer.")
+    return { sponsor }
   }
-  assertWalletPolicyJsonKeys(input, ["total"])
+  assertWalletPolicyJsonKeys(input, ["allowance", "periodSec"], ["sponsor"])
   return {
-    total: getWalletPolicyJsonAmount(input.total, "Wallet policy fee total")
+    allowance: getWalletPolicyJsonAmount(
+      input.allowance,
+      "Wallet policy fee allowance"
+    ),
+    periodSec: getWalletPolicyJsonInteger(
+      input.periodSec,
+      "Wallet policy fee period"
+    ),
+    ...(sponsor === undefined ? {} : { sponsor })
   }
 }
 
@@ -373,9 +390,9 @@ export const serializeWalletPolicyDescriptor = (
       ? {}
       : {
           feeLimit:
-            "sponsor" in feeLimit
-              ? { sponsor: feeLimit.sponsor }
-              : { total: feeLimit.total.toString() }
+            "allowance" in feeLimit
+              ? { ...feeLimit, allowance: feeLimit.allowance.toString() }
+              : { sponsor: feeLimit.sponsor }
         }),
     ...(spendingLimits === undefined
       ? {}
@@ -410,14 +427,15 @@ export const deserializeWalletPolicyDescriptor = ({
       ? {}
       : {
           feeLimit:
-            "sponsor" in feeLimit
-              ? { sponsor: feeLimit.sponsor }
-              : {
-                  total: toUnsignedBigInt(
-                    feeLimit.total,
-                    "Wallet policy fee total"
+            "allowance" in feeLimit
+              ? {
+                  ...feeLimit,
+                  allowance: toUnsignedBigInt(
+                    feeLimit.allowance,
+                    "Wallet policy fee allowance"
                   )
                 }
+              : { sponsor: feeLimit.sponsor }
         }),
     ...(spendingLimits === undefined
       ? {}
@@ -480,7 +498,8 @@ const policyEncodingParameters = [
 /**
  * What an app grant's description adds after the common fields, so its
  * permission id covers its limits: the hook's (token, allowance, period)
- * list and `GasPolicy`'s sponsor and budget (zero for the other).
+ * list and `GasPolicy`'s sponsor and the account's allowance and period
+ * (zero where it has none).
  */
 const genericPolicyEncodingParameters = [
   ...policyEncodingParameters,
@@ -494,7 +513,8 @@ const genericPolicyEncodingParameters = [
     type: "tuple[]"
   },
   { name: "feeSponsor", type: "address" },
-  { name: "feeTotal", type: "uint128" }
+  { name: "feeAllowance", type: "uint128" },
+  { name: "feePeriod", type: "uint48" }
 ] as const
 
 /** The periods an app's spending limit may reset on: a day and a week. */
@@ -682,29 +702,99 @@ const normalizeGenericLimits = (
       "Spending limits name each limited token of the permission once, with an amount and a day or a week."
     )
   }
+  const sponsor =
+    feeLimit.sponsor === undefined
+      ? undefined
+      : (feeLimit.sponsor.toLowerCase() as Address)
+  if (sponsor !== undefined && isAddressEqual(sponsor, zeroAddress)) {
+    throw new Error("A fee sponsor must be a paymaster address.")
+  }
   let fee: WalletPolicyFeeLimit
-  if ("sponsor" in feeLimit) {
-    if (isAddressEqual(feeLimit.sponsor, zeroAddress)) {
-      throw new Error("A fee sponsor must be a paymaster address.")
+  if ("allowance" in feeLimit) {
+    if (
+      feeLimit.allowance <= 0n ||
+      feeLimit.allowance > maxUint128 ||
+      !walletSpendingLimitPeriods.includes(
+        feeLimit.periodSec as (typeof walletSpendingLimitPeriods)[number]
+      )
+    ) {
+      throw new Error(
+        "A fee allowance must be between 1 wei and uint128 maximum, each day or week."
+      )
     }
-    fee = { sponsor: feeLimit.sponsor.toLowerCase() as Address }
+    fee = {
+      allowance: feeLimit.allowance,
+      periodSec: feeLimit.periodSec,
+      ...(sponsor === undefined ? {} : { sponsor })
+    }
   } else {
-    if (feeLimit.total <= 0n || feeLimit.total > maxUint128) {
-      throw new Error("A fee limit must be between 1 wei and uint128 maximum.")
+    if (sponsor === undefined) {
+      throw new Error("A grant's fees need a sponsor or an allowance.")
     }
-    fee = { total: feeLimit.total }
+    fee = { sponsor }
   }
   return { feeLimit: fee, spendingLimits: limits }
 }
 
 /**
- * The fee limit an app grant gets when the app names none: the account pays,
- * up to the chain's default (0.001 ETH on a rollup, 0.005 ETH on Ethereum).
+ * Who pays an app grant's network fees, from the app's paymaster (`sponsor`)
+ * and the account's setting (`networkFees`, null while unset):
+ *
+ * - the account pays what no paymaster does, up to its allowance each
+ *   period, the app's paymaster, where it names one, paying first; unset,
+ *   the chain's allowance a week (0.001 ETH on a rollup, 0.005 ETH on
+ *   Ethereum);
+ * - an allowance of zero: the app's paymaster pays every operation, or,
+ *   without one, no one does, so null: the grant can't run.
  */
-export const getDefaultWalletPermissionFeeLimit = (chainId: number) =>
-  ({
-    total: getSliceWalletChainPolicy(chainId).appPermissions.defaultFeeLimitWei
-  }) satisfies WalletPolicyFeeLimit
+export const getSliceWalletGrantFeeLimit = ({
+  chainId,
+  networkFees,
+  sponsor
+}: {
+  chainId: number
+  networkFees: SliceWalletNetworkFeeSetting | null
+  sponsor?: Address
+}): WalletPolicyFeeLimit | null => {
+  const allowance =
+    networkFees === null
+      ? getSliceWalletChainPolicy(chainId).appPermissions.defaultFeeLimitWei
+      : BigInt(networkFees.allowance)
+  if (allowance === 0n) return sponsor === undefined ? null : { sponsor }
+  return {
+    allowance,
+    periodSec: networkFees?.periodSec ?? 604_800,
+    ...(sponsor === undefined ? {} : { sponsor })
+  }
+}
+
+/** A network fee setting's allowance over a week: a day's counts seven times. */
+export const getSliceWalletWeeklyNetworkFeeAllowance = ({
+  allowance,
+  periodSec
+}: SliceWalletNetworkFeeSetting) =>
+  (BigInt(allowance) * 604_800n) / BigInt(periodSec)
+
+/**
+ * Whether a network fee setting lets each grant or Slice key spend more
+ * than Slice's limit, a week's worth compared with the smallest chain's
+ * allowance (0.001 ETH): only the account itself, its passkey or Slice ID's
+ * own session, may set one; an app may set Slice's limit, less, or none.
+ */
+export const exceedsSliceWalletNetworkFeeLimit = (
+  networkFees: SliceWalletNetworkFeeSetting | null
+) => {
+  if (networkFees === null) return false
+  const limit = [
+    ...sliceWalletSupportedChainIds,
+    ...sliceWalletDevelopmentChainIds
+  ].reduce<bigint | null>((smallest, chainId) => {
+    const allowance =
+      getSliceWalletChainPolicy(chainId).appPermissions.defaultFeeLimitWei
+    return smallest === null || allowance < smallest ? allowance : smallest
+  }, null)
+  return getSliceWalletWeeklyNetworkFeeAllowance(networkFees) > (limit ?? 0n)
+}
 
 export const normalizeWalletPolicyDescriptor = (
   descriptor: WalletPolicyDescriptor
@@ -864,8 +954,9 @@ export const encodeWalletPolicyDescriptor = (
   return encodeAbiParameters(genericPolicyEncodingParameters, [
     ...common,
     toEncodedSpendingLimits(spendingLimits),
-    "sponsor" in feeLimit ? feeLimit.sponsor : zeroAddress,
-    "total" in feeLimit ? feeLimit.total : 0n
+    feeLimit.sponsor ?? zeroAddress,
+    "allowance" in feeLimit ? feeLimit.allowance : 0n,
+    "allowance" in feeLimit ? feeLimit.periodSec : 0
   ])
 }
 
@@ -991,24 +1082,20 @@ export const toWalletPermissionPolicies = (
     })
   }
 
-  // GasPolicy's (allowed, enforcePaymaster, allowedPaymaster): a sponsor's
-  // paymaster on every operation, with no budget to run out, or the
-  // account's budget for the grant's whole life, charged each operation's
-  // most it can cost.
+  // GasPolicy's (allowed, enforcePaymaster, allowedPaymaster, period): a
+  // sponsor's paymaster on every operation, with no budget to run out, or
+  // the account's allowance each period for what no paymaster pays, charged
+  // each such operation's most it can cost. A paymaster's operation costs
+  // the allowance nothing.
   if (normalized.feeLimit !== undefined) {
-    const sponsor =
-      "sponsor" in normalized.feeLimit ? normalized.feeLimit.sponsor : null
+    const fee = normalized.feeLimit
     policies.push({
       address: sliceWalletKernelAddresses.gasPolicy,
       data: encodeAbiParameters(
-        [
-          { name: "allowed", type: "uint128" },
-          { name: "enforcePaymaster", type: "bool" },
-          { name: "allowedPaymaster", type: "address" }
-        ],
-        "total" in normalized.feeLimit
-          ? [normalized.feeLimit.total, false, zeroAddress]
-          : [maxUint128, true, sponsor ?? zeroAddress]
+        gasPolicyConfigurationParameters,
+        "allowance" in fee
+          ? [fee.allowance, false, zeroAddress, fee.periodSec]
+          : [maxUint128, true, fee.sponsor, 0]
       ),
       kind: "gas"
     })

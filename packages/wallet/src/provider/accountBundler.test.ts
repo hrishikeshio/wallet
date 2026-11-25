@@ -186,10 +186,12 @@ describe("account bundler sponsorship", () => {
     const bundlerFor = (
       paymasterService?: Parameters<
         typeof createSliceWalletAccountBundler
-      >[0]["paymasterService"]
+      >[0]["paymasterService"],
+      accountPaysFees?: boolean
     ) =>
       createSliceWalletAccountBundler({
         account,
+        ...(accountPaysFees === undefined ? {} : { accountPaysFees }),
         bundlerUrl: "https://id-registry.slice.so/v1/wallet-rpc/8453/bundler",
         chain: base,
         client: publicClient,
@@ -250,6 +252,21 @@ describe("account bundler sponsorship", () => {
     expect(sent.every((operation) => operation.paymaster === undefined)).toBe(
       true
     )
+  })
+
+  it("drops a failing paymaster the app names only where the account pays what it doesn't", async () => {
+    const { bundlerFor, paymasterCalls, sent } = await setup()
+
+    expect(
+      await bundlerFor({ url: appPaymaster }, true).sendUserOperation({
+        calls: [{ to: zeroAddress, value: 0n }],
+        ...gas
+      })
+    ).toBe(operationHash)
+    // The app's paymaster, then the account: Slice ID's isn't asked.
+    expect(paymasterCalls).toEqual([appPaymaster])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.paymaster).toBeUndefined()
   })
 
   it("never drops a paymaster the app names", async () => {

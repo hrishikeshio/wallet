@@ -148,9 +148,16 @@ describe("portable wallet provider protocol", () => {
       { amount: "unlimited", token: "native" },
       { amount: "0x1312d00", period: "day", token }
     ])
-    // No fee limit asked: the account pays, up to Base's default of 0.001 ETH.
-    expect(parsed.policy.feeLimit).toEqual({ total: 1_000_000_000_000_000n })
-    expect(parsed.feeLimit).toEqual({ amount: "0x38d7ea4c68000" })
+    // No paymaster named and the setting unset: the account pays, up to
+    // Base's 0.001 ETH a week.
+    expect(parsed.policy.feeLimit).toEqual({
+      allowance: 1_000_000_000_000_000n,
+      periodSec: 604_800
+    })
+    expect(parsed.feeLimit).toEqual({
+      amount: "0x38d7ea4c68000",
+      period: "week"
+    })
     const transfer = {
       inputs: [
         { name: "to", type: "address" },
@@ -184,11 +191,15 @@ describe("portable wallet provider protocol", () => {
     ).not.toThrow()
   })
 
-  test("takes a week, a sponsor or an amount, and no rate limit", () => {
-    const parse = (input: { [key: string]: SliceWalletProviderValue }) =>
+  test("takes a week, the app's paymaster, and no rate limit; the account's setting decides who else pays", () => {
+    const parse = (
+      input: { [key: string]: SliceWalletProviderValue },
+      networkFees: { allowance: string; periodSec: number } | null = null
+    ) =>
       parseSliceWalletGrantPermissions({
         account,
         chainId,
+        networkFees,
         now,
         params: [
           {
@@ -216,18 +227,66 @@ describe("portable wallet provider protocol", () => {
         token: "0x0000000000000000000000000000000000000000"
       }
     ])
-    expect(weekly.policy.feeLimit).toEqual({ sponsor: account })
-    expect(weekly.feeLimit).toEqual({ sponsor: account })
+    // The app's paymaster pays first; the account what it doesn't.
+    expect(weekly.policy.feeLimit).toEqual({
+      allowance: 10n ** 15n,
+      periodSec: 604_800,
+      sponsor: account.toLowerCase() as Address
+    })
+    expect(weekly.feeLimit).toEqual({
+      amount: "0x38d7ea4c68000",
+      period: "week",
+      sponsor: account
+    })
     expect(weekly.policy.rateLimit).toBeUndefined()
     expect(weekly).not.toHaveProperty("rateLimit")
 
-    const paid = parse({
-      feeLimit: { amount: "0x38d7ea4c68000" },
-      spendingLimits: [{ amount: "unlimited", token: "native" }]
+    // The account's own allowance and period.
+    expect(
+      parse(
+        { spendingLimits: [{ amount: "unlimited", token: "native" }] },
+        { allowance: "2000000000000000", periodSec: 86_400 }
+      ).feeLimit
+    ).toEqual({ amount: "0x71afd498d0000", period: "day" })
+    // With an allowance of zero the app's paymaster pays everything, and an
+    // app without one can't be granted.
+    const none = { allowance: "0", periodSec: 604_800 }
+    const sponsored = parse(
+      {
+        feeLimit: { sponsor: account },
+        spendingLimits: [{ amount: "unlimited", token: "native" }]
+      },
+      none
+    )
+    expect(sponsored.policy.feeLimit).toEqual({
+      sponsor: account.toLowerCase() as Address
     })
-    expect(paid.policy.feeLimit).toEqual({ total: 10n ** 15n })
-    expect(paid.policy.spendingLimits).toEqual([])
-    expect(paid.feeLimit).toEqual({ amount: "0x38d7ea4c68000" })
+    expect(sponsored.feeLimit).toEqual({ sponsor: account })
+    // Read back as a stored grant, it stays the app's paymaster alone.
+    expect(
+      parseSliceWalletGrantPermissions({
+        account,
+        chainId,
+        granted: true,
+        now,
+        params: [
+          {
+            expiry: now + 3600,
+            permissions: sponsored.permissions,
+            ...getSliceWalletGrantLimits(
+              sponsored.permissions,
+              sponsored.policy
+            )
+          }
+        ]
+      }).policy
+    ).toEqual(sponsored.policy)
+    expect(() =>
+      parse(
+        { spendingLimits: [{ amount: "unlimited", token: "native" }] },
+        none
+      )
+    ).toThrow("settings don't let apps spend its ETH")
 
     for (const [input, message] of [
       [{ spendingLimits: [] }, "needs a spending limit"],
@@ -260,10 +319,11 @@ describe("portable wallet provider protocol", () => {
       ],
       [
         {
-          feeLimit: { amount: `0x1${"0".repeat(32)}` },
+          // An app names its paymaster, never an amount.
+          feeLimit: { amount: "0x38d7ea4c68000", period: "week" },
           spendingLimits: [{ amount: "unlimited", token: "native" }]
         },
-        "fit uint128"
+        "unknown field"
       ],
       [
         {
@@ -321,7 +381,7 @@ describe("portable wallet provider protocol", () => {
     expect(
       getSliceWalletGrantLimits(parsed.permissions, parsed.policy)
     ).toEqual({
-      feeLimit: { sponsor: account },
+      feeLimit: { amount: "0x38d7ea4c68000", period: "week", sponsor: account },
       rateLimit: { count: 3, intervalSec: 600 },
       spendingLimits: [
         { amount: "unlimited", token: "native" },
@@ -332,6 +392,7 @@ describe("portable wallet provider protocol", () => {
     const reparsed = parseSliceWalletGrantPermissions({
       account,
       chainId,
+      granted: true,
       now,
       params: [
         {
@@ -358,7 +419,7 @@ describe("portable wallet provider protocol", () => {
     expect(
       getSliceWalletGrantLimits(defaulted.permissions, defaulted.policy)
     ).toEqual({
-      feeLimit: { amount: "0x38d7ea4c68000" },
+      feeLimit: { amount: "0x38d7ea4c68000", period: "week" },
       spendingLimits: [{ amount: "unlimited", token: "native" }]
     })
   })

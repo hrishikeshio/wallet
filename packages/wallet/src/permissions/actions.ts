@@ -110,6 +110,7 @@ const parseGrant = (
   const parsedRequest = parseSliceWalletGrantPermissions({
     account: input.account,
     chainId: input.chainId,
+    granted: true,
     now: input.createdAt,
     params: [
       {

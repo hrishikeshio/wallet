@@ -12,6 +12,7 @@ import {
   getSliceWalletP256SignerId,
   getWalletPermissionId,
   type SliceWalletFrameSession,
+  type SliceWalletNetworkFeeSetting,
   type SliceWalletPermissionAuthorization,
   type SliceWalletProtocolValue,
   type WalletCall
@@ -115,7 +116,7 @@ const publicGrant = {
   chainId: base.id,
   createdAt: 1_800_000_000,
   expiresAt: 1_800_003_600,
-  feeLimit: { amount: "0x1" as const },
+  feeLimit: { amount: "0x1" as const, period: "week" as const },
   permissionId,
   permissions: [],
   spendingLimits: [],
@@ -191,6 +192,9 @@ const createRuntime = () => {
     disconnect,
     forwardRpc: mock(async () => ({ handled: false as const })),
     getAccounts: mock(async () => (connected ? [account] : [])),
+    getNetworkFees: mock(
+      async (): Promise<SliceWalletNetworkFeeSetting | null> => null
+    ),
     getAccountName: mock(() => accountName),
     getCallsStatus: mock(async (id: string) => ({
       atomic: true,
@@ -556,9 +560,14 @@ describe("Slice Wallet provider dispatch", () => {
       ]
     })
     expect(createGrant.mock.calls[0]?.[1]).toEqual({ reuseMatching: true })
-    // The capability's limits reach the grant's description.
+    // The capability's limits reach the grant's description; the account's
+    // setting, unset, lets it pay Base's allowance after the app's paymaster.
     expect(createGrant.mock.calls[0]?.[0].policy).toMatchObject({
-      feeLimit: { sponsor: "0x0000000000000000000000000000000000000003" },
+      feeLimit: {
+        allowance: 10n ** 15n,
+        periodSec: 604_800,
+        sponsor: "0x0000000000000000000000000000000000000003"
+      },
       rateLimit: { count: 1, intervalSec: 60 },
       spendingLimits: [
         {
@@ -567,6 +576,19 @@ describe("Slice Wallet provider dispatch", () => {
           token: "0x0000000000000000000000000000000000000000"
         }
       ]
+    })
+
+    // The account's own setting, as the registry answered it.
+    const daily = createProvider()
+    daily.runtime.getNetworkFees.mockImplementation(async () => ({
+      allowance: "0",
+      periodSec: 86_400
+    }))
+    await request(daily.provider, "wallet_connect", [
+      { capabilities: { grantPermissions }, version: "1" }
+    ])
+    expect(daily.createGrant.mock.calls[0]?.[0].policy.feeLimit).toEqual({
+      sponsor: "0x0000000000000000000000000000000000000003"
     })
 
     const optional = createProvider()

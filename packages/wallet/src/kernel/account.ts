@@ -23,6 +23,7 @@ import {
   encodeKernelPermissionSignature,
   getKernelEntryPointNonce,
   getKernelFactoryArgs,
+  getKernelPermissionFeeWindow,
   getKernelPermissionInstallState,
   getKernelPermissionInstalls,
   getKernelPermissionNonceKey,
@@ -265,6 +266,9 @@ export const createKernelV4Account = async ({
                       permission
                     })
                   ).installed,
+                // The fee period the operation is charged to, which the key
+                // signs with the rest of the operation.
+                feeWindow: getKernelPermissionFeeWindow(permission),
                 permissionId: permission.id
               })
       return getKernelEntryPointNonce({

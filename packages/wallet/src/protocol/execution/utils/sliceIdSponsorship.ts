@@ -104,7 +104,8 @@ export class SliceIdSponsorshipRefusedError extends Error {
  * the operation is prepared, before it is signed, so `run` prepares from
  * scratch and may sign and send. While a pause the paymaster named lasts,
  * `run` goes unsponsored at once. Without a paymaster URL, `run` goes
- * unsponsored. Only Slice ID's paymaster is meant here: an app's own
+ * unsponsored. Slice ID's paymaster is meant here, and an app's own only for
+ * a grant whose account pays the fees its app doesn't: otherwise an app's
  * paymaster is never dropped.
  *
  * A page that showed the operation as sponsored before preparing it passes

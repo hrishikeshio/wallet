@@ -192,7 +192,7 @@ const createRotationGrant = (publicKey: Hex): StoredGenericGrant => {
       }
     ],
     chainId: base.id,
-    feeLimit: { total: 10n ** 15n },
+    feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
     grantKind: "generic",
     rateLimit: { count: 1, intervalSec: 3600 },
     spendingLimits: [],
@@ -779,6 +779,7 @@ const createRuntimeFixture = (
       cancelPrewarm: mock(() => {}),
       forwardRpc: mock(async () => ({ handled: false as const })),
       getAccounts: mock(async () => [account]),
+      getNetworkFees: mock(async () => null),
       getCallsStatus: mock(async (id: string) => {
         statusChains.push(chainConfig.chain.id)
         return {
@@ -833,7 +834,12 @@ describe("multichain provider runtime routing", () => {
       }),
       credential: seed
     })
-    const credential = { ...seed, accountAddress: derived.address, name: null }
+    const credential = {
+      ...seed,
+      accountAddress: derived.address,
+      name: null,
+      networkFees: null
+    }
     const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
     const starts = [
       Promise.withResolvers<void>(),
@@ -887,7 +893,8 @@ describe("multichain provider runtime routing", () => {
     const credential = {
       ...seed,
       accountAddress: derived.address,
-      name: "Personal - Groceries"
+      name: "Personal - Groceries",
+      networkFees: null
     }
     const runtime = createSliceWalletProviderRuntime(config, {
       acquireFrame: async () => ({
@@ -1448,7 +1455,7 @@ describe("hidden root dialog lifecycle", () => {
       }),
       credential: seed
     })
-    return { ...seed, accountAddress: derived.address }
+    return { ...seed, accountAddress: derived.address, networkFees: null }
   }
 
   /** Records what each chain runtime asks of its hidden root dialog. */
@@ -1606,7 +1613,11 @@ describe("generic grants at runtime", () => {
       }),
       credential: seed
     })
-    const credential = { ...seed, accountAddress: derived.address }
+    const credential = {
+      ...seed,
+      accountAddress: derived.address,
+      networkFees: null
+    }
     const wallet = derived.address
     const now = Math.floor(Date.now() / 1_000)
     const { permissions, policy } = parseSliceWalletGrantPermissions({
@@ -1860,8 +1871,11 @@ describe("generic grants at runtime", () => {
         chainId: grant.chainId,
         createdAt: grant.createdAt,
         expiresAt: grant.expiresAt,
-        // The chain's default: the account pays, up to 0.001 ETH.
-        feeLimit: { amount: numberToHex(1_000_000_000_000_000n) },
+        // The chain's default: the account pays, up to 0.001 ETH a week.
+        feeLimit: {
+          amount: numberToHex(1_000_000_000_000_000n),
+          period: "week"
+        },
         permissionId: grant.permissionId,
         permissions: grant.permissions,
         rateLimit: { count: 1, intervalSec: 3_600 },
@@ -2183,7 +2197,11 @@ describe("store-management offers at runtime", () => {
           destroy: () => undefined,
           request: async () => null
         }),
-        connectAccount: async () => ({ ...seed, accountAddress: wallet }),
+        connectAccount: async () => ({
+          ...seed,
+          accountAddress: wallet,
+          networkFees: null
+        }),
         createRootSurface: () => ({
           destroy: () => undefined,
           take,

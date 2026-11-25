@@ -1,5 +1,6 @@
 import type { Address, Hex } from "viem"
 import type { sliceWalletAppPermissionStatuses } from "../appPermission"
+import type { SerializedWalletPolicyDescriptor } from "./policy"
 
 export type SliceWalletAppPermissionStatus =
   (typeof sliceWalletAppPermissionStatuses)[number]
@@ -17,7 +18,7 @@ export type SliceWalletAppPermissionPolicyDescriptor = {
     valueLimit: string
   }[]
   chainId: number
-  feeLimit: { sponsor: Address } | { total: string }
+  feeLimit: NonNullable<SerializedWalletPolicyDescriptor["feeLimit"]>
   grantKind: "generic"
   rateLimit?: {
     count: number

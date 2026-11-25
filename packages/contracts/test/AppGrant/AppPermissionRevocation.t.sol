@@ -107,7 +107,7 @@ contract AppPermissionRevocationTest is AppGrantFixture {
 
         // The same id with no recipient rule and no limit: any amount, to anyone.
         KernelInstall[] memory wider = _grant(
-            APP_ID, _anyRecipient(), GrantOptions({rateLimit: true, sponsor: address(0), limited: new address[](0)})
+            APP_ID, _anyRecipient(), GrantOptions({rateLimit: true, sponsor: address(0), limited: new address[](0), feePeriod: 0})
         );
         uint256 installNonce = IKernelV4Modules(account).nonce(0);
         op = _enablingOp(

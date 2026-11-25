@@ -61,6 +61,7 @@ import type {
   SliceWalletPermissionGrant,
   SliceWalletProviderValue,
   SliceWalletRegistryCredential,
+  SliceWalletRegistryCredentialLookup,
   SliceWalletRootSurfaceCache,
   SliceWalletSignerFrameClient
 } from "../types"
@@ -107,7 +108,7 @@ type RootAccount = Awaited<
 >
 
 type ActiveWallet = {
-  credential: SliceWalletRegistryCredential
+  credential: SliceWalletRegistryCredentialLookup
   rootAccount: RootAccount
 }
 
@@ -471,7 +472,9 @@ const createSliceWalletChainRuntime = (
     })
   }
 
-  const toActiveWallet = async (credential: SliceWalletRegistryCredential) => {
+  const toActiveWallet = async (
+    credential: SliceWalletRegistryCredentialLookup
+  ) => {
     const rootAccount = await createRootAccount(credential)
     return { credential, rootAccount }
   }
@@ -502,7 +505,9 @@ const createSliceWalletChainRuntime = (
           )
         }
       }
-      const activate = async (credential: SliceWalletRegistryCredential) => {
+      const activate = async (
+        credential: SliceWalletRegistryCredentialLookup
+      ) => {
         const resolved = await toActiveWallet(credential)
         if (
           config.getAccountGeneration() !== generation ||
@@ -599,7 +604,8 @@ const createSliceWalletChainRuntime = (
           }
         }
         try {
-          return await activate(metadata)
+          // The registry didn't answer: its network fee setting reads unset.
+          return await activate({ ...metadata, networkFees: null })
         } catch {
           clearInvalidSnapshot()
           return null
@@ -650,10 +656,12 @@ const createSliceWalletChainRuntime = (
 
   const createAccountBundler = (
     account: SmartAccount,
-    paymasterService?: SliceWalletRequestPaymasterService
+    paymasterService?: SliceWalletRequestPaymasterService,
+    accountPaysFees = false
   ) =>
     createSliceWalletAccountBundler({
       account,
+      accountPaysFees,
       transportForUrl: (url) => http(url, { fetchFn: fetchImpl }),
       bundlerUrl: config.bundlerUrl,
       chain: config.chain,
@@ -931,14 +939,18 @@ const createSliceWalletChainRuntime = (
     management?: SliceWalletFrameSession
   ) => {
     const wallet = await requireActiveWallet()
-    const sendFrom = (account: SmartAccount) =>
+    const sendFrom = (account: SmartAccount, accountPaysFees = false) =>
       sendAgainOnUsedNonce({
         account,
         chainId: config.chain.id,
         client: publicClient,
         readReceipt: readUserOperationReceipt,
         send: (signer) =>
-          createAccountBundler(signer, paymasterService).sendUserOperation({
+          createAccountBundler(
+            signer,
+            paymasterService,
+            accountPaysFees
+          ).sendUserOperation({
             calls
           })
       })
@@ -983,8 +995,13 @@ const createSliceWalletChainRuntime = (
       onExecutionKeyRemoved: () => retireGenericGrant(grant.stored),
       session: grant.session
     })
+    // Where the grant lets the account pay, a failing app paymaster is dropped.
+    const fee = grant.session.policy.feeLimit
     try {
-      return await sendFrom(permissionAccount)
+      return await sendFrom(
+        permissionAccount,
+        fee !== undefined && "allowance" in fee
+      )
     } catch (error) {
       // Nothing was signed with a removed key: the passkey authorizes it instead.
       if (!isSliceWalletExecutionKeyRemovedError(error)) throw error
@@ -1857,6 +1874,13 @@ const createSliceWalletChainRuntime = (
             params,
             transport: config.rpcTransport
           }),
+    /**
+     * The connected account's network fee setting, as the registry answered
+     * it when the account connected or this page restored it: what its app
+     * grants are composed from. Null while unset.
+     */
+    getNetworkFees: async () =>
+      (await requireActiveWallet()).credential.networkFees,
     getAccounts: async () => {
       const wallet = await hydrate()
       if (wallet === null) return []
@@ -2164,6 +2188,7 @@ export const createSliceWalletProviderRuntime = (
     forwardRpc: (...args: Parameters<SliceWalletChainRuntime["forwardRpc"]>) =>
       getChainRuntime().forwardRpc(...args),
     getAccounts: () => getChainRuntime().getAccounts(),
+    getNetworkFees: () => getChainRuntime().getNetworkFees(),
     /**
      * The connected account's name in Slice ID, stored with it when it last
      * connected through Slice ID; null when unnamed or not connected.

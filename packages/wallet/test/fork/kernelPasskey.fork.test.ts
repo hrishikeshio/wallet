@@ -1106,7 +1106,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       }),
       chainId: forkChain.id,
       // Room for a local chain's fees: GasPolicy charges each operation's most.
-      feeLimit: { total: 10n ** 18n },
+      feeLimit: { allowance: 10n ** 18n, periodSec: 604_800 },
       grantKind: "generic",
       rateLimit: { count: 10, intervalSec: 60 },
       spendingLimits: [],
@@ -1288,7 +1288,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       }),
       chainId: forkChain.id,
       // Room for a local chain's fees: GasPolicy charges each operation's most.
-      feeLimit: { total: 10n ** 18n },
+      feeLimit: { allowance: 10n ** 18n, periodSec: 604_800 },
       grantKind: "generic",
       rateLimit: { count: 10, intervalSec: 60 },
       spendingLimits: [],

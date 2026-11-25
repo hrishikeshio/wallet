@@ -51,21 +51,21 @@ const expectedPermissionVectors = {
       "0x0db995b819c86725590e3e5c7cfde61dd17f3aa1650447384d5d22edcc939e97"
   },
   generic: {
-    permissionId: "0x78195f76",
+    permissionId: "0x8ab806e2",
     // ScopedCallPolicy, TimestampPolicy, RateLimitPolicy, GasPolicy with the
-    // account's fee budget, DenySignaturePolicy, the WebAuthn signer, then
-    // SpendingLimitHook with the ETH limit.
+    // account's weekly fee allowance, DenySignaturePolicy, the WebAuthn
+    // signer, then SpendingLimitHook with the ETH limit.
     installHashes: [
-      "0xb7a4a1e1e119d2885de122e168b0822fa66a59be77e732bdad07cbe9a02e6d4c",
-      "0xd5c4f7597dacb9b6d26d355a4371036703b2aa7d3df2a7323a6e61c324bb6fc2",
-      "0x6abfb3dd0c0f2ff3bef16cfe620a90045f4f2ba2f15fce409573bc8b413a5bc1",
-      "0x4ce987bad0249dd091f2f7e70c1bad92427a39d0f88d534bdbb13be89d6b8bf6",
-      "0x299f7e693216c2df90b24ced88e1d84b0abcf2165bb057317bf880eb73a0c91b",
-      "0x7913198bec999949931c14beb6a4fb9fff55d9b604322f3c07d092381ac83874",
-      "0x97ee12ce8079a30bd8d88ba51719f60df90eba3368bdc871ec3de63da8bff2e4"
+      "0x5afa55c7b976c5030c78731507f0c1f7904634556f7cf31581cb004c907358b4",
+      "0xe7ac8de0a55d1ea01dcad41078fb89f23bf9c514017dedfc5e9d334a688e3a87",
+      "0xfed86e3dd4ffa57655f69dbf0b3d1fe753283112603e808cf8109d9d2931c7ec",
+      "0xd7a7343d7ee4c49d7b163540777cb5553b872e30b883034c2e241086163741a1",
+      "0x1e59a83cf9a2eb572c8a36d8e628a4068db4065c46a7f66b16ca22a8a0d583e4",
+      "0x00f0270d4702300e3f4c3267ac23a107d3119e740307468595fa6f4faca692c7",
+      "0xd6bca3a3ee1eea1e5c1a102438674a616d37a24cad558f4c978ae111b8c11afb"
     ],
     typedDataHash:
-      "0x6f62e9fc6773ddfdb3d0ed370b7a28e9204516ddcffe0516931a294e66ef2473"
+      "0x93d56a2deeeda9800b70b94a44ad2770f4372e781b6eb45afabf1eb5207def10"
   },
   management: {
     permissionId: "0x42979a97",
@@ -118,7 +118,7 @@ const createSession = (grantKind: WalletGrantKind) => {
     version: 1,
     ...(grantKind === "generic"
       ? {
-          feeLimit: { total: 10n ** 15n },
+          feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
           spendingLimits: [
             { allowance: 10n ** 16n, periodSec: 86_400, token: zeroAddress }
           ]

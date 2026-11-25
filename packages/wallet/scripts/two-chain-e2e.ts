@@ -230,7 +230,7 @@ const results = await Promise.all(
       calls: [createNativeTransferCallRule({ recipient })],
       chainId,
       // Room for a local chain's fees: GasPolicy charges each operation's most.
-      feeLimit: { total: 10n ** 18n },
+      feeLimit: { allowance: 10n ** 18n, periodSec: 604_800 },
       grantKind: "generic",
       rateLimit: { count: 1, intervalSec: 3_600 },
       spendingLimits: [],

@@ -86,6 +86,30 @@ contract AppPermissionErc7562Test is AppGrantFixture {
         _assertStateless(steps, granted);
     }
 
+    /// @dev A grant that pays its own fees each day: GasPolicy reads the operation's day from its
+    ///      signature and keeps the day and its total in associated storage, using no clock.
+    function testADailyFeeBudgetStaysInAssociatedStorage() public {
+        address[] memory limited = new address[](1);
+        limited[0] = address(token);
+        address daily = _deployAccount(
+            _grant(
+                APP_ID,
+                _callRules(2),
+                GrantOptions({rateLimit: true, sponsor: address(0), limited: limited, feePeriod: 1 days})
+            ),
+            3
+        );
+        PackedUserOperation memory op = _grantOp(daily, APP_ID, POLICIES, _transfer(50));
+        // Today's key: the day in nonce bytes 6 to 11, after the permission id.
+        op.nonce |= uint256(block.timestamp / 1 days) << 160;
+        op.signature = _sessionSignature(op, POLICIES);
+
+        Vm.DebugStep[] memory steps = _validation(op, daily);
+        vm.pauseGasMetering();
+        Erc7562Trace.Report memory report = _assertFollowsTheRules(steps, daily, address(gasPolicy), true);
+        assertGt(report.writes, 0);
+    }
+
     /// @dev The largest call rule the SDK admits, to its last slot, as ScopedCallPolicy stores it.
     function testTheLargestCallRuleIsStoredInAssociatedStorage() public {
         Vm.DebugStep[] memory steps = _traceInstall(fresh, _grant(APP_ID, _largeRule(MAXIMUM_PARAMETER_RULES)));

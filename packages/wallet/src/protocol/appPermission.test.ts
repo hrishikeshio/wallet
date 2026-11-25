@@ -33,7 +33,7 @@ const policyDescriptor = {
     }
   ],
   chainId: 8453,
-  feeLimit: { total: 10n ** 15n },
+  feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
   grantKind: "generic" as const,
   rateLimit: { count: 1, intervalSec: 3_600 },
   spendingLimits: [
@@ -51,7 +51,7 @@ const identity: SliceWalletAppPermissionIdentity = {
   permissionId: getWalletPermissionId(policyDescriptor, signerAddress),
   policy: {
     ...serializeWalletPolicyDescriptor(policyDescriptor),
-    feeLimit: { total: "1000000000000000" },
+    feeLimit: { allowance: "1000000000000000", periodSec: 604_800 },
     grantKind: "generic",
     spendingLimits: [
       { allowance: "10000000000000000", periodSec: 86_400, token: zeroAddress }

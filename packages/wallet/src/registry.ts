@@ -22,6 +22,7 @@ import type {
   SliceWalletCredentialListChallenge,
   SliceWalletRegistryChallenge,
   SliceWalletRegistryCredential,
+  SliceWalletRegistryCredentialLookup,
   SliceWalletRegistryOwnCredential
 } from "./types/registry"
 
@@ -194,7 +195,7 @@ export const createSliceWalletRegistryClient = ({
         method: "POST"
       })
       if (response.status === 404) return null
-      return readJson<SliceWalletRegistryCredential>(response)
+      return readJson<SliceWalletRegistryCredentialLookup>(response)
     },
     createCredentialAccountsChallenge: (chainId: number) =>
       readJson<SliceWalletCredentialAccountsChallenge>(

@@ -34,7 +34,7 @@ const sessionFor = (
       account,
       calls,
       chainId: base.id,
-      feeLimit: { total: 10n ** 15n },
+      feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
       grantKind: "generic",
       rateLimit: { count: 1, intervalSec: 60 },
       spendingLimits: [],

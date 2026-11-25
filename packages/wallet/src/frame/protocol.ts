@@ -256,12 +256,22 @@ export const parseSliceWalletPolicyDescriptor = (
   let feeLimit: WalletPolicyDescriptor["feeLimit"]
   if (input.feeLimit !== undefined) {
     const value = record(input.feeLimit, "Policy fee limit")
-    if ("sponsor" in value) {
-      assertKeys(value, ["sponsor"])
-      feeLimit = { sponsor: addressValue(value.sponsor, "Policy fee sponsor") }
+    const sponsor =
+      value.sponsor === undefined
+        ? undefined
+        : addressValue(value.sponsor, "Policy fee sponsor")
+    if ("allowance" in value) {
+      assertKeys(value, ["allowance", "periodSec"], ["sponsor"])
+      feeLimit = {
+        allowance: bigintValue(value.allowance, "Policy fee allowance"),
+        periodSec: integerValue(value.periodSec, "Policy fee period"),
+        ...(sponsor === undefined ? {} : { sponsor })
+      }
     } else {
-      assertKeys(value, ["total"])
-      feeLimit = { total: bigintValue(value.total, "Policy fee total") }
+      assertKeys(value, ["sponsor"])
+      if (sponsor === undefined)
+        throw new Error("Policy fee limit names no payer.")
+      feeLimit = { sponsor }
     }
   }
 

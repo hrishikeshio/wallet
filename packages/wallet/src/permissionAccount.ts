@@ -20,6 +20,7 @@ import {
   encodeKernelEnableSignature,
   encodeKernelPermissionSignature,
   getKernelEntryPointNonce,
+  getKernelPermissionFeeWindow,
   getKernelPermissionInstalls,
   getKernelPermissionKeyState,
   getKernelPermissionNonceKey,
@@ -222,8 +223,10 @@ export const createSliceWalletPermissionAccount = async (
     const nonce = await getKernelEntryPointNonce({
       account: address,
       client: parameters.client,
+      // The fee period the operation is charged to, which the key signs.
       key: getKernelPermissionNonceKey({
         enable: state.status !== "installed",
+        feeWindow: getKernelPermissionFeeWindow(permission),
         permissionId: permission.id
       })
     })

@@ -25,7 +25,6 @@ const now = 1_800_000_000
 const permissionRequest = createSliceWalletPermissionRequest(
   {
     expiry: now + 3_600,
-    feeLimit: { amount: 1_000_000_000_000_000n },
     rateLimit: { count: 2, intervalSec: 300 },
     rules: [
       nativeTransferPermission({ recipient }),
@@ -51,7 +50,7 @@ const grant: SliceWalletPermissionGrant = {
   chainId: 8453,
   createdAt: now,
   expiresAt: now + 3_600,
-  feeLimit: { amount: "0x38d7ea4c68000" },
+  feeLimit: { amount: "0x38d7ea4c68000", period: "week" },
   permissionId: "0x12345678",
   permissions: permissionRequest.permissions,
   rateLimit: { count: 2, intervalSec: 300 },
@@ -99,7 +98,6 @@ describe("published Slice permission SDK", () => {
   test("builds canonical wire permissions from domain values", () => {
     expect(permissionRequest).toEqual({
       expiry: now + 3_600,
-      feeLimit: { amount: "0x38d7ea4c68000" },
       permissions: [
         {
           data: { recipient, template: "native-transfer" },
@@ -171,13 +169,13 @@ describe("published Slice permission SDK", () => {
       createSliceWalletPermissionRequest(
         {
           expiry: now + 3_600,
-          feeLimit: { amount: 0n },
+          feeLimit: { sponsor: "0x1234" as Address },
           rules: [nativeTransferPermission({ recipient })],
           spendingLimits: [{ amount: "unlimited", token: "native" }]
         },
         now
       )
-    ).toThrow("Fee limit must be more than zero")
+    ).toThrow("Fee sponsor")
   })
 
   test("discovers support before using lifecycle methods", async () => {

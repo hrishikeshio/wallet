@@ -613,6 +613,7 @@ export const createSliceWalletProviderInternal = (
             parseSliceWalletGrantPermissions({
               account,
               chainId: runtime.chainId,
+              networkFees: await runtime.getNetworkFees(),
               now: Math.floor(Date.now() / 1_000),
               params: parsed.grantPermissions.params
             }),
@@ -856,6 +857,7 @@ export const createSliceWalletProviderInternal = (
         parseSliceWalletGrantPermissions({
           account,
           chainId: runtime.chainId,
+          networkFees: await runtime.getNetworkFees(),
           now: Math.floor(Date.now() / 1000),
           params
         }),

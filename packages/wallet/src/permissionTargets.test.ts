@@ -157,7 +157,10 @@ const descriptor = (
   ...window,
   // Only an app's grant carries spending and fee limits.
   ...(grantKind === "generic"
-    ? { feeLimit: { total: 10n ** 15n }, spendingLimits: [] }
+    ? {
+        feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
+        spendingLimits: []
+      }
     : {})
 })
 

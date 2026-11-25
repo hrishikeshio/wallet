@@ -3,6 +3,7 @@ import { getUserOperationHash } from "viem/account-abstraction"
 import { assertSliceWalletExecutionSafety } from "./executionSafety"
 import { decodeKernelCalls } from "./kernel/execution"
 import { sliceWalletEntryPoint } from "./protocol/constants"
+import { getKernelNonceFeeWindow } from "./protocol/kernel/nonce"
 import { assertWalletCallsMatchPolicy } from "./protocol/policy"
 import type { SliceWalletFrameSession } from "./protocol/types/frame"
 import type { WalletCall } from "./protocol/types/policy"
@@ -46,17 +47,32 @@ export const signSliceWalletScopedUserOperation = async ({
     decodeCalls(userOperation.callData),
     session.policy
   )
-  // GasPolicy refuses another paymaster, or none, at validation: an
-  // operation that can't be included is never signed.
+  // A sponsor-only grant's GasPolicy refuses another paymaster, or none, at
+  // validation: an operation that can't be included is never signed.
   const fee = session.policy.feeLimit
   if (
     fee !== undefined &&
-    "sponsor" in fee &&
+    !("allowance" in fee) &&
     (userOperation.paymaster === undefined ||
       !isAddressEqual(userOperation.paymaster, fee.sponsor))
   ) {
     throw new Error(
       "This permission's fees are paid by its sponsor's paymaster."
+    )
+  }
+  // GasPolicy charges an operation the account pays to the fee period its
+  // nonce names, and the key signs the nonce: only the current period, by
+  // this clock, is signed, so no app spends a later period's allowance with
+  // a signature it holds today.
+  if (
+    fee !== undefined &&
+    "allowance" in fee &&
+    userOperation.paymaster === undefined &&
+    getKernelNonceFeeWindow(userOperation.nonce) !==
+      BigInt(Math.floor(now / fee.periodSec))
+  ) {
+    throw new Error(
+      "This operation is charged to a fee period other than the current one."
     )
   }
   assertSliceWalletExecutionSafety({ chainId: session.chainId, userOperation })

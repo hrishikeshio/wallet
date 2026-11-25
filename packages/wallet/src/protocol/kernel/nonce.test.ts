@@ -34,6 +34,26 @@ describe("Kernel validation modes in a nonce", () => {
     })
   })
 
+  test("a fee period sits in the six bytes after the permission id, which Kernel doesn't read", () => {
+    const key = getKernelPermissionNonceKey({
+      feeWindow: 0xceaa_bbccddeen,
+      permissionId
+    })
+    expect(toHex(key << 64n, { size: 32 })).toBe(
+      "0x0002f2fd7058ceaabbccddee0000000000000000000000000000000000000000"
+    )
+    // The permission and the sequence read as before.
+    expect(decodeKernelNonce((key << 64n) | 3n)).toMatchObject({
+      customKey: 0n,
+      permissionId,
+      sequence: 3n,
+      validationMode: 0
+    })
+    expect(() =>
+      getKernelPermissionNonceKey({ feeWindow: 1n << 48n, permissionId })
+    ).toThrow("six bytes")
+  })
+
   test("with a replayable operation as well it is 0x4c", () => {
     expect(
       toHex(

@@ -19,6 +19,7 @@ import type { SliceWalletRequestPaymasterService } from "../types/bundler"
 
 export const createSliceWalletAccountBundler = ({
   account,
+  accountPaysFees = false,
   bundlerUrl,
   chain,
   client,
@@ -27,6 +28,12 @@ export const createSliceWalletAccountBundler = ({
   transportForUrl = http
 }: {
   account: SmartAccount
+  /**
+   * Whether the account pays the network fees an app's own paymaster doesn't:
+   * a grant whose fees allow it. The app's paymaster is then dropped where it
+   * fails, as Slice ID's is.
+   */
+  accountPaysFees?: boolean
   bundlerUrl: string
   chain: Chain
   client: Client<
@@ -72,13 +79,14 @@ export const createSliceWalletAccountBundler = ({
           userOperation
         })
   // Slice ID sponsors what it can and the account pays the rest
-  // (`withSliceIdSponsorship`); an app's own paymaster is used as named.
+  // (`withSliceIdSponsorship`); an app's own paymaster is used as named,
+  // unless the account pays what it doesn't.
   const sponsoredWherePossible = <Result>(
     run: (client: typeof bundler) => Promise<Result>
   ) =>
-    paymasterService?.url !== undefined
+    paymasterService?.url !== undefined && !accountPaysFees
       ? run(bundler)
-      : withSliceIdSponsorship(sliceIdPaymasterUrl, (url) =>
+      : withSliceIdSponsorship(paymasterUrl, (url) =>
           run(url === undefined ? unsponsored : bundler)
         )
   return bundler.extend(() => ({

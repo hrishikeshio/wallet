@@ -101,6 +101,9 @@ abstract contract AppGrantFixture is KernelV4Harness {
         address sponsor;
         /// @dev The tokens the hook limits to LIMIT each PERIOD; none installs no hook.
         address[] limited;
+        /// @dev An account-paid budget's period: zero for FEE_BUDGET over the grant's life, or
+        ///      FEE_BUDGET each period.
+        uint48 feePeriod;
     }
 
     WeightedValidator internal rootValidator;
@@ -161,7 +164,8 @@ abstract contract AppGrantFixture is KernelV4Harness {
     function _grant(bytes4 id, bytes memory callRules) internal view returns (KernelInstall[] memory) {
         address[] memory limited = new address[](1);
         limited[0] = address(token);
-        return _grant(id, callRules, GrantOptions({rateLimit: true, sponsor: address(0), limited: limited}));
+        return
+            _grant(id, callRules, GrantOptions({rateLimit: true, sponsor: address(0), limited: limited, feePeriod: 0}));
     }
 
     /// @dev The grant's modules in the SDK's order: its policies, its signer, then its hook.
@@ -183,8 +187,8 @@ abstract contract AppGrantFixture is KernelV4Harness {
             id,
             address(gasPolicy),
             options.sponsor == address(0)
-                ? abi.encode(FEE_BUDGET, false, address(0))
-                : abi.encode(type(uint128).max, true, options.sponsor)
+                ? abi.encode(FEE_BUDGET, false, address(0), options.feePeriod)
+                : abi.encode(type(uint128).max, true, options.sponsor, uint48(0))
         );
         installs[next++] = _policyInstall(id, address(denySignaturePolicy), "");
         installs[next++] = _signerInstall(id, address(webAuthnSigner), _webAuthnInstallData(SESSION_KEY));

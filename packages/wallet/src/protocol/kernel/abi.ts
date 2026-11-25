@@ -134,6 +134,14 @@ export const kernelRootAbi = [
   }
 ] as const
 
+/** GasPolicy's install configuration: (allowed, enforcePaymaster, allowedPaymaster, period). */
+export const gasPolicyConfigurationParameters = [
+  { name: "allowed", type: "uint128" },
+  { name: "enforcePaymaster", type: "bool" },
+  { name: "allowedPaymaster", type: "address" },
+  { name: "period", type: "uint48" }
+] as const
+
 export const kernelValidationInfoAbi = [
   {
     inputs: [{ name: "vId", type: "bytes21" }],

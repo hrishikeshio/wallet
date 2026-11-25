@@ -117,7 +117,7 @@ describe("the revocation the provider sends", () => {
       }
     ],
     chainId,
-    feeLimit: { total: 10n ** 15n },
+    feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
     grantKind: "generic",
     rateLimit: { count: 1, intervalSec: 3600 },
     spendingLimits: [],

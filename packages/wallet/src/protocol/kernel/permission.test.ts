@@ -3,7 +3,9 @@ import {
   type Address,
   decodeAbiParameters,
   decodeFunctionData,
-  toFunctionSelector
+  encodeAbiParameters,
+  toFunctionSelector,
+  zeroAddress
 } from "viem"
 import { decodeSliceWalletRootUserOperationCalls } from "../calls"
 import {
@@ -12,10 +14,11 @@ import {
 } from "../execution/utils/sliceCallPolicy"
 import { getSliceSmartAccountCalls } from "../execution/utils/sliceSmartAccountCalls"
 import type { SliceKernelPermissionData } from "../types/kernel"
-import { kernelAccountAbi } from "./abi"
+import { gasPolicyConfigurationParameters, kernelAccountAbi } from "./abi"
 import { kernelModuleType } from "./constants"
 import {
   encodeKernelPermissionUninstallCalls,
+  getKernelPermissionFeeWindow,
   getKernelPermissionInstalls,
   kernelExecuteUserOpSelector,
   unwrapKernelExecuteUserOp
@@ -94,6 +97,47 @@ describe("a permission's scoped execution hook", () => {
     expect(removed[0]?.moduleData).toBe(
       `${hookTarget}${"00".repeat(10)}` as `0x${string}`
     )
+  })
+})
+
+describe("a permission's fee period", () => {
+  test("is the period a refilling fee allowance charges, and zero for any other", () => {
+    const gas = (allowed: bigint, period: number) => ({
+      address: "0x5555555555555555555555555555555555555555" as Address,
+      data: encodeAbiParameters(gasPolicyConfigurationParameters, [
+        allowed,
+        false,
+        zeroAddress,
+        period
+      ]),
+      kind: "gas" as const
+    })
+    const weekly = {
+      policies: [...permission.policies, gas(10n ** 15n, 604_800)]
+    }
+    // 2,000,000,000 seconds is week 3306, into its seventh day.
+    expect(getKernelPermissionFeeWindow(weekly, 2_000_000_000)).toBe(3306n)
+    // Each week's first second starts the next.
+    expect(getKernelPermissionFeeWindow(weekly, 3307 * 604_800)).toBe(3307n)
+    // A budget for the grant's whole life, a previous GasPolicy's three
+    // words, or none: zero.
+    expect(
+      getKernelPermissionFeeWindow({ policies: [gas(10n ** 15n, 0)] })
+    ).toBe(0n)
+    expect(
+      getKernelPermissionFeeWindow({
+        policies: [
+          {
+            ...gas(0n, 0),
+            data: encodeAbiParameters(
+              [{ type: "uint128" }, { type: "bool" }, { type: "address" }],
+              [10n ** 15n, false, zeroAddress]
+            )
+          }
+        ]
+      })
+    ).toBe(0n)
+    expect(getKernelPermissionFeeWindow(permission)).toBe(0n)
   })
 })
 

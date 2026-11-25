@@ -90,6 +90,7 @@ export const getKernelPermissionNonceKey = ({
   customKey = 0n,
   enable = false,
   enableReplayable = false,
+  feeWindow = 0n,
   permissionId,
   replayable = false
 }: {
@@ -101,6 +102,13 @@ export const getKernelPermissionNonceKey = ({
    * The operation is still signed for its own chain unless `replayable`.
    */
   enableReplayable?: boolean
+  /**
+   * The fee period GasPolicy charges the operation to, in the six bytes
+   * after the permission id (`getKernelPermissionFeeWindow`): Kernel reads
+   * the id alone, so they key the operation's sequence, and the signer signs
+   * them with the rest of the nonce. Zero where the grant has none.
+   */
+  feeWindow?: bigint
   permissionId: Hex
   /** The permission's signer checks the chain-agnostic UserOperation hash. */
   replayable?: boolean
@@ -109,6 +117,9 @@ export const getKernelPermissionNonceKey = ({
   if (sizePermissionId(permissionId) !== 4) {
     throw new Error("Kernel permission id must be four bytes.")
   }
+  if (feeWindow < 0n || feeWindow >= 1n << 48n) {
+    throw new Error("Kernel fee window must fit in six bytes.")
+  }
   return toKernelNonceKey(
     concat([
       toHex(
@@ -116,11 +127,20 @@ export const getKernelPermissionNonceKey = ({
         { size: 1 }
       ),
       toHex(kernelValidationType.permission, { size: 1 }),
-      pad(permissionId, { dir: "right", size: 20 }),
+      permissionId,
+      toHex(feeWindow, { size: 6 }),
+      pad("0x", { size: 10 }),
       toHex(customKey, { size: 2 })
     ])
   )
 }
+
+/**
+ * The fee period a permission nonce names, in the six bytes after the
+ * permission id (`getKernelPermissionNonceKey`'s `feeWindow`).
+ */
+export const getKernelNonceFeeWindow = (nonce: bigint) =>
+  (nonce >> 160n) & ((1n << 48n) - 1n)
 
 const sizePermissionId = (value: Hex) => (value.length - 2) / 2
 

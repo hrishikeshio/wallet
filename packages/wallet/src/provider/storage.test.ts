@@ -61,7 +61,7 @@ const createGrant = (sessionPublicKey = publicKey) => {
       }
     ],
     chainId: 8453,
-    feeLimit: { total: 10n ** 15n },
+    feeLimit: { allowance: 10n ** 15n, periodSec: 604_800 },
     grantKind: "generic",
     rateLimit: { count: 1, intervalSec: 3600 },
     spendingLimits: [
@@ -279,7 +279,6 @@ describe("portable wallet provider storage", () => {
       params: [
         {
           expiry,
-          feeLimit: { amount: "0x38d7ea4c68000" },
           permissions: [currentPermission],
           rateLimit: { count: 1, intervalSec: 3600 },
           // A larger limit than the predecessor's.

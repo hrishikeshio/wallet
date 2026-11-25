@@ -2,7 +2,6 @@ import {
   type Address,
   getAddress,
   isAddress,
-  maxUint128,
   maxUint256,
   numberToHex
 } from "viem"
@@ -118,16 +117,9 @@ export const createSliceWalletPermissionRequest = (
     ...(feeLimit === undefined
       ? {}
       : {
-          feeLimit:
-            "sponsor" in feeLimit
-              ? { sponsor: normalizeAddress(feeLimit.sponsor, "Fee sponsor") }
-              : {
-                  amount: normalizeAmount(
-                    feeLimit.amount,
-                    "Fee limit",
-                    maxUint128
-                  )
-                }
+          feeLimit: {
+            sponsor: normalizeAddress(feeLimit.sponsor, "Fee sponsor")
+          }
         }),
     permissions: rules,
     ...(rateLimit === undefined ? {} : { rateLimit: { ...rateLimit } }),

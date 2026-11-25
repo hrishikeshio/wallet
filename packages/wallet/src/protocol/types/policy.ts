@@ -37,11 +37,27 @@ export type WalletPolicySpendingLimit = {
 }
 
 /**
- * Who pays a grant's network fees, as `GasPolicy` enforces it: a sponsor's
- * paymaster on every operation, or the account, up to `total` wei over the
- * grant's whole life. `GasPolicy` charges each operation's most it can cost.
+ * An account's setting for the network fees no paymaster pays: the most
+ * ETH, in wei, each app grant or Slice key may spend every `periodSec`
+ * seconds (a day or a week); `"0"` lets none spend any. An account that
+ * never set it has the chain's allowance a week
+ * (`appPermissions.defaultFeeLimitWei`), where its setting reads null.
  */
-export type WalletPolicyFeeLimit = { sponsor: Address } | { total: bigint }
+export type SliceWalletNetworkFeeSetting = {
+  allowance: string
+  periodSec: number
+}
+
+/**
+ * Who pays a grant's network fees, as `GasPolicy` enforces it: `sponsor`
+ * alone, that paymaster on every operation; with `allowance`, the account
+ * pays what no paymaster does, up to `allowance` wei each `periodSec` (a day
+ * or a week), and `sponsor` names the app's paymaster, which pays first.
+ * `GasPolicy` charges each operation the account pays its most it can cost.
+ */
+export type WalletPolicyFeeLimit =
+  | { sponsor: Address }
+  | { allowance: bigint; periodSec: number; sponsor?: Address }
 
 export type WalletPolicyDescriptor = {
   account: Address
@@ -79,7 +95,9 @@ export type SerializedWalletPolicyDescriptor = Omit<
   WalletPolicyDescriptor,
   "calls" | "feeLimit" | "spendingLimits"
 > & {
-  feeLimit?: { sponsor: Address } | { total: string }
+  feeLimit?:
+    | { sponsor: Address }
+    | { allowance: string; periodSec: number; sponsor?: Address }
   spendingLimits?: {
     allowance: string
     periodSec: number

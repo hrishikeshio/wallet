@@ -13,7 +13,11 @@ import type {
   SliceKernelInstall,
   SliceKernelPermissionData
 } from "../types/kernel"
-import { kernelAccountAbi, kernelInstallAbiParameter } from "./abi"
+import {
+  gasPolicyConfigurationParameters,
+  kernelAccountAbi,
+  kernelInstallAbiParameter
+} from "./abi"
 import { kernelModuleType, kernelValidationType } from "./constants"
 
 const kernelExecuteSelector = "0xe9ae5c53" as const
@@ -119,6 +123,29 @@ export const getKernelPermissionInstalls = (
       ? []
       : [toPermissionHookInstall(permission.id, permission.hook)])
   ]
+}
+
+/**
+ * The fee period an operation of the permission is charged to, which its
+ * nonce key names (`getKernelPermissionNonceKey`'s `feeWindow`): where its
+ * GasPolicy allowance refills each period, `nowSec / period`; zero for one
+ * that never refills, or a permission without one. GasPolicy holds the
+ * operation to that period, so one that lands in the next is refused and
+ * sent again with that period's key.
+ */
+export const getKernelPermissionFeeWindow = (
+  permission: Pick<SliceKernelPermissionData, "policies">,
+  nowSec = Math.floor(Date.now() / 1_000)
+) => {
+  const gas = permission.policies.find(({ kind }) => kind === "gas")
+  // A budget for the permission's whole life is three words; one that
+  // refills names its period in a fourth.
+  if (gas === undefined || size(gas.data) !== 128) return 0n
+  const [, , , period] = decodeAbiParameters(
+    gasPolicyConfigurationParameters,
+    gas.data
+  )
+  return period === 0 ? 0n : BigInt(Math.floor(nowSec / period))
 }
 
 export const encodeKernelPermissionSignature = ({

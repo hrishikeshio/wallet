@@ -214,12 +214,15 @@ export type SliceWalletSpendingLimit = {
 )
 
 /**
- * Who pays the grant's network fees: a sponsor's paymaster on every
- * operation (the account never pays), or the account, up to `amount` wei
- * over the grant's whole life. Without one, the account pays up to one
- * operation at the network's ceiling.
+ * Who pays a grant's network fees: `sponsor` alone, that paymaster on every
+ * operation (the account never pays); with `amount`, the account pays what no
+ * paymaster does, up to `amount` wei each `period`, and `sponsor` names the
+ * app's paymaster, which pays first. The account's Slice ID setting decides
+ * which: an app only names its paymaster.
  */
-export type SliceWalletFeeLimit = { sponsor: Address } | { amount: Hex }
+export type SliceWalletFeeLimit =
+  | { sponsor: Address }
+  | { amount: Hex; period: SliceWalletSpendingLimitPeriod; sponsor?: Address }
 
 /**
  * A grant's limit on its UserOperations, as ZeroDev's `RateLimitPolicy`
@@ -251,7 +254,8 @@ export type SliceWalletGenericRateLimit = {
 
 export type SliceWalletGrantPermissionsRequest = {
   expiry: number
-  feeLimit?: SliceWalletFeeLimit
+  /** The app's paymaster, where it pays the grant's network fees. */
+  feeLimit?: { sponsor: Address }
   permissions: readonly SliceWalletGenericPermission[]
   rateLimit?: SliceWalletGenericRateLimit
   /** One for each token the permissions name, and none for another. */
@@ -260,7 +264,8 @@ export type SliceWalletGrantPermissionsRequest = {
 
 export type SliceWalletPermissionRequestInput = {
   expiry: number
-  feeLimit?: { sponsor: Address } | { amount: bigint }
+  /** The app's paymaster, where it pays the grant's network fees. */
+  feeLimit?: { sponsor: Address }
   /** How many operations the grant runs in total, and when each can. */
   rateLimit?: SliceWalletGenericRateLimit
   rules: readonly SliceWalletGenericPermission[]
@@ -275,7 +280,7 @@ export type SliceWalletPermissionGrant = {
   chainId: number
   createdAt: number
   expiresAt: number
-  /** The grant's fees, the default included when the app named none. */
+  /** Who pays the grant's network fees, as the account's setting decided. */
   feeLimit: SliceWalletFeeLimit
   permissionId: Hex
   permissions: readonly SliceWalletGenericPermission[]

@@ -22,6 +22,7 @@ contract AppPermissionKernelTest is AppGrantFixture {
     bytes4 private constant APP_ID = 0xa9910001;
     bytes4 private constant RATED_ID = 0xa9910002;
     bytes4 private constant SPONSORED_ID = 0xa9910003;
+    bytes4 private constant DAILY_ID = 0xa9910004;
     /// @dev ScopedCallPolicy, TimestampPolicy, GasPolicy and DenySignaturePolicy, and
     ///      RateLimitPolicy where the app asked for it.
     uint256 private constant POLICIES = 4;
@@ -34,6 +35,8 @@ contract AppPermissionKernelTest is AppGrantFixture {
     SponsorPaymaster private otherPaymaster;
     address private account;
     address private rated;
+    /// @dev An account whose grant pays its own fees up to FEE_BUDGET a day.
+    address private daily;
 
     function setUp() public {
         _deployAppGrantModules();
@@ -45,10 +48,13 @@ contract AppPermissionKernelTest is AppGrantFixture {
 
         address[] memory limited = new address[](1);
         limited[0] = address(token);
-        KernelInstall[] memory app =
-            _grant(APP_ID, _rules(), GrantOptions({rateLimit: false, sponsor: address(0), limited: limited}));
+        KernelInstall[] memory app = _grant(
+            APP_ID, _rules(), GrantOptions({rateLimit: false, sponsor: address(0), limited: limited, feePeriod: 0})
+        );
         KernelInstall[] memory sponsored = _grant(
-            SPONSORED_ID, _callRules(1), GrantOptions({rateLimit: false, sponsor: address(sponsor), limited: limited})
+            SPONSORED_ID,
+            _callRules(1),
+            GrantOptions({rateLimit: false, sponsor: address(sponsor), limited: limited, feePeriod: 0})
         );
         KernelInstall[] memory grants = new KernelInstall[](app.length + sponsored.length);
         for (uint256 i = 0; i < app.length; i++) {
@@ -61,6 +67,15 @@ contract AppPermissionKernelTest is AppGrantFixture {
         free.mint(account, 1_000_000);
         vm.deal(account, 1 ether);
         rated = _deployAccount(_grant(RATED_ID, _callRules(1)), 1);
+        daily = _deployAccount(
+            _grant(
+                DAILY_ID,
+                _callRules(1),
+                GrantOptions({rateLimit: false, sponsor: address(0), limited: new address[](0), feePeriod: 1 days})
+            ),
+            2
+        );
+        vm.deal(daily, 1 ether);
         _passValidAfter();
     }
 
@@ -116,6 +131,37 @@ contract AppPermissionKernelTest is AppGrantFixture {
         vm.prank(other);
         TestPermit2(PERMIT2).transferFrom(account, other, 50, address(token));
         assertEq(token.balanceOf(other), 50);
+    }
+
+    /// @dev Each operation names its day in GasPolicy's own signature, which Kernel passes the policy,
+    ///      and EntryPoint takes it only within that day: a day's budget is spent, the next is whole.
+    /// @dev The operation's nonce names its day, after the permission id, which Kernel reads alone:
+    ///      the session key signs it with the rest of the operation, so no one can charge a signed
+    ///      operation to another day. Each day runs from its first second.
+    function testADailyFeeBudgetRefillsAndBindsEachOperationToItsDay() public {
+        uint48 today = uint48(block.timestamp / 1 days);
+        // At most 0.0031 ETH each: three fit in a day's 0.01 ETH.
+        for (uint256 i = 0; i < 3; i++) {
+            _submit(_dailyOp(today));
+        }
+        assertEq(token.balanceOf(RECIPIENT), 30);
+        // Signed today and refused while today's budget is spent.
+        PackedUserOperation memory stale = _dailyOp(today);
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(stale);
+        // Tomorrow is refused until it starts, then has its whole budget from its first second.
+        PackedUserOperation memory op = _dailyOp(today + 1);
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA22 expired or not due"));
+        _submit(op);
+        vm.warp(uint256(today + 1) * 1 days);
+        // Today's operation, moved to tomorrow, no longer carries the key's signature.
+        stale.nonce = _dailyNonce(today + 1);
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+        _submit(stale);
+        for (uint256 i = 0; i < 3; i++) {
+            _submit(_dailyOp(today + 1));
+        }
+        assertEq(token.balanceOf(RECIPIENT), 60);
     }
 
     function testAnUnlistedCallIsRejected() public {
@@ -287,6 +333,22 @@ contract AppPermissionKernelTest is AppGrantFixture {
 
     function _appOp(bytes memory callData) private view returns (PackedUserOperation memory) {
         return _grantOp(account, APP_ID, POLICIES, callData);
+    }
+
+    /// @dev The daily grant's next nonce on `day`'s key: the day in bytes 6 to 11, after the
+    ///      permission id.
+    function _dailyNonce(uint48 day) private view returns (uint256) {
+        uint192 key = uint192((_permissionNonce(DAILY_ID, 0, false) | uint256(day) << 160) >> 64);
+        return ENTRY_POINT.getNonce(daily, key);
+    }
+
+    /// @dev The daily grant's transfer of 10 at 1 gwei, 3.1M gas at most, on `day`.
+    function _dailyOp(uint48 day) private view returns (PackedUserOperation memory op) {
+        op = _op(daily, _dailyNonce(day), "", _transfer(10));
+        op.accountGasLimits = bytes32(uint256(2_000_000) << 128 | 1_000_000);
+        op.preVerificationGas = 100_000;
+        op = _withFees(op, 1 gwei, 1 gwei);
+        op.signature = _sessionSignature(op, POLICIES);
     }
 
     function _ratedOp(bytes memory callData) private view returns (PackedUserOperation memory) {
