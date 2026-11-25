@@ -13,6 +13,7 @@ import {
   type UserOperation
 } from "viem/account-abstraction"
 import { anvil, base } from "viem/chains"
+import { getSliceWalletPaymasterUrl } from "../../protocol/chains"
 import {
   type SliceBundlerRetryReason,
   sliceBundlerRetryDataCode,
@@ -270,6 +271,16 @@ describe("createSliceKernelPasskeyTransport", () => {
   })
 
   it("sends to the passkey what the account can't fund, and what Slice's co-signer refuses past the key's limits", async () => {
+    // Slice ID's paymaster refuses this one operation, naming no pause, so
+    // the transport prepares it again for the account to pay.
+    const refusedBySliceId = new RpcRequestError({
+      body: { id: 1, jsonrpc: "2.0", method: "pm_getPaymasterStubData" },
+      error: {
+        code: -32000,
+        message: "No Slice ID paymaster sponsors this operation"
+      },
+      url: getSliceWalletPaymasterUrl(base.id) ?? ""
+    })
     const failPreparation = async (failure: Error, sponsored: boolean) =>
       (await createSliceKernelPasskeyTransport({
         account: signingAccount,
@@ -280,9 +291,15 @@ describe("createSliceKernelPasskeyTransport", () => {
           getPaymasterStubData: mock(async () => paymasterStubData)
         }),
         createBundlerClient: () => ({
-          prepareUserOperation: mock(async () => {
-            throw failure
-          }),
+          prepareUserOperation: mock(
+            async (parameters: {
+              paymaster?: SliceKernelPasskeyPaymasterClient
+            }) => {
+              if (!sponsored && parameters.paymaster !== undefined)
+                throw refusedBySliceId
+              throw failure
+            }
+          ),
           sendPreparedUserOperation: mock(
             async (): Promise<Hex> => userOperationHash
           ),
@@ -304,7 +321,7 @@ describe("createSliceKernelPasskeyTransport", () => {
       cause: new Error("AA21 didn't pay prefund")
     })
 
-    // No paymaster: the account pays.
+    // Slice ID's paymaster doesn't sponsor it: the account pays.
     const accountPays = await failPreparation(unfunded, false)
     expect(accountPays.fallbackReason).toBe("unfunded")
     expect(accountPays.wasBroadcast).toBe(false)
