@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { getSliceServiceOrigin } from "@slicekit/wallet/service-origins"
 import { type Address, type Hex, zeroAddress } from "viem"
 import {
   createSliceCheckoutPolicyDescriptor,
@@ -67,7 +68,10 @@ describe("Slice checkout execution client", () => {
     const client = createSliceWalletCheckoutExecutionClient({
       fetch: async (input) => {
         requestUrl = input.toString()
-        return Response.json({ coSignerAddress: coSigner })
+        return Response.json({
+          coSignerAddress: coSigner,
+          walletsPreview: true
+        })
       }
     })
 
@@ -313,6 +317,20 @@ describe("Slice checkout execution client", () => {
 })
 
 describe("Slice management execution client", () => {
+  it("recognizes only the API's explicit private-preview hint", async () => {
+    for (const walletsPreview of [true, false, undefined, "true"]) {
+      const client = createSliceWalletManagementExecutionClient({
+        fetch: async () =>
+          Response.json({ coSignerAddress: coSigner, walletsPreview })
+      })
+      await expect(client.getConfiguration(8453)).resolves.toEqual(
+        walletsPreview === true
+          ? { coSignerAddress: coSigner, walletsPreview: true }
+          : { coSignerAddress: coSigner }
+      )
+    }
+  })
+
   it("forwards only the root-authorized account-wide P-256 grant", async () => {
     const managementPolicy = createSliceStoreManagementPolicyDescriptor({
       account,
@@ -350,23 +368,38 @@ describe("Slice management execution client", () => {
     } satisfies SliceWalletPermissionAuthorization
     let requestBody = ""
     let answeredCoSigner: Address = coSigner
+    const requests: [string, RequestCredentials | undefined][] = []
+    const fetchGrant = async (...[input, init]: Parameters<typeof fetch>) => {
+      requests.push([String(input), init?.credentials])
+      requestBody = String(init?.body ?? "")
+      return Response.json({
+        coSignerAddress: answeredCoSigner,
+        walletPermissionId: "management-1",
+        expiresAt: new Date(managementPolicy.validUntil * 1_000).toISOString(),
+        permissionId: managementPermissionId,
+        previousSessions: [],
+        requiresFinalization: false,
+        signerAddress: signer
+      })
+    }
     const client = createSliceWalletManagementExecutionClient({
-      fetch: async (_input, init) => {
-        requestBody = String(init?.body ?? "")
-        return Response.json({
-          coSignerAddress: answeredCoSigner,
-          walletPermissionId: "management-1",
-          expiresAt: new Date(
-            managementPolicy.validUntil * 1_000
-          ).toISOString(),
-          permissionId: managementPermissionId,
-          previousSessions: [],
-          requiresFinalization: false,
-          signerAddress: signer
-        })
-      }
+      fetch: fetchGrant
     })
     await client.registerAuthorization(managementAuthorization)
+    await client.registerAuthorization(
+      managementAuthorization,
+      "slice-id-preview"
+    )
+    expect(requests).toEqual([
+      [
+        `${getSliceServiceOrigin("api")}/v1/wallet-permissions/execution/p256/grant`,
+        undefined
+      ],
+      [
+        `${getSliceServiceOrigin("id")}/v1/api/wallet-permissions/execution/p256/grant`,
+        "include"
+      ]
+    ])
     const body = JSON.parse(requestBody) as {
       accountIndex: number
       coSignerAddress: Address
@@ -379,6 +412,7 @@ describe("Slice management execution client", () => {
     }
     expect(body).toMatchObject({
       accountIndex: 2,
+      appOrigin: managementAuthorization.appOrigin,
       // The key's co-signer, which Slice records and echoes.
       coSignerAddress: coSigner,
       grantKind: "management",

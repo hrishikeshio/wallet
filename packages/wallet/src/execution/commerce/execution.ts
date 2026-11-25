@@ -176,22 +176,30 @@ const stringifyUserOperation = (value: object) =>
 /** Slice's co-signer on a chain, which a checkout or store-management key names. */
 const readCoSignerConfiguration = async (
   fetchImpl: SliceUserOperationPolicyFetch,
-  chainId: number
+  chainId: number,
+  grantKind: "checkout" | "management"
 ) => {
   const url = sliceApiV1Endpoint(
     "/wallet-permissions/execution/p256/configuration"
   )
   url.searchParams.set("chainId", String(chainId))
-  const configuration = await readJson<{ coSignerAddress: Address }>(
-    await fetchImpl(url)
-  )
+  const configuration = await readJson<{
+    coSignerAddress: Address
+    walletsPreview?: boolean
+  }>(await fetchImpl(url))
   if (
     !isAddress(configuration.coSignerAddress) ||
     isAddressEqual(configuration.coSignerAddress, zeroAddress)
   ) {
     throw new Error("Slice execution configuration is invalid.")
   }
-  return { coSignerAddress: configuration.coSignerAddress }
+  return {
+    coSignerAddress: configuration.coSignerAddress,
+    ...(grantKind === "management" &&
+      configuration.walletsPreview === true && {
+        walletsPreview: true as const
+      })
+  }
 }
 
 export const createSliceWalletCheckoutExecutionClient = ({
@@ -347,7 +355,7 @@ export const createSliceWalletCheckoutExecutionClient = ({
         )
       ),
     getConfiguration: (chainId) =>
-      readCoSignerConfiguration(fetchImpl, chainId),
+      readCoSignerConfiguration(fetchImpl, chainId, "checkout"),
     createGrantChallenge: async (appOrigin) => {
       const body = await readJson<{ nonce: string; expiresAt: string }>(
         await fetchImpl(endpoint("/wallet-permissions/nonce"), {
@@ -530,7 +538,8 @@ export const createSliceWalletManagementExecutionClient = ({
       validUntil: body.validUntil
     }
   },
-  getConfiguration: (chainId) => readCoSignerConfiguration(fetchImpl, chainId),
+  getConfiguration: (chainId) =>
+    readCoSignerConfiguration(fetchImpl, chainId, "management"),
   createSessionChallenge: async (walletPermissionId) =>
     parseSessionChallenge(
       await readJson<{ challenge: string; expiresAt: number }>(
@@ -588,14 +597,21 @@ export const createSliceWalletManagementExecutionClient = ({
         }
       )
     ),
-  registerAuthorization: async (authorization) => {
+  registerAuthorization: async (authorization, transport) => {
     const { coSignerAddress, executionGrant, session } =
       assertManagementAuthorization(authorization)
+    const registerThroughSliceId = transport === "slice-id-preview"
     const registration =
       await readJson<SliceWalletManagementExecutionGrantRegistration>(
         await fetchImpl(
-          sliceApiV1Endpoint("/wallet-permissions/execution/p256/grant"),
+          registerThroughSliceId
+            ? new URL(
+                "/v1/api/wallet-permissions/execution/p256/grant",
+                getSliceServiceOrigin("id")
+              )
+            : sliceApiV1Endpoint("/wallet-permissions/execution/p256/grant"),
           {
+            ...(registerThroughSliceId ? { credentials: "include" } : {}),
             body: JSON.stringify({
               accountAddress: session.account,
               accountIndex: authorization.accountIndex,

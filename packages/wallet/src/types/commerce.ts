@@ -114,10 +114,13 @@ export type SliceWalletManagementExecutionClient =
     ) => Promise<{
       previousSessions: readonly SliceWalletExecutionSessionDescriptor[]
     }>
-    /** Slice's co-signer on a chain, which a new key names. */
-    getConfiguration: (chainId: number) => Promise<{ coSignerAddress: Address }>
+    /** Slice's co-signer on a chain and whether wallets are in private preview. */
+    getConfiguration: (
+      chainId: number
+    ) => Promise<{ coSignerAddress: Address; walletsPreview?: true }>
     registerAuthorization: (
-      authorization: SliceWalletPermissionAuthorization
+      authorization: SliceWalletPermissionAuthorization,
+      transport?: "slice-id-preview"
     ) => Promise<SliceWalletManagementExecutionGrantRegistration>
     revokeWalletPermission: (
       proof: SliceWalletReplacementFinalization
