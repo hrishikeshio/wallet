@@ -1,5 +1,6 @@
 import {
   type Address,
+  encodeErrorResult,
   getAddress,
   type Hex,
   isAddress,
@@ -11,6 +12,7 @@ import { getSliceWalletUserOperationDeclaredGasCeiling } from "./executionSafety
 import { decodeSliceWalletRootUserOperationCalls } from "./protocol/calls"
 import { sliceWalletEntryPoint } from "./protocol/constants"
 import type { SliceWalletProtocolValue } from "./protocol/index"
+import { SliceWalletPrefundError } from "./protocol/prefundError"
 import { isSliceWalletUserOperationSponsored } from "./protocol/sponsorship"
 import { collectSliceWalletSimulationAssetChanges } from "./simulationAssets"
 import {
@@ -56,6 +58,13 @@ type SnapshotPlan = ReturnType<typeof getSliceWalletSimulationSnapshotPlan>
 const maximumOptionalSnapshotReads = 64
 const maximumAllowanceSnapshotReads = 32
 const simulationRpcTimeoutMs = 15_000
+
+// EntryPoint's top-level refusal of the one operation in this handleOps call.
+const senderPrefundRevert = encodeErrorResult({
+  abi: sliceWalletEntryPoint.abi,
+  errorName: "FailedOp",
+  args: [0n, "AA21 didn't pay prefund"]
+})
 
 const record = (
   value: SliceWalletProtocolValue,
@@ -381,6 +390,12 @@ const runSimulation = async ({
         isHex(result.returnData, { strict: true })
           ? result.returnData
           : null
+      if (
+        !isSliceWalletUserOperationSponsored(userOperation) &&
+        returnData?.toLowerCase() === senderPrefundRevert
+      ) {
+        throw new SliceWalletPrefundError()
+      }
       if (
         (returnData === null || returnData === "0x") &&
         totalGasUsed >= transaction.executionGas + transaction.intrinsicGas

@@ -112,9 +112,11 @@ describe("account bundler sponsorship", () => {
   const appPaymaster = "https://shop.example/api/paymaster"
   const operationHash = `0x${"11".repeat(32)}` as Hex
   const setup = async ({
+    bundlerError,
     paused = false,
     sliceIdPaymaster: paymasterUrl = sliceIdPaymaster
   }: {
+    bundlerError?: { code: number; message: string }
     paused?: boolean
     sliceIdPaymaster?: string
   } = {}) => {
@@ -153,7 +155,9 @@ describe("account bundler sponsorship", () => {
         return Response.json({
           id: body.id,
           jsonrpc: "2.0",
-          result: operationHash
+          ...(bundlerError
+            ? { error: bundlerError }
+            : { result: operationHash })
         })
       },
       { preconnect: () => {} }
@@ -229,6 +233,26 @@ describe("account bundler sponsorship", () => {
     })
     expect(prepared.paymaster).toBeUndefined()
     expect(paymasterCalls).toEqual([sliceIdPaymaster, sliceIdPaymaster])
+  })
+
+  it("names the currency and chain when the account can't pay an unsponsored fee", async () => {
+    const { bundlerFor, sent } = await setup({
+      bundlerError: {
+        code: -32000,
+        message:
+          "precheck failed: sender balance and deposit together is 1 but must be at least 120 to pay for this operation"
+      }
+    })
+    await expect(
+      bundlerFor().sendUserOperation({
+        calls: [{ to: zeroAddress, value: 0n }],
+        ...gas
+      })
+    ).rejects.toThrow(
+      "Your Slice ID account needs more ETH on Base to cover the network fee."
+    )
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.paymaster).toBeUndefined()
   })
 
   it("stops asking while Slice ID's paymaster says it sponsors nothing on the chain for now", async () => {

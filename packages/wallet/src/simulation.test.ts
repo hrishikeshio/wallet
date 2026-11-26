@@ -4,6 +4,7 @@ import {
   concat,
   decodeFunctionData,
   encodeAbiParameters,
+  encodeErrorResult,
   encodeFunctionData,
   encodeFunctionResult,
   erc20Abi,
@@ -31,6 +32,7 @@ import {
   kernelModuleType,
   kernelPermissionExecuteSelector
 } from "./protocol/kernel"
+import { SliceWalletPrefundError } from "./protocol/prefundError"
 import {
   getSliceWalletSimulationSignature,
   isSliceWalletSimulationSignature,
@@ -1264,43 +1266,75 @@ describe("exact wallet call simulation", () => {
     )
   })
 
-  it("rejects a reverting exact call", async () => {
-    const fetchImpl = Object.assign(
-      mock(async (_input: RequestInfo | URL, init?: RequestInit) => {
-        const body = JSON.parse(String(init?.body)) as SimulationRequest
-        if (body.method === "eth_getBlockByNumber") {
-          return headBlockResponse(9n)
-        }
-        return Response.json({
-          id: 1,
-          jsonrpc: "2.0",
-          result: [
-            {
-              calls: [
-                {
-                  gasUsed: "0x20",
-                  logs: [],
-                  returnData: "0xdeadbeef",
-                  status: "0x0"
-                }
-              ],
-              number: "0xa"
-            }
-          ]
-        })
-      }),
-      { preconnect: fetch.preconnect }
-    )
+  it("identifies the unsigned operation's EntryPoint prefund failure and keeps other simulation reverts intact", async () => {
+    const failedOp = (index: bigint) =>
+      encodeErrorResult({
+        abi: sliceWalletEntryPoint.abi,
+        errorName: "FailedOp",
+        args: [index, "AA21 didn't pay prefund"]
+      })
+    const simulateRevert = (returnData: Hex, paymaster?: Address) => {
+      const fetchImpl = Object.assign(
+        mock(async (_input: RequestInfo | URL, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body)) as SimulationRequest
+          if (body.method === "eth_getBlockByNumber") {
+            return headBlockResponse(9n)
+          }
+          return Response.json({
+            id: 1,
+            jsonrpc: "2.0",
+            result: [
+              {
+                calls: [
+                  {
+                    gasUsed: "0x20",
+                    logs: [],
+                    returnData,
+                    status: "0x0"
+                  }
+                ],
+                number: "0xa"
+              }
+            ]
+          })
+        }),
+        { preconnect: fetch.preconnect }
+      )
 
-    await expect(
-      simulateSliceWalletRootUserOperation({
+      return simulateSliceWalletRootUserOperation({
         fetch: fetchImpl,
         rpcUrl: "https://id.slice.so/v1/rpc/8453",
-        userOperation: { ...userOperation, factory, factoryData: "0x5678" }
+        userOperation: {
+          ...userOperation,
+          ...(paymaster === undefined
+            ? {}
+            : {
+                paymaster,
+                paymasterData: "0x",
+                paymasterPostOpGasLimit: 0n,
+                paymasterVerificationGasLimit: 1n
+              })
+        }
       })
-    ).rejects.toThrow(
-      "Exact wallet call simulation reverted during the wallet operation (0xdeadbeef)."
+    }
+    await expect(simulateRevert(failedOp(0n))).rejects.toBeInstanceOf(
+      SliceWalletPrefundError
     )
+    const nested = encodeErrorResult({
+      abi: sliceWalletEntryPoint.abi,
+      errorName: "FailedOpWithRevert",
+      args: [0n, "AA23 reverted", failedOp(0n)]
+    })
+    for (const [data, sponsor] of [
+      ["0xdeadbeef", undefined],
+      [nested, undefined],
+      [failedOp(1n), undefined],
+      [failedOp(0n), spender]
+    ] as const) {
+      await expect(simulateRevert(data, sponsor)).rejects.toThrow(
+        `Exact wallet call simulation reverted during the wallet operation (${data.slice(0, 130)}).`
+      )
+    }
   })
 
   it("maps provider and network failures to actionable messages", async () => {

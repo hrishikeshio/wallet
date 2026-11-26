@@ -12,9 +12,11 @@ import {
   type SmartAccount,
   type UserOperation
 } from "viem/account-abstraction"
+import { getSliceBundlerAdmissionRejectionReason } from "../execution/utils/bundlerRejection"
 import { normalizeSliceWalletUserOperation } from "../protocol/execution/utils/normalizeUserOperation"
 import { withSliceIdSponsorship } from "../protocol/execution/utils/sliceIdSponsorship"
 import { createSliceWalletUserOperationFees } from "../protocol/execution/utils/userOperationFees"
+import { SliceWalletPrefundError } from "../protocol/prefundError"
 import type { SliceWalletRequestPaymasterService } from "../types/bundler"
 
 export const createSliceWalletAccountBundler = ({
@@ -86,9 +88,16 @@ export const createSliceWalletAccountBundler = ({
   ) =>
     paymasterService?.url !== undefined && !accountPaysFees
       ? run(bundler)
-      : withSliceIdSponsorship(paymasterUrl, (url) =>
-          run(url === undefined ? unsponsored : bundler)
-        )
+      : withSliceIdSponsorship(paymasterUrl, async (url) => {
+          if (url !== undefined) return run(bundler)
+          try {
+            return await run(unsponsored)
+          } catch (error) {
+            if (getSliceBundlerAdmissionRejectionReason(error) !== "unfunded")
+              throw error
+            throw new SliceWalletPrefundError(chain, { cause: error })
+          }
+        })
   return bundler.extend(() => ({
     prepareUserOperation: async (
       parameters: Parameters<typeof bundler.prepareUserOperation>[0]

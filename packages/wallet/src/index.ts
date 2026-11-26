@@ -48,6 +48,7 @@ export {
   withSliceIdSponsorship
 } from "./protocol/execution/utils/sliceIdSponsorship"
 export { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
+export { SliceWalletPrefundError } from "./protocol/prefundError"
 export * from "./recovery"
 export * from "./recoveryCode"
 export * from "./recoveryCollection"
