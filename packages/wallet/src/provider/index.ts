@@ -1,5 +1,6 @@
 export { isWalletAppBrowser } from "../walletBrowser"
 export { createSliceWalletAccountBundler } from "./accountBundler"
+export { getSliceWalletBundlerUrl } from "./canonicalConfig"
 export * from "./canonicalProvider"
 export { createSliceWalletConsentProvider } from "./consentProvider"
 export { createSliceWalletProviderForEnvironment } from "./environment"

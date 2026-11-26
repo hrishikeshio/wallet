@@ -49,6 +49,34 @@ const normalizeTransportUrl = (value: string, label: string) => {
   return url.href
 }
 
+/** The wallet's bundler for a chain, including the registry in a local Slice build. */
+export const getSliceWalletBundlerUrl = (
+  chainId: number,
+  override?: string
+) => {
+  const manifest = getSliceWalletChainManifest(chainId)
+  if (chainId !== anvil.id)
+    return override === undefined
+      ? manifest.defaultTransports.bundlerUrl
+      : normalizeTransportUrl(override, "Bundler URL")
+
+  // Only a source build against Slice's local services may send on Anvil.
+  if (!isLoopbackOrigin(getSliceServiceOrigin("id")))
+    throw invalidProviderRequest(
+      "The Anvil Slice Wallet chain runs only against Slice's local services."
+    )
+  const url = normalizeTransportUrl(
+    override ??
+      `${getSliceServiceOrigin("registry")}/v1/wallet-rpc/${anvil.id}/bundler`,
+    "Bundler URL"
+  )
+  if (!isLoopbackOrigin(new URL(url).origin))
+    throw invalidProviderRequest(
+      "The Anvil Slice Wallet chain requires loopback transports."
+    )
+  return url
+}
+
 export const resolveCanonicalSliceWalletConfig = (
   parameters: SliceWalletParameters = {}
 ): SliceWalletProviderConfig => {
@@ -146,31 +174,15 @@ export const resolveCanonicalSliceWalletConfig = (
         "Transport overrides may contain only rpcUrl and bundlerUrl."
       )
     }
+    const bundlerUrl = getSliceWalletBundlerUrl(chainId, overrides.bundlerUrl)
     if (chainId === anvil.id) {
-      // Only a source build running against Slice's local services reaches
-      // a loopback Slice ID; the published package always reaches production.
-      if (!isLoopbackOrigin(getSliceServiceOrigin("id"))) {
-        throw invalidProviderRequest(
-          "The Anvil Slice Wallet chain runs only against Slice's local services."
-        )
-      }
       if (overrides.rpcUrl === undefined) {
         throw invalidProviderRequest(
           "The Anvil Slice Wallet chain requires an explicit loopback RPC."
         )
       }
-      // Slice ID's bundler on the local registry, as the manifests name it
-      // on production chains, unless the app names its own.
-      const bundlerUrl = normalizeTransportUrl(
-        overrides.bundlerUrl ??
-          `${getSliceServiceOrigin("registry")}/v1/wallet-rpc/${anvil.id}/bundler`,
-        "Bundler URL"
-      )
       const rpcUrl = normalizeTransportUrl(overrides.rpcUrl, "RPC URL")
-      if (
-        !isLoopbackOrigin(new URL(bundlerUrl).origin) ||
-        !isLoopbackOrigin(new URL(rpcUrl).origin)
-      ) {
+      if (!isLoopbackOrigin(new URL(rpcUrl).origin)) {
         throw invalidProviderRequest(
           "The Anvil Slice Wallet chain requires loopback transports."
         )
@@ -186,10 +198,7 @@ export const resolveCanonicalSliceWalletConfig = (
     // sponsorship without naming a paymaster.
     const paymasterUrl = getSliceWalletPaymasterUrl(chainId)
     return {
-      bundlerUrl:
-        overrides.bundlerUrl === undefined
-          ? manifest.defaultTransports.bundlerUrl
-          : normalizeTransportUrl(overrides.bundlerUrl, "Bundler URL"),
+      bundlerUrl,
       chain: manifest.chain,
       ...(paymasterUrl === undefined ? {} : { paymasterUrl }),
       rpcUrl:
