@@ -23,6 +23,17 @@ export const isSliceBundlerAdmissionRejectionCode = (
   code: number | undefined
 ) => code !== undefined && bundlerAdmissionRejectionCodes.has(code)
 
+/** A bundler refused the sender's prefund before it admitted the operation. */
+export const isSliceBundlerPrefundRejection = (code: number, message: string) =>
+  (isSliceBundlerAdmissionRejectionCode(code) &&
+    /^(?:UserOperation reverted (?:during simulation )?with reason: |validation reverted: )?AA21 didn't pay prefund\.?$/i.test(
+      message
+    )) ||
+  (code === -32000 &&
+    /^precheck failed: sender balance and deposit together is \d+ but must be at least \d+ to pay for this operation$/.test(
+      message
+    ))
+
 /** The pinned Slice fee-admission marker the bundler proxy attaches to Alto v2 fee errors. */
 export const getSliceBundlerRetryReason = (
   error: unknown
@@ -52,18 +63,24 @@ export const getSliceBundlerRetryReason = (
     : null
 }
 
-/**
- * True only when the bundler provably refused the operation (ERC-7769 admission
- * errors or the Slice fee-admission marker). Internal/server errors stay unknown.
- */
-export const isSliceBundlerAdmissionRejection = (error: unknown) => {
+/** Why a signed send was definitely refused. A lost or ambiguous answer stays unknown. */
+export const getSliceBundlerAdmissionRejectionReason = (error: unknown) => {
   const rpcError = findRpcRequestError(error)
-  return (
-    rpcError !== null &&
-    (isSliceBundlerAdmissionRejectionCode(rpcError.code) ||
-      getSliceBundlerRetryReason(error) !== null)
+  if (
+    rpcError === null ||
+    (rpcError.status !== undefined && rpcError.status >= 500)
   )
+    return null
+  if (isSliceBundlerPrefundRejection(rpcError.code, rpcError.details))
+    return "unfunded" as const
+  return isSliceBundlerAdmissionRejectionCode(rpcError.code) ||
+    getSliceBundlerRetryReason(error) !== null
+    ? ("bundler-rejected" as const)
+    : null
 }
+
+export const isSliceBundlerAdmissionRejection = (error: unknown) =>
+  getSliceBundlerAdmissionRejectionReason(error) !== null
 
 /**
  * The bundler refused the operation because another operation at its nonce

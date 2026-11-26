@@ -448,44 +448,63 @@ describe("createSliceKernelPasskeyTransport", () => {
     })
   })
 
-  it("marks an explicit bundler RPC rejection as definitely not broadcast", async () => {
-    const rpcError = new RpcRequestError({
-      body: {
-        id: 1,
-        jsonrpc: "2.0",
-        method: "eth_sendUserOperation",
-        params: []
-      },
-      error: { code: -32500, message: "AA24 signature error" },
-      url: bundlerUrl
-    })
-    const transport = createSliceKernelPasskeyTransport({
-      account: signingAccount,
-      bundlerUrl,
-      client,
-      createBundlerClient: () => ({
-        prepareUserOperation: mock(async () => preparedUserOperation),
-        sendPreparedUserOperation: mock(async (): Promise<Hex> => {
-          throw rpcError
-        }),
-        sendUserOperation: mock(async (): Promise<Hex> => userOperationHash),
-        waitForUserOperationReceipt: mock(async () => successfulBundlerReceipt)
+  it.each([
+    {
+      code: -32500,
+      message: "AA24 signature error",
+      reason: "bundler-rejected"
+    },
+    {
+      code: -32000,
+      message:
+        "precheck failed: sender balance and deposit together is 0 but must be at least 120 to pay for this operation",
+      reason: "unfunded"
+    }
+  ])(
+    "classifies a refused submission as $reason",
+    async ({ code, message, reason }) => {
+      const rpcError = new RpcRequestError({
+        body: {
+          id: 1,
+          jsonrpc: "2.0",
+          method: "eth_sendUserOperation",
+          params: []
+        },
+        error: { code, message },
+        url: bundlerUrl
       })
-    })
+      const transport = createSliceKernelPasskeyTransport({
+        account: signingAccount,
+        bundlerUrl,
+        client,
+        createBundlerClient: () => ({
+          prepareUserOperation: mock(async () => preparedUserOperation),
+          sendPreparedUserOperation: mock(async (): Promise<Hex> => {
+            throw rpcError
+          }),
+          sendUserOperation: mock(async (): Promise<Hex> => userOperationHash),
+          waitForUserOperationReceipt: mock(
+            async () => successfulBundlerReceipt
+          )
+        })
+      })
 
-    const error = await transport
-      .submitCalls(createKernelUserOperationRequest())
-      .then(
-        () => null,
-        (caught: Error) => caught
+      const error = await transport
+        .submitCalls(createKernelUserOperationRequest())
+        .then(
+          () => null,
+          (caught: Error) => caught
+        )
+
+      expect(error).toBeInstanceOf(SliceAccountClientExecutionError)
+      expect((error as SliceAccountClientExecutionError).wasBroadcast).toBe(
+        false
       )
-
-    expect(error).toBeInstanceOf(SliceAccountClientExecutionError)
-    expect((error as SliceAccountClientExecutionError).wasBroadcast).toBe(false)
-    expect((error as SliceAccountClientExecutionError).fallbackReason).toBe(
-      "bundler-rejected"
-    )
-  })
+      expect((error as SliceAccountClientExecutionError).fallbackReason).toBe(
+        reason
+      )
+    }
+  )
 
   it("reprices exactly once after an explicit fee-floor rejection", async () => {
     const repricedUserOperation = {
@@ -625,23 +644,26 @@ describe("createSliceKernelPasskeyTransport", () => {
   })
 
   it("does not retry an untracked replacement or malformed retry marker", async () => {
-    for (const rpcError of [
-      createRetryRpcError("replacement_underpriced"),
-      new RpcRequestError({
-        body: { id: 1, jsonrpc: "2.0", method: "eth_sendUserOperation" },
-        error: {
-          code: sliceBundlerRetryRpcCode,
-          data: {
-            code: sliceBundlerRetryDataCode,
-            provider: "alto-v2",
-            reason: "fee_floor-near-match",
-            version: "1"
+    for (const [rpcError, definiteRefusal] of [
+      [createRetryRpcError("replacement_underpriced"), true],
+      [
+        new RpcRequestError({
+          body: { id: 1, jsonrpc: "2.0", method: "eth_sendUserOperation" },
+          error: {
+            code: sliceBundlerRetryRpcCode,
+            data: {
+              code: sliceBundlerRetryDataCode,
+              provider: "alto-v2",
+              reason: "fee_floor-near-match",
+              version: "1"
+            },
+            message: "Bundler rejected the user operation fee parameters."
           },
-          message: "Bundler rejected the user operation fee parameters."
-        },
-        url: bundlerUrl
-      })
-    ]) {
+          url: bundlerUrl
+        }),
+        false
+      ]
+    ] as const) {
       const prepareUserOperation = mock(async () => preparedUserOperation)
       const sendPreparedUserOperation = mock(async () => {
         throw rpcError
@@ -660,9 +682,10 @@ describe("createSliceKernelPasskeyTransport", () => {
         })
       })
 
-      await expect(
-        transport.submitCalls(createKernelUserOperationRequest())
-      ).rejects.toBeInstanceOf(SliceAccountClientExecutionError)
+      const refusal = transport.submitCalls(createKernelUserOperationRequest())
+      if (definiteRefusal)
+        await expect(refusal).rejects.toMatchObject({ wasBroadcast: false })
+      else await expect(refusal).rejects.toBe(rpcError)
       expect(prepareUserOperation).toHaveBeenCalledTimes(1)
       expect(sendPreparedUserOperation).toHaveBeenCalledTimes(1)
     }

@@ -1,12 +1,10 @@
 import {
   type Address,
-  BaseError,
   encodeAbiParameters,
   type Hex,
   isAddressEqual,
   keccak256,
   parseAbiParameters,
-  RpcRequestError,
   zeroAddress
 } from "viem"
 import type {
@@ -33,7 +31,10 @@ import type {
   SliceAccountClientTransport,
   SliceKernelPasskeyPaymasterClient
 } from "../../types/accountClient"
-import { getSliceBundlerRetryReason } from "../utils/bundlerRejection"
+import {
+  getSliceBundlerAdmissionRejectionReason,
+  getSliceBundlerRetryReason
+} from "../utils/bundlerRejection"
 import { SliceAccountClientExecutionError } from "../utils/sliceAccountClient"
 import {
   createDefaultSliceKernelPasskeyBundlerClient,
@@ -87,10 +88,6 @@ const assertSliceKernelExecutionRequest = ({
     )
   }
 }
-
-const isExplicitBundlerRpcRejection = (error: Error) =>
-  error instanceof BaseError &&
-  error.walk((cause) => cause instanceof RpcRequestError) !== null
 
 const canonicalizePaymasterContext = (
   value: SliceAccountClientPaymasterContext
@@ -195,7 +192,12 @@ const getErrorMessages = (error: Error) => {
 const getPreparationFallbackReason = (error: Error, accountPays: boolean) => {
   const messages = getErrorMessages(error)
   if (passkeyApprovesRejection.test(messages)) return "outside-policy" as const
-  if (accountPays && unfundedRejection.test(messages))
+  const refusal = getSliceBundlerAdmissionRejectionReason(error)
+  if (
+    accountPays &&
+    (refusal === "unfunded" ||
+      (refusal === null && unfundedRejection.test(messages)))
+  )
     return "unfunded" as const
   return undefined
 }
@@ -209,6 +211,15 @@ const toPreBroadcastExecutionError = (
     ...(fallbackReason === undefined ? {} : { fallbackReason }),
     wasBroadcast: false
   })
+
+const submissionError = (error: Error, operation: UserOperation<"0.9">) => {
+  const reason = getSliceBundlerAdmissionRejectionReason(error)
+  if (reason === null) return error
+  return toPreBroadcastExecutionError(
+    error,
+    operation.paymaster === undefined ? reason : "bundler-rejected"
+  )
+}
 
 export const createSliceKernelPasskeyTransport = ({
   account,
@@ -371,10 +382,9 @@ export const createSliceKernelPasskeyTransport = ({
               (retryReason === "replacement_underpriced" &&
                 trackedHashes.length > 0)
             if (!mayRetry) {
-              if (isExplicitBundlerRpcRejection(error)) {
-                throw toPreBroadcastExecutionError(error, "bundler-rejected")
-              }
-              throw error
+              // A refusal of a replacement leaves the earlier send pending.
+              if (trackedHashes.length > 0) throw error
+              throw submissionError(error, userOperation)
             }
 
             let retriedUserOperation: UserOperation<"0.9">
@@ -400,6 +410,7 @@ export const createSliceKernelPasskeyTransport = ({
                 retried: retriedUserOperation
               })
             } catch (retryError) {
+              if (trackedHashes.length > 0) throw retryError
               throw toPreBroadcastExecutionError(
                 retryError instanceof Error
                   ? retryError
@@ -413,15 +424,8 @@ export const createSliceKernelPasskeyTransport = ({
                   retriedUserOperation
                 )
             } catch (retryError) {
-              if (
-                retryError instanceof Error &&
-                isExplicitBundlerRpcRejection(retryError)
-              ) {
-                throw toPreBroadcastExecutionError(
-                  retryError,
-                  "bundler-rejected"
-                )
-              }
+              if (retryError instanceof Error && trackedHashes.length === 0)
+                throw submissionError(retryError, retriedUserOperation)
               throw retryError
             }
             trackAcceptedHashes(proposalKey, [

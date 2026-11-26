@@ -5,6 +5,7 @@ import {
   sliceBundlerRetryRpcCode
 } from "../../protocol/execution"
 import {
+  getSliceBundlerAdmissionRejectionReason,
   getSliceBundlerRetryReason,
   isSliceBundlerAdmissionRejection,
   isSliceBundlerNonceUsedRejection
@@ -38,6 +39,46 @@ describe("Slice bundler rejection classification", () => {
       )
     ).toBe(false)
     expect(isSliceBundlerAdmissionRejection(new Error("offline"))).toBe(false)
+  })
+
+  it("keeps an inner revert quoted by AA23 separate from a sender prefund failure", () => {
+    expect(
+      getSliceBundlerAdmissionRejectionReason(
+        rpcError(-32500, undefined, "AA23 reverted: AA21 didn't pay prefund")
+      )
+    ).toBe("bundler-rejected")
+    expect(
+      getSliceBundlerAdmissionRejectionReason(
+        rpcError(
+          -32500,
+          undefined,
+          "UserOperation reverted during simulation with reason: AA21 didn't pay prefund"
+        )
+      )
+    ).toBe("unfunded")
+  })
+
+  it("recognizes the bundler's own prefund precheck on a send", () => {
+    const message =
+      "precheck failed: sender balance and deposit together is 0 but must be at least 120 to pay for this operation"
+    expect(
+      isSliceBundlerAdmissionRejection(rpcError(-32000, undefined, message))
+    ).toBe(true)
+    expect(
+      isSliceBundlerAdmissionRejection(
+        rpcError(-32000, undefined, `execution reverted: ${message}`)
+      )
+    ).toBe(false)
+    expect(
+      isSliceBundlerAdmissionRejection(
+        new RpcRequestError({
+          body: {},
+          error: { code: -32000, message },
+          status: 502,
+          url: "https://bundler.example"
+        })
+      )
+    ).toBe(false)
   })
 
   it("accepts only the pinned Slice fee-admission marker", () => {
