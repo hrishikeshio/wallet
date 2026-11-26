@@ -66,8 +66,6 @@ type HandleSliceBundlerRequestOptions = SliceBundlerConfig & {
   onUpstreamError?: SliceBundlerUpstreamErrorHandler
 }
 
-export const sliceBundlerApiPath = "/api/bundler"
-
 /** Session-key checkout budget error code surfaced by the co-sign endpoint. */
 export const sliceAllowanceExceededRpcCode = -32030
 const sliceLocalBundlerRpcUrl = "http://localhost:4337"
@@ -85,9 +83,6 @@ export const getSliceBundlerRpcUrl = ({
   if (chainId === 31_337) return sliceLocalBundlerRpcUrl
   return null
 }
-
-export const getSliceBundlerApiUrl = (origin: string | URL) =>
-  new URL(sliceBundlerApiPath, origin).toString()
 
 const isAcceptedBundlerUserOperationRequest = async (
   request: SliceBundlerUserOperationRequest,

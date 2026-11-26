@@ -42,7 +42,6 @@ import {
   kernelValidationManagementAbi
 } from "../../protocol/kernel"
 import {
-  getSliceBundlerApiUrl,
   getSliceBundlerRpcUrl,
   handleSliceBundlerRequest
 } from "./sliceBundler"
@@ -344,9 +343,6 @@ describe("slice bundler", () => {
         chainId: 8453
       })
     ).toBe("https://custom-bundler.example/rpc")
-    expect(getSliceBundlerApiUrl("https://shop.test")).toBe(
-      "https://shop.test/api/bundler"
-    )
   })
 
   it("forwards to the configured bundler RPC URL", async () => {
