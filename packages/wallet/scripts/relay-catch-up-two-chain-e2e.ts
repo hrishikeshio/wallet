@@ -287,14 +287,14 @@ for (const chain of chains) {
     })
   })
 }
-/** The paymaster as Slice ID asks it (ERC-7677): its fields, final. */
+/** The stub supplies gas for pricing, then the paymaster approves the repriced operation. */
 const paymasterClient: Pick<
   PaymasterClient,
   "getPaymasterData" | "getPaymasterStubData"
 > = {
-  getPaymasterData: async () => fail("the stub is final."),
+  getPaymasterData: async () => ({ paymaster, paymasterData: "0x" }),
   getPaymasterStubData: async () => ({
-    isFinal: true,
+    isFinal: false,
     paymaster,
     paymasterData: "0x",
     paymasterPostOpGasLimit: 0n,
