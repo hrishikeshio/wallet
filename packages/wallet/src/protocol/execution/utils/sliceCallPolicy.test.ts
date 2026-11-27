@@ -231,7 +231,7 @@ describe("classifySliceSmartAccountCall", () => {
   it("accepts only zero-value configureProduct calls on generated hooks", () => {
     const data = encodeFunctionData({
       abi: registryProductActionAbi,
-      args: [1n, 2n, 0n, "0x"],
+      args: [1n, 2, 0, "0x"],
       functionName: "configureProduct"
     })
 

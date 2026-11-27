@@ -229,7 +229,7 @@ const encodeHookConfigureProduct = () =>
   encodeFunctionData({
     abi: registryProductActionAbi,
     functionName: "configureProduct",
-    args: [1n, 2n, 0n, "0x"]
+    args: [1n, 2, 0, "0x"]
   })
 
 const encodeInstallPermission = () =>
