@@ -8,10 +8,10 @@ import {
 } from "viem"
 import {
   createBundlerClient,
-  createPaymasterClient,
   type SmartAccount,
   type UserOperation
 } from "viem/account-abstraction"
+import { createDefaultSliceKernelPasskeyPaymasterClient } from "../execution/kernelPasskey/clients"
 import { getSliceBundlerAdmissionRejectionReason } from "../execution/utils/bundlerRejection"
 import { normalizeSliceWalletUserOperation } from "../protocol/execution/utils/normalizeUserOperation"
 import { withSliceIdSponsorship } from "../protocol/execution/utils/sliceIdSponsorship"
@@ -26,6 +26,7 @@ export const createSliceWalletAccountBundler = ({
   chain,
   client,
   defaultPaymasterUrl,
+  fetchSponsorshipRequest,
   paymasterService,
   transportForUrl = http
 }: {
@@ -44,6 +45,7 @@ export const createSliceWalletAccountBundler = ({
     JsonRpcAccount | LocalAccount | undefined
   >
   defaultPaymasterUrl?: string
+  fetchSponsorshipRequest?: (request: Request) => Promise<Response>
   paymasterService?: SliceWalletRequestPaymasterService
   transportForUrl?: (url: string) => Transport
 }) => {
@@ -69,10 +71,12 @@ export const createSliceWalletAccountBundler = ({
           account,
           chain,
           client,
-          paymaster: createPaymasterClient({
-            // A refusal is the answer: asking again changes nothing.
-            transport: (parameters) =>
-              transportForUrl(paymasterUrl)({ ...parameters, retryCount: 0 })
+          paymaster: createDefaultSliceKernelPasskeyPaymasterClient({
+            paymasterUrl,
+            ...(paymasterUrl === sliceIdPaymasterUrl &&
+            fetchSponsorshipRequest !== undefined
+              ? { fetchSponsorshipRequest }
+              : { transport: transportForUrl(paymasterUrl) })
           }),
           ...(paymasterService?.context === undefined
             ? {}

@@ -343,6 +343,7 @@ export type SliceWalletUnsignedUserOperation = {
   paymaster?: Address
   paymasterData?: Hex
   paymasterPostOpGasLimit?: bigint
+  paymasterSignature?: Hex
   paymasterVerificationGasLimit?: bigint
   preVerificationGas: bigint
   sender: Address

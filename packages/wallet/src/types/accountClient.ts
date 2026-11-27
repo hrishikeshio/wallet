@@ -180,8 +180,10 @@ export type CreateSliceKernelPasskeyBundlerClient = (parameters: {
 }) => SliceKernelPasskeyBundlerClient
 
 export type CreateSliceKernelPasskeyPaymasterClient = (parameters: {
+  fetchSponsorshipRequest?: (request: Request) => Promise<Response>
   paymasterUrl: string
   signSponsorshipRequest?: (request: Request) => Promise<Request>
+  transport?: Transport
 }) => SliceKernelPasskeyPaymasterClient
 
 export type SliceKernelPasskeyUserOperationEvent =
@@ -206,6 +208,8 @@ export type CreateSliceKernelPasskeyTransportParameters = {
   client: Client<Transport>
   createBundlerClient?: CreateSliceKernelPasskeyBundlerClient
   createPaymasterClient?: CreateSliceKernelPasskeyPaymasterClient
+  /** Send Slice ID's paymaster RPC through the account's signed-in app. */
+  fetchSponsorshipRequest?: (request: Request) => Promise<Response>
   /** Sign Slice ID's paymaster request with an existing registry-audience account session. */
   signSponsorshipRequest?: (request: Request) => Promise<Request>
   /**

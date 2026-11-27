@@ -154,6 +154,7 @@ export type SliceWalletProviderIntegrations = {
   chainTransports?: Readonly<Record<number, Transport>>
   /** Optional HTTP client shared by registry, RPC, bundler and paymaster requests. */
   fetch?: typeof fetch
+  fetchSponsorshipRequest?: (request: Request) => Promise<Response>
   prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]
 }
 

@@ -8,6 +8,7 @@ export const normalizeSliceWalletUserOperation = (
   const {
     paymasterData,
     paymasterPostOpGasLimit,
+    paymasterSignature,
     paymasterVerificationGasLimit,
     ...selfFunded
   } = operation
@@ -16,6 +17,7 @@ export const normalizeSliceWalletUserOperation = (
   if (
     (paymasterData !== undefined && paymasterData !== "0x") ||
     (paymasterPostOpGasLimit !== undefined && paymasterPostOpGasLimit !== 0n) ||
+    (paymasterSignature !== undefined && paymasterSignature !== "0x") ||
     (paymasterVerificationGasLimit !== undefined &&
       paymasterVerificationGasLimit !== 0n)
   ) {

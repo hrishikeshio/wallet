@@ -81,24 +81,36 @@ export const createDefaultSliceKernelPasskeyBundlerClient: CreateSliceKernelPass
   }
 
 export const createDefaultSliceKernelPasskeyPaymasterClient: CreateSliceKernelPasskeyPaymasterClient =
-  ({ paymasterUrl, signSponsorshipRequest }) => {
+  ({
+    fetchSponsorshipRequest,
+    paymasterUrl,
+    signSponsorshipRequest,
+    transport
+  }) => {
     const paymasterClient = createPaymasterClient({
       // A refusal is the answer: asking again changes nothing.
-      transport: http(paymasterUrl, {
-        retryCount: 0,
-        ...(signSponsorshipRequest === undefined
-          ? {}
-          : {
-              fetchFn: async (input, init) => {
-                const request = () =>
-                  new Request(input, { ...init, redirect: "error" })
-                const signed = await signSponsorshipRequest(request()).catch(
-                  request
-                )
-                return fetch(signed, { redirect: "error" })
-              }
+      transport:
+        transport === undefined
+          ? http(paymasterUrl, {
+              retryCount: 0,
+              ...(fetchSponsorshipRequest === undefined &&
+              signSponsorshipRequest === undefined
+                ? {}
+                : {
+                    fetchFn: async (input, init) => {
+                      const request = () =>
+                        new Request(input, { ...init, redirect: "error" })
+                      if (fetchSponsorshipRequest !== undefined)
+                        return fetchSponsorshipRequest(request())
+                      const signed =
+                        (await signSponsorshipRequest?.(request()).catch(
+                          request
+                        )) ?? request()
+                      return fetch(signed, { redirect: "error" })
+                    }
+                  })
             })
-      })
+          : (parameters) => transport({ ...parameters, retryCount: 0 })
     })
 
     const requestPaymaster = async (

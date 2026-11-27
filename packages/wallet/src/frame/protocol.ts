@@ -332,14 +332,16 @@ export const parseSliceWalletUnsignedUserOperation = (
       "paymaster",
       "paymasterData",
       "paymasterPostOpGasLimit",
+      "paymasterSignature",
       "paymasterVerificationGasLimit"
     ]
   )
 
   const optionalAddress = (key: "factory" | "paymaster") =>
     input[key] === undefined ? {} : { [key]: addressValue(input[key], key) }
-  const optionalHex = (key: "factoryData" | "paymasterData") =>
-    input[key] === undefined ? {} : { [key]: hexValue(input[key], key) }
+  const optionalHex = (
+    key: "factoryData" | "paymasterData" | "paymasterSignature"
+  ) => (input[key] === undefined ? {} : { [key]: hexValue(input[key], key) })
   const optionalBigint = (
     key: "paymasterPostOpGasLimit" | "paymasterVerificationGasLimit"
   ) => (input[key] === undefined ? {} : { [key]: bigintValue(input[key], key) })
@@ -358,6 +360,7 @@ export const parseSliceWalletUnsignedUserOperation = (
     ...optionalAddress("paymaster"),
     ...optionalHex("paymasterData"),
     ...optionalBigint("paymasterPostOpGasLimit"),
+    ...optionalHex("paymasterSignature"),
     ...optionalBigint("paymasterVerificationGasLimit"),
     preVerificationGas: bigintValue(
       input.preVerificationGas,

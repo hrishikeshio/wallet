@@ -153,6 +153,9 @@ export const toSliceWalletUnsignedUserOperation = (
     ...(userOperation.paymasterPostOpGasLimit === undefined
       ? {}
       : { paymasterPostOpGasLimit: userOperation.paymasterPostOpGasLimit }),
+    ...(userOperation.paymasterSignature === undefined
+      ? {}
+      : { paymasterSignature: userOperation.paymasterSignature }),
     ...(userOperation.paymasterVerificationGasLimit === undefined
       ? {}
       : {

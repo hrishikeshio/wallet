@@ -143,6 +143,7 @@ export const sponsorSliceWalletAccountChangeOperation = async ({
   if (
     !("paymaster" in stub) ||
     stub.paymaster === undefined ||
+    "paymasterSignature" in stub ||
     stub.paymasterVerificationGasLimit === undefined
   )
     return null
@@ -179,12 +180,12 @@ export const sponsorSliceWalletAccountChangeOperation = async ({
   const final = await paymaster.getPaymasterData({
     ...request,
     ...gas,
-    paymasterPostOpGasLimit: fields.paymasterPostOpGasLimit,
-    paymasterVerificationGasLimit: fields.paymasterVerificationGasLimit
+    ...fields
   })
   if (
     !("paymaster" in final) ||
     final.paymaster === undefined ||
+    "paymasterSignature" in final ||
     size(final.paymasterData ?? "0x") > size(fields.paymasterData)
   )
     return null

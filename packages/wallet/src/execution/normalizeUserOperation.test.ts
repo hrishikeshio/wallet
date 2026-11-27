@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test"
 import {
+  formatUserOperationRequest,
   getUserOperationHash,
   type UserOperation
 } from "viem/account-abstraction"
+import { parseSliceWalletUnsignedUserOperation } from "../frame/protocol"
 import {
   normalizeSliceWalletUserOperation,
   sliceWalletEntryPoint
@@ -59,6 +61,37 @@ test("preserves sponsored operations", () => {
     paymasterPostOpGasLimit: 20n
   }
   expect(normalizeSliceWalletUserOperation(sponsored)).toEqual(sponsored)
+})
+
+test("EntryPoint hashes the detached marker consistently across review, frame and submission", () => {
+  const { userOperation } = checkoutCeremonyFixture()
+  const sponsored = {
+    ...userOperation,
+    signature: "0x1234",
+    paymaster: userOperation.sender,
+    paymasterData: "0xabcd",
+    paymasterSignature: "0xfafb",
+    paymasterVerificationGasLimit: 10n,
+    paymasterPostOpGasLimit: 20n
+  } satisfies UserOperation<"0.9">
+  const review = toSliceWalletUnsignedUserOperation(sponsored)
+  const frame = parseSliceWalletUnsignedUserOperation(structuredClone(review))
+  const accountSigned = { ...frame, signature: "0x0102" as const }
+  const hash = (operation: UserOperation<"0.9">) =>
+    getUserOperationHash({
+      chainId: 8453,
+      entryPointAddress: sliceWalletEntryPoint.address,
+      entryPointVersion: "0.9",
+      userOperation: operation
+    })
+  expect(hash(accountSigned)).toBe(hash(sponsored))
+  expect(hash({ ...sponsored, paymasterSignature: "0x" })).toBe(hash(sponsored))
+  expect(hash({ ...sponsored, paymasterSignature: undefined })).not.toBe(
+    hash(sponsored)
+  )
+  expect(formatUserOperationRequest(accountSigned).paymasterSignature).toBe(
+    "0xfafb"
+  )
 })
 
 test.each([

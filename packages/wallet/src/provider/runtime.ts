@@ -666,6 +666,9 @@ const createSliceWalletChainRuntime = (
       bundlerUrl: config.bundlerUrl,
       chain: config.chain,
       client: publicClient,
+      ...(config.fetchSponsorshipRequest === undefined
+        ? {}
+        : { fetchSponsorshipRequest: config.fetchSponsorshipRequest }),
       ...(config.paymasterUrl === undefined
         ? {}
         : { defaultPaymasterUrl: config.paymasterUrl }),

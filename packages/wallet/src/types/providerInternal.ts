@@ -30,6 +30,7 @@ export type SliceWalletProviderConfig = {
   defaultChainId: number
   document?: Document
   fetch?: typeof fetch
+  fetchSponsorshipRequest?: (request: Request) => Promise<Response>
   grantPermissions?: SliceWalletParameters["grantPermissions"]
   origin?: string
   prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]

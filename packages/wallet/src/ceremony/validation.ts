@@ -141,6 +141,11 @@ export const userOperationValue = (value: SliceWalletProtocolValue) => {
     hexValue(userOperation.factoryData, "User operation factory data")
   if (userOperation.paymasterData !== undefined)
     hexValue(userOperation.paymasterData, "User operation paymaster data")
+  if (userOperation.paymasterSignature !== undefined)
+    hexValue(
+      userOperation.paymasterSignature,
+      "User operation paymaster signature"
+    )
   return userOperation
 }
 

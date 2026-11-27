@@ -22,6 +22,9 @@ export const createSliceWalletProvider = (
         : { ...chainConfig, rpcTransport }
     }),
     ...(integrations.fetch === undefined ? {} : { fetch: integrations.fetch }),
+    ...(integrations.fetchSponsorshipRequest === undefined
+      ? {}
+      : { fetchSponsorshipRequest: integrations.fetchSponsorshipRequest }),
     ...(integrations.prepareRootRequest === undefined
       ? {}
       : { prepareRootRequest: integrations.prepareRootRequest })
