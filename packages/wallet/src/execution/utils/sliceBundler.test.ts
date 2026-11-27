@@ -131,7 +131,7 @@ const encodeSetProductType = () =>
   encodeFunctionData({
     abi: productsModuleAbi,
     functionName: "setProductType",
-    args: [1n, 2n, "3"]
+    args: [1n, 2, "3"]
   })
 
 const encodeSmartWalletExecute = ({

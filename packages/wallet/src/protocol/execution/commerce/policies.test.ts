@@ -71,7 +71,7 @@ describe("Slice store-management wallet policy", () => {
     const setProductType = encodeFunctionData({
       abi: productsModuleAbi,
       functionName: "setProductType",
-      args: [2913n, 1n, "2"]
+      args: [2913n, 1, "2"]
     })
 
     expect(() =>
@@ -356,7 +356,7 @@ describe("Slice store-management wallet policy", () => {
             data: encodeFunctionData({
               abi: productsModuleAbi,
               functionName: "setProductType",
-              args: [2913n, 1n, "Changed"]
+              args: [2913n, 1, "Changed"]
             }),
             to: sliceProductsModuleAddress
           }

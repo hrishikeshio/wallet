@@ -115,7 +115,7 @@ const classify = ({
 const encodeSetProductType = () =>
   encodeFunctionData({
     abi: productsModuleAbi,
-    args: [1n, 2n, "type"],
+    args: [1n, 2, "type"],
     functionName: "setProductType"
   })
 
