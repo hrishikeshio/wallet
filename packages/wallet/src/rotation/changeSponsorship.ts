@@ -163,8 +163,19 @@ export const sponsorSliceWalletAccountChangeOperation = async ({
   if (gas === null) return null
   const priced = { ...userOperation, ...gas, ...fields }
   if (!isWithinSliceWalletRelayBounds(chainId, priced)) return null
-  if (stub.isFinal === true)
+  if (stub.isFinal === true) {
+    // A final authorization can already bind the gas fields from the stub
+    // request. Repricing those fields requires a new authorization.
+    if (
+      gas.callGasLimit !== request.callGasLimit ||
+      gas.verificationGasLimit !== request.verificationGasLimit ||
+      gas.preVerificationGas !== request.preVerificationGas ||
+      gas.maxFeePerGas !== request.maxFeePerGas ||
+      gas.maxPriorityFeePerGas !== request.maxPriorityFeePerGas
+    )
+      return null
     return { chainId, repaysGas, userOperation: priced }
+  }
   const final = await paymaster.getPaymasterData({
     ...request,
     ...gas,

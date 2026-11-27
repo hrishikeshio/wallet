@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from "bun:test"
+import { describe, expect, it, mock, spyOn } from "bun:test"
 import {
   type Address,
   createPublicClient,
@@ -6,7 +6,10 @@ import {
   http,
   RpcRequestError
 } from "viem"
-import type { UserOperation } from "viem/account-abstraction"
+import {
+  entryPoint09Address,
+  type UserOperation
+} from "viem/account-abstraction"
 import { base } from "viem/chains"
 import { getSliceWalletPaymasterUrl } from "../../protocol/chains"
 import { sliceKernelPasskeyBackend } from "../../protocol/execution"
@@ -17,6 +20,7 @@ import type {
   SliceKernelPasskeyPaymasterClient,
   SliceKernelPasskeySendUserOperationParameters
 } from "../../types/accountClient"
+import { createDefaultSliceKernelPasskeyPaymasterClient } from "./clients"
 import { createSliceKernelPasskeyTransport } from "./transport"
 
 const accountAddress: Address = "0x0000000000000000000000000000000000000001"
@@ -64,6 +68,90 @@ const receipt = async () => ({
 describe("Slice account sponsorship", () => {
   it("names Slice ID's paymaster on Base", () => {
     expect(sliceIdPaymasterUrl).toStartWith("https://")
+  })
+
+  it("passes the registry request signer only to Slice ID's paymaster", async () => {
+    const signSponsorshipRequest = mock(async (request: Request) => request)
+    const createPaymasterClient = mock(
+      (_input: {
+        paymasterUrl: string
+        signSponsorshipRequest?: (request: Request) => Promise<Request>
+      }) => paymaster
+    )
+    const transport = createSliceKernelPasskeyTransport({
+      account,
+      bundlerUrl: "https://shop.test/api/bundler",
+      client,
+      createBundlerClient: () => ({
+        sendUserOperation: async () => userOperationHash,
+        waitForUserOperationReceipt: receipt
+      }),
+      createPaymasterClient,
+      signSponsorshipRequest
+    })
+    await transport.submitCalls(request(sliceIdPaymasterUrl))
+    await transport.submitCalls(request(appPaymasterUrl))
+    expect(createPaymasterClient.mock.calls).toEqual([
+      [{ paymasterUrl: sliceIdPaymasterUrl, signSponsorshipRequest }],
+      [{ paymasterUrl: appPaymasterUrl }]
+    ])
+  })
+
+  it("preserves the detached paymaster signature through the RPC client", async () => {
+    const signatures: (string | undefined)[] = []
+    const fields = {
+      paymaster: "0x0000000000000000000000000000000000000004",
+      paymasterData: "0x1234",
+      paymasterVerificationGasLimit: "0x100",
+      paymasterPostOpGasLimit: "0x0"
+    } as const
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async (
+          input: Parameters<typeof globalThis.fetch>[0],
+          init?: Parameters<typeof globalThis.fetch>[1]
+        ) => {
+          const rpc = (await new Request(input, init).json()) as {
+            id: number
+            method: string
+            params: [{ paymasterSignature?: string }]
+          }
+          signatures.push(rpc.params[0].paymasterSignature)
+          return Response.json({
+            id: rpc.id,
+            jsonrpc: "2.0",
+            result:
+              rpc.method === "pm_getPaymasterStubData"
+                ? { ...fields, paymasterSignature: "0x1111" }
+                : { paymasterSignature: "0x2222" }
+          })
+        },
+        { preconnect: globalThis.fetch.preconnect }
+      )
+    )
+    try {
+      const client = createDefaultSliceKernelPasskeyPaymasterClient({
+        paymasterUrl: sliceIdPaymasterUrl
+      })
+      const operation = {
+        callData: "0x1234",
+        sender: accountAddress,
+        nonce: 0n,
+        chainId: base.id,
+        entryPointAddress: entryPoint09Address
+      } as const
+      const stub = await client.getPaymasterStubData(operation)
+      expect(stub).toMatchObject({
+        paymasterSignature: "0x1111",
+        paymasterVerificationGasLimit: 256n
+      })
+      const final = await client.getPaymasterData({ ...operation, ...stub })
+      expect(final.paymasterSignature).toBe("0x2222")
+      expect(final).not.toHaveProperty("paymaster")
+      expect(signatures).toEqual([undefined, "0x"])
+    } finally {
+      fetch.mockRestore()
+    }
   })
 
   it("sends unsponsored where Slice ID's paymaster sponsors nothing", async () => {

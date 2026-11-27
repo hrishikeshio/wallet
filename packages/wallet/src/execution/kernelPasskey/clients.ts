@@ -1,8 +1,10 @@
-import { http } from "viem"
+import { type Hex, hexToBigInt, http, isHex, numberToHex } from "viem"
 import {
   createBundlerClient,
   createPaymasterClient,
   formatUserOperationRequest,
+  type GetPaymasterStubDataParameters,
+  type GetPaymasterStubDataReturnType,
   type UserOperation
 } from "viem/account-abstraction"
 import { createSliceWalletUserOperationFees } from "../../protocol/execution/utils/userOperationFees"
@@ -79,16 +81,95 @@ export const createDefaultSliceKernelPasskeyBundlerClient: CreateSliceKernelPass
   }
 
 export const createDefaultSliceKernelPasskeyPaymasterClient: CreateSliceKernelPasskeyPaymasterClient =
-  ({ paymasterUrl }) => {
+  ({ paymasterUrl, signSponsorshipRequest }) => {
     const paymasterClient = createPaymasterClient({
       // A refusal is the answer: asking again changes nothing.
-      transport: http(paymasterUrl, { retryCount: 0 })
+      transport: http(paymasterUrl, {
+        retryCount: 0,
+        ...(signSponsorshipRequest === undefined
+          ? {}
+          : {
+              fetchFn: async (input, init) => {
+                const request = () =>
+                  new Request(input, { ...init, redirect: "error" })
+                const signed = await signSponsorshipRequest(request()).catch(
+                  request
+                )
+                return fetch(signed, { redirect: "error" })
+              }
+            })
+      })
     })
 
+    const requestPaymaster = async (
+      method: "pm_getPaymasterData" | "pm_getPaymasterStubData",
+      {
+        chainId,
+        context,
+        entryPointAddress,
+        ...operation
+      }: GetPaymasterStubDataParameters
+    ) => {
+      const rpc = formatUserOperationRequest(operation)
+      if (
+        method === "pm_getPaymasterData" &&
+        rpc.paymasterSignature !== undefined
+      )
+        rpc.paymasterSignature = "0x"
+      const result = await paymasterClient.request({
+        method,
+        params: [
+          {
+            ...rpc,
+            callGasLimit: rpc.callGasLimit ?? "0x0",
+            preVerificationGas: rpc.preVerificationGas ?? "0x0",
+            verificationGasLimit: rpc.verificationGasLimit ?? "0x0"
+          },
+          entryPointAddress,
+          numberToHex(chainId),
+          context
+        ]
+      })
+      const metadata = {
+        ...("isFinal" in result && typeof result.isFinal === "boolean"
+          ? { isFinal: result.isFinal }
+          : {}),
+        ...("sponsor" in result && result.sponsor
+          ? { sponsor: result.sponsor }
+          : {})
+      }
+      if (result.paymasterAndData)
+        return { ...metadata, paymasterAndData: result.paymasterAndData }
+      return {
+        ...metadata,
+        ...(result.paymaster ? { paymaster: result.paymaster } : {}),
+        ...(result.paymasterData
+          ? { paymasterData: result.paymasterData }
+          : {}),
+        ...(result.paymasterPostOpGasLimit
+          ? {
+              paymasterPostOpGasLimit: hexToBigInt(
+                result.paymasterPostOpGasLimit
+              )
+            }
+          : {}),
+        ...(result.paymasterVerificationGasLimit
+          ? {
+              paymasterVerificationGasLimit: hexToBigInt(
+                result.paymasterVerificationGasLimit
+              )
+            }
+          : {}),
+        ...("paymasterSignature" in result &&
+        isHex(result.paymasterSignature, { strict: true })
+          ? { paymasterSignature: result.paymasterSignature }
+          : {})
+      } as GetPaymasterStubDataReturnType & { paymasterSignature?: Hex }
+    }
     return {
       getPaymasterData: (parameters) =>
-        paymasterClient.getPaymasterData(parameters),
+        requestPaymaster("pm_getPaymasterData", parameters),
       getPaymasterStubData: (parameters) =>
-        paymasterClient.getPaymasterStubData(parameters)
+        requestPaymaster("pm_getPaymasterStubData", parameters)
     }
   }

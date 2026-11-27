@@ -122,10 +122,15 @@ export type RegisterSliceKernelPasskeyCredentialParameters = {
   timeout?: number
 }
 
-export type SliceKernelPasskeyPaymasterClient = Pick<
-  PaymasterActions,
-  "getPaymasterData" | "getPaymasterStubData"
->
+export type SliceKernelPasskeyPaymasterClient = {
+  [Method in "getPaymasterData" | "getPaymasterStubData"]: (
+    ...parameters: Parameters<PaymasterActions[Method]>
+  ) => Promise<
+    Awaited<ReturnType<PaymasterActions[Method]>> & {
+      paymasterSignature?: Hex
+    }
+  >
+}
 
 export type SliceKernelPasskeyBundlerReceipt = Pick<
   UserOperationReceipt<"0.9">,
@@ -176,6 +181,7 @@ export type CreateSliceKernelPasskeyBundlerClient = (parameters: {
 
 export type CreateSliceKernelPasskeyPaymasterClient = (parameters: {
   paymasterUrl: string
+  signSponsorshipRequest?: (request: Request) => Promise<Request>
 }) => SliceKernelPasskeyPaymasterClient
 
 export type SliceKernelPasskeyUserOperationEvent =
@@ -200,6 +206,8 @@ export type CreateSliceKernelPasskeyTransportParameters = {
   client: Client<Transport>
   createBundlerClient?: CreateSliceKernelPasskeyBundlerClient
   createPaymasterClient?: CreateSliceKernelPasskeyPaymasterClient
+  /** Sign Slice ID's paymaster request with an existing registry-audience account session. */
+  signSponsorshipRequest?: (request: Request) => Promise<Request>
   /**
    * Persist the exact signed operation before a payment can reach the bundler.
    * Rejecting prevents submission. Observed submissions never reprice or retry.

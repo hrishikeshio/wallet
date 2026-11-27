@@ -4,10 +4,7 @@ import type { PaymasterClient } from "viem/account-abstraction"
 import type { SliceWalletAccountTarget } from "../protocol/types/accountTarget"
 import { getSliceWalletRelayQuote } from "../relay/quote"
 import { prepareSliceWalletAccountChange } from "./change"
-import {
-  priceSliceWalletAccountChangeOperation,
-  sponsorSliceWalletAccountChangeOperation
-} from "./changeSponsorship"
+import { sponsorSliceWalletAccountChangeOperation } from "./changeSponsorship"
 import {
   chainWith,
   creation,
@@ -83,56 +80,23 @@ const paymasterOf = (stub: object, final: object = {}) => {
 }
 
 describe("a change's operation with a paymaster", () => {
-  test("takes a final stub's fields, with their bytes priced in and nothing else changed", async () => {
+  test("keeps the original funding when final stub terms would need to be repriced", async () => {
     const { operation, proofLevels } = await prepared()
     const { asked, paymaster } = paymasterOf({ isFinal: true })
-    const sponsored = await sponsorSliceWalletAccountChangeOperation({
-      operation,
-      paymaster,
-      proofLevels,
-      quote
-    })
-    expect(sponsored?.chainId).toBe(8453)
-    const { userOperation } = sponsored ?? { userOperation: null }
-    expect(userOperation).toMatchObject({
-      callData: operation.userOperation.callData,
-      callGasLimit: operation.userOperation.callGasLimit,
-      maxFeePerGas: operation.userOperation.maxFeePerGas,
-      maxPriorityFeePerGas: operation.userOperation.maxPriorityFeePerGas,
-      nonce: operation.userOperation.nonce,
-      paymaster: paymasterAddress,
-      paymasterData: stubData,
-      paymasterPostOpGasLimit: 0n,
-      paymasterVerificationGasLimit: 60_000n,
-      verificationGasLimit: operation.userOperation.verificationGasLimit
-    })
-    // Priced again with the paymaster's address, gas limits and data: more
-    // bytes for preVerificationGas to repay.
-    expect(userOperation?.preVerificationGas).toBe(
-      priceSliceWalletAccountChangeOperation({
-        chainId: 8453,
-        limits: operation.userOperation,
-        proofLevels,
-        quote,
-        unsigned: {
-          ...operation.userOperation,
-          paymaster: paymasterAddress,
-          paymasterData: stubData
-        }
-      })?.preVerificationGas
-    )
     expect(
-      (userOperation?.preVerificationGas ?? 0n) >
-        operation.userOperation.preVerificationGas
-    ).toBe(true)
+      await sponsorSliceWalletAccountChangeOperation({
+        operation,
+        paymaster,
+        proofLevels,
+        quote
+      })
+    ).toBeNull()
     expect(asked.data).toEqual([])
-    // It asked about the operation as prepared, at its chain.
     expect(asked.stub).toEqual([
       expect.objectContaining({
-        callData: operation.userOperation.callData,
         chainId: 8453,
         nonce: operation.userOperation.nonce,
-        sender: operation.userOperation.sender
+        preVerificationGas: operation.userOperation.preVerificationGas
       })
     ])
   })

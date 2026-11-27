@@ -229,7 +229,8 @@ export const createSliceKernelPasskeyTransport = ({
   createBundlerClient = createDefaultSliceKernelPasskeyBundlerClient,
   createPaymasterClient = createDefaultSliceKernelPasskeyPaymasterClient,
   beforeSubmitUserOperation,
-  onUserOperationEvent
+  onUserOperationEvent,
+  signSponsorshipRequest
 }: CreateSliceKernelPasskeyTransportParameters): SliceAccountClientTransport => {
   const bundlerClient = createBundlerClient({ bundlerUrl, chain, client })
   const acceptedHashesByProposal = new Map<Hex, readonly Hex[]>()
@@ -292,7 +293,13 @@ export const createSliceKernelPasskeyTransport = ({
       let paymaster =
         paymasterUrl === undefined
           ? undefined
-          : createPaymasterClient({ paymasterUrl })
+          : createPaymasterClient({
+              paymasterUrl,
+              ...(paymasterUrl === sliceIdPaymasterUrl &&
+              signSponsorshipRequest !== undefined
+                ? { signSponsorshipRequest }
+                : {})
+            })
       let paymasterContext =
         sliceIdSponsorshipPaused || request.paymasterContext === undefined
           ? undefined
