@@ -5,6 +5,7 @@ import {
   isAddress,
   isAddressEqual,
   isHex,
+  size,
   zeroAddress
 } from "viem"
 import {
@@ -345,6 +346,14 @@ export const parseSliceWalletUnsignedUserOperation = (
   const optionalBigint = (
     key: "paymasterPostOpGasLimit" | "paymasterVerificationGasLimit"
   ) => (input[key] === undefined ? {} : { [key]: bigintValue(input[key], key) })
+  // A paymaster's signature follows its data in the packed operation, under
+  // a two-byte length.
+  if (input.paymasterSignature !== undefined) {
+    if (input.paymaster === undefined)
+      throw new Error("A paymaster signature needs its paymaster.")
+    if (size(hexValue(input.paymasterSignature, "paymasterSignature")) > 65_535)
+      throw new Error("A paymaster signature is at most 65,535 bytes.")
+  }
 
   return {
     callData: hexValue(input.callData, "User operation calldata"),

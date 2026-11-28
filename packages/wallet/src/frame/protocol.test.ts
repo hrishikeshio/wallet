@@ -8,7 +8,8 @@ import {
 } from "../protocol/index"
 import {
   parseSliceWalletCheckoutGrant,
-  parseSliceWalletFrameRequest
+  parseSliceWalletFrameRequest,
+  parseSliceWalletUnsignedUserOperation
 } from "./protocol"
 
 const account = "0x1000000000000000000000000000000000000001" as Address
@@ -242,6 +243,43 @@ describe("signer-frame protocol parser", () => {
         params: { ...operation.params, validUntil: 1.5 }
       })
     ).toThrow()
+  })
+
+  it("takes a paymaster's signature only beside its paymaster, and at most 65,535 bytes of it", () => {
+    const userOperation = {
+      callData: "0x1234",
+      callGasLimit: 100_000n,
+      maxFeePerGas: 1n,
+      maxPriorityFeePerGas: 1n,
+      nonce: 7n,
+      paymaster: recipient,
+      paymasterData: "0x12",
+      paymasterPostOpGasLimit: 0n,
+      paymasterSignature: `0x${"ab".repeat(65_535)}`,
+      paymasterVerificationGasLimit: 60_000n,
+      preVerificationGas: 50_000n,
+      sender: account,
+      verificationGasLimit: 100_000n
+    } as const
+    expect(parseSliceWalletUnsignedUserOperation(userOperation)).toEqual(
+      userOperation
+    )
+    const {
+      paymaster: _paymaster,
+      paymasterData: _data,
+      paymasterPostOpGasLimit: _postOp,
+      paymasterVerificationGasLimit: _verification,
+      ...unpaid
+    } = userOperation
+    expect(() => parseSliceWalletUnsignedUserOperation(unpaid)).toThrow(
+      "A paymaster signature needs its paymaster."
+    )
+    expect(() =>
+      parseSliceWalletUnsignedUserOperation({
+        ...userOperation,
+        paymasterSignature: `0x${"ab".repeat(65_536)}`
+      })
+    ).toThrow("A paymaster signature is at most 65,535 bytes.")
   })
 
   it("accepts only the session key in signing requests", () => {
