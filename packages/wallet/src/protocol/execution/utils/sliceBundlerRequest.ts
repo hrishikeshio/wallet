@@ -21,7 +21,8 @@ const supportedBundlerMethods = [
   "eth_getUserOperationReceipt",
   "eth_getUserOperationByHash",
   "eth_supportedEntryPoints",
-  "rundler_getUserOperationGasPrice"
+  "rundler_getUserOperationGasPrice",
+  "pimlico_getUserOperationGasPrice"
 ] as const
 const userOperationBundlerMethods = [
   "eth_sendUserOperation",
@@ -79,7 +80,8 @@ export const parseSliceBundlerRequest = (
   }
   if (
     body.method === "eth_supportedEntryPoints" ||
-    body.method === "rundler_getUserOperationGasPrice"
+    body.method === "rundler_getUserOperationGasPrice" ||
+    body.method === "pimlico_getUserOperationGasPrice"
   ) {
     return body.params.length === 0
       ? {

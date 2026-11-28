@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { type Chain, createClient, custom, toHex } from "viem"
-import { arbitrum, base } from "viem/chains"
+import { anvil, arbitrum, base } from "viem/chains"
 import type { JsonValue } from "../../types/userOperation"
 import {
   createSliceWalletUserOperationFees,
@@ -54,6 +54,22 @@ describe("a user operation's fees", () => {
       await fees.estimateFeesPerGas({ bundlerClient: bundler.client })
     ).toEqual({ maxFeePerGas: 8_750_000n, maxPriorityFeePerGas: 1_250_000n })
     expect(bundler.asked).toEqual([sliceBundlerGasPriceMethod])
+    expect(chain.asked).toEqual([])
+  })
+
+  test("uses Alto's standard tier on the local Base fork without reading the node tip", async () => {
+    const chain = chainFees(anvil)
+    const bundler = clientOf(anvil, {
+      pimlico_getUserOperationGasPrice: () => ({
+        standard: { maxFeePerGas: "0x100", maxPriorityFeePerGas: "0x2" }
+      })
+    })
+    expect(
+      await createSliceWalletUserOperationFees(chain.client).estimateFeesPerGas(
+        { bundlerClient: bundler.client }
+      )
+    ).toEqual({ maxFeePerGas: 256n, maxPriorityFeePerGas: 2n })
+    expect(bundler.asked).toEqual(["pimlico_getUserOperationGasPrice"])
     expect(chain.asked).toEqual([])
   })
 

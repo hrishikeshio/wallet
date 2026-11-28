@@ -361,11 +361,6 @@ describe("Kernel v4 permission lifecycle", () => {
         installNonce: 0n,
         installed: true
       })
-      let approved = false
-      const reviewNetworkFee = mock((maxFee: bigint) => {
-        expect(maxFee).toBe(660_000_000_000_000n)
-        if (!approved) throw new Error("Fee declined")
-      })
       const accountClient = await createSliceWalletPermissionAccount({
         accountIndex: 0n,
         address: account,
@@ -378,7 +373,7 @@ describe("Kernel v4 permission lifecycle", () => {
         walletPermissionId: "permission-1",
         frameClient,
         mode: "checkout",
-        reviewNetworkFee,
+        maxAccountFeeWei: 660_000_000_000_000n,
         session: checkoutSession
       })
       const nonce = await accountClient.getNonce()
@@ -399,13 +394,14 @@ describe("Kernel v4 permission lifecycle", () => {
       } satisfies UserOperation<"0.9">
       const preparedSignature = await accountClient.getStubSignature(operation)
 
-      expect(reviewNetworkFee).not.toHaveBeenCalled()
-      await expect(accountClient.signUserOperation(operation)).rejects.toThrow(
-        "Fee declined"
-      )
+      await expect(
+        accountClient.signUserOperation({
+          ...operation,
+          maxFeePerGas: operation.maxFeePerGas + 1n
+        })
+      ).rejects.toThrow("The Faster checkout fee exceeds the reviewed maximum.")
       expect(createChallenge).not.toHaveBeenCalled()
       expect(frameMethods).toEqual([])
-      approved = true
       const signed = await accountClient.signUserOperation({
         ...operation,
         chainId: base.id,
@@ -447,12 +443,10 @@ describe("Kernel v4 permission lifecycle", () => {
       ).rejects.toThrow("Paymaster fields require a paymaster address.")
       expect(createChallenge).toHaveBeenCalledTimes(1)
       expect(coSign).toHaveBeenCalledTimes(1)
-      expect(reviewNetworkFee).toHaveBeenCalledTimes(2)
       await accountClient.signUserOperation({
         ...operation,
         paymaster: account
       })
-      expect(reviewNetworkFee).toHaveBeenCalledTimes(2)
       expect(coSign).toHaveBeenCalledTimes(2)
     }
   )

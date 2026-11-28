@@ -136,8 +136,8 @@ export type CreateSliceWalletPermissionAccountParameters =
           checkoutCoSigner: SliceWalletCheckoutCoSignerClient
           walletPermissionId: string
           mode: "checkout"
-          /** Review any account-paid fee before the key or co-signer signs. */
-          reviewNetworkFee?: (maxFeeWei: bigint) => void | Promise<void>
+          /** Reject an account-paid fee above the maximum of the prepared checkout. */
+          maxAccountFeeWei?: bigint
         } & (
           | {
               frameClient: SliceWalletSignerFrameClient

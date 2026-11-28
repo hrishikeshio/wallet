@@ -1,6 +1,6 @@
 import type { Client } from "viem"
 import { estimateMaxPriorityFeePerGas, getBlock } from "viem/actions"
-import { arbitrum } from "viem/chains"
+import { anvil, arbitrum } from "viem/chains"
 import type { JsonValue } from "../../types/userOperation"
 import { isHexString, isJsonObject } from "./sliceUserOperationPolicy"
 
@@ -10,12 +10,20 @@ import { isHexString, isJsonObject } from "./sliceUserOperationPolicy"
  */
 export const sliceBundlerGasPriceMethod = "rundler_getUserOperationGasPrice"
 
+export const getSliceBundlerGasPriceMethod = (chainId?: number) =>
+  chainId === anvil.id
+    ? "pimlico_getUserOperationGasPrice"
+    : sliceBundlerGasPriceMethod
+
 /** `numerator` percent of `value`. */
 const percent = (value: bigint, numerator: bigint) => (value * numerator) / 100n
 
 /** The bundler's `suggested` fees, or null where its answer has none. */
-const readSuggestedFees = (answer: JsonValue) => {
-  const suggested = isJsonObject(answer) ? answer.suggested : undefined
+const readSuggestedFees = (
+  answer: JsonValue,
+  tier: "suggested" | "standard"
+) => {
+  const suggested = isJsonObject(answer) ? answer[tier] : undefined
   if (!isJsonObject(suggested)) return null
   const { maxFeePerGas, maxPriorityFeePerGas } = suggested
   if (!isHexString(maxFeePerGas) || !isHexString(maxPriorityFeePerGas))
@@ -46,13 +54,22 @@ const readSuggestedFees = (answer: JsonValue) => {
  */
 export const createSliceWalletUserOperationFees = (client: Client) => ({
   estimateFeesPerGas: async ({ bundlerClient }: { bundlerClient: Client }) => {
+    // The local Base fork runs Alto. Its standard tier is the price it will accept.
+    const method = getSliceBundlerGasPriceMethod(client.chain?.id)
     const suggested = await bundlerClient
       .request<{
-        Method: typeof sliceBundlerGasPriceMethod
+        Method: typeof method
         Parameters: []
         ReturnType: JsonValue
-      }>({ method: sliceBundlerGasPriceMethod, params: [] })
-      .then(readSuggestedFees, () => null)
+      }>({ method, params: [] })
+      .then(
+        (answer) =>
+          readSuggestedFees(
+            answer,
+            method === sliceBundlerGasPriceMethod ? "suggested" : "standard"
+          ),
+        () => null
+      )
     if (suggested !== null) return suggested
     const [block, tip] = await Promise.all([
       getBlock(client, { blockTag: "latest" }),

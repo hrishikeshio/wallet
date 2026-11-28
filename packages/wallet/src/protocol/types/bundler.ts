@@ -16,6 +16,7 @@ export type SliceBundlerHashMethod =
 export type SliceBundlerReadMethod =
   | "eth_supportedEntryPoints"
   | "rundler_getUserOperationGasPrice"
+  | "pimlico_getUserOperationGasPrice"
 export type SliceBundlerMethod =
   | SliceBundlerSendMethod
   | SliceBundlerHashMethod

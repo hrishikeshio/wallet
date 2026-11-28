@@ -340,10 +340,11 @@ export const createSliceWalletPermissionAccount = async (
       return wrapSignature(toPermissionSignature(result.signature))
     }
 
-    if (parameters.reviewNetworkFee !== undefined) {
-      const maxFeeWei = getSliceWalletMaxAccountGasFee(unsigned)
-      if (maxFeeWei > 0n) await parameters.reviewNetworkFee(maxFeeWei)
-    }
+    if (
+      parameters.maxAccountFeeWei !== undefined &&
+      getSliceWalletMaxAccountGasFee(unsigned) > parameters.maxAccountFeeWei
+    )
+      throw new Error("The Faster checkout fee exceeds the reviewed maximum.")
     const challenge = await parameters.checkoutCoSigner.createChallenge(
       parameters.walletPermissionId
     )
