@@ -12,6 +12,15 @@ import { isHexString, isJsonObject } from "./sliceUserOperationPolicy"
 const erc1967ImplementationSlot =
   "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc" satisfies Hex
 
+/**
+ * Whether a request sent with `redirect: "manual"` (Workers take no
+ * `"error"`) was answered with a redirect left unfollowed: a browser's
+ * opaque one, or a 3xx elsewhere.
+ */
+export const isSliceRedirectResponse = (response: Response) =>
+  response.type === "opaqueredirect" ||
+  (response.status >= 300 && response.status < 400)
+
 export const createSliceProxyResponse = (response: Response) => {
   const headers = new Headers()
   const contentType = response.headers.get("content-type")

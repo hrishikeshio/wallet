@@ -7,6 +7,7 @@ import {
   type GetPaymasterStubDataReturnType,
   type UserOperation
 } from "viem/account-abstraction"
+import { isSliceRedirectResponse } from "../../protocol/execution/utils/sliceUserOperationTransport"
 import { createSliceWalletUserOperationFees } from "../../protocol/execution/utils/userOperationFees"
 import { sliceKernelConfig } from "../../protocol/index"
 import type {
@@ -91,10 +92,16 @@ export const createDefaultSliceKernelPasskeyPaymasterClient: CreateSliceKernelPa
               ...(fetchSponsorshipRequest === undefined
                 ? {}
                 : {
-                    fetchFn: (input, init) =>
-                      fetchSponsorshipRequest(
-                        new Request(input, { ...init, redirect: "error" })
+                    // A redirect is never followed: the request failed, and
+                    // the account pays.
+                    fetchFn: async (input, init) => {
+                      const response = await fetchSponsorshipRequest(
+                        new Request(input, { ...init, redirect: "manual" })
                       )
+                      if (!isSliceRedirectResponse(response)) return response
+                      await response.body?.cancel()
+                      throw new Error("Slice ID's paymaster redirected.")
+                    }
                   })
             })
           : (parameters) => transport({ ...parameters, retryCount: 0 })

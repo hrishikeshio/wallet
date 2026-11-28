@@ -179,6 +179,47 @@ describe("Slice account sponsorship", () => {
     })
   })
 
+  it("follows no redirect from the app's session route, and the account pays", async () => {
+    const redirects: RequestRedirect[] = []
+    const fetchSponsorshipRequest = mock(async (forwarded: Request) => {
+      redirects.push(forwarded.redirect)
+      return new Response(null, {
+        headers: { location: "https://elsewhere.test/paymaster" },
+        status: 307
+      })
+    })
+    const sendUserOperation = mock(
+      async ({
+        paymaster
+      }: SliceKernelPasskeySendUserOperationParameters): Promise<Hex> => {
+        await paymaster?.getPaymasterStubData(stubRequest)
+        return userOperationHash
+      }
+    )
+    const transport = createSliceKernelPasskeyTransport({
+      account,
+      bundlerUrl: "https://shop.test/api/bundler",
+      client,
+      createBundlerClient: () => ({
+        sendUserOperation,
+        waitForUserOperationReceipt: receipt
+      }),
+      fetchSponsorshipRequest
+    })
+
+    expect(await transport.submitCalls(request(sliceIdPaymasterUrl))).toEqual({
+      executionId: userOperationHash
+    })
+    // Asked once, never at the redirect's location.
+    expect(fetchSponsorshipRequest).toHaveBeenCalledTimes(1)
+    expect(redirects).toEqual(["manual"])
+    expect(sendUserOperation).toHaveBeenCalledTimes(2)
+    expect(sendUserOperation.mock.calls[1]?.[0]).toEqual({
+      account,
+      calls: [call]
+    })
+  })
+
   it("preserves the detached paymaster signature through the RPC client", async () => {
     const signatures: (string | undefined)[] = []
     const fields = {
