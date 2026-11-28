@@ -14,6 +14,7 @@ import {
   parseSliceWalletCheckoutPrepared,
   parseSliceWalletCheckoutRequest
 } from "./checkoutProtocol"
+import { createSliceWalletCheckoutPaymasterRelay } from "./checkoutSponsorship"
 import {
   createSliceWalletCeremonyNonce,
   openSliceWalletCeremonyChannel,
@@ -34,6 +35,7 @@ export const signSliceWalletCheckout = async ({
   document,
   expiresAt,
   fasterCheckout,
+  fetchSponsorshipRequest,
   inlineMount,
   replaces,
   timeoutMs = 5 * 60_000,
@@ -62,6 +64,7 @@ export const signSliceWalletCheckout = async ({
       ...(offer == null ? {} : { fasterCheckout: offer }),
       nonce,
       ...(replaces === undefined ? {} : { replaces }),
+      ...(fetchSponsorshipRequest === undefined ? {} : { sponsorship: "host" }),
       ...(checkoutFrame ? { surface: "checkout_frame" } : {}),
       type: "slice-wallet:checkout-request",
       version: 1
@@ -87,6 +90,16 @@ export const signSliceWalletCheckout = async ({
     let checkoutSession: SliceWalletCheckoutPrepared["checkoutSession"]
     let upkeep: SliceWalletCheckoutUpkeep = {}
     let validUntil: SliceWalletCheckoutPrepared["validUntil"]
+    // Slice ID asks this page's session route for its paymaster's data.
+    const answerPaymasterRequest = createSliceWalletCheckoutPaymasterRelay({
+      account,
+      chainId,
+      ...(fetchSponsorshipRequest === undefined
+        ? {}
+        : { fetchSponsorshipRequest }),
+      nonce,
+      port
+    })
     port.postMessage(request)
     const response = await waitForSliceWalletCeremonyMessage({
       port,
@@ -119,6 +132,10 @@ export const signSliceWalletCheckout = async ({
           checkoutSession = message.checkoutSession
           upkeep = signedBy
           validUntil = message.validUntil
+          return true
+        }
+        if (value.type === "slice-wallet:paymaster-request") {
+          answerPaymasterRequest(value)
           return true
         }
         if (value.type === "slice-wallet:ceremony-reveal") {

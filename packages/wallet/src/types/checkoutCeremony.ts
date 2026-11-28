@@ -30,8 +30,37 @@ export type SliceWalletCheckoutRequest = {
   }
   nonce: Hex
   replaces?: SliceWalletCheckoutReplacement
+  /**
+   * The site asks Slice ID's paymaster for this payment's paymaster data
+   * through its own session (`slice-wallet:paymaster-request`).
+   */
+  sponsorship?: "host"
   surface?: "checkout_frame"
   type: "slice-wallet:checkout-request"
+  version: 1
+}
+
+/**
+ * Slice ID asks the site for its paymaster's data for the payment it
+ * prepares: `body` is the ERC-7677 `pm_getPaymasterData` request for the
+ * account's operation, which the site sends through its own session.
+ */
+export type SliceWalletCheckoutPaymasterRequest = {
+  body: string
+  /** One answer each, under the same id. */
+  id: Hex
+  nonce: Hex
+  type: "slice-wallet:paymaster-request"
+  version: 1
+}
+
+/** The site's session route's answer to a paymaster request: its status and body. */
+export type SliceWalletCheckoutPaymasterResponse = {
+  body: string
+  id: Hex
+  nonce: Hex
+  status: number
+  type: "slice-wallet:paymaster-response"
   version: 1
 }
 
@@ -64,5 +93,11 @@ export type CreateSliceWalletCheckoutSignerParameters = Omit<
   calls: readonly WalletCall[]
   expiresAt: number
   fasterCheckout?: SliceWalletCheckoutRequest["fasterCheckout"]
+  /**
+   * Sends Slice ID's paymaster requests for the payment through the app's
+   * same-origin session route, which signs them for the signed-in account.
+   * Without it, Slice ID asks with its own sign-in alone.
+   */
+  fetchSponsorshipRequest?: (request: Request) => Promise<Response>
   replaces?: SliceWalletCheckoutReplacement
 }

@@ -1,7 +1,10 @@
 import { expect, mock, test } from "bun:test"
 import { zeroHash } from "viem"
 import { checkoutCeremonyFixture } from "../execution/test/checkoutCeremonyFixture"
-import type { SliceWalletProtocolValue } from "../protocol/index"
+import {
+  type SliceWalletProtocolValue,
+  sliceWalletEntryPoint
+} from "../protocol/index"
 import { getKernelPermissionNonceKey } from "../protocol/kernel/nonce"
 import { createSliceWalletCeremonyBroker } from "./broker"
 import { signSliceWalletCheckout } from "./checkoutClient"
@@ -13,14 +16,20 @@ import {
 const setup = (
   mode: "valid" | "missing" | "nonce" | "hash" | "popup" | "keyed",
   {
+    askPaymaster = false,
     fasterCheckout,
+    fetchSponsorshipRequest,
     inline = true,
     popupBlocked = false,
     popupReason = "capability_unsupported",
     reveal = false
   }: {
+    /** Slice ID asks the app for paymaster data before it prepares. */
+    askPaymaster?: boolean
     /** The app offers Faster checkout. */
     fasterCheckout?: { enabled: true }
+    /** The app's session route for Slice ID's paymaster requests. */
+    fetchSponsorshipRequest?: (request: Request) => Promise<Response>
     /** The app mounts the checkout frame in its own page. */
     inline?: boolean
     /** The browser blocks Slice ID's window. */
@@ -41,6 +50,8 @@ const setup = (
     nonce: getKernelPermissionNonceKey({ permissionId: "0x01020304" }) << 64n
   }
   const received: ReturnType<typeof parseSliceWalletCheckoutRequest>[] = []
+  // The app's answers to Slice ID's paymaster requests.
+  const paymasterAnswers: SliceWalletProtocolValue[] = []
   let onReady:
     | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
     | null = null
@@ -68,9 +79,38 @@ const setup = (
         ports.push(port)
         port.addEventListener(
           "message",
-          (event: MessageEvent<SliceWalletProtocolValue>) => {
+          async (event: MessageEvent<SliceWalletProtocolValue>) => {
             const request = parseSliceWalletCheckoutRequest(event.data)
             received.push(request)
+            if (askPaymaster) {
+              const answered = new Promise<void>((resolve) =>
+                port.addEventListener(
+                  "message",
+                  (answer: MessageEvent<SliceWalletProtocolValue>) => {
+                    paymasterAnswers.push(answer.data)
+                    resolve()
+                  },
+                  { once: true }
+                )
+              )
+              port.postMessage({
+                body: JSON.stringify({
+                  id: 1,
+                  jsonrpc: "2.0",
+                  method: "pm_getPaymasterData",
+                  params: [
+                    { callData: "0x", nonce: "0x0", sender: request.account },
+                    sliceWalletEntryPoint.address,
+                    "0x7a69"
+                  ]
+                }),
+                id: `0x${"cd".repeat(16)}`,
+                nonce: request.nonce,
+                type: "slice-wallet:paymaster-request",
+                version: 1
+              })
+              await answered
+            }
             // The frame asks for the window once, for the first request.
             if (mode === "popup" && !popup && received.length === 1) {
               port.postMessage({
@@ -207,6 +247,9 @@ const setup = (
     expiresAt: Date.now() + 60_000,
     document,
     ...(fasterCheckout === undefined ? {} : { fasterCheckout }),
+    ...(fetchSponsorshipRequest === undefined
+      ? {}
+      : { fetchSponsorshipRequest }),
     ...(inline ? { inlineMount: { container } } : {}),
     window,
     ceremonyBroker: broker
@@ -216,6 +259,7 @@ const setup = (
     calls,
     iframe,
     keyedOperation,
+    paymasterAnswers,
     received,
     result,
     sandboxTokens,
@@ -245,6 +289,44 @@ test("immediately mounts the native checkout and binds preparation to its final 
     expect(signed.signature).toBe("0x1234")
     expect(f.window.open).not.toHaveBeenCalled()
     expect(f.broker.getActivePopup?.()).toBeNull()
+  } finally {
+    f.close()
+  }
+})
+
+test("offers the app's session route for Slice ID's paymaster data only where the app has one", async () => {
+  const withRoute = setup("valid", {
+    fetchSponsorshipRequest: async () => Response.json({})
+  })
+  const without = setup("valid")
+  try {
+    await withRoute.result
+    await without.result
+    expect(withRoute.received[0]?.sponsorship).toBe("host")
+    expect(without.received[0]?.sponsorship).toBeUndefined()
+  } finally {
+    withRoute.close()
+    without.close()
+  }
+})
+
+test("answers Slice ID's paymaster request during the checkout, refusing a chain Slice ID sponsors nothing on", async () => {
+  const fetchSponsorshipRequest = mock(async () => Response.json({}))
+  const f = setup("valid", { askPaymaster: true, fetchSponsorshipRequest })
+  try {
+    const signed = await f.result
+    expect(signed.signature).toBe("0x1234")
+    // The local chain has no Slice ID paymaster: nothing goes to the route.
+    expect(fetchSponsorshipRequest).not.toHaveBeenCalled()
+    expect(f.paymasterAnswers).toEqual([
+      expect.objectContaining({
+        id: `0x${"cd".repeat(16)}`,
+        nonce: f.received[0]?.nonce,
+        status: 403,
+        type: "slice-wallet:paymaster-response",
+        version: 1
+      })
+    ])
   } finally {
     f.close()
   }

@@ -14,6 +14,8 @@ import {
   type SliceWalletProtocolValue
 } from "../protocol/index"
 import type {
+  SliceWalletCheckoutPaymasterRequest,
+  SliceWalletCheckoutPaymasterResponse,
   SliceWalletCheckoutPrepared,
   SliceWalletCheckoutRequest
 } from "../types"
@@ -23,6 +25,7 @@ import {
   hexValue,
   integerValue,
   record,
+  stringValue,
   userOperationValue
 } from "./validation"
 
@@ -69,12 +72,14 @@ export const parseSliceWalletCheckoutRequest = (
   assertKeys(
     input,
     ["account", "calls", "chainId", "expiresAt", "nonce", "type", "version"],
-    ["surface", "fasterCheckout", "replaces"]
+    ["surface", "fasterCheckout", "replaces", "sponsorship"]
   )
   if (input.type !== "slice-wallet:checkout-request" || input.version !== 1)
     throw new Error("Checkout request is invalid.")
   if (input.surface !== undefined && input.surface !== "checkout_frame")
     throw new Error("Checkout surface is invalid.")
+  if (input.sponsorship !== undefined && input.sponsorship !== "host")
+    throw new Error("Checkout sponsorship is invalid.")
   const account = addressValue(input.account, "Checkout account")
   const chainId = integerValue(input.chainId, "Checkout chain")
   getSliceWalletChainManifest(chainId)
@@ -148,7 +153,62 @@ export const parseSliceWalletCheckoutRequest = (
     expiresAt,
     nonce: hexValue(input.nonce, "Checkout nonce", 32),
     ...(replaces === undefined ? {} : { replaces }),
+    ...(input.sponsorship === undefined
+      ? {}
+      : { sponsorship: input.sponsorship }),
     ...(input.surface === undefined ? {} : { surface: input.surface }),
+    type: input.type,
+    version: 1
+  }
+}
+
+/**
+ * The most a paymaster request or its answer carries between Slice ID and
+ * the site, in UTF-8 bytes: the bound Slice ID's own paymaster route takes.
+ */
+export const sliceWalletCheckoutPaymasterBodyLimit = 65_536
+
+const paymasterBody = (value: SliceWalletProtocolValue, label: string) => {
+  const body = stringValue(value, label)
+  if (
+    new TextEncoder().encode(body).byteLength >
+    sliceWalletCheckoutPaymasterBodyLimit
+  )
+    throw new Error(`${label} is too large.`)
+  return body
+}
+
+export const parseSliceWalletCheckoutPaymasterRequest = (
+  value: SliceWalletProtocolValue
+): SliceWalletCheckoutPaymasterRequest => {
+  const input = record(value, "Paymaster request")
+  assertKeys(input, ["body", "id", "nonce", "type", "version"])
+  if (input.type !== "slice-wallet:paymaster-request" || input.version !== 1)
+    throw new Error("Paymaster request is invalid.")
+  return {
+    body: paymasterBody(input.body, "Paymaster request body"),
+    id: hexValue(input.id, "Paymaster request id", 16),
+    nonce: hexValue(input.nonce, "Checkout nonce", 32),
+    type: input.type,
+    version: 1
+  }
+}
+
+export const parseSliceWalletCheckoutPaymasterResponse = (
+  value: SliceWalletProtocolValue
+): SliceWalletCheckoutPaymasterResponse => {
+  const input = record(value, "Paymaster response")
+  assertKeys(input, ["body", "id", "nonce", "status", "type", "version"])
+  if (input.type !== "slice-wallet:paymaster-response" || input.version !== 1)
+    throw new Error("Paymaster response is invalid.")
+  const status = integerValue(input.status, "Paymaster response status")
+  if (status < 200 || status > 599)
+    throw new Error("Paymaster response status is invalid.")
+  return {
+    body: paymasterBody(input.body, "Paymaster response body"),
+    id: hexValue(input.id, "Paymaster request id", 16),
+    nonce: hexValue(input.nonce, "Checkout nonce", 32),
+    status,
     type: input.type,
     version: 1
   }

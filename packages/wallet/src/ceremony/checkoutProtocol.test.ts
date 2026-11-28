@@ -19,8 +19,11 @@ import type {
 } from "../protocol/types/frame"
 import {
   assertSliceWalletPreparedCheckout,
+  parseSliceWalletCheckoutPaymasterRequest,
+  parseSliceWalletCheckoutPaymasterResponse,
   parseSliceWalletCheckoutPrepared,
-  parseSliceWalletCheckoutRequest
+  parseSliceWalletCheckoutRequest,
+  sliceWalletCheckoutPaymasterBodyLimit
 } from "./checkoutProtocol"
 
 test("accepts canonical checkout calls and exactly matching preparation", () => {
@@ -37,6 +40,65 @@ test("accepts canonical checkout calls and exactly matching preparation", () => 
       version: 1
     }).userOperation
   ).toEqual(userOperation)
+})
+
+test("takes the site's offer of its session for paymaster data, and no other", () => {
+  const { request } = checkoutCeremonyFixture()
+  expect(
+    parseSliceWalletCheckoutRequest({ ...request, sponsorship: "host" })
+      .sponsorship
+  ).toBe("host")
+  expect(() =>
+    parseSliceWalletCheckoutRequest({ ...request, sponsorship: "app" })
+  ).toThrow("Checkout sponsorship is invalid.")
+})
+
+test("bounds paymaster messages to their ids and size", () => {
+  const nonce = `0x${"ab".repeat(32)}` as const
+  const id = `0x${"cd".repeat(16)}` as const
+  const body = "x".repeat(sliceWalletCheckoutPaymasterBodyLimit)
+  expect(
+    parseSliceWalletCheckoutPaymasterRequest({
+      body,
+      id,
+      nonce,
+      type: "slice-wallet:paymaster-request",
+      version: 1
+    }).body
+  ).toBe(body)
+  expect(() =>
+    parseSliceWalletCheckoutPaymasterRequest({
+      body: `${body}x`,
+      id,
+      nonce,
+      type: "slice-wallet:paymaster-request",
+      version: 1
+    })
+  ).toThrow("Paymaster request body is too large.")
+  expect(() =>
+    parseSliceWalletCheckoutPaymasterRequest({
+      body: "{}",
+      id: `0x${"cd".repeat(32)}`,
+      nonce,
+      type: "slice-wallet:paymaster-request",
+      version: 1
+    })
+  ).toThrow("Paymaster request id has an invalid length.")
+  const response = {
+    body: "{}",
+    id,
+    nonce,
+    status: 200,
+    type: "slice-wallet:paymaster-response",
+    version: 1
+  } as const
+  expect(parseSliceWalletCheckoutPaymasterResponse(response)).toEqual(response)
+  expect(() =>
+    parseSliceWalletCheckoutPaymasterResponse({ ...response, status: 0 })
+  ).toThrow("Paymaster response status is invalid.")
+  expect(() =>
+    parseSliceWalletCheckoutPaymasterResponse({ ...response, extra: true })
+  ).toThrow("unknown field")
 })
 
 test("accepts a payment whose gas a paymaster pays, bound to that paymaster", () => {
