@@ -28,6 +28,7 @@ export const resumeSliceWalletRecoveryHandoff = async ({
   account,
   callData,
   chains,
+  onInclusion,
   publicKey,
   recoveredPublicKey,
   rotations = [],
@@ -40,6 +41,7 @@ export const resumeSliceWalletRecoveryHandoff = async ({
     SliceWalletRecoveryChain,
     "chain" | "chainId" | "publicClient" | "readRoot" | "payer"
   >[]
+  onInclusion?: (chainId: number, blockNumber: bigint) => void
   publicKey: Hex
   recoveredPublicKey: Hex
   rotations?: SliceWalletPendingIdHandoff["rotations"]
@@ -162,6 +164,8 @@ export const resumeSliceWalletRecoveryHandoff = async ({
         )
       const inclusion = await chain.payer.submit(operation)
       if (!inclusion.success) throw new Error("The handover's calls reverted.")
+      if (inclusion.blockNumber !== undefined)
+        onInclusion?.(chain.chainId, inclusion.blockNumber)
     } catch (error) {
       failures.push({
         chainId: chain.chainId,

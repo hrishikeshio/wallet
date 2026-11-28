@@ -132,20 +132,19 @@ type SliceWalletPermissionAccountCommonParameters = {
 export type CreateSliceWalletPermissionAccountParameters =
   SliceWalletPermissionAccountCommonParameters &
     (
-      | {
+      | ({
           checkoutCoSigner: SliceWalletCheckoutCoSignerClient
           walletPermissionId: string
-          frameClient: SliceWalletSignerFrameClient
-          checkoutSigner?: never
           mode: "checkout"
-        }
-      | {
-          checkoutCoSigner: SliceWalletCheckoutCoSignerClient
-          walletPermissionId: string
-          frameClient?: never
-          checkoutSigner: SliceWalletCosignedSigner
-          mode: "checkout"
-        }
+          /** Review any account-paid fee before the key or co-signer signs. */
+          reviewNetworkFee?: (maxFeeWei: bigint) => void | Promise<void>
+        } & (
+          | {
+              frameClient: SliceWalletSignerFrameClient
+              checkoutSigner?: never
+            }
+          | { frameClient?: never; checkoutSigner: SliceWalletCosignedSigner }
+        ))
       | {
           managementCoSigner: SliceWalletManagementCoSignerClient
           walletPermissionId: string

@@ -114,6 +114,7 @@ const readRootGrantRevocation = ({
 export const createSliceWalletCeremonyRootSigner =
   ({
     account,
+    afterBlock,
     ceremonyBroker,
     ceremonyMode = "popup",
     chainId,
@@ -214,6 +215,9 @@ export const createSliceWalletCeremonyRootSigner =
       nonce = warm?.nonce ?? nonce ?? createSliceWalletCeremonyNonce(window)
       const message = {
         account,
+        ...(afterBlock === undefined || request.purpose !== "user_operation"
+          ? {}
+          : { afterBlock }),
         chainId,
         ...(extensionRoute == null ? {} : { extensionRoute }),
         ...(grantRevocationProofs === undefined

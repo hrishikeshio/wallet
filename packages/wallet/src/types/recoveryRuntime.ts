@@ -169,6 +169,8 @@ export type SliceWalletPendingIdHandoff = {
   credentialPublicKey: Hex
   /** `rotated` once the Slice ID passkey is the root on every chain. */
   phase: "registered" | "rotated"
+  /** Receipt block of the handover on the chain where the new passkey proves ownership. */
+  proofReceipt?: { chainId: number; blockNumber: number }
   /**
    * The salt the handover installs the Slice ID passkey's root under, the
    * same on every chain.

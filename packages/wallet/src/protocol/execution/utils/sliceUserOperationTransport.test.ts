@@ -11,7 +11,8 @@ import {
 import {
   createSliceProxyResponse,
   createSliceSenderAccountFetch,
-  createSliceSlicerAddressResolver
+  createSliceSlicerAddressResolver,
+  isSliceRedirectResponse
 } from "./sliceUserOperationTransport"
 
 const sender = "0x1111111111111111111111111111111111111111"
@@ -20,6 +21,19 @@ const erc1967ImplementationSlot =
   "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc"
 
 describe("Slice user-operation transport", () => {
+  it("recognizes manual redirects in browsers and Workers", () => {
+    expect(isSliceRedirectResponse({ type: "opaqueredirect", status: 0 })).toBe(
+      true
+    )
+    expect(isSliceRedirectResponse({ type: "error", status: 0 })).toBe(false)
+    expect(isSliceRedirectResponse(new Response(null, { status: 307 }))).toBe(
+      true
+    )
+    expect(isSliceRedirectResponse(new Response(null, { status: 200 }))).toBe(
+      false
+    )
+  })
+
   it("fetches sender code and ERC-1967 state in one batch", async () => {
     const fetchRpc = mock(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>

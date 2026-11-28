@@ -200,6 +200,11 @@ const parsePendingIdHandoff = (
       !isHex(parsed.credentialPublicKey ?? "", { strict: true }) ||
       !isHex(parsed.rootSalt ?? "", { strict: true }) ||
       size(parsed.rootSalt as Hex) !== 32 ||
+      (parsed.proofReceipt !== undefined &&
+        (!Number.isSafeInteger(parsed.proofReceipt?.chainId) ||
+          parsed.proofReceipt.chainId <= 0 ||
+          !Number.isSafeInteger(parsed.proofReceipt.blockNumber) ||
+          parsed.proofReceipt.blockNumber <= 0)) ||
       (parsed.phase !== "registered" && parsed.phase !== "rotated")
     ) {
       return null
@@ -1861,31 +1866,45 @@ export const createSliceWalletRecoveryRuntime = async ({
         publicKey: pendingHandoff.credentialPublicKey,
         salt: pendingHandoff.rootSalt
       }
-      if (pendingHandoff.phase === "registered") {
-        const record = pendingHandoff
-        await resumeSliceWalletRecoveryHandoff({
-          account,
-          callData: encodeKernelCalls(rotationCalls(idCredential)),
-          chains: recoveryChains(),
-          publicKey: idCredential.publicKey,
-          recoveredPublicKey: recoveredRoot.credentialPublicKey,
-          rotations: record.rotations,
-          save: (rotations) => savePendingHandoff({ ...record, rotations }),
-          sign: (hash, installHash) =>
-            signWithRecoveredRoot(recoveredRoot, hash, installHash)
-        })
-        if (!(await verifyRoot(idCredential.publicKey)))
-          throw new Error("The Slice ID root handoff is not yet confirmed.")
-        savePendingHandoff({ ...pendingHandoff, phase: "rotated" })
-      }
       // The Slice ID passkey proves it signs through its own ceremony, on
       // the wallet chain, where Slice ID signs operations, or on the
       // authorization chain when the recovery was left out of that one.
       const proofChain = recoveryChains().includes(walletChain)
         ? walletChain
         : requireAuthorizationChain()
+      if (pendingHandoff.phase === "registered") {
+        let record = pendingHandoff
+        await resumeSliceWalletRecoveryHandoff({
+          account,
+          callData: encodeKernelCalls(rotationCalls(idCredential)),
+          chains: recoveryChains(),
+          onInclusion: (chainId, blockNumber) => {
+            if (chainId !== proofChain.chainId) return
+            record = {
+              ...record,
+              proofReceipt: { chainId, blockNumber: Number(blockNumber) }
+            }
+            savePendingHandoff(record)
+          },
+          publicKey: idCredential.publicKey,
+          recoveredPublicKey: recoveredRoot.credentialPublicKey,
+          rotations: record.rotations,
+          save: (rotations) => {
+            record = { ...record, rotations }
+            savePendingHandoff(record)
+          },
+          sign: (hash, installHash) =>
+            signWithRecoveredRoot(recoveredRoot, hash, installHash)
+        })
+        if (!(await verifyRoot(idCredential.publicKey)))
+          throw new Error("The Slice ID root handoff is not yet confirmed.")
+        savePendingHandoff({ ...record, phase: "rotated" })
+      }
       const idRoot = await createSliceWalletCeremonyKernelAccount({
         address: account,
+        ...(pendingHandoff.proofReceipt?.chainId !== proofChain.chainId
+          ? {}
+          : { afterBlock: pendingHandoff.proofReceipt.blockNumber }),
         ceremonyBroker: handoff.ceremonyBroker,
         ceremonyMode,
         chainId: proofChain.chainId,

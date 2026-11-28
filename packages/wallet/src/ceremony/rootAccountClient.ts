@@ -25,6 +25,7 @@ const readMessageBytes = (raw: Hex | Uint8Array) => {
 
 export const createSliceWalletCeremonyKernelAccount = async ({
   address,
+  afterBlock,
   ceremonyBroker,
   ceremonyMode = "popup",
   chainId,
@@ -53,6 +54,7 @@ export const createSliceWalletCeremonyKernelAccount = async ({
   > | null = null
   const ceremonySigner = createSliceWalletCeremonyRootSigner({
     account: address,
+    ...(afterBlock === undefined ? {} : { afterBlock }),
     ceremonyBroker,
     ceremonyMode,
     chainId,

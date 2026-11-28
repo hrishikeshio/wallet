@@ -311,6 +311,8 @@ export type SliceWalletExtensionRoute = {
 }
 
 export type SliceWalletCeremonyRootSignRequest = {
+  /** Block of the caller’s confirmed change to the account on this chain. */
+  afterBlock?: number
   account: Address
   chainId: number
   extensionRoute?: SliceWalletExtensionRoute
@@ -424,6 +426,8 @@ export type RequestSliceWalletCeremonyExtensionParameters = Omit<
 }
 
 export type CreateSliceWalletCeremonyRootSignerParameters = {
+  /** Block of the caller’s confirmed change to the account on this chain. */
+  afterBlock?: number
   account: Address
   ceremonyMode?: SliceWalletCeremonyMode
   ceremonyBroker?: SliceWalletCeremonyBroker
@@ -471,6 +475,7 @@ export type CreateSliceWalletCeremonyKernelAccountParameters = Omit<
   CreateSliceWalletRegisteredKernelAccountParameters,
   "rootSigner"
 > & {
+  afterBlock?: number
   ceremonyBroker?: SliceWalletCeremonyBroker
   ceremonyMode?: SliceWalletCeremonyMode
   document?: Document

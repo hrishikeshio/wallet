@@ -720,6 +720,7 @@ describe("root signer with a warm dialog", () => {
       const warmNonce = warm.nonce()
       const rootSigner = createSliceWalletCeremonyRootSigner({
         account,
+        afterBlock: 123,
         ceremonyBroker: createSliceWalletCeremonyBroker(),
         ceremonyMode: "iframe",
         chainId: 8453,
@@ -730,6 +731,15 @@ describe("root signer with a warm dialog", () => {
       await expect(
         rootSigner(expectedHash, "user_operation", userOperationRequest)
       ).resolves.toBe(signature)
+      const confirmed = parseSliceWalletCeremonyRootSignRequest(
+        warm.received[1] ?? null
+      )
+      expect(confirmed.afterBlock).toBe(123)
+      for (const afterBlock of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(() =>
+          parseSliceWalletCeremonyRootSignRequest({ ...confirmed, afterBlock })
+        ).toThrow()
+      }
       expect(warm.received.map((value) => nonce(value))).toEqual([
         warmNonce,
         warmNonce
@@ -739,11 +749,7 @@ describe("root signer with a warm dialog", () => {
         type: "slice-wallet:ceremony-activate",
         version: 1
       })
-      expect(
-        parseSliceWalletCeremonyRootSignRequest(
-          warm.received[1] as SliceWalletProtocolValue
-        ).request
-      ).toEqual(userOperationRequest)
+      expect(confirmed.request).toEqual(userOperationRequest)
       // Only Slice ID's reveal showed it; no second dialog was created.
       expect(warm.surface.reveal).toHaveBeenCalledTimes(1)
       expect(host.createElement).not.toHaveBeenCalled()

@@ -1,5 +1,6 @@
 import { getSliceWalletChainPolicy } from "./protocol/index"
 import { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
+import { isSliceWalletUserOperationSponsored } from "./protocol/sponsorship"
 import type { SliceWalletUnsignedUserOperation } from "./types/frame"
 
 const developmentChainIds = new Set([31_337, 31_338])
@@ -23,12 +24,20 @@ export const getSliceWalletExecutionSafetyEnvelope = (chainId: number) =>
     ? localExecutionSafetyEnvelope
     : getSliceWalletChainPolicy(chainId).executionSafety
 
+type GasLimits = Pick<
+  SliceWalletUnsignedUserOperation,
+  "callGasLimit" | "preVerificationGas" | "verificationGasLimit"
+> & {
+  paymasterPostOpGasLimit?: bigint | null
+  paymasterVerificationGasLimit?: bigint | null
+}
+
 /**
  * Declared per-operation gas ceilings (pre-verification, verification, call,
  * and paymaster phases) that the EntryPoint enforces when charging prefund.
  */
 export const getSliceWalletUserOperationDeclaredGasCeiling = (
-  userOperation: SliceWalletUnsignedUserOperation
+  userOperation: GasLimits
 ) => {
   const paymasterVerificationGasLimit =
     userOperation.paymasterVerificationGasLimit ?? 0n
@@ -43,7 +52,7 @@ export const getSliceWalletUserOperationDeclaredGasCeiling = (
 }
 
 export const getSliceWalletUserOperationGasExposure = (
-  userOperation: SliceWalletUnsignedUserOperation
+  userOperation: GasLimits & { maxFeePerGas: bigint }
 ) => {
   const accountGas =
     userOperation.callGasLimit +
@@ -57,6 +66,14 @@ export const getSliceWalletUserOperationGasExposure = (
     maxPrefundWei: prefundGas * userOperation.maxFeePerGas
   }
 }
+
+/** The maximum network fee this operation can charge its account, in wei. */
+export const getSliceWalletMaxAccountGasFee = (
+  operation: GasLimits & { maxFeePerGas: bigint; paymaster?: string | null }
+) =>
+  isSliceWalletUserOperationSponsored(operation)
+    ? 0n
+    : getSliceWalletUserOperationGasExposure(operation).maxPrefundWei
 
 export const assertSliceWalletExecutionSafety = ({
   chainId,

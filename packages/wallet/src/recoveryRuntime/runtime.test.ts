@@ -1009,6 +1009,9 @@ const createChain = ({
     methods,
     /** Where an EntryPoint key of the account stands. */
     nonce: (key: bigint) => nonces.get(key) ?? 0n,
+    get lastMinedBlock() {
+      return Number(blockNumber - 1n)
+    },
     operations,
     proposals,
     /**
@@ -2729,7 +2732,8 @@ describe("recovery runtime", () => {
     )
     expect(stopped).toBeInstanceOf(SliceWalletUserGestureRequiredError)
     expect(JSON.parse(storage.getItem(journal) ?? "{}")).toMatchObject({
-      phase: "rotated"
+      phase: "rotated",
+      proofReceipt: { chainId: base.id, blockNumber: chains[1].lastMinedBlock }
     })
     for (const chain of chains) {
       // The proposal, its execution, then the handover: a root change.

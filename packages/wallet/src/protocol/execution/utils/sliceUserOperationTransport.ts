@@ -17,9 +17,13 @@ const erc1967ImplementationSlot =
  * `"error"`) was answered with a redirect left unfollowed: a browser's
  * opaque one, or a 3xx elsewhere.
  */
-export const isSliceRedirectResponse = (response: Response) =>
-  response.type === "opaqueredirect" ||
-  (response.status >= 300 && response.status < 400)
+export const isSliceRedirectResponse = ({
+  type,
+  status
+}: {
+  type: string
+  status: number
+}) => type === "opaqueredirect" || (status >= 300 && status < 400)
 
 export const createSliceProxyResponse = (response: Response) => {
   const headers = new Headers()

@@ -86,7 +86,7 @@ const nonNegativeIntegerValue = (
   return parsed
 }
 
-const _positiveIntegerValue = (
+const positiveIntegerValue = (
   value: SliceWalletProtocolValue,
   label: string
 ) => {
@@ -658,7 +658,13 @@ export const parseSliceWalletCeremonyRootSignRequest = (
   assertKeys(
     input,
     ["account", "chainId", "nonce", "request", "type", "version"],
-    ["extensionRoute", "grantRevocationProofs", "managementOffer", "surface"]
+    [
+      "afterBlock",
+      "extensionRoute",
+      "grantRevocationProofs",
+      "managementOffer",
+      "surface"
+    ]
   )
   if (input.type !== "slice-wallet:root-sign-request" || input.version !== 1) {
     throw new Error("Root signature request is invalid.")
@@ -714,6 +720,8 @@ export const parseSliceWalletCeremonyRootSignRequest = (
   )
     throw new Error("Only an app's operation carries a management offer.")
   if (request.purpose === "typed_data") {
+    if (input.afterBlock !== undefined)
+      throw new Error("Only an operation carries a confirmation block.")
     assertKeys(request, ["purpose", "source", "typedData"])
     const source = record(request.source, "Root typed-data source")
     let parsedSource: NonNullable<
@@ -847,6 +855,14 @@ export const parseSliceWalletCeremonyRootSignRequest = (
     account: addressValue(input.account, "Root account"),
     chainId: integerValue(input.chainId, "Root chain id"),
     ...(extensionRoute === undefined ? {} : { extensionRoute }),
+    ...(input.afterBlock === undefined
+      ? {}
+      : {
+          afterBlock: positiveIntegerValue(
+            input.afterBlock,
+            "Confirmation block"
+          )
+        }),
     ...(grantRevocationProofs === undefined ? {} : { grantRevocationProofs }),
     ...(managementOffer === undefined ? {} : { managementOffer }),
     nonce: hexValue(input.nonce, "Ceremony nonce", 32),

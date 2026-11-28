@@ -4,6 +4,7 @@ import {
   getSliceWalletPermissionUnavailableReason,
   SliceWalletExecutionKeyRemovedError
 } from "./execution/utils/slicePermissionErrors"
+import { getSliceWalletMaxAccountGasFee } from "./executionSafety"
 import { createKernelV4Account } from "./kernel/account"
 import {
   toCosignedSessionSigner,
@@ -339,6 +340,10 @@ export const createSliceWalletPermissionAccount = async (
       return wrapSignature(toPermissionSignature(result.signature))
     }
 
+    if (parameters.reviewNetworkFee !== undefined) {
+      const maxFeeWei = getSliceWalletMaxAccountGasFee(unsigned)
+      if (maxFeeWei > 0n) await parameters.reviewNetworkFee(maxFeeWei)
+    }
     const challenge = await parameters.checkoutCoSigner.createChallenge(
       parameters.walletPermissionId
     )
