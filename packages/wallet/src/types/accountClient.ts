@@ -182,7 +182,6 @@ export type CreateSliceKernelPasskeyBundlerClient = (parameters: {
 export type CreateSliceKernelPasskeyPaymasterClient = (parameters: {
   fetchSponsorshipRequest?: (request: Request) => Promise<Response>
   paymasterUrl: string
-  signSponsorshipRequest?: (request: Request) => Promise<Request>
   transport?: Transport
 }) => SliceKernelPasskeyPaymasterClient
 
@@ -210,8 +209,6 @@ export type CreateSliceKernelPasskeyTransportParameters = {
   createPaymasterClient?: CreateSliceKernelPasskeyPaymasterClient
   /** Send Slice ID's paymaster RPC through the account's signed-in app. */
   fetchSponsorshipRequest?: (request: Request) => Promise<Response>
-  /** Sign Slice ID's paymaster request with an existing registry-audience account session. */
-  signSponsorshipRequest?: (request: Request) => Promise<Request>
   /**
    * Persist the exact signed operation before a payment can reach the bundler.
    * Rejecting prevents submission. Observed submissions never reprice or retry.

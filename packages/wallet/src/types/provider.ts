@@ -154,6 +154,7 @@ export type SliceWalletProviderIntegrations = {
   chainTransports?: Readonly<Record<number, Transport>>
   /** Optional HTTP client shared by registry, RPC, bundler and paymaster requests. */
   fetch?: typeof fetch
+  /** Sends Slice ID's paymaster requests through the app's same-origin session route, which signs them for the signed-in account. */
   fetchSponsorshipRequest?: (request: Request) => Promise<Response>
   prepareRootRequest?: CreateSliceWalletCeremonyRootSignerParameters["prepareRequest"]
 }

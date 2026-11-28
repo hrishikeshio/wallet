@@ -58,6 +58,13 @@ const request = (paymasterUrl: string) => ({
   chainId: base.id,
   paymasterUrl
 })
+const stubRequest = {
+  callData: "0x1234",
+  chainId: base.id,
+  entryPointAddress: entryPoint09Address,
+  nonce: 0n,
+  sender: accountAddress
+} as const
 const receipt = async () => ({
   // A paymaster paid: the account paid nothing.
   actualGasCost: 0n,
@@ -70,31 +77,106 @@ describe("Slice account sponsorship", () => {
     expect(sliceIdPaymasterUrl).toStartWith("https://")
   })
 
-  it("passes the registry request signer only to Slice ID's paymaster", async () => {
-    const signSponsorshipRequest = mock(async (request: Request) => request)
-    const createPaymasterClient = mock(
-      (_input: {
-        paymasterUrl: string
-        signSponsorshipRequest?: (request: Request) => Promise<Request>
-      }) => paymaster
+  it("asks only Slice ID's paymaster through the app's session route", async () => {
+    const forwarded: {
+      body: { method: string }
+      method: string
+      url: string
+    }[] = []
+    const fetchSponsorshipRequest = mock(async (request: Request) => {
+      forwarded.push({
+        body: (await request.json()) as { method: string },
+        method: request.method,
+        url: request.url
+      })
+      return Response.json({ id: 1, jsonrpc: "2.0", result: {} })
+    })
+    const asked: string[] = []
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async (
+          input: Parameters<typeof globalThis.fetch>[0],
+          init?: Parameters<typeof globalThis.fetch>[1]
+        ) => {
+          asked.push(new Request(input, init).url)
+          return Response.json({ id: 1, jsonrpc: "2.0", result: {} })
+        },
+        { preconnect: globalThis.fetch.preconnect }
+      )
     )
     const transport = createSliceKernelPasskeyTransport({
       account,
       bundlerUrl: "https://shop.test/api/bundler",
       client,
       createBundlerClient: () => ({
-        sendUserOperation: async () => userOperationHash,
+        sendUserOperation: async ({ paymaster }) => {
+          await paymaster?.getPaymasterStubData(stubRequest)
+          return userOperationHash
+        },
         waitForUserOperationReceipt: receipt
       }),
-      createPaymasterClient,
-      signSponsorshipRequest
+      fetchSponsorshipRequest
     })
-    await transport.submitCalls(request(sliceIdPaymasterUrl))
-    await transport.submitCalls(request(appPaymasterUrl))
-    expect(createPaymasterClient.mock.calls).toEqual([
-      [{ paymasterUrl: sliceIdPaymasterUrl, signSponsorshipRequest }],
-      [{ paymasterUrl: appPaymasterUrl }]
+    try {
+      await transport.submitCalls(request(sliceIdPaymasterUrl))
+      await transport.submitCalls(request(appPaymasterUrl))
+    } finally {
+      fetch.mockRestore()
+    }
+    expect(forwarded).toEqual([
+      {
+        body: expect.objectContaining({ method: "pm_getPaymasterStubData" }),
+        method: "POST",
+        url: sliceIdPaymasterUrl
+      }
     ])
+    // The app's own paymaster is asked directly, never through the route.
+    expect(asked).toEqual([appPaymasterUrl])
+  })
+
+  it("lets the account pay when the app's session route refuses Slice ID's paymaster", async () => {
+    const fetchSponsorshipRequest = mock(async () =>
+      Response.json(
+        {
+          error: {
+            code: -32000,
+            message: "No Slice ID paymaster sponsors this operation"
+          },
+          id: 1,
+          jsonrpc: "2.0"
+        },
+        { status: 403 }
+      )
+    )
+    const sendUserOperation = mock(
+      async ({
+        paymaster
+      }: SliceKernelPasskeySendUserOperationParameters): Promise<Hex> => {
+        await paymaster?.getPaymasterStubData(stubRequest)
+        return userOperationHash
+      }
+    )
+    const transport = createSliceKernelPasskeyTransport({
+      account,
+      bundlerUrl: "https://shop.test/api/bundler",
+      client,
+      createBundlerClient: () => ({
+        sendUserOperation,
+        waitForUserOperationReceipt: receipt
+      }),
+      fetchSponsorshipRequest
+    })
+
+    expect(await transport.submitCalls(request(sliceIdPaymasterUrl))).toEqual({
+      executionId: userOperationHash
+    })
+    expect(fetchSponsorshipRequest).toHaveBeenCalledTimes(1)
+    expect(sendUserOperation).toHaveBeenCalledTimes(2)
+    // Sent again with no paymaster: the account pays its own gas.
+    expect(sendUserOperation.mock.calls[1]?.[0]).toEqual({
+      account,
+      calls: [call]
+    })
   })
 
   it("preserves the detached paymaster signature through the RPC client", async () => {
@@ -133,19 +215,12 @@ describe("Slice account sponsorship", () => {
       const client = createDefaultSliceKernelPasskeyPaymasterClient({
         paymasterUrl: sliceIdPaymasterUrl
       })
-      const operation = {
-        callData: "0x1234",
-        sender: accountAddress,
-        nonce: 0n,
-        chainId: base.id,
-        entryPointAddress: entryPoint09Address
-      } as const
-      const stub = await client.getPaymasterStubData(operation)
+      const stub = await client.getPaymasterStubData(stubRequest)
       expect(stub).toMatchObject({
         paymasterSignature: "0x1111",
         paymasterVerificationGasLimit: 256n
       })
-      const final = await client.getPaymasterData({ ...operation, ...stub })
+      const final = await client.getPaymasterData({ ...stubRequest, ...stub })
       expect(final.paymasterSignature).toBe("0x2222")
       expect(final).not.toHaveProperty("paymaster")
       expect(signatures).toEqual([undefined, "0x"])
