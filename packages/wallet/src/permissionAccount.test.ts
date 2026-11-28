@@ -689,6 +689,7 @@ describe("Kernel v4 permission lifecycle", () => {
     } satisfies SliceWalletSignerFrameClient
     const coSign = mock(async ({ validUntil }: { validUntil: number }) => ({
       coSignature: `0x${"bb".repeat(65)}` as Hex,
+      feeQuote: { currency: "EUR" as const, price: 1800 },
       proposalHash,
       userOperationHash,
       validUntil
@@ -736,13 +737,15 @@ describe("Kernel v4 permission lifecycle", () => {
     expect(stubNonce).toBe(2n)
     expect(stubPackages.length).toBeGreaterThan(0)
     expect(stubApproval).toBe("0xabcd")
+    const operation = { ...unsignedOperation(nonce), chainId: base.id }
     const [signedNonce, , signedApproval, userOperationSignature] =
-      decodeEnable(
-        await accountClient.signUserOperation({
-          ...unsignedOperation(nonce),
-          chainId: base.id
-        })
-      )
+      decodeEnable(await accountClient.signUserOperation(operation))
+    expect(accountClient.takeFeeQuote?.({ ...operation })).toBeUndefined()
+    expect(accountClient.takeFeeQuote?.(operation)).toEqual({
+      currency: "EUR",
+      price: 1800
+    })
+    expect(accountClient.takeFeeQuote?.(operation)).toBeUndefined()
     expect(signedNonce).toBe(2n)
     expect(signedApproval).toBe("0xabcd")
     // The key's proposal, then Slice's co-signature over the same operation.

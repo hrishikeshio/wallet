@@ -438,7 +438,10 @@ describe("Slice management execution client", () => {
     const proposalHash = `0x${"66".repeat(32)}` as Hex
     const userOperationHash = `0x${"67".repeat(32)}` as Hex
     const requests: { body: string; method?: string; url: string }[] = []
-    let answer: Record<string, string | number> = {
+    let answer: Record<
+      string,
+      string | number | { currency: string; price: number }
+    > = {
       coSignature,
       proposalHash,
       userOperationHash,
@@ -497,6 +500,12 @@ describe("Slice management execution client", () => {
       },
       validUntil: now + 120
     })
+    answer.feeQuote = { currency: "EUR", price: 1600 }
+    await expect(client.coSign(request)).resolves.toMatchObject({
+      feeQuote: { currency: "EUR", price: 1600 }
+    })
+    answer.feeQuote = { currency: "EUR", price: -1 }
+    expect(await client.coSign(request)).not.toHaveProperty("feeQuote")
     for (const invalid of [
       { validUntil: now + 121 },
       { coSignature: `0x${"bb".repeat(64)}` },

@@ -418,7 +418,10 @@ describe("createSliceKernelPasskeyTransport", () => {
       paymasterPostOpGasLimit: 0n,
       paymasterVerificationGasLimit: 0n
     } satisfies UserOperation<"0.9">
-    const signUserOperation = mock(async () => "0x1234" as Hex)
+    const signUserOperation = mock(async (operation: UserOperation<"0.9">) => {
+      expect(operation).toEqual(preparedUserOperation)
+      return "0x1234" as Hex
+    })
     const sendPreparedUserOperation = mock(
       async (): Promise<Hex> => userOperationHash
     )
@@ -441,7 +444,7 @@ describe("createSliceKernelPasskeyTransport", () => {
       transport.submitCalls(createKernelUserOperationRequest())
     ).resolves.toEqual({ executionId: userOperationHash })
 
-    expect(signUserOperation).toHaveBeenCalledWith(preparedUserOperation)
+    expect(signUserOperation).toHaveBeenCalledTimes(1)
     expect(sendPreparedUserOperation).toHaveBeenCalledWith({
       ...preparedUserOperation,
       signature: "0x1234"
@@ -728,7 +731,7 @@ describe("createSliceKernelPasskeyTransport", () => {
     expect(sendPreparedUserOperation).toHaveBeenCalledTimes(1)
   })
 
-  it("retries a tracked same-proposal replacement and watches both hashes", async () => {
+  it("uses the quote from the mined candidate of a tracked replacement, even if it reverted", async () => {
     const repricedUserOperation = {
       ...preparedUserOperation,
       maxFeePerGas: 2n,
@@ -755,7 +758,13 @@ describe("createSliceKernelPasskeyTransport", () => {
     })
     const receiptHashes: Hex[] = []
     const transport = createSliceKernelPasskeyTransport({
-      account: signingAccount,
+      account: {
+        ...signingAccount,
+        takeFeeQuote: (operation) => ({
+          currency: operation.maxFeePerGas === 1n ? "EUR" : "USD",
+          price: 2000
+        })
+      },
       bundlerUrl,
       client,
       createBundlerClient: () => ({
@@ -764,8 +773,13 @@ describe("createSliceKernelPasskeyTransport", () => {
         sendUserOperation: mock(async (): Promise<Hex> => userOperationHash),
         waitForUserOperationReceipt: mock(async ({ hash }) => {
           receiptHashes.push(hash)
-          if (hash === userOperationHash) throw new Error("not included")
-          return successfulBundlerReceipt
+          if (hash === replacementUserOperationHash)
+            throw new Error("not included")
+          return {
+            ...successfulBundlerReceipt,
+            actualGasCost: 1_000_000_000_000n,
+            success: false
+          }
         })
       })
     })
@@ -776,7 +790,11 @@ describe("createSliceKernelPasskeyTransport", () => {
     )
     await expect(
       transport.waitForExecutionReceipt(replacement)
-    ).resolves.toMatchObject({ success: true })
+    ).resolves.toMatchObject({
+      accountPaidFee: 1_000_000_000_000n,
+      accountPaidFeeFiat: { currency: "EUR", value: 0.002 },
+      success: false
+    })
     expect(sendPreparedUserOperation).toHaveBeenCalledTimes(3)
     expect(receiptHashes).toEqual([
       userOperationHash,

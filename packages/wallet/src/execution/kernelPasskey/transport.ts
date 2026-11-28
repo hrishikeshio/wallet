@@ -1,6 +1,7 @@
 import {
   type Address,
   encodeAbiParameters,
+  formatEther,
   type Hex,
   isAddressEqual,
   keccak256,
@@ -31,6 +32,7 @@ import type {
   SliceAccountClientTransport,
   SliceKernelPasskeyPaymasterClient
 } from "../../types/accountClient"
+import type { SliceWalletManagementCoSignResult } from "../../types/permission"
 import {
   getSliceBundlerAdmissionRejectionReason,
   getSliceBundlerRetryReason
@@ -233,15 +235,26 @@ export const createSliceKernelPasskeyTransport = ({
   onUserOperationEvent
 }: CreateSliceKernelPasskeyTransportParameters): SliceAccountClientTransport => {
   const bundlerClient = createBundlerClient({ bundlerUrl, chain, client })
-  const acceptedHashesByProposal = new Map<Hex, readonly Hex[]>()
-  const receiptCandidatesByHash = new Map<Hex, readonly Hex[]>()
+  type ReceiptCandidate = {
+    hash: Hex
+    feeQuote?: SliceWalletManagementCoSignResult["feeQuote"]
+  }
+  const acceptedByProposal = new Map<Hex, readonly ReceiptCandidate[]>()
+  const receiptCandidatesByHash = new Map<Hex, readonly ReceiptCandidate[]>()
 
-  const trackAcceptedHashes = (proposalKey: Hex, hashes: readonly Hex[]) => {
-    const uniqueHashes = [...new Set(hashes)]
-    acceptedHashesByProposal.set(proposalKey, uniqueHashes)
-    for (const hash of uniqueHashes) {
-      receiptCandidatesByHash.set(hash, uniqueHashes)
-    }
+  const trackAccepted = (
+    proposalKey: Hex,
+    hash: Hex,
+    operation: UserOperation<"0.9">,
+    previous: readonly ReceiptCandidate[] = []
+  ) => {
+    const candidates = [
+      ...previous.filter((candidate) => candidate.hash !== hash),
+      { hash, feeQuote: account.takeFeeQuote?.(operation) }
+    ]
+    acceptedByProposal.set(proposalKey, candidates)
+    for (const candidate of candidates)
+      receiptCandidatesByHash.set(candidate.hash, candidates)
   }
 
   const prepareAndSign = async (
@@ -250,13 +263,13 @@ export const createSliceKernelPasskeyTransport = ({
     if (!bundlerClient.prepareUserOperation) {
       throw new Error("Bundler client cannot prepare user operations.")
     }
-    const prepared = normalizeSliceWalletUserOperation(
-      await bundlerClient.prepareUserOperation(parameters)
-    )
-    return {
-      ...prepared,
-      signature: await account.signUserOperation(prepared)
+    const operation = {
+      ...normalizeSliceWalletUserOperation(
+        await bundlerClient.prepareUserOperation(parameters)
+      )
     }
+    operation.signature = await account.signUserOperation(operation)
+    return operation
   }
 
   return {
@@ -373,24 +386,22 @@ export const createSliceKernelPasskeyTransport = ({
               bundlerClient.sendPreparedUserOperation.bind(bundlerClient),
             userOperation
           })
-          trackAcceptedHashes(proposalKey, [userOperationHash])
+          trackAccepted(proposalKey, userOperationHash, userOperation)
         } else {
           try {
             userOperationHash =
               await bundlerClient.sendPreparedUserOperation(userOperation)
-            trackAcceptedHashes(proposalKey, [userOperationHash])
+            trackAccepted(proposalKey, userOperationHash, userOperation)
           } catch (error) {
             if (!(error instanceof Error)) throw error
             const retryReason = getSliceBundlerRetryReason(error)
-            const trackedHashes =
-              acceptedHashesByProposal.get(proposalKey) ?? []
+            const tracked = acceptedByProposal.get(proposalKey) ?? []
             const mayRetry =
               retryReason === "fee_floor" ||
-              (retryReason === "replacement_underpriced" &&
-                trackedHashes.length > 0)
+              (retryReason === "replacement_underpriced" && tracked.length > 0)
             if (!mayRetry) {
               // A refusal of a replacement leaves the earlier send pending.
-              if (trackedHashes.length > 0) throw error
+              if (tracked.length > 0) throw error
               throw submissionError(error, userOperation)
             }
 
@@ -417,7 +428,7 @@ export const createSliceKernelPasskeyTransport = ({
                 retried: retriedUserOperation
               })
             } catch (retryError) {
-              if (trackedHashes.length > 0) throw retryError
+              if (tracked.length > 0) throw retryError
               throw toPreBroadcastExecutionError(
                 retryError instanceof Error
                   ? retryError
@@ -431,14 +442,16 @@ export const createSliceKernelPasskeyTransport = ({
                   retriedUserOperation
                 )
             } catch (retryError) {
-              if (retryError instanceof Error && trackedHashes.length === 0)
+              if (retryError instanceof Error && tracked.length === 0)
                 throw submissionError(retryError, retriedUserOperation)
               throw retryError
             }
-            trackAcceptedHashes(proposalKey, [
-              ...trackedHashes,
-              userOperationHash
-            ])
+            trackAccepted(
+              proposalKey,
+              userOperationHash,
+              retriedUserOperation,
+              tracked
+            )
           }
         }
       } else {
@@ -480,14 +493,16 @@ export const createSliceKernelPasskeyTransport = ({
     },
     waitForExecutionReceipt: async ({ executionId }) => {
       const userOperationHash = executionId
-      const receiptCandidates = receiptCandidatesByHash.get(executionId) ?? [
-        executionId
-      ]
-      const receipt = await Promise.any(
-        receiptCandidates.map((hash) =>
-          bundlerClient.waitForUserOperationReceipt({ hash })
-        )
-      )
+      const receiptCandidates: readonly ReceiptCandidate[] =
+        receiptCandidatesByHash.get(executionId) ?? [{ hash: executionId }]
+      const { receipt, feeQuote } = await Promise.any(
+        receiptCandidates.map(async ({ hash, feeQuote }) => ({
+          feeQuote,
+          receipt: await bundlerClient.waitForUserOperationReceipt({ hash })
+        }))
+      ).finally(() => {
+        for (const candidate of receiptCandidates) delete candidate.feeQuote
+      })
 
       // What the account paid for gas, where no paymaster paid it.
       const accountPaidFee =
@@ -510,7 +525,21 @@ export const createSliceKernelPasskeyTransport = ({
         userOperationHash
       })
 
-      return { ...mappedReceipt, receipt: receipt.receipt }
+      const feeValue = feeQuote
+        ? Number(formatEther(accountPaidFee)) * feeQuote.price
+        : 0
+      return {
+        ...mappedReceipt,
+        ...(feeQuote && Number.isFinite(feeValue) && feeValue > 0
+          ? {
+              accountPaidFeeFiat: {
+                currency: feeQuote.currency,
+                value: feeValue
+              }
+            }
+          : {}),
+        receipt: receipt.receipt
+      }
     }
   }
 }

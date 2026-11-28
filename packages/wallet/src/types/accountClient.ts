@@ -14,10 +14,12 @@ import type {
   UserOperation,
   UserOperationReceipt
 } from "viem/account-abstraction"
+import type { SliceWalletCheckoutCurrency } from "../protocol/index"
 import type {
   SliceWalletPasskeyCredential,
   SliceWalletPublicClient
 } from "./account"
+import type { SliceWalletManagementCoSignResult } from "./permission"
 
 export type SliceAccountBackend = "kernel-passkey"
 
@@ -47,6 +49,8 @@ export type SliceAccountClientSendCallsParameters = {
 export type SliceAccountClientExecutionResult = {
   /** The network fee the account paid, in wei, where no paymaster paid it. */
   accountPaidFee?: bigint
+  /** Fiat value of the fee in the receipt, when the signing request returned a price. */
+  accountPaidFeeFiat?: { currency: SliceWalletCheckoutCurrency; value: number }
   executionId: Hex
   /**
    * The receipt of the transaction that included the operation, where the
@@ -82,9 +86,10 @@ export type SliceAccountClientExecutionReceiptRequest = {
   executionId: Hex
 }
 
-export type SliceAccountClientExecutionReceipt = {
-  /** The network fee the account paid, in wei, where no paymaster paid it. */
-  accountPaidFee?: bigint
+export type SliceAccountClientExecutionReceipt = Pick<
+  SliceAccountClientExecutionResult,
+  "accountPaidFee" | "accountPaidFeeFiat"
+> & {
   /** The receipt of the transaction that included the operation. */
   receipt?: TransactionReceipt
   revertReason?: string
@@ -201,7 +206,11 @@ export type SliceKernelPasskeyUserOperationEvent =
     }
 
 export type CreateSliceKernelPasskeyTransportParameters = {
-  account: SmartAccount
+  account: SmartAccount & {
+    takeFeeQuote?: (
+      operation: UserOperation<"0.9">
+    ) => SliceWalletManagementCoSignResult["feeQuote"]
+  }
   bundlerUrl: string
   chain?: Chain
   client: Client<Transport>

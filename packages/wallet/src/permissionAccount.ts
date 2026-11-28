@@ -38,7 +38,10 @@ import {
   toSliceWalletUnsignedUserOperation
 } from "./rootValidator"
 import { signSliceWalletScopedUserOperation } from "./scopedSigning"
-import type { CreateSliceWalletPermissionAccountParameters } from "./types/permission"
+import type {
+  CreateSliceWalletPermissionAccountParameters,
+  SliceWalletManagementCoSignResult
+} from "./types/permission"
 
 const assertSessionMode = (
   session: SliceWalletFrameSession,
@@ -153,6 +156,17 @@ export const createSliceWalletPermissionAccount = async (
     chainId: session.chainId,
     grantKind: session.grantKind
   } satisfies SliceWalletFrameSessionKey
+  // The account signer returns a Hex. Keep its optional co-signing quote with
+  // the prepared operation until the transport takes it.
+  const feeQuotes = new WeakMap<
+    object,
+    NonNullable<SliceWalletManagementCoSignResult["feeQuote"]>
+  >()
+  const takeFeeQuote = (operation: UserOperation<"0.9">) => {
+    const quote = feeQuotes.get(operation)
+    feeQuotes.delete(operation)
+    return quote
+  }
 
   // The key's state at the latest operation nonce: one read serves the
   // operation's nonce, its stub and its signature.
@@ -310,7 +324,7 @@ export const createSliceWalletPermissionAccount = async (
         throw new Error(
           "Slice co-signer response does not match the signed operation."
         )
-      return wrapSignature(
+      const signature = wrapSignature(
         toPermissionSignature(
           concat([
             signed.signature,
@@ -319,6 +333,8 @@ export const createSliceWalletPermissionAccount = async (
           ])
         )
       )
+      if (coSigned.feeQuote) feeQuotes.set(userOperation, coSigned.feeQuote)
+      return signature
     }
     if (parameters.mode === "generic") {
       if (parameters.scopedSigner !== undefined) {
@@ -405,5 +421,11 @@ export const createSliceWalletPermissionAccount = async (
     )
   }
 
-  return { ...account, getNonce, getStubSignature, signUserOperation }
+  return {
+    ...account,
+    getNonce,
+    getStubSignature,
+    signUserOperation,
+    ...(mode === "management" ? { takeFeeQuote } : {})
+  }
 }

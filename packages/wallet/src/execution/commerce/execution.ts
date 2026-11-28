@@ -504,6 +504,7 @@ export const createSliceWalletManagementExecutionClient = ({
   }) => {
     const body = await readJson<{
       coSignature: string
+      feeQuote?: { currency: string; price: number } | null
       proposalHash: string
       userOperationHash: string
       validUntil: number
@@ -531,8 +532,18 @@ export const createSliceWalletManagementExecutionClient = ({
       body.validUntil !== validUntil
     )
       throw new Error("Slice co-signer response is invalid.")
+    const currency = sliceWalletCheckoutCurrencies.find(
+      (currency) => currency === body.feeQuote?.currency
+    )
+    const price = body.feeQuote?.price
     return {
       coSignature: body.coSignature,
+      ...(currency &&
+      typeof price === "number" &&
+      Number.isFinite(price) &&
+      price > 0
+        ? { feeQuote: { currency, price } }
+        : {}),
       proposalHash: body.proposalHash,
       userOperationHash: body.userOperationHash,
       validUntil: body.validUntil
