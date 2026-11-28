@@ -80,23 +80,46 @@ const paymasterOf = (stub: object, final: object = {}) => {
 }
 
 describe("a change's operation with a paymaster", () => {
-  test("keeps the original funding when final stub terms would need to be repriced", async () => {
+  test("asks for the paymaster's data on the repriced operation where a final stub's gas would change", async () => {
     const { operation, proofLevels } = await prepared()
     const { asked, paymaster } = paymasterOf({ isFinal: true })
-    expect(
-      await sponsorSliceWalletAccountChangeOperation({
-        operation,
-        paymaster,
-        proofLevels,
-        quote
-      })
-    ).toBeNull()
-    expect(asked.data).toEqual([])
+    const sponsored = await sponsorSliceWalletAccountChangeOperation({
+      operation,
+      paymaster,
+      proofLevels,
+      quote
+    })
+    if (sponsored === null) throw new Error("Expected a sponsored operation.")
+    const { userOperation } = sponsored
+    // The paymaster's bytes raise the operation's gas past the stub's.
+    expect(userOperation.preVerificationGas).toBeGreaterThan(
+      operation.userOperation.preVerificationGas
+    )
+    expect(userOperation).toMatchObject({
+      paymaster: paymasterAddress,
+      paymasterData: finalData,
+      paymasterPostOpGasLimit: 0n,
+      paymasterVerificationGasLimit: 60_000n
+    })
     expect(asked.stub).toEqual([
       expect.objectContaining({
         chainId: 8453,
         nonce: operation.userOperation.nonce,
         preVerificationGas: operation.userOperation.preVerificationGas
+      })
+    ])
+    expect(asked.data).toEqual([
+      expect.objectContaining({
+        callGasLimit: userOperation.callGasLimit,
+        chainId: 8453,
+        maxFeePerGas: userOperation.maxFeePerGas,
+        maxPriorityFeePerGas: userOperation.maxPriorityFeePerGas,
+        nonce: operation.userOperation.nonce,
+        paymaster: paymasterAddress,
+        paymasterData: stubData,
+        paymasterVerificationGasLimit: 60_000n,
+        preVerificationGas: userOperation.preVerificationGas,
+        verificationGasLimit: userOperation.verificationGasLimit
       })
     ])
   })

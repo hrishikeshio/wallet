@@ -98,9 +98,9 @@ export const isWithinSliceWalletRelayBounds = (
  * `prepareSliceWalletAccountChange`) with `paymaster` paying for it, before
  * its approval (ERC-7677): the paymaster's stub fields, its gas priced again
  * at `quote` for their size (`proofLevels` as the change was prepared with),
- * and, unless the stub is final, the paymaster's data for the operation as
- * it will be signed. Slice's relayer sends it, and EntryPoint repays the
- * relayer from the paymaster's deposit.
+ * and, unless the stub is final at that gas, the paymaster's data for the
+ * operation as it will be signed. Slice's relayer sends it, and EntryPoint
+ * repays the relayer from the paymaster's deposit.
  *
  * Null where the operation can't be priced with the paymaster's fields (a
  * stub that names no verification gas for the paymaster, or final data
@@ -164,19 +164,17 @@ export const sponsorSliceWalletAccountChangeOperation = async ({
   if (gas === null) return null
   const priced = { ...userOperation, ...gas, ...fields }
   if (!isWithinSliceWalletRelayBounds(chainId, priced)) return null
-  if (stub.isFinal === true) {
-    // A final authorization can already bind the gas fields from the stub
-    // request. Repricing those fields requires a new authorization.
-    if (
-      gas.callGasLimit !== request.callGasLimit ||
-      gas.verificationGasLimit !== request.verificationGasLimit ||
-      gas.preVerificationGas !== request.preVerificationGas ||
-      gas.maxFeePerGas !== request.maxFeePerGas ||
-      gas.maxPriorityFeePerGas !== request.maxPriorityFeePerGas
-    )
-      return null
+  // A final stub binds the gas it was asked at: it stands only where that gas
+  // is the operation's, and repriced gas takes the paymaster's data for it.
+  if (
+    stub.isFinal === true &&
+    gas.callGasLimit === request.callGasLimit &&
+    gas.verificationGasLimit === request.verificationGasLimit &&
+    gas.preVerificationGas === request.preVerificationGas &&
+    gas.maxFeePerGas === request.maxFeePerGas &&
+    gas.maxPriorityFeePerGas === request.maxPriorityFeePerGas
+  )
     return { chainId, repaysGas, userOperation: priced }
-  }
   const final = await paymaster.getPaymasterData({
     ...request,
     ...gas,
