@@ -79,7 +79,7 @@ export type SliceWalletCheckoutCoSignerClient = {
 /** Slice's co-signature of a store-management key's operation. */
 export type SliceWalletManagementCoSignResult = {
   coSignature: Hex
-  /** Stored ETH quote for a paid receipt, when available. */
+  /** ETH's price in the account's display currency, for an operation the account pays. */
   feeQuote?: { currency: SliceWalletCheckoutCurrency; price: number }
   proposalHash: Hex
   userOperationHash: Hex

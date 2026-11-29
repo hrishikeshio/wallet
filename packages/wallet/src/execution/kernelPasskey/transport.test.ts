@@ -757,13 +757,26 @@ describe("createSliceKernelPasskeyTransport", () => {
       return replacementUserOperationHash
     })
     const receiptHashes: Hex[] = []
+    // As the permission account does: each quote belongs to the very object
+    // it signed.
+    const quotes = new WeakMap<object, "EUR" | "USD">()
     const transport = createSliceKernelPasskeyTransport({
       account: {
         ...signingAccount,
-        takeFeeQuote: (operation) => ({
-          currency: operation.maxFeePerGas === 1n ? "EUR" : "USD",
-          price: 2000
-        })
+        signUserOperation: mock(
+          async (
+            operation: Parameters<
+              SliceWalletKernelAccount["signUserOperation"]
+            >[0]
+          ) => {
+            quotes.set(operation, operation.maxFeePerGas === 1n ? "EUR" : "USD")
+            return "0x1234" as Hex
+          }
+        ),
+        takeFeeQuote: (operation) => {
+          const currency = quotes.get(operation)
+          return currency === undefined ? undefined : { currency, price: 2000 }
+        }
       },
       bundlerUrl,
       client,
