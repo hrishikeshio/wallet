@@ -151,10 +151,6 @@ import type {
 } from "../src/types/recoveryRuntime"
 import type { SliceWalletReplayableUserOperation } from "../src/types/rotation"
 
-// Anvil's third account sends what an account's own passkey changes need.
-const relayKey =
-  "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a" as const
-
 const fail = (message: string): never => {
   throw new Error(`Recovery e2e: ${message}`)
 }
@@ -197,6 +193,9 @@ const fund = async (address: Address) => {
   for (const { test } of chains)
     await test.setBalance({ address, value: 10n ** 19n })
 }
+const relayAccount = privateKeyToAccount(generatePrivateKey())
+await fund(relayAccount.address)
+
 const advance = async (seconds: bigint) => {
   for (const { test } of chains) {
     await test.increaseTime({ seconds: Number(seconds) })
@@ -210,7 +209,7 @@ const deployOn = async (
   const target = chains.find((chain) => chain.chainId === chainId)
   if (target === undefined) return fail(`no chain ${chainId}`)
   const walletClient = createWalletClient({
-    account: privateKeyToAccount(relayKey),
+    account: relayAccount,
     chain: target.chain,
     transport: http(target.rpcUrl)
   })
@@ -319,7 +318,7 @@ const replay = async (
 ) => {
   const target = chains.find((chain) => chain.chainId === chainId)
   if (target === undefined) return fail(`no chain ${chainId}`)
-  const sender = privateKeyToAccount(relayKey).address
+  const sender = relayAccount.address
   try {
     await target.client.simulateContract({
       abi: entryPoint09Abi,
@@ -436,7 +435,7 @@ const changeRoot = async ({
         chainId,
         client,
         walletClient: createWalletClient({
-          account: privateKeyToAccount(relayKey),
+          account: relayAccount,
           chain,
           transport: http(rpcUrl)
         })
