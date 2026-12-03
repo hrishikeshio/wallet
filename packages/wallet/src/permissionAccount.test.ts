@@ -30,6 +30,7 @@ import { generateSliceWalletP256KeyPair } from "./p256"
 import { createSliceWalletPermissionAccount } from "./permissionAccount"
 import { cosignedSessionDummySignature } from "./permissionSigners"
 import { decodeErc7579WalletCalls } from "./protocol/calls"
+import { configureHookSelector } from "./protocol/hookCalls"
 import {
   buildSliceWalletPermissionInstallCalls,
   buildSliceWalletPermissionRevocationCalls,
@@ -813,7 +814,9 @@ describe("Kernel v4 permission lifecycle", () => {
       // A call its policy allows: one of ProductsModule's, any arguments.
       const allowed = managementPolicy.calls.find(
         (rule) =>
-          rule.parameterRules.length === 0 && rule.target !== zeroAddress
+          rule.parameterRules.length === 0 &&
+          rule.target !== zeroAddress &&
+          rule.selector !== configureHookSelector
       )
       if (allowed === undefined) throw new Error("Expected a store call rule.")
       const callData = await accountClient.encodeCalls([
