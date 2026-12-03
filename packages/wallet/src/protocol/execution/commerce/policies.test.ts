@@ -16,10 +16,13 @@ import {
   type Address,
   encodeFunctionData,
   erc20Abi,
+  getAbiItem,
   pad,
+  toFunctionSelector,
   toHex,
   zeroAddress
 } from "viem"
+import { configureHookSelector } from "../../hookCalls"
 import {
   assertWalletCallsMatchPolicy,
   createPositiveAmountRule,
@@ -367,6 +370,9 @@ describe("Slice store-management wallet policy", () => {
   })
 
   test("limits hook configuration to one store's products", () => {
+    expect(configureHookSelector).toBe(
+      toFunctionSelector(getAbiItem({ abi: hookAbi, name: "configure" }))
+    )
     const narrowed = createSliceStoreManagementPolicyDescriptor({
       account,
       chainId: 8453,
