@@ -1,6 +1,5 @@
 import {
   fundsModuleAbi,
-  hookAbi,
   productsModuleAbi,
   sliceCoreAbi,
   slicerAbi
@@ -22,6 +21,7 @@ import {
   toFunctionSelector,
   toHex
 } from "viem"
+import { configureHookSelector } from "../../hookCalls"
 import {
   createPositiveAmountRule,
   getWalletPermissionValidAfter,
@@ -71,12 +71,6 @@ const getSelector = ({
 const buySelector = getSelector({ abi: productsModuleAbi, functionName: "buy" })
 const paySelector = getSelector({ abi: productsModuleAbi, functionName: "pay" })
 const approveSelector = toFunctionSelector("approve(address,uint256)")
-const configureHookSelector = getSelector({
-  abi: hookAbi,
-  functionName: "configure"
-})
-// `HookScope.Product`: the hooks of a product or one of its variants
-const productHookScope = 2
 const addCurrenciesSelector = getSelector({
   abi: slicerAbi,
   functionName: "_addCurrencies"
@@ -301,13 +295,8 @@ export const createSliceStoreManagementPolicyDescriptor = ({
         valueLimit: 0n
       })),
       ...generatedHookAddresses.map((target) => ({
-        parameterRules: [
-          {
-            condition: "equal" as const,
-            offset: 32,
-            params: [pad(toHex(productHookScope), { size: 32 })]
-          }
-        ],
+        // Products only: `assertWalletCallsMatchPolicy` checks the scope
+        parameterRules: [],
         selector: configureHookSelector,
         target,
         valueLimit: 0n

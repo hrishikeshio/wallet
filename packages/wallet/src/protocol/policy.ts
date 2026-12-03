@@ -23,6 +23,7 @@ import {
   sliceWalletKernelAddresses,
   sliceWalletPermit2Address
 } from "./constants"
+import { assertProductHookCall, configureHookSelector } from "./hookCalls"
 import {
   gasPolicyConfigurationParameters,
   kernelCallPolicyPermissionsAbiParameter
@@ -1311,5 +1312,10 @@ export const assertWalletCallsMatchPolicy = (
       throw new Error("Wallet call is not present in the delegated policy.")
     }
     assertWalletCallMatchesRule(call, matchingRule)
+    if (
+      normalized.grantKind === "management" &&
+      selector === configureHookSelector
+    )
+      assertProductHookCall(call)
   }
 }
