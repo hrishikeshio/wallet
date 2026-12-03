@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   fundsModuleAbi,
+  hookAbi,
   productsModuleAbi,
   sliceCoreAbi,
   slicerAbi
@@ -8,7 +9,8 @@ import {
 import {
   getFundsModuleAddress,
   getProductsModuleAddress,
-  getSliceCoreAddress
+  getSliceCoreAddress,
+  sliceHookDeployments
 } from "@slicekit/abi/deployments"
 import {
   type Address,
@@ -123,8 +125,6 @@ describe("Slice store-management wallet policy", () => {
                 999_999n,
                 {
                   isClosed: true,
-                  productTypeActions: [],
-                  productTypePricingStrategies: [],
                   referralFeeStore: 0,
                   slicerActions: [],
                   slicerPricingStrategies: []
@@ -362,6 +362,89 @@ describe("Slice store-management wallet policy", () => {
           }
         ],
         narrowed
+      )
+    ).toThrow()
+  })
+
+  test("limits hook configuration to one store's products", () => {
+    const narrowed = createSliceStoreManagementPolicyDescriptor({
+      account,
+      chainId: 8453,
+      expiresAt: policy.validUntil,
+      startsAt: policy.validAfter,
+      operations: ["configureProduct"],
+      store: { address: slicerAddress, slicerId: 2913n }
+    })
+    expect(() =>
+      assertSliceStoreManagementPolicyDescriptor(narrowed)
+    ).not.toThrow()
+    const hook = sliceHookDeployments.pricing.NFTDiscount[0].address
+    const configure = (slicerId: bigint, scope: number) => [
+      {
+        data: encodeFunctionData({
+          abi: hookAbi,
+          functionName: "configure",
+          args: [{ id: 3, scope, slicerId, variantId: 0 }, "0x"]
+        }),
+        to: hook,
+        value: 0n
+      }
+    ]
+    expect(() =>
+      assertWalletCallsMatchPolicy(configure(2913n, 2), narrowed)
+    ).not.toThrow()
+    expect(() =>
+      assertWalletCallsMatchPolicy(configure(2914n, 2), narrowed)
+    ).toThrow()
+    // The hooks of product types and of the store
+    for (const scope of [0, 1]) {
+      expect(() =>
+        assertWalletCallsMatchPolicy(configure(2913n, scope), narrowed)
+      ).toThrow()
+      expect(() =>
+        assertWalletCallsMatchPolicy(configure(2913n, scope), policy)
+      ).toThrow()
+    }
+  })
+
+  test("sets the hooks of one store's product types only when selected", () => {
+    const setHooks = (slicerId: bigint) => [
+      {
+        data: encodeFunctionData({
+          abi: productsModuleAbi,
+          functionName: "setProductTypeHooks",
+          args: [slicerId, [], []]
+        }),
+        to: sliceProductsModuleAddress,
+        value: 0n
+      }
+    ]
+    const create = (
+      operations: NonNullable<
+        Parameters<
+          typeof createSliceStoreManagementPolicyDescriptor
+        >[0]["operations"]
+      >
+    ) =>
+      createSliceStoreManagementPolicyDescriptor({
+        account,
+        chainId: 8453,
+        expiresAt: policy.validUntil,
+        startsAt: policy.validAfter,
+        operations,
+        store: { address: slicerAddress, slicerId: 2913n }
+      })
+    const selected = create(["setProductTypeHooks"])
+    expect(() =>
+      assertWalletCallsMatchPolicy(setHooks(2913n), selected)
+    ).not.toThrow()
+    expect(() =>
+      assertWalletCallsMatchPolicy(setHooks(2914n), selected)
+    ).toThrow()
+    expect(() =>
+      assertWalletCallsMatchPolicy(
+        setHooks(2913n),
+        create(["setProductType", "setStoreConfig", "editProduct"])
       )
     ).toThrow()
   })

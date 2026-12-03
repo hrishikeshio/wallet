@@ -1,9 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import {
-  productsModuleAbi,
-  registryProductActionAbi,
-  sliceCoreAbi
-} from "@slicekit/abi"
+import { hookAbi, productsModuleAbi, sliceCoreAbi } from "@slicekit/abi"
 import {
   getFundsModuleAddress,
   getProductsModuleAddress,
@@ -228,11 +224,11 @@ describe("classifySliceSmartAccountCall", () => {
     expect(classify({ data: "0x", target: sliceCore })).toBe("invalid")
   })
 
-  it("accepts only zero-value configureProduct calls on generated hooks", () => {
+  it("accepts only zero-value configure calls on generated hooks", () => {
     const data = encodeFunctionData({
-      abi: registryProductActionAbi,
-      args: [1n, 2, 0, "0x"],
-      functionName: "configureProduct"
+      abi: hookAbi,
+      args: [{ id: 2, scope: 2, slicerId: 1n, variantId: 0 }, "0x"],
+      functionName: "configure"
     })
 
     expect(classify({ data, target: generatedHook })).toBe("slice")

@@ -1,7 +1,7 @@
 import {
   fundsModuleAbi,
+  hookAbi,
   productsModuleAbi,
-  registryProductActionAbi,
   sliceCoreAbi,
   slicerAbi
 } from "@slicekit/abi"
@@ -44,6 +44,7 @@ export const sliceStoreManagementOperations = [
   "release",
   "removeProduct",
   "setProductType",
+  "setProductTypeHooks",
   "setStoreConfig",
   "slice",
   "configureProduct",
@@ -70,10 +71,12 @@ const getSelector = ({
 const buySelector = getSelector({ abi: productsModuleAbi, functionName: "buy" })
 const paySelector = getSelector({ abi: productsModuleAbi, functionName: "pay" })
 const approveSelector = toFunctionSelector("approve(address,uint256)")
-const configureProductSelector = getSelector({
-  abi: registryProductActionAbi,
-  functionName: "configureProduct"
+const configureHookSelector = getSelector({
+  abi: hookAbi,
+  functionName: "configure"
 })
+// `HookScope.Product`: the hooks of a product or one of its variants
+const productHookScope = 2
 const addCurrenciesSelector = getSelector({
   abi: slicerAbi,
   functionName: "_addCurrencies"
@@ -298,8 +301,14 @@ export const createSliceStoreManagementPolicyDescriptor = ({
         valueLimit: 0n
       })),
       ...generatedHookAddresses.map((target) => ({
-        parameterRules: [],
-        selector: configureProductSelector,
+        parameterRules: [
+          {
+            condition: "equal" as const,
+            offset: 32,
+            params: [pad(toHex(productHookScope), { size: 32 })]
+          }
+        ],
+        selector: configureHookSelector,
         target,
         valueLimit: 0n
       })),
@@ -353,7 +362,7 @@ export const createSliceStoreManagementPolicyDescriptor = ({
   }
   const selectedSelectors = new Set(
     [...selected].map((operation) => {
-      if (operation === "configureProduct") return configureProductSelector
+      if (operation === "configureProduct") return configureHookSelector
       if (operation === "_addCurrencies") return addCurrenciesSelector
       if (operation === "release") return releaseSelector
       if (operation === "batchWithdraw") return batchWithdrawSelector

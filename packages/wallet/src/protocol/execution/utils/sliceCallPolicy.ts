@@ -7,11 +7,7 @@ import { timelockPolicyAbi, weightedValidatorAbi } from "@slicekit/abi/wallet"
  *
  */
 
-import {
-  productsModuleAbi,
-  registryProductActionAbi,
-  sliceCoreAbi
-} from "@slicekit/abi"
+import { hookAbi, productsModuleAbi, sliceCoreAbi } from "@slicekit/abi"
 import {
   getFundsModuleAddress,
   getProductsModuleAddress,
@@ -75,6 +71,7 @@ const acceptedProductsModuleFunctions = [
   "pay",
   "removeProduct",
   "setProductType",
+  "setProductTypeHooks",
   "setStoreConfig"
 ] as const
 const acceptedSliceCoreFunctions = ["slice"] as const
@@ -173,8 +170,8 @@ const isAcceptedGeneratedHookCalldata = ({
   if (value !== 0n || !isSliceHookAddress(target)) return false
 
   try {
-    const decoded = decodeFunctionData({ abi: registryProductActionAbi, data })
-    return decoded.functionName === "configureProduct"
+    const decoded = decodeFunctionData({ abi: hookAbi, data })
+    return decoded.functionName === "configure"
   } catch {
     return false
   }

@@ -1,9 +1,5 @@
 import { describe, expect, it, mock } from "bun:test"
-import {
-  fundsModuleAbi,
-  productsModuleAbi,
-  registryProductActionAbi
-} from "@slicekit/abi"
+import { fundsModuleAbi, hookAbi, productsModuleAbi } from "@slicekit/abi"
 import {
   getFundsModuleAddress,
   getProductsModuleAddress,
@@ -227,9 +223,9 @@ const encodeSetWithdrawerRestricted = () =>
 
 const encodeHookConfigureProduct = () =>
   encodeFunctionData({
-    abi: registryProductActionAbi,
-    functionName: "configureProduct",
-    args: [1n, 2, 0, "0x"]
+    abi: hookAbi,
+    functionName: "configure",
+    args: [{ id: 2, scope: 2, slicerId: 1n, variantId: 0 }, "0x"]
   })
 
 const encodeInstallPermission = () =>
