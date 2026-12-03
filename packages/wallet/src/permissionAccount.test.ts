@@ -444,8 +444,10 @@ describe("Kernel v4 permission lifecycle", () => {
       ).rejects.toThrow("Paymaster fields require a paymaster address.")
       expect(createChallenge).toHaveBeenCalledTimes(1)
       expect(coSign).toHaveBeenCalledTimes(1)
+      // A paymaster pays, so the cap on the account's fee doesn't apply.
       await accountClient.signUserOperation({
         ...operation,
+        maxFeePerGas: operation.maxFeePerGas + 1n,
         paymaster: account
       })
       expect(coSign).toHaveBeenCalledTimes(2)

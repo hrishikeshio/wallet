@@ -48,7 +48,7 @@ npm install @slicekit/wallet
 - Root passkey operations run only in a visible trusted ceremony.
 - Promptless session keys are non-extractable P-256 `CryptoKey` objects owned by the origin-isolated signer frame.
 - Parent applications receive public metadata and signatures, never private-key bytes.
-- Delegated calls are checked against the same canonical policy descriptor in the ceremony, frame, SDK, and onchain permission.
+- Delegated calls are checked against the same canonical policy descriptor in the ceremony, frame, SDK, and onchain permission. A store key's hook calls are the exception (see [Store management](#store-management)).
 - Unsupported or opaque calls stay root-confirmed.
 - General ERC-8128 API sessions use a separate delegated signing key (server-held P-256 by default in Slice ID), with explicit EOA support. Their canonical delegate ID may be a case-sensitive JWK thumbprint. HTTP grants confer no onchain wallet authority.
 - Non-browser integrations sign with keys they hold through `@slicekit/wallet/server`: `signSliceWalletScopedUserOperation` for a generic grant's key, which checks the operation against the key's policy before it signs, and `createSliceWalletCosignedSigner` for a checkout or store-management key, whose operations Slice's policy co-signer must also approve. Store-management consent can restrict exact operations and one store per descriptor. Browser keys are never exported; unattended custody, permission installation and revocation must be implemented by the integrating connector.
@@ -323,7 +323,7 @@ Slice commerce applications do not consume generic grants. Shop, Dashboard, API,
 
 ## Store management
 
-A store-management key is a 2-of-2 authority like Faster checkout's: its P-256 key proposes each operation (`signManagementOperation`, checked against the key's policy in the signer frame), and Slice's co-signer approves it for at most two minutes, only while the key is live, from the app origin it was made for, within the key's policy, the wallet's gas envelope and Slice's accepted operations. SlicerRegistryHook holds the key's store calls to canonical Slicers as they run. Removing a key needs no transaction: Slice stops co-signing it, and its modules stay installed until a later operation of the account uninstalls them or the key expires.
+A store-management key is a 2-of-2 authority like Faster checkout's: its P-256 key proposes each operation (`signManagementOperation`, checked against the key's policy in the signer frame), and Slice's co-signer approves it for at most two minutes, only while the key is live, from the app origin it was made for, within the key's policy, the wallet's gas envelope and Slice's accepted operations. SlicerRegistryHook holds the key's store calls to canonical Slicers as they run. The key configures the hooks of products and variants only, which the signer frame, the SDK and Slice's co-signer check, not the onchain rule. Removing a key needs no transaction: Slice stops co-signing it, and its modules stay installed until a later operation of the account uninstalls them or the key expires.
 
 ## Checkout, allowance, and reservations
 

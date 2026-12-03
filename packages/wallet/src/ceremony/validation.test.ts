@@ -43,6 +43,7 @@ describe("hex a ceremony takes", () => {
       nonce: 3n,
       paymaster: account,
       paymasterData: "0x",
+      paymasterSignature: "0xbeef",
       preVerificationGas: 4n,
       sender: account,
       verificationGasLimit: 5n
@@ -50,9 +51,15 @@ describe("hex a ceremony takes", () => {
     expect(userOperationValue(userOperation)).toMatchObject({
       callData: "0x1234",
       factoryData: "0x12",
-      paymasterData: "0x"
+      paymasterData: "0x",
+      paymasterSignature: "0xbeef"
     })
-    for (const field of ["callData", "factoryData", "paymasterData"] as const)
+    for (const field of [
+      "callData",
+      "factoryData",
+      "paymasterData",
+      "paymasterSignature"
+    ] as const)
       expect(() =>
         userOperationValue({ ...userOperation, [field]: "0x123" })
       ).toThrow("must have an even number of hex digits.")

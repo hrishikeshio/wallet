@@ -731,6 +731,62 @@ describe("createSliceKernelPasskeyTransport", () => {
     expect(sendPreparedUserOperation).toHaveBeenCalledTimes(1)
   })
 
+  it("retries a tracked same-proposal replacement and watches both hashes", async () => {
+    const repricedUserOperation = {
+      ...preparedUserOperation,
+      maxFeePerGas: 2n,
+      maxPriorityFeePerGas: 2n
+    } satisfies UserOperation<"0.9">
+    const prepareUserOperation = mock(
+      async (
+        parameters: Parameters<
+          NonNullable<SliceKernelPasskeyBundlerClient["prepareUserOperation"]>
+        >[0]
+      ) =>
+        parameters.calls === undefined
+          ? repricedUserOperation
+          : preparedUserOperation
+    )
+    let sendCount = 0
+    const sendPreparedUserOperation = mock(async (): Promise<Hex> => {
+      sendCount += 1
+      if (sendCount === 1) return userOperationHash
+      if (sendCount === 2) {
+        throw createRetryRpcError("replacement_underpriced")
+      }
+      return replacementUserOperationHash
+    })
+    const receiptHashes: Hex[] = []
+    const transport = createSliceKernelPasskeyTransport({
+      account: signingAccount,
+      bundlerUrl,
+      client,
+      createBundlerClient: () => ({
+        prepareUserOperation,
+        sendPreparedUserOperation,
+        sendUserOperation: mock(async (): Promise<Hex> => userOperationHash),
+        waitForUserOperationReceipt: mock(async ({ hash }) => {
+          receiptHashes.push(hash)
+          if (hash === userOperationHash) throw new Error("not included")
+          return successfulBundlerReceipt
+        })
+      })
+    })
+
+    await transport.submitCalls(createKernelUserOperationRequest())
+    const replacement = await transport.submitCalls(
+      createKernelUserOperationRequest()
+    )
+    await expect(
+      transport.waitForExecutionReceipt(replacement)
+    ).resolves.toMatchObject({ success: true })
+    expect(sendPreparedUserOperation).toHaveBeenCalledTimes(3)
+    expect(receiptHashes).toEqual([
+      userOperationHash,
+      replacementUserOperationHash
+    ])
+  })
+
   it("uses the quote from the mined candidate of a tracked replacement, even if it reverted", async () => {
     const repricedUserOperation = {
       ...preparedUserOperation,

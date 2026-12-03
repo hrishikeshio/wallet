@@ -4,7 +4,10 @@ import type { PaymasterClient } from "viem/account-abstraction"
 import type { SliceWalletAccountTarget } from "../protocol/types/accountTarget"
 import { getSliceWalletRelayQuote } from "../relay/quote"
 import { prepareSliceWalletAccountChange } from "./change"
-import { sponsorSliceWalletAccountChangeOperation } from "./changeSponsorship"
+import {
+  priceSliceWalletAccountChangeOperation,
+  sponsorSliceWalletAccountChangeOperation
+} from "./changeSponsorship"
 import {
   chainWith,
   creation,
@@ -90,22 +93,47 @@ describe("a change's operation with a paymaster", () => {
       quote
     })
     if (sponsored === null) throw new Error("Expected a sponsored operation.")
+    expect(sponsored.chainId).toBe(8453)
     const { userOperation } = sponsored
     // The paymaster's bytes raise the operation's gas past the stub's.
     expect(userOperation.preVerificationGas).toBeGreaterThan(
       operation.userOperation.preVerificationGas
     )
     expect(userOperation).toMatchObject({
+      callData: operation.userOperation.callData,
+      callGasLimit: operation.userOperation.callGasLimit,
+      maxFeePerGas: operation.userOperation.maxFeePerGas,
+      maxPriorityFeePerGas: operation.userOperation.maxPriorityFeePerGas,
+      nonce: operation.userOperation.nonce,
       paymaster: paymasterAddress,
       paymasterData: finalData,
       paymasterPostOpGasLimit: 0n,
-      paymasterVerificationGasLimit: 60_000n
+      paymasterVerificationGasLimit: 60_000n,
+      verificationGasLimit: operation.userOperation.verificationGasLimit
     })
+    // Priced again with the paymaster's address, gas limits and data: more
+    // bytes for preVerificationGas to repay.
+    const repriced = priceSliceWalletAccountChangeOperation({
+      chainId: 8453,
+      limits: operation.userOperation,
+      proofLevels,
+      quote,
+      unsigned: {
+        ...operation.userOperation,
+        paymaster: paymasterAddress,
+        paymasterData: stubData
+      }
+    })
+    if (repriced === null) throw new Error("Expected a priced operation.")
+    expect(userOperation.preVerificationGas).toBe(repriced.preVerificationGas)
+    // It asked about the operation as prepared, at its chain.
     expect(asked.stub).toEqual([
       expect.objectContaining({
+        callData: operation.userOperation.callData,
         chainId: 8453,
         nonce: operation.userOperation.nonce,
-        preVerificationGas: operation.userOperation.preVerificationGas
+        preVerificationGas: operation.userOperation.preVerificationGas,
+        sender: operation.userOperation.sender
       })
     ])
     expect(asked.data).toEqual([
