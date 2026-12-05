@@ -99,9 +99,13 @@ describe("Slice Wallet deployment profiles", () => {
     expect(deployment.entryPoint.address).toBe(
       deployment.manifest.contracts.entryPoint.address
     )
-    // Slice deployed its Staker and bootstrap factory on Base on 2026-11-12.
+    // Slice's Staker on Base, and its bootstrap factory once Base's record
+    // holds that factory's runtime.
     expect(deployment.erc6492BootstrapFactory).toBe(
-      "0x44c4910510C26E84670478d3538eCc1a810C3B7b"
+      deployment.manifest.contracts.erc6492BootstrapFactory.runtimeCodeHash ===
+        null
+        ? undefined
+        : "0x44c4910510C26E84670478d3538eCc1a810C3B7b"
     )
     expect(deployment.staker).toBe("0x6A050D4D492735F8CDec62fdB118FDbeA59daAff")
 

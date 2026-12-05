@@ -328,13 +328,15 @@ describe("KernelUUPS v4 account prediction", () => {
     ).rejects.toThrow("Unknown Slice Wallet deployment profile")
   })
 
-  test("wraps an undeployed account's signatures in its KernelFactory call, through Base's bootstrap factory", async () => {
+  test("wraps an undeployed account's signatures in its KernelFactory call, through the chain's bootstrap factory", async () => {
     const recovery = await buildRecoveryPermissionInitConfig({
       recoveryGuardians: parameters.recoveryGuardians
     })
+    // The local chain counts the contracts its manifest records as deployed:
+    // seeding deploys them.
     const account = await createSliceWalletRegisteredKernelAccount({
-      chainId: parameters.chainId,
-      client,
+      chainId: 31337,
+      client: developmentClient,
       credential: parameters.credential,
       initConfig: recovery.initConfig,
       rootSigner: async () => `0x${"22".repeat(64)}`
@@ -346,7 +348,7 @@ describe("KernelUUPS v4 account prediction", () => {
     if (parsed.data === undefined || factoryData === undefined) {
       throw new Error("Expected an ERC-6492 deployment payload.")
     }
-    // Base's bootstrap factory, deployed by Slice on 2026-11-12.
+    // The bootstrap factory, at its address on every chain.
     expect(parsed.address).toBe("0x44c4910510C26E84670478d3538eCc1a810C3B7b")
     const deployment = decompressKernelErc6492BootstrapCalldata(parsed.data)
     expect(deployment).toBe(factoryData)

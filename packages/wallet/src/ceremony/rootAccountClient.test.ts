@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from "bun:test"
 import {
+  type Chain,
   concat,
   createPublicClient,
   custom,
@@ -12,7 +13,7 @@ import {
   stringToHex,
   toPrefixedMessage
 } from "viem"
-import { base } from "viem/chains"
+import { anvil, base } from "viem/chains"
 import {
   type SliceWalletProtocolValue,
   sliceWalletKernelAddresses
@@ -130,9 +131,9 @@ const createRootCeremonyWindow = () => {
   return { requests, window }
 }
 
-const createAccountClient = (code: Hex) =>
+const createAccountClient = (code: Hex, chain: Chain = base) =>
   createPublicClient({
-    chain: base,
+    chain,
     transport: custom({
       request: async ({ method }) => {
         if (method === "eth_getCode") return code
@@ -271,10 +272,12 @@ describe("Slice wallet ceremony account", () => {
 
   it("wraps a message signature in the account's ERC-6492 deployment until it is deployed", async () => {
     const ceremony = createRootCeremonyWindow()
+    // The local chain counts the contracts its manifest records as deployed:
+    // seeding deploys them.
     const account = await createSliceWalletCeremonyKernelAccount({
       address: accountAddress,
-      chainId: base.id,
-      client: createAccountClient("0x"),
+      chainId: anvil.id,
+      client: createAccountClient("0x", anvil),
       credential,
       window: ceremony.window
     })
@@ -284,7 +287,7 @@ describe("Slice wallet ceremony account", () => {
     })
 
     // The KernelFactory call that deploys the account, compressed through
-    // Base's bootstrap factory (deployed by Slice on 2026-11-12), then the
+    // the bootstrap factory, at its address on every chain, then the
     // envelope.
     const { factory, factoryData } =
       await account.getCounterfactualFactoryArgs()
