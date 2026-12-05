@@ -253,7 +253,7 @@ export const getSliceWalletAccountChangeGas = ({
     creation
   // The budgets' sum passes the relay's cap, which a creation by a composite
   // owner with the most guardians fits where the chain has the P-256
-  // precompile, as every supported chain does (`AccountChangeGas.t.sol`,
+  // precompile, as every supported chain does (about 1.45M,
   // `CompositeKeyGas.t.sol`).
   const verificationCap = sliceWalletRelayLimits.operation.verificationGasLimit
   return {

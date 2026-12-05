@@ -1,3 +1,6 @@
-/** leanVM's signer, where it is imported as a module (Workers among them). */
-declare const signer: WebAssembly.Module
+/**
+ * leanVM's signer: its WebAssembly module where a runtime imports it as one
+ * (Workers among them), its file's path in Bun.
+ */
+declare const signer: WebAssembly.Module | string
 export default signer

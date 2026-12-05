@@ -99,10 +99,9 @@ npm install @slicekit/wallet
   `signTestOwnerApproval`, a test owner (a P-256 key and a leanSPHINCS key)
   and its approval of the root's hash at a given origin, with `testOwnerKey`,
   an owner's key from a passkey's key alone. Test owners sign with leanVM's
-  signer, which Bun loads by itself; a runtime that compiles no WebAssembly
-  from bytes (a Worker) hands over its own module with
-  `useTestLeanSphincsSigner` first. These fixtures are intended for tests and
-  are not exported from the package root.
+  signer, which Bun loads by itself; any other runtime (Node, a Worker) hands
+  over its own with `useTestLeanSphincsSigner` first. These fixtures are
+  intended for tests and are not exported from the package root.
 
 Server and infrastructure consumers should import only the explicit
 `/protocol`, `/kernel`, `/policy`, `/execution`, or `/server` entry point they
