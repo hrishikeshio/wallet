@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
+import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {KernelInstall} from "../../src/factories/Erc6492BootstrapFactory.sol";
 import {IERC7913SignatureVerifier} from "../../src/interfaces/IERC7913SignatureVerifier.sol";
@@ -168,8 +169,9 @@ contract AccountContinuityTest is WeightedOwnersFixture {
         return op;
     }
 
+    /// @dev The root refuses the operation's signature: EntryPoint reverts the bundle with AA24.
     function _refused(PackedUserOperation memory op) private {
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
         _submit(op);
     }
 

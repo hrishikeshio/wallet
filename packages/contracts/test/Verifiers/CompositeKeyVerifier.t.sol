@@ -134,9 +134,9 @@ contract CompositeKeyVerifierTest is WeightedOwnersFixture {
 
     // ==================== what is signed ====================
 
-    /// @dev Members sign the EIP-712 approval of the hash: a member's signature of the hash itself, of the earlier
-    ///      packed digest (`keccak256(0x01 ‖ verifier ‖ hash ‖ keccak256(key))`), of the earlier approval that named the
-    ///      key (`CompositeKeyApproval(bytes32 hash,bytes key)`), or of the approval in another verifier's domain, is
+    /// @dev Members sign the EIP-712 approval of the hash: a member's signature of the hash itself, of a packed digest
+    ///      (`keccak256(0x01 ‖ verifier ‖ hash ‖ keccak256(key))`), of an approval that names the key
+    ///      (`CompositeKeyApproval(bytes32 hash,bytes key)`), or of the approval in another verifier's domain, is
     ///      refused.
     function test_membersSignTheBoundDigest() public view {
         bytes memory key = _key(1, _members(_wallet(A)));

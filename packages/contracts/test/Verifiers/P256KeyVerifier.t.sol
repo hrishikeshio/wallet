@@ -10,16 +10,36 @@ contract P256KeyVerifierTest is WeightedOwnersFixture {
     bytes32 private constant HASH = keccak256("approved");
     bytes4 private constant ACCEPTED = 0x024ad318;
     bytes4 private constant REFUSED = 0xffffffff;
+    /// @dev The RIP-7212 precompile Solady's P256 calls.
+    address private constant P256_PRECOMPILE = address(0x100);
+    /// @dev A square root of the curve's b modulo p: (0, ROOT_OF_B) is on P-256.
+    uint256 private constant ROOT_OF_B = 0x66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4;
 
     function test_itAcceptsAPasskeysAndABrowserKeysSignatures() public view {
         assertEq(_verify(_p256Key(BOB), HASH, _assertion()), ACCEPTED);
         assertEq(_verify(_p256Key(BOB), HASH, _raw()), ACCEPTED);
     }
 
-    /// @dev One key is one owner, whichever way it signs, so it can't count twice.
-    function test_bothFormsAreOneOwners() public pure {
+    /// @dev One key is one owner, whichever way it signs, so it can't count twice: under a 2-of-3 root, either of
+    ///      BOB's forms beside ALICE's approval passes, and BOB's two forms together are one owner's, refused.
+    function test_bothFormsAreOneOwners() public {
         assertEq(_owner(BOB, 1), _owner(BOB, 2));
         assertEq(_owner(BOB, 1), _keyId(P256_KEY_VERIFIER, _p256Key(BOB)));
+        _owners();
+        validator.onInstall(_mixedConfig(2));
+        bytes32 message = _rootMessage(HASH, keccak256(_mixedConfig(2)));
+        bool aliceFirst = _owner(ALICE, 0) < _keyId(P256_KEY_VERIFIER, _p256Key(BOB));
+        for (uint8 kind = 1; kind <= 2; kind++) {
+            bytes memory withAlice =
+                aliceFirst ? _two(ALICE, 0, BOB, kind, message, message) : _two(BOB, kind, ALICE, 0, message, message);
+            assertEq(validator.isValidSignatureWithSender(address(0), HASH, withAlice), MAGIC);
+        }
+        assertEq(
+            validator.isValidSignatureWithSender(address(0), HASH, _two(BOB, 1, BOB, 2, message, message)), INVALID
+        );
+        assertEq(
+            validator.isValidSignatureWithSender(address(0), HASH, _two(BOB, 2, BOB, 1, message, message)), INVALID
+        );
     }
 
     /// @dev Neither form passes for the other: what a passkey signs is never the hash alone.
@@ -39,16 +59,24 @@ contract P256KeyVerifierTest is WeightedOwnersFixture {
     }
 
     function test_aKeyIsAPointOfSixtyFourBytes() public view {
-        bytes[4] memory keys = [
-            bytes(""),
-            bytes.concat(_p256Key(BOB), hex"00"),
-            abi.encode(uint256(1), uint256(2)),
-            // The point's x, unreduced.
-            abi.encodePacked(P256Validation.P, uint256(0))
-        ];
+        bytes[5] memory keys = _malformedKeys();
         for (uint256 i; i < keys.length; i++) {
             assertEq(_verify(keys[i], HASH, _assertion()), REFUSED);
             assertEq(_verify(keys[i], HASH, _raw()), REFUSED);
+        }
+    }
+
+    /// @dev Each malformed key is refused for its own fault: with P-256's precompile passing every signature, a point
+    ///      nobody holds the key of is accepted, and each malformed key still refused.
+    function test_aMalformedKeyIsRefusedWhateverItsSignature() public {
+        vm.mockCall(P256_PRECOMPILE, bytes(""), abi.encode(uint256(1)));
+        bytes memory reduced = abi.encodePacked(uint256(0), ROOT_OF_B);
+        assertEq(_verify(reduced, HASH, _assertion()), ACCEPTED);
+        assertEq(_verify(reduced, HASH, _raw()), ACCEPTED);
+        bytes[5] memory keys = _malformedKeys();
+        for (uint256 i; i < keys.length; i++) {
+            assertEq(_verify(keys[i], HASH, _assertion()), REFUSED, vm.toString(i));
+            assertEq(_verify(keys[i], HASH, _raw()), REFUSED, vm.toString(i));
         }
     }
 
@@ -105,6 +133,19 @@ contract P256KeyVerifierTest is WeightedOwnersFixture {
         assertEq(_verify(_p256Key(secret), hash, assertion), ACCEPTED);
         bytes memory raw = _p256Signature(secret, sha256(abi.encodePacked(hash)));
         assertEq(_verify(_p256Key(secret), hash, raw), ACCEPTED);
+    }
+
+    /// @dev Keys of the wrong length, off the curve, with x unreduced, or on it but with x unreduced: (0, ROOT_OF_B)
+    ///      with x + p.
+    function _malformedKeys() private pure returns (bytes[5] memory) {
+        assertEq(mulmod(ROOT_OF_B, ROOT_OF_B, P256Validation.P), P256Validation.B);
+        return [
+            bytes(""),
+            bytes.concat(_p256Key(BOB), hex"00"),
+            abi.encode(uint256(1), uint256(2)),
+            abi.encodePacked(P256Validation.P, uint256(0)),
+            abi.encodePacked(P256Validation.P, ROOT_OF_B)
+        ];
     }
 
     function _assertion() private pure returns (bytes memory) {

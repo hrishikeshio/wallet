@@ -223,6 +223,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
             assertGt(report.reads, 0);
             assertFalse(report.touchedUnassociatedStorage);
             assertFalse(report.usedBlockedOpcode);
+            assertFalse(report.touchedEmptyAccount, vm.toString(report.emptyAccount));
         }
         vm.revertToState(snapshot);
         _submit(op);
@@ -312,6 +313,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
         assertGt(report.writes, 0);
         assertFalse(report.touchedUnassociatedStorage);
         assertFalse(report.usedBlockedOpcode);
+        assertFalse(report.touchedEmptyAccount, vm.toString(report.emptyAccount));
     }
 
     function testUndeployedRootSignInThroughCompressedERC6492Bootstrap() public {
