@@ -69,6 +69,14 @@ followed by the 32-byte public key.
 
 A verification costs about 140,000 gas.
 
+### Opt-in verifier with specialized WOTS and Merkle loops
+
+`LeanSphincsVerifierV2` accepts the same public keys, messages and 7,740-byte signatures through the same ERC-7913 interface. It takes advantage of the fixed four-value WOTS alphabet to run exactly the remaining hash steps of each chain. Both loops advance the calldata and address fields directly.
+
+With Solidity 0.8.36 and this package's compiler settings, the known valid fixture costs **125,543 gas** in the V2 verifier call and **137,030 gas** in the original. Across the 32 valid leanVM signer fixtures, V2 saves an average of **11,407 gas** per verifier call. The EIP-7623 calldata floor determines the standalone transaction cost for the known fixture. An ERC-4337 bundle has its own calldata and execution costs.
+
+`DeployLeanSphincsVerifierV2.s.sol` computes the V2 address from its own init code, the original salt and the canonical CREATE2 factory. An ERC-7913 account can explicitly register that address followed by its 32-byte public key after confirming deployment on the intended chain. The existing `LeanSphincs` helper and wallet deployment profile select the original verifier.
+
 ### Tests
 
 `test/LeanSphincs/LeanSphincsVerifier.t.sol` runs:

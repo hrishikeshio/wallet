@@ -8,6 +8,7 @@ import LeanSphincsVerifier.Proofs.DigitSum
 import LeanSphincsVerifier.Proofs.Paths
 import LeanSphincsVerifier.Proofs.Digest
 import LeanSphincsVerifier.Proofs.Layer
+import LeanSphincsVerifier.Proofs.V2
 import LeanSphincsVerifier.Proofs.Fors
 import LeanSphincsVerifier.Proofs.Statement
 import LeanSphincsVerifier.Proofs.Verify
@@ -64,3 +65,13 @@ info: 'LeanSphincsVerifier.toBytes_publicKeyOfBytes' depends on axioms: [propext
 info: 'LeanSphincsVerifier.messageOfWord_injective' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in #print axioms LeanSphincsVerifier.messageOfWord_injective
+
+/--
+info: 'LeanSphincsVerifier.V2.wotsLeaf_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms LeanSphincsVerifier.V2.wotsLeaf_eq
+
+/--
+info: 'LeanSphincsVerifier.V2.climb_eq' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in #print axioms LeanSphincsVerifier.V2.climb_eq

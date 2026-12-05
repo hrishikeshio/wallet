@@ -20,10 +20,10 @@ contract LeanSphincsVerifier is IERC7913SignatureVerifier {
     uint256 private constant SIGNATURE_LENGTH = 7740;
     uint256 private constant FORS_TREES = 24;
     uint256 private constant FORS_HEIGHT = 10;
-    uint256 private constant CHAINS = 64;
+    uint256 internal constant CHAINS = 64;
     uint256 private constant TARGET_SUM = 128;
 
-    uint256 private constant WOTS_PK = 1 << 96;
+    uint256 internal constant WOTS_PK = 1 << 96;
     uint256 private constant TREE = 2 << 96;
     uint256 private constant FORS_TREE = 3 << 96;
     uint256 private constant FORS_ROOTS = 4 << 96;
@@ -102,7 +102,12 @@ contract LeanSphincsVerifier is IERC7913SignatureVerifier {
 
     /// @dev The leaf of a one-time key whose chain values at `offset` sign `digits`: each of the 64 chains walked from
     ///      its digit's position to its end, in one loop with no call per chain, and its end put in the list.
-    function _wotsLeaf(bytes32 seed, uint256 adrs, uint256 digits, uint256 offset) private pure returns (bytes32) {
+    function _wotsLeaf(bytes32 seed, uint256 adrs, uint256 digits, uint256 offset)
+        internal
+        pure
+        virtual
+        returns (bytes32)
+    {
         uint256 ends = _list(CHAINS);
         assembly ("memory-safe") {
             let m := mload(0x40)
@@ -140,8 +145,9 @@ contract LeanSphincsVerifier is IERC7913SignatureVerifier {
 
     /// @dev From `node`, number `index` at height 0, up `height` levels of the path at `offset`.
     function _climb(bytes32 seed, uint256 adrs, bytes32 node, uint256 index, uint256 height, uint256 offset)
-        private
+        internal
         pure
+        virtual
         returns (bytes32 root)
     {
         assembly ("memory-safe") {
@@ -180,7 +186,7 @@ contract LeanSphincsVerifier is IERC7913SignatureVerifier {
     }
 
     /// @dev Memory for a seed, an address and `count` hashes.
-    function _list(uint256 count) private pure returns (uint256 list) {
+    function _list(uint256 count) internal pure returns (uint256 list) {
         assembly ("memory-safe") {
             list := mload(0x40)
             mstore(0x40, add(list, add(96, mul(count, 16))))
@@ -194,7 +200,7 @@ contract LeanSphincsVerifier is IERC7913SignatureVerifier {
         }
     }
 
-    function _hashList(bytes32 seed, uint256 adrs, uint256 list, uint256 count) private pure returns (bytes32 result) {
+    function _hashList(bytes32 seed, uint256 adrs, uint256 list, uint256 count) internal pure returns (bytes32 result) {
         assembly ("memory-safe") {
             mstore(list, or(seed, shr(128, adrs)))
             // The address's second half, over bytes 32 to 47: the first hash is kept.

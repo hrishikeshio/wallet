@@ -6,7 +6,15 @@ import {LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
 
 /// @notice The verifier against EthLib's own verification vectors, and signatures of leanVM's signer.
 contract LeanSphincsVerifierTest is Test {
-    LeanSphincsVerifier private verifier = new LeanSphincsVerifier();
+    LeanSphincsVerifier private verifier;
+
+    function setUp() public {
+        verifier = _deployVerifier();
+    }
+
+    function _deployVerifier() internal virtual returns (LeanSphincsVerifier) {
+        return new LeanSphincsVerifier();
+    }
     string private vectors = vm.readFile("test/fixtures/leanSphincs.json");
     string private signed = vm.readFile("test/fixtures/leanSphincsRandom.json");
 

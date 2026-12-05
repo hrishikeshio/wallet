@@ -19,6 +19,7 @@ import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {DelegationVerifier} from "../../src/verification/DelegationVerifier.sol";
 import {CompositeKeyVerifier} from "../../src/verifiers/CompositeKeyVerifier.sol";
 import {LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
+import {LeanSphincsVerifierV2} from "../../src/verifiers/LeanSphincsVerifierV2.sol";
 import {P256KeyVerifier} from "../../src/verifiers/P256KeyVerifier.sol";
 import {Staker} from "../../src/Staker.sol";
 
@@ -26,7 +27,7 @@ import {Staker} from "../../src/Staker.sol";
 ///      contract may use an opcode newer than Cancun. Osaka added CLZ (0x1e); Prague added none.
 contract OpcodesTest is Test {
     function testNoContractUsesAnOpcodeNewerThanCancun() public {
-        address[19] memory deployed = [
+        address[20] memory deployed = [
             address(new AuthorizationRevocationRegistry()),
             address(new SlicerRegistryHook()),
             address(new TimelockPolicy()),
@@ -44,6 +45,7 @@ contract OpcodesTest is Test {
             address(new GrantSignaturePolicy()),
             address(new P256KeyVerifier()),
             address(new LeanSphincsVerifier()),
+            address(new LeanSphincsVerifierV2()),
             address(new CompositeKeyVerifier()),
             address(new Staker(address(this)))
         ];
@@ -54,7 +56,7 @@ contract OpcodesTest is Test {
 
     /// @dev Constructors run on the chain too.
     function testNoConstructorUsesAnOpcodeNewerThanCancun() public pure {
-        bytes[19] memory creations = [
+        bytes[20] memory creations = [
             type(AuthorizationRevocationRegistry).creationCode,
             type(SlicerRegistryHook).creationCode,
             type(TimelockPolicy).creationCode,
@@ -72,6 +74,7 @@ contract OpcodesTest is Test {
             type(GrantSignaturePolicy).creationCode,
             type(P256KeyVerifier).creationCode,
             type(LeanSphincsVerifier).creationCode,
+            type(LeanSphincsVerifierV2).creationCode,
             type(CompositeKeyVerifier).creationCode,
             type(Staker).creationCode
         ];
