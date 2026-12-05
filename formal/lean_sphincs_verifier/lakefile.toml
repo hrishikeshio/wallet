@@ -1,0 +1,25 @@
+name = "lean-sphincs-verifier"
+version = "0.1.0"
+defaultTargets = ["LeanSphincsVerifier"]
+
+[leanOptions]
+warningAsError = true
+autoImplicit = false
+relaxedAutoImplicit = false
+
+# leanSPHINCS as leanVM's statement defines it (`Statement/LeanSphincs.lean`), at a pinned commit.
+[[require]]
+name = "statement"
+git = "https://github.com/leanEthereum/leanVM"
+rev = "de5d74a5ae9ce2390113fb0f6f83281fd357b3bb"
+subDir = "formal/Statement"
+
+[[lean_lib]]
+name = "LeanSphincsVerifier"
+
+# The vectors against the model and the statement, compiled (cli/Vectors.lean); not a default
+# target.
+[[lean_exe]]
+name = "vectors"
+root = "Vectors"
+srcDir = "cli"
