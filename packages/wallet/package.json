@@ -48,7 +48,10 @@
       "import": "./dist/esm/protocol/utils.js",
       "default": "./dist/esm/protocol/utils.js"
     },
-    "./lean-sphincs/signer.wasm": "./lean-sphincs/signer.wasm",
+    "./lean-sphincs/signer.wasm": {
+      "types": "./lean-sphincs/signer.wasm.d.ts",
+      "default": "./lean-sphincs/signer.wasm"
+    },
     "./assets": {
       "development": {
         "types": "./src/assets.ts",
@@ -183,6 +186,7 @@
   "files": [
     "./dist",
     "./lean-sphincs/signer.wasm",
+    "./lean-sphincs/signer.wasm.d.ts",
     "./LICENSE-MIT",
     "./LICENSE-APACHE"
   ],
