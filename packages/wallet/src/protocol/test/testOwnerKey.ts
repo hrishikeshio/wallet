@@ -5,10 +5,11 @@ type LeanSphincsSigner = Awaited<
   ReturnType<typeof createSliceWalletLeanSphincsSigner>
 >
 
-// leanVM's signer: Bun loads it from beside this package's code. A runtime
-// without Bun (a Worker, which compiles no WebAssembly from bytes) hands
-// over its own with `useTestLeanSphincsSigner` before making owners.
-// Read through `globalThis`, so packages without Bun's types compile it.
+// leanVM's signer: Bun loads the one this package exports, from its sources
+// or its build alike. A runtime without Bun (a Worker, which compiles no
+// WebAssembly from bytes) hands over its own with `useTestLeanSphincsSigner`
+// before making owners. Read through `globalThis`, so packages without Bun's
+// types compile it.
 const bun = (
   globalThis as {
     Bun?: { file: (url: URL) => { arrayBuffer: () => Promise<ArrayBuffer> } }
@@ -19,7 +20,11 @@ let leanSphincsSigner: LeanSphincsSigner | undefined =
     ? undefined
     : await createSliceWalletLeanSphincsSigner(
         await bun
-          .file(new URL("../../../lean-sphincs/signer.wasm", import.meta.url))
+          .file(
+            new URL(
+              import.meta.resolve("@slicekit/wallet/lean-sphincs/signer.wasm")
+            )
+          )
           .arrayBuffer()
       )
 
