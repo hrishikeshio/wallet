@@ -1,9 +1,6 @@
 import { bytesToHex, concat, type Hex, hexToBytes, keccak256 } from "viem"
 import { createSliceWalletLeanSphincsSigner } from "../leanSphincsSigner"
-
-type LeanSphincsSigner = Awaited<
-  ReturnType<typeof createSliceWalletLeanSphincsSigner>
->
+import type { SliceWalletLeanSphincsSigner } from "../types"
 
 // leanVM's signer: Bun loads the one this package exports, from its sources
 // or its build alike. A runtime without Bun (a Worker, which compiles no
@@ -15,7 +12,7 @@ const bun = (
     Bun?: { file: (url: URL) => { arrayBuffer: () => Promise<ArrayBuffer> } }
   }
 ).Bun
-let leanSphincsSigner: LeanSphincsSigner | undefined =
+let leanSphincsSigner: SliceWalletLeanSphincsSigner | undefined =
   bun === undefined
     ? undefined
     : await createSliceWalletLeanSphincsSigner(
@@ -29,7 +26,9 @@ let leanSphincsSigner: LeanSphincsSigner | undefined =
       )
 
 /** The leanSPHINCS signer test owners use, where Bun can't load it. */
-export const useTestLeanSphincsSigner = (signer: LeanSphincsSigner) => {
+export const useTestLeanSphincsSigner = (
+  signer: SliceWalletLeanSphincsSigner
+) => {
   leanSphincsSigner = signer
 }
 

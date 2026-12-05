@@ -74,10 +74,10 @@ const signatureAt = 96
 /**
  * leanVM's signer, from `lean-sphincs/signer.wasm`: its bytes, or the module
  * already compiled, as Cloudflare Workers require (they compile no
- * WebAssembly at run time). Each call takes a seed, uses it and clears the
- * signer's memory. A signature is checked under the key it must verify
- * under before it is answered, so a seed that gives another key signs
- * nothing.
+ * WebAssembly at run time). Each call takes a seed, uses it and zeroes the
+ * signer's buffer, where the seed was written. A signature is checked under
+ * the key it must verify under before it is answered, so a seed that gives
+ * another key signs nothing.
  */
 export const createSliceWalletLeanSphincsSigner = async (
   wasm: ArrayBuffer | Uint8Array<ArrayBuffer> | WebAssembly.Module
@@ -86,7 +86,7 @@ export const createSliceWalletLeanSphincsSigner = async (
     wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm),
     {}
   )
-  const signer = instance.exports as unknown as SignerExports
+  const signer = instance.exports as SignerExports
   const memory = () =>
     new Uint8Array(signer.memory.buffer, signer.buffer(), signer.buffer_len())
   const run = <Value>(seed: Uint8Array, work: () => Value) => {
