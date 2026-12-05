@@ -114,13 +114,14 @@ export const registerRecoveredSliceWalletCredential = async ({
         "message",
         async (event: MessageEvent<SliceWalletProtocolValue>) => {
           try {
-            if (
+            const type =
               typeof event.data === "object" &&
               event.data !== null &&
               !Array.isArray(event.data) &&
-              "type" in event.data &&
-              event.data.type === "slice-wallet:popup-required"
-            ) {
+              "type" in event.data
+                ? event.data.type
+                : undefined
+            if (type === "slice-wallet:popup-required") {
               const response = parseSliceWalletCeremonyResponse(event.data)
               if (
                 response.type !== "slice-wallet:popup-required" ||
@@ -131,7 +132,13 @@ export const registerRecoveredSliceWalletCredential = async ({
               throw new SliceWalletUserGestureRequiredError(response.reason)
             }
             if (phase === "signing") return
-            if (phase === "authorization") {
+            // Slice ID may say why it can't go on before it asks for the
+            // root's signature (a passkey it couldn't create, say): that
+            // error is read as the result.
+            if (
+              phase === "authorization" &&
+              type !== "slice-wallet:recovery-error"
+            ) {
               const request =
                 parseSliceWalletRecoveryHandoffAuthorizationRequest(event.data)
               if (

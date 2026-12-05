@@ -8,7 +8,8 @@ import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import { formatSliceWalletExistingCredentialAuthorization } from "../registry"
 import type {
   SliceWalletRecoveryHandoffAuthorizationRequest,
-  SliceWalletRecoveryHandoffCredentialResponse
+  SliceWalletRecoveryHandoffCredentialResponse,
+  SliceWalletRecoveryHandoffErrorResponse
 } from "../types"
 import {
   isSliceWalletRecoveryHandoffDeploymentProfileMatch,
@@ -34,7 +35,9 @@ const signatures: { readonly [key: string]: SliceWalletProtocolValue }[] = []
 const createRecoveryWindow = (
   authorizationFactoryVersion = "slice-kernel-v4-ep09-r1",
   // The registry's row tells how the account was created.
-  createdWith = { recoveryGuardians, recoveryPermissionId }
+  createdWith = { recoveryGuardians, recoveryPermissionId },
+  // Why Slice ID can't go on, said in place of its authorization request.
+  refusal?: string
 ) => {
   let onWindowMessage:
     | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
@@ -128,6 +131,15 @@ const createRecoveryWindow = (
         { once: true }
       )
       port.start()
+      if (refusal !== undefined) {
+        port.postMessage({
+          message: refusal,
+          nonce,
+          type: "slice-wallet:recovery-error",
+          version: 1
+        } satisfies SliceWalletRecoveryHandoffErrorResponse)
+        return
+      }
       port.postMessage(authorization)
       port.postMessage({
         ...authorization,
@@ -238,6 +250,29 @@ describe("recovery credential handoff", () => {
       rootSalt,
       rootSignature: "0x1234"
     })
+  })
+
+  it("says Slice ID's own error when it can't go on before asking for the root's signature", async () => {
+    const signMessage = mock(async () => "0x1234" as Hex)
+    await expect(
+      registerRecoveredSliceWalletCredential({
+        account,
+        accountIndex: 7,
+        chainId: 8453,
+        factoryVersion: "slice-kernel-v4-ep09-r1",
+        recoveryGuardians,
+        recoveryPermissionId,
+        rootSalt,
+        signMessage,
+        timeoutMs: 100,
+        window: createRecoveryWindow(
+          undefined,
+          undefined,
+          "This passkey can’t be used with Slice ID."
+        )
+      })
+    ).rejects.toThrow("This passkey can’t be used with Slice ID.")
+    expect(signMessage).not.toHaveBeenCalled()
   })
 
   it("takes a registration whose account was created with another recovery than it has now", async () => {
