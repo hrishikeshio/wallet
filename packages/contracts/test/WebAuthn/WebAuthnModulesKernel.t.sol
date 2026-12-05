@@ -72,10 +72,13 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
         assertEq(webAuthnSigner.checkUserOpSignature(bytes32(SESSION_ID), op, userOpHash), 1);
     }
 
-    /// @dev The root's estimation approval (`getSliceWalletRootDummySignature`), for production and
-    ///      development origins: one approval as long as a device's (its composite signer, then its
-    ///      passkey's and its leanSPHINCS key's signatures), all 0xff, by a signer no root holds and
-    ///      at no verifier. The validator rejects it without reverting and without calling a verifier.
+    /// @dev The root's estimation approval (`getSliceWalletRootDummySignature`), for production
+    ///      (Base) and development (anvil) origins: one approval as long as a device's at its
+    ///      largest (its composite signer, then its passkey's signature with the longest client
+    ///      data a prompt gives, then its leanSPHINCS key's), all 0xff, by a signer no root holds
+    ///      and at no verifier. The validator rejects it without reverting and without calling a
+    ///      verifier. The lengths and hashes are those of the SDK's stubs: they differ only by the
+    ///      origin in the client data.
     function testTheSdkRootStubApprovalFailsWithoutReverting() public {
         rootValidator.onInstall(_passkeyRootData(ROOT_KEY));
         bytes32 userOpHash = keccak256("operation");
@@ -85,21 +88,44 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
             bytes32(0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763)
         ];
         string[2] memory origins = ["https://id.slice.so", "http://localhost"];
+        uint256[2] memory sdkLengths = [uint256(8256), 8253];
+        bytes32[2] memory sdkHashes = [
+            bytes32(0xcc1f9473e4a493a778c41dce38330f893197e988a62fb0d361b3196b7ae8f20f),
+            bytes32(0x2d14fa6aa00bf9b37679c53c4eccb5f5d051b47d3350b8679da7304162fad7f8)
+        ];
         address noVerifier = address(type(uint160).max);
         vm.expectCall(noVerifier, "", 0);
         // A device's key: 2 of 2, the passkey's P-256 signer, then the leanSPHINCS signer.
         bytes memory deviceKey = _deviceKey(ROOT_KEY, address(0x1eaf), bytes32(0));
         for (uint256 i; i < 2; i++) {
             bytes memory authenticatorData = abi.encodePacked(rpIdHashes[i], bytes1(0x1d), bytes4(0));
-            bytes memory tail = bytes(string.concat('","origin":"', origins[i], '","crossOrigin":false}'));
             bytes memory device = bytes.concat(
-                _compositeEntry(0, _passkeySignature(ROOT_KEY, userOpHash, authenticatorData, tail)),
+                _compositeEntry(
+                    0, _passkeySignature(ROOT_KEY, userOpHash, authenticatorData, _estimationTail(origins[i]))
+                ),
                 _compositeEntry(1, new bytes(LEAN_SPHINCS_SIGNATURE_LENGTH))
             );
             op.signature = _keyApproval(noVerifier, _ones(deviceKey.length), _ones(device.length));
             assertEq(rootValidator.validateUserOp(op, userOpHash), 1);
             assertEq(op.signature.length, _keyApproval(COMPOSITE_KEY_VERIFIER, deviceKey, device).length);
+            assertEq(op.signature.length, sdkLengths[i]);
+            assertEq(keccak256(op.signature), sdkHashes[i]);
         }
+    }
+
+    /// @dev The SDK's estimation client data after the challenge, at the longest a prompt makes
+    ///      it: in a dialog another site embeds, with a 64-character top origin, and with the key
+    ///      Chrome adds to some assertions.
+    function _estimationTail(string memory origin) private pure returns (bytes memory) {
+        return bytes(
+            string.concat(
+                '","origin":"',
+                origin,
+                '","crossOrigin":true,"topOrigin":"https://00000000000000000000000000000000000000000000000000000000",',
+                '"other_keys_can_be_added_here":"do not compare clientDataJSON against a template. ',
+                'See https://goo.gl/yabPex"}'
+            )
+        );
     }
 
     function _ones(uint256 length) private pure returns (bytes memory bytes_) {
