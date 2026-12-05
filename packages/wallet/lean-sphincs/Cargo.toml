@@ -1,0 +1,21 @@
+[package]
+name = "slice_id_lean_sphincs"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# Ethereum's leanSPHINCS signer, unmodified.
+[dependencies]
+lean_sphincs = { git = "https://github.com/leanEthereum/leanVM", rev = "58e2919feb0bdcd2acfc9919c8c4fdd6fe3250d3" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

@@ -64,6 +64,10 @@ npm install @slicekit/wallet
 - `@slicekit/wallet/protocol`: runtime-neutral protocol values, chain
   manifests, account prediction, permissions, authorization, factory
   validation, recovery values, and shared types.
+- `@slicekit/wallet/utils`: `leanSphincs`, post-quantum key generation,
+  signing and verification that agree with the leanSPHINCS verifier contract.
+  Where WebAssembly can't be compiled at run time, pass
+  `@slicekit/wallet/lean-sphincs/signer.wasm` imported as a module.
 - `@slicekit/wallet/kernel`: Kernel v4 ABIs, constants, deployment profiles,
   nonce and permission encoding, factory derivation, and typed data.
 - `@slicekit/wallet/policy`: canonical permission descriptors, hashes,

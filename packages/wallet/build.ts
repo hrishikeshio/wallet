@@ -12,6 +12,7 @@ await buildPackage({
     "./src/protocol/index.ts",
     "./src/protocol/kernel.ts",
     "./src/protocol/policy.ts",
+    "./src/protocol/utils.ts",
     "./src/execution.ts",
     "./src/ceremonyRoutes.ts",
     "./src/frame.ts",
