@@ -18,15 +18,15 @@ import {IERC7913SignatureVerifier} from "../interfaces/IERC7913SignatureVerifier
 ///      end may run past the signature, and only its first 16 bytes are used.
 contract LeanSphincsVerifier is IERC7913SignatureVerifier {
     uint256 private constant SIGNATURE_LENGTH = 7740;
-    uint256 private constant FORS_TREES = 24;
-    uint256 private constant FORS_HEIGHT = 10;
+    uint256 internal constant FORS_TREES = 24;
+    uint256 internal constant FORS_HEIGHT = 10;
     uint256 internal constant CHAINS = 64;
     uint256 private constant TARGET_SUM = 128;
 
     uint256 internal constant WOTS_PK = 1 << 96;
     uint256 private constant TREE = 2 << 96;
-    uint256 private constant FORS_TREE = 3 << 96;
-    uint256 private constant FORS_ROOTS = 4 << 96;
+    uint256 internal constant FORS_TREE = 3 << 96;
+    uint256 internal constant FORS_ROOTS = 4 << 96;
     uint256 private constant WOTS_ENC = 7 << 96;
 
     /// @dev The first two-bit digit of each nibble, and the first nibble of each byte, of a 128-bit word.
@@ -66,7 +66,12 @@ contract LeanSphincsVerifier is IERC7913SignatureVerifier {
     }
 
     /// @dev `adrs` holds the instance's tree and key pair. An opening is `secret(16) ‖ path(160)`.
-    function _forsKey(bytes32 seed, uint256 adrs, uint256 digest, uint256 offset) private pure returns (bytes32) {
+    function _forsKey(bytes32 seed, uint256 adrs, uint256 digest, uint256 offset)
+        internal
+        pure
+        virtual
+        returns (bytes32)
+    {
         unchecked {
             uint256 roots = _list(FORS_TREES);
             for (uint256 k = 0; k < FORS_TREES; k++) {
@@ -175,7 +180,7 @@ contract LeanSphincsVerifier is IERC7913SignatureVerifier {
     }
 
     /// @dev `F` of the 16 bytes at `offset`.
-    function _f(bytes32 seed, uint256 adrs, uint256 offset) private pure returns (bytes32 result) {
+    function _f(bytes32 seed, uint256 adrs, uint256 offset) internal pure returns (bytes32 result) {
         assembly ("memory-safe") {
             let m := mload(0x40)
             mstore(m, seed)

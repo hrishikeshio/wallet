@@ -67,9 +67,41 @@ import {{LeanSphincsVerifier}} from "./LeanSphincsVerifier.sol";
 
 /// @title LeanSphincsVerifierV2
 /// @author Hrishikesh Huilgolkar (@hrishikeshio)
-/// @notice Verifies the same leanSPHINCS signatures as LeanSphincsVerifier with specialized WOTS and Merkle loops.
+/// @notice Verifies the same leanSPHINCS signatures as LeanSphincsVerifier with specialized FORS, WOTS and Merkle loops.
 /// @dev Derived from jacopo.eth's LeanSphincsVerifier.
 contract LeanSphincsVerifierV2 is LeanSphincsVerifier {{
+    uint256 private constant FORS_OPENING_BYTES = (FORS_HEIGHT + 1) * 16;
+
+    /// @dev Each FORS opening carries a 16-byte secret and ten 16-byte siblings.
+    ///      Consume the digest from its high end and write each root next to its predecessor.
+    function _forsKey(bytes32 seed, uint256 adrs, uint256 digest, uint256 offset)
+        internal
+        pure
+        override
+        returns (bytes32)
+    {{
+        unchecked {{
+            uint256 roots = _list(FORS_TREES);
+            uint256 prefix = adrs | FORS_TREE;
+            uint256 stop = offset + FORS_TREES * FORS_OPENING_BYTES;
+            uint256 treeBase;
+            uint256 destination = roots + 48;
+            while (offset < stop) {{
+                uint256 index = treeBase | (digest >> (256 - FORS_HEIGHT));
+                bytes32 node = _f(seed, prefix | index, offset);
+                bytes32 parent = _climb(seed, prefix, node, index, FORS_HEIGHT, offset + 16);
+                assembly ("memory-safe") {{
+                    mstore(destination, parent)
+                }}
+                destination += 16;
+                treeBase += 1 << FORS_HEIGHT;
+                offset += FORS_OPENING_BYTES;
+                digest <<= FORS_HEIGHT;
+            }}
+            return _hashList(seed, adrs | FORS_ROOTS, roots, FORS_TREES);
+        }}
+    }}
+
     /// @dev Four radix-4 chains per iteration. The list and scratch space are temporary within this block.
     function _wotsLeaf(bytes32 seed, uint256 adrs, uint256 digits, uint256 offset)
         internal

@@ -5,13 +5,13 @@ is in [LIMITATIONS.md](./LIMITATIONS.md).
 
 ## lean_sphincs_verifier
 
-The opt-in `LeanSphincsVerifierV2` specializes the WOTS and Merkle loops. The source-level
+The opt-in `LeanSphincsVerifierV2` specializes the FORS, WOTS and Merkle loops. The source-level
 lemma `V2Cursor.wotsFourLeaf_eq` relates each group of four WOTS chains and the
 final 1,072-byte hash input to the original verifier model. The lemma
 `V2Cursor.emittedClimb_eq` proves that the path bit and 16-byte calldata copy place
-both children in the original order at each of eight or ten levels. The root file
-checks the axioms for both results. The runtime pin script checks the compiled
-verifiers against `CONTRACT` and `CONTRACT.v2`. [WOTS proof](lean_sphincs_verifier/LeanSphincsVerifier/Proofs/V2WotsFour.lean) · [Merkle proof](lean_sphincs_verifier/LeanSphincsVerifier/Proofs/V2MerkleCopy.lean)
+both children in the original order at each of eight or ten levels. The lemma `ForsCursor.forsKey_digest` proves that reading all 24 FORS openings in order
+produces the key specified by leanVM. The root file checks the axioms for these results. The runtime pin script checks the compiled
+verifiers against `CONTRACT` and `CONTRACT.v2`. [FORS proof](lean_sphincs_verifier/LeanSphincsVerifier/Proofs/V2ForsCursor.lean) · [WOTS proof](lean_sphincs_verifier/LeanSphincsVerifier/Proofs/V2WotsFour.lean) · [Merkle proof](lean_sphincs_verifier/LeanSphincsVerifier/Proofs/V2MerkleCopy.lean)
 
 `LeanSphincsVerifier`, the public leanSPHINCS verifier
 (the wallet contracts' `src/verifiers/LeanSphincsVerifier.sol`, runtime bytecode keccak
