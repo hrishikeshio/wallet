@@ -36,8 +36,9 @@ const createRecoveryWindow = (
   authorizationFactoryVersion = "slice-kernel-v4-ep09-r1",
   // The registry's row tells how the account was created.
   createdWith = { recoveryGuardians, recoveryPermissionId },
-  // Why Slice ID can't go on, said in place of its authorization request.
-  refusal?: string
+  // Why Slice ID can't go on, said in place of its authorization request,
+  // under its handoff's nonce unless another is given.
+  refusal?: { message: string; nonce?: Hex }
 ) => {
   let onWindowMessage:
     | ((event: MessageEvent<SliceWalletProtocolValue>) => void)
@@ -133,8 +134,8 @@ const createRecoveryWindow = (
       port.start()
       if (refusal !== undefined) {
         port.postMessage({
-          message: refusal,
-          nonce,
+          message: refusal.message,
+          nonce: refusal.nonce ?? nonce,
           type: "slice-wallet:recovery-error",
           version: 1
         } satisfies SliceWalletRecoveryHandoffErrorResponse)
@@ -252,27 +253,32 @@ describe("recovery credential handoff", () => {
     })
   })
 
-  it("says Slice ID's own error when it can't go on before asking for the root's signature", async () => {
-    const signMessage = mock(async () => "0x1234" as Hex)
-    await expect(
-      registerRecoveredSliceWalletCredential({
-        account,
-        accountIndex: 7,
-        chainId: 8453,
-        factoryVersion: "slice-kernel-v4-ep09-r1",
-        recoveryGuardians,
-        recoveryPermissionId,
-        rootSalt,
-        signMessage,
-        timeoutMs: 100,
-        window: createRecoveryWindow(
-          undefined,
-          undefined,
-          "This passkey can’t be used with Slice ID."
-        )
-      })
-    ).rejects.toThrow("This passkey can’t be used with Slice ID.")
-    expect(signMessage).not.toHaveBeenCalled()
+  it("says Slice ID's own error when it can't go on before asking for the root's signature, only under its handoff's nonce", async () => {
+    const message = "This passkey can’t be used with Slice ID."
+    for (const [refusal, error] of [
+      [{ message }, message],
+      [
+        { message, nonce: `0x${"99".repeat(32)}` as Hex },
+        "Recovery result nonce does not match."
+      ]
+    ] as const) {
+      const signMessage = mock(async () => "0x1234" as Hex)
+      await expect(
+        registerRecoveredSliceWalletCredential({
+          account,
+          accountIndex: 7,
+          chainId: 8453,
+          factoryVersion: "slice-kernel-v4-ep09-r1",
+          recoveryGuardians,
+          recoveryPermissionId,
+          rootSalt,
+          signMessage,
+          timeoutMs: 100,
+          window: createRecoveryWindow(undefined, undefined, refusal)
+        })
+      ).rejects.toThrow(error)
+      expect(signMessage).not.toHaveBeenCalled()
+    }
   })
 
   it("takes a registration whose account was created with another recovery than it has now", async () => {
