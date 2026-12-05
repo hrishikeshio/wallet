@@ -41,8 +41,11 @@ struct WeightedValidatorStorage {
 struct OwnerStorage {
     uint24 weight;
     address nextOwner;
-    /// @dev Set by `removeOwner`: a removed owner is never added or installed back, so approvals
-    ///      it signed under the same install hash can never count again.
+    /// @dev Set by `removeOwner`, per owner id: a removed id is never added or installed back, so
+    ///      approvals signed under it and the same install hash can never count again. A composite
+    ///      key's approvals name no key, so the same members under another salt or order are
+    ///      another id, which can be added, and their approvals under the same install hash count
+    ///      for it.
     bool removed;
 }
 

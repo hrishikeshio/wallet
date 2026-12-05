@@ -412,7 +412,7 @@ contract WeightedOwnersTest is WeightedOwnersFixture {
         assertEq(validator.validateUserOp(op, HASH), 1);
     }
 
-    function testCompressedKeysOfBothParitiesVerify() public view {
+    function testKeysOfBothParitiesVerify() public view {
         bool[2] memory seen;
         for (uint256 key = 1; key < 64 && !(seen[0] && seen[1]); key++) {
             (, uint256 y) = vm.publicKeyP256(key);

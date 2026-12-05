@@ -176,7 +176,7 @@ contract GrantSignaturePolicyKernelTest is SignedMessageFixture, GrantWords {
         message.preimage = abi.encode(nestedType, false, fields, entries);
         bytes memory signature = _signature(message);
         emit log_named_uint("limited WebAuthn grant ERC-1271 envelope bytes", signature.length);
-        assertEq(signature.length, 1345);
+        assertEq(signature.length, 1409);
         assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, signature), MAGIC);
     }
 

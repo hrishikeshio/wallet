@@ -80,9 +80,7 @@ abstract contract WeightedOwnersFixture is KernelV4Harness {
             return abi.encodePacked(kind, r, s, v);
         }
         if (kind == 1) return _passkeyApproval(key, digest, _authenticatorData(), _clientDataTail());
-        (bytes32 p256R, bytes32 p256S) = vm.signP256(key, sha256(abi.encodePacked(digest)));
-        if (uint256(p256S) > P256_N / 2) p256S = bytes32(P256_N - uint256(p256S));
-        return abi.encodePacked(kind, _compressedKey(key), p256R, p256S);
+        return _keyApproval(P256_KEY_VERIFIER, _p256Key(key), _p256Signature(key, sha256(abi.encodePacked(digest))));
     }
 
     function _one(uint256 key, uint8 kind, bytes32 digest) internal pure returns (bytes memory) {

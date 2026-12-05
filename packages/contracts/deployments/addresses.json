@@ -65,10 +65,10 @@
       "address": "0x1414dC8A04a403aa24794e515d9b5F25ed83b44e"
     },
     "weightedValidator": {
-      "address": "0x7321e0445Caf693e045e03a4583d2Eff1780BebA"
+      "address": "0x83c81ad23A7dA2B73Cb81bd14A2D4CeEE3631866"
     },
     "weightedSigner": {
-      "address": "0x09dD919844A360F59D6e3d386261C72a7f40F94E"
+      "address": "0xD026c00C33c06a32b770d68e490cb295583e05Fb"
     },
     "domainSignaturePolicy": {
       "address": "0x015f01B7944C936Da3b5a6b34Cf33769C129652a"
@@ -90,6 +90,15 @@
     },
     "grantSignaturePolicy": {
       "address": "0xa2FF6eAeBC7d9A148041d28522868D3543e9e37B"
+    },
+    "p256KeyVerifier": {
+      "address": "0x9081FB14d46a9502Dc06705524dA1881080eD6fb"
+    },
+    "leanSphincsVerifier": {
+      "address": "0x911A26244ad217f5992b6540c8171560f86c878b"
+    },
+    "compositeKeyVerifier": {
+      "address": "0xDFe90F3f030a9DD289DfdbE4a7431B7b56313E3E"
     }
   },
   "chains": {
@@ -113,20 +122,23 @@
         "slicerRegistryHook": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
         "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e",
-        "weightedValidator": "0xf17c8f94a63d1662141a3c312372f36fc4b4af75c93abaceb7b7e519d0f46ee9",
-        "weightedSigner": "0xafdf49c55800964a868845ecf0dd8be4a0b96d91fa2b6ef3a2e65d02a86d22cf",
+        "weightedValidator": null,
+        "weightedSigner": null,
         "domainSignaturePolicy": "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
         "spendingLimitHook": "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
         "cosignedSessionSigner": null,
-        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
+        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+        "p256KeyVerifier": null,
+        "leanSphincsVerifier": null,
+        "compositeKeyVerifier": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 26445924,
-        "weightedValidator": 26474535,
-        "weightedSigner": 26445926,
+        "weightedValidator": null,
+        "weightedSigner": null,
         "scopedCallPolicy": 26445932,
         "domainSignaturePolicy": 26445927,
         "grantSignaturePolicy": 26445936,
@@ -201,20 +213,23 @@
         "slicerRegistryHook": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
         "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e",
-        "weightedValidator": "0x68b6444ed6fe87423ee8e17ecc7bd8ba8618508afb5f2642fd3accdd724020c4",
-        "weightedSigner": "0x15b43c3e84b4133a14f98e3461ef09554437945e499287b88687e69abf1d966a",
+        "weightedValidator": null,
+        "weightedSigner": null,
         "domainSignaturePolicy": "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
         "spendingLimitHook": "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
         "cosignedSessionSigner": null,
-        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
+        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+        "p256KeyVerifier": null,
+        "leanSphincsVerifier": null,
+        "compositeKeyVerifier": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 159727194,
-        "weightedValidator": 159899218,
-        "weightedSigner": 159727196,
+        "weightedValidator": null,
+        "weightedSigner": null,
         "scopedCallPolicy": 159727200,
         "domainSignaturePolicy": 159727197,
         "grantSignaturePolicy": 159727202,
@@ -289,20 +304,23 @@
         "slicerRegistryHook": "0x818d1d754e2505d283042c81a5b8dd7698ba12c9a957667ec53767b8163e4758",
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
         "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e",
-        "weightedValidator": "0x484ed46c582c8cbd9b9ceb0044addeedf256c3d359cdaab4c4ea413fed88a391",
-        "weightedSigner": "0x90f9f55576bb5deb50cda4c8182692459ac5f38610d5e85e7d50a4d4190f147b",
+        "weightedValidator": null,
+        "weightedSigner": null,
         "domainSignaturePolicy": "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
         "spendingLimitHook": "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
         "cosignedSessionSigner": "0xfd28a34ee0fcc1913c66ba27b4bbaf0fa9e1c825c2312f4037b516b32f62e7ed",
-        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
+        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+        "p256KeyVerifier": null,
+        "leanSphincsVerifier": null,
+        "compositeKeyVerifier": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 59314172,
-        "weightedValidator": 61034297,
-        "weightedSigner": 59314190,
+        "weightedValidator": null,
+        "weightedSigner": null,
         "scopedCallPolicy": 59314228,
         "domainSignaturePolicy": 59314201,
         "grantSignaturePolicy": 59314256,
@@ -381,20 +399,23 @@
         "slicerRegistryHook": null,
         "authorizationRevocationRegistry": "0x5a93f9fbc9de24c9d2b5fe7e9fd81ac3b59a8bb6919977a844c24227b7d58804",
         "delegationVerifier": "0x38029aa988e61d6481d38247260be946e1b969170fdb3f3a5fb78d4d9d2d220e",
-        "weightedValidator": "0x9fd681dcdd5d4c294af34c09fa3073f1d3cd4309147af0d28de5ad2e58ff5399",
-        "weightedSigner": "0x62d13da1012797aceafa8250352b0291dbe86976610876a5acfbe245a83b3634",
+        "weightedValidator": null,
+        "weightedSigner": null,
         "domainSignaturePolicy": "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
         "spendingLimitHook": "0x543fd73a23c9ee51e303d0f740b8d985e363bea43c07a2c0bb06327658f83e5e",
         "parentExecutor": "0xb5c3ff8e141f91b7005496b9e3822636bd6c70bc31aedc5fd5afd8c538ed7fab",
         "scopedCallPolicy": "0x96e999ce34c9117c121d81f56f438ecd2c529027fdeebcc3d09c1abe7ddeba53",
         "gasPolicy": "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
         "cosignedSessionSigner": null,
-        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
+        "grantSignaturePolicy": "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+        "p256KeyVerifier": null,
+        "leanSphincsVerifier": null,
+        "compositeKeyVerifier": null
       },
       "deploymentBlocks": {
         "timelockPolicy": 525487131,
-        "weightedValidator": 526667657,
-        "weightedSigner": 525487143,
+        "weightedValidator": null,
+        "weightedSigner": null,
         "scopedCallPolicy": 525487151,
         "domainSignaturePolicy": 525487146,
         "grantSignaturePolicy": 525487156,

@@ -7,6 +7,9 @@ solc = "0.8.36"
 # supported chain has at 0x100; the contracts use no opcode newer than Cancun (test/Deployments/Opcodes.t.sol).
 evm_version = "osaka"
 dynamic_test_linking = true
+# Room for the tests that read every step of an operation's validation (test/utils/Erc7562Trace.sol): a
+# trace holding the verifiers' frames outgrows the default 2^30.
+gas_limit = 4294967296
 libs = ["dependencies"]
 # Tests read the Kernel release manifest, the deployment facts, the vendored
 # upstream sources, the deploy script's contract list and the indexer's test
@@ -14,6 +17,7 @@ libs = ["dependencies"]
 fs_permissions = [
   { access = "read", path = "./deployments" },
   { access = "read", path = "./src" },
+  { access = "read", path = "./test/fixtures" },
   { access = "read", path = "../../../scripts/deploy-wallet-contracts.sh" },
   { access = "read", path = "../../indexer/tests/artifacts" },
 ]

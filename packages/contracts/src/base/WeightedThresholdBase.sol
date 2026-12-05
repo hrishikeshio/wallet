@@ -2,18 +2,17 @@
 // Adapted from zerodevapp/kernel-7579-plugins at
 // a868ce8b83ec7022bed7e959453a17a12b2d4c4d (PR #61):
 // https://github.com/zerodevapp/kernel-7579-plugins/blob/a868ce8b83ec7022bed7e959453a17a12b2d4c4d/src/base/WeightedThresholdBase.sol
-// Changes: packed, typed approvals instead of fixed 65-byte ECDSA slices; P-256 signers
-// verified with the vendored helpers from compressed keys, and a passkey's client data
-// carried from its challenge on; unknown message signers soft-fail so Kernel can try its
-// replayable digest; a final approval that recovers no signer address soft-fails before
-// any weight is read. Counting is unchanged.
+// Changes: packed, typed approvals instead of fixed 65-byte ECDSA slices, a key of any other scheme
+// checked by the ERC-7913 verifier its signer names, only once its signer holds weight; unknown message
+// signers soft-fail so Kernel can try its replayable digest; a final approval that recovers no signer
+// address soft-fails before any weight is read; a message's signature ends with the approval that
+// reaches the threshold. Counting is otherwise unchanged.
 // Upstream's guardian names renamed neutrally: `_weightOf`, signer and weight.
 pragma solidity ^0.8.0;
 
-import {Base64} from "solady/utils/Base64.sol";
 import {ECDSA} from "solady/utils/ECDSA.sol";
-import {P256Validation} from "../kernel-7579-plugins/src/utils/P256Validation.sol";
-import {WebAuthnValidation} from "../kernel-7579-plugins/src/utils/WebAuthnValidation.sol";
+import {IERC7913SignatureVerifier} from "../interfaces/IERC7913SignatureVerifier.sol";
+import {ERC7913} from "../utils/ERC7913.sol";
 
 /// @title WeightedThresholdBase
 /// @author taek <leekt216@gmail.com>
@@ -23,19 +22,18 @@ import {WebAuthnValidation} from "../kernel-7579-plugins/src/utils/WebAuthnValid
 ///         its own storage layout (id-keyed for the signer, single-config for the validator)
 ///         without duplicating the aggregation invariants.
 ///
-///         Approvals are concatenated. Each is a one-byte key type, then:
-///         0 secp256k1: r(32) s(32) v(1).
-///         1 passkey: key(33) r(32) s(32) authenticatorData length(2) authenticatorData
-///           client data length(2) client data. The client data is everything after the
-///           challenge; the full JSON is CLIENT_DATA_PREFIX, base64url(hash), then it, the
-///           layout WebAuthnValidation already requires (type at 1, challenge at 23).
-///         2 browser P-256 key: key(33) r(32) s(32) over SHA-256(hash), as WebCrypto signs.
-///         Keys are SEC1-compressed points. A P-256 signer's id is the last 20 bytes of
-///         keccak256(x || y), the same for both P-256 forms. Lengths are big-endian.
+///         Approvals are concatenated. Each is a one-byte kind, then:
+///         0 wallet: r(32) s(32) v(1), a secp256k1 signature. The signer is the wallet's address.
+///         1 key: signer length(2) signer signature length(2) signature. The signer is an ERC-7913
+///           one, a verifier contract's address and then a key, and that contract checks the
+///           signature. Its id is the last 20 bytes of keccak256(signer), as a wallet's address is
+///           of its public key's. The id commits to the verifier: a new verifier takes a new signer,
+///           and nothing can replace the one under an existing signer.
+///         Lengths are big-endian.
 abstract contract WeightedThresholdBase {
-    string private constant CLIENT_DATA_PREFIX = '{"type":"webauthn.get","challenge":"';
-    uint256 private constant ECDSA_APPROVAL_LENGTH = 66;
-    uint256 private constant P256_APPROVAL_LENGTH = 98;
+    uint256 private constant WALLET_APPROVAL_LENGTH = 66;
+    /// @dev A key's approval up to its signer: kind and signer length.
+    uint256 private constant SIGNER_OFFSET = 3;
 
     // Each adapter declares ZeroWeightSigner() and SignersNotSorted(), so the errors carry its
     // name, and raises them through the hooks below. Both hooks must revert: counting relies on it.
@@ -55,7 +53,8 @@ abstract contract WeightedThresholdBase {
 
     /// @notice Verifies a weighted-threshold signature over a single hash (ERC-1271).
     /// @dev Signers must be in strictly ascending order; a zero-weight signer returns false so Kernel can try
-    ///      its replayable ERC-7739 digest. Threshold reached via `>=`.
+    ///      its replayable ERC-7739 digest. Threshold reached via `>=`, by the last approval: one more after it is
+    ///      refused, so a signature has no part that no check reads.
     /// @return ok True iff the accumulated distinct-signer weight reaches `threshold`.
     function _verifySorted(bytes32 cfg, address account, bytes32 hash, bytes calldata sig, uint256 threshold)
         internal
@@ -78,7 +77,7 @@ abstract contract WeightedThresholdBase {
 
         // Process all signatures except the last one
         for (uint256 i = 0; i < sigCount - 1; i++) {
-            signer = _recoverSigner(hash, _approval(sig, ends, i));
+            signer = _recoverSigner(cfg, account, hash, _approval(sig, ends, i));
 
             // Strictly ascending order, checked before any weight counts, so no signer counts twice.
             if (signer <= lastSigner) {
@@ -92,13 +91,14 @@ abstract contract WeightedThresholdBase {
                 return false;
             }
             totalWeight += weight;
+            // Reached before the last approval: the rest would be bytes no check reads.
             if (totalWeight >= threshold) {
-                return true;
+                return false;
             }
         }
 
         // Process last signature
-        signer = _recoverSigner(hash, _approval(sig, ends, sigCount - 1));
+        signer = _recoverSigner(cfg, account, hash, _approval(sig, ends, sigCount - 1));
         if (signer <= lastSigner) {
             return false;
         }
@@ -148,7 +148,7 @@ abstract contract WeightedThresholdBase {
         // All signatures but the last sign proposalHash, in strictly ascending signer order. No
         // early return: the final signature must always be verified.
         for (uint256 i = 0; i < ends.length - 1; i++) {
-            signer = _recoverSigner(proposalHash, _approval(sig, ends, i));
+            signer = _recoverSigner(cfg, account, proposalHash, _approval(sig, ends, i));
 
             // Strictly ascending order, checked before any weight counts, so no signer counts twice.
             if (signer <= lastSigner) {
@@ -166,7 +166,7 @@ abstract contract WeightedThresholdBase {
         }
 
         // The last signature must verify finalHash, which binds the full operation.
-        signer = _recoverSigner(finalHash, _approval(sig, ends, ends.length - 1));
+        signer = _recoverSigner(cfg, account, finalHash, _approval(sig, ends, ends.length - 1));
         if (signer == address(0)) {
             return false;
         }
@@ -217,70 +217,53 @@ abstract contract WeightedThresholdBase {
         return sig[i == 0 ? 0 : ends[i - 1]:ends[i]];
     }
 
-    /// @dev The approval's length from `start`, or 0 if it doesn't fit in `sig`.
+    /// @dev The approval's length from `start`, or 0 if it doesn't fit in `sig`. A signer is longer than an address,
+    ///      which alone names no key.
     function _approvalLength(bytes calldata sig, uint256 start) private pure returns (uint256) {
         uint256 remaining = sig.length - start;
-        uint8 keyType = uint8(sig[start]);
-        if (keyType == 0) return remaining >= ECDSA_APPROVAL_LENGTH ? ECDSA_APPROVAL_LENGTH : 0;
-        if (keyType == 2) return remaining >= P256_APPROVAL_LENGTH ? P256_APPROVAL_LENGTH : 0;
-        if (keyType != 1 || remaining < P256_APPROVAL_LENGTH + 4) return 0;
-        uint256 clientAt = P256_APPROVAL_LENGTH + 2 + uint16(bytes2(sig[start + 98:start + 100]));
-        if (remaining < clientAt + 2) return 0;
-        uint256 length = clientAt + 2 + uint16(bytes2(sig[start + clientAt:start + clientAt + 2]));
+        uint8 kind = uint8(sig[start]);
+        if (kind == 0) return remaining >= WALLET_APPROVAL_LENGTH ? WALLET_APPROVAL_LENGTH : 0;
+        if (kind != 1 || remaining < SIGNER_OFFSET) return 0;
+        uint256 signerLength = uint16(bytes2(sig[start + 1:start + SIGNER_OFFSET]));
+        uint256 signatureAt = SIGNER_OFFSET + signerLength + 2;
+        if (signerLength <= 20 || remaining < signatureAt) return 0;
+        uint256 length = signatureAt + uint16(bytes2(sig[start + signatureAt - 2:start + signatureAt]));
         return remaining >= length ? length : 0;
     }
 
-    /// @dev `approval` is one whole approval, as `_approvalEnds` delimits it.
-    function _recoverSigner(bytes32 hash, bytes calldata approval) internal view returns (address) {
-        uint8 keyType = uint8(approval[0]);
-        if (keyType == 0) {
-            return ECDSA.tryRecoverCalldata(hash, approval[1:]);
-        }
-        (uint256 x, uint256 y) = _decompress(approval[1:34]);
-        if (!P256Validation.isValidPublicKey(x, y)) return address(0);
-        bool valid;
-        if (keyType == 2) {
-            valid = P256Validation.verify(sha256(abi.encodePacked(hash)), approval[34:98], x, y);
-        } else {
-            uint256 clientAt = P256_APPROVAL_LENGTH + 2 + uint16(bytes2(approval[98:100]));
-            string memory clientDataJSON = string.concat(
-                CLIENT_DATA_PREFIX, Base64.encode(abi.encodePacked(hash), true, true), string(approval[clientAt + 2:])
-            );
-            valid = WebAuthnValidation.verify(
-                hash,
-                approval[100:clientAt],
-                clientDataJSON,
-                1,
-                uint256(bytes32(approval[34:66])),
-                uint256(bytes32(approval[66:98])),
-                x,
-                y
-            );
-        }
-        return valid ? address(uint160(uint256(keccak256(abi.encode(x, y))))) : address(0);
+    /// @dev The signer of `approval` that holds weight in `cfg` for `account`, or address(0). A key's verifier is
+    ///      called only once its signer holds weight, so only verifiers the account chose are ever called.
+    function _recoverSigner(bytes32 cfg, address account, bytes32 hash, bytes calldata approval)
+        internal
+        view
+        returns (address signer)
+    {
+        bool checked;
+        (signer, checked) = _approvalSigner(hash, approval);
+        if (!checked && (_weightOf(cfg, account, signer) == 0 || !_verifiesKey(hash, approval))) return address(0);
     }
 
-    /// @dev Expands a SEC1-compressed point; the caller checks the result is on the curve,
-    ///      which also rejects an x with no square root. P-256's p ≡ 3 (mod 4), so the root
-    ///      is rhs^((p + 1) / 4).
-    function _decompress(bytes calldata key) private view returns (uint256 x, uint256 y) {
-        uint256 prefix = uint8(key[0]);
-        x = uint256(bytes32(key[1:33]));
-        if ((prefix != 2 && prefix != 3) || x >= P256Validation.P) return (0, 0);
-        uint256 p = P256Validation.P;
-        uint256 rhs = addmod(mulmod(addmod(mulmod(x, x, p), P256Validation.A, p), x, p), P256Validation.B, p);
-        uint256 exponent = (p + 1) / 4;
-        assembly ("memory-safe") {
-            let m := mload(0x40)
-            mstore(m, 0x20)
-            mstore(add(m, 0x20), 0x20)
-            mstore(add(m, 0x40), 0x20)
-            mstore(add(m, 0x60), rhs)
-            mstore(add(m, 0x80), exponent)
-            mstore(add(m, 0xa0), p)
-            // modexp; a failed call leaves y = 0, which the on-curve check rejects.
-            if staticcall(gas(), 0x05, m, 0xc0, m, 0x20) { y := mload(m) }
+    /// @dev `approval` is one whole approval, as `_approvalEnds` delimits it. A wallet's signer is the address its
+    ///      signature recovers (`checked`); a key's is its id, which only `_verifiesKey` can vouch for.
+    function _approvalSigner(bytes32 hash, bytes calldata approval)
+        internal
+        view
+        returns (address signer, bool checked)
+    {
+        if (uint8(approval[0]) == 0) {
+            return (ECDSA.tryRecoverCalldata(hash, approval[1:]), true);
         }
-        if ((y & 1) != (prefix & 1)) y = p - y;
+        uint256 signerEnd = SIGNER_OFFSET + uint16(bytes2(approval[1:SIGNER_OFFSET]));
+        return (address(uint160(uint256(keccak256(approval[SIGNER_OFFSET:signerEnd])))), false);
+    }
+
+    /// @dev Whether a key's `approval` is right: the verifier its signer names accepts its signature of `hash`.
+    function _verifiesKey(bytes32 hash, bytes calldata approval) internal view returns (bool) {
+        uint256 signerEnd = SIGNER_OFFSET + uint16(bytes2(approval[1:SIGNER_OFFSET]));
+        bytes calldata signer = approval[SIGNER_OFFSET:signerEnd];
+        return ERC7913.verifies(
+            address(bytes20(signer[:20])),
+            abi.encodeCall(IERC7913SignatureVerifier.verify, (signer[20:], hash, approval[signerEnd + 2:]))
+        );
     }
 }

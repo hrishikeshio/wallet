@@ -213,7 +213,7 @@ contract AppPermissionErc7562Test is AppGrantFixture {
 
     function _assertFollowsTheRules(Vm.DebugStep[] memory steps, address account, address module, bool writes)
         private
-        pure
+        view
         returns (Erc7562Trace.Report memory report)
     {
         report = Erc7562Trace.inspect(steps, account, module);

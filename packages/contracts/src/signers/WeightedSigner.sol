@@ -279,7 +279,7 @@ contract WeightedSigner is
 
         // Process all signatures except the last one
         for (uint256 i = 0; i < sigCount - 1; i++) {
-            signer = _recoverSigner(hash, _approval(sig, ends, i));
+            signer = _recoverMemorySigner(hash, _approval(sig, ends, i), signerList, weights);
 
             if (signer <= lastSigner) {
                 return false;
@@ -291,13 +291,14 @@ contract WeightedSigner is
                 return false;
             }
             totalWeight += weight;
+            // Reached before the last approval: the rest would be bytes no check reads.
             if (totalWeight >= threshold) {
-                return true;
+                return false;
             }
         }
 
         // Process last signature
-        signer = _recoverSigner(hash, _approval(sig, ends, sigCount - 1));
+        signer = _recoverMemorySigner(hash, _approval(sig, ends, sigCount - 1), signerList, weights);
         if (signer <= lastSigner) {
             return false;
         }
@@ -312,6 +313,20 @@ contract WeightedSigner is
         }
 
         return false;
+    }
+
+    /// @dev `_recoverSigner` for caller-provided signers: a key's verifier is called only for a listed signer.
+    function _recoverMemorySigner(
+        bytes32 hash,
+        bytes calldata approval,
+        address[] memory signerList,
+        uint24[] memory weights
+    ) internal view returns (address signer) {
+        bool checked;
+        (signer, checked) = _approvalSigner(hash, approval);
+        if (!checked && (_memoryWeightOf(signer, signerList, weights) == 0 || !_verifiesKey(hash, approval))) {
+            return address(0);
+        }
     }
 
     function _memoryWeightOf(address signer, address[] memory signerList, uint24[] memory weights)

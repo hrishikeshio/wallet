@@ -306,19 +306,19 @@ contract AccountChangeGasTest is KernelV4Harness {
     }
 
     /// @dev One operation that fails validation reverts the whole batch with its index
-    ///      (`FailedOpWithRevert`: the root validator reverts on another passkey's approval);
-    ///      without it, the rest is taken.
+    ///      (`FailedOp` "AA24 signature error": the root reads another passkey's approval as no
+    ///      owner's, without asking its verifier); without it, the rest is taken.
     function testAnInvalidOperationRevertsItsBatchAndTheRestRunsWithoutIt() public {
         address second = _deployAccount(1);
         PackedUserOperation[] memory ops = new PackedUserOperation[](2);
         ops[0] = _priced(account, _shape(3), ROOT_KEY, 3);
         changing = second;
         ops[1] = _priced(second, _shape(3), ROOT_KEY, 3);
-        // Another passkey's approval: the second account's root refuses it, and reverts.
+        // Another passkey's approval: the second account's root refuses it.
         ops[1].signature =
             _passkeyRootSignature(address(rootValidator), ops[1], NEW_ROOT_KEY, keccak256("another root"));
         vm.prank(relayer, relayer);
-        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOpWithRevert.selector, 1, "AA23 reverted", ""));
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 1, "AA24 signature error"));
         ENTRY_POINT.handleOps(ops, payable(relayer));
 
         PackedUserOperation[] memory rest = new PackedUserOperation[](1);

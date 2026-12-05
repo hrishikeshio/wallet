@@ -8,6 +8,8 @@ import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {TimelockPolicy} from "../../src/policies/TimelockPolicy.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
+import {LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
+import {LeanSphincsTestSigner} from "../utils/LeanSphincsTestSigner.sol";
 import {GuardianSignatures} from "./GuardianSignatures.sol";
 import {WeightedOwnersFixture} from "./WeightedOwnersFixture.sol";
 
@@ -23,6 +25,10 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
     ScopedCallPolicy private calls;
     KernelInstall[] private packages;
     address private account;
+    LeanSphincsVerifier private leanVerifier;
+    LeanSphincsTestSigner private lean;
+    /// @dev The key pair guardian's composite key.
+    bytes private keyPair;
 
     function setUp() public {
         _deployKernelV4();
@@ -130,6 +136,72 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
         _submit(propose);
     }
 
+    /// @dev A guardian that is a key pair, as Slice ID sets one up from a recovery code: one composite key, 2 of 2, of
+    ///      the code's secp256k1 key (an address member) and its leanSPHINCS key, at weight 1 under the threshold 1.
+    ///      Both keys sign each operation's final hash in its one approval, and it recovers; neither key alone does,
+    ///      as a guardian of its own or within the key pair's approval.
+    function testAKeyPairGuardianRecoversWithBothKeysAndNotWithOne() public {
+        bytes32 configuration = _createWithKeyPair();
+        (PackedUserOperation memory propose, PackedUserOperation memory execute) = _recovery(true);
+        (bytes memory ecdsa, bytes memory leanSphincs) = _keyPairEntries(propose, configuration);
+        bytes32 finalHash = GuardianSignatures.finalDigest(address(signer), _signingHash(propose), configuration, true);
+        bytes[4] memory alone = [
+            GuardianSignatures.sign(GUARDIAN_A, finalHash),
+            _keyApproval(
+                address(leanVerifier), abi.encodePacked(lean.publicKey()), _leanSphincsSignature(lean, finalHash)
+            ),
+            _keyApproval(COMPOSITE_KEY_VERIFIER, keyPair, ecdsa),
+            _keyApproval(COMPOSITE_KEY_VERIFIER, keyPair, leanSphincs)
+        ];
+        for (uint256 i; i < alone.length; i++) {
+            propose.signature = _permissionSignature(2, alone[i]);
+            vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, "AA24 signature error"));
+            _submit(propose);
+        }
+
+        propose.signature =
+            _permissionSignature(2, _keyApproval(COMPOSITE_KEY_VERIFIER, keyPair, bytes.concat(ecdsa, leanSphincs)));
+        _submit(propose);
+        (ecdsa, leanSphincs) = _keyPairEntries(execute, configuration);
+        execute.signature =
+            _permissionSignature(2, _keyApproval(COMPOSITE_KEY_VERIFIER, keyPair, bytes.concat(ecdsa, leanSphincs)));
+        vm.warp(block.timestamp + 3 days + 1);
+        _submit(execute);
+        assertEq(validator.configurationHash(account), _configHash(CAROL, 1));
+    }
+
+    /// @dev Creates the account with the key pair guardian alone, returning the guardians' configuration hash.
+    function _createWithKeyPair() private returns (bytes32) {
+        vm.pauseGasMetering();
+        leanVerifier = new LeanSphincsVerifier();
+        lean = new LeanSphincsTestSigner(keccak256("recovery code"));
+        vm.resumeGasMetering();
+        bytes[] memory members = new bytes[](2);
+        members[0] = abi.encodePacked(vm.addr(GUARDIAN_A));
+        members[1] = abi.encodePacked(address(leanVerifier), lean.publicKey());
+        keyPair = _compositeKey(2, members, "");
+        address[] memory guardians = new address[](1);
+        uint24[] memory weights = new uint24[](1);
+        (guardians[0], weights[0]) = (_compositeId(keyPair), 1);
+        bytes memory guardianConfig = GuardianSignatures.config(guardians, weights, 1, bytes32(0));
+        _create(guardianConfig);
+        return keccak256(guardianConfig);
+    }
+
+    /// @dev The key pair's two entries over `op`'s final hash: its secp256k1 key's, then its leanSPHINCS key's.
+    function _keyPairEntries(PackedUserOperation memory op, bytes32 configuration)
+        private
+        returns (bytes memory ecdsa, bytes memory leanSphincs)
+    {
+        bytes32 digest = _compositeDigest(
+            COMPOSITE_KEY_VERIFIER,
+            GuardianSignatures.finalDigest(address(signer), _signingHash(op), configuration, true)
+        );
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(GUARDIAN_A, digest);
+        ecdsa = _compositeEntry(0, abi.encodePacked(r, s, v));
+        leanSphincs = _compositeEntry(1, _leanSphincsSignature(lean, digest));
+    }
+
     /// @dev Approvals bind the configuration hash: the same guardians under another generation's
     ///      salt sign for another configuration, which this account doesn't hold. An approval
     ///      before the last then recovers no guardian, and the signer reverts; a last one alone
@@ -181,11 +253,11 @@ contract WeightedRecoveryKernelTest is WeightedOwnersFixture {
             GuardianSignatures.proposalDigest(
                 module, address(0xacc0), bytes32(bytes4(0x5ec0e7ed)), hex"e9ae5c53", nonce, configuration
             ),
-            0x7730800d428db569cae50a2f0f1a427b32423c53aab1663d0759e2100b45cb91
+            0xe4e6b8f83699541ed251e6d454d9eeb1c5e7b7772f5b8629e9f1c3a53c835e0e
         );
         assertEq(
             GuardianSignatures.finalDigest(module, keccak256("operation"), configuration, true),
-            0x35667d384e569f6b1140a53ec4f83d74bbad578c65346440c6821881002d45e8
+            0x709e3e1e11a0e68e35bf6d72599b558f42429a39e63728d750a8b7afb5a531af
         );
     }
 

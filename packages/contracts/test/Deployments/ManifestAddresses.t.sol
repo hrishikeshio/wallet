@@ -15,6 +15,10 @@ import {SpendingLimitHook} from "../../src/hooks/SpendingLimitHook.sol";
 import {ParentExecutor} from "../../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../../src/policies/ScopedCallPolicy.sol";
 import {GasPolicy} from "../../src/policies/GasPolicy.sol";
+import {CompositeKeyVerifier} from "../../src/verifiers/CompositeKeyVerifier.sol";
+import {LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
+import {P256KeyVerifier} from "../../src/verifiers/P256KeyVerifier.sol";
+import {COMPOSITE_KEY_VERIFIER_ADDRESS, P256_KEY_VERIFIER_ADDRESS} from "../utils/WeightedRootHarness.sol";
 import {CosignedSessionSigner} from "../../src/signers/CosignedSessionSigner.sol";
 
 /// @dev Every contract Slice builds from this project's source sits in `deployments/addresses.json`
@@ -63,6 +67,19 @@ contract ManifestAddressesTest is Test {
         );
         _assertManifest(
             "grantSignaturePolicy", "slice.kernel.grant-signature-policy.v1", type(GrantSignaturePolicy).creationCode
+        );
+        _assertManifest("p256KeyVerifier", "slice.kernel.p256-key-verifier.v1", type(P256KeyVerifier).creationCode);
+        _assertManifest("leanSphincsVerifier", "leansphincs.verifier", type(LeanSphincsVerifier).creationCode);
+        _assertManifest(
+            "compositeKeyVerifier", "slice.kernel.composite-key-verifier.v1", type(CompositeKeyVerifier).creationCode
+        );
+    }
+
+    /// @dev The tests run the verifiers at the addresses the manifest records.
+    function testTestsUseTheManifestsVerifiers() public view {
+        assertEq(vm.parseJsonAddress(deployments, ".contracts.p256KeyVerifier.address"), P256_KEY_VERIFIER_ADDRESS);
+        assertEq(
+            vm.parseJsonAddress(deployments, ".contracts.compositeKeyVerifier.address"), COMPOSITE_KEY_VERIFIER_ADDRESS
         );
     }
 

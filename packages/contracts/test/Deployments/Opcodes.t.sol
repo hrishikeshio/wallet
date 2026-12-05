@@ -17,13 +17,16 @@ import {CosignedSessionSigner} from "../../src/signers/CosignedSessionSigner.sol
 import {WeightedSigner} from "../../src/signers/WeightedSigner.sol";
 import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {DelegationVerifier} from "../../src/verification/DelegationVerifier.sol";
+import {CompositeKeyVerifier} from "../../src/verifiers/CompositeKeyVerifier.sol";
+import {LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
+import {P256KeyVerifier} from "../../src/verifiers/P256KeyVerifier.sol";
 import {Staker} from "../../src/Staker.sol";
 
 /// @dev The compiler targets Osaka (foundry.toml), but every supported chain must run what Slice deploys: no
 ///      contract may use an opcode newer than Cancun. Osaka added CLZ (0x1e); Prague added none.
 contract OpcodesTest is Test {
     function testNoContractUsesAnOpcodeNewerThanCancun() public {
-        address[16] memory deployed = [
+        address[19] memory deployed = [
             address(new AuthorizationRevocationRegistry()),
             address(new SlicerRegistryHook()),
             address(new TimelockPolicy()),
@@ -39,6 +42,9 @@ contract OpcodesTest is Test {
             address(new GasPolicy()),
             address(new CosignedSessionSigner()),
             address(new GrantSignaturePolicy()),
+            address(new P256KeyVerifier()),
+            address(new LeanSphincsVerifier()),
+            address(new CompositeKeyVerifier()),
             address(new Staker(address(this)))
         ];
         for (uint256 i; i < deployed.length; i++) {
@@ -48,7 +54,7 @@ contract OpcodesTest is Test {
 
     /// @dev Constructors run on the chain too.
     function testNoConstructorUsesAnOpcodeNewerThanCancun() public pure {
-        bytes[16] memory creations = [
+        bytes[19] memory creations = [
             type(AuthorizationRevocationRegistry).creationCode,
             type(SlicerRegistryHook).creationCode,
             type(TimelockPolicy).creationCode,
@@ -64,6 +70,9 @@ contract OpcodesTest is Test {
             type(GasPolicy).creationCode,
             type(CosignedSessionSigner).creationCode,
             type(GrantSignaturePolicy).creationCode,
+            type(P256KeyVerifier).creationCode,
+            type(LeanSphincsVerifier).creationCode,
+            type(CompositeKeyVerifier).creationCode,
             type(Staker).creationCode
         ];
         for (uint256 i; i < creations.length; i++) {

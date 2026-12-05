@@ -16,7 +16,10 @@ import {ParentExecutor} from "../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../src/policies/ScopedCallPolicy.sol";
 import {GasPolicy} from "../src/policies/GasPolicy.sol";
 import {CosignedSessionSigner} from "../src/signers/CosignedSessionSigner.sol";
+import {P256KeyVerifier} from "../src/verifiers/P256KeyVerifier.sol";
+import {CompositeKeyVerifier} from "../src/verifiers/CompositeKeyVerifier.sol";
 import {DeployDelegationVerifierScript} from "./DeployDelegationVerifier.s.sol";
+import {DeployLeanSphincsVerifierScript} from "./DeployLeanSphincsVerifier.s.sol";
 
 /// @notice Idempotently deploys the wallet contracts Slice builds from source,
 /// selected by `SLICE_WALLET_DEPLOYMENT_MASK` at their canonical CREATE2
@@ -40,7 +43,10 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
     uint256 private constant GAS_POLICY = 1 << 12;
     uint256 private constant COSIGNED_SESSION_SIGNER = 1 << 13;
     uint256 private constant GRANT_SIGNATURE_POLICY = 1 << 14;
-    uint256 private constant ALL_CONTRACTS = (1 << 15) - 1;
+    uint256 private constant P256_KEY_VERIFIER = 1 << 15;
+    uint256 private constant LEAN_SPHINCS_VERIFIER = 1 << 16;
+    uint256 private constant COMPOSITE_KEY_VERIFIER = 1 << 17;
+    uint256 private constant ALL_CONTRACTS = (1 << 18) - 1;
 
     bytes32 private constant AUTHORIZATION_REGISTRY_SALT =
         keccak256("slice.kernel.authorization-revocation-registry.v1");
@@ -57,8 +63,10 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
     bytes32 private constant GAS_POLICY_SALT = keccak256("slice.kernel.gas-policy.v1");
     bytes32 private constant COSIGNED_SESSION_SIGNER_SALT = keccak256("slice.kernel.cosigned-session-signer.v1");
     bytes32 private constant GRANT_SIGNATURE_POLICY_SALT = keccak256("slice.kernel.grant-signature-policy.v1");
+    bytes32 private constant P256_KEY_VERIFIER_SALT = keccak256("slice.kernel.p256-key-verifier.v1");
+    bytes32 private constant COMPOSITE_KEY_VERIFIER_SALT = keccak256("slice.kernel.composite-key-verifier.v1");
 
-    function run() external returns (address[15] memory deployed) {
+    function run() external returns (address[18] memory deployed) {
         uint256 deploymentMask = vm.envOr("SLICE_WALLET_DEPLOYMENT_MASK", ALL_CONTRACTS);
         require(deploymentMask <= ALL_CONTRACTS, "Invalid Slice wallet deployment mask");
 
@@ -102,6 +110,15 @@ contract DeploySliceWalletContractsScript is CanonicalCreate2Script {
         if (deploymentMask & GRANT_SIGNATURE_POLICY != 0) {
             deployed[14] = _deployCreate2(
                 GRANT_SIGNATURE_POLICY_SALT, type(GrantSignaturePolicy).creationCode, "GrantSignaturePolicy"
+            );
+        }
+        if (deploymentMask & P256_KEY_VERIFIER != 0) {
+            deployed[15] = _deployCreate2(P256_KEY_VERIFIER_SALT, type(P256KeyVerifier).creationCode, "P256KeyVerifier");
+        }
+        if (deploymentMask & LEAN_SPHINCS_VERIFIER != 0) deployed[16] = (new DeployLeanSphincsVerifierScript()).run();
+        if (deploymentMask & COMPOSITE_KEY_VERIFIER != 0) {
+            deployed[17] = _deployCreate2(
+                COMPOSITE_KEY_VERIFIER_SALT, type(CompositeKeyVerifier).creationCode, "CompositeKeyVerifier"
             );
         }
     }

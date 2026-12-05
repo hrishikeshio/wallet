@@ -355,7 +355,7 @@ contract WeightedOwnersKernelTest is WeightedOwnersFixture {
             emit log_named_uint(string.concat("handleOps gas for key type ", vm.toString(kind)), gasBefore - gasleft());
             emit log_named_uint(string.concat("approval bytes for key type ", vm.toString(kind)), op.signature.length);
             assertEq(recorder.callCount(), kind + 1);
-            assertEq(op.signature.length, [uint256(66), 192, 98][kind]);
+            assertEq(op.signature.length, [uint256(66), 245, 153][kind]);
         }
     }
 

@@ -353,7 +353,7 @@ contract DomainSignaturePolicyKernelTest is SignedMessageFixture, GrantWords {
         emit log_named_uint("domain preimage bytes", message.preimage.length);
         emit log_named_uint("WebAuthn delegation ERC-1271 envelope bytes", _signature(message).length);
         assertEq(message.preimage.length, 128);
-        assertEq(_signature(message).length, 897);
+        assertEq(_signature(message).length, 961);
         assertEq(IWeightedMessageAccount(account).isValidSignature(message.hash, _signature(message)), MAGIC);
     }
 

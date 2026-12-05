@@ -17,8 +17,11 @@ import {ParentExecutor} from "../src/executors/ParentExecutor.sol";
 import {ScopedCallPolicy} from "../src/policies/ScopedCallPolicy.sol";
 import {GasPolicy} from "../src/policies/GasPolicy.sol";
 import {CosignedSessionSigner} from "../src/signers/CosignedSessionSigner.sol";
+import {P256KeyVerifier} from "../src/verifiers/P256KeyVerifier.sol";
+import {CompositeKeyVerifier} from "../src/verifiers/CompositeKeyVerifier.sol";
 import {Staker} from "../src/Staker.sol";
 import {SliceStakerDeployment} from "./DeploySliceStaker.s.sol";
+import {LeanSphincsVerifier} from "../src/verifiers/LeanSphincsVerifier.sol";
 
 abstract contract SeedHelpers is Script {
     function _setCode(address target, bytes memory bytecode) internal {
@@ -141,7 +144,8 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         address verifier = _deployLocalContract("erc8395.delegation-verifier", type(DelegationVerifier).creationCode);
         require(verifier.codehash == keccak256(type(DelegationVerifier).runtimeCode), "Unexpected verifier code");
 
-        // The weighted-owner modules, at the addresses the deployment command gives them.
+        // The weighted-owner modules and their keys' verifiers, at the addresses the deployment command gives them.
+        _deployLocalContract("leansphincs.verifier", type(LeanSphincsVerifier).creationCode);
         _deployLocalContract("slice.kernel.weighted-validator.v1", type(WeightedValidator).creationCode);
         _deployLocalContract("slice.kernel.weighted-signer.v1", type(WeightedSigner).creationCode);
         _deployLocalContract("slice.kernel.domain-signature-policy.v1", type(DomainSignaturePolicy).creationCode);
@@ -151,6 +155,8 @@ contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
         _deployLocalContract("slice.kernel.gas-policy.v1", type(GasPolicy).creationCode);
         _deployLocalContract("slice.kernel.cosigned-session-signer.v1", type(CosignedSessionSigner).creationCode);
         _deployLocalContract("slice.kernel.grant-signature-policy.v1", type(GrantSignaturePolicy).creationCode);
+        _deployLocalContract("slice.kernel.p256-key-verifier.v1", type(P256KeyVerifier).creationCode);
+        _deployLocalContract("slice.kernel.composite-key-verifier.v1", type(CompositeKeyVerifier).creationCode);
 
         string memory manifest = vm.envString("KERNEL_V4_RELEASE_MANIFEST_JSON");
         _deployReleaseContract(manifest, ".contracts[0].init_code", KERNEL_IMPLEMENTATION);

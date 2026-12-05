@@ -14,12 +14,16 @@ import {Vm} from "forge-std/Vm.sol";
 ///      range over 0..128; its reference bundler takes 0..127, so that is the range held to here.
 ///
 ///      Opcodes: none that reads the environment (OP-011) or a balance (OP-080), and `GAS` only
-///      right before a call (OP-012).
+///      right before a call (OP-012). Accounts: no call or `EXTCODE*` to an address without code
+///      (OP-041), precompiles aside.
 library Erc7562Trace {
     uint256 internal constant ASSOCIATED_SLOTS = 128;
 
     uint8 private constant KECCAK256 = 0x20;
     uint8 private constant BALANCE = 0x31;
+    uint8 private constant EXTCODESIZE = 0x3b;
+    uint8 private constant EXTCODECOPY = 0x3c;
+    uint8 private constant EXTCODEHASH = 0x3f;
     uint8 private constant ORIGIN = 0x32;
     uint8 private constant GASPRICE = 0x3a;
     uint8 private constant BLOCKHASH = 0x40;
@@ -46,11 +50,13 @@ library Erc7562Trace {
         bytes32 unassociatedSlot;
         bool usedBlockedOpcode;
         uint8 blockedOpcode;
+        bool touchedEmptyAccount;
+        address emptyAccount;
     }
 
     function inspect(Vm.DebugStep[] memory steps, address account, address module)
         internal
-        pure
+        view
         returns (Report memory report)
     {
         bytes32[] memory bases = _associatedBases(steps, account);
@@ -68,6 +74,13 @@ library Erc7562Trace {
             } else if (!report.usedBlockedOpcode && _isBlocked(steps, i)) {
                 report.usedBlockedOpcode = true;
                 report.blockedOpcode = opcode;
+            }
+            address target = _accountTouched(steps[i]);
+            if (
+                !report.touchedEmptyAccount && target != address(0) && target.code.length == 0 && !_isPrecompile(target)
+            ) {
+                report.touchedEmptyAccount = true;
+                report.emptyAccount = target;
             }
         }
     }
@@ -105,6 +118,24 @@ library Erc7562Trace {
             }
         }
         return false;
+    }
+
+    /// @dev The address a call or `EXTCODE*` reaches, or address(0) for any other opcode.
+    function _accountTouched(Vm.DebugStep memory step) private pure returns (address) {
+        uint8 opcode = step.opcode;
+        if (opcode == EXTCODESIZE || opcode == EXTCODECOPY || opcode == EXTCODEHASH) {
+            return address(uint160(step.stack[0]));
+        }
+        if (opcode == CALL || opcode == CALLCODE || opcode == DELEGATECALL || opcode == STATICCALL) {
+            return address(uint160(step.stack[1]));
+        }
+        return address(0);
+    }
+
+    /// @dev Ethereum's precompiles through Prague, and P-256's at 0x100 (RIP-7212).
+    function _isPrecompile(address target) private pure returns (bool) {
+        uint160 value = uint160(target);
+        return (value >= 0x01 && value <= 0x11) || value == 0x100;
     }
 
     function _isBlocked(Vm.DebugStep[] memory steps, uint256 index) private pure returns (bool) {

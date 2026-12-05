@@ -73,9 +73,9 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
     }
 
     /// @dev The root's estimation approval (`getSliceWalletRootDummySignature`), for production and
-    ///      development origins: a packed passkey approval from a key on the curve whose signature
-    ///      fails. The validator rejects it without reverting, and it is as long as a real approval
-    ///      with the same authenticator data and client data, so it is parsed and verified.
+    ///      development origins: one approval as long as a device's (its composite signer, then its
+    ///      passkey's and its leanSPHINCS key's signatures), all 0xff, by a signer no root holds and
+    ///      at no verifier. The validator rejects it without reverting and without calling a verifier.
     function testTheSdkRootStubApprovalFailsWithoutReverting() public {
         rootValidator.onInstall(_passkeyRootData(ROOT_KEY));
         bytes32 userOpHash = keccak256("operation");
@@ -85,21 +85,27 @@ contract WebAuthnModulesKernelTest is KernelV4Harness {
             bytes32(0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763)
         ];
         string[2] memory origins = ["https://id.slice.so", "http://localhost"];
+        address noVerifier = address(type(uint160).max);
+        vm.expectCall(noVerifier, "", 0);
+        // A device's key: 2 of 2, the passkey's P-256 signer, then the leanSPHINCS signer.
+        bytes memory deviceKey = _deviceKey(ROOT_KEY, address(0x1eaf), bytes32(0));
         for (uint256 i; i < 2; i++) {
             bytes memory authenticatorData = abi.encodePacked(rpIdHashes[i], bytes1(0x1d), bytes4(0));
             bytes memory tail = bytes(string.concat('","origin":"', origins[i], '","crossOrigin":false}'));
-            op.signature = abi.encodePacked(
-                uint8(1),
-                hex"036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
-                uint256(44941127272049826721201904734628716258498742255959991581049806490182030242267),
-                uint256(9910254599581058084911561569808925251374718953855182016200087235935345969636),
-                uint16(37),
-                authenticatorData,
-                uint16(tail.length),
-                tail
+            bytes memory device = bytes.concat(
+                _compositeEntry(0, _passkeySignature(ROOT_KEY, userOpHash, authenticatorData, tail)),
+                _compositeEntry(1, new bytes(LEAN_SPHINCS_SIGNATURE_LENGTH))
             );
+            op.signature = _keyApproval(noVerifier, _ones(deviceKey.length), _ones(device.length));
             assertEq(rootValidator.validateUserOp(op, userOpHash), 1);
-            assertEq(op.signature.length, _passkeyApproval(ROOT_KEY, userOpHash, authenticatorData, tail).length);
+            assertEq(op.signature.length, _keyApproval(COMPOSITE_KEY_VERIFIER, deviceKey, device).length);
+        }
+    }
+
+    function _ones(uint256 length) private pure returns (bytes memory bytes_) {
+        bytes_ = new bytes(length);
+        for (uint256 i; i < length; i++) {
+            bytes_[i] = 0xff;
         }
     }
 
