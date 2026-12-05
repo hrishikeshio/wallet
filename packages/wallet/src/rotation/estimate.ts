@@ -251,8 +251,10 @@ export const getSliceWalletAccountChangeGas = ({
     perProofLevel * BigInt(proofLevels) +
     leanSphincs +
     creation
-  // A creation with the most guardians measures under the relay's cap
-  // (`AccountChangeGas.t.sol`), which the budgets' sum passes.
+  // The budgets' sum passes the relay's cap, which a creation by a composite
+  // owner with the most guardians fits where the chain has the P-256
+  // precompile, as every supported chain does (`AccountChangeGas.t.sol`,
+  // `CompositeKeyGas.t.sol`).
   const verificationCap = sliceWalletRelayLimits.operation.verificationGasLimit
   return {
     callGasLimit: callGasLimit < cap ? callGasLimit : cap,

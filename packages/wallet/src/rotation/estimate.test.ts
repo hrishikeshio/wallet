@@ -14,6 +14,7 @@ import type { SliceWalletRecoveryGuardians } from "../protocol/types/recovery"
 import { sliceWalletRelayLimits } from "../relay/limits"
 import {
   getSliceWalletAccountChangeGas,
+  getSliceWalletRootVerificationGas,
   sliceWalletAccountChangeGas
 } from "./estimate"
 import {
@@ -234,5 +235,44 @@ describe("an account change's gas", () => {
       expect(() =>
         getSliceWalletAccountChangeGas({ chainId: 8453, ...parameters })
       ).toThrow("An account change makes")
+  })
+})
+
+describe("an owner's approval's verification gas", () => {
+  const installs = (count: number) =>
+    getKernelPermissionInstalls(
+      createRecoveryPermission({
+        chainId: 8453,
+        recoveryGuardians: guardians(count)
+      })
+    )
+
+  test("is fixed: the leanSPHINCS signature's and the passkey's, by the chain's P-256 check", () => {
+    expect(isSliceWalletRip7212Available(8453)).toBe(true)
+    expect(isSliceWalletRip7212Available(31337)).toBe(false)
+    expect(
+      getSliceWalletRootVerificationGas({ chainId: 8453, creation: null })
+    ).toBe(420_000n)
+    expect(
+      getSliceWalletRootVerificationGas({ chainId: 31337, creation: null })
+    ).toBe(635_000n)
+  })
+
+  test("adds the account's creation where it deploys it, and its recovery's install by guardian count", () => {
+    expect(
+      getSliceWalletRootVerificationGas({ chainId: 8453, creation: [] })
+    ).toBe(820_000n)
+    expect(
+      getSliceWalletRootVerificationGas({
+        chainId: 8453,
+        creation: installs(1)
+      })
+    ).toBe(1_520_000n)
+    expect(
+      getSliceWalletRootVerificationGas({
+        chainId: 8453,
+        creation: installs(3)
+      })
+    ).toBe(1_580_000n)
   })
 })
