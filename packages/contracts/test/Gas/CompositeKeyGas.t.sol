@@ -54,6 +54,11 @@ contract CompositeKeyGasTest is WeightedOwnersFixture {
     uint256 private constant SDK_DEPLOYMENT = 400_000;
     /// @dev Signatures measured without the precompile, whose P-256 check costs what its signature makes it.
     uint256 private constant SOLIDITY_SAMPLES = 8;
+    /// @dev The relay's cap on an operation's verification gas (`sliceWalletRelayLimits`), which the SDK's budgets
+    ///      pass where an operation creates the account with recovery.
+    uint256 private constant RELAY_VERIFICATION_CAP = 1_600_000;
+    /// @dev The most guardians a recovery method names (`sliceWalletRecoveryGuardianLimit`).
+    uint256 private constant MAX_GUARDIANS = 16;
 
     struct Measured {
         uint256 verification;
@@ -262,6 +267,38 @@ contract CompositeKeyGasTest is WeightedOwnersFixture {
 
     function test_oneDeviceCreatingTheAccountWithinTheSdksBudgetWithoutThePrecompile() public {
         _againstTheSdksBudget(false, true);
+    }
+
+    /// @dev One device's approval of the operation that creates the account with a recovery method of the most
+    ///      guardians, on a chain with the P-256 precompile, as every chain Slice supports has: its verification fits
+    ///      the relay's cap, which the SDK asks for there.
+    function test_oneDeviceCreatingTheAccountWithTheMostGuardiansWithinTheRelaysCap() public {
+        keyA = _deviceKey(BOB, LEAN, leanA.publicKey());
+        address[] memory guardians = new address[](MAX_GUARDIANS);
+        uint24[] memory weights = new uint24[](MAX_GUARDIANS);
+        for (uint256 i; i < MAX_GUARDIANS; i++) {
+            guardians[i] = _compositeId(_keyPair(0x6b00 + i, keccak256(abi.encode("guardian", i))));
+            weights[i] = 1;
+            // WeightedSigner takes its signers in ascending order.
+            for (uint256 j = i; j > 0 && guardians[j] < guardians[j - 1]; j--) {
+                (guardians[j], guardians[j - 1]) = (guardians[j - 1], guardians[j]);
+            }
+        }
+        KernelInstall[] memory root = _root(_one(_compositeId(keyA)), 1);
+        KernelInstall[3] memory recovery = _recoveryPackages(
+            address(new ScopedCallPolicy()),
+            address(new TimelockPolicy()),
+            address(signer),
+            GuardianSignatures.config(guardians, weights, 1, bytes32(0))
+        );
+        KernelInstall[] memory installs = new KernelInstall[](4);
+        (installs[0], installs[1], installs[2], installs[3]) = (root[0], recovery[0], recovery[1], recovery[2]);
+        account = _accountAddress(installs, 0);
+        uint256 measured =
+            _verificationWithOneSignature(_op(account, 0, _initCode(installs, 0), _call()), _signByDeviceA);
+        console2.log("9. one device, account created with 16 guardians, with the P-256 precompile");
+        console2.log("  verification gas %d, relay cap %d", measured, RELAY_VERIFICATION_CAP);
+        assertLe(measured, RELAY_VERIFICATION_CAP, "the relay's cap covers the verification");
     }
 
     /// @dev One device's approval, of an existing account's operation or of the one that creates it, on a chain with

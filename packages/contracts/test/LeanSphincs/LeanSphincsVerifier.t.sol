@@ -67,22 +67,29 @@ contract LeanSphincsVerifierTest is Test {
         assertFalse(_verifies(key, message, signature));
     }
 
-    /// @dev The known signature cut or run on to any other length, zeros after its end, is refused.
+    /// @dev The known signature run on to any longer length, zeros after its end, or said to be any shorter one, its
+    ///      bytes still in the calldata after that length, is refused.
     function testFuzz_anyOtherLengthIsRefused(uint16 length) public view {
         (bytes32 key, bytes32 message, bytes memory signature) = _known();
         vm.assume(length != signature.length);
         assertFalse(_verifies(0, 0, new bytes(length)));
-        assertFalse(_verifies(key, message, _resized(signature, length)));
+        assertFalse(
+            length > signature.length
+                ? _verifies(key, message, _resized(signature, length))
+                : _verifiesAtLengths(key, message, signature, 32, length)
+        );
     }
 
-    /// @dev A valid key or signature with a byte more is refused, not read without it, and with a byte less, not read
-    ///      as if it ended in zero.
+    /// @dev A valid key or signature with a byte more is refused, not read without it, and said to be a byte shorter,
+    ///      its last byte still in the calldata, is refused, not read past the length it is given.
     function test_aByteMoreOrLessIsRefused() public view {
         (bytes32 key, bytes32 message, bytes memory signature) = _known();
-        bytes memory packed = abi.encodePacked(key);
-        assertEq(verifier.verify(bytes.concat(packed, hex"00"), message, signature), bytes4(0xffffffff));
-        assertEq(verifier.verify(_resized(packed, 31), message, signature), bytes4(0xffffffff));
+        assertTrue(_verifiesAtLengths(key, message, signature, 32, signature.length));
+        assertEq(verifier.verify(bytes.concat(abi.encodePacked(key), hex"00"), message, signature), bytes4(0xffffffff));
+        assertFalse(_verifiesAtLengths(key, message, signature, 31, signature.length));
+        assertEq(verifier.verify(_resized(abi.encodePacked(key), 31), message, signature), bytes4(0xffffffff));
         assertFalse(_verifies(key, message, bytes.concat(signature, hex"00")));
+        assertFalse(_verifiesAtLengths(key, message, signature, 32, signature.length - 1));
         assertFalse(_verifies(key, message, _resized(signature, signature.length - 1)));
     }
 
@@ -105,6 +112,35 @@ contract LeanSphincsVerifierTest is Test {
 
     function _verifies(bytes32 key, bytes32 message, bytes memory signature) private view returns (bool) {
         bytes4 answer = verifier.verify(abi.encodePacked(key), message, signature);
+        assertTrue(answer == bytes4(0x024ad318) || answer == bytes4(0xffffffff));
+        return answer == bytes4(0x024ad318);
+    }
+
+    /// @dev The whole key and signature sent, their length words saying `keyLength` and `signatureLength` (at most
+    ///      their own): a verifier that reads past the length it is given finds the valid key and signature.
+    function _verifiesAtLengths(
+        bytes32 key,
+        bytes32 message,
+        bytes memory signature,
+        uint256 keyLength,
+        uint256 signatureLength
+    ) private view returns (bool) {
+        bytes memory data = abi.encodeCall(verifier.verify, (abi.encodePacked(key), message, signature));
+        uint256 keyOffset;
+        uint256 signatureOffset;
+        // After the selector: the key's offset, the message and the signature's offset, then the key's length and
+        // word, and the signature's length and bytes.
+        assembly ("memory-safe") {
+            keyOffset := mload(add(data, 36))
+            signatureOffset := mload(add(data, 100))
+            mstore(add(add(data, 36), keyOffset), keyLength)
+            mstore(add(add(data, 36), signatureOffset), signatureLength)
+        }
+        assertEq(keyOffset, 0x60);
+        assertEq(signatureOffset, 0xa0);
+        (bool success, bytes memory returned) = address(verifier).staticcall(data);
+        assertTrue(success);
+        bytes4 answer = abi.decode(returned, (bytes4));
         assertTrue(answer == bytes4(0x024ad318) || answer == bytes4(0xffffffff));
         return answer == bytes4(0x024ad318);
     }
