@@ -269,10 +269,10 @@ describe("reading a stop", () => {
       signer: { ...entry.signer, kind: "root" },
       userOperation: entry.userOperation
     })
-    refuses(entryWith({ signature: `0x${"00".repeat(10_241)}` }))
+    refuses(entryWith({ signature: `0x${"00".repeat(32_769)}` }))
     expect(
       parseSliceWalletRecoveryStop(
-        entryWith({ signature: `0x${"00".repeat(10_240)}` })
+        entryWith({ signature: `0x${"00".repeat(32_768)}` })
       ).request
     ).toEqual(request)
   })

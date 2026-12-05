@@ -62,11 +62,12 @@ const targetHashTag = "slice-id-account-target-v1"
 
 /**
  * The most bytes each part of a proof's operation holds. A batch of ten
- * calls and an account's creation are each a few kilobytes at their widest,
- * and a signature's proof adds 32 bytes for each level of its tree.
+ * calls and an account's creation are each a few kilobytes at their widest;
+ * a signature holds three owners' approvals, each by both of its keys, and
+ * its proof adds 32 bytes for each level of its tree.
  */
 const maximumCallDataSize = 32_768
-const maximumSignatureSize = 16_384
+const maximumSignatureSize = 32_768
 const maximumFactoryDataSize = 8_192
 const maximumPaymasterDataSize = 2_048
 

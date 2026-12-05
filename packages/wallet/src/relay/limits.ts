@@ -83,10 +83,11 @@ export const sliceWalletRelayLimits = {
      */
     preVerificationGas: 5_000_000n,
     /**
-     * Bytes of `signature`: an owner's approval by both of its keys, with
-     * the roots and proofs of one approval of several operations.
+     * Bytes of `signature`: three owners' approvals, each by both of its
+     * keys (about 8.2 KiB, 9.5 KiB at the widest measured), with the roots
+     * and proofs of one approval of several operations.
      */
-    signature: 10_240,
+    signature: 32_768,
     /**
      * A passkey's approval checked without the P-256 precompile, and, for a
      * chain's own operation that deploys the account, its creation with a
@@ -115,8 +116,12 @@ export const sliceWalletRelayLimits = {
   queuedOperations: 64,
   /** The gas the state read that ends a simulation takes at most. */
   readGas: 10_000_000n,
-  /** Bytes of the JSON body accepted by both relay entrypoints. */
-  requestBodyBytes: 262_144,
+  /**
+   * Bytes of the JSON body accepted by both relay entrypoints: `operations`
+   * whose call data and signature are at `operation`'s limits, as hex, and
+   * 64 KiB for the rest.
+   */
+  requestBodyBytes: 8 * 2 * (8_192 + 32_768) + 65_536,
   /** Bytes of a status read's JSON body: `chains` reads of `statusSteps` ids. */
   statusBodyBytes: 12_288,
   /**

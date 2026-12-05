@@ -1217,8 +1217,8 @@ describe("a target's proof", async () => {
     }, "not hex")
     for (const [field, bytes] of [
       ["callData", 32_769],
-      // A signature holds a leanSPHINCS approval: twice a factory's room.
-      ["signature", 16_385],
+      // A signature holds three owners' approvals with leanSPHINCS.
+      ["signature", 32_769],
       ["factoryData", 8_193],
       ["paymasterData", 2_049]
     ] as const)
