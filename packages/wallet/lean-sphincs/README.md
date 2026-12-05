@@ -1,6 +1,6 @@
 # leanSPHINCS signer
 
-`signer.wasm` is [leanVM](https://github.com/leanEthereum/leanVM)'s `lean_sphincs` crate at the commit `Cargo.toml` pins, unmodified, behind the C interface in `src/lib.rs`. `createSliceWalletLeanSphincsSigner` (`src/protocol/leanSphincsSigner.ts`) runs it, and Slice ID embeds it in its signing worker (`apps/id/scripts/buildSignerFrame.ts`). leanVM is dual-licensed, MIT or Apache-2.0.
+`signer.wasm` is [leanVM](https://github.com/leanEthereum/leanVM)'s `lean_sphincs` crate at the commit `Cargo.toml` pins, unmodified, behind the C interface in `src/lib.rs`. `createSliceWalletLeanSphincsSigner` (`src/protocol/leanSphincsSigner.ts`) runs it, and Slice ID embeds it in its signing worker. leanVM is dual-licensed, MIT or Apache-2.0; the package ships it under leanVM's MIT license, in `LICENSE-MIT` here.
 
 To build it again, with Rust 1.98.1 and its `wasm32-unknown-unknown` target, from this directory:
 

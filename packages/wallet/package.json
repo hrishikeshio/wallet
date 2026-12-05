@@ -188,6 +188,7 @@
     "./dist",
     "./lean-sphincs/signer.wasm",
     "./lean-sphincs/signer.wasm.d.ts",
+    "./lean-sphincs/LICENSE-MIT",
     "./LICENSE-MIT",
     "./LICENSE-APACHE"
   ],
