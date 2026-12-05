@@ -67,17 +67,14 @@ contract LeanSphincsVerifierTest is Test {
         assertFalse(_verifies(key, message, signature));
     }
 
-    /// @dev The known signature run on to any longer length, zeros after its end, or said to be any shorter one, its
-    ///      bytes still in the calldata after that length, is refused.
+    /// @dev The known signature cut or run on to any other length, zeros after its end, is refused, and so is the
+    ///      whole signature said to be any shorter length, its bytes still in the calldata after that length.
     function testFuzz_anyOtherLengthIsRefused(uint16 length) public view {
         (bytes32 key, bytes32 message, bytes memory signature) = _known();
         vm.assume(length != signature.length);
         assertFalse(_verifies(0, 0, new bytes(length)));
-        assertFalse(
-            length > signature.length
-                ? _verifies(key, message, _resized(signature, length))
-                : _verifiesAtLengths(key, message, signature, 32, length)
-        );
+        assertFalse(_verifies(key, message, _resized(signature, length)));
+        if (length < signature.length) assertFalse(_verifiesAtLengths(key, message, signature, 32, length));
     }
 
     /// @dev A valid key or signature with a byte more is refused, not read without it, and said to be a byte shorter,
