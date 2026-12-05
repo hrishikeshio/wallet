@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { sliceAnvilChain } from "@slicekit/abi/deployments"
 import { arbitrum, base, mainnet, optimism } from "viem/chains"
-import deployments from "../../contracts/wallet/deployments/addresses.json"
+import deployments from "../../contracts/deployments/addresses.json"
 import policy from "../config/chains.policy.json"
 import {
   hasCompleteSliceWalletAdmissionEvidence,

@@ -9,10 +9,7 @@ import {
 } from "./leanSphincsSigner"
 
 const vectors = (await Bun.file(
-  new URL(
-    "../../../contracts/wallet/test/fixtures/leanSphincs.json",
-    import.meta.url
-  )
+  new URL("../../../contracts/test/fixtures/leanSphincs.json", import.meta.url)
 ).json()) as {
   signer: { message: Hex; publicKey: Hex; seed: Hex; signature: Hex }
 }
