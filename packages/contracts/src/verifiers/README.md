@@ -71,11 +71,31 @@ A verification costs about 140,000 gas.
 
 ### Opt-in verifier with specialized WOTS and Merkle loops
 
-`LeanSphincsVerifierV2` accepts the same public keys, messages and 7,740-byte signatures through the same ERC-7913 interface. It takes advantage of the fixed four-value WOTS alphabet to run exactly the remaining hash steps of each chain. Its Merkle loop processes two successive levels per iteration at the verifier's fixed heights of 8 and 10.
+`LeanSphincsVerifierV2` accepts the same public keys, messages and 7,740-byte signatures through ERC-7913. It processes two WOTS chains per iteration with reusable temporary hash inputs. The Merkle code specializes each level at the fixed heights of 8 and 10. `script/generate-lean-sphincs-v2.py` generates the Solidity from one template per chain and per level. From this package, run `python3 script/generate-lean-sphincs-v2.py --check` to verify the checked-in source.
 
-With Solidity 0.8.36 and this package's compiler settings, the known valid fixture costs **119,957 gas** in the V2 verifier call and **137,030 gas** in the original. Pairing the Merkle levels saves **5,586 gas** per verifier call on each of the 35 valid fixtures relative to the single-level V2 implementation. Across the 32 valid leanVM signer fixtures, V2 saves an average of **16,993 gas** per verifier call relative to the original. V2's runtime is 2,046 bytes. The EIP-7623 calldata floor determines the standalone transaction cost for all 35 valid fixtures. An ERC-4337 bundle has its own calldata and execution costs.
+| Local Osaka measurement (gas, except runtime bytes) | Original | Paired V2 at `fa62164` | Generated V2 |
+| --- | ---: | ---: | ---: |
+| Runtime bytes | 1,902 | 2,046 | 2,748 |
+| Direct deployment transaction | 461,338 | 492,331 | 643,653 |
+| Known valid verifier execution | 137,030 | 119,957 | 103,777 |
+| Known valid standalone receipt | 333,950 | 333,950 | 333,950 |
+| EntryPoint 0.9 receipt, leanSPHINCS-only owner | 381,809 | 364,786 | 348,628 |
+| EntryPoint 0.9 receipt, existing passkey and PQ account | 417,914 | 400,937 | 384,715 |
+| EntryPoint 0.9 receipt, creation with passkey and PQ | 663,533 | 646,474 | 630,228 |
 
-`DeployLeanSphincsVerifierV2.s.sol` computes the V2 address `0x19ed325bA37581455Efdf53108A5b65A2B87522D` from its own init code, the original salt and the canonical CREATE2 factory. An ERC-7913 account can explicitly register that address followed by its 32-byte public key after confirming deployment on the intended chain. The existing `LeanSphincs` helper and wallet deployment profile select the original verifier.
+All 35 valid standalone transactions reached the EIP-7623 calldata floor across all three runtimes. Each EntryPoint comparison used byte-identical `handleOps` calldata and emitted a successful `UserOperationEvent`. The table reports receipt `gasUsed`. The replay also records `actualGasUsed` from the event, which EntryPoint uses to account for reimbursement. In those scenarios, ten operations recover the 151,322 gas difference in direct deployment cost relative to paired V2. These measurements use Solidity 0.8.36, Foundry 1.9.0, Osaka, and this package's optimizer settings. The direct deployment figures include intrinsic transaction gas.
+
+From the repository root, run `git worktree add --detach ../slice-paired fa621642ccef7ed1ac5d7c2d8dffac32c60a3654` to check out the paired baseline, which is an ancestor of this revision. In each worktree's `packages/contracts`, run `forge soldeer install` and `forge build --use 0.8.36`. Then run from this package.
+
+```sh
+python3 script/benchmark-lean-sphincs-v2.py \
+    --forge "$(command -v forge)" --solc "$(command -v solc)" \
+    --anvil "$(command -v anvil)" --cast "$(command -v cast)" \
+    --paired /path/to/paired/out/LeanSphincsVerifierV2.sol/LeanSphincsVerifierV2.json \
+    --output /tmp/lean-sphincs-v2-receipts.json
+```
+
+`DeployLeanSphincsVerifierV2.s.sol` computes the V2 address `0x1bbC63A11839e59F95683742a2Ec0C42A366e08d` from its init code, the existing salt and the canonical CREATE2 factory. An ERC-7913 account can register that address followed by its 32-byte public key after confirming deployment on the intended chain. The existing `LeanSphincs` helper and wallet deployment profile select the original verifier.
 
 ### Tests
 
