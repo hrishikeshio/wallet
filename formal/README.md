@@ -1,7 +1,7 @@
 # Wallet proofs
 
 Lean 4 proofs of the wallet contracts, against Ethereum's own Lean statements. What is not proved
-is in [LIMITATIONS.md](./LIMITATIONS.md); how to work here is in [AGENTS.md](./AGENTS.md).
+is in [LIMITATIONS.md](./LIMITATIONS.md).
 
 ## lean_sphincs_verifier
 
