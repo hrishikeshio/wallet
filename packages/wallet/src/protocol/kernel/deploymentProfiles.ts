@@ -27,15 +27,15 @@ const kernelV4Ep09R1Profile = Object.freeze({
   // Written out, never read from the manifest: an account created under this
   // profile keeps them however later deployments change it.
   addresses: Object.freeze({
-    compositeKeyVerifier: "0x091B2762f4426683453372749A36559c4D90Fdf1",
+    compositeKeyVerifier: "0xDFe90F3f030a9DD289DfdbE4a7431B7b56313E3E",
     factory: "0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d",
     implementation: "0x6250926dd0309d9DeAaEb4a2c413dA5F3C4de37a",
     leanSphincsVerifier: "0x911A26244ad217f5992b6540c8171560f86c878b",
     p256KeyVerifier: "0x9081FB14d46a9502Dc06705524dA1881080eD6fb",
-    rootValidator: "0xd1E7A1D65A66beE551fe219F8220Ae08fAb5CD2c",
+    rootValidator: "0x83c81ad23A7dA2B73Cb81bd14A2D4CeEE3631866",
     scopedCallPolicy: "0xddDcbF4e7F844a60fB29441d073dc7fD39DF8b58",
     timelockPolicy: "0xe0a3Da23878746eD230A9189674690baA75aBfd7",
-    weightedSigner: "0xD14ceCaE067C340E26FE689fcdeeb031D77722DC"
+    weightedSigner: "0xD026c00C33c06a32b770d68e490cb295583e05Fb"
   }),
   contractKeys: kernelV4Ep09R1ContractKeys,
   entryPointVersion: "0.9",

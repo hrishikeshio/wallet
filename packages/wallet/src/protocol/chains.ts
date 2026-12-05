@@ -121,10 +121,10 @@ const canonicalContracts = {
     address: "0xaf2D796b4F8FC40d1c7B3F725904CF480E1D2e16"
   },
   weightedValidator: {
-    address: "0xd1E7A1D65A66beE551fe219F8220Ae08fAb5CD2c"
+    address: "0x83c81ad23A7dA2B73Cb81bd14A2D4CeEE3631866"
   },
   weightedSigner: {
-    address: "0xD14ceCaE067C340E26FE689fcdeeb031D77722DC"
+    address: "0xD026c00C33c06a32b770d68e490cb295583e05Fb"
   },
   domainSignaturePolicy: {
     address: "0x015f01B7944C936Da3b5a6b34Cf33769C129652a"
@@ -154,7 +154,7 @@ const canonicalContracts = {
     address: "0x911A26244ad217f5992b6540c8171560f86c878b"
   },
   compositeKeyVerifier: {
-    address: "0x091B2762f4426683453372749A36559c4D90Fdf1"
+    address: "0xDFe90F3f030a9DD289DfdbE4a7431B7b56313E3E"
   }
 } as const
 const deployments = [

@@ -106,7 +106,7 @@ describe("a recovery code's keys", () => {
         sender: getAddress("0x000000000000000000000000000000000000acc0")
       },
       permissionId: "0x5ec0e7ed",
-      signerModule: "0xD14ceCaE067C340E26FE689fcdeeb031D77722DC"
+      signerModule: "0xD026c00C33c06a32b770d68e490cb295583e05Fb"
     })
     const approval = await signer.approve(typedData)
     // One key approval (kind 1): the code's composite key, then both
