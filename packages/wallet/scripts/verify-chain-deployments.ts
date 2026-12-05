@@ -136,7 +136,9 @@ await client.readContract({
 const predictionCredential = {
   credentialIdHash:
     "0x0102030400000000000000000000000000000000000000000000000000000000" as const,
-  publicKey: `0x04${"01".repeat(32)}${"02".repeat(32)}` as const
+  // An owner's key: a passkey's, then a leanSPHINCS key.
+  publicKey:
+    `0x04${"01".repeat(32)}${"02".repeat(32)}${"03".repeat(32)}` as const
 }
 const predictionRecoveryGuardians = createSliceWalletRecoveryGuardians({
   keys: [
