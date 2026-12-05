@@ -6,6 +6,7 @@ import {
   getWalletPermissionId,
   type SliceWalletProtocolValue
 } from "../protocol/index"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import {
   parseSliceWalletBridgeEndResponse,
   parseSliceWalletBridgeRecord,
@@ -31,7 +32,8 @@ const spender = "0x4000000000000000000000000000000000000004" as Address
 const publicKey = `0x04${"11".repeat(64)}` as Hex
 const rootCredential = {
   credentialIdHash: `0x${"44".repeat(32)}` as Hex,
-  publicKey: `0x04${"55".repeat(64)}` as Hex
+  // The root owner's key: a passkey's, then its leanSPHINCS key.
+  publicKey: testOwnerKey(`0x04${"55".repeat(64)}`)
 }
 const signerId = getSliceWalletP256SignerId(publicKey)
 const nonce = `0x${"22".repeat(32)}` as Hex

@@ -1,5 +1,8 @@
 import { isAddressEqual } from "viem"
-import { encodeSliceWalletRecoveryFinish } from "./recoveryFinishEncoding"
+import {
+  encodeSliceWalletRecoveryFinish,
+  recoveryFinishLinkLimit
+} from "./recoveryFinishEncoding"
 import { decodeSliceWalletRecoveryFinish } from "./recoveryRequest"
 import type { SliceWalletRecoveryFinish } from "./types"
 
@@ -64,7 +67,8 @@ export const decodeSliceWalletRecoveryFinishes = (
   fragment: string
 ): readonly SliceWalletRecoveryFinish[] => {
   const text = fragment.replace(/^#/, "").trim()
-  if (text.length > 150_000) throw new Error("Recovery finish link too long.")
+  if (text.length > prefix.length + 16 * (recoveryFinishLinkLimit + 1))
+    throw new Error("Recovery finish link too long.")
   const parts = text.startsWith(prefix)
     ? text.slice(prefix.length).split(".")
     : [text]

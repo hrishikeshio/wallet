@@ -122,11 +122,11 @@ import {
   createPermit2AllowanceCallRules,
   createSliceCheckoutPolicyDescriptor,
   createSliceStoreManagementPolicyDescriptor,
-  createSliceWalletRecoveryKeyGuardians,
+  createSliceWalletRecoveryGuardians,
   encodeSliceWalletPermissionInstallCall,
   getSliceWalletChainPolicy,
   getSliceWalletExecutionKeyState,
-  getSliceWalletP256SignerId,
+  getSliceWalletOwnerId,
   getWalletPermissionId,
   predictSliceWalletKernelAccountAddress,
   type SliceWalletFrameSession,
@@ -147,7 +147,7 @@ import {
   isSliceWalletRootOwner
 } from "../../src/protocol/weightedRoot"
 import { createSliceWalletLocalRootSigner } from "../../src/rootValidator"
-import { assertTestPasskey } from "../../src/test/passkeyApproval"
+import { createTestOwner, testOwnerSigner } from "../../src/test/testOwner"
 
 const forkRpcUrl = process.env.KERNEL_PASSKEY_FORK_RPC_URL
 const forkSubmitterPrivateKey =
@@ -224,29 +224,34 @@ const createForkWalletClient = () =>
  * of Kernel's hash under the configuration the chain holds (its creation's
  * where the account has no code).
  */
+/** A root owner: a passkey and its leanSPHINCS key. */
+type ForkOwner = Awaited<ReturnType<typeof createTestOwner>>
+
 const createForkRootSigner = (
-  keyPair: { privateKey: CryptoKey; publicKeyHex: Hex },
+  keyPair: ForkOwner,
   origin = "https://id.slice.so"
 ) =>
   createSliceWalletLocalRootSigner({
     chainId: forkChain.id,
     client: createForkPublicClient(),
-    publicKey: keyPair.publicKeyHex,
-    sign: (challenge) =>
-      assertTestPasskey({ challenge, key: keyPair.privateKey, origin })
+    publicKey: keyPair.publicKey,
+    sign: testOwnerSigner(keyPair, origin)
   })
 
 const createForkAccount = async () => {
   accountSeed += 1
-  const keyPair = await generateSliceWalletP256KeyPair()
+  const keyPair = await createTestOwner()
   const recovery = await buildRecoveryPermissionInitConfig({
-    recoveryGuardians: createSliceWalletRecoveryKeyGuardians(submitter.address)
+    recoveryGuardians: createSliceWalletRecoveryGuardians({
+      keys: [{ address: submitter.address, kind: "wallet" }],
+      threshold: 1
+    })
   })
   const credential = {
     credentialIdHash: sha256(
       stringToHex(`slice-kernel-v4-fork-root-${accountSeed}`)
     ),
-    publicKey: keyPair.publicKeyHex
+    publicKey: keyPair.publicKey
   }
   const account = await createSliceWalletRegisteredKernelAccount({
     chainId: forkChain.id,
@@ -470,9 +475,10 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const predicted = await predictSliceWalletKernelAccountAddress({
       chainId: forkChain.id,
       credential,
-      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-        submitter.address
-      )
+      recoveryGuardians: createSliceWalletRecoveryGuardians({
+        keys: [{ address: submitter.address, kind: "wallet" }],
+        threshold: 1
+      })
     })
     expect(predicted).toBe(account.address)
     expect(factoryAccount).toBe(account.address)
@@ -572,15 +578,15 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     const publicClient = createForkPublicClient()
     const { account: rootAccount, credential: rootCredential } =
       await deployForkAccount()
-    const secondKey = await generateSliceWalletP256KeyPair()
+    const secondKey = await createTestOwner()
     const secondCredential = {
       credentialIdHash: sha256(
         stringToHex(`slice-kernel-v4-second-owner-${accountSeed}`)
       ),
-      publicKey: secondKey.publicKeyHex
+      publicKey: secondKey.publicKey
     }
-    const first = getSliceWalletP256SignerId(rootCredential.publicKey)
-    const second = getSliceWalletP256SignerId(secondCredential.publicKey)
+    const first = getSliceWalletOwnerId(rootCredential.publicKey)
+    const second = getSliceWalletOwnerId(secondCredential.publicKey)
     const readOwners = async () =>
       (
         await readSliceWalletRoot({
@@ -668,16 +674,17 @@ runForkTests("KernelUUPS v4 Base fork", () => {
     "cancels and executes root rotation through the recovery timelock (recovery at creation: %s)",
     async (recoveryAtCreation) => {
       const publicClient = createForkPublicClient()
-      const rootKey = await generateSliceWalletP256KeyPair()
+      const rootKey = await createTestOwner()
       const recoverySigner = privateKeyToAccount(generatePrivateKey())
-      const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
-        recoverySigner.address
-      )
+      const recoveryGuardians = createSliceWalletRecoveryGuardians({
+        keys: [{ address: recoverySigner.address, kind: "wallet" }],
+        threshold: 1
+      })
       const rootCredential = {
         credentialIdHash: sha256(
           stringToHex(`slice-kernel-v4-recovery-root-${accountSeed}`)
         ),
-        publicKey: rootKey.publicKeyHex
+        publicKey: rootKey.publicKey
       }
       const recoveryTimelock = { delaySec: 2, expirationSec: 120 }
       const recoveryInit = await buildRecoveryPermissionInitConfig({
@@ -745,12 +752,12 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       expect(recoveryAccount.recoveryPermissionId).toBe(
         recoveryInit.permissionId
       )
-      const newRootKey = await generateSliceWalletP256KeyPair()
+      const newRootKey = await createTestOwner()
       const newCredential = {
         credentialIdHash: sha256(
           stringToHex(`slice-kernel-v4-recovery-new-${accountSeed}`)
         ),
-        publicKey: newRootKey.publicKeyHex
+        publicKey: newRootKey.publicKey
       }
       const calls = buildRecoveryRotationCalls({
         credential: newCredential,
@@ -859,7 +866,7 @@ runForkTests("KernelUUPS v4 Base fork", () => {
               account: rootAccount.address,
               chainId: forkChain.id,
               client: publicClient,
-              owners: [getSliceWalletP256SignerId(newCredential.publicKey)]
+              owners: [getSliceWalletOwnerId(newCredential.publicKey)]
             })
           ).owners,
           publicKey: newCredential.publicKey
@@ -1475,16 +1482,17 @@ runForkTests("KernelUUPS v4 Base fork", () => {
       throw new Error("TokenSliced event was not emitted.")
     }
     const { slicerAddress, tokenId: slicerId } = tokenSliced.args
-    const rootKey = await generateSliceWalletP256KeyPair()
+    const rootKey = await createTestOwner()
     const credentialId = "ERITFBUWFxgZGhscHQ"
     const registeredCredential = {
       credentialIdHash: getSliceWalletCredentialIdHash(credentialId),
-      publicKey: rootKey.publicKeyHex
+      publicKey: rootKey.publicKey
     }
     const recovery = await buildRecoveryPermissionInitConfig({
-      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-        submitter.address
-      )
+      recoveryGuardians: createSliceWalletRecoveryGuardians({
+        keys: [{ address: submitter.address, kind: "wallet" }],
+        threshold: 1
+      })
     })
     const rootAccount = await createSliceWalletRegisteredKernelAccount({
       chainId: forkChain.id,
@@ -1785,10 +1793,7 @@ const isValidForkSignature = (account: Address, hash: Hex, signature: Hex) =>
  * Kernel envelope's typed-data hash) and answers with one assertion of the
  * root passkey over that hash.
  */
-const createRootCeremonyWindow = (keyPair: {
-  privateKey: CryptoKey
-  publicKeyHex: Hex
-}) => {
+const createRootCeremonyWindow = (keyPair: ForkOwner) => {
   const origin = getSliceServiceOrigin("id")
   const rootSigner = createForkRootSigner(keyPair, origin)
   const purposes: string[] = []
@@ -2042,7 +2047,7 @@ runForkTests("Kernel v4 c960b42 hardening on Slice flows", () => {
             account: rootAccount.address,
             chainId: forkChain.id,
             client: publicClient,
-            owners: [getSliceWalletP256SignerId(credential.publicKey)]
+            owners: [getSliceWalletOwnerId(credential.publicKey)]
           })
         ).owners,
         publicKey: credential.publicKey

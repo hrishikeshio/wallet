@@ -12,6 +12,7 @@ import {
   kernelEntryPoint,
   sliceWalletKernelV4Ep09R1DeploymentProfileId
 } from "../protocol/kernel"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import { getSliceWalletRecoveryNonceKey } from "../recovery"
 import { getSliceWalletRecoveryRequestOperations } from "../recoveryRequest"
 import { serializeSliceWalletReplayableUserOperation } from "../rotation/serialization"
@@ -26,7 +27,7 @@ const account = "0x1111111111111111111111111111111111111111" as const
 const temporaryCredential = {
   credentialId: "replacement-passkey",
   credentialIdHash: `0x${"44".repeat(32)}`,
-  credentialPublicKey: `0x04${"55".repeat(64)}`,
+  credentialPublicKey: testOwnerKey(`0x04${"55".repeat(64)}`),
   rootSalt: `0x${"5a".repeat(32)}`
 } as const
 /** The request the runtime journaled: one proposal for both chains. */
@@ -80,7 +81,7 @@ const session = {
   // Ethereum, where sign-ins are recorded, then Base.
   chainIds: [mainnet.id, base.id],
   credentialIdHash: `0x${"22".repeat(32)}`,
-  credentialPublicKey: `0x04${"11".repeat(64)}`,
+  credentialPublicKey: testOwnerKey(`0x04${"11".repeat(64)}`),
   idCredential: null,
   guardianAddress: "0x3333333333333333333333333333333333333333"
 } satisfies SliceWalletRecoverySession

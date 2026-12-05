@@ -40,7 +40,7 @@ import {
 } from "./protocol/policy"
 import {
   createRecoveryPermission,
-  createSliceWalletRecoveryKeyGuardians
+  createSliceWalletRecoveryGuardians
 } from "./protocol/recovery"
 import type { SliceWalletFrameSession } from "./protocol/types/frame"
 import type { SliceKernelPolicy } from "./protocol/types/kernel"
@@ -249,7 +249,10 @@ describe("permission builders never reach the wallet's contracts", () => {
   test("recovery reaches only its documented exceptions", () => {
     const recovery = createRecoveryPermission({
       chainId,
-      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(recipient)
+      recoveryGuardians: createSliceWalletRecoveryGuardians({
+        keys: [{ address: recipient, kind: "wallet" }],
+        threshold: 1
+      })
     })
     const rules = callRules(recovery.policies)
     expect(rules).toHaveLength(recoveryExceptions.length)
@@ -582,7 +585,10 @@ describe("no permission signs messages for the account", () => {
   test("recovery refuses signatures through TimelockPolicy", () => {
     const recovery = createRecoveryPermission({
       chainId,
-      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(recipient)
+      recoveryGuardians: createSliceWalletRecoveryGuardians({
+        keys: [{ address: recipient, kind: "wallet" }],
+        threshold: 1
+      })
     })
     expect(
       recovery.policies.some(({ address }) =>

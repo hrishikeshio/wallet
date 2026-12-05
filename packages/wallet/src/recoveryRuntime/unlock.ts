@@ -11,8 +11,8 @@ import { privateKeyToAccount } from "viem/accounts"
 import { loadSliceWalletAccountActivity } from "../accountActivity"
 import {
   buildRecoveryPermissionInitConfig,
-  createSliceWalletRecoveryKeyGuardians,
-  normalizeSliceWalletRecoveryGuardians,
+  createSliceWalletRecoveryGuardians,
+  type SliceWalletLeanSphincsSigner,
   type SliceWalletRecoveryGuardians
 } from "../protocol/index"
 import {
@@ -20,6 +20,7 @@ import {
   sliceWalletKernelV4Ep09R1DeploymentProfileId
 } from "../protocol/kernel"
 import { parseSliceWalletRecoveryCode } from "../recoveryCode"
+import { deriveSliceWalletRecoveryCodeKeys } from "../recoveryCodeKeys"
 import { getSliceWalletAccountCreation } from "../rotation/creation"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
@@ -52,20 +53,26 @@ const defaultAccount = (
 
 /**
  * Unlocks a recovery key in this browser. The key stays in the returned
- * closure: it is never persisted, and no request carries it.
+ * closure: it is never persisted, and no request carries it. `leanSphincs`,
+ * leanVM's signer, derives and signs with its leanSPHINCS key.
  */
 export const unlockSliceWalletRecoveryKey = async ({
   allowedChainIds,
+  leanSphincs,
   recoveryCode,
   showAll = false,
   ...runtime
 }: UnlockParameters & {
+  leanSphincs: SliceWalletLeanSphincsSigner
   recoveryCode: string
 }): Promise<SliceWalletRecoveryUnlock> => {
   const parsed = parseSliceWalletRecoveryCode(recoveryCode)
   if (!allowedChainIds.includes(parsed.chainId)) {
     throw new Error(`Recovery is not enabled for chain ${parsed.chainId}.`)
   }
+  const { privateKey } = await deriveSliceWalletRecoveryCodeKeys(
+    parsed.recoverySeed
+  )
   const accounts = await enumerateSliceWalletRecoveryCodeAccounts({
     batchFetch: runtime.connect(parsed.chainId).batchFetch,
     recoveryCode,
@@ -81,13 +88,14 @@ export const unlockSliceWalletRecoveryKey = async ({
           accountIndex: selection.accountIndex,
           allowedChainIds,
           kind: "code",
+          leanSphincs,
           recoveryCode
         }
       }),
     chainId: parsed.chainId,
     defaultAccount: opened,
     signer: "key",
-    signerAddress: privateKeyToAccount(parsed.recoveryPrivateKey).address
+    signerAddress: privateKeyToAccount(privateKey).address
   }
 }
 
@@ -128,14 +136,12 @@ export const getSliceWalletRecoveryWalletCandidates = ({
   others?: readonly Address[]
   wallet: Address
 }): SliceWalletRecoveryGuardians[] => {
-  if (others.length === 0)
-    return [createSliceWalletRecoveryKeyGuardians(wallet)]
-  const guardians = [wallet, ...others].map((address) => ({
+  const keys = [wallet, ...others].map((address) => ({
     address,
-    weight: 1
+    kind: "wallet" as const
   }))
-  return guardians.map((_guardian, index) =>
-    normalizeSliceWalletRecoveryGuardians({ guardians, threshold: index + 1 })
+  return keys.map((_key, index) =>
+    createSliceWalletRecoveryGuardians({ keys, threshold: index + 1 })
   )
 }
 

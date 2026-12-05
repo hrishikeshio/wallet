@@ -11,6 +11,8 @@ import {
   keccak256,
   numberToHex,
   serializeErc6492Signature,
+  size,
+  slice,
   stringToHex,
   toFunctionSelector,
   toHex
@@ -30,13 +32,16 @@ import {
   compressKernelErc6492BootstrapCalldata,
   decompressKernelErc6492BootstrapCalldata
 } from "./protocol/kernel/calldataCompression"
-import { compressSliceWalletP256PublicKey } from "./protocol/weightedRoot"
+import { testOwnerKey } from "./protocol/test/testOwnerKey"
 import { getSliceWalletAccountCreation } from "./rotation/creation"
 
-/** An account created at index 0 from a passkey with key coordinates 3 and 4. */
+/**
+ * An account created at index 0 from an owner whose passkey has key
+ * coordinates 3 and 4.
+ */
 const root = {
   credentialIdHash: `0x${"aa".repeat(32)}`,
-  publicKey: `0x04${"00".repeat(31)}03${"00".repeat(31)}04`
+  publicKey: testOwnerKey(`0x04${"00".repeat(31)}03${"00".repeat(31)}04`)
 } as const
 const creation = getSliceWalletAccountCreation({
   chainId: 31_337,
@@ -50,23 +55,30 @@ const erc6492Suffix = `0x${"6492".repeat(16)}` as const
 
 /**
  * A root's ERC-1271 signature, type 0x00 and a packed passkey approval
- * signed by no one: the passkey's compressed key, `r` and `s`, 37 bytes of
- * authenticator data and the client data after its challenge.
+ * signed by no one: its signer (P256KeyVerifier, then the passkey's
+ * `x ‖ y`), then its signature: `r` and `s`, 37 bytes of authenticator data
+ * and the client data after its challenge.
  */
 const rootSignature = (() => {
   const clientDataTail = stringToHex(
     ',"origin":"https://id.slice.so","crossOrigin":false}'
   )
-  return concat([
-    "0x00",
-    "0x01",
-    compressSliceWalletP256PublicKey(root.publicKey),
+  const signature = concat([
     toHex(9n, { size: 32 }),
     toHex(10n, { size: 32 }),
     numberToHex(37, { size: 2 }),
     `0x${"cc".repeat(37)}`,
-    numberToHex((clientDataTail.length - 2) / 2, { size: 2 }),
     clientDataTail
+  ])
+  return concat([
+    "0x00",
+    "0x01",
+    numberToHex(84, { size: 2 }),
+    // Hex as a signature carries it: lowercase.
+    sliceWalletKernelAddresses.p256KeyVerifier.toLowerCase() as Hex,
+    slice(root.publicKey, 1, 65),
+    numberToHex(size(signature), { size: 2 }),
+    signature
   ])
 })()
 
@@ -259,12 +271,12 @@ describe("a signature it cannot classify", () => {
   })
 
   test("is compressed otherwise than the compressor writes it", () => {
-    // The first run of 32 zero bytes after the selector, as two of 16.
+    // The first run of 31 zero bytes after the selector, as 15 and 16.
     const bytes = compressed.slice(2)
-    const at = bytes.indexOf("001f", 8)
+    const at = bytes.indexOf("001e", 8)
     expect(at % 2).toBe(0)
     const respelled =
-      `0x${bytes.slice(0, at)}000f000f${bytes.slice(at + 4)}` as Hex
+      `0x${bytes.slice(0, at)}000e000f${bytes.slice(at + 4)}` as Hex
     expect(respelled).not.toBe(compressed)
     // The contract expands both to the same call.
     expect(decompressKernelErc6492BootstrapCalldata(respelled)).toBe(
@@ -389,16 +401,20 @@ describe("the bootstrap factory's compressed calls", () => {
 })
 
 describe("the passkeys a root signature names", () => {
-  const key = `0x02${"11".repeat(32)}` as const
-  const other = `0x03${"22".repeat(32)}` as const
+  const key = `0x04${"11".repeat(64)}` as const
+  const other = `0x04${"22".repeat(64)}` as const
+  // A packed passkey approval: its signer (P256KeyVerifier, then `x ‖ y`),
+  // then `r ‖ s`, its authenticator data and its client data tail.
   const approval = (publicKey: Hex) =>
     concat([
       "0x01",
-      publicKey,
+      "0x0054",
+      sliceWalletKernelAddresses.p256KeyVerifier,
+      slice(publicKey, 1),
+      "0x0069",
       `0x${"33".repeat(64)}`,
       "0x0025",
       `0x${"44".repeat(37)}`,
-      "0x0002",
       "0x7d7d"
     ])
   // A secp256k1 approval (type 0) names no passkey.

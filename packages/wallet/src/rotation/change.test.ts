@@ -16,6 +16,7 @@ import {
   sliceWalletReplayableRotationNonceKey
 } from "../protocol/rotationNonce"
 import type { SliceWalletAccountTarget } from "../protocol/types/accountTarget"
+import type { SliceWalletRecoveryGuardians } from "../protocol/types/recovery"
 import {
   encodeSliceWalletRootOperationsSignature,
   getSliceWalletRootOperationsApprovalHash,
@@ -35,7 +36,7 @@ import {
   getSliceWalletRelayOperationGas,
   getSliceWalletRelayQuote
 } from "../relay/quote"
-import { signTestPasskeyApproval } from "../test/passkeyApproval"
+import { signTestOwnerApproval } from "../test/testOwner"
 import type {
   SliceWalletAccountChangeChain,
   SliceWalletAccountChangeProofed
@@ -61,7 +62,6 @@ import {
   account,
   type Chain,
   chainWith,
-  coordinatesOf,
   creation,
   creationCall,
   credentialOf,
@@ -212,7 +212,8 @@ describe("an account change's operations", () => {
     // Its gas from its own calls, the same on every chain: the move on the
     // rotation key (35,000), phone's addition (55,000), the markers
     // (2 × 35,000) and Kernel's batch (40,000); its approval checked
-    // without the precompile (385,000) with a proof two levels deep.
+    // without the precompile (385,000), and its leanSPHINCS key's (250,000),
+    // with a proof two levels deep.
     expect({
       callGasLimit: prepared.copy.callGasLimit,
       preVerificationGas: prepared.copy.preVerificationGas,
@@ -220,13 +221,13 @@ describe("an account change's operations", () => {
     }).toEqual({
       callGasLimit: 200_000n,
       preVerificationGas: 0n,
-      verificationGasLimit: 389_000n
+      verificationGasLimit: 639_000n
     })
   })
 
   test("sign the copy at the gas its calls take, within what the relayer's transaction executes", async () => {
     // Sixteen guardians: the most call gas a change takes.
-    const sixteen = {
+    const sixteen: SliceWalletRecoveryGuardians = {
       guardians: Array.from({ length: 16 }, (_, index) => ({
         address: pad(toHex(index + 1), { size: 20 }),
         weight: 1
@@ -272,7 +273,8 @@ describe("an account change's operations", () => {
     expect(copy.callGasLimit).toBe(
       sliceWalletRelayLimits.operation.callGasLimit
     )
-    expect(copy.verificationGasLimit).toBe(387_000n)
+    // Without the precompile, with the leanSPHINCS key's, one level deep.
+    expect(copy.verificationGasLimit).toBe(637_000n)
     expect(getSliceWalletRelayOperationBatchGas(copy)).toBeLessThanOrEqual(
       sliceWalletRelayLimits.transactionGas
     )
@@ -323,11 +325,12 @@ describe("an account change's operations", () => {
     ])
     // Kernel's batch (40,000), the key's move (35,000), phone's addition
     // (55,000), nine removals of nine owners (9 × 62,000) and the markers
-    // (2 × 35,000); its approval without the precompile, one level deep.
+    // (2 × 35,000); its approval without the precompile, with its
+    // leanSPHINCS key's, one level deep.
     expect({
       callGasLimit: prepared.copy.callGasLimit,
       verificationGasLimit: prepared.copy.verificationGasLimit
-    }).toEqual({ callGasLimit: 758_000n, verificationGasLimit: 387_000n })
+    }).toEqual({ callGasLimit: 758_000n, verificationGasLimit: 637_000n })
     expect(
       getSliceWalletRelayOperationBatchGas(prepared.copy)
     ).toBeLessThanOrEqual(sliceWalletRelayLimits.transactionGas)
@@ -653,7 +656,7 @@ describe("an account change's operations", () => {
     })
     const [signed] = signSliceWalletAccountChange({
       ...tree,
-      approval: signRootAccountChange(tree.challenge, coordinatesOf(phone)),
+      approval: signRootAccountChange(tree.hash, phone),
       operations: [own]
     })
     if (signed === undefined) throw new Error("Missing signed operation.")
@@ -683,23 +686,22 @@ describe("one approval of a change", () => {
       { chainId: null, userOperation: prepared.copy },
       ...prepared.operations
     ]
-    const { challenge, proofs, proposals, root } =
+    const { hash, proofs, proposals, root } =
       getSliceWalletAccountChangeApproval({
         installHash,
         operations
       })
-    expect(challenge).toBe(
+    expect(hash).toBe(
       getSliceWalletRootOperationsApprovalHash({
         root,
         validator: sliceWalletKernelAddresses.weightedValidator
       })
     )
     expect(proofs.map((proof) => proof.length)).toEqual([2, 2, 1])
-    const approval = await signTestPasskeyApproval({
-      challenge,
-      key: first.key,
+    const approval = await signTestOwnerApproval({
+      hash,
       origin: idOrigin,
-      publicKey: first.publicKey
+      owner: first.owner
     })
     const signed = signSliceWalletAccountChange({
       approval,
@@ -775,7 +777,7 @@ describe("one approval of a change", () => {
     // The chain model's form of the creation passkey's approval.
     const [copy, onBase, onEthereum] = signSliceWalletAccountChange({
       ...tree,
-      approval: signRootAccountChange(tree.challenge, coordinatesOf(first)),
+      approval: signRootAccountChange(tree.hash, first),
       operations
     })
     if (copy === undefined || onBase === undefined || onEthereum === undefined)
@@ -821,7 +823,7 @@ describe("one approval of a change", () => {
     })
     const [, signed] = signSliceWalletAccountChange({
       ...tree,
-      approval: signRootAccountChange(tree.challenge, coordinatesOf(first)),
+      approval: signRootAccountChange(tree.hash, first),
       operations
     })
     if (signed === undefined) throw new Error("Missing operation.")

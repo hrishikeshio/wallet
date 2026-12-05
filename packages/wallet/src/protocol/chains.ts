@@ -121,10 +121,10 @@ const canonicalContracts = {
     address: "0xaf2D796b4F8FC40d1c7B3F725904CF480E1D2e16"
   },
   weightedValidator: {
-    address: "0x7321e0445Caf693e045e03a4583d2Eff1780BebA"
+    address: "0xd1E7A1D65A66beE551fe219F8220Ae08fAb5CD2c"
   },
   weightedSigner: {
-    address: "0x09dD919844A360F59D6e3d386261C72a7f40F94E"
+    address: "0xD14ceCaE067C340E26FE689fcdeeb031D77722DC"
   },
   domainSignaturePolicy: {
     address: "0x015f01B7944C936Da3b5a6b34Cf33769C129652a"
@@ -146,17 +146,26 @@ const canonicalContracts = {
   },
   grantSignaturePolicy: {
     address: "0xa2FF6eAeBC7d9A148041d28522868D3543e9e37B"
+  },
+  p256KeyVerifier: {
+    address: "0x9081FB14d46a9502Dc06705524dA1881080eD6fb"
+  },
+  leanSphincsVerifier: {
+    address: "0x911A26244ad217f5992b6540c8171560f86c878b"
+  },
+  compositeKeyVerifier: {
+    address: "0x091B2762f4426683453372749A36559c4D90Fdf1"
   }
 } as const
 const deployments = [
   {
-    admitted: true,
+    admitted: false,
     appPermissions: {
       defaultFeeLimitWei: "5000000000000000"
     },
     authorityAdmission: {
       checkout: false,
-      generic: true,
+      generic: false,
       management: false
     },
     chain: {
@@ -193,8 +202,8 @@ const deployments = [
     },
     deploymentBlocks: {
       timelockPolicy: 26445924,
-      weightedValidator: 26474535,
-      weightedSigner: 26445926,
+      weightedValidator: null,
+      weightedSigner: null,
       scopedCallPolicy: 26445932,
       domainSignaturePolicy: 26445927,
       grantSignaturePolicy: 26445936,
@@ -209,7 +218,7 @@ const deployments = [
       maxPaymasterPostOpGasLimit: "500000",
       maxPaymasterVerificationGasLimit: "1000000",
       maxPrefundWei: "100000000000000000",
-      maxPreVerificationGas: "500000",
+      maxPreVerificationGas: "5000000",
       maxPriorityFeePerGas: "5000000000",
       maxVerificationGasLimit: "5000000"
     },
@@ -252,10 +261,8 @@ const deployments = [
       timelockPolicy:
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryHook: null,
-      weightedValidator:
-        "0xf17c8f94a63d1662141a3c312372f36fc4b4af75c93abaceb7b7e519d0f46ee9",
-      weightedSigner:
-        "0xafdf49c55800964a868845ecf0dd8be4a0b96d91fa2b6ef3a2e65d02a86d22cf",
+      weightedValidator: null,
+      weightedSigner: null,
       domainSignaturePolicy:
         "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
       spendingLimitHook:
@@ -268,17 +275,20 @@ const deployments = [
         "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
       cosignedSessionSigner: null,
       grantSignaturePolicy:
-        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+      p256KeyVerifier: null,
+      leanSphincsVerifier: null,
+      compositeKeyVerifier: null
     }
   },
   {
-    admitted: true,
+    admitted: false,
     appPermissions: {
       defaultFeeLimitWei: "1000000000000000"
     },
     authorityAdmission: {
       checkout: false,
-      generic: true,
+      generic: false,
       management: false
     },
     chain: {
@@ -315,8 +325,8 @@ const deployments = [
     },
     deploymentBlocks: {
       timelockPolicy: 159727194,
-      weightedValidator: 159899218,
-      weightedSigner: 159727196,
+      weightedValidator: null,
+      weightedSigner: null,
       scopedCallPolicy: 159727200,
       domainSignaturePolicy: 159727197,
       grantSignaturePolicy: 159727202,
@@ -331,7 +341,7 @@ const deployments = [
       maxPaymasterPostOpGasLimit: "500000",
       maxPaymasterVerificationGasLimit: "1000000",
       maxPrefundWei: "20000000000000000",
-      maxPreVerificationGas: "500000",
+      maxPreVerificationGas: "5000000",
       maxPriorityFeePerGas: "2000000000",
       maxVerificationGasLimit: "5000000"
     },
@@ -374,10 +384,8 @@ const deployments = [
       timelockPolicy:
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryHook: null,
-      weightedValidator:
-        "0x68b6444ed6fe87423ee8e17ecc7bd8ba8618508afb5f2642fd3accdd724020c4",
-      weightedSigner:
-        "0x15b43c3e84b4133a14f98e3461ef09554437945e499287b88687e69abf1d966a",
+      weightedValidator: null,
+      weightedSigner: null,
       domainSignaturePolicy:
         "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
       spendingLimitHook:
@@ -390,18 +398,21 @@ const deployments = [
         "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
       cosignedSessionSigner: null,
       grantSignaturePolicy:
-        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+      p256KeyVerifier: null,
+      leanSphincsVerifier: null,
+      compositeKeyVerifier: null
     }
   },
   {
-    admitted: true,
+    admitted: false,
     appPermissions: {
       defaultFeeLimitWei: "1000000000000000"
     },
     authorityAdmission: {
-      checkout: true,
-      generic: true,
-      management: true
+      checkout: false,
+      generic: false,
+      management: false
     },
     chain: {
       contracts: {
@@ -437,8 +448,8 @@ const deployments = [
     },
     deploymentBlocks: {
       timelockPolicy: 59314172,
-      weightedValidator: 61034297,
-      weightedSigner: 59314190,
+      weightedValidator: null,
+      weightedSigner: null,
       scopedCallPolicy: 59314228,
       domainSignaturePolicy: 59314201,
       grantSignaturePolicy: 59314256,
@@ -453,7 +464,7 @@ const deployments = [
       maxPaymasterPostOpGasLimit: "500000",
       maxPaymasterVerificationGasLimit: "1000000",
       maxPrefundWei: "20000000000000000",
-      maxPreVerificationGas: "500000",
+      maxPreVerificationGas: "5000000",
       maxPriorityFeePerGas: "2000000000",
       maxVerificationGasLimit: "5000000"
     },
@@ -497,10 +508,8 @@ const deployments = [
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryHook:
         "0x818d1d754e2505d283042c81a5b8dd7698ba12c9a957667ec53767b8163e4758",
-      weightedValidator:
-        "0x484ed46c582c8cbd9b9ceb0044addeedf256c3d359cdaab4c4ea413fed88a391",
-      weightedSigner:
-        "0x90f9f55576bb5deb50cda4c8182692459ac5f38610d5e85e7d50a4d4190f147b",
+      weightedValidator: null,
+      weightedSigner: null,
       domainSignaturePolicy:
         "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
       spendingLimitHook:
@@ -514,17 +523,20 @@ const deployments = [
       cosignedSessionSigner:
         "0xfd28a34ee0fcc1913c66ba27b4bbaf0fa9e1c825c2312f4037b516b32f62e7ed",
       grantSignaturePolicy:
-        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+      p256KeyVerifier: null,
+      leanSphincsVerifier: null,
+      compositeKeyVerifier: null
     }
   },
   {
-    admitted: true,
+    admitted: false,
     appPermissions: {
       defaultFeeLimitWei: "1000000000000000"
     },
     authorityAdmission: {
       checkout: false,
-      generic: true,
+      generic: false,
       management: false
     },
     chain: {
@@ -562,8 +574,8 @@ const deployments = [
     },
     deploymentBlocks: {
       timelockPolicy: 525487131,
-      weightedValidator: 526667657,
-      weightedSigner: 525487143,
+      weightedValidator: null,
+      weightedSigner: null,
       scopedCallPolicy: 525487151,
       domainSignaturePolicy: 525487146,
       grantSignaturePolicy: 525487156,
@@ -578,7 +590,7 @@ const deployments = [
       maxPaymasterPostOpGasLimit: "500000",
       maxPaymasterVerificationGasLimit: "1000000",
       maxPrefundWei: "20000000000000000",
-      maxPreVerificationGas: "500000",
+      maxPreVerificationGas: "5000000",
       maxPriorityFeePerGas: "2000000000",
       maxVerificationGasLimit: "5000000"
     },
@@ -621,10 +633,8 @@ const deployments = [
       timelockPolicy:
         "0x843ff5601ac0706a72d38a7ed9a3606e2c2ec98cf266ed93be45ac43a4ced16c",
       slicerRegistryHook: null,
-      weightedValidator:
-        "0x9fd681dcdd5d4c294af34c09fa3073f1d3cd4309147af0d28de5ad2e58ff5399",
-      weightedSigner:
-        "0x62d13da1012797aceafa8250352b0291dbe86976610876a5acfbe245a83b3634",
+      weightedValidator: null,
+      weightedSigner: null,
       domainSignaturePolicy:
         "0x60dc0c756698a440ae841dbfcf1ec34d8fb96816e4abda720e6597a98abc8d86",
       spendingLimitHook:
@@ -637,7 +647,10 @@ const deployments = [
         "0xcb70e32892c227a4f48e9056ffa1433f8197e1b55f80f0a6a664c9ff6c67ab93",
       cosignedSessionSigner: null,
       grantSignaturePolicy:
-        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b"
+        "0x838fb2015ba09542f4e292824720b58c77a1b4114154533a60f85ce928cd455b",
+      p256KeyVerifier: null,
+      leanSphincsVerifier: null,
+      compositeKeyVerifier: null
     }
   }
 ] as const
@@ -762,6 +775,18 @@ const buildContracts = (
       ...canonicalContracts.grantSignaturePolicy,
       runtimeCodeHash: runtimeCodeHashes.grantSignaturePolicy ?? null,
       deploymentBlock: deploymentBlocks.grantSignaturePolicy
+    },
+    p256KeyVerifier: {
+      ...canonicalContracts.p256KeyVerifier,
+      runtimeCodeHash: runtimeCodeHashes.p256KeyVerifier ?? null
+    },
+    leanSphincsVerifier: {
+      ...canonicalContracts.leanSphincsVerifier,
+      runtimeCodeHash: runtimeCodeHashes.leanSphincsVerifier ?? null
+    },
+    compositeKeyVerifier: {
+      ...canonicalContracts.compositeKeyVerifier,
+      runtimeCodeHash: runtimeCodeHashes.compositeKeyVerifier ?? null
     }
   }) satisfies SliceWalletContractDeployments
 

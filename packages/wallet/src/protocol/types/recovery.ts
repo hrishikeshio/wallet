@@ -20,10 +20,10 @@ export type SliceTimelockPolicy = SliceKernelPolicy & {
 }
 
 /**
- * One key that can recover an account, by its signer id in WeightedSigner:
- * for an Ethereum key, its address (an EOA, or an EOA delegated with
- * EIP-7702, which signs with its own key all the same). Its weight counts
- * toward the threshold.
+ * One guardian of a recovery, by its signer id in WeightedSigner: a
+ * wallet's address, or for a key the low 20 bytes of the keccak of its
+ * verifier and key (`getSliceWalletSignerId`), a composite key's among them.
+ * Its weight counts toward the threshold.
  */
 export type SliceWalletRecoveryGuardian = {
   address: Address
@@ -32,14 +32,26 @@ export type SliceWalletRecoveryGuardian = {
 
 /**
  * Who can recover an account: any guardians whose weights together reach
- * the threshold. A recovery key created in the browser is a single guardian
- * of weight 1 with threshold 1. Canonical when the guardians are in
- * ascending address order.
+ * the threshold. A recovery code alone is a single guardian of weight 1
+ * with threshold 1. Canonical when the guardians are in ascending id order.
  */
 export type SliceWalletRecoveryGuardians = {
   guardians: readonly SliceWalletRecoveryGuardian[]
   threshold: number
 }
+
+/**
+ * A guardian Slice ID sets up, by its keys, each one guardian
+ * (`getSliceWalletRecoveryGuardianId`): a recovery code (its secp256k1
+ * key's address and its leanSPHINCS public key, both signing as one
+ * composite key), a passkey (its 97-byte key, the passkey's then the
+ * leanSPHINCS key from its PRF, both signing as an owner's do), or a wallet
+ * (its address).
+ */
+export type SliceWalletRecoveryGuardianKey =
+  | { address: Address; kind: "recovery-code"; leanSphincs: Hex }
+  | { kind: "passkey"; publicKey: Hex }
+  | { address: Address; kind: "wallet" }
 
 /**
  * Where one generation of a recovery configuration stands for an account on
@@ -53,11 +65,13 @@ export type SliceWalletRecoveryGeneration = {
 }
 
 /**
- * A guardian's approval, checked against the guardian it should come from.
- * Approvals sign a recovery's `Proposal`; the finalizer signs its
- * `WeightedUserOperation`. The approval is in WeightedSigner's packed form,
- * its key type first (`encodeSliceWalletSecp256k1Approval` for an Ethereum
- * key's signature), so a key of another type is carried the same way.
+ * A guardian's approval, checked against the guardian it should come from
+ * (its signer id). Approvals sign a recovery's `Proposal`; the finalizer
+ * signs its `WeightedUserOperation`. The approval is in WeightedSigner's
+ * packed form, its kind first: a wallet's signature
+ * (`encodeSliceWalletSecp256k1Approval`) or a key's, with its verifier and
+ * key (`encodeSliceWalletKeyApproval`), a composite key's composite
+ * signature among them.
  */
 export type SliceWalletRecoveryGuardianSignature = {
   approval: Hex

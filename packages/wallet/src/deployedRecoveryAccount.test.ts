@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { createPublicClient, custom } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
-import { createSliceWalletRecoveryKeyGuardians } from "./protocol/index"
+import { createSliceWalletRecoveryGuardians } from "./protocol/index"
 import {
   buildRecoveryUserOperation,
   createDeployedRecoveryPermissionAccount
@@ -27,9 +27,15 @@ describe("deployed recovery permission account", () => {
       chainId: base.id,
       client,
       guardian: privateKeyToAccount(recoveryPrivateKey),
-      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-        privateKeyToAccount(recoveryPrivateKey).address
-      )
+      recoveryGuardians: createSliceWalletRecoveryGuardians({
+        keys: [
+          {
+            address: privateKeyToAccount(recoveryPrivateKey).address,
+            kind: "wallet"
+          }
+        ],
+        threshold: 1
+      })
     })
 
     expect(account.address).toBe("0x1111111111111111111111111111111111111111")

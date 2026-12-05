@@ -411,11 +411,12 @@ const hashOf = ({ chainId, userOperation }: SliceWalletAccountChangeProofed) =>
       })
 
 /**
- * What one approval of an account change signs: the Merkle root of every
- * one of its operations' final hashes under the root's `installHash`
+ * What one approval of an account change approves: the Merkle root of
+ * every one of its operations' final hashes under the root's `installHash`
  * (`getSliceWalletRootOperationApprovalHash`, the copy's without a chain),
- * as `WeightedUserOperations(root)` (`challenge`), and each operation's
- * proof, in the order given, with each one's proposal hash
+ * as `WeightedUserOperations(root)` (`hash`, of which the signer's keys sign
+ * its composite digest, `getSliceWalletCompositeKeyDigest`), and each
+ * operation's proof, in the order given, with each one's proposal hash
  * (`getSliceWalletRootProposalHash`): the proposals' root its one approval
  * names. The operations are final: every field their hash covers is set,
  * a paymaster's included. One leaf is its own root.
@@ -440,7 +441,7 @@ export const getSliceWalletAccountChangeApproval = ({
   )
   const { proofs, root } = getSliceWalletRootOperationsTree(leaves)
   return {
-    challenge: getSliceWalletRootOperationsApprovalHash({ root, validator }),
+    hash: getSliceWalletRootOperationsApprovalHash({ root, validator }),
     proofs,
     proposals: operations.map(({ chainId, userOperation }) =>
       getSliceWalletRootProposalHash({
@@ -461,7 +462,7 @@ export const getSliceWalletAccountChangeApproval = ({
  * proposal hash as the proposals' root
  * (`encodeSliceWalletRootOperationsSignature`), in the order
  * `getSliceWalletAccountChangeApproval` was given them. The approval is the
- * signer's packed passkey approval of its `challenge`.
+ * signer's (`encodeSliceWalletRootApproval`) of its `hash`.
  */
 export const signSliceWalletAccountChange = <
   const Operation extends SliceWalletAccountChangeProofed

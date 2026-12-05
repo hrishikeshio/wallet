@@ -5,6 +5,7 @@ import {
   getWalletPermissionId,
   serializeWalletPolicyDescriptor
 } from "../protocol/index"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import { parseSliceWalletGrantPermissions } from "./protocol"
 import {
   readStoredSliceWalletAccount,
@@ -49,6 +50,8 @@ const account = "0x0000000000000000000000000000000000000001" as Address
 const target = "0x0000000000000000000000000000000000000002" as Address
 const publicKey = `0x04${"11".repeat(64)}` as Hex
 const replacementPublicKey = `0x04${"22".repeat(64)}` as Hex
+/** The account owner's key: a passkey's, then its leanSPHINCS key. */
+const ownerKey = testOwnerKey(publicKey)
 const createGrant = (sessionPublicKey = publicKey) => {
   const policy = {
     account,
@@ -112,7 +115,7 @@ describe("portable wallet provider storage", () => {
       credentialIdHash: `0x${"33".repeat(32)}`,
       factoryVersion: "slice-kernel-v4-ep09-r1",
       name: "Work",
-      publicKey,
+      publicKey: ownerKey,
       recoveryGuardians: null,
       recoveryPermissionId: null,
       registrationKind: "initial"
@@ -146,7 +149,7 @@ describe("portable wallet provider storage", () => {
         credentialIdHash: `0x${"33".repeat(32)}`,
         factoryVersion: "4.0",
         name: null,
-        publicKey,
+        publicKey: ownerKey,
         recoveryGuardians: null,
         recoveryPermissionId: null,
         registrationKind: "initial"

@@ -6,7 +6,6 @@ import {
   decodeFunctionData,
   encodeAbiParameters,
   encodeFunctionData,
-  getAddress,
   hexToBigInt,
   size,
   slice,
@@ -27,7 +26,7 @@ import {
   toSliceTimelockPolicy
 } from "./protocol/index"
 import { kernelValidatorLifecycleAbi } from "./protocol/kernel"
-import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import { getSliceWalletOwnerId } from "./protocol/ownerKey"
 import {
   encodeSliceWalletRootInstallData,
   readSliceWalletRootInstallData
@@ -44,8 +43,9 @@ const account = "0x1111111111111111111111111111111111111111"
 const credential = {
   credentialIdHash:
     "0x0102030400000000000000000000000000000000000000000000000000000000",
+  // An owner's key: a passkey's, then a leanSPHINCS key.
   publicKey:
-    "0x04000000000000000000000000000000000000000000000000000000000000007b00000000000000000000000000000000000000000000000000000000000001c8"
+    "0x04000000000000000000000000000000000000000000000000000000000000007b00000000000000000000000000000000000000000000000000000000000001c84444444444444444444444444444444444444444444444444444444444444444"
 } as const
 const executeAbi = [
   {
@@ -206,8 +206,9 @@ describe("Kernel v4 recovery calldata", () => {
     })
     expect(uninstall.functionName).toBe("onUninstall")
     expect(install.functionName).toBe("onInstall")
-    // The recovered passkey is the root's one owner, at weight 1 and
-    // threshold 1, under the recovery's salt.
+    // The recovered owner is the root's one owner, the composite key of its
+    // passkey and its leanSPHINCS key, at weight 1 and threshold 1, under
+    // the recovery's salt.
     expect(install.args[0]).toBe(
       encodeSliceWalletRootInstallData({ owners: [credential], salt })
     )
@@ -216,7 +217,7 @@ describe("Kernel v4 recovery calldata", () => {
         ? readSliceWalletRootInstallData(install.args[0])
         : null
     ).toEqual({
-      owners: [getAddress(getSliceWalletP256SignerId(credential.publicKey))],
+      owners: [getSliceWalletOwnerId(credential.publicKey)],
       salt
     })
     // The creation's data is the same passkey under the zero salt.

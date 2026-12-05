@@ -5,6 +5,7 @@ import {
   getKernelPermissionNonceKey,
   sliceWalletKernelV4Ep09R1DeploymentProfileId
 } from "../protocol/kernel"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import { getSliceWalletRecoveryNonceKey } from "../recovery"
 import { getSliceWalletRecoveryRequestOperations } from "../recoveryRequest"
 import { serializeSliceWalletReplayableUserOperation } from "../rotation/serialization"
@@ -23,7 +24,7 @@ import {
 } from "./session"
 
 const credentialIdHash = `0x${"11".repeat(32)}` as const
-const credentialPublicKey = `0x04${"22".repeat(64)}` as const
+const credentialPublicKey = testOwnerKey(`0x04${"22".repeat(64)}`)
 const guardianAddress = "0x2222222222222222222222222222222222222222" as const
 const account = "0x1111111111111111111111111111111111111111" as const
 const permissionId = "0x12345678" as const
@@ -56,7 +57,7 @@ const createStorage = (initial?: string) => {
 const temporaryCredential = {
   credentialId: "temporary-recovery-credential",
   credentialIdHash: `0x${"44".repeat(32)}`,
-  credentialPublicKey: `0x04${"55".repeat(64)}`,
+  credentialPublicKey: testOwnerKey(`0x04${"55".repeat(64)}`),
   rootSalt: `0x${"5a".repeat(32)}`
 } as const
 
@@ -143,7 +144,7 @@ describe("recovery session checkpoints", () => {
       saveSliceWalletRecoverySession(storage, session)
       expect(
         storage.getItem(sliceWalletRecoverySessionStorageKey)
-      ).not.toContain("recoveryPrivateKey")
+      ).not.toContain("recoverySeed")
       expect(
         loadSliceWalletRecoverySession({
           account,
@@ -306,7 +307,7 @@ describe("recovery session checkpoints", () => {
         createRequest(
           {
             credentialIdHash: `0x${"66".repeat(32)}`,
-            publicKey: `0x04${"77".repeat(64)}`,
+            publicKey: testOwnerKey(`0x04${"77".repeat(64)}`),
             salt: temporaryCredential.rootSalt
           },
           { chainIds: [8453] }
@@ -477,7 +478,7 @@ describe("recovery session checkpoints", () => {
     })
     const replacement = {
       credentialIdHash: `0x${"77".repeat(32)}`,
-      publicKey: `0x04${"88".repeat(64)}`,
+      publicKey: testOwnerKey(`0x04${"88".repeat(64)}`),
       salt: `0x${"6b".repeat(32)}`
     } as const
     const replaced = checkpointSliceWalletRecoveryRequest({

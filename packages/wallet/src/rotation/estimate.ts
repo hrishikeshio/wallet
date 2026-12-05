@@ -57,6 +57,11 @@ export const sliceWalletAccountChangeGas = {
      * recovery method it is created with, if any (the call budgets above).
      */
     deployment: 400_000n,
+    /**
+     * An owner's leanSPHINCS signature, besides its passkey's: about 140,000
+     * measured with LeanSphincsVerifier, its 7,740 bytes copied twice.
+     */
+    leanSphincs: 250_000n,
     perProofLevel: 2_000n,
     precompile: 170_000n,
     solidity: 385_000n
@@ -163,6 +168,30 @@ export const getSliceWalletAccountCreationGas = (guardians: number) =>
       budget.recoveryInstallPerGuardian * BigInt(guardians - 1))
 
 /**
+ * The verification gas of an owner's approval of any other operation,
+ * creating the account with `creation` where it deploys it. It is fixed, not
+ * estimated: an estimate's approval is wrong, and a wrong one is refused
+ * before its checks are done (`getSliceWalletRootDummySignature`).
+ */
+export const getSliceWalletRootVerificationGas = ({
+  chainId,
+  creation
+}: {
+  chainId: number
+  creation: readonly { module: Hex; moduleData: Hex }[] | null
+}) => {
+  const { deployment, leanSphincs, precompile, solidity } =
+    sliceWalletAccountChangeGas.verificationGasLimit
+  return (
+    leanSphincs +
+    (isSliceWalletRip7212Available(chainId) ? precompile : solidity) +
+    (creation === null
+      ? 0n
+      : deployment + (recoveryInstallGasOf(creation) ?? 0n))
+  )
+}
+
+/**
  * An account change's gas limits on `chainId`, for its `calls` and the
  * number of owners the root holds there before it (`owners`), the levels of
  * its signature's proof (`proofLevels`, 0 for an approval of the operation
@@ -209,7 +238,7 @@ export const getSliceWalletAccountChangeGas = ({
     (total, call) => total + callGasOf(call, owners),
     budget.batch
   )
-  const { perProofLevel, precompile, solidity } =
+  const { leanSphincs, perProofLevel, precompile, solidity } =
     sliceWalletAccountChangeGas.verificationGasLimit
   const creation =
     deploys === undefined
@@ -220,6 +249,7 @@ export const getSliceWalletAccountChangeGas = ({
       ? precompile
       : solidity) +
     perProofLevel * BigInt(proofLevels) +
+    leanSphincs +
     creation
   // A creation with the most guardians measures under the relay's cap
   // (`AccountChangeGas.t.sol`), which the budgets' sum passes.

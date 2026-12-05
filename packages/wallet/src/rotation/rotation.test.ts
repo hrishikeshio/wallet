@@ -38,7 +38,7 @@ const creation = getSliceWalletAccountCreation({
   chainId: 8453,
   credential: {
     credentialIdHash: pad("0x01", { size: 32 }),
-    publicKey: `0x04${"11".repeat(64)}`
+    publicKey: `0x04${"11".repeat(96)}`
   },
   index: 0n
 })
@@ -179,7 +179,7 @@ describe("a payer's key", () => {
       chainId: 8453,
       credential: {
         credentialIdHash: pad("0x02", { size: 32 }),
-        publicKey: `0x04${"22".repeat(64)}`
+        publicKey: `0x04${"22".repeat(96)}`
       },
       index: 0n
     })

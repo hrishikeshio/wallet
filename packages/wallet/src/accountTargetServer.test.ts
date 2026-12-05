@@ -5,11 +5,12 @@ import {
   getKernelChainAgnosticUserOperationHash,
   kernelEntryPoint
 } from "./protocol/kernel"
-import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import { getSliceWalletOwnerId } from "./protocol/ownerKey"
 import {
   sliceWalletChainRotationNonceKey,
   sliceWalletReplayableRotationNonceKey
 } from "./protocol/rotationNonce"
+import { testOwnerKey } from "./protocol/test/testOwnerKey"
 import {
   getSliceWalletRootInstallHash,
   getSliceWalletRootOperationApprovalHash,
@@ -19,7 +20,6 @@ import {
 import {
   buildSliceWalletAccountTargetCalls,
   encodeKernelCalls,
-  generateSliceWalletP256KeyPair,
   getSliceWalletAccountTargetKey,
   getSliceWalletAccountTargetMarkers,
   getSliceWalletAccountTargetScope,
@@ -37,22 +37,25 @@ import {
   serializeSliceWalletAccountTargetProof,
   sliceWalletAccountTargetVersionKey
 } from "./server"
-import { signTestPasskeyApproval } from "./test/passkeyApproval"
+import { createTestOwner, signTestOwnerApproval } from "./test/testOwner"
 
 const idOrigin = "https://id.slice.so"
 const chainId = 8453
 const account = "0x2222222222222222222222222222222222222222" as const
 type Credential = { credentialIdHash: Hex; publicKey: Hex }
 
-const ownerKey = await generateSliceWalletP256KeyPair()
+const ownerKeys = await createTestOwner("owner")
 const owner = {
   credentialIdHash: `0x${"a1".repeat(32)}`,
-  publicKey: ownerKey.publicKeyHex
+  publicKey: ownerKeys.publicKey
 } as const
-/** A passkey the target removes. Its key signs nothing here. */
+/** An owner the target removes. Its keys sign nothing here. */
 const tablet = {
   credentialIdHash: `0x${"d2".repeat(32)}`,
-  publicKey: `0x04${"00".repeat(31)}05${"00".repeat(31)}06`
+  publicKey: testOwnerKey(
+    `0x04${"00".repeat(31)}05${"00".repeat(31)}06`,
+    "tablet"
+  )
 } as const
 const target = parseSliceWalletAccountTarget({
   account,
@@ -85,7 +88,9 @@ const stateOf = ({
   version?: bigint
 } = {}): SliceWalletAccountState => {
   const held = new Set(
-    owners.map(({ publicKey }) => getSliceWalletP256SignerId(publicKey))
+    owners.map(({ publicKey }) =>
+      getSliceWalletOwnerId(publicKey).toLowerCase()
+    )
   )
   return {
     chainId,
@@ -149,8 +154,8 @@ const signed: SliceWalletAccountTargetProof = {
   signer: { ...owner, installHash },
   userOperation: {
     ...unsigned,
-    signature: await signTestPasskeyApproval({
-      challenge: getSliceWalletRootOperationApprovalHash({
+    signature: await signTestOwnerApproval({
+      hash: getSliceWalletRootOperationApprovalHash({
         chainId,
         installHash,
         replayable: true,
@@ -160,9 +165,8 @@ const signed: SliceWalletAccountTargetProof = {
         }),
         validator: sliceWalletKernelAddresses.weightedValidator
       }),
-      key: ownerKey.privateKey,
       origin: idOrigin,
-      publicKey: owner.publicKey
+      owner: ownerKeys
     })
   }
 }

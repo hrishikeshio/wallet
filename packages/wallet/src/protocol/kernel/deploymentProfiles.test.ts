@@ -41,6 +41,41 @@ describe("Slice Wallet deployment profiles", () => {
     ).toThrow("Unknown Slice Wallet deployment profile")
   })
 
+  test("names, until it is released, the addresses the manifest records", () => {
+    const { addresses } = resolveSliceWalletDeploymentProfile(
+      sliceWalletCurrentDeploymentProfileId
+    )
+    const { contracts } = resolveSliceWalletDeployment({
+      chainId: 8453
+    }).manifest
+    expect(addresses).toEqual({
+      compositeKeyVerifier: contracts.compositeKeyVerifier.address,
+      factory: contracts.kernelFactory.address,
+      implementation: contracts.kernelImplementation.address,
+      leanSphincsVerifier: contracts.leanSphincsVerifier.address,
+      p256KeyVerifier: contracts.p256KeyVerifier.address,
+      rootValidator: contracts.weightedValidator.address,
+      scopedCallPolicy: contracts.scopedCallPolicy.address,
+      timelockPolicy: contracts.timelockPolicy.address,
+      weightedSigner: contracts.weightedSigner.address
+    })
+    expect(Object.isFrozen(addresses)).toBe(true)
+  })
+
+  // Every account of a released profile depends on its addresses: none may
+  // change, and code that acts for an existing account must read its root,
+  // verifiers and recovery modules from its own profile before a second
+  // profile with other addresses is added (plans/slice-id/
+  // plan_P1_slice-id-post-quantum.md, "Accounts outlive deployments").
+  test("keeps one set of addresses until accounts resolve their own", () => {
+    const sets = new Set(
+      sliceWalletDeploymentProfiles.map(({ addresses }) =>
+        JSON.stringify(addresses)
+      )
+    )
+    expect(sets.size).toBe(1)
+  })
+
   test("freezes r1 and resolves its chain facts through the manifest", () => {
     const profile = sliceWalletDeploymentProfiles[0]
     expect(sliceWalletCurrentDeploymentProfileId).toBe(profile.id)

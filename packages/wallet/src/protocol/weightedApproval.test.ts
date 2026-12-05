@@ -1,13 +1,16 @@
 import { describe, expect, it } from "bun:test"
 import { concat, type Hex, keccak256, size, slice, stringToHex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
+import { sliceWalletKernelAddresses } from "./constants"
+import { testOwnerKey } from "./test/testOwnerKey"
 import {
+  encodeSliceWalletKeyApproval,
   encodeSliceWalletSecp256k1Approval,
   getSliceWalletWeightedOperationTypedData,
   getSliceWalletWeightedProposalTypedData,
   splitSliceWalletWeightedApprovals
 } from "./weightedApproval"
-import { encodeSliceWalletPasskeyApproval } from "./weightedRoot"
+import { encodeSliceWalletRootApproval } from "./weightedRoot"
 
 const challenge = keccak256(stringToHex("approval"))
 const toBase64Url = (hex: Hex) =>
@@ -19,20 +22,30 @@ describe("weighted approvals", () => {
     const secp256k1 = encodeSliceWalletSecp256k1Approval(
       await key.sign({ hash: challenge })
     )
-    const p256 = concat([
-      "0x02",
-      `0x02${"22".repeat(32)}`,
-      `0x${"33".repeat(64)}`
-    ])
-    const passkey = encodeSliceWalletPasskeyApproval({
-      authenticatorData: `0x${"44".repeat(37)}`,
-      challenge,
-      clientDataJSON: `{"type":"webauthn.get","challenge":"${toBase64Url(challenge)}","origin":"https://id.slice.so"}`,
-      publicKey: `0x04${"55".repeat(32)}${"66".repeat(32)}`,
-      r: 1n,
-      s: 1n
+    // A browser's P-256 key: a key's approval (kind 1) under the P-256
+    // verifier, its raw 64-byte signature.
+    const p256 = encodeSliceWalletKeyApproval({
+      signature: `0x${"33".repeat(64)}`,
+      signer: concat([
+        sliceWalletKernelAddresses.p256KeyVerifier,
+        `0x${"22".repeat(64)}`
+      ])
     })
-    expect([size(secp256k1), size(p256)]).toEqual([66, 98])
+    // An owner's: its composite key's, both of its keys' signatures.
+    const passkey = encodeSliceWalletRootApproval({
+      assertion: {
+        authenticatorData: `0x${"44".repeat(37)}`,
+        clientDataJSON: `{"type":"webauthn.get","challenge":"${toBase64Url(challenge)}","origin":"https://id.slice.so"}`,
+        r: 1n,
+        s: 1n
+      },
+      challenge,
+      leanSphincsSignature: `0x${"77".repeat(7_740)}`,
+      publicKey: testOwnerKey(`0x04${"55".repeat(32)}${"66".repeat(32)}`)
+    })
+    // A wallet's 66 bytes; a key's: kind, signer length, the verifier and
+    // `x ‖ y`, signature length, `r ‖ s`.
+    expect([size(secp256k1), size(p256)]).toEqual([66, 1 + 2 + 84 + 2 + 64])
     expect(
       splitSliceWalletWeightedApprovals(concat([passkey, secp256k1, p256]))
     ).toEqual([passkey, secp256k1, p256])
@@ -50,7 +63,7 @@ describe("weighted approvals", () => {
   })
 
   it("leaves the chain out of a replayable operation's approvals and needs it otherwise", () => {
-    const module = "0x09dD919844A360F59D6e3d386261C72a7f40F94E"
+    const module = "0xD14ceCaE067C340E26FE689fcdeeb031D77722DC"
     const operation = {
       callData: "0x" as const,
       nonce: 1n,

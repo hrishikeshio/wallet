@@ -31,6 +31,7 @@ import {
   verifySliceWalletP256
 } from "../protocol/index"
 import { getKernelPermissionNonceKey } from "../protocol/kernel"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import type { SliceWalletFrameSession } from "../protocol/types/frame"
 import type { WalletPolicyDescriptor } from "../protocol/types/policy"
 import { signSliceWalletScopedUserOperation } from "../scopedSigning"
@@ -381,7 +382,8 @@ describe("transport-neutral scoped signing", () => {
       }),
       credential: {
         credentialIdHash: `0x${"88".repeat(32)}`,
-        publicKey: key.publicKeyHex
+        // The root owner's key: a passkey's, then its leanSPHINCS key.
+        publicKey: testOwnerKey(key.publicKeyHex)
       },
       // Lazily enabled: the undeployed account's install nonce is still 0.
       enableNonce: 0n,

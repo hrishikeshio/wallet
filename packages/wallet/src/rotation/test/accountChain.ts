@@ -52,7 +52,7 @@ import {
   kernelValidatorLifecycleAbi,
   splitKernelNonce
 } from "../../protocol/kernel"
-import { getSliceWalletP256SignerId } from "../../protocol/p256Server"
+import { getSliceWalletOwnerId } from "../../protocol/ownerKey"
 import type { SliceWalletAccountTargetUserOperation } from "../../protocol/types/accountTarget"
 import {
   getSliceWalletRootOperationsApprovalHash,
@@ -125,14 +125,16 @@ export const signAccountChange = (hash: Hex, key: Pick<Key, "x">) =>
 
 /**
  * A root owner's approval in these tests of the hash WeightedValidator
- * checks: the passkey's signature and its key, which the model checks is an
- * owner the root holds.
+ * checks: the passkey's signature and the owner's key (its passkey's, then
+ * its leanSPHINCS key), which the model checks is an owner the root holds.
  */
-export const signRootAccountChange = (hash: Hex, key: Key) =>
+export const signRootAccountChange = (
+  hash: Hex,
+  { publicKey }: { publicKey: Hex }
+) =>
   concat([
-    signAccountChange(hash, key),
-    toHex(key.x, { size: 32 }),
-    toHex(key.y, { size: 32 })
+    signAccountChange(hash, { x: BigInt(slice(publicKey, 1, 33)) }),
+    publicKey
   ])
 
 /** The guardians' signature of a recovery permission's operation. */
@@ -559,19 +561,14 @@ const createAccountModel = (account: Address, chainId: number) => {
    * of `hash` is an owner's.
    */
   const ownersApproval = (hash: Hex, approval: Hex) => {
-    if (size(approval) !== 96 || rootRecord === null) return false
-    const key = {
-      x: BigInt(slice(approval, 32, 64)),
-      y: BigInt(slice(approval, 64, 96))
-    }
-    const id = getSliceWalletP256SignerId(
-      concat(["0x04", slice(approval, 32, 64), slice(approval, 64, 96)])
-    ).toLowerCase()
+    if (size(approval) !== 129 || rootRecord === null) return false
+    const publicKey = slice(approval, 32)
+    const id = getSliceWalletOwnerId(publicKey).toLowerCase()
     return (
       rootRecord.owners.some(
         (entry) =>
           entry.owner === id && entry.weight >= (rootRecord?.threshold ?? 1)
-      ) && approval === signRootAccountChange(hash, key)
+      ) && approval === signRootAccountChange(hash, { publicKey })
     )
   }
 

@@ -45,6 +45,7 @@ import {
   toWalletPermissionHook,
   toWalletPermissionPolicies
 } from "../../policy"
+import { testOwnerKey } from "../../test/testOwnerKey"
 import type {
   SliceCallsBatchClassified,
   SliceSmartAccountCall
@@ -393,11 +394,12 @@ describe("classifySliceSmartAccountCall", () => {
   })
 
   it("admits only the existing root lifecycle targets and restrictions", () => {
-    // A root install is one or more passkey owners, under any salt.
+    // A root install is one or more owners (a passkey and its leanSPHINCS
+    // key, one composite key each), under any salt.
     const rootData = encodeSliceWalletRootInstallData({
       owners: [
-        { publicKey: `0x04${"22".repeat(64)}` },
-        { publicKey: `0x04${"23".repeat(64)}` }
+        { publicKey: testOwnerKey(`0x04${"22".repeat(64)}`, "first") },
+        { publicKey: testOwnerKey(`0x04${"23".repeat(64)}`, "second") }
       ],
       salt: `0x${"5a".repeat(32)}`
     })

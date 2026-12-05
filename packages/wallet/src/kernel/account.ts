@@ -219,6 +219,18 @@ export const createKernelV4Account = async ({
   const account: SliceKernelAccount = await toSmartAccount({
     client,
     decodeCalls: async (data) => decodeKernelCalls(data),
+    ...(permission !== undefined ||
+    rootValidator.getVerificationGas === undefined
+      ? {}
+      : {
+          userOperation: {
+            estimateGas: async ({ factory }) => ({
+              verificationGasLimit: rootValidator.getVerificationGas?.(
+                factory == null ? null : packages
+              )
+            })
+          }
+        }),
     encodeCalls: async (calls) =>
       permission?.hook === undefined
         ? encodeKernelCalls(calls)

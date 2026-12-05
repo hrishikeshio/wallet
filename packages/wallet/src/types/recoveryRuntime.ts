@@ -11,13 +11,15 @@ import type {
 import type { UserOperation } from "viem/account-abstraction"
 import type {
   SliceKernelInstall,
+  SliceWalletLeanSphincsSigner,
   SliceWalletRecoveryGuardians
 } from "../protocol/index"
 import type {
   SliceWalletAccountActivity,
   SliceWalletAccountActivityBatchRequest,
   SliceWalletAccountActivityBatchResponse,
-  SliceWalletActivityTokenDescriptor
+  SliceWalletActivityTokenDescriptor,
+  SliceWalletOwnerSigner
 } from "./account"
 import type { SliceWalletCeremonyMode } from "./ceremony"
 import type { SliceWalletCeremonyBroker } from "./pendingCeremony"
@@ -116,22 +118,22 @@ export type SliceWalletRecoverySession = {
   /**
    * The passkey the accounts were created with: what names a recovery
    * key's session, which recovers every account of that passkey. Absent,
-   * with its key, for a wallet's, which recovers the one account it was
-   * given and is named by it.
+   * with its key, for a wallet's or a passkey guardian's, which recovers the
+   * one account it was given and is named by it.
    */
   credentialIdHash?: Hex
   credentialPublicKey?: Hex
-  /** The guardian that signs: the recovery key's address, or the wallet's. */
+  /** The guardian that signs: its id, the recovery key's, the wallet's or the passkey's. */
   guardianAddress: Address
   idCredential: SliceWalletRecoverySessionCredential | null
   /**
-   * The guardians a wallet's recovery runs with, the wallet among them: a
-   * later visit opens it with the same ones. Absent for a recovery key,
-   * which is its own only guardian.
+   * The guardians a wallet's or a passkey guardian's recovery runs with, it
+   * among them: a later visit opens it with the same ones. Absent for a
+   * recovery key, which carries its account's.
    */
   recoveryGuardians?: SliceWalletRecoveryGuardians
-  /** A wallet signs this recovery; absent for a recovery key. */
-  signer?: "wallet"
+  /** A wallet or a passkey guardian signs this recovery; absent for a recovery key. */
+  signer?: "passkey" | "wallet"
 }
 
 /**
@@ -375,14 +377,14 @@ export type SliceWalletRecoveryRuntimeStatus = SliceWalletRecoveryTiming & {
   config: Pick<SliceWalletRecoveryConfig, "delaySec" | "initialized">
   /** The chains the recovery doesn't run on, each with its reason. */
   leftOut: readonly SliceWalletRecoveryLeftOutChain[]
-  /** The guardian that signs: the recovery key's address, or the wallet's. */
+  /** The guardian that signs: its id, the recovery key's, the wallet's or the passkey's. */
   guardianAddress: Address
   /** Who pays every transaction: the recovery key, or the host's key. */
   payerAddress: Address
   pending: SliceWalletPendingRecovery | null
   recoveredRoot: SliceWalletRecoveredRoot | null
-  /** Who signs: the recovery key, or the user's wallet. */
-  signer: "key" | "wallet"
+  /** Who signs: the recovery key, the user's wallet or a guardian's passkey. */
+  signer: "key" | "passkey" | "wallet"
 }
 
 export type SliceWalletRecoveryWaitProgress = {
@@ -456,6 +458,8 @@ export type SliceWalletRecoveryRuntimeSource =
       accountIndex?: number
       allowedChainIds: readonly number[]
       kind: "code"
+      /** leanVM's signer, for the recovery key's leanSPHINCS key. */
+      leanSphincs: SliceWalletLeanSphincsSigner
       recoveryCode: string
     }
   | {
@@ -482,6 +486,27 @@ export type SliceWalletRecoveryRuntimeSource =
       /** The wallet's EIP-1193 provider: it signs as a guardian. */
       provider: EIP1193Provider
       signerAddress: Address
+    }
+  | {
+      /** The account to recover, given as a wallet's is. */
+      account: Address
+      allowedChainIds: readonly number[]
+      /** How the account was created, when known, as a wallet's. */
+      creation?: SliceWalletRecoveryAccountCreation
+      /** Slice ID's origin, where the guardian's passkey signs. */
+      idOrigin: string
+      kind: "passkey"
+      /** Pays every transaction, as a wallet's payer. The passkey only signs. */
+      payer: LocalAccount
+      /**
+       * The guardian's key: its passkey's, then the leanSPHINCS key its PRF
+       * gives under `sliceWalletRecoveryGuardianPrfInput`.
+       */
+      publicKey: Hex
+      /** The account's guardians; the passkey alone when omitted. */
+      recoveryGuardians?: SliceWalletRecoveryGuardians
+      /** One prompt of the guardian's passkey, its PRF asked for under the guardian's input. */
+      sign: SliceWalletOwnerSigner
     }
 
 /**
@@ -513,8 +538,10 @@ export type SliceWalletRecoveryApprovalRequest = {
 /**
  * Collects the other guardians' approvals and assembles each operation's
  * signer signature (`attachSliceWalletRecoverySignature` completes it).
- * `finalize` is the requester's own signer, called last. Without
- * `creation`, only the execution needs signing (its proposal is recorded).
+ * `finalize` is the requester's own signer, called last: it answers its
+ * approval of a `WeightedUserOperation` in WeightedSigner's packed form.
+ * Without `creation`, only the execution needs signing (its proposal is
+ * recorded).
  */
 export type SliceWalletRecoveryApprove = (input: {
   finalize: (typedData: TypedDataDefinition) => Promise<Hex>
@@ -537,8 +564,11 @@ export type CreateSliceWalletRecoveryRuntimeParameters = {
     accountIndex: number
   }) => Promise<SliceWalletRecoveryReplacementCredential>
   handoff?: SliceWalletRecoveryHandoff
-  /** The relying party the replacement passkey was created for. */
-  rpId: string
+  /**
+   * The replacement owner's approval, by both of its keys, in one prompt of
+   * the passkey `credentialId`.
+   */
+  signOwner: (credentialId: string) => SliceWalletOwnerSigner
   source: SliceWalletRecoveryRuntimeSource
   storage: Storage
   /**
@@ -710,11 +740,11 @@ export type SliceWalletSavedRecovery = SliceWalletRecoveryTiming & {
     chainId: number
     proposal: SliceWalletRecoveryProposalState
   }[]
-  /** The guardian that signed: the recovery key's address, or the wallet's. */
+  /** The guardian that signed: its id, the recovery key's, the wallet's or the passkey's. */
   guardianAddress: Address
   phase: SliceWalletRecoverySiblingPhase
-  /** The guardians a wallet's recovery runs with; null for a recovery key. */
+  /** The guardians a wallet's or a passkey's recovery runs with; null for a recovery key. */
   recoveryGuardians: SliceWalletRecoveryGuardians | null
-  /** What finishing asks for again: the recovery key, or the same wallet. */
-  signer: "key" | "wallet"
+  /** What finishing asks for again: the recovery key, or the same wallet or passkey. */
+  signer: "key" | "passkey" | "wallet"
 }

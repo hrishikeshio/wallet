@@ -9,6 +9,6 @@ export const sliceWalletRecoveryStopLimits = {
   callDataBytes: 4_096,
   /** The entries one account keeps. */
   entries: 8,
-  /** Bytes of an entry's `signature`: a passkey's assertion. */
-  signatureBytes: 2_048
+  /** Bytes of an entry's `signature`: an owner's approval, with its leanSPHINCS signature. */
+  signatureBytes: 10_240
 } as const

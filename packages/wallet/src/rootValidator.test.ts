@@ -5,25 +5,25 @@ import {
   decodeAbiParameters,
   getAddress,
   type Hex,
-  hexToBytes,
   keccak256,
   size,
   toHex
 } from "viem"
 import { anvil, base } from "viem/chains"
-import { generateSliceWalletP256KeyPair } from "./p256"
 import { readSliceWalletRoot } from "./protocol/authorization"
 import { resolveSliceWalletDeployment } from "./protocol/kernel"
-import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import { sliceWalletLeanSphincsSignatureBytes } from "./protocol/leanSphincs"
+import { getSliceWalletOwnerId } from "./protocol/ownerKey"
+import { testOwnerKey } from "./protocol/test/testOwnerKey"
+import { readSliceWalletKeyApproval } from "./protocol/weightedApproval"
 import {
-  compressSliceWalletP256PublicKey,
-  decodeSliceWalletPasskeyApproval,
+  decodeSliceWalletRootApproval,
+  encodeSliceWalletRootApproval,
   encodeSliceWalletRootInstallData,
   getSliceWalletRootApprovalHash,
   getSliceWalletRootInstallHash,
-  getSliceWalletRootMessageApprovalHash,
   sliceWalletRootCreationSalt,
-  verifySliceWalletPasskeyApproval
+  verifySliceWalletRootApproval
 } from "./protocol/weightedRoot"
 import {
   createSliceWalletLocalRootSigner,
@@ -31,14 +31,15 @@ import {
   getSliceWalletRootDummySignature,
   sliceWalletWebAuthnDummySignature
 } from "./rootValidator"
-import { assertTestPasskey } from "./test/passkeyApproval"
 import { createRootChain } from "./test/rootChain"
+import { createTestOwner, testOwnerSigner } from "./test/testOwner"
 
 const account = "0x1000000000000000000000000000000000000001" as const
-const publicKey =
-  "0x04000000000000000000000000000000000000000000000000000000000000007b00000000000000000000000000000000000000000000000000000000000001c8" as const
-const p256Order =
-  0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
+
+/** An owner's key: a passkey's, then a leanSPHINCS key. */
+const publicKey = testOwnerKey(
+  "0x04000000000000000000000000000000000000000000000000000000000000007b00000000000000000000000000000000000000000000000000000000000001c8"
+)
 
 describe("Slice wallet root validator state", () => {
   it("uses Slice ID's origin and RP data in a WebAuthn signer's stub assertion", () => {
@@ -65,7 +66,7 @@ describe("Slice wallet root validator state", () => {
     expect(clientData).toContain('"other_keys_can_be_added_here"')
   })
 
-  it("estimates the root with a packed approval at a real one's size, for the chain's origin", () => {
+  it("estimates the root with one approval as long as an owner's, by no key a root holds", () => {
     for (const [chainId, origin, rpIdHash] of [
       [
         base.id,
@@ -78,30 +79,41 @@ describe("Slice wallet root validator state", () => {
         "0x49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763"
       ]
     ] as const) {
-      const stub = decodeSliceWalletPasskeyApproval(
-        getSliceWalletRootDummySignature(chainId)
+      // An owner's real approval at its largest: its passkey's assertion in
+      // Slice ID's dialog embedded on a site with a 64-character origin,
+      // with the key Chrome adds to some assertions, then its leanSPHINCS
+      // key's signature.
+      const real = encodeSliceWalletRootApproval({
+        assertion: {
+          authenticatorData: `${rpIdHash}1d00000000`,
+          clientDataJSON: `{"type":"webauthn.get","challenge":"${"A".repeat(43)}","origin":"${origin}","crossOrigin":true,"topOrigin":"https://${"0".repeat(56)}","other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex"}`,
+          r: 1n,
+          s: 1n
+        },
+        challenge: `0x${"00".repeat(32)}`,
+        leanSphincsSignature: `0x${"ff".repeat(sliceWalletLeanSphincsSignatureBytes)}`,
+        publicKey
+      })
+      const stub = getSliceWalletRootDummySignature(chainId)
+      expect(size(stub)).toBe(size(real))
+      // One approval, by a signer no root holds and at no verifier, with no
+      // zero byte in its signer or signature: its call data costs what the
+      // real approval's does.
+      const { signature, signer } = readSliceWalletKeyApproval(stub)
+      expect(signer).toBe(
+        `0x${"ff".repeat(size(readSliceWalletKeyApproval(real).signer))}`
       )
-      expect(stub.authenticatorData).toStartWith(rpIdHash)
-      expect(hexToBytes(stub.authenticatorData)).toHaveLength(37)
-      expect(stub.clientDataTail).toContain(`"origin":"${origin}"`)
-      // No smaller than a real one at its largest: Slice ID's dialog embedded
-      // on slice.so, with the key Chrome adds to some assertions (331 bytes
-      // on Base).
-      expect(stub.clientDataTail).toContain('"crossOrigin":true,"topOrigin":')
-      expect(stub.clientDataTail).toContain('"other_keys_can_be_added_here"')
-      expect(
-        size(getSliceWalletRootDummySignature(chainId))
-      ).toBeGreaterThanOrEqual(331)
-      // A valid key and a low s: the validator verifies it, and it fails.
-      expect(stub.publicKey).toStartWith("0x03")
-      expect(stub.s <= p256Order / 2n).toBe(true)
+      expect(signature).toBe(`0x${"ff".repeat(size(signature))}`)
     }
   })
 
   it("reads the root's install hash and which named owners it holds in one call, and none without code", async () => {
-    const other = `0x04${"00".repeat(31)}2a${"00".repeat(31)}2b` as const
-    const owner = getAddress(getSliceWalletP256SignerId(publicKey))
-    const stranger = getAddress(getSliceWalletP256SignerId(other))
+    const other = testOwnerKey(
+      `0x04${"00".repeat(31)}2a${"00".repeat(31)}2b`,
+      "another owner"
+    )
+    const owner = getAddress(getSliceWalletOwnerId(publicKey))
+    const stranger = getAddress(getSliceWalletOwnerId(other))
     const salt = `0x${"5a".repeat(32)}` as const
     const held = createRootChain({
       account,
@@ -138,7 +150,7 @@ describe("Slice wallet root validator state", () => {
   })
 
   it("names an owner a signer only while its weight alone reaches the threshold", async () => {
-    const owner = getAddress(getSliceWalletP256SignerId(publicKey))
+    const owner = getAddress(getSliceWalletOwnerId(publicKey))
     const read = (threshold: number) =>
       readSliceWalletRoot({
         account,
@@ -155,11 +167,10 @@ describe("Slice wallet root validator state", () => {
     expect(await read(2)).toMatchObject({ owners: [owner], signers: [] })
   })
 
-  it("signs a held passkey's root approval under the chain's install hash, or its creation's without code", async () => {
-    const keyPair = await generateSliceWalletP256KeyPair()
+  it("signs a held owner's root approval under the chain's install hash, or its creation's without code", async () => {
+    const owner = await createTestOwner()
     const salt = `0x${"5a".repeat(32)}` as const
-    const sign = (challenge: Hex) =>
-      assertTestPasskey({ challenge, key: keyPair.privateKey })
+    const sign = testOwnerSigner(owner)
     const validator = resolveSliceWalletDeployment({
       chainId: 8453
     }).rootValidator
@@ -179,14 +190,14 @@ describe("Slice wallet root validator state", () => {
       [
         true,
         getSliceWalletRootInstallHash({
-          owners: [{ publicKey: keyPair.publicKeyHex }],
+          owners: [{ publicKey: owner.publicKey }],
           salt
         })
       ],
       [
         false,
         getSliceWalletRootInstallHash({
-          owners: [{ publicKey: keyPair.publicKeyHex }],
+          owners: [{ publicKey: owner.publicKey }],
           salt: sliceWalletRootCreationSalt
         })
       ]
@@ -195,18 +206,19 @@ describe("Slice wallet root validator state", () => {
         chainId: 8453,
         client: createRootChain({
           account,
-          state: { deployed, owners: [keyPair.publicKeyHex], salt }
+          state: { deployed, owners: [owner.publicKey], salt }
         }).client,
-        publicKey: keyPair.publicKeyHex,
+        publicKey: owner.publicKey,
         sign
       })(hash, "user_operation", { purpose: "user_operation", userOperation })
-      expect(decodeSliceWalletPasskeyApproval(approval).publicKey).toBe(
-        compressSliceWalletP256PublicKey(keyPair.publicKeyHex)
+      // One approval, the owner's, which names its key.
+      expect(decodeSliceWalletRootApproval(approval).publicKey).toBe(
+        owner.publicKey.toLowerCase() as Hex
       )
       expect(
-        verifySliceWalletPasskeyApproval({
+        verifySliceWalletRootApproval({
           approval,
-          challenge: getSliceWalletRootApprovalHash({
+          hash: getSliceWalletRootApprovalHash({
             chainId: 8453,
             hash,
             installHash,
@@ -214,16 +226,16 @@ describe("Slice wallet root validator state", () => {
             validator
           }),
           idOrigin: "https://id.slice.so",
-          publicKey: keyPair.publicKeyHex
+          publicKey: owner.publicKey
         })
       ).toBe(true)
     }
   })
 
   it("signs under a given install hash without reading the chain, and Kernel's typed data as a message approval", async () => {
-    const keyPair = await generateSliceWalletP256KeyPair()
+    const owner = await createTestOwner()
     const installHash = getSliceWalletRootInstallHash({
-      owners: [{ publicKey: keyPair.publicKeyHex }],
+      owners: [{ publicKey: owner.publicKey }],
       salt: `0x${"6b".repeat(32)}`
     })
     const validator = resolveSliceWalletDeployment({
@@ -240,42 +252,42 @@ describe("Slice wallet root validator state", () => {
           }
         })
       }),
-      publicKey: keyPair.publicKeyHex,
+      publicKey: owner.publicKey,
       rootInstallHash: installHash,
-      sign: (challenge) =>
-        assertTestPasskey({ challenge, key: keyPair.privateKey })
+      sign: testOwnerSigner(owner)
     })
     const hash = keccak256(toHex("Kernel's hash"))
-    const verifies = (approval: Hex, challenge: Hex) =>
-      verifySliceWalletPasskeyApproval({
+    const verifies = (approval: Hex, nonce?: bigint) =>
+      verifySliceWalletRootApproval({
         approval,
-        challenge,
+        hash: getSliceWalletRootApprovalHash({
+          chainId: 8453,
+          hash,
+          installHash,
+          ...(nonce === undefined ? {} : { nonce }),
+          validator
+        }),
         idOrigin: "https://id.slice.so",
-        publicKey: keyPair.publicKeyHex
+        publicKey: owner.publicKey
       })
     const nonce = 7n
+    const userOperation = {
+      callData: "0x" as Hex,
+      callGasLimit: 1n,
+      maxFeePerGas: 1n,
+      maxPriorityFeePerGas: 1n,
+      nonce,
+      preVerificationGas: 1n,
+      sender: account,
+      verificationGasLimit: 1n
+    }
     expect(
       verifies(
         await signer(hash, "user_operation", {
           purpose: "user_operation",
-          userOperation: {
-            callData: "0x",
-            callGasLimit: 1n,
-            maxFeePerGas: 1n,
-            maxPriorityFeePerGas: 1n,
-            nonce,
-            preVerificationGas: 1n,
-            sender: account,
-            verificationGasLimit: 1n
-          }
+          userOperation
         }),
-        getSliceWalletRootApprovalHash({
-          chainId: 8453,
-          hash,
-          installHash,
-          nonce,
-          validator
-        })
+        nonce
       )
     ).toBe(true)
     const typedData = {
@@ -286,12 +298,7 @@ describe("Slice wallet root validator state", () => {
     }
     expect(
       verifies(
-        await signer(hash, "typed_data", { purpose: "typed_data", typedData }),
-        getSliceWalletRootMessageApprovalHash({
-          hash,
-          installHash,
-          validator
-        })
+        await signer(hash, "typed_data", { purpose: "typed_data", typedData })
       )
     ).toBe(true)
     await expect(

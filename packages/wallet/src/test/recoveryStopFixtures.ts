@@ -1,7 +1,6 @@
 import { type Address, getAddress, type Hex, pad, toHex, zeroHash } from "viem"
 import { getUserOperationHash } from "viem/account-abstraction"
 import { encodeKernelCalls } from "../kernel/execution"
-import { generateSliceWalletP256KeyPair } from "../p256"
 import type {
   SliceKernelCall,
   SliceWalletAccountTargetSigner,
@@ -13,7 +12,7 @@ import {
   getKernelValidatorValidationId,
   kernelEntryPoint
 } from "../protocol/kernel"
-import { getSliceWalletP256SignerId } from "../protocol/p256Server"
+import { getSliceWalletOwnerId } from "../protocol/ownerKey"
 import { sliceWalletChainRotationNonceKey } from "../protocol/rotationNonce"
 import {
   getSliceWalletRootInstallHash,
@@ -33,20 +32,25 @@ import type {
   SliceWalletRecoveryStopRequest
 } from "../types/recoveryStop"
 import type { SliceWalletAccountState } from "../types/rotation"
-import { signTestPasskeyApproval } from "./passkeyApproval"
+import { createTestOwner, signTestOwnerApproval } from "./testOwner"
 
 export const idOrigin = "https://id.slice.so"
 export const chainId = 31_337
 export const account = getAddress("0x00000000000000000000000000000000000ACC01")
 
-export type Passkey = SliceWalletRegisteredRootCredential & { key: CryptoKey }
+/** An owner: its passkey's credential, and both of its keys. */
+export type Passkey = SliceWalletRegisteredRootCredential & {
+  key: CryptoKey
+  owner: Awaited<ReturnType<typeof createTestOwner>>
+}
 
 export const newPasskey = async (marker: number): Promise<Passkey> => {
-  const pair = await generateSliceWalletP256KeyPair()
+  const owner = await createTestOwner()
   return {
     credentialIdHash: pad(toHex(marker), { size: 32 }),
-    key: pair.privateKey,
-    publicKey: pair.publicKeyHex
+    key: owner.key,
+    owner,
+    publicKey: owner.publicKey
   }
 }
 
@@ -95,7 +99,10 @@ export const signerOf = (
   publicKey: passkey.publicKey
 })
 
-/** `by`'s packed approval of an operation's hash, as the root checks it. */
+/**
+ * `by`'s packed approval of an operation's hash, as the root checks it: both
+ * of its keys' of the operation's final hash.
+ */
 export const approvalOf = ({
   by,
   chainId: boundTo,
@@ -110,17 +117,16 @@ export const approvalOf = ({
   installHash?: Hex
   origin?: string
 }) =>
-  signTestPasskeyApproval({
-    challenge: getSliceWalletRootOperationApprovalHash({
+  signTestOwnerApproval({
+    hash: getSliceWalletRootOperationApprovalHash({
       chainId: boundTo ?? 0,
       installHash,
       replayable: boundTo === null,
       userOperationHash: hash,
       validator: sliceWalletKernelAddresses.weightedValidator
     }),
-    key: by.key,
     ...(origin === undefined ? {} : { origin }),
-    publicKey: by.publicKey
+    owner: by.owner
   })
 
 /** The one-prompt stop of `request` that `by` signs once for every chain. */
@@ -230,7 +236,7 @@ export const stateWith = ({
   sequences?: readonly (readonly [bigint, bigint])[]
 } = {}): SliceWalletAccountState => {
   const ids: Address[] = owners.map(({ publicKey }) =>
-    getSliceWalletP256SignerId(publicKey)
+    getSliceWalletOwnerId(publicKey)
   )
   const nonces = new Map<bigint, bigint>([
     [stopKeyOf(), 0n],

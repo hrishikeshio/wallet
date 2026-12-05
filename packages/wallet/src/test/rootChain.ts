@@ -17,7 +17,7 @@ import {
 } from "viem"
 import { base } from "viem/chains"
 import { sliceWalletKernelAddresses } from "../protocol/constants"
-import { getSliceWalletP256SignerId } from "../protocol/p256Server"
+import { getSliceWalletOwnerId } from "../protocol/ownerKey"
 import {
   getSliceWalletRootInstallHash,
   sliceWalletRootCreationSalt
@@ -37,12 +37,12 @@ export type RootChainState = {
   /** Whether the account has code: without it, it answers nothing. */
   deployed: boolean
   /**
-   * The passkeys owning the account's root, by their uncompressed keys, or
-   * `other` for an account whose root is another validation.
+   * The owners of the account's root, by their owner keys, or `other` for
+   * an account whose root is another validation.
    */
   owners: readonly Hex[] | "other"
   /**
-   * The passkeys the root was installed with, whose install data its
+   * The owners the root was installed with, whose install data its
    * install hash is the keccak of: `owners` unless given. Owners added or
    * removed since keep that hash.
    */
@@ -118,14 +118,14 @@ export const createRootChain = ({
             : [
                 owners.length,
                 state.threshold ?? 1,
-                getSliceWalletP256SignerId(owners[0] as Hex),
+                getSliceWalletOwnerId(owners[0] as Hex),
                 owners.length
               ]
       })
     if (call.functionName === "owners") {
       const [owner] = call.args
       const held = owners.some((publicKey) =>
-        isAddressEqual(getSliceWalletP256SignerId(publicKey), owner)
+        isAddressEqual(getSliceWalletOwnerId(publicKey), owner)
       )
       return encodeFunctionResult({
         abi: viewAbi,

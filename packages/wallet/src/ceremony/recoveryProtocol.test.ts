@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import { formatSliceWalletExistingCredentialAuthorization } from "../registry"
 import {
   parseSliceWalletRecoveryHandoffAuthorizationRequest,
@@ -11,7 +12,8 @@ const challenge = `0x${"11".repeat(32)}` as const
 const chainId = 8453
 const credentialIdHash = `0x${"22".repeat(32)}` as const
 const nonce = `0x${"33".repeat(32)}` as const
-const publicKey = `0x04${"44".repeat(64)}` as const
+/** The owner's key: its passkey's, then its leanSPHINCS key. */
+const publicKey = testOwnerKey(`0x04${"44".repeat(64)}`)
 const factoryVersion = "slice-kernel-v4-ep09-r1"
 const message = formatSliceWalletExistingCredentialAuthorization({
   accountAddress: account,

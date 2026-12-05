@@ -23,9 +23,13 @@ import {
 import { kernelValidationType } from "./kernel/constants"
 import { predictKernelAddress } from "./kernel/factory"
 import { readKernelTypedDataSignTail } from "./kernel/typedDataSign"
+import { readSliceWalletOwnerKey } from "./ownerKey"
 import type { SliceKernelInstall } from "./types/kernel"
 import { splitSliceWalletWeightedApprovals } from "./weightedApproval"
-import { decodeSliceWalletPasskeyApproval } from "./weightedRoot"
+import {
+  decodeSliceWalletPasskeyApproval,
+  decodeSliceWalletRootApproval
+} from "./weightedRoot"
 
 /** ERC-6492: a signature that ends with these bytes carries a preparation. */
 const erc6492Suffix =
@@ -168,7 +172,9 @@ export const parseSliceWalletAccountSignature = ({
 }
 
 /**
- * The passkeys a root signature's approvals name, as compressed keys, in
+ * The passkeys a root signature's approvals name, as uncompressed P-256
+ * keys (`0x04 ‖ x ‖ y`): a device's, from its composite approval, or a plain
+ * passkey's, in
  * either layout Kernel takes for a message: with a `TypedDataSign` tail, or
  * without one (`PersonalSign`). `signature` is the account's own, out of any
  * ERC-6492 wrapper (`parseSliceWalletAccountSignature`).
@@ -192,16 +198,26 @@ export const readSliceWalletRootSignaturePasskeys = (signature: Hex): Hex[] => {
       continue
     }
     for (const approval of approvals) {
-      try {
-        keys.add(
-          decodeSliceWalletPasskeyApproval(
-            approval
-          ).publicKey.toLowerCase() as Hex
-        )
-      } catch {
-        // Another kind of key: no passkey of the account.
-      }
+      const passkey = readApprovalPasskey(approval)
+      if (passkey !== null) keys.add(passkey.toLowerCase() as Hex)
     }
   }
   return [...keys]
+}
+
+/** The passkey an approval names: a device's or a plain passkey's, or none. */
+const readApprovalPasskey = (approval: Hex): Hex | null => {
+  try {
+    return readSliceWalletOwnerKey(
+      decodeSliceWalletRootApproval(approval).publicKey
+    ).passkey
+  } catch {
+    // Not a device's approval.
+  }
+  try {
+    return decodeSliceWalletPasskeyApproval(approval).publicKey
+  } catch {
+    // Another kind of key: no passkey of the account.
+    return null
+  }
 }

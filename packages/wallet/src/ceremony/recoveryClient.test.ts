@@ -1,9 +1,10 @@
 import { describe, expect, it, mock } from "bun:test"
 import type { Hex } from "viem"
 import {
-  createSliceWalletRecoveryKeyGuardians,
+  createSliceWalletRecoveryGuardians,
   type SliceWalletProtocolValue
 } from "../protocol/index"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import { formatSliceWalletExistingCredentialAuthorization } from "../registry"
 import type {
   SliceWalletRecoveryHandoffAuthorizationRequest,
@@ -16,11 +17,15 @@ import {
 
 const account = "0x1111111111111111111111111111111111111111" as const
 const recoveryPermissionId = "0x12345678" as const
-const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
-  "0x2222222222222222222222222222222222222222"
-)
+const recoveryGuardians = createSliceWalletRecoveryGuardians({
+  keys: [
+    { address: "0x2222222222222222222222222222222222222222", kind: "wallet" }
+  ],
+  threshold: 1
+})
 const credentialIdHash = `0x${"33".repeat(32)}` as Hex
-const publicKey = `0x04${"44".repeat(64)}` as Hex
+/** The owner's key: its passkey's, then its leanSPHINCS key. */
+const publicKey = testOwnerKey(`0x04${"44".repeat(64)}`)
 const challenge = `0x${"55".repeat(32)}` as Hex
 const rootSalt = `0x${"5a".repeat(32)}` as Hex
 /** The root signatures the recovery windows received, in order. */
@@ -127,7 +132,7 @@ const createRecoveryWindow = (
       port.postMessage({
         ...authorization,
         credentialIdHash: `0x${"66".repeat(32)}`,
-        publicKey: `0x04${"77".repeat(64)}`
+        publicKey: testOwnerKey(`0x04${"77".repeat(64)}`, "another owner")
       })
     }
   })
@@ -253,9 +258,15 @@ describe("recovery credential handoff", () => {
       },
       timeoutMs: 100,
       window: createRecoveryWindow(undefined, {
-        recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-          "0x3333333333333333333333333333333333333333"
-        ),
+        recoveryGuardians: createSliceWalletRecoveryGuardians({
+          keys: [
+            {
+              address: "0x3333333333333333333333333333333333333333",
+              kind: "wallet"
+            }
+          ],
+          threshold: 1
+        }),
         recoveryPermissionId
       })
     })

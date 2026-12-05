@@ -16,11 +16,12 @@ import {
   getSliceWalletUserOperationFactoryArgs
 } from "./factoryValidation"
 import { decodeKernelStakerFactoryArgs } from "./kernel/factory"
-import { getSliceWalletP256SignerId } from "./p256Server"
+import { getSliceWalletOwnerId } from "./ownerKey"
 import {
   buildRecoveryPermissionInitConfig,
-  createSliceWalletRecoveryKeyGuardians
+  createSliceWalletRecoveryGuardians
 } from "./recovery"
+import { testOwnerKey } from "./test/testOwnerKey"
 import { withUndeployedSliceFactories } from "./test/undeployedSliceFactories"
 import type { SliceWalletRegisteredRootCredential } from "./types/account"
 import { encodeSliceWalletRootInstallData } from "./weightedRoot"
@@ -49,7 +50,8 @@ const kernelFactoryAbi = [
 
 const credential = {
   credentialIdHash: `0x${"22".repeat(32)}`,
-  publicKey: `0x04${"11".repeat(32)}${"33".repeat(32)}`
+  // The owner's key: its passkey's, then its leanSPHINCS key.
+  publicKey: testOwnerKey(`0x04${"11".repeat(32)}${"33".repeat(32)}`)
 } as const satisfies SliceWalletRegisteredRootCredential
 const client = createPublicClient({
   chain: anvil,
@@ -57,7 +59,10 @@ const client = createPublicClient({
 })
 const recoverySigner =
   "0x0000000000000000000000000000000000000001" satisfies Address
-const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(recoverySigner)
+const recoveryGuardians = createSliceWalletRecoveryGuardians({
+  keys: [{ address: recoverySigner, kind: "wallet" }],
+  threshold: 1
+})
 const recovery = await buildRecoveryPermissionInitConfig({ recoveryGuardians })
 const rootInstall = {
   internalData: "0x" as Hex,
@@ -97,16 +102,14 @@ describe("Slice Wallet counterfactual factory validation", () => {
         factory: sliceWalletKernelAddresses.factory,
         factoryData: createFactoryData({ accountIndex })
       })
-      // The creation names its passkey by owner id only, and its install
-      // hash is the keccak of the root's install data.
+      // The creation names its owner by its id only, and its install hash
+      // is the keccak of the root's install data.
       expect(result).toMatchObject({
         accountIndex,
         recoveryGuardians,
         recoveryPermissionId: recovery.permissionId,
         rootInstallHash: keccak256(rootInstall.moduleData),
-        rootOwners: [
-          getAddress(getSliceWalletP256SignerId(credential.publicKey))
-        ]
+        rootOwners: [getAddress(getSliceWalletOwnerId(credential.publicKey))]
       })
       expect(result.initConfig).toEqual([...recovery.initConfig])
     }
@@ -123,7 +126,7 @@ describe("Slice Wallet counterfactual factory validation", () => {
       initConfig: [],
       recoveryGuardians: null,
       recoveryPermissionId: null,
-      rootOwners: [getAddress(getSliceWalletP256SignerId(credential.publicKey))]
+      rootOwners: [getAddress(getSliceWalletOwnerId(credential.publicKey))]
     })
   })
 

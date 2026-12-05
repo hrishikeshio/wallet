@@ -226,7 +226,7 @@ const parseSliceWalletEnableSimulationSignature = (
       (policyPackages.length !== 2 && policyPackages.length !== 3) ||
       signerPackage === undefined ||
       size(enableSignature) === 0 ||
-      size(enableSignature) > 4_096 ||
+      size(enableSignature) > 16_384 ||
       signerPackage.moduleType !== kernelModuleType.signer ||
       !isAddressEqual(
         signerPackage.module,

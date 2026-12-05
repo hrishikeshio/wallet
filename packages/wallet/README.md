@@ -95,9 +95,10 @@ npm install @slicekit/wallet
   the Slice services the package reaches.
 - `@slicekit/wallet/testing`: `createAccountChain`, an in-memory account-chain
   simulator; `checkoutCeremonyFixture`, a checkout request and matching user
-  operation; and `signTestPasskeyApproval`, a passkey's packed approval of a
-  challenge, signed with a test P-256 key at a given origin. These fixtures
-  are intended for tests and are not exported from the package root.
+  operation; and `createTestOwner`, `testOwnerSigner` and
+  `signTestOwnerApproval`, a test owner (a P-256 key and a leanSPHINCS key)
+  and its approval of the root's hash at a given origin. These fixtures are
+  intended for tests and are not exported from the package root.
 
 Server and infrastructure consumers should import only the explicit
 `/protocol`, `/kernel`, `/policy`, `/execution`, or `/server` entry point they
@@ -341,7 +342,9 @@ The account signs its terms itself, with no key's install, no gas and one prompt
 
 ## Recovery
 
-A recovery key exists only in the recovery code its owner keeps (`encodeSliceWalletRecoveryCode`): `SLW-` and base32 groups holding the chain it was made on, the account and its number, the key, the id hash and public key of the passkey the account was created with, a checksum, and, for a key made for an existing account, the account's creation installs. A recovery wallet keeps its own key. Recovery can rotate control after its timelock even when hosted wallet services and their databases are unavailable; it does not reverse confirmed transactions. After control is restored, the recovered root can revoke both generic and Slice service permissions onchain, and registry reconciliation records the resulting lifecycle state when services return.
+A recovery key exists only in the recovery code its owner keeps (`encodeSliceWalletRecoveryCode`): `SLW-` and base32 groups holding the chain it was made on, the account and its number, the key's 32-byte seed, the id hash and public key of the passkey the account was created with, the account's whole guardian set (each guardian's id and weight, and the threshold), a checksum, and, for a key made for an existing account, the account's creation installs. The seed gives two keys, each by HKDF-SHA-256 under its own label (`deriveSliceWalletRecoveryCodeKeys`): a secp256k1 key, which also pays the recovery's gas, and a leanSPHINCS key, signed with leanVM's signer the host hands over (`createSliceWalletRecoveryCodeSigner`). A recovery wallet keeps its own key.
+
+Every guardian Slice ID sets up is one guardian of `WeightedSigner`, at its own weight, under one threshold (`createSliceWalletRecoveryGuardians`). A recovery code is a composite key of its two keys, both signing (`getSliceWalletRecoveryCodeCompositeKey`); a passkey, the composite key of its P-256 key and the leanSPHINCS key its PRF gives under the guardian input (`sliceWalletRecoveryGuardianPrfInput`), built as an owner's is, though not the same passkey's owner key; a wallet, its address (`getSliceWalletRecoveryGuardianId`). With a code and n other guardians, k of them chosen, Slice ID sets the code at weight k and the threshold at k, so the code alone or any k others recover; or, to require the code, sets it at n − k + 1 and the threshold at n + 1, so only the code with k others does. A code alone is weight 1, threshold 1. A recovery started from the code runs with the set it carries, and collects the others' approvals where its weight doesn't reach the threshold, with no Slice service. A set with a wallet in it isn't quantum safe. Recovery can rotate control after its timelock even when hosted wallet services and their databases are unavailable; it does not reverse confirmed transactions. After control is restored, the recovered root can revoke both generic and Slice service permissions onchain, and registry reconciliation records the resulting lifecycle state when services return.
 
 ### Every chain at once
 
@@ -349,7 +352,7 @@ The recovery runtime (`createSliceWalletRecoveryRuntime`) recovers the account o
 
 Recovery takes the account as an input. A recovery key's backup names it. A guardian approving someone else's request reads it from the request link. A wallet starting a recovery is given the account's address (`parseSliceWalletRecoveryAccountAddress`, `unlockSliceWalletRecoveryWallet`), and the account's other recovery wallets when it has any (`getSliceWalletRecoveryWalletCandidates`): nothing on a chain lists the accounts a wallet guards. A host may fill the address in from the ID registry (`lookupSliceWalletRecoveryWalletAccounts`), which also tells how the account was created; recovery never needs it.
 
-A chain where the guardians aren't the account's recovery, one where the account has no code and can't be deployed from what is at hand, and one that doesn't answer are each left out and reported with their reason (`status.leftOut`): the others go ahead, and the result is verified and reported chain by chain. A recovery key deploys the account where it is missing, from the creation its backup carries, when that creation installs the key. A wallet does so only when it was told how the account was created. A chain that didn't answer is read again on every retry until the recovery has started.
+A chain where the guardians aren't the account's recovery, one where the account has no code and can't be deployed from what is at hand, and one that doesn't answer are each left out and reported with their reason (`status.leftOut`): the others go ahead, and the result is verified and reported chain by chain. A recovery key deploys the account where it is missing, from the creation its backup carries, when that creation installs its guardians. A wallet or a passkey guardian does so only when it was told how the account was created. A chain that didn't answer is read again on every retry until the recovery has started.
 
 ### Generations
 
@@ -359,9 +362,9 @@ Each request runs on a nonce key of its own. Kernel's nonce is `[1 byte mode | 1
 
 One thing can still ask for more signatures. Both operations name the permission id, in their nonce and in the proposal they record, and every approval names the configuration hash its generation gives, so chains that hold the guardians under another generation (set up again on some chains only) take a request of their own: another key, another pair of operations.
 
-Guardians approve in `WeightedSigner`'s EIP-712 domain (`WeightedSigner`, version `0.0.1`, without the chain for a replayable operation). Every guardian but the last signs a `Proposal` of the operation (the account, the permission id, its calls and nonce, and the configuration hash), never its gas; the guardian who asked signs last, a `WeightedUserOperation` over the operation's chain-agnostic hash and the configuration hash. Each signature travels as the signer's packed approval, its key type first (`encodeSliceWalletSecp256k1Approval` for an Ethereum key), so approval codes and assembled signatures carry another key type the same way.
+Guardians approve in `WeightedSigner`'s EIP-712 domain (`WeightedSigner`, version `0.0.1`, without the chain for a replayable operation). Every guardian but the last signs a `Proposal` of the operation (the account, the permission id, its calls and nonce, and the configuration hash), never its gas; the guardian who asked signs last, a `WeightedUserOperation` over the operation's chain-agnostic hash and the configuration hash. Each signature travels as the signer's packed approval, its key type first: a wallet's (`encodeSliceWalletSecp256k1Approval`), or a key's under its verifier (`encodeSliceWalletKeyApproval`), a composite key's composite signature among them, whose members each sign the hash's composite digest (`getSliceWalletCompositeKeyDigest`). An approval code (`SLA2-`) carries one guardian's approvals of both operations: a recovery code's (`signSliceWalletRecoveryCodeApproval`), a passkey's from one prompt each (`signSliceWalletRecoveryPasskeyApproval`, checked at Slice ID's origin), a wallet's (`signSliceWalletRecoveryApproval`).
 
-The payer, the recovery key itself or a key the host keeps in the page for a wallet guardian, deploys missing accounts from their original creation material and sends each operation with `handleOps`. The session journals every request before signing it, so retries and approval collections reuse the original hashes on unfinished chains. A guardian below the threshold collects the others' approvals through `approve`. Each chain keeps its own proposal and waiting period; a step completes when every chain the recovery runs on has completed it. A signed finish can be shared for anyone to send after the delay.
+The payer, the recovery key's secp256k1 key or a key the host keeps in the page for a wallet or passkey guardian, deploys missing accounts from their original creation material and sends each operation with `handleOps`. The session journals every request before signing it, so retries and approval collections reuse the original hashes on unfinished chains. A guardian below the threshold, a recovery code, a passkey or a wallet, collects the others' approvals through `approve`, then signs last. Each chain keeps its own proposal and waiting period; a step completes when every chain the recovery runs on has completed it. A signed finish can be shared for anyone to send after the delay.
 
 Recovery operations charge the account nothing, so an EOA payer sends `handleOps` directly and pays transaction fees on each chain. Ordinary bundlers cannot collect an operation fee from these operations. Recovery does not replay history or equalize nonce counters.
 
@@ -377,10 +380,11 @@ read what is typed into it, or for when that page is unavailable.
 
 ## Passkeys and account changes
 
-Every passkey of an account is an owner of its root (Kernel's root
-validator, `WeightedValidator`), at weight 1 and threshold 1: any of them
-signs for the account alone, in Slice ID's own flows and in what apps ask
-for. An account also has a recovery method or none. Every chain holds its
+Every passkey of an account, with the leanSPHINCS key derived from it, is
+one owner of its root (Kernel's root validator, `WeightedValidator`): a
+composite key both of whose keys must sign (`CompositeKeyVerifier`), at
+weight 1 and threshold 1. Any owner signs for the account alone, in Slice
+ID's own flows and in what apps ask for. An account also has a recovery method or none. Every chain holds its
 own copy of those settings, and chains need not share a history or stand at
 the same nonces. What the settings should be is one signed row for the
 account, its target, and each chain is brought to it from that chain's own
@@ -390,9 +394,12 @@ state. A chain is read with one bounded request and no log query.
 
 - **Installs.** A root's install data is
   `abi.encode(address[] owners, uint24[] weights, uint24 threshold, bytes32 salt)`,
-  its owners each passkey's owner id (`getSliceWalletP256SignerId`, the low
-  20 bytes of keccak(x ‖ y)) in strictly ascending order, every weight 1
-  and threshold 1 (`encodeSliceWalletRootInstallData({ owners, salt })`,
+  its owners each owner's id (`getSliceWalletOwnerId`, the low 20 bytes of
+  keccak(CompositeKeyVerifier ‖ its composite key), the key
+  `threshold 2 ‖ count 2 ‖` the passkey's signer (P256KeyVerifier ‖ x ‖ y)
+  and the leanSPHINCS key's, each after its 2-byte length, with no salt) in
+  strictly ascending order, every weight 1 and threshold 1
+  (`encodeSliceWalletRootInstallData({ owners, salt })`,
   `readSliceWalletRootInstallData`). An account is created with the passkey
   that creates it under the zero salt; a recovery installs the recovered
   passkey alone under a fresh salt.
@@ -400,6 +407,12 @@ state. A chain is read with one bounded request and no log query.
   `addOwner(ownerId, 1)` and removes one with `removeOwner(ownerId)`, calling
   the validator itself. A removed owner is marked and never added or
   installed back, and the last owner is never removed.
+- **Approvals.** An owner's approval is one ERC-7913 approval of its
+  composite key (`encodeSliceWalletRootApproval`): its passkey's assertion,
+  then its leanSPHINCS key's signature, both of the composite digest of what
+  the root checks (`getSliceWalletCompositeKeyDigest` of
+  `getSliceWalletRootApprovalHash`), from one prompt. Being an operation's
+  only approval, it signs the operation's final hash, its fees included.
 - **The install hash** (`installHash(account)`) is the keccak of the root's
   last install data, and every approval signs it: operations
   (`WeightedUserOperation(bytes32 userOpHash,bytes32 installHash)`), every
@@ -640,13 +653,13 @@ no session: the account's stored rows and one read of each chain.
     Slice Staker; it may name a paymaster. EntryPoint repays the relayer
     from the account's ETH and deposit (or the paymaster's) in the same
     transaction. Up to 1,600,000 verification gas, 1,300,000 call gas
-    and 500,000 `preVerificationGas`, and with EntryPoint's 200,000 no more
-    than the 2,000,000 a transaction executes with (`gas_above_cap`);
+    and 5,000,000 `preVerificationGas`, and with EntryPoint's 200,000 no more
+    than the 2,500,000 a transaction executes with (`gas_above_cap`);
   - a change's catch-up copy (`copy`), replayable and zero-fee at its index,
     ending with its target's markers, signed on every chain with the gas
     its calls take (`getSliceWalletAccountChangeGas`, its approval checked
     without the precompile): up to 800,000 verification gas, 1,300,000 call
-    gas and no `preVerificationGas`, within the 2,000,000 a transaction
+    gas and no `preVerificationGas`, within the 2,500,000 a transaction
     executes with (`getSliceWalletRelayStoredCopies` reads the stored ones);
   - a zero-fee one-prompt stop of a recovery request (`stop`), signed with
     800,000 verification gas, 1,000,000 call gas and no

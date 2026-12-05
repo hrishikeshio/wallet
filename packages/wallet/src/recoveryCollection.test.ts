@@ -1,9 +1,20 @@
 import { describe, expect, it } from "bun:test"
 import { getAddress, toHex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
+import {
+  createSliceWalletRecoveryGuardians,
+  getSliceWalletOwnerId,
+  getSliceWalletRecoveryGuardianId
+} from "./protocol/index"
+import { getTestLeanSphincsSigner } from "./protocol/test/testOwnerKey"
 import { getSliceWalletRecoveryNonceKey } from "./recovery"
+import {
+  signSliceWalletRecoveryApproval,
+  signSliceWalletRecoveryPasskeyApproval
+} from "./recoveryApprovals"
+import { createSliceWalletRecoveryCodeSigner } from "./recoveryCodeKeys"
 import { openSliceWalletRecoveryCollection } from "./recoveryCollection"
-import { signSliceWalletRecoveryApproval } from "./recoveryRequest"
+import { createTestOwner, testOwnerSigner } from "./test/testOwner"
 import type { SliceWalletRecoveryRequest } from "./types/recoveryRequest"
 
 const alice = privateKeyToAccount(toHex(0xa11cen, { size: 32 }))
@@ -27,7 +38,8 @@ const request: SliceWalletRecoveryRequest = {
   permissionId,
   replacement: {
     credentialIdHash: `0x${"11".repeat(32)}`,
-    publicKey: `0x04${"22".repeat(64)}`,
+    // An owner's key: a passkey's, then a leanSPHINCS key.
+    publicKey: `0x04${"22".repeat(64)}${"33".repeat(32)}`,
     salt: `0x${"5a".repeat(32)}`
   }
 }
@@ -96,5 +108,57 @@ describe("collecting approvals", () => {
       storage: storage
     })
     expect(later.approvals()).toEqual([])
+  })
+
+  it("collects a passkey guardian's code for a recovery code that asks, at Slice ID's origin", async () => {
+    const idOrigin = "https://id.slice.so"
+    const code = await createSliceWalletRecoveryCodeSigner({
+      leanSphincs: getTestLeanSphincsSigner(),
+      recoverySeed: toHex(1, { size: 32 })
+    })
+    const codeKey = {
+      address: code.account.address,
+      kind: "recovery-code",
+      leanSphincs: code.leanSphincsKey
+    } as const
+    const passkey = await createTestOwner("collected passkey")
+    // The code at 2 of 3: one other guardian, the code and the passkey.
+    const recoveryGuardians = createSliceWalletRecoveryGuardians({
+      keys: [
+        { ...codeKey, weight: 2 },
+        { kind: "passkey", publicKey: passkey.publicKey },
+        { address: bob.address, kind: "wallet" }
+      ],
+      threshold: 3
+    })
+    const asked = {
+      ...request,
+      finalizer: getSliceWalletRecoveryGuardianId(codeKey)
+    }
+    const signed = await signSliceWalletRecoveryPasskeyApproval({
+      idOrigin,
+      publicKey: passkey.publicKey,
+      request: asked,
+      sign: testOwnerSigner(passkey, idOrigin)
+    })
+    const storage = memoryStorage()
+    const collection = await openSliceWalletRecoveryCollection({
+      idOrigin,
+      recoveryGuardians,
+      request: asked,
+      storage
+    })
+    expect(collection.tally()).toMatchObject({ complete: false, missing: 1 })
+    expect((await collection.add(signed)).guardian).toBe(
+      getSliceWalletOwnerId(passkey.publicKey)
+    )
+    expect(collection.tally()).toMatchObject({ complete: true, weight: 3 })
+    // Read where passkeys can't be checked, the kept code counts for nothing.
+    const elsewhere = await openSliceWalletRecoveryCollection({
+      recoveryGuardians,
+      request: asked,
+      storage
+    })
+    expect(elsewhere.approvals()).toEqual([])
   })
 })

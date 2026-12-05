@@ -28,7 +28,7 @@ import {
   getKernelPermissionInstalls,
   splitKernelNonce
 } from "./protocol/kernel"
-import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import { getSliceWalletOwnerId } from "./protocol/ownerKey"
 import { sliceWalletChainRotationNonceKey } from "./protocol/rotationNonce"
 import {
   buildRecoveryCancelCall,
@@ -49,7 +49,7 @@ const sameHex = (left: Hex, right: Hex) =>
   left.toLowerCase() === right.toLowerCase()
 
 const ownerIdOf = ({ publicKey }: { publicKey: Hex }) =>
-  getSliceWalletP256SignerId(publicKey).toLowerCase() as Address
+  getSliceWalletOwnerId(publicKey).toLowerCase() as Address
 
 const samePasskey = (
   left: SliceWalletRegisteredRootCredential,

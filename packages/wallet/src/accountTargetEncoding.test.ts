@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import {
   type Address,
+  concat,
   encodeAbiParameters,
   encodeFunctionData,
   type Hex,
   keccak256,
+  slice,
   toHex
 } from "viem"
 import { getUserOperationHash } from "viem/account-abstraction"
@@ -38,12 +40,16 @@ import {
   kernelAccountAbi,
   kernelEntryPoint
 } from "./protocol/kernel"
-import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import {
+  getSliceWalletOwnerId,
+  sliceWalletOwnerVerifiers
+} from "./protocol/ownerKey"
 import { createRecoveryPermission } from "./protocol/recovery"
 import {
   getSliceWalletAccountChangeCopyNonce,
   sliceWalletChainRotationNonceKey
 } from "./protocol/rotationNonce"
+import { testOwnerKey } from "./protocol/test/testOwnerKey"
 import type {
   SliceWalletAccountTarget,
   SliceWalletAccountTargetProof,
@@ -59,21 +65,26 @@ import {
   getSliceWalletRootOperationApprovalHash,
   getSliceWalletRootProposalHash
 } from "./protocol/weightedRoot"
-import { signTestPasskeyApproval } from "./test/passkeyApproval"
+import { createTestOwner, signTestOwnerApproval } from "./test/testOwner"
 
 const idOrigin = "https://id.slice.so"
 /** The account, owners and lists of these vectors. */
 const account = "0x2222222222222222222222222222222222222222" as const
+/**
+ * An owner's key: a passkey's `0x04 ‖ x ‖ y`, then a leanSPHINCS key, each a
+ * 32-byte word ending in the byte given.
+ */
+const ownerKeyOf = (x: string, y: string, leanSphincs: string) =>
+  `0x04${"00".repeat(31)}${x}${"00".repeat(31)}${y}${"00".repeat(31)}${leanSphincs}` as const
 const root = {
   credentialIdHash: `0x${"aa".repeat(32)}`,
-  publicKey: `0x04${"00".repeat(31)}03${"00".repeat(31)}04`
+  publicKey: ownerKeyOf("03", "04", "05")
 } as const
 const second = {
   credentialIdHash: `0x${"bb".repeat(32)}`,
-  publicKey: `0x04${"00".repeat(31)}05${"00".repeat(31)}06`
+  publicKey: ownerKeyOf("05", "06", "07")
 } as const
-const keyOf = (byte: string) =>
-  `0x04${"00".repeat(31)}${byte}${"00".repeat(31)}${byte}` as const
+const keyOf = (byte: string) => ownerKeyOf(byte, byte, byte)
 const recoveryGuardians = {
   guardians: [
     { address: "0x5555555555555555555555555555555555555555", weight: 1 },
@@ -117,15 +128,15 @@ const full: SliceWalletAccountTarget = {
   version: 7
 }
 const bareHash =
-  "0xee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f7fae1a2ac9b92fcab6f"
+  "0xa43083268f65ed7608596ebdc665cbd0415bc32dcb31fcfce205d08256ec309b"
 const fullHash =
-  "0x263305da34f5976d7d47370b4b3102beb3f7f9038c02c73de6a229b6bdaac101"
+  "0xdc3b27eb83070ce403df2a88e363d5906b2eaf7fb05c7f8aaa635580c74e31c3"
 
 describe("an account's target", () => {
   test("hashes its encoding as written out here", () => {
     // The recovery permission's id for these guardians' first setup, under
     // the modules the manifest pins.
-    expect(recovery.permissionId).toBe("0x8b676219")
+    expect(recovery.permissionId).toBe("0x57fd1bc7")
     expect(hashSliceWalletAccountTarget(bare)).toBe(bareHash)
     expect(hashSliceWalletAccountTarget(full)).toBe(fullHash)
     // The bare hash, rebuilt from its parts.
@@ -174,32 +185,126 @@ describe("an account's target", () => {
         )
       )
     ).toBe(bareHash)
+    // The full hash, rebuilt from its parts: owners by owner id (root's is
+    // the lower), guardians ascending with their weights, removals by
+    // credential.
+    const removals = [
+      {
+        components: [
+          { name: "credentialIdHash", type: "bytes32" },
+          { name: "publicKey", type: "bytes" },
+          { name: "version", type: "uint64" }
+        ],
+        type: "tuple[]"
+      }
+    ] as const
+    expect(
+      keccak256(
+        encodeAbiParameters(
+          [
+            { type: "string" },
+            { type: "address" },
+            { type: "uint64" },
+            { type: "bytes32" },
+            { type: "bytes32" },
+            { type: "bytes32" }
+          ],
+          [
+            "slice-id-account-target-v1",
+            account,
+            7n,
+            keccak256(encodeAbiParameters(passkeys, [[root, second]])),
+            keccak256(
+              encodeAbiParameters(
+                [
+                  { type: "bytes4" },
+                  { type: "address[]" },
+                  { type: "uint24[]" },
+                  { type: "uint24" }
+                ],
+                [
+                  recovery.permissionId,
+                  [
+                    "0x4444444444444444444444444444444444444444",
+                    "0x5555555555555555555555555555555555555555"
+                  ],
+                  [2, 1],
+                  2
+                ]
+              )
+            ),
+            keccak256(
+              encodeAbiParameters(removals, [
+                [
+                  {
+                    credentialIdHash: `0x${"0f".repeat(32)}`,
+                    publicKey: keyOf("0f"),
+                    version: 5n
+                  },
+                  {
+                    credentialIdHash: `0x${"11".repeat(32)}`,
+                    publicKey: keyOf("11"),
+                    version: 3n
+                  },
+                  {
+                    credentialIdHash: `0x${"12".repeat(32)}`,
+                    publicKey: keyOf("12"),
+                    version: 6n
+                  }
+                ]
+              ])
+            )
+          ]
+        )
+      )
+    ).toBe(fullHash)
   })
 
   test("has one canonical form, whatever order and case it is given in", () => {
     const canonical = parseSliceWalletAccountTarget(full)
-    // Owners in ascending owner id, removals in ascending credential.
-    expect(getSliceWalletP256SignerId(root.publicKey)).toBe(
-      "0x05125c24a42d128804e4070ed6fcc8cc98166aa0"
+    // Owners in ascending owner id (the low 20 bytes of the keccak of
+    // CompositeKeyVerifier ‖ its composite key: threshold 2, two members,
+    // P256KeyVerifier ‖ x ‖ y and its leanSPHINCS verifier ‖ key, each after
+    // its length), removals in ascending credential.
+    const ownerIdOf = (publicKey: Hex) =>
+      slice(
+        keccak256(
+          concat([
+            sliceWalletOwnerVerifiers.composite,
+            "0x02020054",
+            sliceWalletOwnerVerifiers.passkey,
+            slice(publicKey, 1, 65),
+            "0x0034",
+            sliceWalletOwnerVerifiers.leanSphincs,
+            slice(publicKey, 65)
+          ])
+        ),
+        12
+      )
+    expect(ownerIdOf(root.publicKey)).toBe(
+      "0x77b00ed06216eeed418ff4e071969ba94d199e1d"
     )
-    expect(getSliceWalletP256SignerId(second.publicKey)).toBe(
-      "0xdbdba00b8f0b6008a03476a6a86bd6320ee6938b"
+    expect(getSliceWalletOwnerId(root.publicKey).toLowerCase()).toBe(
+      "0x77b00ed06216eeed418ff4e071969ba94d199e1d"
+    )
+    expect(ownerIdOf(second.publicKey)).toBe(
+      "0xca2315bccaee872405db685a89cd7ec608abe7d6"
+    )
+    expect(getSliceWalletOwnerId(second.publicKey).toLowerCase()).toBe(
+      "0xca2315bccaee872405db685a89cd7ec608abe7d6"
     )
     expect(canonical).toEqual({
       account,
       owners: [root, second],
       recovery: {
-        permissionId: "0x8b676219",
+        permissionId: "0x57fd1bc7",
         recoveryGuardians: {
           guardians: [
             {
               address: "0x4444444444444444444444444444444444444444",
               weight: 2
             },
-            {
-              address: "0x5555555555555555555555555555555555555555",
-              weight: 1
-            }
+            { address: "0x5555555555555555555555555555555555555555", weight: 1 }
           ],
           threshold: 2
         }
@@ -320,7 +425,7 @@ describe("an account's target", () => {
     )
     refuses(
       { ...bare, owners: [{ ...root, publicKey: `0x04${"00".repeat(63)}` }] },
-      "not 65 bytes"
+      "not 97 bytes"
     )
     refuses({ ...bare, owners: [root, root] }, "same passkey twice")
     // The same key under another credential, and the same credential
@@ -405,10 +510,10 @@ describe("a target's markers", () => {
       "0x020000000000000000000000000000000000000000000000"
     )
     expect(toHex(getSliceWalletAccountTargetKey(bareHash), { size: 24 })).toBe(
-      "0x03ee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f7"
+      "0x03a43083268f65ed7608596ebdc665cbd0415bc32dcb31fc"
     )
     expect(toHex(getSliceWalletAccountTargetKey(fullHash), { size: 24 })).toBe(
-      "0x03263305da34f5976d7d47370b4b3102beb3f7f9038c02c7"
+      "0x03dc3b27eb83070ce403df2a88e363d5906b2eaf7fb05c7f"
     )
     expect(
       buildSliceWalletAccountTargetMarkerCalls({
@@ -423,7 +528,7 @@ describe("a target's markers", () => {
         value: 0n
       },
       {
-        data: "0x7adc576e000000000000000003ee034c009520d74bdfbb0dde6f97d8c134c47aa3c305f70000000000000000000000000000000000000000000000000000000000000001",
+        data: "0x7adc576e000000000000000003a43083268f65ed7608596ebdc665cbd0415bc32dcb31fc0000000000000000000000000000000000000000000000000000000000000001",
         to: account,
         value: 0n
       }
@@ -436,7 +541,7 @@ describe("a target's markers", () => {
       }).map(({ data }) => data)
     ).toEqual([
       "0x7adc576e00000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
-      "0x7adc576e000000000000000003263305da34f5976d7d47370b4b3102beb3f7f9038c02c70000000000000000000000000000000000000000000000000000000000000001"
+      "0x7adc576e000000000000000003dc3b27eb83070ce403df2a88e363d5906b2eaf7fb05c7f0000000000000000000000000000000000000000000000000000000000000001"
     ])
     expect(() => getSliceWalletAccountTargetKey("0x1234")).toThrow("32 bytes")
     expect(() =>
@@ -485,7 +590,7 @@ describe("a target's markers", () => {
           type: "function"
         }
       ],
-      args: [getSliceWalletP256SignerId(second.publicKey), 1],
+      args: [getSliceWalletOwnerId(second.publicKey), 1],
       functionName: "addOwner"
     }),
     to: sliceWalletKernelAddresses.weightedValidator,
@@ -603,12 +708,12 @@ describe("a target's markers", () => {
 })
 
 describe("a target's proof", async () => {
-  const ownerKey = await generateSliceWalletP256KeyPair()
+  const owner = await createTestOwner("signer")
   const installHash = `0x${"c0".repeat(32)}` as const
   const signer: SliceWalletAccountTargetSigner = {
     credentialIdHash: `0x${"a1".repeat(32)}`,
     installHash,
-    publicKey: ownerKey.publicKeyHex
+    publicKey: owner.publicKey
   }
   const target: SliceWalletAccountTarget = {
     ...full,
@@ -689,13 +794,8 @@ describe("a target's proof", async () => {
       validator: sliceWalletKernelAddresses.weightedValidator
     })
   })
-  const approve = (challenge: Hex, origin = idOrigin) =>
-    signTestPasskeyApproval({
-      challenge,
-      key: ownerKey.privateKey,
-      origin,
-      publicKey: ownerKey.publicKeyHex
-    })
+  const approve = (hash: Hex, origin = idOrigin) =>
+    signTestOwnerApproval({ hash, origin, owner })
   const proofOf = async (
     chainId: number | null,
     unsigned: SliceWalletAccountTargetUserOperation
@@ -887,7 +987,10 @@ describe("a target's proof", async () => {
       expect(
         verifies({
           ...proof,
-          signer: { ...signer, publicKey: stranger.publicKeyHex }
+          signer: {
+            ...signer,
+            publicKey: testOwnerKey(stranger.publicKeyHex, "stranger")
+          }
         })
       ).toBe(false)
     // The approval named under another install: after a recovery, every
@@ -1071,7 +1174,7 @@ describe("a target's proof", async () => {
     }, "not 32 bytes")
     refuses((proof) => {
       proof.signer.publicKey = "0x04"
-    }, "not 65 bytes")
+    }, "not 97 bytes")
     refuses((proof) => {
       proof.userOperation = []
     }, "not an object")
@@ -1114,7 +1217,8 @@ describe("a target's proof", async () => {
     }, "not hex")
     for (const [field, bytes] of [
       ["callData", 32_769],
-      ["signature", 8_193],
+      // A signature holds a leanSPHINCS approval: twice a factory's room.
+      ["signature", 16_385],
       ["factoryData", 8_193],
       ["paymasterData", 2_049]
     ] as const)

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Hex } from "viem"
-import { createSliceWalletRecoveryKeyGuardians } from "./protocol/index"
+import { createSliceWalletRecoveryGuardians } from "./protocol/index"
 import {
   createSliceWalletRegistryClient,
   formatSliceWalletCredentialListAuthorization,
@@ -16,9 +16,12 @@ const base = {
   chainId: 8453,
   credentialIdHash: `0x${"22".repeat(32)}` as Hex,
   publicKey: `0x04${"33".repeat(64)}` as Hex,
-  recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-    "0x0000000000000000000000000000000000000001"
-  ),
+  recoveryGuardians: createSliceWalletRecoveryGuardians({
+    keys: [
+      { address: "0x0000000000000000000000000000000000000001", kind: "wallet" }
+    ],
+    threshold: 1
+  }),
   registrationKind: "initial" as const
 }
 
@@ -87,9 +90,15 @@ describe("registry proof challenge commitment", () => {
     expect(
       getSliceWalletRegistryProofChallenge({
         ...base,
-        recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-          "0x0000000000000000000000000000000000000002"
-        )
+        recoveryGuardians: createSliceWalletRecoveryGuardians({
+          keys: [
+            {
+              address: "0x0000000000000000000000000000000000000002",
+              kind: "wallet"
+            }
+          ],
+          threshold: 1
+        })
       })
     ).not.toBe(getSliceWalletRegistryProofChallenge(base))
     expect(

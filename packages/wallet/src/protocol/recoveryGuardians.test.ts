@@ -6,6 +6,7 @@ import {
   getAddress,
   type Hex,
   hashTypedData,
+  hexToBytes,
   keccak256,
   pad,
   parseAbiParameters,
@@ -18,10 +19,22 @@ import {
 } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import {
+  encodeSliceWalletCompositeSignature,
+  getSliceWalletCompositeKeyDigest,
+  getSliceWalletCompositeKeyId,
+  getSliceWalletCompositeKeySigner,
+  readSliceWalletCompositeKey
+} from "./compositeKey"
+import { sliceWalletLeanSphincsKeyBytes } from "./leanSphincs"
+import { getSliceWalletOwnerId, sliceWalletOwnerVerifiers } from "./ownerKey"
+import {
+  createSliceWalletRecoveryGuardians,
   createSliceWalletRecoveryKeyGuardians,
   decodeSliceWalletRecoveryGuardians,
   encodeSliceWalletRecoveryGuardians,
+  getSliceWalletRecoveryCodeCompositeKey,
   getSliceWalletRecoveryConfigurationHash,
+  getSliceWalletRecoveryGuardianId,
   isSameSliceWalletRecoveryGuardians,
   normalizeSliceWalletRecoveryGuardians
 } from "./recovery"
@@ -35,14 +48,20 @@ import {
   verifySliceWalletRecoveryApproval,
   verifySliceWalletRecoveryGuardianProof
 } from "./recoveryGuardians"
+import {
+  getTestLeanSphincsSeed,
+  getTestLeanSphincsSigner,
+  testOwnerKey
+} from "./test/testOwnerKey"
 import type { SliceWalletRecoveryGuardians } from "./types/recovery"
 import {
+  encodeSliceWalletKeyApproval,
   encodeSliceWalletSecp256k1Approval,
   splitSliceWalletWeightedApprovals
 } from "./weightedApproval"
 
 // WeightedSigner's address in Slice's manifest.
-const signerModule = "0x09dD919844A360F59D6e3d386261C72a7f40F94E"
+const signerModule: Address = "0xD14ceCaE067C340E26FE689fcdeeb031D77722DC"
 const account = getAddress("0x000000000000000000000000000000000000acc0")
 const permissionId = "0x5ec0e7ed"
 const replayableNonce =
@@ -92,6 +111,49 @@ const finalize = async (guardian: typeof alice) =>
   encodeSliceWalletSecp256k1Approval(
     await guardian.signTypedData(finalization())
   )
+
+/**
+ * A recovery code's guardian: `wallet`'s secp256k1 key and a leanSPHINCS
+ * key named by `secret`, one composite key, and its packed approval of any
+ * typed data, both keys signing the key's digest of its hash.
+ */
+const recoveryCode = (wallet: typeof alice, secret: string) => {
+  const seed = getTestLeanSphincsSeed(secret)
+  const leanSphincsKey = getTestLeanSphincsSigner().publicKey(seed)
+  const key = getSliceWalletRecoveryCodeCompositeKey({
+    address: wallet.address,
+    leanSphincs: toHex(leanSphincsKey)
+  })
+  return {
+    approve: async (typedData: Parameters<typeof hashTypedData>[0]) => {
+      const digest = getSliceWalletCompositeKeyDigest({
+        hash: hashTypedData(typedData)
+      })
+      return encodeSliceWalletKeyApproval({
+        signature: encodeSliceWalletCompositeSignature([
+          { index: 0, signature: await wallet.sign({ hash: digest }) },
+          {
+            index: 1,
+            signature: toHex(
+              getTestLeanSphincsSigner().sign({
+                message: hexToBytes(digest),
+                publicKey: leanSphincsKey,
+                seed
+              })
+            )
+          }
+        ]),
+        signer: getSliceWalletCompositeKeySigner(key)
+      })
+    },
+    id: getSliceWalletCompositeKeyId(key),
+    key: {
+      address: wallet.address,
+      kind: "recovery-code" as const,
+      leanSphincs: toHex(leanSphincsKey)
+    }
+  }
+}
 
 describe("recovery guardians", () => {
   it("keeps guardians in ascending address order, whatever order they come in", () => {
@@ -203,11 +265,118 @@ describe("recovery guardians", () => {
     )
   })
 
-  it("makes a browser recovery key a single guardian enough alone", () => {
-    expect(createSliceWalletRecoveryKeyGuardians(alice.address)).toEqual({
-      guardians: [{ address: alice.address, weight: 1 }],
-      threshold: 1
+  it("makes a recovery code one guardian, its composite key, enough alone", () => {
+    const leanSphincs =
+      `0x${"5a".repeat(sliceWalletLeanSphincsKeyBytes)}` as const
+    const key = getSliceWalletRecoveryCodeCompositeKey({
+      address: alice.address,
+      leanSphincs
     })
+    // Both keys sign: the secp256k1 key's address, then the leanSPHINCS key
+    // under its verifier, with no salt.
+    expect(readSliceWalletCompositeKey(key)).toEqual({
+      members: [
+        alice.address.toLowerCase() as Hex,
+        concat([
+          sliceWalletOwnerVerifiers.leanSphincs,
+          leanSphincs
+        ]).toLowerCase() as Hex
+      ],
+      salt: "0x",
+      threshold: 2
+    })
+    const id = getSliceWalletCompositeKeyId(key)
+    expect(
+      getSliceWalletRecoveryGuardianId({
+        address: alice.address,
+        kind: "recovery-code",
+        leanSphincs
+      })
+    ).toBe(id)
+    expect(
+      createSliceWalletRecoveryKeyGuardians({
+        address: alice.address,
+        leanSphincs
+      })
+    ).toEqual({ guardians: [{ address: id, weight: 1 }], threshold: 1 })
+    expect(() =>
+      createSliceWalletRecoveryKeyGuardians({
+        address: alice.address,
+        leanSphincs: "0x1234"
+      })
+    ).toThrow("32 bytes")
+  })
+
+  it("names a passkey guardian as an owner, and a wallet by its address", () => {
+    const passkey = `0x04${"11".repeat(64)}${"22".repeat(32)}` as const
+    expect(
+      getSliceWalletRecoveryGuardianId({ kind: "passkey", publicKey: passkey })
+    ).toBe(getSliceWalletOwnerId(passkey))
+    expect(
+      getSliceWalletRecoveryGuardianId({
+        address: alice.address.toLowerCase() as Address,
+        kind: "wallet"
+      })
+    ).toBe(alice.address)
+  })
+
+  it("weighs each guardian as set up: a code at k or required, the others at 1", () => {
+    const passkey = `0x04${"11".repeat(64)}${"22".repeat(32)}` as const
+    const code = {
+      address: alice.address,
+      kind: "recovery-code" as const,
+      leanSphincs: `0x${"5b".repeat(32)}` as const
+    }
+    const others = [
+      { kind: "passkey" as const, publicKey: passkey },
+      { address: bob.address, kind: "wallet" as const },
+      { address: carol.address, kind: "wallet" as const }
+    ]
+    const weightOf = (
+      guardians: SliceWalletRecoveryGuardians,
+      key: Parameters<typeof getSliceWalletRecoveryGuardianId>[0]
+    ) =>
+      guardians.guardians.find(
+        ({ address }) => address === getSliceWalletRecoveryGuardianId(key)
+      )?.weight
+    // The code alone, or any two of the three others.
+    const either = createSliceWalletRecoveryGuardians({
+      keys: [{ ...code, weight: 2 }, ...others],
+      threshold: 2
+    })
+    expect(either.threshold).toBe(2)
+    expect(weightOf(either, code)).toBe(2)
+    for (const other of others) expect(weightOf(either, other)).toBe(1)
+    // The code and two of the others: the code at 3 − 2 + 1, threshold 4.
+    const required = createSliceWalletRecoveryGuardians({
+      keys: [{ ...code, weight: 2 }, ...others],
+      threshold: 4
+    })
+    expect(required.threshold).toBe(4)
+    expect(weightOf(required, code)).toBe(2)
+    expect(
+      createSliceWalletRecoveryGuardians({ keys: others, threshold: 1 })
+    ).toEqual(
+      normalizeSliceWalletRecoveryGuardians({
+        guardians: others.map((key) => ({
+          address: getSliceWalletRecoveryGuardianId(key),
+          weight: 1
+        })),
+        threshold: 1
+      })
+    )
+    expect(() =>
+      createSliceWalletRecoveryGuardians({
+        keys: [{ ...code, weight: 2 }, ...others],
+        threshold: 6
+      })
+    ).toThrow("reachable")
+    expect(() =>
+      createSliceWalletRecoveryGuardians({
+        keys: [code, { ...code, weight: 3 }],
+        threshold: 1
+      })
+    ).toThrow("listed twice")
   })
 
   it("hashes approvals and finalizations as WeightedSigner does", () => {
@@ -295,10 +464,10 @@ describe("recovery guardians", () => {
       "0xa5abc3874b84660be9cfd22be90794258e9fba85dc5d23902dc3a69dee8b99b1"
     )
     expect(hashTypedData(approval())).toBe(
-      "0x7730800d428db569cae50a2f0f1a427b32423c53aab1663d0759e2100b45cb91"
+      "0x9ef3c59d26df0bc261158b0cb140fd7f4ed7b7b6c2e153ef90c999bee714c769"
     )
     expect(hashTypedData(finalization())).toBe(
-      "0x35667d384e569f6b1140a53ec4f83d74bbad578c65346440c6821881002d45e8"
+      "0xa90d27cdb355d647f1993ec357e6386fe2a49e39df33371a571cd79a0ce67531"
     )
   })
 
@@ -518,6 +687,194 @@ describe("recovery guardians", () => {
 
     expect(await approvalFrom(carol)).toBe(true)
     expect(await approvalFrom(carol, bob.address)).toBe(false)
+  })
+
+  it("reads a recovery code's composite approval as coming from its id", async () => {
+    const code = recoveryCode(alice, "recovery code")
+    const signed = await code.approve(approval())
+    expect(
+      await recoverSliceWalletRecoveryApprovalSigner({
+        approval: signed,
+        typedData: approval()
+      })
+    ).toBe(code.id)
+    // Another operation's typed data, or the secp256k1 key's signature
+    // alone, comes from no one.
+    expect(
+      await recoverSliceWalletRecoveryApprovalSigner({
+        approval: signed,
+        typedData: approval(chainBoundNonce)
+      })
+    ).toBeNull()
+    const key = getSliceWalletRecoveryCodeCompositeKey(code.key)
+    const digest = getSliceWalletCompositeKeyDigest({
+      hash: hashTypedData(approval())
+    })
+    expect(
+      await recoverSliceWalletRecoveryApprovalSigner({
+        approval: encodeSliceWalletKeyApproval({
+          signature: encodeSliceWalletCompositeSignature([
+            { index: 0, signature: await alice.sign({ hash: digest }) }
+          ]),
+          signer: getSliceWalletCompositeKeySigner(key)
+        }),
+        typedData: approval()
+      })
+    ).toBeNull()
+  })
+
+  it("lets a code weighted at k recover alone, and k others without it", async () => {
+    const code = recoveryCode(alice, "weighted code")
+    const passkey = testOwnerKey(`0x04${"11".repeat(64)}`, "passkey guardian")
+    const guardians = createSliceWalletRecoveryGuardians({
+      keys: [
+        { ...code.key, weight: 2 },
+        { kind: "passkey", publicKey: passkey },
+        { address: bob.address, kind: "wallet" },
+        { address: carol.address, kind: "wallet" }
+      ],
+      threshold: 2
+    })
+    const setup = {
+      configuration: getSliceWalletRecoveryConfigurationHash({
+        generation: 0,
+        recoveryGuardians: guardians
+      }),
+      signerModule
+    }
+    const approvalOf = getSliceWalletRecoveryApprovalTypedData({
+      ...setup,
+      operation: { callData, nonce: replayableNonce, sender: account },
+      permissionId
+    })
+    const finalizationOf = getSliceWalletRecoveryFinalizationTypedData({
+      ...setup,
+      replayable: true,
+      userOperationHash: operationHash
+    })
+    const final = {
+      approval: await code.approve(finalizationOf),
+      guardian: code.id
+    }
+    // The code signs last, and alone.
+    expect(
+      await encodeSliceWalletRecoveryGuardianSignature({
+        approvalTypedData: approvalOf,
+        approvals: [],
+        finalization: final,
+        finalizationTypedData: finalizationOf,
+        recoveryGuardians: guardians
+      })
+    ).toBe(final.approval)
+    // Two wallets, one approving and one signing last, without the code.
+    const bobFinal = {
+      approval: encodeSliceWalletSecp256k1Approval(
+        await bob.signTypedData(finalizationOf)
+      ),
+      guardian: bob.address
+    }
+    const carolApproval = {
+      approval: encodeSliceWalletSecp256k1Approval(
+        await carol.signTypedData(approvalOf)
+      ),
+      guardian: carol.address
+    }
+    expect(
+      await encodeSliceWalletRecoveryGuardianSignature({
+        approvalTypedData: approvalOf,
+        approvals: [carolApproval],
+        finalization: bobFinal,
+        finalizationTypedData: finalizationOf,
+        recoveryGuardians: guardians
+      })
+    ).toBe(concat([carolApproval.approval, bobFinal.approval]))
+    // One wallet alone is short.
+    await expect(
+      encodeSliceWalletRecoveryGuardianSignature({
+        approvalTypedData: approvalOf,
+        approvals: [],
+        finalization: bobFinal,
+        finalizationTypedData: finalizationOf,
+        recoveryGuardians: guardians
+      })
+    ).rejects.toThrow("add up to 1 of the 2 needed")
+  })
+
+  it("requires the code where it is set up so: n − k + 1 for it, threshold n + 1", async () => {
+    const code = recoveryCode(alice, "required code")
+    // Two others, one of them needed: the code at 2, threshold 3.
+    const guardians = createSliceWalletRecoveryGuardians({
+      keys: [
+        { ...code.key, weight: 2 },
+        { address: bob.address, kind: "wallet" },
+        { address: carol.address, kind: "wallet" }
+      ],
+      threshold: 3
+    })
+    const setup = {
+      configuration: getSliceWalletRecoveryConfigurationHash({
+        generation: 0,
+        recoveryGuardians: guardians
+      }),
+      signerModule
+    }
+    const approvalOf = getSliceWalletRecoveryApprovalTypedData({
+      ...setup,
+      operation: { callData, nonce: replayableNonce, sender: account },
+      permissionId
+    })
+    const finalizationOf = getSliceWalletRecoveryFinalizationTypedData({
+      ...setup,
+      replayable: true,
+      userOperationHash: operationHash
+    })
+    const encode = (
+      approvals: readonly { approval: Hex; guardian: Address }[],
+      finalization: { approval: Hex; guardian: Address }
+    ) =>
+      encodeSliceWalletRecoveryGuardianSignature({
+        approvalTypedData: approvalOf,
+        approvals,
+        finalization,
+        finalizationTypedData: finalizationOf,
+        recoveryGuardians: guardians
+      })
+    const codeFinal = {
+      approval: await code.approve(finalizationOf),
+      guardian: code.id
+    }
+    const wallet = async (guardian: typeof alice) => ({
+      approval: encodeSliceWalletSecp256k1Approval(
+        await guardian.signTypedData(approvalOf)
+      ),
+      guardian: guardian.address
+    })
+    // The code with one other recovers.
+    await expect(encode([await wallet(bob)], codeFinal)).resolves.toMatch(/^0x/)
+    // The code alone, or both others without it, doesn't.
+    await expect(encode([], codeFinal)).rejects.toThrow(
+      "add up to 2 of the 3 needed"
+    )
+    await expect(
+      encode([await wallet(bob)], {
+        approval: encodeSliceWalletSecp256k1Approval(
+          await carol.signTypedData(finalizationOf)
+        ),
+        guardian: carol.address
+      })
+    ).rejects.toThrow("add up to 2 of the 3 needed")
+    // The code may approve while another signs last.
+    await expect(
+      encode(
+        [{ approval: await code.approve(approvalOf), guardian: code.id }],
+        {
+          approval: encodeSliceWalletSecp256k1Approval(
+            await carol.signTypedData(finalizationOf)
+          ),
+          guardian: carol.address
+        }
+      )
+    ).resolves.toMatch(/^0x/)
   })
 
   it("accepts a guardian proof by ecrecover alone, never as a recovery signature", async () => {

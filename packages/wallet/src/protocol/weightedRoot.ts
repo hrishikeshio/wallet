@@ -5,36 +5,53 @@ import {
   concat,
   decodeAbiParameters,
   encodeAbiParameters,
+  getAddress,
   type Hex,
   hashTypedData,
   hexToBytes,
   isAddressEqual,
   keccak256,
   numberToHex,
-  stringToBytes,
+  slice,
+  stringToHex,
   toHex,
   zeroHash
 } from "viem"
+import {
+  encodeSliceWalletCompositeSignature,
+  getSliceWalletCompositeKeySigner,
+  readSliceWalletCompositeKey,
+  readSliceWalletCompositeSignature,
+  verifySliceWalletCompositeSignature
+} from "./compositeKey"
 import {
   decodeKernelNonce,
   isKernelReplayableValidationMode
 } from "./kernel/nonce"
 import {
-  getSliceWalletP256SignerId,
+  encodeSliceWalletOwnerKey,
+  getSliceWalletOwnerCompositeKey,
+  getSliceWalletOwnerId,
+  sliceWalletOwnerVerifiers
+} from "./ownerKey"
+import {
   isSliceWalletP256LowSSignature,
   normalizeSliceWalletP256Scalars
 } from "./p256Server"
 import {
+  encodeSliceWalletKeyApproval,
   getSliceWalletWeightedDomain,
   getSliceWalletWeightedOperationTypedData,
-  getSliceWalletWeightedProposalTypedData
+  getSliceWalletWeightedProposalTypedData,
+  readSliceWalletKeyApproval
 } from "./weightedApproval"
 
 /*
  * WeightedValidator, the account's root: weighted key owners and a
- * threshold. Every passkey of a Slice account is an owner, at weight 1 and
- * threshold 1, so any of them signs for the account alone. A P-256 owner's
- * id is the low 20 bytes of keccak(x ‖ y).
+ * threshold. Every owner of a Slice account (a device) is one owner there,
+ * its composite key of its passkey and its leanSPHINCS key, both of which
+ * must sign (`getSliceWalletOwnerId`), at weight 1 under the threshold 1:
+ * any owner signs for the account alone, with both of its keys.
  *
  * Install data carries a salt, and every approval signs the install hash,
  * the keccak of the root's last install data (its creation's, or a
@@ -49,7 +66,7 @@ import {
  * applied the same changes in the same order hold the same one.
  */
 
-/** Whether `publicKey`'s passkey is among `owners` (owner ids). */
+/** Whether `publicKey`'s owner id (`getSliceWalletOwnerId`) is among `owners`. */
 export const isSliceWalletRootOwner = ({
   owners,
   publicKey
@@ -57,7 +74,7 @@ export const isSliceWalletRootOwner = ({
   owners: readonly Address[]
   publicKey: Hex
 }) => {
-  const id = getSliceWalletP256SignerId(publicKey)
+  const id = getSliceWalletOwnerId(publicKey)
   return owners.some((owner) => isAddressEqual(owner, id))
 }
 
@@ -82,8 +99,8 @@ const ascending = (owners: readonly Address[]) =>
   )
 
 /**
- * The owners and salt of `data` when it is exactly a root install Slice ID
- * makes: one or more owners in strictly ascending id, each at weight 1,
+ * The owner ids and salt of `data` when it is exactly a root install Slice
+ * ID makes: one or more owners in strictly ascending id, each at weight 1,
  * threshold 1, under any salt, canonically encoded. Null for anything else.
  */
 export const readSliceWalletRootInstallData = (
@@ -117,9 +134,9 @@ export const isSliceWalletRootInstallData = (data: Hex) =>
   readSliceWalletRootInstallData(data) !== null
 
 /**
- * The root's install data: `owners`' passkeys in ascending owner id, each
- * at weight 1, threshold 1, under `salt`. It throws for no owner and for a
- * passkey named twice.
+ * The root's install data: `owners`' ids in ascending order, each at weight
+ * 1, threshold 1, under `salt`. It throws for no owner and for an owner
+ * named twice.
  */
 export const encodeSliceWalletRootInstallData = ({
   owners,
@@ -129,10 +146,10 @@ export const encodeSliceWalletRootInstallData = ({
   salt: Hex
 }) => {
   const ids = owners
-    .map(({ publicKey }) => getSliceWalletP256SignerId(publicKey))
+    .map(({ publicKey }) => getSliceWalletOwnerId(publicKey))
     .sort((left, right) => (BigInt(left) < BigInt(right) ? -1 : 1))
   if (ids.length === 0 || !ascending(ids))
-    throw new Error("A root installs one or more distinct passkeys.")
+    throw new Error("A root installs one or more distinct owners.")
   return encodeAbiParameters(rootInstallParameters, [
     ids,
     ids.map(() => 1),
@@ -245,9 +262,11 @@ export const getSliceWalletRootMessageApprovalHash = ({
   })
 
 /**
- * What the root's owners sign for Kernel's `hash`: an operation's, given its
- * nonce (bound to the chain unless the nonce is replayable), or a message's,
- * an ERC-1271 check's or an install approval's.
+ * What the root checks an owner's approval of for Kernel's `hash`: an
+ * operation's final hash, given its nonce (bound to the chain unless the
+ * nonce is replayable), or a message's, an ERC-1271 check's or an install
+ * approval's. The owner's keys sign its composite digest
+ * (`getSliceWalletCompositeKeyDigest`).
  */
 export const getSliceWalletRootApprovalHash = ({
   chainId,
@@ -274,23 +293,6 @@ export const getSliceWalletRootApprovalHash = ({
         validator
       })
 
-const p256FieldPrime =
-  0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn
-
-/** An uncompressed P-256 key (0x04 ‖ x ‖ y) in SEC1 compressed form. */
-export const compressSliceWalletP256PublicKey = (publicKey: Hex): Hex => {
-  const bytes = hexToBytes(publicKey)
-  if (bytes.length !== 65 || bytes[0] !== 4) {
-    throw new Error("Expected an uncompressed P-256 public key.")
-  }
-  const y = BigInt(bytesToHex(bytes.slice(33)))
-  if (y >= p256FieldPrime) throw new Error("Invalid P-256 public key.")
-  return concat([
-    y % 2n === 0n ? "0x02" : "0x03",
-    bytesToHex(bytes.slice(1, 33))
-  ])
-}
-
 /**
  * The start of a passkey assertion's client data, up to its challenge, in
  * the standard field order the weighted modules rebuild.
@@ -313,24 +315,22 @@ const uint16 = (length: number, label: string) => {
 }
 
 /**
- * A passkey's approval in the weighted modules' packed form (key type 1):
- * its compressed key, `r ‖ s` with `s` in the low half, the authenticator
- * data and the client data after the challenge, each after a 2-byte length.
- * The modules rebuild the client data's start from the hash they check, so
- * the assertion must be of `challenge`, in the standard field order.
+ * A passkey's signature as P256KeyVerifier takes it: `r ‖ s` with `s` in
+ * the low half, the authenticator data after a 2-byte length, then the
+ * client data after the challenge. The verifier rebuilds the client data's
+ * start from the hash it checks, so the assertion must be of `challenge`,
+ * in the standard field order.
  */
-export const encodeSliceWalletPasskeyApproval = ({
+export const encodeSliceWalletPasskeySignature = ({
   authenticatorData,
   challenge,
   clientDataJSON,
-  publicKey,
   r,
   s
 }: {
   authenticatorData: Hex
   challenge: Hex
   clientDataJSON: string
-  publicKey: Hex
   r: bigint
   s: bigint
 }): Hex => {
@@ -338,72 +338,75 @@ export const encodeSliceWalletPasskeyApproval = ({
   if (!clientDataJSON.startsWith(start)) {
     throw new Error("The passkey assertion is not of this challenge.")
   }
-  const tail = stringToBytes(clientDataJSON.slice(start.length))
   const signature = normalizeSliceWalletP256Scalars(r, s)
   return concat([
-    "0x01",
-    compressSliceWalletP256PublicKey(publicKey),
     toHex(signature.r, { size: 32 }),
     toHex(signature.s, { size: 32 }),
     uint16(hexToBytes(authenticatorData).length, "Authenticator data"),
     authenticatorData,
-    uint16(tail.length, "Client data"),
-    bytesToHex(tail)
+    stringToHex(clientDataJSON.slice(start.length))
   ])
 }
 
 /**
- * A packed passkey approval's parts (`encodeSliceWalletPasskeyApproval`):
- * the compressed key, `r` and `s`, the authenticator data and the client
- * data after the challenge. It throws on anything else, trailing bytes
- * included.
+ * A passkey signature's parts (`encodeSliceWalletPasskeySignature`): `r`
+ * and `s`, the authenticator data and the client data after the challenge.
+ * It throws on anything else.
  */
-export const decodeSliceWalletPasskeyApproval = (approval: Hex) => {
-  const bytes = hexToBytes(approval)
-  if (bytes.length < 102 || bytes[0] !== 1)
-    throw new Error("Not a packed passkey approval.")
-  const authenticatorLength = (bytes[98] ?? 0) * 256 + (bytes[99] ?? 0)
-  const tailAt = 100 + authenticatorLength
-  if (bytes.length < tailAt + 2)
-    throw new Error("Not a packed passkey approval.")
-  const tailLength = (bytes[tailAt] ?? 0) * 256 + (bytes[tailAt + 1] ?? 0)
-  if (bytes.length !== tailAt + 2 + tailLength)
-    throw new Error("Not a packed passkey approval.")
+export const decodeSliceWalletPasskeySignature = (signature: Hex) => {
+  const signed = hexToBytes(signature)
+  if (signed.length < 66) throw new Error("Not a passkey's signature.")
+  const tailAt = 66 + (signed[64] ?? 0) * 256 + (signed[65] ?? 0)
+  if (signed.length < tailAt) throw new Error("Not a passkey's signature.")
   return {
-    authenticatorData: bytesToHex(bytes.slice(100, tailAt)),
+    authenticatorData: bytesToHex(signed.slice(66, tailAt)),
     // Byte for byte: a leading BOM stays part of the signed tail.
     clientDataTail: new TextDecoder("utf-8", {
       fatal: true,
       ignoreBOM: true
-    }).decode(bytes.slice(tailAt + 2)),
-    publicKey: bytesToHex(bytes.slice(1, 34)),
-    r: BigInt(bytesToHex(bytes.slice(34, 66))),
-    s: BigInt(bytesToHex(bytes.slice(66, 98)))
+    }).decode(signed.slice(tailAt)),
+    r: BigInt(bytesToHex(signed.slice(0, 32))),
+    s: BigInt(bytesToHex(signed.slice(32, 64)))
   }
 }
 
 /**
- * Whether `approval` is `publicKey`'s packed approval of `challenge`, made
- * at `idOrigin` with user verification: what the weighted modules check on
- * chain, and the origin they can't. It reads no chain and says nothing of
- * whether the key holds a root anywhere.
+ * A P-256 key's packed passkey approval's parts (kind 1, a signer of a
+ * verifier and `x ‖ y`, and `encodeSliceWalletPasskeySignature`'s
+ * signature): its verifier, its uncompressed key, `r` and `s`, the
+ * authenticator data and the client data after the challenge. It throws on
+ * anything else, trailing bytes included.
  */
-export const verifySliceWalletPasskeyApproval = ({
+export const decodeSliceWalletPasskeyApproval = (approval: Hex) => {
+  const { signature, signer } = readSliceWalletKeyApproval(approval)
+  if (hexToBytes(signer).length !== 84)
+    throw new Error("Not a packed passkey approval.")
+  return {
+    ...decodeSliceWalletPasskeySignature(signature),
+    publicKey: concat(["0x04", slice(signer, 20)]),
+    verifier: getAddress(slice(signer, 0, 20))
+  }
+}
+
+/**
+ * Whether `approval` is a passkey's approval, under the P-256 verifier owners
+ * and guardians sign under, of `challenge`, made at `idOrigin` with user
+ * verification: what the verifier checks on chain, and the origin it can't.
+ * The key is the one the approval names; it reads no chain.
+ */
+export const verifySliceWalletP256KeyApproval = ({
   approval,
   challenge,
-  idOrigin,
-  publicKey
+  idOrigin
 }: {
   approval: Hex
   challenge: Hex
   idOrigin: string
-  publicKey: Hex
 }) => {
   try {
     const parts = decodeSliceWalletPasskeyApproval(approval)
     if (
-      parts.publicKey.toLowerCase() !==
-        compressSliceWalletP256PublicKey(publicKey).toLowerCase() ||
+      !isAddressEqual(parts.verifier, sliceWalletOwnerVerifiers.passkey) ||
       !isSliceWalletP256LowSSignature(parts.r, parts.s)
     )
       return false
@@ -419,10 +422,123 @@ export const verifySliceWalletPasskeyApproval = ({
         userVerificationRequired: true
       },
       origin,
-      publicKey: PublicKey.fromHex(publicKey),
+      publicKey: PublicKey.fromHex(parts.publicKey),
       rpId: new URL(origin).hostname,
       signature: { r: parts.r, s: parts.s }
     })
+  } catch {
+    return false
+  }
+}
+
+/**
+ * An owner's approval (kind 1): its composite key's signer
+ * (`getSliceWalletOwnerCompositeKey`) and its composite signature, its
+ * passkey's assertion (`encodeSliceWalletPasskeySignature`), then its
+ * leanSPHINCS key's signature, both of `challenge`, the composite digest of
+ * the root's hash (`getSliceWalletCompositeKeyDigest`).
+ */
+export const encodeSliceWalletRootApproval = ({
+  assertion,
+  challenge,
+  leanSphincsSignature,
+  publicKey
+}: {
+  /** The passkey's assertion of `challenge`. */
+  assertion: {
+    authenticatorData: Hex
+    clientDataJSON: string
+    r: bigint
+    s: bigint
+  }
+  challenge: Hex
+  leanSphincsSignature: Hex
+  /** The owner's key. */
+  publicKey: Hex
+}): Hex =>
+  encodeSliceWalletKeyApproval({
+    // The members' order in the key: the passkey, then the leanSPHINCS key.
+    signature: encodeSliceWalletCompositeSignature([
+      {
+        index: 0,
+        signature: encodeSliceWalletPasskeySignature({
+          ...assertion,
+          challenge
+        })
+      },
+      { index: 1, signature: leanSphincsSignature }
+    ]),
+    signer: getSliceWalletCompositeKeySigner(
+      getSliceWalletOwnerCompositeKey(publicKey)
+    )
+  })
+
+/**
+ * An owner's approval's parts (`encodeSliceWalletRootApproval`): the
+ * owner's key, its passkey's signature's parts
+ * (`decodeSliceWalletPasskeySignature`) and its leanSPHINCS key's
+ * signature. It checks no signature, and throws for anything but an owner's
+ * approval under the current deployment's verifiers.
+ */
+export const decodeSliceWalletRootApproval = (approval: Hex) => {
+  const { signature, signer } = readSliceWalletKeyApproval(approval)
+  if (
+    !isAddressEqual(slice(signer, 0, 20), sliceWalletOwnerVerifiers.composite)
+  )
+    throw new Error("Not an owner's approval.")
+  const key = slice(signer, 20)
+  const [passkey, leanSphincs] = readSliceWalletCompositeKey(key).members
+  if (passkey === undefined || leanSphincs === undefined)
+    throw new Error("Not an owner's approval.")
+  const publicKey = encodeSliceWalletOwnerKey({
+    leanSphincs: slice(leanSphincs, 20),
+    passkey: concat(["0x04", slice(passkey, 20)])
+  })
+  // The key the owner's would be: its verifiers, threshold and no salt.
+  if (getSliceWalletOwnerCompositeKey(publicKey) !== key.toLowerCase())
+    throw new Error("Not an owner's approval.")
+  const [passkeySignature, leanSphincsSignature, ...rest] =
+    readSliceWalletCompositeSignature(signature)
+  if (
+    passkeySignature?.index !== 0 ||
+    leanSphincsSignature?.index !== 1 ||
+    rest.length !== 0
+  )
+    throw new Error("Not an owner's approval.")
+  return {
+    leanSphincsSignature: leanSphincsSignature.signature,
+    passkey: decodeSliceWalletPasskeySignature(passkeySignature.signature),
+    publicKey
+  }
+}
+
+/**
+ * Whether `approval` is exactly `publicKey`'s approval of the root's `hash`
+ * (`encodeSliceWalletRootApproval`), its passkey's made at `idOrigin`: what
+ * the root and the verifiers check on chain, and the origin they can't. It
+ * reads no chain, and says nothing of whether the owner holds a root
+ * anywhere.
+ */
+export const verifySliceWalletRootApproval = ({
+  approval,
+  hash,
+  idOrigin,
+  publicKey
+}: {
+  approval: Hex
+  /** What the root checks (`getSliceWalletRootApprovalHash`). */
+  hash: Hex
+  idOrigin: string
+  /** The owner's key. */
+  publicKey: Hex
+}) => {
+  try {
+    const { signature, signer } = readSliceWalletKeyApproval(approval)
+    const key = getSliceWalletOwnerCompositeKey(publicKey)
+    return (
+      signer.toLowerCase() === getSliceWalletCompositeKeySigner(key) &&
+      verifySliceWalletCompositeSignature({ hash, idOrigin, key, signature })
+    )
   } catch {
     return false
   }

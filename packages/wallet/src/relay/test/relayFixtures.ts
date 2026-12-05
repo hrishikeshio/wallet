@@ -13,7 +13,6 @@ import {
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { buildSliceWalletAccountChangeCopyCalls } from "../../accountTargetCalls"
 import { encodeKernelCalls } from "../../kernel/execution"
-import { generateSliceWalletP256KeyPair } from "../../p256"
 import {
   buildSliceWalletAccountTargetProof,
   hashSliceWalletAccountTarget,
@@ -25,7 +24,7 @@ import {
   sliceWalletKernelAddresses,
   sliceWalletSimulationMulticall
 } from "../../protocol/constants"
-import { getSliceWalletP256SignerId } from "../../protocol/p256Server"
+import { getSliceWalletOwnerId } from "../../protocol/ownerKey"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission
@@ -44,6 +43,7 @@ import type {
   SliceWalletAccountTargetSigner,
   SliceWalletAccountTargetUserOperation
 } from "../../protocol/types/accountTarget"
+import type { SliceWalletRecoveryGuardians } from "../../protocol/types/recovery"
 import {
   getSliceWalletRootInstallHash,
   getSliceWalletRootOperationApprovalHash,
@@ -62,7 +62,7 @@ import {
 import { getSliceWalletAccountCreation } from "../../rotation/creation"
 import { readSliceWalletAccountState } from "../../rotation/state"
 import { createAccountChain } from "../../rotation/test/accountChain"
-import { signTestPasskeyApproval } from "../../test/passkeyApproval"
+import { createTestOwner, signTestOwnerApproval } from "../../test/testOwner"
 import type {
   SliceWalletRecoveryStop,
   SliceWalletRecoveryStopRequest
@@ -83,14 +83,22 @@ export const idOrigin = "https://id.slice.so"
  */
 export const chainId = 31_337
 
-export type Passkey = SliceWalletRegisteredRootCredential & { key: CryptoKey }
+/**
+ * An owner with its passkey's private key: its key is its passkey's, then a
+ * leanSPHINCS key.
+ */
+export type Passkey = SliceWalletRegisteredRootCredential & {
+  key: CryptoKey
+  owner: Awaited<ReturnType<typeof createTestOwner>>
+}
 
 export const newPasskey = async (marker: number): Promise<Passkey> => {
-  const pair = await generateSliceWalletP256KeyPair()
+  const owner = await createTestOwner(`owner ${marker}`)
   return {
     credentialIdHash: pad(toHex(marker), { size: 32 }),
-    key: pair.privateKey,
-    publicKey: pair.publicKeyHex
+    key: owner.key,
+    owner,
+    publicKey: owner.publicKey
   }
 }
 
@@ -107,11 +115,11 @@ export const first = await newPasskey(0xa1)
 export const second = await newPasskey(0xa2)
 export const third = await newPasskey(0xa3)
 
-/** A passkey's owner id, as WeightedValidator keeps it. */
+/** An owner's id, as WeightedValidator keeps it. */
 export const ownerOf = (passkey: { publicKey: Hex }) =>
-  getSliceWalletP256SignerId(passkey.publicKey)
+  getSliceWalletOwnerId(passkey.publicKey)
 
-const guardians = {
+const guardians: SliceWalletRecoveryGuardians = {
   guardians: [
     {
       address: "0x00000000000000000000000000000000000000A1" as Address,
@@ -313,18 +321,12 @@ export const signTogether = async <
   operations: readonly Operation[]
   origin?: string
 }) => {
-  const { challenge, proofs, proposals, root } =
-    getSliceWalletAccountChangeApproval({
-      installHash,
-      operations
-    })
+  const { hash, proofs, proposals, root } = getSliceWalletAccountChangeApproval(
+    { installHash, operations }
+  )
   return signSliceWalletAccountChange({
-    approval: await signTestPasskeyApproval({
-      challenge,
-      key: by.key,
-      origin,
-      publicKey: by.publicKey
-    }),
+    // Both of the owner's keys, in one prompt.
+    approval: await signTestOwnerApproval({ hash, origin, owner: by.owner }),
     operations,
     proofs,
     proposals,
@@ -427,17 +429,16 @@ export const signStop = async ({
     signer,
     userOperation: {
       ...userOperation,
-      signature: await signTestPasskeyApproval({
-        challenge: getSliceWalletRootOperationApprovalHash({
+      signature: await signTestOwnerApproval({
+        hash: getSliceWalletRootOperationApprovalHash({
           chainId,
           installHash,
           replayable: true,
           userOperationHash: hash,
           validator: sliceWalletKernelAddresses.weightedValidator
         }),
-        key: by.key,
         origin,
-        publicKey: by.publicKey
+        owner: by.owner
       })
     }
   }

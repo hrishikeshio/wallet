@@ -14,7 +14,7 @@ import {
   encodeKernelPermissionUninstallCalls,
   getKernelPermissionInstalls
 } from "./protocol/kernel"
-import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import { getSliceWalletOwnerId } from "./protocol/ownerKey"
 import { createRecoveryPermission } from "./protocol/recovery"
 import type { SliceWalletAccountTarget } from "./protocol/types/accountTarget"
 import { encodeSliceWalletRootInstallData } from "./protocol/weightedRoot"
@@ -49,7 +49,7 @@ import {
 } from "./rotation/test/accountTargetWorld"
 
 const idOf = ({ publicKey }: { publicKey: Hex }) =>
-  getSliceWalletP256SignerId(publicKey).toLowerCase() as Address
+  getSliceWalletOwnerId(publicKey).toLowerCase() as Address
 const added = (passkey: Passkey) => `addOwner:${idOf(passkey)}`
 const removed = (passkey: Passkey) => `removeOwner:${idOf(passkey)}`
 const installOf = (method: typeof firstRecovery) => ({

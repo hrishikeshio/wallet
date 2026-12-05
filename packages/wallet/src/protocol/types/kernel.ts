@@ -75,6 +75,13 @@ export type SliceKernelValidator = {
   address: Address
   getEnableData: () => Promise<Hex>
   getStubSignature: () => Promise<Hex>
+  /**
+   * The verification gas its signature takes, where an estimate with the stub
+   * one falls short: with the account's creation, or null once deployed.
+   */
+  getVerificationGas?: (
+    creation: readonly { module: Address; moduleData: Hex }[] | null
+  ) => bigint
   signHash: (hash: Hex, context: SliceKernelSignatureContext) => Promise<Hex>
 }
 

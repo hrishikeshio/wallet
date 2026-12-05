@@ -64,17 +64,16 @@ import {
 } from "viem/account-abstraction"
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts"
 import { encodeKernelCalls } from "../src/kernel/execution"
-import { generateSliceWalletP256KeyPair } from "../src/p256"
 import { readSliceWalletRoot } from "../src/protocol/authorization"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission,
+  createSliceWalletRecoveryGuardians,
   createSliceWalletRecoveryKeyGuardians,
   encodeSliceWalletRecoveryGuardianSignature,
   encodeSliceWalletSecp256k1Approval,
   getSliceWalletRecoveryApprovalTypedData,
   getSliceWalletRecoveryFinalizationTypedData,
-  normalizeSliceWalletRecoveryGuardians,
   readSliceWalletRecoveryGenerations,
   type SliceWalletRecoveryGuardians,
   sliceRecoveryTimelockDelaySec,
@@ -91,11 +90,12 @@ import {
   sliceWalletKernelV4Ep09R1DeploymentProfileId,
   splitKernelNonce
 } from "../src/protocol/kernel"
-import { getSliceWalletP256SignerId } from "../src/protocol/p256Server"
+import { getSliceWalletOwnerId } from "../src/protocol/ownerKey"
+import { getTestLeanSphincsSigner } from "../src/protocol/test/testOwnerKey"
 import {
   createSliceWalletRootSalt,
+  getSliceWalletRootApprovalHash,
   getSliceWalletRootInstallHash,
-  getSliceWalletRootOperationApprovalHash,
   isSliceWalletRootOwner,
   sliceWalletRootCreationSalt
 } from "../src/protocol/weightedRoot"
@@ -107,6 +107,10 @@ import {
   parseSliceWalletRecoveryNonce
 } from "../src/recovery"
 import { encodeSliceWalletRecoveryCode } from "../src/recoveryCode"
+import {
+  createSliceWalletRecoveryCodeSigner,
+  createSliceWalletRecoverySeed
+} from "../src/recoveryCodeKeys"
 import {
   decodeSliceWalletRecoveryFinishes,
   encodeSliceWalletRecoveryFinishes
@@ -143,7 +147,11 @@ import {
   isSameSliceWalletAccountState,
   readSliceWalletAccountState
 } from "../src/rotation/state"
-import { signTestPasskeyApproval } from "../src/test/passkeyApproval"
+import {
+  createTestOwner,
+  signTestOwnerApproval,
+  testOwnerSigner
+} from "../src/test/testOwner"
 import type {
   CreateSliceWalletRecoveryRuntimeParameters,
   SliceWalletPendingRecovery,
@@ -231,7 +239,7 @@ const rootOn = async (
     account,
     chainId,
     client,
-    owners: publicKeys.map(getSliceWalletP256SignerId)
+    owners: publicKeys.map((publicKey) => getSliceWalletOwnerId(publicKey))
   })
 
 const expectRootEverywhere = async (account: Address, publicKey: Hex) => {
@@ -355,7 +363,8 @@ const expectRefused = async (
     )
 }
 
-type Passkey = Awaited<ReturnType<typeof generateSliceWalletP256KeyPair>>
+/** An owner: a passkey and its leanSPHINCS key. */
+type Passkey = Awaited<ReturnType<typeof createTestOwner>>
 
 /**
  * Root changes use each chain's live nonce and install hash, sharing a
@@ -391,7 +400,7 @@ const changeRoot = async ({
     const installHash =
       (await rootOn(chain, account)).installHash ??
       getSliceWalletRootInstallHash({
-        owners: [{ publicKey: signer.publicKeyHex }],
+        owners: [{ publicKey: signer.publicKey }],
         salt: sliceWalletRootCreationSalt
       })
     const key = `${nonce}:${installHash}`
@@ -415,17 +424,16 @@ const changeRoot = async ({
     })
     const signed = {
       ...prepared.userOperation,
-      signature: await signTestPasskeyApproval({
-        challenge: getSliceWalletRootOperationApprovalHash({
+      signature: await signTestOwnerApproval({
+        hash: getSliceWalletRootApprovalHash({
           chainId: 10,
+          hash: prepared.hash,
           installHash,
-          replayable: true,
-          userOperationHash: prepared.hash,
+          nonce: prepared.userOperation.nonce,
           validator: sliceWalletKernelAddresses.weightedValidator
         }),
-        key: signer.privateKey,
         origin: "http://localhost",
-        publicKey: signer.publicKeyHex
+        owner: signer
       })
     }
     for (const { chain, chainId, client, rpcUrl } of selected) {
@@ -464,6 +472,10 @@ const createStorage = (): Storage => {
   }
 }
 
+/** The `index`th replacement passkey's WebAuthn credential id: base64url. */
+const replacementIdOf = (index: number) =>
+  Buffer.from(`e2e-replacement-${index + 1}`).toString("base64url")
+
 /** The runtime's host: both Anvils, authorization on chain 10. */
 const host = ({
   replacements
@@ -485,24 +497,28 @@ const host = ({
     }
   },
   createReplacementCredential: async () => {
-    const key = await generateSliceWalletP256KeyPair()
+    const key = await createTestOwner()
     replacements.push(key)
-    // A WebAuthn credential id: base64url.
     return {
-      id: Buffer.from(`e2e-replacement-${replacements.length}`).toString(
-        "base64url"
-      ),
-      publicKey: key.publicKeyHex
+      id: replacementIdOf(replacements.length - 1),
+      publicKey: key.publicKey
     }
   },
-  rpId: "localhost",
+  // The replacement's prompt: both of its keys.
+  signOwner: (credentialId) => {
+    const owner = replacements.find(
+      (_, index) => replacementIdOf(index) === credentialId
+    )
+    if (owner === undefined) return fail(`no passkey ${credentialId}.`)
+    return testOwnerSigner(owner, "http://localhost")
+  },
   storage: createStorage(),
   walletChainId: 8453
 })
 
 const credentialOf = (key: Passkey, id: number) => ({
   credentialIdHash: `0x${id.toString(16).padStart(64, "0")}` as Hex,
-  publicKey: key.publicKeyHex
+  publicKey: key.publicKey
 })
 
 const requestStates = async (
@@ -520,11 +536,19 @@ let keyRecovery: {
 
 // 1. A recovery key.
 {
-  const recoveryKey = generatePrivateKey()
-  const keyAddress = privateKeyToAccount(recoveryKey).address
-  await fund(keyAddress)
-  const rootKey = await generateSliceWalletP256KeyPair()
-  const guardians = createSliceWalletRecoveryKeyGuardians(keyAddress)
+  const recoverySeed = createSliceWalletRecoverySeed()
+  const leanSphincs = getTestLeanSphincsSigner()
+  const recoveryKey = await createSliceWalletRecoveryCodeSigner({
+    leanSphincs,
+    recoverySeed
+  })
+  await fund(recoveryKey.account.address)
+  const rootKey = await createTestOwner()
+  // The code alone: one composite key of its secp256k1 and leanSPHINCS keys.
+  const guardians = createSliceWalletRecoveryKeyGuardians({
+    address: recoveryKey.account.address,
+    leanSphincs: recoveryKey.leanSphincsKey
+  })
   const { initConfig } = await buildRecoveryPermissionInitConfig({
     chainId: 10,
     recoveryGuardians: guardians
@@ -545,12 +569,14 @@ let keyRecovery: {
     accountIndex: 0,
     chainId: 10,
     credentialIdHash: credentialOf(rootKey, 11).credentialIdHash,
-    credentialPublicKey: rootKey.publicKeyHex,
-    recoveryPrivateKey: recoveryKey
+    credentialPublicKey: rootKey.publicKey,
+    recoveryGuardians: guardians,
+    recoverySeed
   })
   const source = {
     allowedChainIds: [10, 8453],
     kind: "code",
+    leanSphincs,
     recoveryCode
   } as const
   const runtime = await createSliceWalletRecoveryRuntime({
@@ -813,7 +839,7 @@ let keyRecovery: {
   await runtime.execute()
   const recovered = replacements.at(-1)
   if (recovered === undefined) fail("no replacement passkey.")
-  await expectRootEverywhere(account, (recovered as Passkey).publicKeyHex)
+  await expectRootEverywhere(account, (recovered as Passkey).publicKey)
   if ((await requestStates(runtime)) !== "executed,executed")
     fail(`after executing: ${await requestStates(runtime)}.`)
   console.log(
@@ -846,14 +872,14 @@ let keyRecovery: {
       "AA25",
       "the other request's execution"
     )
-  await expectRootEverywhere(account, (recovered as Passkey).publicKeyHex)
+  await expectRootEverywhere(account, (recovered as Passkey).publicKey)
   console.log(
     "✓ two requests waited at once on their own keys: replays took nothing from either, and the second was stopped by its own key"
   )
 
   // The recovered passkey changes the root on both chains at each chain's
   // live root nonce: one signature where the nonces match.
-  const next = await generateSliceWalletP256KeyPair()
+  const next = await createTestOwner()
   await changeRoot({
     account,
     calls: buildRecoveryRotationCalls(
@@ -863,7 +889,7 @@ let keyRecovery: {
     creation,
     signer: recovered as Passkey
   })
-  await expectRootEverywhere(account, next.publicKeyHex)
+  await expectRootEverywhere(account, next.publicKey)
   console.log(
     "✓ the recovered root's handover used each chain's live root nonce"
   )
@@ -877,14 +903,14 @@ let keyRecovery: {
   const payer = privateKeyToAccount(generatePrivateKey())
   await fund(payer.address)
   const guardians: SliceWalletRecoveryGuardians =
-    normalizeSliceWalletRecoveryGuardians({
-      guardians: [
-        { address: asking.address, weight: 1 },
-        { address: approving.address, weight: 1 }
+    createSliceWalletRecoveryGuardians({
+      keys: [
+        { address: asking.address, kind: "wallet" },
+        { address: approving.address, kind: "wallet" }
       ],
       threshold: 2
     })
-  const rootKey = await generateSliceWalletP256KeyPair()
+  const rootKey = await createTestOwner()
   const { initConfig } = await buildRecoveryPermissionInitConfig({
     chainId: 10,
     recoveryGuardians: guardians
@@ -981,11 +1007,9 @@ let keyRecovery: {
             guardian: approving.address
           }
         ],
-        // The asking wallet signs last.
+        // The asking wallet signs last, its approval packed.
         finalization: {
-          approval: encodeSliceWalletSecp256k1Approval(
-            await finalize(finalizationTypedData as never)
-          ),
+          approval: await finalize(finalizationTypedData as never),
           guardian: request.finalizer
         },
         finalizationTypedData,
@@ -1050,7 +1074,7 @@ let keyRecovery: {
   await runtime.execute()
   const recovered = replacements.at(-1)
   if (recovered === undefined) fail("no replacement passkey.")
-  await expectRootEverywhere(account, (recovered as Passkey).publicKeyHex)
+  await expectRootEverywhere(account, (recovered as Passkey).publicKey)
   if (walletMethods.some((method) => method !== "eth_signTypedData_v4"))
     fail(`the wallet was asked for ${walletMethods.join(", ")}.`)
   const paid = await Promise.all(
@@ -1141,14 +1165,14 @@ let keyRecovery: {
 
   // The passkey to be lost: added as an owner of the root on both chains,
   // beside the root's own passkey, in one change it signs once.
-  const lost = await generateSliceWalletP256KeyPair()
+  const lost = await createTestOwner()
   await changeRoot({
     account,
     calls: [
       {
         data: encodeFunctionData({
           abi: weightedValidatorAbi,
-          args: [getSliceWalletP256SignerId(lost.publicKeyHex), 1],
+          args: [getSliceWalletOwnerId(lost.publicKey), 1],
           functionName: "addOwner"
         }),
         to: sliceWalletKernelAddresses.weightedValidator,
@@ -1158,8 +1182,8 @@ let keyRecovery: {
     creation,
     signer: root
   })
-  await expectRootEverywhere(account, lost.publicKeyHex)
-  await expectRootEverywhere(account, root.publicKeyHex)
+  await expectRootEverywhere(account, lost.publicKey)
+  await expectRootEverywhere(account, root.publicKey)
   // The install hash both owners sign under: the addition kept it.
   const ownedInstallHash = (await rootOn(ten, account)).installHash
   if (ownedInstallHash === null) fail("the root holds no install.")
@@ -1167,7 +1191,12 @@ let keyRecovery: {
   const storage = createStorage()
   const runtime = await createSliceWalletRecoveryRuntime({
     ...host({ replacements }),
-    source: { allowedChainIds: [10, 8453], kind: "code", recoveryCode },
+    source: {
+      allowedChainIds: [10, 8453],
+      kind: "code",
+      leanSphincs: getTestLeanSphincsSigner(),
+      recoveryCode
+    },
     storage
   })
   // Base goes down as the proposal lands on chain 10, so Base still stands
@@ -1302,15 +1331,15 @@ let keyRecovery: {
   }
   const recovered = replacements.at(-1)
   if (recovered === undefined) fail("no replacement passkey.")
-  await expectRootEverywhere(account, (recovered as Passkey).publicKeyHex)
+  await expectRootEverywhere(account, (recovered as Passkey).publicKey)
   if ((await requestStates(runtime)) !== "executed,executed")
     fail(`after the link's finish: ${await requestStates(runtime)}.`)
   for (const chain of chains) {
     const { chainId, client } = chain
     // The recovery installed its passkey alone: both earlier owners are gone.
     const { owners } = await rootOn(chain, account, [
-      lost.publicKeyHex,
-      root.publicKeyHex
+      lost.publicKey,
+      root.publicKey
     ])
     if (owners.length !== 0)
       fail(`guardian recovery left an earlier owner of the root on ${chainId}.`)
@@ -1340,17 +1369,16 @@ let keyRecovery: {
         ...prepared.userOperation,
         // Well formed, under the install hash it was an owner under: refused
         // only because the guardians installed another root.
-        signature: await signTestPasskeyApproval({
-          challenge: getSliceWalletRootOperationApprovalHash({
+        signature: await signTestOwnerApproval({
+          hash: getSliceWalletRootApprovalHash({
             chainId: 10,
+            hash: prepared.hash,
             installHash: ownedInstallHash as Hex,
-            replayable: true,
-            userOperationHash: prepared.hash,
+            nonce: prepared.userOperation.nonce,
             validator: sliceWalletKernelAddresses.weightedValidator
           }),
-          key: lost.privateKey,
           origin: "http://localhost",
-          publicKey: lost.publicKeyHex
+          owner: lost
         })
       },
       "AA24",

@@ -4,6 +4,7 @@ import {
   concat,
   getAddress,
   type Hex,
+  hashTypedData,
   hexToBigInt,
   isAddressEqual,
   pad,
@@ -12,6 +13,9 @@ import {
 } from "viem"
 import { readContract } from "viem/actions"
 import { getAction } from "viem/utils"
+import { verifySliceWalletCompositeSignature } from "./compositeKey"
+import { verifySliceWalletLeanSphincs } from "./leanSphincs"
+import { getSliceWalletSignerId, sliceWalletOwnerVerifiers } from "./ownerKey"
 import {
   normalizeSliceWalletRecoveryGuardians,
   sliceWalletRecoveryGuardianLimit
@@ -26,8 +30,10 @@ import {
   encodeSliceWalletSecp256k1Approval,
   getSliceWalletWeightedOperationTypedData,
   getSliceWalletWeightedProposalTypedData,
-  normalizeSliceWalletSecp256k1Signature
+  normalizeSliceWalletSecp256k1Signature,
+  readSliceWalletKeyApproval
 } from "./weightedApproval"
+import { verifySliceWalletP256KeyApproval } from "./weightedRoot"
 
 // Kernel's replayable validation mode, as the signer reads it from the nonce.
 const replayableModeMask = 0x40n << 248n
@@ -108,31 +114,68 @@ export const getSliceWalletRecoveryFinalizationTypedData = ({
   })
 
 /**
- * The key a packed approval of `typedData` comes from, or null. A
- * recovery's guardians are Ethereum keys, so only their approvals (key type
- * 0) recover one, and only in the form the signer's `ecrecover` reads:
- * `v` of 27 or 28.
+ * The guardian a packed approval of `typedData` comes from (its signer id),
+ * or null, checked as WeightedSigner and its verifiers check it:
+ * - a wallet's, in the form the signer's `ecrecover` reads (`v` of 27 or
+ *   28);
+ * - a composite key's (a recovery code's or a passkey's), under the
+ *   composite key verifier, each of its members as that verifier checks it
+ *   (`verifySliceWalletCompositeSignature`);
+ * - a leanSPHINCS key's, under the leanSPHINCS verifier;
+ * - a passkey's, under the P-256 verifier.
+ * A passkey signs at `idOrigin` with user verification: without `idOrigin`
+ * an approval a passkey signs can't be checked and comes from no one. A key
+ * under any other verifier comes from no one here.
  */
 export const recoverSliceWalletRecoveryApprovalSigner = async ({
   approval,
+  idOrigin,
   typedData
 }: {
   approval: Hex
+  /** Slice ID's origin, where guardians' passkeys sign. */
+  idOrigin?: string
   typedData:
     | ReturnType<typeof getSliceWalletRecoveryApprovalTypedData>
     | ReturnType<typeof getSliceWalletRecoveryFinalizationTypedData>
-}) => {
+}): Promise<Address | null> => {
   try {
-    const signature = slice(approval, 1)
-    if (
-      approval.toLowerCase() !==
-      encodeSliceWalletSecp256k1Approval(signature).toLowerCase()
+    if (approval.startsWith("0x00")) {
+      const signature = slice(approval, 1)
+      if (
+        approval.toLowerCase() !==
+        encodeSliceWalletSecp256k1Approval(signature).toLowerCase()
+      )
+        return null
+      return await recoverTypedDataAddress({
+        ...typedData,
+        signature
+      } as Parameters<typeof recoverTypedDataAddress>[0])
+    }
+    const { signature, signer } = readSliceWalletKeyApproval(approval)
+    const verifier = getAddress(slice(signer, 0, 20))
+    const key = slice(signer, 20)
+    const hash = hashTypedData(typedData as Parameters<typeof hashTypedData>[0])
+    const origin = idOrigin === undefined ? {} : { idOrigin }
+    const verified = isAddressEqual(
+      verifier,
+      sliceWalletOwnerVerifiers.composite
     )
-      return null
-    return await recoverTypedDataAddress({
-      ...typedData,
-      signature
-    } as Parameters<typeof recoverTypedDataAddress>[0])
+      ? verifySliceWalletCompositeSignature({ hash, ...origin, key, signature })
+      : isAddressEqual(verifier, sliceWalletOwnerVerifiers.leanSphincs)
+        ? verifySliceWalletLeanSphincs({
+            message: hash,
+            publicKey: key,
+            signature
+          })
+        : isAddressEqual(verifier, sliceWalletOwnerVerifiers.passkey) &&
+          idOrigin !== undefined &&
+          verifySliceWalletP256KeyApproval({
+            approval,
+            challenge: hash,
+            idOrigin
+          })
+    return verified ? getSliceWalletSignerId(signer) : null
   } catch {
     return null
   }
@@ -166,20 +209,23 @@ export const getSliceWalletRecoveryApprovalWeight = ({
 }
 
 /**
- * Checks one guardian's approval as the signer will: it must recover to a
+ * Checks one guardian's approval as the signer will: it must come from a
  * guardian, the one it claims to come from.
  */
 export const verifySliceWalletRecoveryApproval = async ({
   approval,
+  idOrigin,
   recoveryGuardians,
   typedData
 }: {
   approval: SliceWalletRecoveryGuardianSignature
+  idOrigin?: string
   recoveryGuardians: SliceWalletRecoveryGuardians
   typedData: ReturnType<typeof getSliceWalletRecoveryApprovalTypedData>
 }) => {
   const recovered = await recoverSliceWalletRecoveryApprovalSigner({
     approval: approval.approval,
+    ...(idOrigin === undefined ? {} : { idOrigin }),
     typedData
   })
   return (
@@ -192,18 +238,19 @@ export const verifySliceWalletRecoveryApproval = async ({
 /**
  * The signer's part of a recovery operation's signature, checked first as
  * the signer will check it, since one bad approval makes the whole operation
- * revert rather than fail softly: every approval recovers to a distinct
- * guardian over the approval typed data, the finalization recovers to a
- * guardian over the finalization typed data, and together they reach the
- * threshold (a finalizer who also approved counts once). Approvals go in
- * ascending guardian order, the finalization last, each in WeightedSigner's
- * packed form.
+ * revert rather than fail softly: every approval comes from a distinct
+ * guardian over the approval typed data, the finalization from a guardian
+ * over the finalization typed data, and together they reach the threshold
+ * (a finalizer who also approved counts once). Approvals go in ascending
+ * guardian order, the finalization last, each in WeightedSigner's packed
+ * form.
  */
 export const encodeSliceWalletRecoveryGuardianSignature = async ({
   approvalTypedData,
   approvals,
   finalization,
   finalizationTypedData,
+  idOrigin,
   recoveryGuardians
 }: {
   approvalTypedData: ReturnType<typeof getSliceWalletRecoveryApprovalTypedData>
@@ -212,9 +259,12 @@ export const encodeSliceWalletRecoveryGuardianSignature = async ({
   finalizationTypedData: ReturnType<
     typeof getSliceWalletRecoveryFinalizationTypedData
   >
+  /** Slice ID's origin, where guardians' passkeys sign. */
+  idOrigin?: string
   recoveryGuardians: SliceWalletRecoveryGuardians
 }): Promise<Hex> => {
   const guardians = normalizeSliceWalletRecoveryGuardians(recoveryGuardians)
+  const origin = idOrigin === undefined ? {} : { idOrigin }
   const sorted = [...approvals].sort((left, right) => {
     const difference =
       hexToBigInt(getAddress(left.guardian)) -
@@ -232,6 +282,7 @@ export const encodeSliceWalletRecoveryGuardianSignature = async ({
     if (
       !(await verifySliceWalletRecoveryApproval({
         approval,
+        ...origin,
         recoveryGuardians: guardians,
         typedData: approvalTypedData
       }))
@@ -242,6 +293,7 @@ export const encodeSliceWalletRecoveryGuardianSignature = async ({
   }
   const finalizer = await recoverSliceWalletRecoveryApprovalSigner({
     approval: finalization.approval,
+    ...origin,
     typedData: finalizationTypedData
   })
   if (

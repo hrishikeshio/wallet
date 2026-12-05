@@ -248,7 +248,7 @@ describe("reading the evidence of a fee-paying stop", () => {
 
   test("holds an entry to the bounds of a stored stop", () => {
     const { callDataBytes, signatureBytes } = sliceWalletRecoveryStopLimits
-    expect([callDataBytes, signatureBytes]).toEqual([4_096, 2_048])
+    expect([callDataBytes, signatureBytes]).toEqual([4_096, 10_240])
     // Seventeen burns are 3,972 bytes; eighteen are past the bound.
     const within = encodeKernelCalls(Array(17).fill(burn))
     const past = encodeKernelCalls(Array(18).fill(burn))

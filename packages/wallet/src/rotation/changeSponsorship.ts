@@ -17,7 +17,7 @@ import type { SliceWalletAccountChangeOperation } from "../types/rotation"
 /**
  * The signature an operation of an account change carries at its largest:
  * the prefix, the root, the count, a proof of `proofLevels`, the
- * operation's own proposal hash with no proof, and the passkey's approval.
+ * operation's own proposal hash with no proof, and the owner's approval.
  */
 export const getSliceWalletAccountChangeDummySignature = ({
   chainId,

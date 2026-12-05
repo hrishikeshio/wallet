@@ -10,6 +10,7 @@ import {
   type SliceWalletKernelTypedData,
   type SliceWalletPermissionAuthorization,
   type SliceWalletProtocolValue,
+  sliceWalletOwnerKeyPattern,
   type WalletGrantKind
 } from "../protocol/index"
 import { getWalletPermissionId } from "../protocol/policy"
@@ -263,11 +264,10 @@ export const parseSliceWalletPermissionAuthorization = (
     ),
     publicKey: hexValue(
       rootCredentialInput.publicKey,
-      "Root credential public key",
-      65
+      "Root credential public key"
     )
   }
-  if (!rootCredential.publicKey.toLowerCase().startsWith("0x04")) {
+  if (!sliceWalletOwnerKeyPattern.test(rootCredential.publicKey)) {
     throw new Error("Root credential public key must be uncompressed P-256.")
   }
   let executionGrant: SliceWalletPermissionAuthorization["executionGrant"]

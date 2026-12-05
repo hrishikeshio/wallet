@@ -12,6 +12,7 @@ import {
   withSliceWalletManagementEnd
 } from "../protocol/index"
 import { encodeKernelPermissionUninstallCalls } from "../protocol/kernel"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import type { SliceKernelPermissionData } from "../protocol/types/kernel"
 import type { SliceWalletRootSignatureRequest } from "../types"
 import { createSliceWalletCeremonyBroker } from "./broker"
@@ -23,6 +24,9 @@ import {
   SliceWalletManagementOfferAcceptedError
 } from "./rootSignerClient"
 import { createRootSurfaceCache } from "./rootSurface"
+
+/** The root owner's key: a passkey's, then its leanSPHINCS key. */
+const rootOwnerKey = testOwnerKey(`0x04${"99".repeat(64)}`)
 
 const account = "0x7100000000000000000000000000000000000001" as Address
 const expectedHash = `0x${"11".repeat(32)}` as Hex
@@ -1038,7 +1042,7 @@ describe("root signer with a warm dialog", () => {
     },
     rootCredential: {
       credentialIdHash: `0x${"88".repeat(32)}`,
-      publicKey: `0x04${"99".repeat(64)}`
+      publicKey: rootOwnerKey
     },
     session
   })
@@ -1263,7 +1267,7 @@ describe("accepted store-management offers", () => {
       enableSignature: `0x${"12".repeat(65)}`,
       rootCredential: {
         credentialIdHash: `0x${"88".repeat(32)}`,
-        publicKey: `0x04${"99".repeat(64)}`
+        publicKey: rootOwnerKey
       },
       session: {} as SliceWalletFrameSession
     } satisfies SliceWalletPermissionAuthorization

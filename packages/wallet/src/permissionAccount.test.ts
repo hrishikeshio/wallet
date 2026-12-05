@@ -51,6 +51,7 @@ import {
   kernelAccountAbi,
   kernelExecuteUserOpSelector
 } from "./protocol/kernel"
+import { testOwnerKey } from "./protocol/test/testOwnerKey"
 import type {
   SliceWalletSignerFrameClient,
   SliceWalletUnsignedUserOperation
@@ -170,7 +171,8 @@ const createRecordingFrame = () => {
 
 const credential = {
   credentialIdHash: `0x${"88".repeat(32)}`,
-  publicKey: `0x04${"99".repeat(64)}`
+  // The root owner's key: a passkey's, then its leanSPHINCS key.
+  publicKey: testOwnerKey(`0x04${"99".repeat(64)}`)
 } as const
 
 const unsignedOperation = (nonce: bigint) =>

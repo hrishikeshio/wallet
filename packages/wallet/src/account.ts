@@ -1,4 +1,5 @@
 import { toWebAuthnAccount } from "viem/account-abstraction"
+import { encodeSliceWalletOwnerKey } from "./protocol/ownerKey"
 import { getSliceWalletCredentialIdHash } from "./registry"
 import {
   createSliceWalletLocalRootSigner,
@@ -11,9 +12,9 @@ import type {
 } from "./types/account"
 
 /**
- * An account whose root is a passkey this code holds, through WebAuthn: the
- * recovery runtime's and the scripts'. It signs the root's approvals itself
- * (`createSliceWalletLocalRootSigner`).
+ * An account whose owner this code holds: a passkey, through WebAuthn, and
+ * its leanSPHINCS key (the recovery runtime's and the scripts'). It signs
+ * the root's approvals itself (`createSliceWalletLocalRootSigner`).
  */
 export const createSliceWalletKernelAccount = async ({
   address,
@@ -22,10 +23,15 @@ export const createSliceWalletKernelAccount = async ({
   credential,
   factoryVersion,
   getFn,
+  leanSphincs,
   rootInstallHash,
   rpId
 }: CreateSliceWalletKernelAccountParameters): Promise<SliceWalletKernelAccount> => {
   const effectiveChainId = chainId ?? client.chain?.id ?? 8453
+  const publicKey = encodeSliceWalletOwnerKey({
+    leanSphincs: leanSphincs.publicKey,
+    passkey: credential.publicKey
+  })
   const owner = toWebAuthnAccount({
     credential,
     ...(getFn === undefined ? {} : { getFn }),
@@ -37,17 +43,25 @@ export const createSliceWalletKernelAccount = async ({
     client,
     credential: {
       credentialIdHash: getSliceWalletCredentialIdHash(credential.id),
-      publicKey: credential.publicKey
+      publicKey
     },
     ...(factoryVersion === undefined ? {} : { factoryVersion }),
     rootSigner: createSliceWalletLocalRootSigner({
       chainId: effectiveChainId,
       client,
       ...(factoryVersion === undefined ? {} : { factoryVersion }),
-      publicKey: credential.publicKey,
+      publicKey,
       ...(rootInstallHash === undefined ? {} : { rootInstallHash }),
-      sign: async (challenge) =>
-        toSliceWalletPasskeyAssertion(await owner.sign({ hash: challenge }))
+      sign: async (challenge) => {
+        const [signed, leanSphincsSignature] = await Promise.all([
+          owner.sign({ hash: challenge }),
+          leanSphincs.sign(challenge)
+        ])
+        return {
+          assertion: toSliceWalletPasskeyAssertion(signed),
+          leanSphincsSignature
+        }
+      }
     })
   })
 }

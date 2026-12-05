@@ -27,15 +27,20 @@ import {
   buildRecoveryRotationCalls,
   getSliceWalletRecoveryNonceKey
 } from "./recovery"
-import { encodeSliceWalletRecoveryFinish } from "./recoveryFinishEncoding"
 import {
   assembleSliceWalletRecoverySignerSignatures,
+  encodeSliceWalletRecoveryApprovalCode,
+  parseSliceWalletRecoveryApprovalCode,
+  signSliceWalletRecoveryApproval,
+  tallySliceWalletRecoveryApprovals
+} from "./recoveryApprovals"
+import { encodeSliceWalletRecoveryFinish } from "./recoveryFinishEncoding"
+import {
   assertSliceWalletRecoveryApprover,
   checkSliceWalletRecoveryRequest,
   createSliceWalletRecoveryFinish,
   decodeSliceWalletRecoveryFinish,
   decodeSliceWalletRecoveryRequest,
-  encodeSliceWalletRecoveryApprovalCode,
   encodeSliceWalletRecoveryRequest,
   getSliceWalletPendingRecoveryFinish,
   getSliceWalletRecoveryApprovalTypedDatas,
@@ -46,12 +51,9 @@ import {
   getSliceWalletRecoveryRequestOperations,
   getSliceWalletRecoveryRequestSplit,
   isSliceWalletRecoveryRequestScope,
-  parseSliceWalletRecoveryApprovalCode,
   readSliceWalletRecoveryRequestState,
-  signSliceWalletRecoveryApproval,
   sliceWalletRecoveryFinishGas,
-  submitSliceWalletRecoveryFinish,
-  tallySliceWalletRecoveryApprovals
+  submitSliceWalletRecoveryFinish
 } from "./recoveryRequest"
 import { getSliceWalletCredentialIdHash } from "./registry"
 import type {
@@ -86,7 +88,8 @@ const request: SliceWalletRecoveryRequest = {
   permissionId,
   replacement: {
     credentialIdHash: `0x${"11".repeat(32)}`,
-    publicKey: `0x04${"22".repeat(64)}`,
+    // An owner's key: a passkey's, then a leanSPHINCS key.
+    publicKey: `0x04${"22".repeat(64)}${"33".repeat(32)}`,
     salt: `0x${"5a".repeat(32)}`
   }
 }
@@ -107,9 +110,9 @@ describe("recovery request link", () => {
     expect(url.origin + url.pathname).toBe(
       "https://id.slice.so/recover/approve"
     )
-    // Short enough for a message or a QR code, the replacement's 32-byte
-    // root salt and the guardians' configuration hash included.
-    expect(url.hash.length).toBeLessThan(400)
+    // Short enough for a message or a QR code, the replacement's two keys,
+    // its 32-byte root salt and the guardians' configuration hash included.
+    expect(url.hash.length).toBeLessThan(512)
     expect(decodeSliceWalletRecoveryRequest(url.hash)).toEqual(request)
   })
 
@@ -217,7 +220,7 @@ describe("approval codes", () => {
   it("carries a guardian's two approvals, recovered and checked locally", async () => {
     const code = await approve(bob)
     // Two packed approvals of an Ethereum key (66 bytes each) and a check.
-    expect(code).toMatch(/^SLA1-[A-Za-z0-9_-]{182}$/)
+    expect(code).toMatch(/^SLA2-[A-Za-z0-9_-]{182}$/)
     const approval = await parseSliceWalletRecoveryApprovalCode({
       // Pasted from a message: spaces and line breaks don't matter.
       code: `  ${code.slice(0, 60)}\n${code.slice(60)} `,

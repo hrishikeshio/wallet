@@ -1,7 +1,7 @@
 import { type Address, isAddressEqual } from "viem"
 import { readSliceWalletRoot } from "../protocol/authorization"
 import {
-  getSliceWalletP256SignerId,
+  getSliceWalletOwnerId,
   predictSliceWalletKernelAccountAddressFromInitConfig
 } from "../protocol/index"
 import { isSliceWalletRootOwner } from "../protocol/weightedRoot"
@@ -56,7 +56,7 @@ export const readSliceWalletCredentialOwnership = ({
     account,
     chainId,
     client,
-    owners: [getSliceWalletP256SignerId(credential.publicKey)]
+    owners: [getSliceWalletOwnerId(credential.publicKey)]
   })
 
 /**

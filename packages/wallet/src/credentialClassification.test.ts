@@ -19,7 +19,7 @@ import {
 } from "./credentialClassification"
 import { generateSliceWalletP256KeyPair } from "./p256"
 import {
-  getSliceWalletP256SignerId,
+  getSliceWalletOwnerId,
   predictSliceWalletKernelAccountAddress,
   sliceWalletCurrentDeploymentProfileId
 } from "./protocol/index"
@@ -27,7 +27,15 @@ import {
   getKernelValidatorValidationId,
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
+import { testOwnerKey } from "./protocol/test/testOwnerKey"
 import type { SliceWalletRegistryCredential } from "./types/registry"
+
+/** A fresh owner's key: a new passkey's, then a leanSPHINCS key. */
+const newOwnerKey = async () =>
+  testOwnerKey(
+    (await generateSliceWalletP256KeyPair()).publicKeyHex,
+    crypto.randomUUID()
+  )
 
 const credential = (
   registrationKind: SliceWalletRegistryCredential["registrationKind"]
@@ -37,15 +45,16 @@ const credential = (
   createdAt: "2026-10-16T00:00:00.000Z",
   credentialIdHash: `0x${"22".repeat(32)}`,
   factoryVersion: sliceWalletCurrentDeploymentProfileId,
-  publicKey: `0x04${"00".repeat(31)}01${"00".repeat(31)}02`,
+  // An owner's key: a passkey's, then a leanSPHINCS key.
+  publicKey: `0x04${"00".repeat(31)}01${"00".repeat(31)}02${"44".repeat(32)}`,
   recoveryGuardians: null,
   recoveryPermissionId: null,
   registrationKind
 })
 
-const ownOwner = getSliceWalletP256SignerId(credential("initial").publicKey)
-const otherOwner = getSliceWalletP256SignerId(
-  `0x04${"00".repeat(31)}03${"00".repeat(31)}04`
+const ownOwner = getSliceWalletOwnerId(credential("initial").publicKey)
+const otherOwner = getSliceWalletOwnerId(
+  `0x04${"00".repeat(31)}03${"00".repeat(31)}04${"55".repeat(32)}`
 )
 
 /** The owners a chain's root holds, by owner id. */
@@ -195,7 +204,7 @@ describe("passkey classification follows the owners a chain holds", () => {
 
   test("takes an account without code from the row's creation", async () => {
     const { batches, client } = fixture({ deployed: false })
-    const { publicKeyHex: publicKey } = await generateSliceWalletP256KeyPair()
+    const publicKey = await newOwnerKey()
     const created = {
       ...credential("initial"),
       accountAddress: await predictSliceWalletKernelAccountAddress({
@@ -226,7 +235,7 @@ describe("passkey classification follows the owners a chain holds", () => {
   })
 
   test("tells an account without code from a failed request through viem's own multicall", async () => {
-    const { publicKeyHex: publicKey } = await generateSliceWalletP256KeyPair()
+    const publicKey = await newOwnerKey()
     const created = {
       ...credential("initial"),
       accountAddress: await predictSliceWalletKernelAccountAddress({
@@ -287,7 +296,7 @@ describe("passkey classification follows the owners a chain holds", () => {
 
   test("takes a failed read of the code for no answer, not for an account without code", async () => {
     const { client } = fixture({ deployed: "unavailable" })
-    const { publicKeyHex: publicKey } = await generateSliceWalletP256KeyPair()
+    const publicKey = await newOwnerKey()
     const created = {
       ...credential("initial"),
       accountAddress: await predictSliceWalletKernelAccountAddress({

@@ -22,7 +22,12 @@ import {
   getSliceWalletChainPolicy,
   sliceWalletSupportedChainIds
 } from "../src/protocol/index"
-import { canaryCredential, canaryGetFn, canaryRpId } from "./lib/canaryWebAuthn"
+import {
+  canaryCredential,
+  canaryGetFn,
+  canaryLeanSphincs,
+  canaryRpId
+} from "./lib/canaryWebAuthn"
 import { installSanitizedScriptFailureHandlers } from "./lib/scriptFailure"
 
 installSanitizedScriptFailureHandlers()
@@ -81,6 +86,7 @@ const account = await createSliceWalletKernelAccount({
   client: publicClient,
   credential: canaryCredential,
   getFn: canaryGetFn,
+  leanSphincs: canaryLeanSphincs,
   rpId: canaryRpId
 })
 const codeBefore = await publicClient.getCode({ address: account.address })

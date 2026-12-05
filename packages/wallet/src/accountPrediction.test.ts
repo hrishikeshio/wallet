@@ -12,7 +12,7 @@ import {
 import { createKernelV4Account } from "./kernel/account"
 import {
   buildRecoveryPermissionInitConfig,
-  createSliceWalletRecoveryKeyGuardians,
+  createSliceWalletRecoveryGuardians,
   predictSliceWalletKernelAccountAddress,
   resolveSliceWalletRecoveryAccount,
   sliceWalletKernelAddresses,
@@ -23,6 +23,8 @@ import {
   resolveSliceWalletDeployment
 } from "./protocol/kernel"
 import { decompressKernelErc6492BootstrapCalldata } from "./protocol/kernel/calldataCompression"
+import { deriveTestAccountAddress } from "./protocol/test/kernelAddress"
+import { testOwnerKey } from "./protocol/test/testOwnerKey"
 import {
   createSliceWalletRegisteredKernelAccount,
   createSliceWalletRootValidator
@@ -33,19 +35,24 @@ const parameters = {
   credential: {
     credentialIdHash:
       "0x0102030400000000000000000000000000000000000000000000000000000000",
-    publicKey:
+    // The owner's key: its passkey's, then its leanSPHINCS key.
+    publicKey: testOwnerKey(
       "0x04000000000000000000000000000000000000000000000000000000000000007b00000000000000000000000000000000000000000000000000000000000001c8"
+    )
   } as const,
-  recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-    "0x0000000000000000000000000000000000000001"
-  )
+  recoveryGuardians: createSliceWalletRecoveryGuardians({
+    keys: [
+      { address: "0x0000000000000000000000000000000000000001", kind: "wallet" }
+    ],
+    threshold: 1
+  })
 }
 
 const vectors = [
-  [0n, "0x6C290798e16c83B025D58a0e467cb6186bb15e43"],
-  [1n, "0xdd61fc3Df4C61f6619E3CdBC3A2e2a7D43276C48"],
-  [7n, "0x11d3A70afB3d1ea7aB41Dc4aC7dC3227cA0111ef"],
-  [31n, "0xf5FF8DD124525A025c5aA2eB70A9189086FaDb36"]
+  [0n, "0xc9f0dd565C3DCB974d5c43b7146602EbbA99D605"],
+  [1n, "0xd68CBa9Fa0E070557846d2987F9161f8C622BE08"],
+  [7n, "0x96B149a775ecE3092658a0C3982Be653d4685e6d"],
+  [31n, "0x8e587b0d4b0afD140735Eb1290a47394cC0B65DF"]
 ] as const
 
 const client = createPublicClient({
@@ -142,9 +149,15 @@ describe("KernelUUPS v4 account prediction", () => {
       account: vectors[0][1],
       accountIndex: 0,
       index: 7n,
-      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-        "0x0000000000000000000000000000000000000002"
-      )
+      recoveryGuardians: createSliceWalletRecoveryGuardians({
+        keys: [
+          {
+            address: "0x0000000000000000000000000000000000000002",
+            kind: "wallet"
+          }
+        ],
+        threshold: 1
+      })
     }
     await expect(
       resolveSliceWalletRecoveryAccount(replacement)
@@ -163,9 +176,18 @@ describe("KernelUUPS v4 account prediction", () => {
     expect(sliceWalletKernelProxyInitCodeHash).toBe(
       "0x167e60dd0cd6ae8988480f17105fd43b3d007f2867f5d901586b77a4bda87b8f"
     )
+    const { initConfig } = await buildRecoveryPermissionInitConfig(parameters)
     for (const [index, address] of vectors) {
       expect(
         await predictSliceWalletKernelAccountAddress({ ...parameters, index })
+      ).toBe(address)
+      // Worked out from the contracts' rules too.
+      expect(
+        deriveTestAccountAddress({
+          index,
+          packages: initConfig,
+          publicKey: parameters.credential.publicKey
+        })
       ).toBe(address)
     }
   })

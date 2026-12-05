@@ -10,6 +10,7 @@ import {
 } from "../protocol/kernel"
 import { createRecoveryPermission } from "../protocol/recovery"
 import { sliceWalletChainRotationNonceKey } from "../protocol/rotationNonce"
+import type { SliceWalletRecoveryGuardians } from "../protocol/types/recovery"
 import { sliceWalletRelayLimits } from "../relay/limits"
 import {
   getSliceWalletAccountChangeGas,
@@ -39,7 +40,7 @@ const burn = {
   to: entryPoint09Address,
   value: 0n
 }
-const guardians = (count: number) => ({
+const guardians = (count: number): SliceWalletRecoveryGuardians => ({
   guardians: Array.from({ length: count }, (_, index) => ({
     address: `0x${(index + 1).toString(16).padStart(40, "0")}` as const,
     weight: 1
@@ -144,10 +145,10 @@ describe("an account change's gas", () => {
     ).toBe(cap)
   })
 
-  test("checks a passkey natively where the chain can, in Solidity elsewhere, with each level of a proof", () => {
+  test("checks a passkey natively where the chain can, in Solidity elsewhere, and its leanSPHINCS key, with each level of a proof", () => {
     expect(isSliceWalletRip7212Available(8453)).toBe(true)
     expect(isSliceWalletRip7212Available(31_337)).toBe(false)
-    const { perProofLevel, precompile, solidity } =
+    const { leanSphincs, perProofLevel, precompile, solidity } =
       sliceWalletAccountChangeGas.verificationGasLimit
     const verification = (chainId: number, proofLevels?: number) =>
       getSliceWalletAccountChangeGas({
@@ -156,9 +157,11 @@ describe("an account change's gas", () => {
         owners: 1,
         ...(proofLevels === undefined ? {} : { proofLevels })
       }).verificationGasLimit
-    expect(verification(8453)).toBe(precompile)
-    expect(verification(31_337)).toBe(solidity)
-    expect(verification(8453, 3)).toBe(precompile + 3n * perProofLevel)
+    expect(verification(8453)).toBe(precompile + leanSphincs)
+    expect(verification(31_337)).toBe(solidity + leanSphincs)
+    expect(verification(8453, 3)).toBe(
+      precompile + leanSphincs + 3n * perProofLevel
+    )
     expect(verification(31_337, 3)).toBeLessThanOrEqual(
       sliceWalletRelayLimits.operation.verificationGasLimit
     )

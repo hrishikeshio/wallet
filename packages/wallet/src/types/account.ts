@@ -105,6 +105,17 @@ export type SliceWalletPasskeyAssertion = {
   s: bigint
 }
 
+/**
+ * One approval by both of an owner's keys of `challenge`
+ * (`getSliceWalletCompositeKeyDigest`), from one passkey prompt: the
+ * passkey's assertion of it, and the signature of it by the leanSPHINCS
+ * key derived from the same prompt's secret.
+ */
+export type SliceWalletOwnerSigner = (challenge: Hex) => Promise<{
+  assertion: SliceWalletPasskeyAssertion
+  leanSphincsSignature: Hex
+}>
+
 export type SliceWalletRootSigner = (
   hash: Hex,
   purpose: SliceWalletRootSignaturePurpose,
@@ -118,6 +129,12 @@ export type CreateSliceWalletKernelAccountParameters = {
   credential: SliceWalletPasskeyCredential
   factoryVersion?: string
   getFn?: ToWebAuthnAccountParameters["getFn"]
+  /** The passkey's leanSPHINCS key, the owner's other key. */
+  leanSphincs: {
+    publicKey: Hex
+    /** Its signature of `message`. */
+    sign: (message: Hex) => Promise<Hex>
+  }
   /**
    * The root's install hash, where the caller knows it: signing then reads
    * nothing before the passkey's prompt. Read from the chain otherwise.

@@ -5,15 +5,15 @@ import {
   getAddress,
   type Hex,
   pad,
+  slice,
   toHex
 } from "viem"
 import { sliceWalletKernelAddresses } from "../../protocol/constants"
-import {
-  getSliceWalletP256SignerId,
-  parseSliceWalletUncompressedPublicKey
-} from "../../protocol/p256Server"
+import { getSliceWalletOwnerId } from "../../protocol/ownerKey"
+import { parseSliceWalletUncompressedPublicKey } from "../../protocol/p256Server"
 import { buildRecoveryPermissionInitConfig } from "../../protocol/recovery"
 import { sliceWalletReplayableRotationNonceKey } from "../../protocol/rotationNonce"
+import type { SliceWalletRecoveryGuardians } from "../../protocol/types/recovery"
 import {
   getSliceWalletRootInstallHash,
   sliceWalletRootCreationSalt
@@ -34,20 +34,23 @@ import {
   signRootAccountChange
 } from "./accountChain"
 
-/** A passkey: its registry row's fields and its key's coordinates. */
+/**
+ * An owner: its registry row's fields, its key (its passkey's, then its
+ * leanSPHINCS key) and its passkey's coordinates.
+ */
 export const passkey = (marker: number) => {
-  const publicKey =
-    `0x04${toHex(marker, { size: 1 }).slice(2).repeat(64)}` as Hex
+  const byte = toHex(marker, { size: 1 }).slice(2)
+  const publicKey = `0x04${byte.repeat(64)}${byte.repeat(32)}` as Hex
   return {
     credentialIdHash: pad(toHex(marker), { size: 32 }),
     publicKey,
-    ...parseSliceWalletUncompressedPublicKey(publicKey)
+    ...parseSliceWalletUncompressedPublicKey(slice(publicKey, 0, 65))
   }
 }
 export type Passkey = ReturnType<typeof passkey>
 export const first = passkey(0x11)
 export const guardian: Address = "0x00000000000000000000000000000000000000A1"
-export const recoveryGuardians = {
+export const recoveryGuardians: SliceWalletRecoveryGuardians = {
   guardians: [{ address: guardian, weight: 1 }],
   threshold: 1
 }
@@ -71,9 +74,9 @@ export const creationInstallHash = getSliceWalletRootInstallHash({
 })
 export const everyChain = [1, 10, 8453]
 
-/** A passkey's owner id, as WeightedValidator keeps it. */
+/** An owner's id, as WeightedValidator keeps it. */
 export const ownerOf = ({ publicKey }: { publicKey: Hex }) =>
-  getAddress(getSliceWalletP256SignerId(publicKey))
+  getAddress(getSliceWalletOwnerId(publicKey))
 
 /** WeightedValidator's `addOwner` of `added` at weight 1. */
 export const addOwnerCall = (added: { publicKey: Hex }) => ({
@@ -123,7 +126,7 @@ export const signChange = ({
   calls: readonly Call[]
   installHash?: Hex
   sequence: bigint
-  signer: { x: bigint; y: bigint }
+  signer: { publicKey: Hex }
 }): SliceWalletRotationEntry => {
   const nonce = (sliceWalletReplayableRotationNonceKey << 64n) | sequence
   const callData = encodeSliceWalletChangeCallData(calls)

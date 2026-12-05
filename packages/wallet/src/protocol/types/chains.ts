@@ -30,6 +30,8 @@ export type SliceWalletLoggingContractDeployment =
   }
 
 export type SliceWalletContractDeployments = {
+  /** The verifier of owners' composite keys, CompositeKeyVerifier. */
+  readonly compositeKeyVerifier: SliceWalletContractDeployment
   readonly cosignedSessionSigner: SliceWalletContractDeployment
   readonly domainSignaturePolicy: SliceWalletLoggingContractDeployment
   readonly erc6492BootstrapFactory: SliceWalletContractDeployment
@@ -37,12 +39,15 @@ export type SliceWalletContractDeployments = {
     readonly version: "0.9"
   }
   readonly kernelFactory: SliceWalletContractDeployment
+  /** The leanSPHINCS verifier owners sign under, LeanSphincsVerifier. */
+  readonly leanSphincsVerifier: SliceWalletContractDeployment
   readonly kernelImmutableEcdsa: SliceWalletContractDeployment
   readonly kernelImplementation: SliceWalletContractDeployment & {
     readonly version: "0.4.0"
   }
   readonly gasPolicy: SliceWalletLoggingContractDeployment
   readonly grantSignaturePolicy: SliceWalletLoggingContractDeployment
+  readonly p256KeyVerifier: SliceWalletContractDeployment
   readonly p256Verifier: SliceWalletContractDeployment
   readonly parentExecutor: SliceWalletLoggingContractDeployment
   readonly rateLimitPolicy: SliceWalletContractDeployment

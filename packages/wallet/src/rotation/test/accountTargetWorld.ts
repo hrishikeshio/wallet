@@ -9,14 +9,12 @@ import {
 } from "viem"
 import { entryPoint09Abi, entryPoint09Address } from "viem/account-abstraction"
 import { getSliceWalletAccountTargetScope } from "../../accountTarget"
-import { generateSliceWalletP256KeyPair } from "../../p256"
 import { readSliceWalletInstallNonceKey } from "../../protocol/accountTargetMarkers"
 import { sliceWalletKernelAddresses } from "../../protocol/constants"
 import {
   kernelValidationManagementAbi,
   kernelValidatorLifecycleAbi
 } from "../../protocol/kernel"
-import { parseSliceWalletUncompressedPublicKey } from "../../protocol/p256Server"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission
@@ -28,10 +26,12 @@ import type {
   SliceWalletAccountTargetCall,
   SliceWalletAccountTargetRecovery
 } from "../../protocol/types/accountTarget"
+import type { SliceWalletRecoveryGuardians } from "../../protocol/types/recovery"
 import {
   getSliceWalletRootInstallHash,
   sliceWalletRootCreationSalt
 } from "../../protocol/weightedRoot"
+import { createTestOwner } from "../../test/testOwner"
 import type { SliceWalletAccountChangeScope } from "../../types/rotation"
 import { getSliceWalletAccountCreation } from "../creation"
 import { readSliceWalletAccountState } from "../state"
@@ -41,14 +41,21 @@ import { addOwnerCall } from "./accountChangeFixtures"
 export const idOrigin = "https://id.slice.so"
 export const chainId = 8453
 
-/** A passkey with its private key, as a browser holds it. */
-export type Passkey = SliceWalletRegisteredRootCredential & { key: CryptoKey }
+/**
+ * An owner with its passkey's private key, as a browser holds it: its key is
+ * its passkey's, then a leanSPHINCS key.
+ */
+export type Passkey = SliceWalletRegisteredRootCredential & {
+  key: CryptoKey
+  owner: Awaited<ReturnType<typeof createTestOwner>>
+}
 const newPasskey = async (marker: number): Promise<Passkey> => {
-  const pair = await generateSliceWalletP256KeyPair()
+  const owner = await createTestOwner(`owner ${marker}`)
   return {
     credentialIdHash: pad(toHex(marker), { size: 32 }),
-    key: pair.privateKey,
-    publicKey: pair.publicKeyHex
+    key: owner.key,
+    owner,
+    publicKey: owner.publicKey
   }
 }
 export const credentialOf = ({
@@ -58,17 +65,13 @@ export const credentialOf = ({
   credentialIdHash,
   publicKey
 })
-/** A passkey's key coordinates, as the chain model's approvals name them. */
-export const coordinatesOf = ({ publicKey }: { publicKey: Hex }) =>
-  parseSliceWalletUncompressedPublicKey(publicKey)
-
 /** The passkey the account is created with, and those it adds later. */
 export const first = await newPasskey(0xa1)
 export const phone = await newPasskey(0xd1)
 export const tablet = await newPasskey(0xd2)
 export const watch = await newPasskey(0xd3)
 
-const guardiansOf = (address: Address) => ({
+const guardiansOf = (address: Address): SliceWalletRecoveryGuardians => ({
   guardians: [{ address, weight: 1 }],
   threshold: 1
 })

@@ -15,12 +15,14 @@ import {
 } from "./recoveryFinishBundle"
 import {
   encodeSliceWalletRecoveryFinish,
-  readSliceWalletRecoveryFinish
+  readSliceWalletRecoveryFinish,
+  recoveryFinishLinkLimit
 } from "./recoveryFinishEncoding"
 import {
   decodeSliceWalletRecoveryFinish,
   getSliceWalletRecoveryFinishOperation
 } from "./recoveryRequest"
+import { recoveryFinishSignatureLimit } from "./recoverySignatureEncoding"
 import type { SliceWalletRecoveryFinish } from "./types"
 
 const finish: SliceWalletRecoveryFinish = {
@@ -37,7 +39,8 @@ const finish: SliceWalletRecoveryFinish = {
     1n,
   replacement: {
     credentialIdHash: `0x${"11".repeat(32)}`,
-    publicKey: `0x04${"22".repeat(64)}`,
+    // An owner's key: a passkey's, then a leanSPHINCS key.
+    publicKey: `0x04${"22".repeat(64)}${"33".repeat(32)}`,
     salt: `0x${"5a".repeat(32)}`
   },
   signature: encodeKernelPermissionSignature({
@@ -192,7 +195,8 @@ describe("compact recovery finishes", () => {
       `SLFB-${encoded}`,
       `SLFB-${encoded}.${encoded}`,
       `SLFB-${encoded}.`,
-      "x".repeat(150001)
+      // Longer than sixteen finishes of the longest link.
+      "x".repeat("SLFB-".length + 16 * (recoveryFinishLinkLimit + 1) + 1)
     ])
       expect(() => decodeSliceWalletRecoveryFinishes(text)).toThrow()
     expect(() => encodeSliceWalletRecoveryFinishes([])).toThrow()
@@ -201,7 +205,10 @@ describe("compact recovery finishes", () => {
   it("removes ABI padding overhead without changing the exact signed operation", () => {
     const fragment = encodeSliceWalletRecoveryFinish(finish)
     expect(fragment.startsWith("SLF3-")).toBe(true)
-    expect(fragment.length).toBe(379)
+    // The owner's leanSPHINCS key adds 32 bytes: 312 in base64url, not 280.
+    // The signature's two lengths take 3 bytes each, for leanSPHINCS
+    // approvals past 64 KiB: 3 characters more.
+    expect(fragment.length).toBe(424)
     expect(decodeSliceWalletRecoveryFinish(`#${fragment}`)).toEqual(finish)
     expect(
       getSliceWalletRecoveryFinishOperation(
@@ -226,6 +233,27 @@ describe("compact recovery finishes", () => {
         ).toEqual(candidate)
       }
     }
+  })
+
+  it("carries leanSPHINCS approvals: a signature up to its limit, and not past it", () => {
+    // Sixteen guardians' leanSPHINCS approvals are about 125 KB.
+    for (const length of [2 * 7_797, recoveryFinishSignatureLimit]) {
+      const candidate = {
+        ...finish,
+        signature: bytesToHex(
+          Uint8Array.from({ length }, (_, index) => (index * 7) % 256)
+        )
+      }
+      const fragment = encodeSliceWalletRecoveryFinish(candidate)
+      expect(fragment.length).toBeLessThanOrEqual(recoveryFinishLinkLimit)
+      expect(decodeSliceWalletRecoveryFinish(fragment)).toEqual(candidate)
+    }
+    expect(() =>
+      encodeSliceWalletRecoveryFinish({
+        ...finish,
+        signature: bytesToHex(new Uint8Array(recoveryFinishSignatureLimit + 1))
+      })
+    ).toThrow()
   })
 
   it("carries the request's key alone of the nonce, and refuses any other nonce", () => {
@@ -301,16 +329,18 @@ describe("compact recovery finishes", () => {
     const sparseBody = Uint8Array.from(
       Buffer.from(sparse.slice(5), "base64url").subarray(0, -4)
     )
-    // Thirty-two 128-byte zero runs; the five-byte signature header precedes them.
-    const header = sparseBody.length - 32 - 5
-    sparseBody[header + 1] = 0x10
-    sparseBody[header + 2] = 0x01 // 4097 decoded bytes, rejected before allocation.
+    // Thirty-two 128-byte zero runs; the seven-byte signature header precedes them.
+    const header = sparseBody.length - 32 - 7
+    const declared = recoveryFinishSignatureLimit + 1
+    sparseBody[header + 1] = declared >> 16
+    sparseBody[header + 2] = (declared >> 8) & 0xff
+    sparseBody[header + 3] = declared & 0xff // Rejected before allocation.
     for (const input of [
       fragment.slice(0, -6),
       `SLF3-${Buffer.from(concat([bytesToHex(damaged), bytesToHex(bytes.subarray(-4))]).slice(2), "hex").toString("base64url")}`,
       withCheck(Uint8Array.from([...body, 0])),
       withCheck(sparseBody),
-      "a".repeat(16_385)
+      "a".repeat(recoveryFinishLinkLimit + 1)
     ])
       expect(() => decodeSliceWalletRecoveryFinish(input)).toThrow(
         "This finish link is damaged."

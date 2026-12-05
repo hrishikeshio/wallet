@@ -380,10 +380,10 @@ const isAcceptedRootLifecycleCall = ({
 
 /**
  * One owner change of the root, the account's own: WeightedValidator's
- * `addOwner` of a passkey's key id at weight 1, or its `removeOwner`. The
- * key id is nonzero and not the account; the validator refuses the rest
- * (an owner held already, a removed one, the last one). Weights and the
- * threshold stay where an install put them.
+ * `addOwner` of an owner's id (a device's composite key's) at weight 1, or
+ * its `removeOwner`. The id is nonzero and not the account; the validator
+ * refuses the rest (an owner held already, a removed one, the last one).
+ * Weights and the threshold stay where an install put them.
  */
 const isAcceptedRootOwnerCall = ({
   call,

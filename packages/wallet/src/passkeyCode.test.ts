@@ -2,21 +2,23 @@ import { describe, expect, it } from "bun:test"
 import { getSliceWalletPasskeyCode } from "./passkeyCode"
 
 describe("getSliceWalletPasskeyCode", () => {
-  const publicKey = `0x04${"11".repeat(32)}${"22".repeat(32)}` as const
+  // An owner's key: a passkey's, then a leanSPHINCS key.
+  const publicKey =
+    `0x04${"11".repeat(32)}${"22".repeat(32)}${"33".repeat(32)}` as const
 
   it("encodes the first 80 SHA-256 bits in Crockford base32", () => {
-    // SHA-256: 7a6d6628d73a137967eb…; its first ten bytes encode below.
-    expect(getSliceWalletPasskeyCode(publicKey)).toBe("F9PP-CA6Q-789Q-JSZB")
+    // SHA-256: 0ae915630331b7cab097…; its first ten bytes encode below.
+    expect(getSliceWalletPasskeyCode(publicKey)).toBe("1BMH-ARR3-66VW-NC4Q")
     expect(
       getSliceWalletPasskeyCode(publicKey.toUpperCase() as `0x${string}`)
-    ).toBe("F9PP-CA6Q-789Q-JSZB")
+    ).toBe("1BMH-ARR3-66VW-NC4Q")
   })
 
   it("gives the same key the same code and another key a different code", () => {
     expect(getSliceWalletPasskeyCode(publicKey)).toBe(
       getSliceWalletPasskeyCode(publicKey)
     )
-    expect(getSliceWalletPasskeyCode(`0x04${"33".repeat(64)}`)).not.toBe(
+    expect(getSliceWalletPasskeyCode(`0x04${"33".repeat(96)}`)).not.toBe(
       getSliceWalletPasskeyCode(publicKey)
     )
   })

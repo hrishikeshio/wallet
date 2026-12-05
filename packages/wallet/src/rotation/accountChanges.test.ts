@@ -20,7 +20,7 @@ import {
   getKernelPermissionValidationId,
   splitKernelNonce
 } from "../protocol/kernel"
-import { getSliceWalletP256SignerId } from "../protocol/p256Server"
+import { getSliceWalletOwnerId } from "../protocol/ownerKey"
 import {
   sliceWalletChainRotationNonceKey,
   sliceWalletReplayableRotationNonceKey
@@ -155,7 +155,7 @@ describe("an account's state, in one read", () => {
     expect(ethereum?.root).toEqual({
       configuration: installed,
       installHash: installed,
-      owners: [getAddress(getSliceWalletP256SignerId(first.publicKey))],
+      owners: [getAddress(getSliceWalletOwnerId(first.publicKey))],
       removed: [],
       threshold: 1,
       totalWeight: 1,

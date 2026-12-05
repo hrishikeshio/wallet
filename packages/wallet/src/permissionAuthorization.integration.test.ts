@@ -20,13 +20,14 @@ import {
   zeroHash
 } from "viem"
 import { base } from "viem/chains"
-import {
-  encodeSliceWalletSyntheticWebAuthnSignature,
-  generateSliceWalletP256KeyPair
-} from "./p256"
+import { encodeSliceWalletSyntheticWebAuthnSignature } from "./p256"
 import {
   buildRecoveryPermissionInitConfig,
-  createSliceWalletRecoveryKeyGuardians
+  createSliceWalletRecoveryGuardians,
+  encodeSliceWalletCompositeSignature,
+  encodeSliceWalletKeyApproval,
+  readSliceWalletCompositeSignature,
+  readSliceWalletKeyApproval
 } from "./protocol/index"
 import { kernelRootAbi } from "./protocol/kernel/abi"
 import {
@@ -34,20 +35,20 @@ import {
   getKernelRootNonceKey
 } from "./protocol/kernel/nonce"
 import { getKernelValidatorValidationId } from "./protocol/kernel/permissionState"
-import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import { getSliceWalletOwnerId } from "./protocol/ownerKey"
 import {
   predictSliceWalletKernelAccountAddress,
   sliceWalletKernelAddresses,
   verifySliceWalletRootAuthorization
 } from "./protocol/server"
 import {
-  decodeSliceWalletPasskeyApproval,
+  decodeSliceWalletRootApproval,
   getSliceWalletRootApprovalHash,
   getSliceWalletRootInstallHash,
   sliceWalletRootCreationSalt
 } from "./protocol/weightedRoot"
 import { createSliceWalletRegisteredKernelAccount } from "./rootValidator"
-import { signTestPasskeyApproval } from "./test/passkeyApproval"
+import { createTestOwner, signTestOwnerApproval } from "./test/testOwner"
 
 const account = "0x7100000000000000000000000000000000000001" as Address
 const credentialIdHash = `0x${"11".repeat(32)}` as Hex
@@ -62,7 +63,7 @@ const replayableNonce = (getKernelReplayableRootNonceKey() << 64n) | 3n
 
 /**
  * The answer to one view of WeightedValidator's, where `account` alone has
- * `publicKey`'s passkey as an owner of its root, under `installHash`.
+ * `publicKey`'s owner as an owner of its root, under `installHash`.
  */
 const answerRootView = (
   data: Hex,
@@ -78,7 +79,7 @@ const answerRootView = (
       functionName: "owners",
       result: [
         isAddressEqual(view.args[1], account) &&
-        isAddressEqual(view.args[0], getSliceWalletP256SignerId(publicKey))
+        isAddressEqual(view.args[0], getSliceWalletOwnerId(publicKey))
           ? 1
           : 0,
         account,
@@ -161,41 +162,42 @@ const createInstalledRootClient = ({
     })
   })
 
-/** The root's approval of `hash`, as Slice ID's root signer makes it. */
+/**
+ * The root's approval of `hash`, as Slice ID's root signer makes it: both of
+ * the owner's keys.
+ */
 const approve = ({
   installHash,
   hash = challenge,
   key,
-  nonce,
-  publicKey
+  nonce
 }: {
   installHash: Hex
   hash?: Hex
-  key: CryptoKey
+  key: Awaited<ReturnType<typeof createTestOwner>>
   nonce?: bigint
-  publicKey: Hex
 }) =>
-  signTestPasskeyApproval({
-    challenge: getSliceWalletRootApprovalHash({
+  signTestOwnerApproval({
+    hash: getSliceWalletRootApprovalHash({
       chainId: base.id,
       installHash,
       hash,
       ...(nonce === undefined ? {} : { nonce }),
       validator: sliceWalletKernelAddresses.weightedValidator
     }),
-    key,
-    publicKey
+    owner: key
   })
 
 const installedRoot = async () => {
-  const key = await generateSliceWalletP256KeyPair()
+  // The root's owner: a passkey and its leanSPHINCS key.
+  const key = await createTestOwner()
   const installHash = getSliceWalletRootInstallHash({
-    owners: [{ publicKey: key.publicKeyHex }],
+    owners: [{ publicKey: key.publicKey }],
     salt: changedSalt
   })
   const client = createInstalledRootClient({
     installHash,
-    publicKey: key.publicKeyHex
+    publicKey: key.publicKey
   })
   const input = {
     account,
@@ -204,7 +206,7 @@ const installedRoot = async () => {
     challenge,
     client,
     idOrigin,
-    rootCredential: { credentialIdHash, publicKey: key.publicKeyHex }
+    rootCredential: { credentialIdHash, publicKey: key.publicKey }
   } as const
   return { installHash, input, key }
 }
@@ -214,8 +216,7 @@ describe("Slice Wallet root authorization", () => {
     const { installHash, input, key } = await installedRoot()
     const authorizationSignature = await approve({
       installHash,
-      key: key.privateKey,
-      publicKey: key.publicKeyHex
+      key
     })
     const signed = { ...input, authorizationSignature }
     await expect(verifySliceWalletRootAuthorization(signed)).resolves.toBe(true)
@@ -242,13 +243,13 @@ describe("Slice Wallet root authorization", () => {
       })
     ).rejects.toThrow("not an owner")
 
-    const substituted = await generateSliceWalletP256KeyPair()
+    const substituted = await createTestOwner()
     await expect(
       verifySliceWalletRootAuthorization({
         ...signed,
         rootCredential: {
           credentialIdHash,
-          publicKey: substituted.publicKeyHex
+          publicKey: substituted.publicKey
         }
       })
     ).rejects.toThrow("not an owner")
@@ -258,13 +259,12 @@ describe("Slice Wallet root authorization", () => {
     const { installHash, input, key } = await installedRoot()
     const authorizationSignature = await approve({
       installHash,
-      key: key.privateKey,
-      publicKey: key.publicKeyHex
+      key
     })
     const client = createInstalledRootClient({
       installHash,
       kernelRoot: "0x7200000000000000000000000000000000000001",
-      publicKey: key.publicKeyHex
+      publicKey: key.publicKey
     })
     await expect(
       verifySliceWalletRootAuthorization({
@@ -275,16 +275,15 @@ describe("Slice Wallet root authorization", () => {
     ).rejects.toThrow("not an owner")
   })
 
-  it("refuses the same passkey's approval under another installHash, and its bare WebAuthn assertion", async () => {
+  it("refuses the same owner's approval under another installHash, and its passkey's bare WebAuthn assertion", async () => {
     const { input, key } = await installedRoot()
     for (const salt of [sliceWalletRootCreationSalt, `0x${"55".repeat(32)}`]) {
       const authorizationSignature = await approve({
         installHash: getSliceWalletRootInstallHash({
-          owners: [{ publicKey: key.publicKeyHex }],
+          owners: [{ publicKey: key.publicKey }],
           salt: salt as Hex
         }),
-        key: key.privateKey,
-        publicKey: key.publicKeyHex
+        key
       })
       await expect(
         verifySliceWalletRootAuthorization({ ...input, authorizationSignature })
@@ -294,7 +293,7 @@ describe("Slice Wallet root authorization", () => {
     const assertion = await encodeSliceWalletSyntheticWebAuthnSignature({
       chainId: base.id,
       challenge,
-      key: key.privateKey,
+      key: key.key,
       origin: idOrigin,
       rpId: "id.slice.so"
     })
@@ -310,8 +309,7 @@ describe("Slice Wallet root authorization", () => {
     const { installHash, input, key } = await installedRoot()
     const operation = {
       installHash,
-      key: key.privateKey,
-      publicKey: key.publicKeyHex
+      key
     }
     const chainBound = await approve({ ...operation, nonce: chainBoundNonce })
     await expect(
@@ -355,14 +353,20 @@ describe("Slice Wallet root authorization", () => {
   })
 
   it("accepts a canonical counterfactual root under its creation installHash and refuses the wrong account", async () => {
-    const key = await generateSliceWalletP256KeyPair()
+    const key = await createTestOwner()
     const rootCredential = {
       credentialIdHash,
-      publicKey: key.publicKeyHex
+      publicKey: key.publicKey
     }
-    const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
-      "0x7200000000000000000000000000000000000002"
-    )
+    const recoveryGuardians = createSliceWalletRecoveryGuardians({
+      keys: [
+        {
+          address: "0x7200000000000000000000000000000000000002",
+          kind: "wallet"
+        }
+      ],
+      threshold: 1
+    })
     const predictedAccount = await predictSliceWalletKernelAccountAddress({
       chainId: base.id,
       credential: rootCredential,
@@ -429,11 +433,10 @@ describe("Slice Wallet root authorization", () => {
     const underSalt = (salt: Hex) =>
       approve({
         installHash: getSliceWalletRootInstallHash({
-          owners: [{ publicKey: key.publicKeyHex }],
+          owners: [{ publicKey: key.publicKey }],
           salt
         }),
-        key: key.privateKey,
-        publicKey: key.publicKeyHex
+        key
       })
 
     const created = await underSalt(sliceWalletRootCreationSalt)
@@ -462,14 +465,13 @@ describe("Slice Wallet root authorization", () => {
     const { installHash, input, key } = await installedRoot()
     const authorizationSignature = await approve({
       installHash,
-      key: key.privateKey,
-      publicKey: key.publicKeyHex
+      key
     })
     // The chain is asked for Kernel's root and the install hash alone.
     const views: string[][] = []
     const chain = createInstalledRootClient({
       installHash,
-      publicKey: key.publicKeyHex
+      publicKey: key.publicKey
     })
     const counted = createPublicClient({
       transport: custom({
@@ -486,8 +488,8 @@ describe("Slice Wallet root authorization", () => {
     })
     const indexed = {
       deployed: true,
-      owners: [getSliceWalletP256SignerId(key.publicKeyHex)],
-      signers: [getSliceWalletP256SignerId(key.publicKeyHex)]
+      owners: [getSliceWalletOwnerId(key.publicKey)],
+      signers: [getSliceWalletOwnerId(key.publicKey)]
     }
     const asked: { account: Address; chainId: number }[] = []
     await expect(
@@ -517,11 +519,7 @@ describe("Slice Wallet root authorization", () => {
       })
     })
     for (const owners of [
-      [
-        getSliceWalletP256SignerId(
-          (await generateSliceWalletP256KeyPair()).publicKeyHex
-        )
-      ],
+      [getSliceWalletOwnerId((await createTestOwner()).publicKey)],
       []
     ])
       await expect(
@@ -555,24 +553,33 @@ describe("Slice Wallet root authorization", () => {
 
   it("refuses a high-s approval", async () => {
     const { installHash, input, key } = await installedRoot()
-    const approval = decodeSliceWalletPasskeyApproval(
-      await approve({
-        installHash,
-        key: key.privateKey,
-        publicKey: key.publicKeyHex
-      })
-    )
+    // The owner's approval with its passkey's `s` in the high half, its
+    // leanSPHINCS key's signature as it was.
+    const approved = await approve({ installHash, key })
+    const { passkey: approval } = decodeSliceWalletRootApproval(approved)
+    const { signature, signer } = readSliceWalletKeyApproval(approved)
+    const [, leanSphincs] = readSliceWalletCompositeSignature(signature)
+    if (leanSphincs === undefined)
+      throw new Error("Expected the leanSPHINCS key's signature.")
     const tail = stringToHex(approval.clientDataTail)
-    const highS = concat([
-      "0x01",
-      approval.publicKey,
-      toHex(approval.r, { size: 32 }),
-      toHex(p256Order - approval.s, { size: 32 }),
-      numberToHex((approval.authenticatorData.length - 2) / 2, { size: 2 }),
-      approval.authenticatorData,
-      numberToHex((tail.length - 2) / 2, { size: 2 }),
-      tail
-    ])
+    const highS = encodeSliceWalletKeyApproval({
+      signature: encodeSliceWalletCompositeSignature([
+        {
+          index: 0,
+          signature: concat([
+            toHex(approval.r, { size: 32 }),
+            toHex(p256Order - approval.s, { size: 32 }),
+            numberToHex((approval.authenticatorData.length - 2) / 2, {
+              size: 2
+            }),
+            approval.authenticatorData,
+            tail
+          ])
+        },
+        leanSphincs
+      ]),
+      signer
+    })
     await expect(
       verifySliceWalletRootAuthorization({
         ...input,

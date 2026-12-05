@@ -6,6 +6,7 @@ import {
   type Hex,
   hexToBytes,
   isHex,
+  numberToHex,
   parseCompactSignature,
   parseSignature,
   serializeSignature,
@@ -147,11 +148,10 @@ export const getSliceWalletWeightedProposalTypedData = ({
   }
 }
 
-/** The packed approvals' key types, their first byte. */
-const keyTypes = {
-  passkey: 1,
-  p256: 2,
-  secp256k1: 0
+/** The packed approvals' kinds, their first byte. */
+const approvalKinds = {
+  key: 1,
+  wallet: 0
 } as const
 
 /**
@@ -171,29 +171,71 @@ export const normalizeSliceWalletSecp256k1Signature = (signature: Hex): Hex => {
 }
 
 /**
- * An Ethereum key's approval in the packed form (key type 0): its
- * signature (`normalizeSliceWalletSecp256k1Signature`) after the type.
+ * An Ethereum wallet's approval in the packed form (kind 0): its signature
+ * (`normalizeSliceWalletSecp256k1Signature`) after the kind.
  */
 export const encodeSliceWalletSecp256k1Approval = (signature: Hex): Hex =>
   concat(["0x00", normalizeSliceWalletSecp256k1Signature(signature)])
 
+const uint16 = (length: number, label: string) => {
+  if (length > 0xffff) throw new Error(`${label} is too long.`)
+  return numberToHex(length, { size: 2 })
+}
+
+/**
+ * Any other key's approval in the packed form (kind 1): its ERC-7913 signer
+ * (a verifier's address, then the key) and its signature, each after a
+ * 2-byte length. The verifier checks the signature.
+ */
+export const encodeSliceWalletKeyApproval = ({
+  signature,
+  signer
+}: {
+  signature: Hex
+  signer: Hex
+}): Hex => {
+  if (size(signer) <= 20) throw new Error("A signer names a key.")
+  return concat([
+    "0x01",
+    uint16(size(signer), "A signer"),
+    signer,
+    uint16(size(signature), "A signature"),
+    signature
+  ])
+}
+
+/** A kind 1 approval's signer and signature. It throws on anything else. */
+export const readSliceWalletKeyApproval = (approval: Hex) => {
+  const bytes = hexToBytes(approval)
+  if (
+    bytes[0] !== approvalKinds.key ||
+    approvalLength(bytes, 0) !== bytes.length
+  )
+    throw new Error("Not a key's packed approval.")
+  const signerLength = (bytes[1] ?? 0) * 256 + (bytes[2] ?? 0)
+  return {
+    signature: slice(approval, 5 + signerLength),
+    signer: slice(approval, 3, 3 + signerLength)
+  }
+}
+
 /**
  * The length of the packed approval at `offset` of `bytes`, as
  * WeightedThresholdBase delimits it, or 0 when none fits there: 66 bytes
- * for secp256k1, 98 for a browser P-256 key, and a passkey's after its two
- * length-prefixed parts.
+ * for a wallet, a key's after its signer and signature, each after a 2-byte
+ * length. A signer is longer than an address.
  */
-const approvalLength = (bytes: Uint8Array, offset: number) => {
+const approvalLength = (bytes: Uint8Array, offset: number): number => {
   const remaining = bytes.length - offset
-  const keyType = bytes[offset]
-  if (keyType === keyTypes.secp256k1) return remaining >= 66 ? 66 : 0
-  if (keyType === keyTypes.p256) return remaining >= 98 ? 98 : 0
-  if (keyType !== keyTypes.passkey || remaining < 102) return 0
-  const uint16 = (at: number) =>
+  const kind = bytes[offset]
+  if (kind === approvalKinds.wallet) return remaining >= 66 ? 66 : 0
+  if (kind !== approvalKinds.key || remaining < 3) return 0
+  const uint16At = (at: number) =>
     (bytes[offset + at] ?? 0) * 256 + (bytes[offset + at + 1] ?? 0)
-  const clientAt = 100 + uint16(98)
-  if (remaining < clientAt + 2) return 0
-  const length = clientAt + 2 + uint16(clientAt)
+  const signerLength = uint16At(1)
+  const signatureAt = 3 + signerLength + 2
+  if (signerLength <= 20 || remaining < signatureAt) return 0
+  const length = signatureAt + uint16At(signatureAt - 2)
   return remaining >= length ? length : 0
 }
 

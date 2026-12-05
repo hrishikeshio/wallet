@@ -129,7 +129,7 @@ describe("Slice Wallet chain manifest", () => {
     const sliceModules = {
       scopedCallPolicy: "0xddDcbF4e7F844a60fB29441d073dc7fD39DF8b58",
       timelockPolicy: "0xe0a3Da23878746eD230A9189674690baA75aBfd7",
-      weightedSigner: "0x09dD919844A360F59D6e3d386261C72a7f40F94E"
+      weightedSigner: "0xD14ceCaE067C340E26FE689fcdeeb031D77722DC"
     } as const
     // The wallets use ZeroDev's own deployments of its modules, recorded on
     // every chain.
@@ -165,7 +165,7 @@ describe("Slice Wallet chain manifest", () => {
         management: onBase
       })
       expect(contracts.weightedValidator.address).toBe(
-        "0x7321e0445Caf693e045e03a4583d2Eff1780BebA"
+        "0xd1E7A1D65A66beE551fe219F8220Ae08fAb5CD2c"
       )
       expect(contracts.weightedValidator.runtimeCodeHash).toBe(
         weightedValidatorRuntimes[chainId]

@@ -1,4 +1,10 @@
-export const recoveryFinishSignatureLimit = 4096
+/**
+ * The most bytes a recovery finish's signature takes: Kernel's and
+ * WeightedSigner's framing around every guardian's approval of the largest
+ * recovery, sixteen composite keys' (about 8 KB each, a leanSPHINCS
+ * signature and an elliptic-curve one).
+ */
+export const recoveryFinishSignatureLimit = 160 * 1024
 
 /**
  * Lossless zero-run encoding for ABI signatures. Each control byte describes

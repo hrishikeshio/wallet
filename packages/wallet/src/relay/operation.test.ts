@@ -440,13 +440,13 @@ describe("a catch-up copy", () => {
       })
     ).toEqual({ refused: "gas_above_cap" })
     // Its transaction within the relayer's: 1,300,000, 800,000 and
-    // EntryPoint's 200,000 are past 2,000,000.
+    // EntryPoint's 200,000 fit 2,500,000.
     expect(
       await copyAt({
         callGasLimit: operation.callGasLimit,
         verificationGasLimit: signedGas.verificationGasLimit
       })
-    ).toEqual({ refused: "gas_above_cap" })
+    ).toMatchObject({ operation: { kind: "copy", version: 1 } })
     const stop = stopOperation(await signStop({ by: first }))
     expect(
       parseSliceWalletRelayOperation({

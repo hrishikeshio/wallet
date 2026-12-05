@@ -9,7 +9,7 @@ import type {
   SliceWalletAccountTargetRow,
   SliceWalletRegisteredRootCredential
 } from "../protocol/index"
-import { getSliceWalletP256SignerId } from "../protocol/p256Server"
+import { getSliceWalletOwnerId } from "../protocol/ownerKey"
 import { buildRecoveryPermissionInitConfig } from "../protocol/recovery"
 import {
   sliceWalletChainRotationNonceKey,
@@ -184,7 +184,7 @@ export const getSliceWalletRelayScope = ({
     owners: sorted(
       covered.map(
         ({ publicKey }) =>
-          getSliceWalletP256SignerId(publicKey).toLowerCase() as Address
+          getSliceWalletOwnerId(publicKey).toLowerCase() as Address
       )
     ),
     permissionIds:

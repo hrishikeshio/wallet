@@ -8,7 +8,6 @@ import {
   stringToBytes
 } from "viem"
 import { signSliceWalletP256 } from "../p256"
-import { encodeSliceWalletPasskeyApproval } from "../protocol/weightedRoot"
 import type { SliceWalletPasskeyAssertion } from "../types/account"
 
 const toBase64Url = (bytes: Uint8Array) => {
@@ -63,31 +62,3 @@ export const assertTestPasskey = async ({
     s: bytesToBigInt(signature.slice(32))
   }
 }
-
-/**
- * A passkey's packed approval of `challenge` (`encodeSliceWalletPasskeyApproval`),
- * from an assertion made at `origin` with user verification.
- */
-export const signTestPasskeyApproval = async ({
-  challenge,
-  key,
-  origin,
-  publicKey,
-  topOrigin
-}: {
-  challenge: Hex
-  key: CryptoKey
-  origin?: string
-  publicKey: Hex
-  topOrigin?: string
-}) =>
-  encodeSliceWalletPasskeyApproval({
-    ...(await assertTestPasskey({
-      challenge,
-      key,
-      ...(origin === undefined ? {} : { origin }),
-      ...(topOrigin === undefined ? {} : { topOrigin })
-    })),
-    challenge,
-    publicKey
-  })

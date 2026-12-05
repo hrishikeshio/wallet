@@ -3,7 +3,7 @@ import {
   getKernelEntryPointNonce,
   getKernelReplayableRootNonceKey
 } from "../protocol/kernel"
-import { getSliceWalletP256SignerId } from "../protocol/p256Server"
+import { getSliceWalletOwnerId } from "../protocol/ownerKey"
 import { isSliceWalletRootOwner } from "../protocol/weightedRoot"
 import { sliceWalletRecoveryOperationGas } from "../recovery"
 import {
@@ -48,13 +48,17 @@ export const resumeSliceWalletRecoveryHandoff = async ({
   save: (
     rotations: NonNullable<SliceWalletPendingIdHandoff["rotations"]>
   ) => void
-  /** The recovered root's approval of Kernel's hash under the root's install hash. */
-  sign: (hash: Hex, installHash: Hex) => Promise<Hex>
+  /**
+   * The recovered root's approval of an operation, Kernel's `hash` of it,
+   * under the root's install hash.
+   */
+  sign: (operation: {
+    hash: Hex
+    installHash: Hex
+    userOperation: { callData: Hex; nonce: bigint; sender: Address }
+  }) => Promise<Hex>
 }) => {
-  const owners = [
-    getSliceWalletP256SignerId(publicKey),
-    getSliceWalletP256SignerId(recoveredPublicKey)
-  ]
+  const owners = [publicKey, recoveredPublicKey].map(getSliceWalletOwnerId)
   const remaining = await Promise.all(
     chains.map(async (chain) => {
       const root = await chain.readRoot(owners)
@@ -118,7 +122,11 @@ export const resumeSliceWalletRecoveryHandoff = async ({
       ? operation
       : {
           ...prepared.userOperation,
-          signature: await sign(prepared.hash, installHash)
+          signature: await sign({
+            hash: prepared.hash,
+            installHash,
+            userOperation: prepared.userOperation
+          })
         }
     ready.push({
       chainIds,

@@ -1,6 +1,10 @@
 import { Base64, Hex as OxHex, P256, PublicKey, WebAuthnP256 } from "ox"
 import type { Signature } from "ox/Signature"
 import type { BufferSource } from "ox/webauthn/Types"
+import {
+  createSliceWalletLeanSphincsSigner,
+  deriveSliceWalletLeanSphincsSeed
+} from "../../src/protocol/leanSphincsSigner"
 import type { CreateSliceWalletKernelAccountParameters } from "../../src/types/account"
 
 const canaryPrivateKey =
@@ -64,6 +68,32 @@ const credentialId = Base64.fromBytes(OxHex.toBytes(canaryCredentialId), {
 
 export const canaryCredential = { id: credentialId, publicKey }
 export const canaryRpId = rpId
+
+// The canary passkey's leanSPHINCS key: a fixed stand-in for the PRF output
+// a passkey gives, so the canary's account stays the same across runs.
+const leanSphincsSigner = await createSliceWalletLeanSphincsSigner(
+  await Bun.file(
+    new URL("../../lean-sphincs/signer.wasm", import.meta.url)
+  ).arrayBuffer()
+)
+const leanSphincsSeed = await deriveSliceWalletLeanSphincsSeed(
+  toArrayBuffer(OxHex.toBytes(`0x${"02".repeat(32)}`))
+)
+const leanSphincsKey = leanSphincsSigner.publicKey(leanSphincsSeed)
+
+/** The canary owner's other key, its leanSPHINCS key. */
+export const canaryLeanSphincs: CreateSliceWalletKernelAccountParameters["leanSphincs"] =
+  {
+    publicKey: OxHex.fromBytes(leanSphincsKey),
+    sign: async (message) =>
+      OxHex.fromBytes(
+        leanSphincsSigner.sign({
+          message: OxHex.toBytes(message),
+          publicKey: leanSphincsKey,
+          seed: leanSphincsSeed
+        })
+      )
+  }
 
 export const canaryGetFn: NonNullable<
   CreateSliceWalletKernelAccountParameters["getFn"]

@@ -159,7 +159,7 @@ export const getSliceWalletAccountChangeScope = ({
   account: Address
   creation?: SliceWalletAccountCreation
   entries?: readonly Pick<SliceWalletRotationEntry, "callData" | "nonce">[]
-  /** Owner ids (`getSliceWalletP256SignerId`) to read besides. */
+  /** Owner ids (`getSliceWalletOwnerId`) to read besides. */
   owners?: readonly Address[]
   permissionIds?: readonly Hex[]
 }): SliceWalletAccountChangeScope => {

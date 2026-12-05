@@ -26,7 +26,7 @@ import {
 } from "./kernel/constants"
 import { decodeKernelNonce } from "./kernel/nonce"
 import { getKernelChainAgnosticUserOperationHash } from "./kernel/userOperationHash"
-import { getSliceWalletP256SignerId } from "./p256Server"
+import { getSliceWalletOwnerId, sliceWalletOwnerKeyPattern } from "./ownerKey"
 import {
   getSliceWalletRecoveryPermissionGeneration,
   parseSliceWalletRecoveryGuardians
@@ -48,7 +48,7 @@ import {
 import {
   getSliceWalletRootOperationApprovalHash,
   getSliceWalletRootProposalHash,
-  verifySliceWalletPasskeyApproval
+  verifySliceWalletRootApproval
 } from "./weightedRoot"
 
 /** The most passkeys a target names as the root's owners. */
@@ -66,7 +66,7 @@ const targetHashTag = "slice-id-account-target-v1"
  * and a signature's proof adds 32 bytes for each level of its tree.
  */
 const maximumCallDataSize = 32_768
-const maximumSignatureSize = 8_192
+const maximumSignatureSize = 16_384
 const maximumFactoryDataSize = 8_192
 const maximumPaymasterDataSize = 2_048
 
@@ -112,9 +112,13 @@ const readPasskey = (
   publicKey: unknown,
   name: string
 ): SliceWalletRegisteredRootCredential => {
-  const key = readHex(publicKey, 65, `${name}'s key`)
-  if (!key.startsWith("0x04"))
-    throw new Error(`${name}'s key is not an uncompressed P-256 key.`)
+  const key = readHex(publicKey, null, `${name}'s key`)
+  if (!sliceWalletOwnerKeyPattern.test(key))
+    throw new Error(
+      key.startsWith("0x04")
+        ? `${name}'s key is not 97 bytes: a passkey's and a leanSPHINCS key.`
+        : `${name}'s key is not an uncompressed P-256 key.`
+    )
   return {
     credentialIdHash: readHex(credentialIdHash, 32, `${name}'s credential`),
     publicKey: key
@@ -174,8 +178,9 @@ const readList = (value: unknown, limit: number, name: string) => {
   return value as readonly unknown[]
 }
 
+/** An owner's order in a target: its id (`getSliceWalletOwnerId`). */
 const ownerIdOf = ({ publicKey }: { publicKey: Hex }) =>
-  hexToBigInt(getSliceWalletP256SignerId(publicKey))
+  hexToBigInt(getSliceWalletOwnerId(publicKey))
 
 /**
  * A target read from JSON, in its canonical form, with every bound checked.
@@ -708,9 +713,9 @@ export const verifySliceWalletSignedOperation = ({
       userOperation.signature
     )
     if (several === null)
-      return verifySliceWalletPasskeyApproval({
+      return verifySliceWalletRootApproval({
         approval: userOperation.signature,
-        challenge: leaf,
+        hash: leaf,
         idOrigin,
         publicKey: signer.publicKey
       })
@@ -731,9 +736,9 @@ export const verifySliceWalletSignedOperation = ({
     return (
       reaches(several, leaf) &&
       reaches(several.proposal, proposal) &&
-      verifySliceWalletPasskeyApproval({
+      verifySliceWalletRootApproval({
         approval: several.approvals,
-        challenge: getSliceWalletRootOperationsApprovalHash({
+        hash: getSliceWalletRootOperationsApprovalHash({
           root: several.root,
           validator
         }),

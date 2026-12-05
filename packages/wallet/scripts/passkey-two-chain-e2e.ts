@@ -29,14 +29,13 @@ import {
 import { privateKeyToAccount } from "viem/accounts"
 import { getSliceWalletAccountTargetScope } from "../src/accountTarget"
 import { applySliceWalletAccountTargetChange } from "../src/accountTargetCalls"
-import { generateSliceWalletP256KeyPair } from "../src/p256"
 import { readSliceWalletRoot } from "../src/protocol/authorization"
 import {
   type SliceWalletAccountTarget,
   type SliceWalletAccountTargetUserOperation,
   sliceWalletEntryPoint
 } from "../src/protocol/index"
-import { getSliceWalletP256SignerId } from "../src/protocol/p256Server"
+import { getSliceWalletOwnerId } from "../src/protocol/ownerKey"
 import { readSliceWalletRootOperationsSignature } from "../src/protocol/weightedOperations"
 import {
   getSliceWalletRootInstallHash,
@@ -59,9 +58,10 @@ import {
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
 import { readSliceWalletAccountState } from "../src/rotation/state"
 import {
-  assertTestPasskey,
-  signTestPasskeyApproval
-} from "../src/test/passkeyApproval"
+  createTestOwner,
+  signTestOwnerApproval,
+  testOwnerSigner
+} from "../src/test/testOwner"
 
 // Anvil's first account funds the account and sends its operations to
 // EntryPoint: it holds none of the account's keys.
@@ -114,20 +114,26 @@ const chains = [
   await connect(10, urlArgument(3))
 ] as const
 
+/** An owner: a passkey and its leanSPHINCS key. */
 type Passkey = {
   credential: { credentialIdHash: Hex; publicKey: Hex }
   key: CryptoKey
+  owner: Awaited<ReturnType<typeof createTestOwner>>
 }
 const newPasskey = async (id: number): Promise<Passkey> => {
-  const pair = await generateSliceWalletP256KeyPair()
+  const owner = await createTestOwner()
   return {
     credential: {
       credentialIdHash: `0x${id.toString(16).padStart(64, "0")}`,
-      publicKey: pair.publicKeyHex
+      publicKey: owner.publicKey
     },
-    key: pair.privateKey
+    key: owner.key,
+    owner
   }
 }
+/** An owner's id, as WeightedValidator holds it. */
+const idOf = (passkey: Passkey) =>
+  getSliceWalletOwnerId(passkey.credential.publicKey)
 
 const first = await newPasskey(0xb1)
 const second = await newPasskey(0xb2)
@@ -161,8 +167,7 @@ const accountOf = (chain: Chain, passkey: Passkey) =>
       client: chain.client,
       publicKey: passkey.credential.publicKey,
       rootInstallHash: installHash,
-      sign: (challenge) =>
-        assertTestPasskey({ challenge, key: passkey.key, origin: idOrigin })
+      sign: testOwnerSigner(passkey.owner, idOrigin)
     })
   })
 
@@ -185,9 +190,7 @@ const ownersOn = async (chain: Chain) =>
       account,
       chainId: chain.chainId,
       client: chain.client,
-      owners: [first, second].map(({ credential }) =>
-        getSliceWalletP256SignerId(credential.publicKey)
-      )
+      owners: [first, second].map(idOf)
     })
   ).owners
 
@@ -255,11 +258,11 @@ const change = async (
     operations
   })
   const signed = signSliceWalletAccountChange({
-    approval: await signTestPasskeyApproval({
-      challenge: approval.challenge,
-      key: by.key,
+    // Both of the owner's keys, in one prompt.
+    approval: await signTestOwnerApproval({
+      hash: approval.hash,
       origin: idOrigin,
-      publicKey: by.credential.publicKey
+      owner: by.owner
     }),
     operations,
     proofs: approval.proofs,
@@ -329,12 +332,7 @@ for (const chain of chains) {
   const owners = await ownersOn(chain)
   if (
     owners.length !== 2 ||
-    !owners.some((owner) =>
-      isAddressEqual(
-        owner,
-        getSliceWalletP256SignerId(second.credential.publicKey)
-      )
-    )
+    !owners.some((owner) => isAddressEqual(owner, idOf(second)))
   )
     fail(`chain ${chain.chainId} doesn't hold both passkeys.`)
   const before =
@@ -356,13 +354,7 @@ await change(second, { kind: "remove", passkey: first.credential })
 if (prompts !== 2) fail(`the removal took ${prompts - 1} prompts.`)
 for (const chain of chains) {
   const owners = await ownersOn(chain)
-  if (
-    owners.length !== 1 ||
-    !isAddressEqual(
-      owners[0] ?? "0x",
-      getSliceWalletP256SignerId(second.credential.publicKey)
-    )
-  )
+  if (owners.length !== 1 || !isAddressEqual(owners[0] ?? "0x", idOf(second)))
     fail(`chain ${chain.chainId} still holds the first passkey.`)
   const before =
     signedBefore.get(chain.chainId) ?? fail("a signature is missing.")

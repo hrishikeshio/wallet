@@ -50,7 +50,9 @@ export {
 export { SliceWalletOperationValidationError } from "./protocol/operationValidationError"
 export { SliceWalletPrefundError } from "./protocol/prefundError"
 export * from "./recovery"
+export * from "./recoveryApprovals"
 export * from "./recoveryCode"
+export * from "./recoveryCodeKeys"
 export * from "./recoveryCollection"
 export {
   decodeSliceWalletRecoveryFinishes,

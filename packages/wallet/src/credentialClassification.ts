@@ -7,7 +7,7 @@ import {
 import { getChainId, multicall } from "viem/actions"
 import { getAction } from "viem/utils"
 import {
-  getSliceWalletP256SignerId,
+  getSliceWalletOwnerId,
   predictSliceWalletKernelAccountAddress
 } from "./protocol/index"
 import {
@@ -133,10 +133,7 @@ export const classifySliceWalletCredentialRows = async ({
             {
               abi: weightedValidatorAbi,
               address: rootValidators[index],
-              args: [
-                getSliceWalletP256SignerId(row.publicKey),
-                row.accountAddress
-              ],
+              args: [getSliceWalletOwnerId(row.publicKey), row.accountAddress],
               functionName: "owners"
             }
           ] as const

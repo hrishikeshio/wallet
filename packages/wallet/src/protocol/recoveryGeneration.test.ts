@@ -21,7 +21,7 @@ import { getKernelPermissionValidationId } from "./kernel/permission"
 import {
   buildRecoveryPermissionInitConfig,
   createRecoveryPermission,
-  createSliceWalletRecoveryKeyGuardians,
+  createSliceWalletRecoveryGuardians,
   decodeSliceWalletRecoveryGuardians,
   getSliceWalletRecoveryPermissionGeneration,
   getSliceWalletRecoveryPermissionGenerations,
@@ -35,9 +35,12 @@ import {
 import type { SliceKernelClient } from "./types/kernel"
 
 const account = "0x1111111111111111111111111111111111111111" as const
-const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
-  "0x2222222222222222222222222222222222222222"
-)
+const recoveryGuardians = createSliceWalletRecoveryGuardians({
+  keys: [
+    { address: "0x2222222222222222222222222222222222222222", kind: "wallet" }
+  ],
+  threshold: 1
+})
 const { contracts } = resolveSliceWalletDeployment({
   chainId: base.id
 }).manifest
@@ -229,9 +232,15 @@ describe("a recovery permission's generations", () => {
       getSliceWalletRecoveryPermissionGeneration({
         chainId: base.id,
         permissionId: permissions[0]?.id as Hex,
-        recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-          "0x3333333333333333333333333333333333333333"
-        )
+        recoveryGuardians: createSliceWalletRecoveryGuardians({
+          keys: [
+            {
+              address: "0x3333333333333333333333333333333333333333",
+              kind: "wallet"
+            }
+          ],
+          threshold: 1
+        })
       })
     ).toBeNull()
   })

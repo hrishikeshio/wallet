@@ -56,7 +56,6 @@ import {
   holdsSliceWalletAccountTarget
 } from "../src/accountTarget"
 import { applySliceWalletAccountTargetChange } from "../src/accountTargetCalls"
-import { generateSliceWalletP256KeyPair } from "../src/p256"
 import { serializeSliceWalletAccountTargetProof } from "../src/protocol/accountTarget"
 import { readSliceWalletRoot } from "../src/protocol/authorization"
 import {
@@ -64,10 +63,10 @@ import {
   sliceWalletKernelAddresses
 } from "../src/protocol/constants"
 import { sliceWalletEntryPoint } from "../src/protocol/index"
-import { getSliceWalletP256SignerId } from "../src/protocol/p256Server"
+import { getSliceWalletOwnerId } from "../src/protocol/ownerKey"
 import {
   buildRecoveryPermissionInitConfig,
-  createSliceWalletRecoveryKeyGuardians
+  createSliceWalletRecoveryGuardians
 } from "../src/protocol/recovery"
 import type {
   SliceWalletAccountTarget,
@@ -114,7 +113,7 @@ import {
 } from "../src/rotation/change"
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
 import { readSliceWalletAccountState } from "../src/rotation/state"
-import { signTestPasskeyApproval } from "../src/test/passkeyApproval"
+import { createTestOwner, signTestOwnerApproval } from "../src/test/testOwner"
 import type { SliceWalletRecoveryStop } from "../src/types/recoveryStop"
 import type {
   SliceWalletRelayOperation,
@@ -171,28 +170,35 @@ const chainA = await connect(31_337, urlArgument(2))
 const chainB = await connect(10, urlArgument(3))
 const chains = [chainA, chainB] as const
 
+/** An owner: a passkey and its leanSPHINCS key. */
 type Passkey = {
   credential: { credentialIdHash: Hex; publicKey: Hex }
   key: CryptoKey
+  owner: Awaited<ReturnType<typeof createTestOwner>>
 }
 const newPasskey = async (id: number): Promise<Passkey> => {
-  const pair = await generateSliceWalletP256KeyPair()
+  const owner = await createTestOwner()
   return {
     credential: {
       credentialIdHash: `0x${id.toString(16).padStart(64, "0")}`,
-      publicKey: pair.publicKeyHex
+      publicKey: owner.publicKey
     },
-    key: pair.privateKey
+    key: owner.key,
+    owner
   }
 }
+/** An owner's id, as WeightedValidator holds it. */
+const idOf = ({ credential }: Passkey) =>
+  getSliceWalletOwnerId(credential.publicKey)
 
 // 1. The account: its first passkey and one guardian, on chain A only.
 const first = await newPasskey(0xa1)
 const second = await newPasskey(0xa2)
 const third = await newPasskey(0xa3)
-const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
-  broadcaster.address
-)
+const recoveryGuardians = createSliceWalletRecoveryGuardians({
+  keys: [{ address: broadcaster.address, kind: "wallet" }],
+  threshold: 1
+})
 const creationRow = {
   accountIndex: 0,
   ...first.credential,
@@ -431,17 +437,13 @@ const ownersOn = async ({ chainId, client }: Chain) => {
     account,
     chainId,
     client,
-    owners: [first, second, third].map(({ credential }) =>
-      getSliceWalletP256SignerId(credential.publicKey)
-    )
+    owners: [first, second, third].map(idOf)
   })
   if (root.installHash !== installHash)
     fail(`chain ${chainId}'s root is under another install.`)
   return [first, second, third]
-    .filter(({ credential }) =>
-      root.owners.some((owner) =>
-        isAddressEqual(owner, getSliceWalletP256SignerId(credential.publicKey))
-      )
+    .filter((passkey) =>
+      root.owners.some((owner) => isAddressEqual(owner, idOf(passkey)))
     )
     .map(({ credential }) => credential.credentialIdHash.slice(-2))
     .join(",")
@@ -533,11 +535,11 @@ const signChange = async ({
     operations
   })
   const signed = signSliceWalletAccountChange({
-    approval: await signTestPasskeyApproval({
-      challenge: approval.challenge,
-      key: by.key,
+    // Both of the owner's keys, in one prompt.
+    approval: await signTestOwnerApproval({
+      hash: approval.hash,
       origin: idOrigin,
-      publicKey: by.credential.publicKey
+      owner: by.owner
     }),
     operations,
     proofs: approval.proofs,
@@ -676,17 +678,16 @@ const stopBy = async (
     signer,
     userOperation: {
       ...userOperation,
-      signature: await signTestPasskeyApproval({
-        challenge: getSliceWalletRootOperationApprovalHash({
+      signature: await signTestOwnerApproval({
+        hash: getSliceWalletRootOperationApprovalHash({
           chainId: chainA.chainId,
           installHash,
           replayable: true,
           userOperationHash: hash,
           validator: sliceWalletKernelAddresses.weightedValidator
         }),
-        key: by.key,
         origin: idOrigin,
-        publicKey: by.credential.publicKey
+        owner: by.owner
       })
     }
   }

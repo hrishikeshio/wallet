@@ -31,8 +31,8 @@ export type CreateRecoveryPermissionAccountParameters = {
    */
   getCounterfactualFactoryArgs?: () => Promise<SliceKernelFactoryArgs>
   /**
-   * The guardian that signs: the recovery key or a wallet, whose weight
-   * alone must reach the threshold. It signs typed data with its own key.
+   * The guardian that signs: a wallet whose weight alone reaches the
+   * threshold. It signs typed data with its own key.
    */
   guardian: LocalAccount
   recoveryGuardians: SliceWalletRecoveryGuardians
@@ -60,7 +60,17 @@ export type SliceWalletRecoveryCodePayload = {
   chainId: number
   credentialIdHash: Hex
   credentialPublicKey: Hex
-  recoveryPrivateKey: Hex
+  /**
+   * The account's whole guardian set, the code among them: what a recovery
+   * started from the code runs with, other guardians approving where the
+   * code's weight doesn't reach the threshold alone.
+   */
+  recoveryGuardians: SliceWalletRecoveryGuardians
+  /**
+   * The recovery key's 32 random bytes: its secp256k1 key and its
+   * leanSPHINCS key both derive from it (`deriveSliceWalletRecoveryCodeKeys`).
+   */
+  recoverySeed: Hex
   /** The original installs when a replacement recovery key cannot infer the account's genesis. */
   initConfig?: readonly SliceKernelInstall[]
 }

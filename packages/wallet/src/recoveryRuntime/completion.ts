@@ -1,5 +1,5 @@
 import type { Address, Hex } from "viem"
-import { getSliceWalletP256SignerId } from "../protocol/p256Server"
+import { getSliceWalletOwnerId } from "../protocol/ownerKey"
 import { isSliceWalletRootOwner } from "../protocol/weightedRoot"
 import type {
   SliceWalletRecoverySession,
@@ -38,7 +38,7 @@ export const verifySliceWalletRecoveredRoot = async ({
   publicKey: Hex
   readRoots: SliceWalletRecoveryRootsRead
 }) => {
-  const roots = await readRoots([getSliceWalletP256SignerId(publicKey)])
+  const roots = await readRoots([getSliceWalletOwnerId(publicKey)])
   return (
     roots.length > 0 &&
     roots.every(

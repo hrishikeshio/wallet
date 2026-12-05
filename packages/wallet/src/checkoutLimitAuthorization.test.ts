@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { weightedValidatorAbi } from "@slicekit/abi/wallet"
-import { P256, PublicKey, WebAuthnP256 } from "ox"
+import { P256, PublicKey } from "ox"
 import {
   createPublicClient,
   custom,
@@ -19,19 +19,20 @@ import { createSliceCheckoutPolicyDescriptor } from "./protocol/execution/commer
 import { prepareSliceWalletExecutionGrant } from "./protocol/execution/grant"
 import { kernelRootAbi } from "./protocol/kernel/abi"
 import { getKernelValidatorValidationId } from "./protocol/kernel/permissionState"
-import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import { getSliceWalletOwnerId } from "./protocol/ownerKey"
 import { buildSliceWalletPermissionEnableTypedData } from "./protocol/permission"
 import {
-  encodeSliceWalletPasskeyApproval,
-  getSliceWalletRootApprovalHash,
-  getSliceWalletRootInstallHash
+  getSliceWalletRootInstallHash,
+  getSliceWalletRootMessageApprovalHash
 } from "./protocol/weightedRoot"
+import { createTestOwner, signTestOwnerApproval } from "./test/testOwner"
 
 describe("checkout limit enable authorization", () => {
   it("binds both complete limit values while the permission id stays unchanged", async () => {
     const account = "0x1111111111111111111111111111111111111111" as const
-    const privateKey = P256.randomPrivateKey()
-    const rootPublicKey = PublicKey.toHex(P256.getPublicKey({ privateKey }))
+    // The root's owner: a passkey and its leanSPHINCS key.
+    const owner = await createTestOwner()
+    const rootPublicKey = owner.publicKey
     const rootCredential = {
       credentialIdHash: `0x${"22".repeat(32)}` as Hex,
       publicKey: rootPublicKey
@@ -40,8 +41,8 @@ describe("checkout limit enable authorization", () => {
       owners: [{ publicKey: rootPublicKey }],
       salt: `0x${"55".repeat(32)}`
     })
-    // WeightedValidator's root, read in one Multicall3 call: the root passkey
-    // an owner, under `installHash`.
+    // WeightedValidator's root, read in one Multicall3 call: the root
+    // owner, under `installHash`.
     const answerRootView = (data: Hex) => {
       const view = decodeFunctionData({
         abi: weightedValidatorAbi,
@@ -52,10 +53,7 @@ describe("checkout limit enable authorization", () => {
           abi: weightedValidatorAbi,
           functionName: "owners",
           result: [
-            isAddressEqual(
-              view.args[0],
-              getSliceWalletP256SignerId(rootPublicKey)
-            )
+            isAddressEqual(view.args[0], getSliceWalletOwnerId(rootPublicKey))
               ? 1
               : 0,
             account,
@@ -140,26 +138,15 @@ describe("checkout limit enable authorization", () => {
     })
     const origin = "https://id.slice.so"
     // The root's approval of the enable digest, as a message's.
-    const challenge = getSliceWalletRootApprovalHash({
-      chainId: base.id,
+    const hash = getSliceWalletRootMessageApprovalHash({
       hash: hashTypedData(typedData),
       installHash,
       validator: sliceWalletKernelAddresses.weightedValidator
     })
-    const { metadata, payload } = WebAuthnP256.getSignPayload({
-      challenge,
+    const enableSignature = await signTestOwnerApproval({
+      hash,
       origin,
-      rpId: "id.slice.so",
-      userVerification: "required"
-    })
-    const signature = P256.sign({ hash: true, payload, privateKey })
-    const enableSignature = encodeSliceWalletPasskeyApproval({
-      authenticatorData: metadata.authenticatorData,
-      challenge,
-      clientDataJSON: metadata.clientDataJSON,
-      publicKey: rootPublicKey,
-      r: signature.r,
-      s: signature.s
+      owner
     })
     const verify = (candidate: typeof session) =>
       verifySliceWalletPermissionAuthorization({

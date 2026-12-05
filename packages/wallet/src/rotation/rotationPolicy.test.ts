@@ -37,7 +37,7 @@ import {
 } from "../protocol/kernel/abi"
 import {
   createRecoveryPermission,
-  createSliceWalletRecoveryKeyGuardians
+  createSliceWalletRecoveryGuardians
 } from "../protocol/recovery"
 import { sliceWalletChainRotationNonceKey } from "../protocol/rotationNonce"
 import type { SliceKernelPermissionData } from "../protocol/types/kernel"
@@ -51,9 +51,12 @@ const sender = "0x7100000000000000000000000000000000000001" as Address
 const chainId = 8453
 const recovery = createRecoveryPermission({
   chainId,
-  recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-    "0x5555555555555555555555555555555555555555"
-  )
+  recoveryGuardians: createSliceWalletRecoveryGuardians({
+    keys: [
+      { address: "0x5555555555555555555555555555555555555555", kind: "wallet" }
+    ],
+    threshold: 1
+  })
 })
 /** An app's session key: never a replayable change. */
 const session: SliceKernelPermissionData = {
@@ -107,11 +110,12 @@ const rootRotation = [
   {
     data: encodeFunctionData({
       abi: kernelValidatorLifecycleAbi,
-      // The recovered passkey alone, under its salt: a set of owners at
+      // The recovered owner alone, under its salt: a set of owners at
       // weight 1 and threshold 1 is the only install data the rule takes.
+      // An owner's key is its passkey's, then its leanSPHINCS key.
       args: [
         encodeSliceWalletRootInstallData({
-          owners: [{ publicKey: `0x04${"22".repeat(64)}` }],
+          owners: [{ publicKey: `0x04${"22".repeat(96)}` }],
           salt: `0x${"5a".repeat(32)}`
         })
       ],
@@ -226,8 +230,8 @@ describe("replayable rotation admission", () => {
         onInstall(
           encodeSliceWalletRootInstallData({
             owners: [
-              { publicKey: `0x04${"22".repeat(64)}` },
-              { publicKey: `0x04${"33".repeat(64)}` }
+              { publicKey: `0x04${"22".repeat(96)}` },
+              { publicKey: `0x04${"33".repeat(96)}` }
             ],
             salt: `0x${"5a".repeat(32)}`
           })

@@ -49,7 +49,7 @@ export const sliceWalletRelayLimits = {
    * of an account, and any transaction at all.
    */
   deploymentGas: 1_500_000n,
-  transactionGas: 2_000_000n,
+  transactionGas: 2_500_000n,
   /**
    * What Slice keeps of an operation the account pays for, on Ethereum
    * (`l1`) and on a rollup: the operation is priced `percent`
@@ -75,15 +75,18 @@ export const sliceWalletRelayLimits = {
      */
     callGasLimit: 1_300_000n,
     /**
-     * An operation the account pays for carries the chain's data fee and
-     * Slice's minimum in it: the most any chain's envelope admits.
+     * An operation the account pays for carries the chain's data fee,
+     * Slice's minimum and what it repays for other chains' operations
+     * (`coverSliceWalletAccountChangeOperations`) in it: the most any chain's
+     * envelope admits. EntryPoint charges it in full, and the envelopes'
+     * caps in ETH bound what it costs.
      */
-    preVerificationGas: 500_000n,
+    preVerificationGas: 5_000_000n,
     /**
-     * Bytes of `signature`: a passkey's packed approval, with the root and
-     * proof of one approval of several operations.
+     * Bytes of `signature`: an owner's approval by both of its keys, with
+     * the roots and proofs of one approval of several operations.
      */
-    signature: 2_048,
+    signature: 10_240,
     /**
      * A passkey's approval checked without the P-256 precompile, and, for a
      * chain's own operation that deploys the account, its creation with a
@@ -113,7 +116,7 @@ export const sliceWalletRelayLimits = {
   /** The gas the state read that ends a simulation takes at most. */
   readGas: 10_000_000n,
   /** Bytes of the JSON body accepted by both relay entrypoints. */
-  requestBodyBytes: 98_304,
+  requestBodyBytes: 262_144,
   /** Bytes of a status read's JSON body: `chains` reads of `statusSteps` ids. */
   statusBodyBytes: 12_288,
   /**

@@ -1,7 +1,8 @@
 import { type Address, type Hex, hexToBytes, isAddress, isHex } from "viem"
 import {
   parseSliceWalletRecoveryGuardians,
-  type SliceWalletProtocolValue
+  type SliceWalletProtocolValue,
+  sliceWalletOwnerKeyPattern
 } from "../protocol/index"
 import { resolveSliceWalletDeploymentProfileId } from "../protocol/kernel"
 import type {
@@ -61,6 +62,14 @@ const hexValue = (
   return parsed as Hex
 }
 
+/** An owner's key: its passkey's, then its leanSPHINCS key. */
+const ownerKeyValue = (value: SliceWalletProtocolValue, label: string) => {
+  const parsed = stringValue(value, label)
+  if (!sliceWalletOwnerKeyPattern.test(parsed))
+    throw new Error(`${label} is invalid.`)
+  return parsed as Hex
+}
+
 const addressValue = (value: SliceWalletProtocolValue, label: string) => {
   const parsed = stringValue(value, label)
   if (!isAddress(parsed)) throw new Error(`${label} is invalid.`)
@@ -101,7 +110,7 @@ const parseRegistryCredential = (
     factoryVersion: resolveSliceWalletDeploymentProfileId(
       stringValue(input.factoryVersion, "Credential factory version")
     ),
-    publicKey: hexValue(input.publicKey, "Credential public key", 65),
+    publicKey: ownerKeyValue(input.publicKey, "Credential public key"),
     recoveryGuardians:
       input.recoveryGuardians === null
         ? null
@@ -154,7 +163,7 @@ export const parseSliceWalletRecoveryHandoffAuthorizationRequest = (
     ),
     message: stringValue(input.message, "Root authorization message"),
     nonce: hexValue(input.nonce, "Recovery handoff nonce", 32),
-    publicKey: hexValue(input.publicKey, "Credential public key", 65),
+    publicKey: ownerKeyValue(input.publicKey, "Credential public key"),
     type: "slice-wallet:recovery-root-authorization",
     version: 1
   }

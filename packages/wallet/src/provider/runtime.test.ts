@@ -18,7 +18,7 @@ import { parseSliceWalletCeremonyRootSignRequest } from "../ceremony/protocol"
 import { createSliceStoreManagementPolicyDescriptor } from "../protocol/execution/commerce/policies"
 import {
   buildRecoveryPermissionInitConfig,
-  createSliceWalletRecoveryKeyGuardians,
+  createSliceWalletRecoveryGuardians,
   getSliceWalletChainPolicy,
   getSliceWalletP256SignerId,
   getWalletPermissionId,
@@ -28,6 +28,7 @@ import {
   serializeWalletPolicyDescriptor
 } from "../protocol/index"
 import { decodeKernelNonce, kernelAccountAbi } from "../protocol/kernel"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import { createRootChain } from "../test/rootChain"
 import type {
   SliceWalletCeremonyBroker,
@@ -73,7 +74,8 @@ const account = "0x0000000000000000000000000000000000000001" as const
 const secondAccount = "0x0000000000000000000000000000000000000002" as const
 const userOperationHash = `0x${"ab".repeat(32)}` as Hex
 const credentialIdHash = `0x${"22".repeat(32)}` as const
-const rootPublicKey = `0x04${"33".repeat(64)}` as const
+/** The root owner's key: its passkey's, then its leanSPHINCS key. */
+const rootPublicKey = testOwnerKey(`0x04${"33".repeat(64)}`)
 const storedAccount = (
   accountAddress: typeof account | typeof secondAccount
 ) => ({
@@ -437,7 +439,10 @@ describe("registry-outage account identity", () => {
       }
     })
   })
-  const alternateRootPublicKey = `0x04${"44".repeat(64)}` as const
+  const alternateRootPublicKey = testOwnerKey(
+    `0x04${"44".repeat(64)}`,
+    "alternate owner"
+  )
 
   const createCredential = async (
     overrides: Partial<SliceWalletRegistryCredential> = {}
@@ -502,9 +507,15 @@ describe("registry-outage account identity", () => {
       ).rejects.toThrow("does not match its root")
     }
 
-    const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
-      "0x0000000000000000000000000000000000000011"
-    )
+    const recoveryGuardians = createSliceWalletRecoveryGuardians({
+      keys: [
+        {
+          address: "0x0000000000000000000000000000000000000011",
+          kind: "wallet"
+        }
+      ],
+      threshold: 1
+    })
     const recovery = await buildRecoveryPermissionInitConfig({
       client: offlineClient,
       recoveryGuardians
@@ -518,9 +529,15 @@ describe("registry-outage account identity", () => {
         client: offlineClient,
         credential: {
           ...recovered,
-          recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-            "0x0000000000000000000000000000000000000012"
-          )
+          recoveryGuardians: createSliceWalletRecoveryGuardians({
+            keys: [
+              {
+                address: "0x0000000000000000000000000000000000000012",
+                kind: "wallet"
+              }
+            ],
+            threshold: 1
+          })
         }
       })
     ).rejects.toThrow("recovery metadata is inconsistent")

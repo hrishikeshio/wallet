@@ -18,6 +18,7 @@ import {
   sliceWalletKernelAddresses
 } from "../protocol/index"
 import { compressKernelErc6492BootstrapCalldata } from "../protocol/kernel/calldataCompression"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import type { SliceWalletCeremonyRootSignRequest } from "../types"
 import { createSliceWalletCeremonyBroker } from "./broker"
 import { parseSliceWalletCeremonyRootSignRequest } from "./protocol"
@@ -26,7 +27,8 @@ import { createSliceWalletCeremonyKernelAccount } from "./rootAccountClient"
 const accountAddress = "0x1000000000000000000000000000000000000001" as const
 const credential = {
   credentialIdHash: `0x${"11".repeat(32)}` as Hex,
-  publicKey: `0x04${"22".repeat(64)}` as Hex
+  // The root owner's key: a passkey's, then its leanSPHINCS key.
+  publicKey: testOwnerKey(`0x04${"22".repeat(64)}`)
 }
 const ceremonySignature = `0x01${"33".repeat(20)}${"44".repeat(32)}` as Hex
 

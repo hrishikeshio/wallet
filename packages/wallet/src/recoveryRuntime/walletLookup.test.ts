@@ -9,6 +9,7 @@ import {
   buildRecoveryPermissionInitConfig,
   normalizeSliceWalletRecoveryGuardians
 } from "../protocol/recovery"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import {
   formatSliceWalletRecoveryWalletLookup,
   lookupSliceWalletRecoveryWalletAccounts
@@ -26,7 +27,8 @@ const recoveryGuardians = normalizeSliceWalletRecoveryGuardians({
 })
 const credential = {
   credentialIdHash: `0x${"44".repeat(32)}` as const,
-  publicKey: `0x04${"55".repeat(64)}` as const
+  // The owner's key: a passkey's, then a leanSPHINCS key.
+  publicKey: testOwnerKey(`0x04${"55".repeat(64)}`)
 }
 
 describe("recovery wallet registry lookup", () => {

@@ -30,7 +30,7 @@ import {
   buildRecoveryPermissionInitConfig,
   buildSliceWalletPermissionEnableTypedData,
   createNativeTransferCallRule,
-  createSliceWalletRecoveryKeyGuardians,
+  createSliceWalletRecoveryGuardians,
   getSliceWalletChainPolicy,
   getWalletPermissionId,
   getWalletPermissionValidAfter,
@@ -53,7 +53,7 @@ import {
   createSliceWalletLocalRootSigner,
   createSliceWalletRegisteredKernelAccount
 } from "../src/rootValidator"
-import { assertTestPasskey } from "../src/test/passkeyApproval"
+import { createTestOwner, testOwnerSigner } from "../src/test/testOwner"
 import type { SliceWalletSignerFrameClient } from "../src/types/frame"
 
 const broadcaster = privateKeyToAccount(
@@ -61,15 +61,16 @@ const broadcaster = privateKeyToAccount(
 )
 const recipient = "0x0000000000000000000000000000000000008128" as const
 const depositValue = 20_000_000_000_000_000n
-const rootKey = await generateSliceWalletP256KeyPair()
+// The account's owner: a passkey and its leanSPHINCS key.
+const rootKey = await createTestOwner()
 const rootInstallHash = getSliceWalletRootInstallHash({
-  owners: [{ publicKey: rootKey.publicKeyHex }],
+  owners: [{ publicKey: rootKey.publicKey }],
   salt: sliceWalletRootCreationSalt
 })
 const registeredRootCredential = {
   credentialIdHash:
     "0xa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" as const,
-  publicKey: rootKey.publicKeyHex
+  publicKey: rootKey.publicKey
 }
 
 // The runner starts both chains and bundlers on ports the system assigns: no
@@ -129,19 +130,19 @@ const results = await Promise.all(
     }
     const recovery = await buildRecoveryPermissionInitConfig({
       client: publicClient,
-      recoveryGuardians: createSliceWalletRecoveryKeyGuardians(
-        broadcaster.address
-      )
+      recoveryGuardians: createSliceWalletRecoveryGuardians({
+        keys: [{ address: broadcaster.address, kind: "wallet" }],
+        threshold: 1
+      })
     })
     // The root's packed approvals, under the configuration the account is
     // created with: the passkey that creates it under the creation salt.
     const rootSigner = createSliceWalletLocalRootSigner({
       chainId,
       client: publicClient,
-      publicKey: rootKey.publicKeyHex,
+      publicKey: rootKey.publicKey,
       rootInstallHash,
-      sign: (challenge) =>
-        assertTestPasskey({ challenge, key: rootKey.privateKey })
+      sign: testOwnerSigner(rootKey)
     })
     const account = await createSliceWalletRegisteredKernelAccount({
       chainId,

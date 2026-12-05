@@ -145,7 +145,7 @@ export type SliceWalletAccountChangeScope = {
   keys: readonly bigint[]
   /**
    * The root's owners whose slot is read, by owner id
-   * (`getSliceWalletP256SignerId`): nothing on chain lists them.
+   * (`getSliceWalletOwnerId`): nothing on chain lists them.
    */
   owners: readonly Address[]
   /** Permissions read, by id: a recovery's, or any a change names. */

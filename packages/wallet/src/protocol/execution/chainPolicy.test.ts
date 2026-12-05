@@ -49,7 +49,7 @@ describe("Slice wallet chain policy", () => {
   test.each([
     ["callGasLimit", 3_000_001n],
     ["verificationGasLimit", 5_000_001n],
-    ["preVerificationGas", 500_001n],
+    ["preVerificationGas", 5_000_001n],
     ["paymasterVerificationGasLimit", 1_000_001n],
     ["paymasterPostOpGasLimit", 500_001n],
     ["maxPriorityFeePerGas", 2_000_000_001n]

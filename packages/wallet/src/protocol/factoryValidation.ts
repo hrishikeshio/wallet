@@ -20,7 +20,7 @@ import {
  * signatures carry it: the KernelFactory call itself, never the Staker that
  * UserOperations deploy through, so it verifies on any chain with Kernel.
  * Its root is its owners under the creation salt (`rootOwners`, each
- * passkey's owner id, `getSliceWalletP256SignerId`, the only part of a key
+ * passkey's owner id, `getSliceWalletOwnerId`, the only part of a key
  * the creation names), and `rootInstallHash` the install hash every
  * approval signs until a recovery installs another.
  */

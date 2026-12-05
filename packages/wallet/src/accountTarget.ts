@@ -22,7 +22,7 @@ import {
   getKernelValidatorValidationId,
   splitKernelNonce
 } from "./protocol/kernel"
-import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import { getSliceWalletOwnerId } from "./protocol/ownerKey"
 import {
   sliceWalletChainRotationNonceKey,
   sliceWalletReplayableRotationNonceKey
@@ -66,7 +66,7 @@ const uncovered = (what: string): never => {
 }
 
 const ownerIdOf = ({ publicKey }: { publicKey: Hex }) =>
-  getSliceWalletP256SignerId(publicKey).toLowerCase() as Address
+  getSliceWalletOwnerId(publicKey).toLowerCase() as Address
 
 /**
  * What one read of a chain must cover to apply a target there: the scope

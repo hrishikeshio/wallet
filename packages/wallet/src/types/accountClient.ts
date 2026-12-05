@@ -16,6 +16,7 @@ import type {
 } from "viem/account-abstraction"
 import type { SliceWalletCheckoutCurrency } from "../protocol/index"
 import type {
+  CreateSliceWalletKernelAccountParameters,
   SliceWalletPasskeyCredential,
   SliceWalletPublicClient
 } from "./account"
@@ -111,6 +112,8 @@ export type CreateSliceKernelPasskeyAccountParameters = {
   client: SliceWalletPublicClient
   credential: SliceWalletPasskeyCredential
   getFn?: ToWebAuthnAccountParameters["getFn"]
+  /** The passkey's leanSPHINCS key, the owner's other key. */
+  leanSphincs: CreateSliceWalletKernelAccountParameters["leanSphincs"]
   rpId?: ToWebAuthnAccountParameters["rpId"]
 }
 

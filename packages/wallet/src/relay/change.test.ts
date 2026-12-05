@@ -11,7 +11,7 @@ import {
 } from "../rotation/change"
 import { readSliceWalletAccountState } from "../rotation/state"
 import { createAccountChain } from "../rotation/test/accountChain"
-import { signTestPasskeyApproval } from "../test/passkeyApproval"
+import { signTestOwnerApproval } from "../test/testOwner"
 import type { SliceWalletPublicClient } from "../types/account"
 import { getSliceWalletRelayOperationHash } from "./batch"
 import { parseSliceWalletRelayOperation } from "./operation"
@@ -99,7 +99,7 @@ describe("adding a passkey on two chains with one approval", () => {
       sliceWalletChainRotationNonceKey << 64n
     ])
 
-    // One prompt: the passkey approves the root of all three.
+    // One prompt: the owner's two keys approve the root of all three.
     const operations = [
       ...prepared.operations,
       { chainId: null, userOperation: prepared.copy }
@@ -110,11 +110,10 @@ describe("adding a passkey on two chains with one approval", () => {
     })
     expect(approval.proofs.map((proof) => proof.length)).toEqual([2, 2, 1])
     const signed = signSliceWalletAccountChange({
-      approval: await signTestPasskeyApproval({
-        challenge: approval.challenge,
-        key: first.key,
+      approval: await signTestOwnerApproval({
+        hash: approval.hash,
         origin: idOrigin,
-        publicKey: first.publicKey
+        owner: first.owner
       }),
       operations,
       proofs: approval.proofs,

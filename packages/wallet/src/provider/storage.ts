@@ -14,6 +14,7 @@ import {
   parseSliceWalletRecoveryGuardians,
   type SliceWalletRecoveryGuardians,
   sliceWalletGrantLatestEndSec,
+  sliceWalletOwnerKeyPattern,
   type WalletPolicyJsonValue
 } from "../protocol/index"
 import { resolveSliceWalletDeploymentProfileId } from "../protocol/kernel"
@@ -165,7 +166,7 @@ export const readStoredSliceWalletAccount = (
     typeof value.factoryVersion !== "string" ||
     value.factoryVersion.length === 0 ||
     typeof value.publicKey !== "string" ||
-    !/^0x04[0-9a-fA-F]{128}$/.test(value.publicKey) ||
+    !sliceWalletOwnerKeyPattern.test(value.publicKey) ||
     (value.recoveryPermissionId !== null &&
       (typeof value.recoveryPermissionId !== "string" ||
         !/^0x[0-9a-fA-F]{8}$/.test(value.recoveryPermissionId))) ||

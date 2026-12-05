@@ -2,7 +2,8 @@ import { type Address, type Hex, hexToBytes, isAddress, isHex } from "viem"
 import {
   isSameSliceWalletRecoveryGuardians,
   parseSliceWalletRecoveryGuardians,
-  type SliceWalletRecoveryGuardians
+  type SliceWalletRecoveryGuardians,
+  sliceWalletOwnerKeyPattern
 } from "../protocol/index"
 import { parseSliceWalletRecoveryNonce } from "../recovery"
 import { parseSliceWalletReplayableUserOperation } from "../rotation/serialization"
@@ -23,7 +24,7 @@ const isCredential = (value: Partial<SliceWalletRecoverySessionCredential>) =>
   isHex(value.credentialIdHash ?? "", { strict: true }) &&
   hexToBytes(value.credentialIdHash as Hex).length === 32 &&
   isHex(value.credentialPublicKey ?? "", { strict: true }) &&
-  hexToBytes(value.credentialPublicKey as Hex).length === 65
+  sliceWalletOwnerKeyPattern.test(value.credentialPublicKey as Hex)
 
 const isReplacementCredential = (
   value: Partial<SliceWalletRecoveryTemporaryCredential>
@@ -146,8 +147,9 @@ export const parseSliceWalletRecoverySession = (
         (chainId) => !Number.isSafeInteger(chainId) || chainId <= 0
       ) ||
       // A recovery key's session is named by the passkey its accounts were
-      // created with; a wallet's by its guardians, and never by a passkey.
-      (parsed.signer === "wallet"
+      // created with; a wallet's or a passkey guardian's by its guardians,
+      // and never by that passkey.
+      (parsed.signer === "wallet" || parsed.signer === "passkey"
         ? parsed.credentialIdHash !== undefined ||
           parsed.credentialPublicKey !== undefined ||
           !isGuardians(parsed.recoveryGuardians)
@@ -155,9 +157,13 @@ export const parseSliceWalletRecoverySession = (
           !isHex(parsed.credentialIdHash ?? "", { strict: true }) ||
           hexToBytes(parsed.credentialIdHash as Hex).length !== 32 ||
           !isHex(parsed.credentialPublicKey ?? "", { strict: true }) ||
-          hexToBytes(parsed.credentialPublicKey as Hex).length !== 65) ||
+          !sliceWalletOwnerKeyPattern.test(
+            parsed.credentialPublicKey as Hex
+          )) ||
       !isAddress(parsed.guardianAddress ?? "") ||
-      (parsed.signer !== undefined && parsed.signer !== "wallet") ||
+      (parsed.signer !== undefined &&
+        parsed.signer !== "wallet" &&
+        parsed.signer !== "passkey") ||
       (parsed.idCredential !== null &&
         !isCredential(parsed.idCredential ?? {})) ||
       !Array.isArray(parsed.accounts) ||
@@ -180,7 +186,9 @@ export const parseSliceWalletRecoverySession = (
             account.invalidatedEpoch < 1)) ||
         !isReplacementCredential(account.temporaryCredential ?? {}) ||
         (account.phase === "verified"
-          ? !/^0x04[\da-f]{128}$/i.test(account.verifiedRootPublicKey ?? "") ||
+          ? !sliceWalletOwnerKeyPattern.test(
+              account.verifiedRootPublicKey ?? ""
+            ) ||
             !Array.isArray(account.verifiedChainIds) ||
             account.verifiedChainIds.length === 0 ||
             account.verifiedChainIds.some(
@@ -282,7 +290,7 @@ export const saveSliceWalletRecoverySession = (
   session: SliceWalletRecoverySession
 ) => {
   const serialized = JSON.stringify(session)
-  if (serialized.includes("recoveryPrivateKey")) {
+  if (serialized.includes("recoverySeed")) {
     throw new Error("Recovery sessions must never persist recovery secrets.")
   }
   if (parseSliceWalletRecoverySession(serialized) === null) {

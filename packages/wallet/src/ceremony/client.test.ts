@@ -8,6 +8,7 @@ import {
   type SliceWalletPermissionAuthorization,
   type SliceWalletProtocolValue
 } from "../protocol/index"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import { createSliceWalletCeremonyBroker } from "./broker"
 import {
   assertSliceWalletBatchSessions,
@@ -55,7 +56,8 @@ const authorization = {
   },
   rootCredential: {
     credentialIdHash: `0x${"44".repeat(32)}` as Hex,
-    publicKey: `0x04${"55".repeat(64)}` as Hex
+    // The root owner's key: a passkey's, then its leanSPHINCS key.
+    publicKey: testOwnerKey(`0x04${"55".repeat(64)}`)
   },
   session
 } as const satisfies SliceWalletPermissionAuthorization

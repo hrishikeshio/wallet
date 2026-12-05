@@ -5,18 +5,17 @@ import {
   keccak256,
   stringToHex
 } from "viem"
-import {
-  encodeSliceWalletSecp256k1Approval,
-  type SliceWalletRecoveryGuardians
-} from "./protocol/index"
+import type { SliceWalletRecoveryGuardians } from "./protocol/index"
 import {
   assembleSliceWalletRecoverySignerSignatures,
+  parseSliceWalletRecoveryApprovalCode,
+  tallySliceWalletRecoveryApprovals
+} from "./recoveryApprovals"
+import {
   encodeSliceWalletRecoveryRequest,
   getSliceWalletRecoveryFinalizationTypedDatas,
   getSliceWalletRecoveryRequestCode,
-  getSliceWalletRecoveryRequestOperations,
-  parseSliceWalletRecoveryApprovalCode,
-  tallySliceWalletRecoveryApprovals
+  getSliceWalletRecoveryRequestOperations
 } from "./recoveryRequest"
 import type {
   SliceWalletRecoveryApproval,
@@ -54,19 +53,29 @@ const readCodes = (
 /**
  * The approvals collected for `request`, checked against its guardians, and
  * how to add or drop one. A saved code that no longer checks out is dropped.
+ * An approval a passkey signs checks only with `idOrigin`, where guardians'
+ * passkeys sign.
  */
 export const openSliceWalletRecoveryCollection = async ({
+  idOrigin,
   recoveryGuardians,
   request,
   storage
 }: {
+  /** Slice ID's origin, where guardians' passkeys sign. */
+  idOrigin?: string
   recoveryGuardians: SliceWalletRecoveryGuardians
   request: SliceWalletRecoveryRequest
   storage: SliceWalletRecoveryCollectionStorage
 }): Promise<SliceWalletRecoveryCollection> => {
   const key = storageKey(request)
   const parse = (code: string) =>
-    parseSliceWalletRecoveryApprovalCode({ code, recoveryGuardians, request })
+    parseSliceWalletRecoveryApprovalCode({
+      code,
+      ...(idOrigin === undefined ? {} : { idOrigin }),
+      recoveryGuardians,
+      request
+    })
   const entries: { approval: SliceWalletRecoveryApproval; code: string }[] = []
   const has = (guardian: Address) =>
     entries.some((entry) => isAddressEqual(entry.approval.guardian, guardian))
@@ -118,26 +127,30 @@ export const openSliceWalletRecoveryCollection = async ({
 }
 
 /**
- * The runtime's `approve` hook, for a recovery wallet below the threshold.
- * It rebuilds the request from what the runtime prepared and refuses
+ * The runtime's `approve` hook, for a requester below the threshold. It
+ * rebuilds the request from what the runtime prepared and refuses
  * operations that differ; `collect` then shows the collection and resolves
  * once enough approvals are in and the user chose to sign (or rejects to
- * stop). The requester's wallet signs last, once per operation still
- * unsigned, and each operation's signer signature is assembled.
+ * stop). The requester signs last, once per operation still unsigned, and
+ * each operation's signer signature is assembled.
  */
 export const createSliceWalletRecoveryApprove =
   ({
     collect,
+    idOrigin,
     link,
     storage
   }: {
     collect: (collecting: SliceWalletRecoveryCollecting) => Promise<void>
+    /** Slice ID's origin, where guardians' passkeys sign. */
+    idOrigin?: string
     /** The link the other guardians open for `request`. */
     link: (request: SliceWalletRecoveryRequest) => string
     /** Read only when the hook runs, never when it is created. */
     storage: () => SliceWalletRecoveryCollectionStorage
   }): SliceWalletRecoveryApprove =>
   async ({ finalize, operations: given, proposal, request: prepared }) => {
+    const origin = idOrigin === undefined ? {} : { idOrigin }
     const { recoveryGuardians, ...fields } = prepared
     const request: SliceWalletRecoveryRequest = {
       ...fields,
@@ -154,6 +167,7 @@ export const createSliceWalletRecoveryApprove =
     )
       throw new Error("The recovery’s operations don’t match its request.")
     const collection = await openSliceWalletRecoveryCollection({
+      ...origin,
       recoveryGuardians,
       request,
       storage: storage()
@@ -172,20 +186,17 @@ export const createSliceWalletRecoveryApprove =
     const finalizations: SliceWalletRecoveryFinalizations = {}
     if (given.creation !== undefined)
       finalizations.creation = {
-        approval: encodeSliceWalletSecp256k1Approval(
-          await finalize(typedData.creation)
-        ),
+        approval: await finalize(typedData.creation),
         guardian: request.finalizer
       }
     finalizations.execution = {
-      approval: encodeSliceWalletSecp256k1Approval(
-        await finalize(typedData.execution)
-      ),
+      approval: await finalize(typedData.execution),
       guardian: request.finalizer
     }
     const signatures = await assembleSliceWalletRecoverySignerSignatures({
       approvals: collection.approvals(),
       finalizations,
+      ...origin,
       recoveryGuardians,
       request
     })

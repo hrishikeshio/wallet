@@ -313,7 +313,7 @@ describe("log queries through Slice's RPC", () => {
         fromBlock: "earliest",
         toBlock: "latest",
         topics: [
-          toEventSelector("SignerAdded(bytes32,address,address,uint24)"),
+          toEventSelector("SignerAdded(bytes32,address,address,uint24,uint8)"),
           null,
           null,
           pad(account, { size: 32 })

@@ -7,6 +7,7 @@ export const createSliceKernelPasskeyAccount = async ({
   client,
   credential,
   getFn,
+  leanSphincs,
   rpId
 }: CreateSliceKernelPasskeyAccountParameters): Promise<SliceWalletKernelAccount> => {
   return createSliceWalletKernelAccount({
@@ -14,6 +15,7 @@ export const createSliceKernelPasskeyAccount = async ({
     client,
     credential,
     ...(getFn !== undefined ? { getFn } : {}),
+    leanSphincs,
     ...(rpId !== undefined ? { rpId } : {})
   })
 }

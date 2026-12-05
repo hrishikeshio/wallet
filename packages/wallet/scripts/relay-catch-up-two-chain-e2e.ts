@@ -54,15 +54,14 @@ import {
   holdsSliceWalletAccountTarget
 } from "../src/accountTarget"
 import { applySliceWalletAccountTargetChange } from "../src/accountTargetCalls"
-import { generateSliceWalletP256KeyPair } from "../src/p256"
 import { serializeSliceWalletAccountTargetProof } from "../src/protocol/accountTarget"
 import { readSliceWalletRoot } from "../src/protocol/authorization"
 import { sliceWalletCurrentDeploymentProfileId } from "../src/protocol/constants"
 import { sliceWalletEntryPoint } from "../src/protocol/index"
-import { getSliceWalletP256SignerId } from "../src/protocol/p256Server"
+import { getSliceWalletOwnerId } from "../src/protocol/ownerKey"
 import {
   buildRecoveryPermissionInitConfig,
-  createSliceWalletRecoveryKeyGuardians
+  createSliceWalletRecoveryGuardians
 } from "../src/protocol/recovery"
 import type {
   SliceWalletAccountTarget,
@@ -117,9 +116,10 @@ import { sponsorSliceWalletAccountChangeOperation } from "../src/rotation/change
 import { getSliceWalletAccountCreation } from "../src/rotation/creation"
 import { readSliceWalletAccountState } from "../src/rotation/state"
 import {
-  assertTestPasskey,
-  signTestPasskeyApproval
-} from "../src/test/passkeyApproval"
+  createTestOwner,
+  signTestOwnerApproval,
+  testOwnerSigner
+} from "../src/test/testOwner"
 import type {
   SliceWalletRelayOperation,
   SliceWalletRelayOperationRequest,
@@ -192,20 +192,26 @@ const chainA = await connect(31_337, urlArgument(2))
 const chainB = await connect(10, urlArgument(3))
 const chains = [chainA, chainB] as const
 
+/** An owner: a passkey and its leanSPHINCS key. */
 type Passkey = {
   credential: { credentialIdHash: Hex; publicKey: Hex }
   key: CryptoKey
+  owner: Awaited<ReturnType<typeof createTestOwner>>
 }
 const newPasskey = async (id: number): Promise<Passkey> => {
-  const pair = await generateSliceWalletP256KeyPair()
+  const owner = await createTestOwner()
   return {
     credential: {
       credentialIdHash: `0x${id.toString(16).padStart(64, "0")}`,
-      publicKey: pair.publicKeyHex
+      publicKey: owner.publicKey
     },
-    key: pair.privateKey
+    key: owner.key,
+    owner
   }
 }
+/** An owner's id, as WeightedValidator holds it. */
+const idOf = ({ credential }: Passkey) =>
+  getSliceWalletOwnerId(credential.publicKey)
 const passkeys = await Promise.all([0xc1, 0xc2, 0xc3, 0xc4].map(newPasskey))
 const [first, second, third, fourth] = passkeys
 const passkeyOf = (passkey: Passkey | undefined) =>
@@ -213,9 +219,10 @@ const passkeyOf = (passkey: Passkey | undefined) =>
 const firstPasskey = passkeyOf(first)
 
 // 1. The account, on chain A only, with no ETH anywhere.
-const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
-  broadcaster.address
-)
+const recoveryGuardians = createSliceWalletRecoveryGuardians({
+  keys: [{ address: broadcaster.address, kind: "wallet" }],
+  threshold: 1
+})
 const creationRow = {
   accountIndex: 0,
   ...firstPasskey.credential,
@@ -394,11 +401,11 @@ const signChange = async ({
     operations
   })
   const signed = signSliceWalletAccountChange({
-    approval: await signTestPasskeyApproval({
-      challenge: approval.challenge,
-      key: by.key,
+    // Both of the owner's keys, in one prompt.
+    approval: await signTestOwnerApproval({
+      hash: approval.hash,
       origin: idOrigin,
-      publicKey: by.credential.publicKey
+      owner: by.owner
     }),
     operations,
     proofs: approval.proofs,
@@ -631,15 +638,11 @@ const ownersOn = async ({ chainId, client }: Chain) => {
     account,
     chainId,
     client,
-    owners: passkeys.map(({ credential }) =>
-      getSliceWalletP256SignerId(credential.publicKey)
-    )
+    owners: passkeys.map(idOf)
   })
   return passkeys
-    .filter(({ credential }) =>
-      root.owners.some((owner) =>
-        isAddressEqual(owner, getSliceWalletP256SignerId(credential.publicKey))
-      )
+    .filter((passkey) =>
+      root.owners.some((owner) => isAddressEqual(owner, idOf(passkey)))
     )
     .map(({ credential }) => credential.credentialIdHash.slice(-2))
     .join(",")
@@ -741,12 +744,7 @@ const fourthAccount = await createSliceWalletRegisteredKernelAccount({
     client: chainB.client,
     publicKey: passkeyOf(fourth).credential.publicKey,
     rootInstallHash: installHash,
-    sign: (challenge) =>
-      assertTestPasskey({
-        challenge,
-        key: passkeyOf(fourth).key,
-        origin: idOrigin
-      })
+    sign: testOwnerSigner(passkeyOf(fourth).owner, idOrigin)
   })
 })
 const message = "Sign in to an app on chain B"

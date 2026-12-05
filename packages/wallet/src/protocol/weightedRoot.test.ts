@@ -13,12 +13,24 @@ import {
   slice,
   toHex
 } from "viem"
+import { getSliceWalletCompositeKeyDigest } from "./compositeKey"
+import { verifySliceWalletLeanSphincs } from "./leanSphincs"
+import { sliceWalletOwnerVerifiers } from "./ownerKey"
 import {
-  compressSliceWalletP256PublicKey,
+  getTestLeanSphincsSeed,
+  getTestLeanSphincsSigner,
+  testOwnerKey
+} from "./test/testOwnerKey"
+import { encodeSliceWalletKeyApproval } from "./weightedApproval"
+import {
   createSliceWalletRootSalt,
   decodeSliceWalletPasskeyApproval,
-  encodeSliceWalletPasskeyApproval,
+  decodeSliceWalletPasskeySignature,
+  decodeSliceWalletRootApproval,
+  encodeSliceWalletPasskeySignature,
+  encodeSliceWalletRootApproval,
   encodeSliceWalletRootInstallData,
+  getSliceWalletRootApprovalHash,
   getSliceWalletRootInstallHash,
   getSliceWalletRootMessageApprovalHash,
   getSliceWalletRootOperationApprovalHash,
@@ -26,10 +38,18 @@ import {
   isSliceWalletRootOwner,
   readSliceWalletRootInstallData,
   sliceWalletRootCreationSalt,
-  verifySliceWalletPasskeyApproval
+  verifySliceWalletP256KeyApproval,
+  verifySliceWalletRootApproval
 } from "./weightedRoot"
 
 const validator = "0x00000000000000000000000000000000000000ab" as const
+/** WeightedValidator's install data, as the contract decodes it. */
+const installParameters = [
+  { type: "address[]" },
+  { type: "uint24[]" },
+  { type: "uint24" },
+  { type: "bytes32" }
+] as const
 const p256Order =
   0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
 
@@ -104,11 +124,78 @@ const generatePasskey = async () => {
     true,
     ["sign", "verify"]
   )
-  const publicKey = bytesToHex(
+  const passkey = bytesToHex(
     new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey))
   )
-  return { keyPair, publicKey }
+  // The owner's key: the passkey's, then a leanSPHINCS key.
+  const secret = crypto.randomUUID()
+  const publicKey = testOwnerKey(passkey, secret)
+  const signLeanSphincs = (message: Hex) =>
+    bytesToHex(
+      getTestLeanSphincsSigner().sign({
+        message: hexToBytes(message),
+        publicKey: hexToBytes(slice(publicKey, 65)),
+        seed: getTestLeanSphincsSeed(secret)
+      })
+    )
+  return { keyPair, passkey, publicKey, signLeanSphincs }
 }
+
+/**
+ * An owner's composite key as CompositeKeyVerifier reads it, built from its
+ * layout: threshold 2, two members, the passkey's signer (P256KeyVerifier ‖
+ * x ‖ y) and the leanSPHINCS key's (its verifier ‖ key), each after its
+ * 2-byte length, and no salt.
+ */
+const compositeKeyOf = (publicKey: Hex) =>
+  concat([
+    "0x02",
+    "0x02",
+    "0x0054",
+    sliceWalletOwnerVerifiers.passkey,
+    slice(publicKey, 1, 65),
+    "0x0034",
+    sliceWalletOwnerVerifiers.leanSphincs,
+    slice(publicKey, 65)
+  ]).toLowerCase() as Hex
+
+/**
+ * What an owner's members sign for `hash`, as CompositeKeyVerifier builds it:
+ * the EIP-712 hash of `CompositeKeyApproval(bytes32 hash)` under
+ * `CompositeKeyVerifier`, version `1`, its address and no chain id.
+ */
+const digestOf = (hash: Hex) =>
+  keccak256(
+    concat([
+      "0x1901",
+      keccak256(
+        encodeAbiParameters(
+          [
+            { type: "bytes32" },
+            { type: "bytes32" },
+            { type: "bytes32" },
+            { type: "address" }
+          ],
+          [
+            keccak256(
+              toHex(
+                "EIP712Domain(string name,string version,address verifyingContract)"
+              )
+            ),
+            keccak256(toHex("CompositeKeyVerifier")),
+            keccak256(toHex("1")),
+            sliceWalletOwnerVerifiers.composite
+          ]
+        )
+      ),
+      keccak256(
+        encodeAbiParameters(
+          [{ type: "bytes32" }, { type: "bytes32" }],
+          [keccak256(toHex("CompositeKeyApproval(bytes32 hash)")), hash]
+        )
+      )
+    ])
+  )
 
 /** A copy WebCrypto takes: its own ArrayBuffer. */
 const buffer = (hex: Hex) => {
@@ -155,19 +242,19 @@ const assert = async (
   }
 }
 
-/** What WeightedThresholdBase reads from a type-1 approval and checks. */
-const verifyAsTheValidator = async (approval: Hex, hash: Hex) => {
-  const bytes = hexToBytes(approval)
-  expect(bytes[0]).toBe(1)
-  const key = bytes.slice(1, 34)
-  const r = bytes.slice(34, 66)
-  const s = bytes.slice(66, 98)
-  const authLength = (bytes[98] ?? 0) * 256 + (bytes[99] ?? 0)
-  const authenticatorData = bytes.slice(100, 100 + authLength)
-  const tailAt = 100 + authLength
-  const tailLength = (bytes[tailAt] ?? 0) * 256 + (bytes[tailAt + 1] ?? 0)
-  const tail = bytes.slice(tailAt + 2, tailAt + 2 + tailLength)
-  expect(tailAt + 2 + tailLength).toBe(bytes.length)
+/**
+ * What P256KeyVerifier checks of a passkey's signature for `hash`: `r ‖ s`
+ * (`s` in the low half), the authenticator data after its 2-byte length,
+ * and the client data rebuilt from `hash` and the tail, under the key
+ * `x ‖ y`.
+ */
+const verifyAsP256KeyVerifier = async (key: Hex, signature: Hex, hash: Hex) => {
+  const bytes = hexToBytes(signature)
+  const r = bytes.slice(0, 32)
+  const s = bytes.slice(32, 64)
+  const authLength = (bytes[64] ?? 0) * 256 + (bytes[65] ?? 0)
+  const authenticatorData = bytes.slice(66, 66 + authLength)
+  const tail = bytes.slice(66 + authLength)
   expect(hexToBigInt(bytesToHex(s))).toBeLessThanOrEqual(p256Order / 2n)
   const clientDataJSON = concat([
     toHex(
@@ -177,7 +264,7 @@ const verifyAsTheValidator = async (approval: Hex, hash: Hex) => {
   ])
   const publicKey = await crypto.subtle.importKey(
     "raw",
-    buffer(bytesToHex(key)),
+    buffer(concat(["0x04", key])),
     { name: "ECDSA", namedCurve: "P-256" },
     false,
     ["verify"]
@@ -190,15 +277,80 @@ const verifyAsTheValidator = async (approval: Hex, hash: Hex) => {
   )
 }
 
+/**
+ * What WeightedThresholdBase and CompositeKeyVerifier read from an owner's
+ * approval of the root's `hash`: kind 1, its signer CompositeKeyVerifier
+ * then the owner's composite key, and its signature, for each member that
+ * signs, `index ‖ length ‖ signature`; the passkey's checked as
+ * P256KeyVerifier does and the leanSPHINCS key's as LeanSphincsVerifier
+ * does, both of the key's digest of `hash`.
+ */
+const verifyAsTheVerifiers = async (
+  approval: Hex,
+  hash: Hex,
+  publicKey: Hex
+) => {
+  const bytes = hexToBytes(approval)
+  expect(bytes[0]).toBe(1)
+  const signerLength = (bytes[1] ?? 0) * 256 + (bytes[2] ?? 0)
+  const signer = bytesToHex(bytes.slice(3, 3 + signerLength))
+  expect(signer).toBe(
+    concat([
+      sliceWalletOwnerVerifiers.composite,
+      compositeKeyOf(publicKey)
+    ]).toLowerCase() as Hex
+  )
+  const signatureAt = 3 + signerLength + 2
+  const signatureLength =
+    (bytes[signatureAt - 2] ?? 0) * 256 + (bytes[signatureAt - 1] ?? 0)
+  expect(signatureAt + signatureLength).toBe(bytes.length)
+  const signature = bytes.slice(signatureAt)
+  // Two entries, the passkey's (index 0), then the leanSPHINCS key's (1).
+  expect(signature[0]).toBe(0)
+  const passkeyEnd = 3 + (signature[1] ?? 0) * 256 + (signature[2] ?? 0)
+  expect(signature[passkeyEnd]).toBe(1)
+  const leanSphincsLength =
+    (signature[passkeyEnd + 1] ?? 0) * 256 + (signature[passkeyEnd + 2] ?? 0)
+  expect(passkeyEnd + 3 + leanSphincsLength).toBe(signature.length)
+  const digest = digestOf(hash)
+  return (
+    (await verifyAsP256KeyVerifier(
+      slice(publicKey, 1, 65),
+      bytesToHex(signature.slice(3, passkeyEnd)),
+      digest
+    )) &&
+    verifySliceWalletLeanSphincs({
+      message: digest,
+      publicKey: slice(publicKey, 65),
+      signature: bytesToHex(signature.slice(passkeyEnd + 3))
+    })
+  )
+}
+
 describe("the weighted root", () => {
   test("installs its owners in ascending id, each at weight 1, threshold 1, under its salt", () => {
+    // An owner's key: a passkey's `0x04 ‖ x ‖ y`, then a leanSPHINCS key.
     const key = (x: number, y: number) =>
-      concat(["0x04", pad(toHex(x), { size: 32 }), pad(toHex(y), { size: 32 })])
+      concat([
+        "0x04",
+        pad(toHex(x), { size: 32 }),
+        pad(toHex(y), { size: 32 }),
+        pad(toHex(x * y), { size: 32 })
+      ])
     const first = key(3, 4)
     const second = key(5, 6)
-    // The owner id is the low 20 bytes of keccak(x ‖ y), as the contracts derive it.
+    // An owner's id is the low 20 bytes of keccak(CompositeKeyVerifier ‖
+    // its composite key), as the contracts derive it.
     const idOf = (publicKey: Hex) =>
-      slice(keccak256(slice(publicKey, 1)), 12).toLowerCase()
+      slice(
+        keccak256(
+          concat([
+            sliceWalletOwnerVerifiers.composite,
+            compositeKeyOf(publicKey)
+          ])
+        ),
+        12
+      ).toLowerCase()
     const ids = [idOf(first), idOf(second)].sort((left, right) =>
       hexToBigInt(left as Hex) < hexToBigInt(right as Hex) ? -1 : 1
     )
@@ -208,12 +360,7 @@ describe("the weighted root", () => {
       salt
     })
     const [owners, weights, threshold, read] = decodeAbiParameters(
-      [
-        { type: "address[]" },
-        { type: "uint24[]" },
-        { type: "uint24" },
-        { type: "bytes32" }
-      ],
+      installParameters,
       data
     )
     expect(owners.map((owner) => owner.toLowerCase())).toEqual(ids)
@@ -227,21 +374,17 @@ describe("the weighted root", () => {
         salt
       })
     ).toBe(keccak256(data))
-    expect(
-      readSliceWalletRootInstallData(data)?.owners.map((owner) =>
-        owner.toLowerCase()
-      )
-    ).toEqual(ids)
+    // It reads back as its owners and salt.
+    const readBack = readSliceWalletRootInstallData(data)
+    expect(readBack?.owners.map((owner) => owner.toLowerCase())).toEqual(ids)
+    expect(readBack?.salt).toBe(salt)
     // Unsalted, padded, unsorted or repeated owners are no root install.
-    const reordered = encodeAbiParameters(
-      [
-        { type: "address[]" },
-        { type: "uint24[]" },
-        { type: "uint24" },
-        { type: "bytes32" }
-      ],
-      [[...owners].reverse(), weights, threshold, salt]
-    )
+    const reordered = encodeAbiParameters(installParameters, [
+      [...owners].reverse(),
+      weights,
+      threshold,
+      salt
+    ])
     expect(isSliceWalletRootInstallData(reordered)).toBe(false)
     expect(
       isSliceWalletRootInstallData(
@@ -257,10 +400,10 @@ describe("the weighted root", () => {
         owners: [{ publicKey: first }, { publicKey: first }],
         salt
       })
-    ).toThrow("one or more distinct passkeys")
+    ).toThrow("one or more distinct owners")
     expect(() =>
       encodeSliceWalletRootInstallData({ owners: [], salt })
-    ).toThrow("one or more distinct passkeys")
+    ).toThrow("one or more distinct owners")
     expect(isSliceWalletRootOwner({ owners, publicKey: first })).toBe(true)
     expect(
       isSliceWalletRootOwner({
@@ -268,6 +411,34 @@ describe("the weighted root", () => {
         publicKey: key(7, 8)
       })
     ).toBe(false)
+  })
+
+  test("takes no root install but its owners at weight 1, threshold 1", () => {
+    const owners = [`0x${"22".repeat(20)}`, `0x${"33".repeat(20)}`] as const
+    const salt = keccak256(toHex("salt"))
+    const install = (weights: readonly number[], threshold: number) =>
+      encodeAbiParameters(installParameters, [owners, weights, threshold, salt])
+    expect(readSliceWalletRootInstallData(install([1, 1], 1))).toEqual({
+      owners: [...owners],
+      salt
+    })
+    for (const data of [
+      install([1, 2], 1),
+      install([1, 1], 2),
+      install([1, 1], 0),
+      // The owner groups' layout: a groups bitmap and two thresholds.
+      encodeAbiParameters(
+        [
+          { type: "address[]" },
+          { type: "uint24[]" },
+          { type: "uint256" },
+          { type: "uint24[2]" },
+          { type: "bytes32" }
+        ],
+        [owners, [1, 1], 2n, [1, 1], salt]
+      )
+    ])
+      expect(readSliceWalletRootInstallData(data)).toBeNull()
   })
 
   test("a new root's salt is fresh, and an account's creation uses zero", () => {
@@ -322,106 +493,160 @@ describe("the weighted root", () => {
         installHash
       )
     )
+    // Kernel's hash: an operation's with its nonce, a message's without.
+    expect(
+      getSliceWalletRootApprovalHash({
+        chainId: 8453,
+        hash,
+        installHash,
+        nonce: 0n,
+        validator
+      })
+    ).toBe(
+      typedHash(
+        domainSeparator(8453),
+        "WeightedUserOperation(bytes32 userOpHash,bytes32 installHash)",
+        hash,
+        installHash
+      )
+    )
+    expect(
+      getSliceWalletRootApprovalHash({
+        chainId: 8453,
+        hash,
+        installHash,
+        validator
+      })
+    ).toBe(
+      getSliceWalletRootMessageApprovalHash({ hash, installHash, validator })
+    )
   })
 
-  test("packs a passkey assertion the way the validator verifies it", async () => {
-    const { keyPair, publicKey } = await generatePasskey()
-    const challenge = keccak256(toHex("approval"))
+  test("packs an owner's approval the way the validator and its verifiers check it", async () => {
+    const { keyPair, publicKey, signLeanSphincs } = await generatePasskey()
+    const hash = keccak256(toHex("approval"))
+    const challenge = getSliceWalletCompositeKeyDigest({ hash })
     const assertion = await assert(keyPair.privateKey, challenge)
-    const approval = encodeSliceWalletPasskeyApproval({
-      ...assertion,
+    const leanSphincsSignature = signLeanSphincs(challenge)
+    const approval = encodeSliceWalletRootApproval({
+      assertion,
       challenge,
+      leanSphincsSignature,
       publicKey
     })
-    expect(slice(approval, 1, 34)).toBe(
-      compressSliceWalletP256PublicKey(publicKey)
-    )
-    expect(await verifyAsTheValidator(approval, challenge)).toBe(true)
+    expect(await verifyAsTheVerifiers(approval, hash, publicKey)).toBe(true)
     // Read back, and verified off chain as the registry does, origin included.
-    expect(decodeSliceWalletPasskeyApproval(approval).clientDataTail).toBe(
+    const decoded = decodeSliceWalletRootApproval(approval)
+    expect(decoded.publicKey).toBe(publicKey.toLowerCase() as Hex)
+    expect(decoded.leanSphincsSignature).toBe(leanSphincsSignature)
+    expect(decoded.passkey.clientDataTail).toBe(
       assertion.clientDataJSON.slice(
         `{"type":"webauthn.get","challenge":"${toBase64Url(hexToBytes(challenge))}`
           .length
       )
     )
-    expect(
-      verifySliceWalletPasskeyApproval({
+    const verifies = (input: { hash?: Hex; idOrigin?: string; key?: Hex }) =>
+      verifySliceWalletRootApproval({
         approval,
-        challenge,
-        idOrigin: "https://id.slice.so",
-        publicKey
+        hash: input.hash ?? hash,
+        idOrigin: input.idOrigin ?? "https://id.slice.so",
+        publicKey: input.key ?? publicKey
       })
-    ).toBe(true)
+    expect(verifies({})).toBe(true)
+    expect(verifies({ hash: keccak256(toHex("another")) })).toBe(false)
+    expect(verifies({ idOrigin: "https://evil.example" })).toBe(false)
     expect(
-      verifySliceWalletPasskeyApproval({
-        approval,
-        challenge: keccak256(toHex("another")),
-        idOrigin: "https://id.slice.so",
-        publicKey
-      })
-    ).toBe(false)
-    expect(
-      verifySliceWalletPasskeyApproval({
-        approval,
-        challenge,
-        idOrigin: "https://evil.example",
-        publicKey
-      })
+      verifies({ key: testOwnerKey(slice(publicKey, 0, 65), "another") })
     ).toBe(false)
     expect(() =>
-      decodeSliceWalletPasskeyApproval(concat([approval, "0x00"]))
+      decodeSliceWalletRootApproval(concat([approval, "0x00"]))
     ).toThrow()
-    // Another hash rebuilds other client data: the signature no longer holds.
+    // Another hash is another digest: neither key's signature holds.
     expect(
-      await verifyAsTheValidator(approval, keccak256(toHex("another")))
+      await verifyAsTheVerifiers(
+        approval,
+        keccak256(toHex("another")),
+        publicKey
+      )
     ).toBe(false)
     // A high s is folded to the low half, which the verifier requires.
-    const high = encodeSliceWalletPasskeyApproval({
-      ...assertion,
+    const high = encodeSliceWalletRootApproval({
+      assertion: { ...assertion, s: p256Order - assertion.s },
       challenge,
-      publicKey,
-      s: p256Order - assertion.s
+      leanSphincsSignature,
+      publicKey
     })
     expect(high).toBe(approval)
   })
 
-  test("reads a client data tail that starts with a BOM byte for byte", async () => {
-    const { keyPair, publicKey } = await generatePasskey()
+  test("checks a P-256 key's own passkey approval as P256KeyVerifier does", async () => {
+    const { keyPair, passkey } = await generatePasskey()
     const challenge = keccak256(toHex("approval"))
-    const tail = '\uFEFF","origin":"https://id.slice.so","crossOrigin":false}'
-    const assertion = await assert(keyPair.privateKey, challenge, tail)
-    const approval = encodeSliceWalletPasskeyApproval({
+    const assertion = await assert(keyPair.privateKey, challenge)
+    const signature = encodeSliceWalletPasskeySignature({
       ...assertion,
-      challenge,
-      publicKey
+      challenge
     })
-    // The validator hashes the tail as packed, BOM included.
-    expect(await verifyAsTheValidator(approval, challenge)).toBe(true)
-    const { clientDataTail } = decodeSliceWalletPasskeyApproval(approval)
+    expect(
+      await verifyAsP256KeyVerifier(slice(passkey, 1), signature, challenge)
+    ).toBe(true)
+    const approval = encodeSliceWalletKeyApproval({
+      signature,
+      signer: concat([sliceWalletOwnerVerifiers.passkey, slice(passkey, 1)])
+    })
+    expect(decodeSliceWalletPasskeyApproval(approval).publicKey).toBe(
+      passkey.toLowerCase() as Hex
+    )
+    const verifies = (input: { challenge?: Hex; idOrigin?: string }) =>
+      verifySliceWalletP256KeyApproval({
+        approval,
+        challenge: input.challenge ?? challenge,
+        idOrigin: input.idOrigin ?? "https://id.slice.so"
+      })
+    expect(verifies({})).toBe(true)
+    expect(verifies({ challenge: keccak256(toHex("another")) })).toBe(false)
+    expect(verifies({ idOrigin: "https://evil.example" })).toBe(false)
+    expect(() =>
+      decodeSliceWalletPasskeyApproval(concat([approval, "0x00"]))
+    ).toThrow()
+  })
+
+  test("reads a client data tail that starts with a BOM byte for byte", async () => {
+    const { keyPair, passkey } = await generatePasskey()
+    const challenge = keccak256(toHex("approval"))
+    const tail = '﻿","origin":"https://id.slice.so","crossOrigin":false}'
+    const assertion = await assert(keyPair.privateKey, challenge, tail)
+    const signature = encodeSliceWalletPasskeySignature({
+      ...assertion,
+      challenge
+    })
+    // The verifier hashes the tail as packed, BOM included.
+    expect(
+      await verifyAsP256KeyVerifier(slice(passkey, 1), signature, challenge)
+    ).toBe(true)
+    const { clientDataTail } = decodeSliceWalletPasskeySignature(signature)
     expect(clientDataTail).toBe(tail)
     expect(toHex(clientDataTail)).toBe(
-      bytesToHex(hexToBytes(approval).slice(-hexToBytes(toHex(tail)).length))
+      bytesToHex(hexToBytes(signature).slice(-hexToBytes(toHex(tail)).length))
     )
     expect(toHex(clientDataTail).startsWith("0xefbbbf")).toBe(true)
   })
 
   test("refuses an assertion of another challenge or out of field order", async () => {
-    const { keyPair, publicKey } = await generatePasskey()
+    const { keyPair } = await generatePasskey()
     const challenge = keccak256(toHex("approval"))
     const assertion = await assert(keyPair.privateKey, challenge)
     expect(() =>
-      encodeSliceWalletPasskeyApproval({
+      encodeSliceWalletPasskeySignature({
         ...assertion,
-        challenge: keccak256(toHex("another")),
-        publicKey
+        challenge: keccak256(toHex("another"))
       })
     ).toThrow("not of this challenge")
     expect(() =>
-      encodeSliceWalletPasskeyApproval({
+      encodeSliceWalletPasskeySignature({
         ...assertion,
         challenge,
-        clientDataJSON: `{"challenge":"x",${assertion.clientDataJSON.slice(1)}`,
-        publicKey
+        clientDataJSON: `{"challenge":"x",${assertion.clientDataJSON.slice(1)}`
       })
     ).toThrow("not of this challenge")
   })

@@ -23,7 +23,7 @@ import {
   signKernelPermissionTypedData,
   signKernelTypedData
 } from "./kernel/signatures"
-import { generateSliceWalletP256KeyPair } from "./p256"
+import { getSliceWalletCompositeKeyDigest } from "./protocol/compositeKey"
 import { sliceWalletKernelAddresses } from "./protocol/constants"
 import { getKernelDomain } from "./protocol/kernel"
 import {
@@ -33,7 +33,7 @@ import {
 } from "./protocol/kernel/typedDataSign"
 import type { SliceKernelValidator } from "./protocol/types/kernel"
 import {
-  compressSliceWalletP256PublicKey,
+  encodeSliceWalletRootApproval,
   getSliceWalletRootInstallHash,
   getSliceWalletRootMessageApprovalHash,
   sliceWalletRootCreationSalt
@@ -44,8 +44,9 @@ import {
   readSliceWalletRootSignatureKey,
   verifySliceWalletRootSignature
 } from "./server"
-import { signTestPasskeyApproval } from "./test/passkeyApproval"
+import { assertTestPasskey } from "./test/passkeyApproval"
 import { createRootChain } from "./test/rootChain"
+import { createTestOwner } from "./test/testOwner"
 
 /** Local development's chain, where the manifest names the bootstrap factory. */
 const localChain = {
@@ -141,13 +142,14 @@ const invert = (hex: Hex, index: number): Hex => {
   return `${hex.slice(0, at)}${byte}${hex.slice(at + 2)}` as Hex
 }
 
-/** A root passkey, its account, and the root's own signer for it. */
+/** A root owner, its account, and the root's own signer for it. */
 const createFixture = async () => {
-  const rootKey = await generateSliceWalletP256KeyPair()
-  const otherKey = await generateSliceWalletP256KeyPair()
+  // Owners: each a passkey and its leanSPHINCS key.
+  const rootKey = await createTestOwner()
+  const otherKey = await createTestOwner()
   const credential = {
     credentialIdHash: `0x${"aa".repeat(32)}`,
-    publicKey: rootKey.publicKeyHex
+    publicKey: rootKey.publicKey
   } as const
   /** The root's install hash: the passkey the account was created with. */
   const installHash = getSliceWalletRootInstallHash({
@@ -155,34 +157,43 @@ const createFixture = async () => {
     salt: sliceWalletRootCreationSalt
   })
   /**
-   * The passkey's packed approval of Kernel's `hash` as a message, under
-   * the root's install hash, as WeightedValidator takes it.
+   * The root owner's packed approval of Kernel's `hash` as a message, under
+   * the root's install hash, as WeightedValidator takes it: both of its
+   * keys sign the same hash. `key` signs in its place, under its name.
    */
-  const approveOver = (
+  const approveOver = async (
     hash: Hex,
     {
-      key = rootKey.privateKey,
+      key = rootKey,
       origin = idOrigin,
       topOrigin,
       under = installHash
     }: {
-      key?: CryptoKey
+      key?: typeof rootKey
       origin?: string
       topOrigin?: string
       under?: Hex
     } = {}
-  ) =>
-    signTestPasskeyApproval({
-      challenge: getSliceWalletRootMessageApprovalHash({
+  ) => {
+    const challenge = getSliceWalletCompositeKeyDigest({
+      hash: getSliceWalletRootMessageApprovalHash({
         hash,
         installHash: under,
         validator: sliceWalletKernelAddresses.weightedValidator
-      }),
-      key,
-      origin,
-      publicKey: credential.publicKey,
-      ...(topOrigin === undefined ? {} : { topOrigin })
+      })
     })
+    return encodeSliceWalletRootApproval({
+      assertion: await assertTestPasskey({
+        challenge,
+        key: key.key,
+        origin,
+        ...(topOrigin === undefined ? {} : { topOrigin })
+      }),
+      challenge,
+      leanSphincsSignature: key.signLeanSphincs(challenge),
+      publicKey: credential.publicKey
+    })
+  }
   const createAccount = ({
     chain = localChain,
     deployed = true,
@@ -192,7 +203,7 @@ const createFixture = async () => {
   }: {
     chain?: typeof localChain | typeof base
     deployed?: boolean
-    key?: CryptoKey
+    key?: typeof rootKey
     origin?: string
     topOrigin?: string
   } = {}) =>
@@ -404,7 +415,8 @@ describe("a root's typed-data signature, checked with no chain", () => {
           ])
         ),
         idOrigin,
-        publicKey: `0x04${"11".repeat(64)}`,
+        // An owner's key: a passkey's, then a leanSPHINCS key.
+        publicKey: `0x04${"11".repeat(64)}${"22".repeat(32)}`,
         signature: pinned
       })
     ).toBe(false)
@@ -461,8 +473,8 @@ describe("a root's typed-data signature, checked with no chain", () => {
   test("refuses another key, account, chain, digest, origin or install hash", async () => {
     const { account, createAccount, otherKey, permit, publicKey, verify } =
       await createFixture()
-    expect(verify({ publicKey: otherKey.publicKeyHex })).toBe(false)
-    // The same passkey under another salt is another install.
+    expect(verify({ publicKey: otherKey.publicKey })).toBe(false)
+    // The same owner under another salt is another install.
     expect(
       verify({
         installHash: getSliceWalletRootInstallHash({
@@ -480,7 +492,7 @@ describe("a root's typed-data signature, checked with no chain", () => {
     expect(verify({ idOrigin: "https://id.example" })).toBe(false)
     // Signed by another key, or at another origin, for the same account.
     for (const signer of [
-      await createAccount({ key: otherKey.privateKey }),
+      await createAccount({ key: otherKey }),
       await createAccount({ origin: "https://id.example" })
     ]) {
       expect(signer.address).toBe(account)
@@ -778,7 +790,8 @@ describe("the passkey a root's typed-data signature names", () => {
       given: Partial<Parameters<typeof readSliceWalletRootSignatureKey>[0]> = {}
     ) =>
       readSliceWalletRootSignatureKey({ hash, idOrigin, signature, ...given })
-    expect(read()).toBe(compressSliceWalletP256PublicKey(publicKey))
+    // The passkey's own key: the owner's first 65 bytes.
+    expect(read()).toBe(slice(publicKey, 0, 65))
     // Another hash, origin, or layout names none.
     expect(read({ hash: hashTypedData(grantOf(account)) })).toBeNull()
     expect(read({ idOrigin: "https://id.example" })).toBeNull()
@@ -792,12 +805,10 @@ describe("the passkey a root's typed-data signature names", () => {
     // Made in Slice ID's dialog that another site embeds, it names its key.
     const embedded = await createAccount({ topOrigin: "https://shop.example" })
     expect(read({ signature: await embedded.signTypedData(permit) })).toBe(
-      compressSliceWalletP256PublicKey(publicKey)
+      slice(publicKey, 0, 65)
     )
     // It names the key the approval carries; only a chain that took the
     // signature says that key signed it.
-    expect(read()).not.toBe(
-      compressSliceWalletP256PublicKey(otherKey.publicKeyHex)
-    )
+    expect(read()).not.toBe(slice(otherKey.publicKey, 0, 65))
   })
 })

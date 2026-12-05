@@ -3,7 +3,6 @@ import { weightedValidatorAbi } from "@slicekit/abi/wallet"
 import { Base64, P256, PublicKey, WebAuthnP256 } from "ox"
 import {
   type Address,
-  concat,
   createPublicClient,
   custom,
   decodeFunctionData,
@@ -37,6 +36,7 @@ import {
   verifySliceWalletPermissionAuthorization
 } from "./protocol/authorization"
 import { getSliceWalletChainPolicy } from "./protocol/chains"
+import { getSliceWalletCompositeKeyDigest } from "./protocol/compositeKey"
 import { sliceWalletKernelAddresses } from "./protocol/constants"
 import { createSliceCheckoutPolicyDescriptor } from "./protocol/execution/commerce/policies"
 import {
@@ -49,20 +49,24 @@ import { formatSliceWalletExecutionGrantMessage } from "./protocol/frame/message
 import { kernelAccountAbi, kernelRootAbi } from "./protocol/kernel/abi"
 import { sliceWalletCurrentDeploymentProfileId } from "./protocol/kernel/deploymentProfiles"
 import { getKernelValidatorValidationId } from "./protocol/kernel/permissionState"
-import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import {
+  encodeSliceWalletOwnerKey,
+  getSliceWalletOwnerId
+} from "./protocol/ownerKey"
 import { buildSliceWalletPermissionEnableTypedData } from "./protocol/permission"
 import { getWalletPermissionId } from "./protocol/policy"
-import { createSliceWalletRecoveryKeyGuardians } from "./protocol/recovery"
+import { createSliceWalletRecoveryGuardians } from "./protocol/recovery"
 import type { SliceWalletPermissionAuthorization } from "./protocol/types/frame"
 import {
-  encodeSliceWalletPasskeyApproval,
-  getSliceWalletRootApprovalHash,
+  encodeSliceWalletRootApproval,
   getSliceWalletRootInstallHash,
+  getSliceWalletRootMessageApprovalHash,
   sliceWalletRootCreationSalt
 } from "./protocol/weightedRoot"
 import { getSliceWalletRegistryRecoveryInitConfig } from "./recovery"
 import { getSliceWalletCredentialIdHash } from "./registry"
 import { createSliceWalletRegisteredKernelAccount } from "./rootValidator"
+import { createTestOwner } from "./test/testOwner"
 import type { SliceWalletRegistryCredential } from "./types/registry"
 
 // Slice ID in development serves every ceremony from https://localhost:3003,
@@ -71,9 +75,12 @@ const localIdOrigin = "https://localhost:3003"
 const productionIdOrigin = "https://id.slice.so"
 const shopOrigin = "http://localhost:3001"
 const coSignerAddress = "0x7300000000000000000000000000000000000003" as Address
-const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
-  "0x7200000000000000000000000000000000000002"
-)
+const recoveryGuardians = createSliceWalletRecoveryGuardians({
+  keys: [
+    { address: "0x7200000000000000000000000000000000000002", kind: "wallet" }
+  ],
+  threshold: 1
+})
 const deployedCode = "0x6080604052" as Hex
 
 type ChainState = {
@@ -82,7 +89,8 @@ type ChainState = {
   installHash: Hex
   deployed: boolean
   kernelNonce: bigint
-  root: { x: bigint; y: bigint }
+  /** The root owner's key: its passkey's, then its leanSPHINCS key. */
+  root: Hex
 }
 
 /** Answers the reads the Slice ID ceremony and the API make against a chain. */
@@ -92,7 +100,7 @@ const answerCall = (state: ChainState, to: Address, data: Hex): Hex => {
       abi: weightedValidatorAbi,
       data
     })
-    // The root passkey is WeightedValidator's one owner where it is
+    // The root owner is WeightedValidator's one owner where it is
     // installed.
     if (view.functionName === "installHash")
       return encodeFunctionResult({
@@ -116,16 +124,7 @@ const answerCall = (state: ChainState, to: Address, data: Hex): Hex => {
     const held =
       state.deployed &&
       isAddressEqual(kernel, state.account) &&
-      isAddressEqual(
-        owner,
-        getSliceWalletP256SignerId(
-          concat([
-            "0x04",
-            toHex(state.root.x, { size: 32 }),
-            toHex(state.root.y, { size: 32 })
-          ])
-        )
-      )
+      isAddressEqual(owner, getSliceWalletOwnerId(state.root))
     return encodeFunctionResult({
       abi: weightedValidatorAbi,
       functionName: "owners",
@@ -203,10 +202,18 @@ const createChainClient = (chainId: number, state: ChainState) => {
   })
 }
 
-/** A software passkey that signs exactly like ox `WebAuthnP256.sign` in a browser. */
-const createSoftwarePasskey = () => {
+/**
+ * A software passkey that signs exactly like ox `WebAuthnP256.sign` in a
+ * browser, and the leanSPHINCS key the same prompt gives. `publicKey` is the
+ * owner's key: the passkey's, then the leanSPHINCS key.
+ */
+const createSoftwarePasskey = async () => {
   const privateKey = P256.randomPrivateKey()
-  const publicKey = PublicKey.toHex(P256.getPublicKey({ privateKey }))
+  const leanSphincs = await createTestOwner()
+  const publicKey = encodeSliceWalletOwnerKey({
+    leanSphincs: leanSphincs.leanSphincsKey,
+    passkey: PublicKey.toHex(P256.getPublicKey({ privateKey }))
+  })
   const credentialId = Base64.fromBytes(
     crypto.getRandomValues(new Uint8Array(32)),
     {
@@ -218,7 +225,9 @@ const createSoftwarePasskey = () => {
     credentialId,
     publicKey,
     /** apps/id/lib/rootSigner.ts `signSliceIdRootApproval`, past the prompt. */
-    approve: ({ challenge, origin }: { challenge: Hex; origin: string }) => {
+    approve: ({ hash, origin }: { hash: Hex; origin: string }) => {
+      // Both keys sign the owner's challenge of the root's hash.
+      const challenge = getSliceWalletCompositeKeyDigest({ hash })
       const { metadata, payload } = WebAuthnP256.getSignPayload({
         challenge,
         origin,
@@ -227,14 +236,16 @@ const createSoftwarePasskey = () => {
         userVerification: "required"
       })
       const signature = P256.sign({ hash: true, payload, privateKey })
-      // apps/id/lib/rootSigner.ts encodeSliceIdRootApproval
-      return encodeSliceWalletPasskeyApproval({
-        authenticatorData: metadata.authenticatorData,
+      return encodeSliceWalletRootApproval({
+        assertion: {
+          authenticatorData: metadata.authenticatorData,
+          clientDataJSON: metadata.clientDataJSON,
+          r: signature.r,
+          s: signature.s
+        },
         challenge,
-        clientDataJSON: metadata.clientDataJSON,
-        publicKey,
-        r: signature.r,
-        s: signature.s
+        leanSphincsSignature: leanSphincs.signLeanSphincs(challenge),
+        publicKey
       })
     }
   }
@@ -252,7 +263,7 @@ const createWallet = async ({
   chainId: number
   lineage: WalletLineage
 }) => {
-  const passkey = createSoftwarePasskey()
+  const passkey = await createSoftwarePasskey()
   const credential = {
     credentialIdHash: getSliceWalletCredentialIdHash(passkey.credentialId),
     publicKey: passkey.publicKey
@@ -283,7 +294,6 @@ const createWallet = async ({
     recoveryPermissionId: bootstrap.permissionId,
     registrationKind: "initial"
   }
-  const { x, y } = PublicKey.fromHex(passkey.publicKey)
   const state: ChainState = {
     account: bootstrap.account,
     // A deployed root has changed once: its salt is no longer the creation's.
@@ -293,7 +303,7 @@ const createWallet = async ({
     }),
     deployed: lineage === "deployed",
     kernelNonce: lineage === "deployed" ? 3n : 0n,
-    root: { x, y }
+    root: passkey.publicKey
   }
   return { passkey, registry, state }
 }
@@ -421,8 +431,7 @@ const authorizeLikeSliceId = async ({
       salt: sliceWalletRootCreationSalt
     })
   const enableSignature = passkey.approve({
-    challenge: getSliceWalletRootApprovalHash({
-      chainId,
+    hash: getSliceWalletRootMessageApprovalHash({
       installHash,
       hash: hashTypedData(
         enableTypedData as Parameters<typeof hashTypedData>[0]

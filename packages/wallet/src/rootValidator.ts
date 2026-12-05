@@ -15,6 +15,11 @@ import { createKernelV4Account } from "./kernel/account"
 import { encodeSliceWalletRootValidatorData } from "./protocol/accountPrediction"
 import { readSliceWalletRoot } from "./protocol/authorization"
 import { sliceWalletDevelopmentChainIds } from "./protocol/chains"
+import {
+  encodeSliceWalletCompositeSignature,
+  getSliceWalletCompositeKeyDigest,
+  getSliceWalletCompositeKeySigner
+} from "./protocol/compositeKey"
 import { normalizeSliceWalletUserOperation } from "./protocol/execution/utils/normalizeUserOperation"
 import type {
   SliceKernelSignatureContext,
@@ -23,13 +28,24 @@ import type {
 } from "./protocol/index"
 import { resolveSliceWalletDeployment } from "./protocol/kernel"
 import {
-  encodeSliceWalletPasskeyApproval,
+  sliceWalletLeanSphincsKeyBytes,
+  sliceWalletLeanSphincsSignatureBytes
+} from "./protocol/leanSphincs"
+import {
+  encodeSliceWalletOwnerKey,
+  getSliceWalletOwnerCompositeKey
+} from "./protocol/ownerKey"
+import { encodeSliceWalletKeyApproval } from "./protocol/weightedApproval"
+import {
+  encodeSliceWalletRootApproval,
   getSliceWalletRootApprovalHash,
   getSliceWalletRootInstallHash,
   sliceWalletRootCreationSalt
 } from "./protocol/weightedRoot"
+import { getSliceWalletRootVerificationGas } from "./rotation/estimate"
 import type {
   CreateSliceWalletRegisteredKernelAccountParameters,
+  SliceWalletOwnerSigner,
   SliceWalletPasskeyAssertion,
   SliceWalletPublicClient,
   SliceWalletRootSigner
@@ -85,28 +101,55 @@ export const sliceWalletWebAuthnDummySignature =
   })
 
 /**
- * A root approval for estimation: a passkey approval in the packed form, at
- * the largest size a real assertion has, from a valid key whose signature
- * fails, so the validator spends what a real approval costs and soft-fails.
+ * A root approval for estimation, as long as an owner's real one: one
+ * approval, its signer a composite key's length (`getSliceWalletOwnerCompositeKey`)
+ * and its signature both keys' (its passkey's at the largest an assertion
+ * is, then its leanSPHINCS key's), each after its index and length, but by
+ * a signer no root holds: the validator refuses it without calling a
+ * verifier. An approval before the last that fails reverts the operation,
+ * and no estimate can make a signature that passes, so the validator
+ * soft-fails on this one and the root's verification gas is fixed
+ * (`getSliceWalletRootVerificationGas`), never estimated.
  */
 const encodeSliceWalletRootDummySignature = (origin: string, rpIdHash: Hex) => {
   const clientDataTail = toHex(getSliceWalletEstimationClientDataTail(origin))
-  return concat([
-    "0x01",
-    "0x036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
-    numberToHex(
-      44941127272049826721201904734628716258498742255959991581049806490182030242267n,
-      { size: 32 }
-    ),
-    numberToHex(
-      9910254599581058084911561569808925251374718953855182016200087235935345969636n,
-      { size: 32 }
-    ),
-    numberToHex(37, { size: 2 }),
-    `${rpIdHash}1d00000000`,
-    numberToHex(size(clientDataTail), { size: 2 }),
-    clientDataTail
+  const signature = encodeSliceWalletCompositeSignature([
+    {
+      index: 0,
+      signature: concat([
+        numberToHex(
+          44941127272049826721201904734628716258498742255959991581049806490182030242267n,
+          { size: 32 }
+        ),
+        numberToHex(
+          9910254599581058084911561569808925251374718953855182016200087235935345969636n,
+          { size: 32 }
+        ),
+        numberToHex(37, { size: 2 }),
+        `${rpIdHash}1d00000000`,
+        clientDataTail
+      ])
+    },
+    {
+      index: 1,
+      signature: `0x${"ff".repeat(sliceWalletLeanSphincsSignatureBytes)}`
+    }
   ])
+  // An owner's signer, of any owner: only its length counts.
+  const signer = getSliceWalletCompositeKeySigner(
+    getSliceWalletOwnerCompositeKey(
+      encodeSliceWalletOwnerKey({
+        leanSphincs: `0x${"ff".repeat(sliceWalletLeanSphincsKeyBytes)}`,
+        passkey: `0x04${"ff".repeat(64)}`
+      })
+    )
+  )
+  // No byte is zero, so its call data costs at least what a real approval's
+  // does.
+  return encodeSliceWalletKeyApproval({
+    signature: `0x${"ff".repeat(size(signature))}`,
+    signer: `0x${"ff".repeat(size(signer))}`
+  })
 }
 
 const sliceWalletRootDummySignature = encodeSliceWalletRootDummySignature(
@@ -205,6 +248,8 @@ export const createSliceWalletRootValidator = ({
   const deployment = resolveSliceWalletDeployment({ chainId, factoryVersion })
   return {
     address: deployment.rootValidator,
+    getVerificationGas: (creation) =>
+      getSliceWalletRootVerificationGas({ chainId, creation }),
     getEnableData: async () => encodeSliceWalletRootValidatorData(credential),
     getStubSignature: async () => getSliceWalletRootDummySignature(chainId),
     signHash: async (hash, context) => {
@@ -251,14 +296,15 @@ export const toSliceWalletPasskeyAssertion = ({
 })
 
 /**
- * A root signer for a passkey this code holds (a recovery's, a script's): it
- * reads the root's install hash on the chain, signs the approval the
- * validator checks and packs it. Where the account has no code, the install
- * hash is its creation's, with this passkey as its one owner (pass
- * `rootInstallHash` for any other creation). The account is the request's
- * (the operation's sender, or Kernel's domain for typed data). A Slice ID
- * ceremony needs none: it reads the install hash and wraps Kernel's hash
- * itself.
+ * A root signer for an owner this code holds (a recovery's, a script's): it
+ * reads the root's install hash on the chain, has both keys sign the
+ * composite digest of what the root checks
+ * (`getSliceWalletCompositeKeyDigest`) and packs the owner's approval.
+ * Where the account has no code, the install hash is its creation's, with
+ * this owner as its one owner (pass `rootInstallHash` for any other
+ * creation). The account is the request's (the operation's sender, or
+ * Kernel's domain for typed data). A Slice ID ceremony needs none: it reads
+ * the install hash and wraps Kernel's hash itself.
  */
 export const createSliceWalletLocalRootSigner =
   ({
@@ -272,11 +318,11 @@ export const createSliceWalletLocalRootSigner =
     chainId: number
     client: SliceWalletPublicClient
     factoryVersion?: string
+    /** The owner's key. */
     publicKey: Hex
     /** The root's install hash, when known: no read then. */
     rootInstallHash?: Hex
-    /** The passkey's WebAuthn assertion of `challenge`. */
-    sign: (challenge: Hex) => Promise<SliceWalletPasskeyAssertion>
+    sign: SliceWalletOwnerSigner
   }): SliceWalletRootSigner =>
   async (hash, purpose, request) => {
     if (request === undefined || request.purpose !== purpose) {
@@ -298,16 +344,18 @@ export const createSliceWalletLocalRootSigner =
         owners: [{ publicKey }],
         salt: sliceWalletRootCreationSalt
       })
-    const challenge = getSliceWalletRootApprovalHash({
-      chainId,
-      hash,
-      installHash,
-      ...(request.purpose === "user_operation"
-        ? { nonce: request.userOperation.nonce }
-        : {}),
-      validator: deployment.rootValidator
+    const challenge = getSliceWalletCompositeKeyDigest({
+      hash: getSliceWalletRootApprovalHash({
+        chainId,
+        hash,
+        installHash,
+        ...(request.purpose === "user_operation"
+          ? { nonce: request.userOperation.nonce }
+          : {}),
+        validator: deployment.rootValidator
+      })
     })
-    return encodeSliceWalletPasskeyApproval({
+    return encodeSliceWalletRootApproval({
       ...(await sign(challenge)),
       challenge,
       publicKey

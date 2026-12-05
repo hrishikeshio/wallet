@@ -6,13 +6,10 @@ import {
   isAddressEqual,
   isHex,
   type LocalAccount,
-  nonceManager,
   size,
+  type TypedDataDefinition,
   zeroAddress
 } from "viem"
-import { toWebAuthnAccount } from "viem/account-abstraction"
-import { privateKeyToAccount } from "viem/accounts"
-import { createSliceWalletKernelAccount } from "../account"
 import { registerRecoveredSliceWalletCredential } from "../ceremony/recoveryClient"
 import { createSliceWalletCeremonyKernelAccount } from "../ceremony/rootAccountClient"
 import { encodeKernelCalls } from "../kernel/execution"
@@ -20,12 +17,15 @@ import { sliceWalletDevelopmentChainIds } from "../protocol/chains"
 import {
   assertSliceWalletAccountIndex,
   buildRecoveryPermissionInitConfig,
-  createSliceWalletRecoveryKeyGuardians,
+  createSliceWalletRecoveryGuardians,
   encodeSliceWalletRecoveryGuardianSignature,
   encodeSliceWalletSecp256k1Approval,
+  getSliceWalletCompositeKeyDigest,
+  getSliceWalletOwnerId,
   getSliceWalletRecoveryApprovalTypedData,
   getSliceWalletRecoveryConfigurationHash,
   getSliceWalletRecoveryFinalizationTypedData,
+  getSliceWalletRecoveryGuardianId,
   getSliceWalletRecoveryPermissionGeneration,
   normalizeSliceWalletRecoveryGuardians,
   resolveSliceWalletRecoveryAccount,
@@ -42,9 +42,9 @@ import {
 } from "../protocol/kernel"
 import {
   createSliceWalletRootSalt,
-  encodeSliceWalletPasskeyApproval,
-  getSliceWalletRootInstallHash,
-  getSliceWalletRootOperationApprovalHash
+  encodeSliceWalletRootApproval,
+  getSliceWalletRootApprovalHash,
+  getSliceWalletRootInstallHash
 } from "../protocol/weightedRoot"
 import {
   attachSliceWalletRecoverySignature,
@@ -55,10 +55,15 @@ import {
   getSliceWalletRecoveryNonceKey,
   sliceWalletRecoveryOperationGas
 } from "../recovery"
+import { signSliceWalletRecoveryPasskeyTypedData } from "../recoveryApprovals"
 import { parseSliceWalletRecoveryCode } from "../recoveryCode"
+import { createSliceWalletRecoveryCodeSigner } from "../recoveryCodeKeys"
 import { getSliceWalletRecoveryRequestOperations } from "../recoveryRequest"
 import { getSliceWalletCredentialIdHash } from "../registry"
-import { toSliceWalletPasskeyAssertion } from "../rootValidator"
+import {
+  createSliceWalletLocalRootSigner,
+  createSliceWalletRegisteredKernelAccount
+} from "../rootValidator"
 import { getSliceWalletAccountCreation } from "../rotation/creation"
 import { getSliceWalletReplayableOperationHash } from "../rotation/operation"
 import {
@@ -339,7 +344,7 @@ export const createSliceWalletRecoveryRuntime = async ({
   connect,
   createReplacementCredential,
   handoff,
-  rpId,
+  signOwner,
   source,
   storage,
   walletChainId
@@ -347,30 +352,64 @@ export const createSliceWalletRecoveryRuntime = async ({
   let account: Address
   let accountIndex: number
   let factoryVersion: string
+  /** The requester's guardian id: it signs last. */
   let guardianAddress: Address
-  let guardianSigner: LocalAccount
+  /**
+   * The requester's approval of a recovery's `WeightedUserOperation`, in
+   * WeightedSigner's packed form.
+   */
+  let finalize: (typedData: TypedDataDefinition) => Promise<Hex>
+  /** Slice ID's origin, where a passkey requester signs. */
+  let idOrigin: string | undefined
   let payer: LocalAccount
   let recoveryGuardians: SliceWalletRecoveryGuardians
   /**
    * How the account was created: its first passkey and installs. Null when
-   * a wallet recovers it by its address alone.
+   * a wallet or a passkey guardian recovers it by its address alone.
    */
   let origin: {
     credential: { credentialIdHash: Hex; publicKey: Hex }
     initConfig: readonly SliceKernelInstall[]
   } | null
-  if (source.kind === "wallet") {
+  if (source.kind !== "code") {
     account = getAddress(source.account)
-    guardianAddress = getAddress(source.signerAddress)
-    guardianSigner = createSliceWalletRecoveryWalletSigner({
-      address: guardianAddress,
-      chain: connect(authorizations.chainId).chain,
-      provider: source.provider
-    }).account
     payer = source.payer
-    recoveryGuardians =
-      source.recoveryGuardians ??
-      createSliceWalletRecoveryKeyGuardians(guardianAddress)
+    if (source.kind === "wallet") {
+      guardianAddress = getAddress(source.signerAddress)
+      const wallet = createSliceWalletRecoveryWalletSigner({
+        address: guardianAddress,
+        chain: connect(authorizations.chainId).chain,
+        provider: source.provider
+      }).account
+      finalize = async (typedData) =>
+        encodeSliceWalletSecp256k1Approval(
+          await wallet.signTypedData(typedData)
+        )
+      recoveryGuardians =
+        source.recoveryGuardians ??
+        createSliceWalletRecoveryGuardians({
+          keys: [{ address: guardianAddress, kind: "wallet" }],
+          threshold: 1
+        })
+    } else {
+      const { publicKey, sign } = source
+      guardianAddress = getSliceWalletOwnerId(publicKey)
+      finalize = (typedData) =>
+        signSliceWalletRecoveryPasskeyTypedData({
+          publicKey,
+          sign,
+          typedData: typedData as Parameters<
+            typeof signSliceWalletRecoveryPasskeyTypedData
+          >[0]["typedData"]
+        })
+      idOrigin = source.idOrigin
+      recoveryGuardians =
+        source.recoveryGuardians ??
+        createSliceWalletRecoveryGuardians({
+          keys: [{ kind: "passkey", publicKey }],
+          threshold: 1
+        })
+    }
     if (source.creation === undefined) {
       // The account's own number isn't known: only registering the new
       // passkey with Slice ID reads it, and the registry tells it then.
@@ -400,16 +439,24 @@ export const createSliceWalletRecoveryRuntime = async ({
       source.accountIndex ?? code.accountIndex
     )
     factoryVersion = sliceWalletKernelV4Ep09R1DeploymentProfileId
-    guardianSigner = privateKeyToAccount(code.recoveryPrivateKey)
-    // Sends are sequential (a deployment, then each operation); the nonce
-    // manager keeps them ordered even when the RPC answers from a cache.
-    payer = privateKeyToAccount(code.recoveryPrivateKey, { nonceManager })
-    guardianAddress = guardianSigner.address
-    const keyGuardians = createSliceWalletRecoveryKeyGuardians(guardianAddress)
+    // The code's composite key signs; its secp256k1 key also pays.
+    const signer = await createSliceWalletRecoveryCodeSigner({
+      leanSphincs: source.leanSphincs,
+      recoverySeed: code.recoverySeed
+    })
+    payer = signer.account
+    guardianAddress = getSliceWalletRecoveryGuardianId({
+      address: signer.account.address,
+      kind: "recovery-code",
+      leanSphincs: signer.leanSphincsKey
+    })
+    finalize = (typedData) =>
+      signer.approve(typedData as Parameters<typeof signer.approve>[0])
     const credential = {
       credentialIdHash: code.credentialIdHash,
       publicKey: code.credentialPublicKey
     }
+    // The code carries its account's whole guardian set, itself among them.
     const resolved = await resolveSliceWalletRecoveryAccount({
       account: code.account,
       accountIndex: code.accountIndex,
@@ -418,14 +465,11 @@ export const createSliceWalletRecoveryRuntime = async ({
       factoryVersion,
       index: BigInt(accountIndex),
       ...(code.initConfig === undefined ? {} : { initConfig: code.initConfig }),
-      recoveryGuardians: keyGuardians
+      recoveryGuardians: code.recoveryGuardians
     })
     account = resolved.account
-    recoveryGuardians = keyGuardians
+    recoveryGuardians = code.recoveryGuardians
     origin = { credential, initConfig: resolved.initConfig }
-  }
-  if (!isAddressEqual(guardianSigner.address, guardianAddress)) {
-    throw new Error("The recovery signer does not match its private key.")
   }
   const guardians = normalizeSliceWalletRecoveryGuardians(recoveryGuardians)
   const ownWeight =
@@ -440,11 +484,15 @@ export const createSliceWalletRecoveryRuntime = async ({
   const alone = ownWeight >= guardians.threshold
   /** What recovers, in a sentence: "this wallet can’t recover…". */
   const subject =
-    source.kind !== "wallet"
+    source.kind === "code"
       ? "this recovery key"
-      : guardians.guardians.length === 1
-        ? "this wallet"
-        : "these wallets"
+      : guardians.guardians.length > 1
+        ? source.kind === "wallet"
+          ? "these wallets"
+          : "these guardians"
+        : source.kind === "wallet"
+          ? "this wallet"
+          : "this passkey"
 
   // Every chain of the authorization chain's environment, the authorization
   // chain first: one replayable operation never spans development and
@@ -497,7 +545,7 @@ export const createSliceWalletRecoveryRuntime = async ({
         initConfig: known.initConfig
       })
     } catch (error) {
-      if (source.kind !== "wallet") throw error
+      if (source.kind === "code") throw error
       return null
     }
   })(origin)
@@ -560,9 +608,8 @@ export const createSliceWalletRecoveryRuntime = async ({
       recoveryGuardians: guardians
     })
   }
-  const signerKind = source.kind === "wallet" ? "wallet" : "key"
-  const sessionSigner =
-    source.kind === "wallet" ? { signer: "wallet" as const } : {}
+  const signerKind = source.kind === "code" ? "key" : source.kind
+  const sessionSigner = source.kind === "code" ? {} : { signer: source.kind }
 
   /** The calls making `replacement` the root under its salt, the same on every chain. */
   const rotationCalls = ({
@@ -593,7 +640,7 @@ export const createSliceWalletRecoveryRuntime = async ({
   // created with; a wallet's by its guardians and the one account it was
   // given, whether or not that account's creation is known.
   const sessionCredential =
-    source.kind === "wallet" ? null : (origin?.credential ?? null)
+    source.kind === "code" ? (origin?.credential ?? null) : null
   const loadSession = () =>
     loadSliceWalletRecoverySession({
       account,
@@ -605,7 +652,7 @@ export const createSliceWalletRecoveryRuntime = async ({
     })
   // A wallet that opens its recovery again by the account's address alone
   // takes the account's number from what it journaled the first time.
-  if (source.kind === "wallet" && origin === null) {
+  if (source.kind !== "code" && origin === null) {
     try {
       accountIndex =
         loadSession()?.accounts.find(
@@ -1005,9 +1052,6 @@ export const createSliceWalletRecoveryRuntime = async ({
     const executionOperation = toOperation(stored.execution, stored.chainIds)
     if (creationOperation === undefined && isSigned(stored.execution))
       return stored
-    const finalize = (
-      typedData: Parameters<LocalAccount["signTypedData"]>[0]
-    ) => guardianSigner.signTypedData(typedData)
     let signatures: { creation?: Hex; execution: Hex }
     if (alone) {
       const signerSignature = async (
@@ -1029,12 +1073,11 @@ export const createSliceWalletRecoveryRuntime = async ({
           }),
           approvals: [],
           finalization: {
-            approval: encodeSliceWalletSecp256k1Approval(
-              await finalize(finalizationTypedData)
-            ),
+            approval: await finalize(finalizationTypedData),
             guardian: guardianAddress
           },
           finalizationTypedData,
+          ...(idOrigin === undefined ? {} : { idOrigin }),
           recoveryGuardians: guardians
         })
       }
@@ -1296,7 +1339,7 @@ export const createSliceWalletRecoveryRuntime = async ({
       standing: Extract<SliceWalletRecoveryStanding, { kind: "recoverable" }>
     }[]
   ) => {
-    if (source.kind !== "wallet") return
+    if (source.kind === "code") return
     const failed: SliceWalletRecoveryIncompleteChain[] = []
     for (const { chain, standing } of targets) {
       if (standing.deployed) continue
@@ -1480,52 +1523,63 @@ export const createSliceWalletRecoveryRuntime = async ({
     chain: SliceWalletRecoveryChain,
     recoveredRoot: SliceWalletRecoveredRoot
   ) =>
-    createSliceWalletKernelAccount({
+    createSliceWalletRegisteredKernelAccount({
       address: account,
       chainId: chain.chainId,
       client: chain.publicClient,
       credential: {
-        id: recoveredRoot.credentialId,
+        credentialIdHash: getSliceWalletCredentialIdHash(
+          recoveredRoot.credentialId
+        ),
         publicKey: recoveredRoot.credentialPublicKey
       },
       factoryVersion,
-      rootInstallHash: getSliceWalletRootInstallHash({
-        owners: [{ publicKey: recoveredRoot.credentialPublicKey }],
-        salt: recoveredRoot.rootSalt
-      }),
-      rpId
+      rootSigner: createSliceWalletLocalRootSigner({
+        chainId: chain.chainId,
+        client: chain.publicClient,
+        factoryVersion,
+        publicKey: recoveredRoot.credentialPublicKey,
+        rootInstallHash: getSliceWalletRootInstallHash({
+          owners: [{ publicKey: recoveredRoot.credentialPublicKey }],
+          salt: recoveredRoot.rootSalt
+        }),
+        sign: signOwner(recoveredRoot.credentialId)
+      })
     })
   /**
-   * The recovered passkey's root approval of a replayable operation's hash
-   * under the root's `installHash`.
+   * The recovered owner's approval of a replayable operation, Kernel's
+   * `hash` of it, under the root's `installHash`: both of its keys, in one
+   * prompt of its passkey.
    */
   const signWithRecoveredRoot = async (
     recoveredRoot: SliceWalletRecoveredRoot,
-    hash: Hex,
-    installHash: Hex
-  ) => {
-    const challenge = getSliceWalletRootOperationApprovalHash({
-      chainId: authorizationChain.chainId,
+    {
+      hash,
       installHash,
-      replayable: true,
-      userOperationHash: hash,
-      validator: resolveSliceWalletDeployment({
+      userOperation
+    }: {
+      hash: Hex
+      installHash: Hex
+      userOperation: { callData: Hex; nonce: bigint; sender: Address }
+    }
+  ) => {
+    const publicKey = recoveredRoot.credentialPublicKey
+    const challenge = getSliceWalletCompositeKeyDigest({
+      hash: getSliceWalletRootApprovalHash({
         chainId: authorizationChain.chainId,
-        factoryVersion
-      }).rootValidator
+        hash,
+        installHash,
+        nonce: userOperation.nonce,
+        validator: resolveSliceWalletDeployment({
+          chainId: authorizationChain.chainId,
+          factoryVersion
+        }).rootValidator
+      })
     })
-    return encodeSliceWalletPasskeyApproval({
-      ...toSliceWalletPasskeyAssertion(
-        await toWebAuthnAccount({
-          credential: {
-            id: recoveredRoot.credentialId,
-            publicKey: recoveredRoot.credentialPublicKey
-          },
-          rpId
-        }).sign({ hash: challenge })
-      ),
+    return encodeSliceWalletRootApproval({
+      ...(await signOwner(recoveredRoot.credentialId)(challenge)),
       challenge,
-      publicKey: recoveredRoot.credentialPublicKey
+      publicKey
     })
   }
   /** The recovered root, with any requested sign-out confirmed onchain. */
@@ -1893,8 +1947,7 @@ export const createSliceWalletRecoveryRuntime = async ({
             record = { ...record, rotations }
             savePendingHandoff(record)
           },
-          sign: (hash, installHash) =>
-            signWithRecoveredRoot(recoveredRoot, hash, installHash)
+          sign: (operation) => signWithRecoveredRoot(recoveredRoot, operation)
         })
         if (!(await verifyRoot(idCredential.publicKey)))
           throw new Error("The Slice ID root handoff is not yet confirmed.")

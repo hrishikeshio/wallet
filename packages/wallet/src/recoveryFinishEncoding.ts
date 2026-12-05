@@ -8,6 +8,7 @@ import {
   stringToBytes
 } from "viem"
 import { z } from "zod/mini"
+import { sliceWalletOwnerKeyPattern } from "./protocol/ownerKey"
 import {
   getSliceWalletRecoveryNonceKey,
   parseSliceWalletRecoveryNonce
@@ -28,7 +29,15 @@ import {
 import type { SliceWalletRecoveryFinish } from "./types"
 
 const compactPrefix = "SLF3-"
-const compactVersion = 3
+/**
+ * The format's version: 5 carries an owner's two keys and 3-byte signature
+ * lengths, which a finish with leanSPHINCS approvals needs.
+ */
+const compactVersion = 5
+/** The longest finish link: its fields, its signature and its check, in base64url. */
+export const recoveryFinishLinkLimit =
+  compactPrefix.length +
+  Math.ceil(((512 + recoveryFinishSignatureLimit) * 4) / 3)
 const finishSchema = z.strictObject({
   account: z.string().check(z.regex(/^0x[0-9a-fA-F]{40}$/)),
   chainIds: z
@@ -41,7 +50,7 @@ const finishSchema = z.strictObject({
   factoryVersion: z.string().check(z.minLength(1), z.maxLength(64)),
   replacement: z.strictObject({
     credentialIdHash: z.string().check(z.regex(/^0x[0-9a-fA-F]{64}$/)),
-    publicKey: z.string().check(z.regex(/^0x04[0-9a-fA-F]{128}$/i)),
+    publicKey: z.string().check(z.regex(sliceWalletOwnerKeyPattern)),
     salt: z.string().check(z.regex(/^0x[0-9a-fA-F]{64}$/))
   }),
   nonce: z.bigint(),
@@ -98,7 +107,7 @@ const readChain = (read: ReturnType<typeof reader>) => {
 }
 
 /**
- * A compact, self-contained v3 finish. Of the nonce it carries the request's
+ * A compact, self-contained v5 finish. Of the nonce it carries the request's
  * 2-byte nonce key alone: the rest of the key is the permission's, and an
  * execution's sequence is always 1. The public-key prefix is reconstructed
  * too; ABI zeroes are packed only when this saves bytes.
@@ -128,8 +137,8 @@ export const encodeSliceWalletRecoveryFinish = (
     slice(finish.replacement.publicKey, 1),
     finish.replacement.salt,
     uint(compressed ? 1 : 0, 1),
-    uint(signature.length, 2),
-    uint(payload.length, 2),
+    uint(signature.length, 3),
+    uint(payload.length, 3),
     bytesToHex(payload)
   ])
   return `${compactPrefix}${toBase64Url(hexToBytes(concat([body, check(body)])))}`
@@ -141,14 +150,15 @@ export const readSliceWalletRecoveryFinish = (
 ): SliceWalletRecoveryFinish => {
   const text = fragment.replace(/^#/, "").trim()
   if (!text.startsWith(compactPrefix)) throw new Error("Bad finish prefix.")
-  if (text.length > 16_384) throw new Error("Finish link too long.")
+  if (text.length > recoveryFinishLinkLimit)
+    throw new Error("Finish link too long.")
   const bytes = fromBase64Url(text.slice(compactPrefix.length))
   if (bytes.length <= recoveryLinkCheckLength) throw new Error("Too short.")
   const body = bytesToHex(bytes.slice(0, -recoveryLinkCheckLength))
   if (bytesToHex(bytes.slice(-recoveryLinkCheckLength)) !== check(body))
     throw new Error("Finish check mismatch.")
   const read = reader(hexToBytes(body))
-  if (read.uint(1) !== BigInt(compactVersion))
+  if (Number(read.uint(1)) !== compactVersion)
     throw new Error("Bad finish version.")
   const account = getAddress(read.hex(20))
   const chains = Number(read.uint(1))
@@ -168,12 +178,12 @@ export const readSliceWalletRecoveryFinish = (
     1n
   const replacement = {
     credentialIdHash: read.hex(32),
-    publicKey: concat(["0x04", read.hex(64)]),
+    publicKey: concat(["0x04", read.hex(96)]),
     salt: read.hex(32)
   }
   const mode = read.uint(1)
-  const length = Number(read.uint(2))
-  const packedLength = Number(read.uint(2))
+  const length = Number(read.uint(3))
+  const packedLength = Number(read.uint(3))
   if (
     mode > 1n ||
     length < 1 ||

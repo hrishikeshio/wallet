@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import type { Address, Hex } from "viem"
 import { sliceWalletKernelV4Ep09R1DeploymentProfileId } from "../protocol/kernel"
-import { getSliceWalletP256SignerId } from "../protocol/p256Server"
+import { getSliceWalletOwnerId } from "../protocol/ownerKey"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import { getSliceWalletRecoveryNonceKey } from "../recovery"
 import { getSliceWalletRecoveryRequestOperations } from "../recoveryRequest"
 import { serializeSliceWalletReplayableUserOperation } from "../rotation/serialization"
@@ -23,27 +24,27 @@ import {
 
 const account = "0x1111111111111111111111111111111111111111" as const
 const sibling = "0x2222222222222222222222222222222222222222" as const
-const originalKey = `0x04${"11".repeat(64)}` as const
+const originalKey = testOwnerKey(`0x04${"11".repeat(64)}`)
 const idCredential = {
   credentialId: "id-root-passkey",
   credentialIdHash: `0x${"66".repeat(32)}` as const,
-  credentialPublicKey: `0x04${"77".repeat(64)}` as const
+  credentialPublicKey: testOwnerKey(`0x04${"77".repeat(64)}`)
 }
 const localCredential = {
   credentialId: "local-root-passkey",
   credentialIdHash: `0x${"44".repeat(32)}`,
-  credentialPublicKey: `0x04${"55".repeat(64)}`,
+  credentialPublicKey: testOwnerKey(`0x04${"55".repeat(64)}`),
   rootSalt: `0x${"5a".repeat(32)}`
 } as const
 const siblingCredential = {
   credentialId: "sibling-root-passkey",
   credentialIdHash: `0x${"bb".repeat(32)}`,
-  credentialPublicKey: `0x04${"cc".repeat(64)}`,
+  credentialPublicKey: testOwnerKey(`0x04${"cc".repeat(64)}`),
   rootSalt: `0x${"6b".repeat(32)}`
 } as const
-/** The root as a chain reads it, its owners `publicKeys`' passkeys. */
+/** The root as a chain reads it, its owners `publicKeys`' ids. */
 const rootOf = (...publicKeys: Hex[]) => ({
-  owners: publicKeys.map(getSliceWalletP256SignerId)
+  owners: publicKeys.map(getSliceWalletOwnerId)
 })
 /** A request as the runtime journals it, for `owner`'s replacement. */
 const createRequest = (
@@ -172,7 +173,7 @@ describe("verified recovery completion", () => {
     const credential = {
       credentialId: "new-local-root-passkey",
       credentialIdHash: `0x${"99".repeat(32)}` as const,
-      credentialPublicKey: `0x04${"aa".repeat(64)}` as const,
+      credentialPublicKey: testOwnerKey(`0x04${"aa".repeat(64)}`),
       rootSalt: `0x${"7c".repeat(32)}` as const
     }
     const request = createRequest(account, credential)
@@ -242,7 +243,7 @@ describe("verified recovery completion", () => {
     })
     expect(restored.accounts[1]).toEqual(session.accounts[1])
     expect(storage.getItem(sliceWalletRecoverySessionStorageKey)).not.toContain(
-      "recoveryPrivateKey"
+      "recoverySeed"
     )
     expect(
       restoreSliceWalletPendingRecovery({
@@ -280,7 +281,7 @@ describe("verified recovery completion", () => {
       authorizationInvalidationConfirmed: true
     })
     expect(asked).toEqual([
-      [getSliceWalletP256SignerId(idCredential.credentialPublicKey)]
+      [getSliceWalletOwnerId(idCredential.credentialPublicKey)]
     ])
   })
 

@@ -28,7 +28,7 @@ export type SliceWalletAccountTargetRemoved =
  *
  * Plain JSON in its canonical form (`parseSliceWalletAccountTarget`): hex in
  * lowercase, addresses checksummed, `owners` in ascending owner id
- * (`getSliceWalletP256SignerId`) and `removed` in ascending
+ * (`getSliceWalletOwnerId`) and `removed` in ascending
  * `credentialIdHash`.
  */
 export type SliceWalletAccountTarget = {

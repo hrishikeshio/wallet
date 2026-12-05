@@ -10,6 +10,7 @@ import {
 } from "viem"
 import { predictSliceWalletKernelAccountAddressFromInitConfig } from "../protocol/accountPrediction"
 import { resolveSliceWalletDeployment } from "../protocol/kernel/deploymentProfiles"
+import { sliceWalletOwnerKeyPattern } from "../protocol/ownerKey"
 import {
   buildRecoveryPermissionInitConfig,
   parseSliceWalletRecoveryGuardians
@@ -74,7 +75,7 @@ const readRow = (value: unknown): RegistryRecoveryRow | null => {
     hexToBytes(row.credentialIdHash).length !== 32 ||
     typeof row.factoryVersion !== "string" ||
     typeof row.publicKey !== "string" ||
-    !/^0x04[0-9a-fA-F]{128}$/.test(row.publicKey)
+    !sliceWalletOwnerKeyPattern.test(row.publicKey)
   )
     return null
   try {

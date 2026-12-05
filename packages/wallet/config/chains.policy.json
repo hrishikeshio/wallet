@@ -27,7 +27,7 @@
         "maxPaymasterPostOpGasLimit": "500000",
         "maxPaymasterVerificationGasLimit": "1000000",
         "maxPrefundWei": "100000000000000000",
-        "maxPreVerificationGas": "500000",
+        "maxPreVerificationGas": "5000000",
         "maxPriorityFeePerGas": "5000000000",
         "maxVerificationGasLimit": "5000000"
       },
@@ -72,7 +72,7 @@
         "maxPaymasterPostOpGasLimit": "500000",
         "maxPaymasterVerificationGasLimit": "1000000",
         "maxPrefundWei": "20000000000000000",
-        "maxPreVerificationGas": "500000",
+        "maxPreVerificationGas": "5000000",
         "maxPriorityFeePerGas": "2000000000",
         "maxVerificationGasLimit": "5000000"
       },
@@ -117,7 +117,7 @@
         "maxPaymasterPostOpGasLimit": "500000",
         "maxPaymasterVerificationGasLimit": "1000000",
         "maxPrefundWei": "20000000000000000",
-        "maxPreVerificationGas": "500000",
+        "maxPreVerificationGas": "5000000",
         "maxPriorityFeePerGas": "2000000000",
         "maxVerificationGasLimit": "5000000"
       },
@@ -162,7 +162,7 @@
         "maxPaymasterPostOpGasLimit": "500000",
         "maxPaymasterVerificationGasLimit": "1000000",
         "maxPrefundWei": "20000000000000000",
-        "maxPreVerificationGas": "500000",
+        "maxPreVerificationGas": "5000000",
         "maxPriorityFeePerGas": "2000000000",
         "maxVerificationGasLimit": "5000000"
       },

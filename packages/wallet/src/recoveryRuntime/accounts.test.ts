@@ -1,22 +1,33 @@
 import { describe, expect, it } from "bun:test"
-import { privateKeyToAccount } from "viem/accounts"
 import { base } from "viem/chains"
 import {
   buildRecoveryPermissionInitConfig,
   createSliceWalletRecoveryKeyGuardians,
   predictSliceWalletKernelAccountAddress
 } from "../protocol/index"
+import {
+  getTestLeanSphincsSigner,
+  testOwnerKey
+} from "../protocol/test/testOwnerKey"
 import { encodeSliceWalletRecoveryCode } from "../recoveryCode"
+import { createSliceWalletRecoveryCodeSigner } from "../recoveryCodeKeys"
 import { getSliceWalletCredentialIdHash } from "../registry"
 import type { SliceWalletAccountActivityBatchRequest } from "../types/account"
 import { enumerateSliceWalletRecoveryCodeAccounts } from "./accounts"
 
 const credentialId = "AQIDBAUGBwgJCgsMDQ4PEA"
-const credentialPublicKey = `0x04${"22".repeat(64)}` as const
-const recoveryPrivateKey = `0x${"33".repeat(32)}` as const
-const recoveryGuardians = createSliceWalletRecoveryKeyGuardians(
-  privateKeyToAccount(recoveryPrivateKey).address
-)
+/** The owner's key: a passkey's, then a leanSPHINCS key. */
+const credentialPublicKey = testOwnerKey(`0x04${"22".repeat(64)}`)
+const recoverySeed = `0x${"33".repeat(32)}` as const
+// The recovery key alone: its two keys, both from its seed, one guardian.
+const recoveryKey = await createSliceWalletRecoveryCodeSigner({
+  leanSphincs: getTestLeanSphincsSigner(),
+  recoverySeed
+})
+const recoveryGuardians = createSliceWalletRecoveryKeyGuardians({
+  address: recoveryKey.account.address,
+  leanSphincs: recoveryKey.leanSphincsKey
+})
 const credential = {
   credentialIdHash: getSliceWalletCredentialIdHash(credentialId),
   publicKey: credentialPublicKey
@@ -40,9 +51,10 @@ const batchFetch =
 
 describe("recovery account enumeration", () => {
   it("derives the original family after a recovery key replacement", async () => {
-    const originalGuardians = createSliceWalletRecoveryKeyGuardians(
-      "0x4444444444444444444444444444444444444444"
-    )
+    const originalGuardians = createSliceWalletRecoveryKeyGuardians({
+      address: "0x4444444444444444444444444444444444444444",
+      leanSphincs: `0x${"44".repeat(32)}`
+    })
     const account = await predictSliceWalletKernelAccountAddress({
       chainId: base.id,
       credential,
@@ -60,7 +72,8 @@ describe("recovery account enumeration", () => {
       credentialIdHash: credential.credentialIdHash,
       credentialPublicKey,
       initConfig: original.initConfig,
-      recoveryPrivateKey
+      recoveryGuardians,
+      recoverySeed
     })
     const all = await enumerateSliceWalletRecoveryCodeAccounts({
       batchFetch: batchFetch(),
@@ -97,7 +110,8 @@ describe("recovery account enumeration", () => {
       chainId: base.id,
       credentialIdHash: credential.credentialIdHash,
       credentialPublicKey,
-      recoveryPrivateKey
+      recoveryGuardians,
+      recoverySeed
     })
     const all = await enumerateSliceWalletRecoveryCodeAccounts({
       batchFetch: batchFetch(),

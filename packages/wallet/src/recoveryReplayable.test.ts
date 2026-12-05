@@ -12,6 +12,7 @@ import {
   getKernelPermissionNonceKey,
   sliceWalletKernelV4Ep09R1DeploymentProfileId
 } from "./protocol/kernel"
+import { testOwnerKey } from "./protocol/test/testOwnerKey"
 import {
   attachSliceWalletRecoverySignature,
   buildRecoveryProposalCall,
@@ -33,7 +34,8 @@ const nonce =
 const chainIds = [1, 10, 8453, 42_161]
 const replacement = {
   credentialIdHash: pad("0x01", { size: 32 }),
-  publicKey: `0x04${"11".repeat(64)}`,
+  // The owner's key: a passkey's, then a leanSPHINCS key.
+  publicKey: testOwnerKey(`0x04${"11".repeat(64)}`),
   salt: `0x${"5a".repeat(32)}`
 } as const
 const calls = buildRecoveryRotationCalls({

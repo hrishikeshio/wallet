@@ -182,9 +182,9 @@ const createRecoveryKernelAccount = ({
 }
 
 /**
- * The recovery permission with one guardian as its Kernel signer: a
- * guardian whose weight alone reaches the threshold (the recovery key, or a
- * wallet set up alone), finalizing each chain-bound operation by itself.
+ * The recovery permission with one guardian as its Kernel signer: a wallet
+ * whose weight alone reaches the threshold (a wallet set up alone),
+ * finalizing each chain-bound operation by itself.
  * Recoveries that need several guardians collect their approvals and attach
  * them with `attachSliceWalletRecoverySignature` instead.
  */

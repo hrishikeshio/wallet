@@ -36,7 +36,7 @@ import {
   getKernelChainAgnosticUserOperationHash,
   kernelEntryPoint
 } from "./protocol/kernel"
-import { getSliceWalletP256SignerId } from "./protocol/p256Server"
+import { getSliceWalletOwnerId } from "./protocol/ownerKey"
 import { createRecoveryPermission } from "./protocol/recovery"
 import {
   sliceWalletChainRotationNonceKey,
@@ -77,13 +77,13 @@ import {
   target,
   watch
 } from "./rotation/test/accountTargetWorld"
-import { signTestPasskeyApproval } from "./test/passkeyApproval"
+import { signTestOwnerApproval } from "./test/testOwner"
 
 const idOf = ({ publicKey }: { publicKey: Hex }) =>
-  getAddress(getSliceWalletP256SignerId(publicKey))
-/** A passkey's owner id as a scope and a chain's root list it. */
+  getAddress(getSliceWalletOwnerId(publicKey))
+/** An owner's id as a scope and a chain's root list it. */
 const lowerIdOf = ({ publicKey }: { publicKey: Hex }) =>
-  getSliceWalletP256SignerId(publicKey).toLowerCase() as Address
+  getSliceWalletOwnerId(publicKey).toLowerCase() as Address
 
 /**
  * Brings `chain` to `of` as an owner there would: the calls built from its
@@ -139,8 +139,8 @@ const rowOf = async (
       signer: { ...credentialOf(signer), installHash: bound },
       userOperation: {
         ...unsigned,
-        signature: await signTestPasskeyApproval({
-          challenge: getSliceWalletRootOperationApprovalHash({
+        signature: await signTestOwnerApproval({
+          hash: getSliceWalletRootOperationApprovalHash({
             chainId,
             installHash: bound,
             replayable: true,
@@ -150,9 +150,8 @@ const rowOf = async (
             }),
             validator: sliceWalletKernelAddresses.weightedValidator
           }),
-          key: signer.key,
           origin: idOrigin,
-          publicKey: signer.publicKey
+          owner: signer.owner
         })
       }
     }),
@@ -369,10 +368,12 @@ describe("what one read of a chain covers", () => {
   })
 
   test("stays within one request at the target's widest, and refuses more methods than it reads", async () => {
+    // Owners' keys: a passkey's, then a leanSPHINCS key.
     const owners = Array.from({ length: 16 }, (_, index) => ({
       credentialIdHash: toHex(index + 1, { size: 32 }),
       publicKey: concat([
         "0x04",
+        toHex(index + 1, { size: 32 }),
         toHex(index + 1, { size: 32 }),
         toHex(index + 1, { size: 32 })
       ])
@@ -381,6 +382,7 @@ describe("what one read of a chain covers", () => {
       credentialIdHash: toHex(index + 0x40, { size: 32 }),
       publicKey: concat([
         "0x04",
+        toHex(index + 0x40, { size: 32 }),
         toHex(index + 0x40, { size: 32 }),
         toHex(index + 0x40, { size: 32 })
       ]),
@@ -948,8 +950,11 @@ describe("the removed passkeys the next target lists", () => {
     const passkeys = Array.from({ length: 17 }, (_, index) => ({
       credentialIdHash: toHex(0x300 + index, { size: 32 }),
       key: first.key,
+      owner: first.owner,
+      // A passkey's key, then a leanSPHINCS key.
       publicKey: concat([
         "0x04",
+        toHex(0x300 + index, { size: 32 }),
         toHex(0x300 + index, { size: 32 }),
         toHex(0x300 + index, { size: 32 })
       ])

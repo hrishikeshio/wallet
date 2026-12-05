@@ -12,7 +12,8 @@ import {
 import { base, mainnet } from "viem/chains"
 import { encodeKernelCalls } from "../kernel/execution"
 import { getKernelReplayableRootNonceKey } from "../protocol/kernel"
-import { getSliceWalletP256SignerId } from "../protocol/p256Server"
+import { getSliceWalletOwnerId } from "../protocol/ownerKey"
+import { testOwnerKey } from "../protocol/test/testOwnerKey"
 import { getSliceWalletRootInstallHash } from "../protocol/weightedRoot"
 import { buildRecoveryRotationCalls } from "../recovery"
 import type { SliceWalletPendingIdHandoff } from "../types/recoveryRuntime"
@@ -21,8 +22,12 @@ import { SliceWalletRecoveryIncompleteError } from "./errors"
 import { resumeSliceWalletRecoveryHandoff } from "./handoff"
 
 const account = "0x1000000000000000000000000000000000000001" as const
-const recoveredPublicKey = `0x04${"22".repeat(64)}` as const
-const publicKey = `0x04${"33".repeat(64)}` as const
+// Owners' keys: a passkey's, then a leanSPHINCS key.
+const recoveredPublicKey = testOwnerKey(
+  `0x04${"22".repeat(64)}`,
+  "recovered owner"
+)
+const publicKey = testOwnerKey(`0x04${"33".repeat(64)}`, "Slice ID owner")
 const handoverSalt = `0x${"5a".repeat(32)}` as const
 const callData = encodeKernelCalls(
   buildRecoveryRotationCalls({
@@ -32,14 +37,20 @@ const callData = encodeKernelCalls(
 )
 const nonceKey = getKernelReplayableRootNonceKey()
 
-/** The root a chain holds: `key`'s passkey alone, under `salt`. */
+/** The root a chain holds: `key`'s owner alone, under `salt`. */
 const rootOf = (key: Hex, salt: Hex) => ({
   installHash: getSliceWalletRootInstallHash({
     owners: [{ publicKey: key }],
     salt
   }),
-  owners: [getSliceWalletP256SignerId(key)]
+  owners: [getSliceWalletOwnerId(key)]
 })
+
+type SignedOperation = {
+  hash: Hex
+  installHash: Hex
+  userOperation: { callData: Hex; nonce: bigint; sender: Address }
+}
 
 const createChain = (
   chain: Chain,
@@ -76,10 +87,10 @@ const createChain = (
     publicClient,
     /** The root as a read naming `owners` answers it: those it holds. */
     readRoot: async (owners: readonly Address[]) => {
-      // The handover names the Slice ID passkey and the recovered one.
+      // The handover names the Slice ID owner and the recovered one.
       expect(owners).toEqual([
-        getSliceWalletP256SignerId(publicKey),
-        getSliceWalletP256SignerId(recoveredPublicKey)
+        getSliceWalletOwnerId(publicKey),
+        getSliceWalletOwnerId(recoveredPublicKey)
       ])
       return {
         installHash: root.installHash,
@@ -90,7 +101,10 @@ const createChain = (
       next += 1n
     },
     changeRoot: () => {
-      root = rootOf(`0x04${"99".repeat(64)}`, recoveredSalt)
+      root = rootOf(
+        testOwnerKey(`0x04${"99".repeat(64)}`, "another owner"),
+        recoveredSalt
+      )
     },
     failNext: () => {
       failed = true
@@ -120,7 +134,7 @@ describe("recovery handover authorization", () => {
   it("resumes partial handover and signs a fresh advanced nonce only on the unfinished chain", async () => {
     const chains = [createChain(mainnet, 0n), createChain(base, 3n)]
     let rotations: NonNullable<SliceWalletPendingIdHandoff["rotations"]> = []
-    const sign = mock(async (_hash: Hex) => "0x1234" as const)
+    const sign = mock(async (_operation: SignedOperation) => "0x1234" as const)
     const run = () =>
       resumeSliceWalletRecoveryHandoff({
         account,
@@ -146,7 +160,7 @@ describe("recovery handover authorization", () => {
     chains[1]?.advance()
     await run()
     expect(sign).toHaveBeenCalledTimes(3)
-    expect(sign.mock.calls[2]?.[0]).not.toBe(sign.mock.calls[1]?.[0])
+    expect(sign.mock.calls[2]?.[0].hash).not.toBe(sign.mock.calls[1]?.[0].hash)
     expect(chains.map(({ submitted }) => submitted.length)).toEqual([1, 1])
     expect(rotations.map(({ chainIds }) => chainIds)).toEqual([[base.id]])
   })
@@ -154,7 +168,7 @@ describe("recovery handover authorization", () => {
   it("replaces unrelated saved bytes and refuses a chain whose recovered root changed", async () => {
     const chain = createChain(base, 0n)
     let rotations: NonNullable<SliceWalletPendingIdHandoff["rotations"]> = []
-    const sign = mock(async (_hash: Hex) => "0x1234" as const)
+    const sign = mock(async (_operation: SignedOperation) => "0x1234" as const)
     const run = () =>
       resumeSliceWalletRecoveryHandoff({
         account,
@@ -191,9 +205,7 @@ describe("recovery handover authorization", () => {
       createChain(base, 0n, `0x${"7c".repeat(32)}`)
     ]
     let rotations: NonNullable<SliceWalletPendingIdHandoff["rotations"]> = []
-    const sign = mock(
-      async (_hash: Hex, _installHash: Hex) => "0x1234" as const
-    )
+    const sign = mock(async (_operation: SignedOperation) => "0x1234" as const)
     await resumeSliceWalletRecoveryHandoff({
       account,
       callData,
@@ -209,8 +221,10 @@ describe("recovery handover authorization", () => {
     // One operation, at one nonce, but the recovered root's approval binds
     // each chain's install hash: two signatures.
     expect(sign).toHaveBeenCalledTimes(2)
-    expect(sign.mock.calls[0]?.[0]).toBe(sign.mock.calls[1]?.[0] as Hex)
-    expect(sign.mock.calls.map(([, installHash]) => installHash)).toEqual(
+    expect(sign.mock.calls[0]?.[0].hash).toBe(
+      sign.mock.calls[1]?.[0].hash as Hex
+    )
+    expect(sign.mock.calls.map(([{ installHash }]) => installHash)).toEqual(
       chains.map(
         ({ chainId }) =>
           rootOf(
@@ -241,7 +255,7 @@ describe("recovery handover authorization", () => {
     const chains = [createChain(mainnet, 0n), createChain(base, 0n)]
     let rotations: NonNullable<SliceWalletPendingIdHandoff["rotations"]> = []
     let interrupt = false
-    const sign = mock(async (_hash: Hex) => "0x1234" as const)
+    const sign = mock(async (_operation: SignedOperation) => "0x1234" as const)
     const run = () =>
       resumeSliceWalletRecoveryHandoff({
         account,

@@ -10,12 +10,15 @@ import {
 const releaseCommit = "c960b42d2ed4adb0d5328f6e762962debdf8e57a"
 const multisig = "0x5150000000000000000000000000000000000001"
 const runtimeCodeHashes = {
+  compositeKeyVerifier: "0x1234",
   cosignedSessionSigner: "0x1234",
   entryPoint: "0x1234",
   erc6492BootstrapFactory: "0x1234",
   kernelFactory: "0x1234",
   kernelImmutableEcdsa: "0x1234",
   kernelImplementation: "0x1234",
+  leanSphincsVerifier: "0x1234",
+  p256KeyVerifier: "0x1234",
   p256Verifier: "0x1234",
   rateLimitPolicy: "0x1234",
   denySignaturePolicy: "0x1234",
