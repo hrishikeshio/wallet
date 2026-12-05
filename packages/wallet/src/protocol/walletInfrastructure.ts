@@ -14,7 +14,7 @@ import { sliceWalletKernelAddresses } from "./constants"
 /**
  * Every function of the wallet's own contracts, as `forge inspect
  * <contract> methodIdentifiers` lists them: Kernel's account, factory,
- * immutable ECDSA account and Staker (zerodevapp/kernel c960b42), ZeroDev's
+ * immutable ECDSA account and Staker (zerodevapp/kernel 437075d), ZeroDev's
  * modules in the manifest, and every Slice contract in
  * packages/contracts/wallet.
  * EntryPoint v0.9's come from viem's ABI.

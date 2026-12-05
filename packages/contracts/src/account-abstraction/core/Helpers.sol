@@ -1,6 +1,6 @@
 // Vendored from the eth-infinitism/account-abstraction dependency pinned by
-// zerodevapp/kernel commit c960b42d2ed4adb0d5328f6e762962debdf8e57a:
-// https://github.com/eth-infinitism/account-abstraction/blob/86fcd84cf7263fe384d61d078ee747b16e69a496/contracts/core/Helpers.sol
+// zerodevapp/kernel commit 437075d6fa371e123825a321f78f97c1161f84ac:
+// https://github.com/eth-infinitism/account-abstraction/blob/b36a1ed52ae00da6f8a4c8d50181e2877e4fa410/contracts/core/Helpers.sol
 // No source modifications below this header.
 
 // SPDX-License-Identifier: MIT
@@ -113,7 +113,7 @@ function calldataKeccak(bytes calldata data) pure returns (bytes32 ret) {
  * This function copies the first `len` bytes from the given calldata array `data` into memory.
  * The assembly code is equivalent to:
  *      keccak256(abi.encodePacked(data[0:len], suffix))
- * But more efficient, and doesn't leave the copied data in memory.
+ * But more efficient, and doesn't move the free memory pointer, allowing the memory to be reused later.
  *
  * @param data   Calldata byte array to read from.
  * @param len    Number of bytes to copy from `data` starting at its offset.

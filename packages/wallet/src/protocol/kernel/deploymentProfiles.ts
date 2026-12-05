@@ -28,8 +28,8 @@ const kernelV4Ep09R1Profile = Object.freeze({
   // profile keeps them however later deployments change it.
   addresses: Object.freeze({
     compositeKeyVerifier: "0xDFe90F3f030a9DD289DfdbE4a7431B7b56313E3E",
-    factory: "0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d",
-    implementation: "0x6250926dd0309d9DeAaEb4a2c413dA5F3C4de37a",
+    factory: "0x0b114d517D58D47085D74F78B7F47c862a06D53b",
+    implementation: "0xC73f4209424B0c9D0b0BA9e6B8cd82c48818af07",
     leanSphincsVerifier: "0x911A26244ad217f5992b6540c8171560f86c878b",
     p256KeyVerifier: "0x9081FB14d46a9502Dc06705524dA1881080eD6fb",
     rootValidator: "0x83c81ad23A7dA2B73Cb81bd14A2D4CeEE3631866",

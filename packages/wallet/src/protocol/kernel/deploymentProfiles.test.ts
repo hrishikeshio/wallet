@@ -101,7 +101,7 @@ describe("Slice Wallet deployment profiles", () => {
     )
     // Slice deployed its Staker and bootstrap factory on Base on 2026-11-12.
     expect(deployment.erc6492BootstrapFactory).toBe(
-      "0x2A0937A0b159B78E0c28944d98a96685882E9c40"
+      "0x44c4910510C26E84670478d3538eCc1a810C3B7b"
     )
     expect(deployment.staker).toBe("0x6A050D4D492735F8CDec62fdB118FDbeA59daAff")
 
@@ -125,7 +125,7 @@ describe("Slice Wallet deployment profiles", () => {
       )
       expect(
         deployment.manifest.contracts.erc6492BootstrapFactory.address
-      ).toBe("0x2A0937A0b159B78E0c28944d98a96685882E9c40")
+      ).toBe("0x44c4910510C26E84670478d3538eCc1a810C3B7b")
       expect(deployment.erc6492BootstrapFactory).toBeUndefined()
       expect(deployment.staker).toBeNull()
     })

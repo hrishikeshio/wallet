@@ -1,6 +1,6 @@
 // Vendored from zerodevapp/kernel at commit
-// c960b42d2ed4adb0d5328f6e762962debdf8e57a:
-// https://github.com/zerodevapp/kernel/blob/c960b42d2ed4adb0d5328f6e762962debdf8e57a/src/Staker.sol
+// 437075d6fa371e123825a321f78f97c1161f84ac:
+// https://github.com/zerodevapp/kernel/blob/437075d6fa371e123825a321f78f97c1161f84ac/src/Staker.sol
 // No source modifications below this header.
 
 // SPDX-License-Identifier: MIT

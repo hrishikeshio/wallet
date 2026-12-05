@@ -210,21 +210,21 @@ describe("Kernel v4 protocol primitive vectors", () => {
         chainId: base.id,
         credential
       })
-    ).toBe("0xCF95aBFf655799871A5292ef02d6e1aeEab2A8C2")
+    ).toBe("0xF50c77D3D90D5f0d7699f02cb554157B06F1DD95")
     expect(
       predictSliceWalletKernelAccountAddressFromInitConfig({
         chainId: base.id,
         credential,
         index: 3n
       })
-    ).toBe("0x0f9f0f0343A0DBb5a4937C5AdCF254179c5E14C7")
+    ).toBe("0x3275C13d418d01fd8B9D95c2191DBc2A7679dA2b")
     expect(
       predictSliceWalletKernelAccountAddressFromInitConfig({
         chainId: base.id,
         credential,
         initConfig: recovery.initConfig
       })
-    ).toBe("0x77bECDfE93B6f01fc4Ac28b5b7542c378816A8c9")
+    ).toBe("0x82D82Fd7545b8D30a95df0aabD6857c636278EC7")
     expect(
       predictSliceWalletKernelAccountAddressFromInitConfig({
         chainId: base.id,
@@ -232,13 +232,13 @@ describe("Kernel v4 protocol primitive vectors", () => {
         index: 3n,
         initConfig: recovery.initConfig
       })
-    ).toBe("0x4f7D0c359eb609671bdC748d7D94D178b556b411")
+    ).toBe("0xF7EFc915f6af06F1CaCA28a3e96B8538a1614577")
     // Each one worked out from the contracts' rules too.
     for (const [index, packages, address] of [
-      [0n, [], "0xCF95aBFf655799871A5292ef02d6e1aeEab2A8C2"],
-      [3n, [], "0x0f9f0f0343A0DBb5a4937C5AdCF254179c5E14C7"],
-      [0n, recovery.initConfig, "0x77bECDfE93B6f01fc4Ac28b5b7542c378816A8c9"],
-      [3n, recovery.initConfig, "0x4f7D0c359eb609671bdC748d7D94D178b556b411"]
+      [0n, [], "0xF50c77D3D90D5f0d7699f02cb554157B06F1DD95"],
+      [3n, [], "0x3275C13d418d01fd8B9D95c2191DBc2A7679dA2b"],
+      [0n, recovery.initConfig, "0x82D82Fd7545b8D30a95df0aabD6857c636278EC7"],
+      [3n, recovery.initConfig, "0xF7EFc915f6af06F1CaCA28a3e96B8538a1614577"]
     ] as const)
       expect(
         deriveTestAccountAddress({

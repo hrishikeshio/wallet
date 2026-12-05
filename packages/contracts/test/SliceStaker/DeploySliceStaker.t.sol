@@ -13,7 +13,7 @@ contract MultisigDouble {}
 /// @dev Runs the deployment script's steps. Broadcasts come from the test's
 /// default sender, which stands for the owner when it provisions.
 contract DeploySliceStakerTest is Test {
-    address private constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
+    address private constant KERNEL_FACTORY = 0x0b114d517D58D47085D74F78B7F47c862a06D53b;
 
     DeploySliceStakerScript private script;
 

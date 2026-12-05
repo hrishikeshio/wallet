@@ -9,8 +9,8 @@ import {Test} from "forge-std/Test.sol";
 ///
 ///   curl -sL https://raw.githubusercontent.com/<repository>/<commit>/<path> | shasum -a 256
 contract UpstreamSourcesTest is Test {
-    string private constant KERNEL_COMMIT = "c960b42d2ed4adb0d5328f6e762962debdf8e57a";
-    string private constant ACCOUNT_ABSTRACTION_COMMIT = "86fcd84cf7263fe384d61d078ee747b16e69a496";
+    string private constant KERNEL_COMMIT = "437075d6fa371e123825a321f78f97c1161f84ac";
+    string private constant ACCOUNT_ABSTRACTION_COMMIT = "b36a1ed52ae00da6f8a4c8d50181e2877e4fa410";
     /// @dev zerodevapp/kernel-7579-plugins PR #61 (feat/batch2).
     string private constant KERNEL_7579_PLUGINS_COMMIT = "a868ce8b83ec7022bed7e959453a17a12b2d4c4d";
     /// @dev A kernel-7579-plugins master commit carrying the per-module projects that ZeroDev's
@@ -101,7 +101,7 @@ contract UpstreamSourcesTest is Test {
 
     function testAccountAbstractionFilesAreUnchanged() public view {
         _assertAccountAbstractionFile(
-            "core/Helpers.sol", 0x928900c23f3ed648d2ac6995ddbfbf100f3da05e812a9d7fc1171b1372965abc
+            "core/Helpers.sol", 0x05d24bb7c0fd53038456c6f18549963dc9140d86449eb4704015266fdfe87b33
         );
         _assertAccountAbstractionFile(
             "core/UserOperationLib.sol", 0x2dbf6820f4b1ca4ce9783c6c1770fe393b2a5fcb13630262bb2fe91d36a55617
@@ -110,7 +110,7 @@ contract UpstreamSourcesTest is Test {
             "interfaces/IAccountExecute.sol", 0x2fe4601d013ae48c9960aba8918843abe0ff11391a71c7d1d167f5f0aff72a20
         );
         _assertAccountAbstractionFile(
-            "interfaces/IEntryPoint.sol", 0x2c16a292138cd8e9e8c1cc845bdf23ca117e3f1f34092340ef2bf92969a7b550
+            "interfaces/IEntryPoint.sol", 0xe2060869d8fb321fb5d3e6532bdf208993ee77b9e884aa5bd202a442a84c9124
         );
         _assertAccountAbstractionFile(
             "interfaces/IStakeManager.sol", 0x0543d1407b61cf2a304d4f76ed57a30e1036dbd9981c27885847f6d0be898804
@@ -119,13 +119,13 @@ contract UpstreamSourcesTest is Test {
             "interfaces/IAggregator.sol", 0xf2986a91e9b3c694241af5803d6657c985af962620a0646e4fdaea95ddc4d35e
         );
         _assertAccountAbstractionFile(
-            "interfaces/INonceManager.sol", 0x46717d66cbde8176989a4a320f6d8a937fddae42abc772a8e22abe22c62f57b5
+            "interfaces/INonceManager.sol", 0x97dc1995fff7f88c6f3752927dd011bdfa8b34b7d2c26bcd271712cfb88063b4
         );
         _assertAccountAbstractionFile(
             "interfaces/ISenderCreator.sol", 0xa1448e8754f7a1e9f2fd97cba36a951b55c6ab422164250913904bd587c905a2
         );
         _assertAccountAbstractionFile(
-            "interfaces/PackedUserOperation.sol", 0x1383f58064023ed6806e4a6cb056f276d7507763de616d4c78f5747cbcd24528
+            "interfaces/PackedUserOperation.sol", 0xb97a22200971ed07c3f272146554045276d833d71f2961f12c1adf5475d4a5a5
         );
     }
 

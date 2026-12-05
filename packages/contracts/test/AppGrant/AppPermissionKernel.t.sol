@@ -10,7 +10,7 @@ import {WeightedValidator} from "../../src/validators/WeightedValidator.sol";
 import {TestPermit2} from "../utils/TestPermit2.sol";
 import {AppGrantFixture, GrantToken, SponsorPaymaster} from "./AppGrantFixture.sol";
 
-/// @dev An app permission as `@slicekit/wallet` installs it, on Kernel v4 (c960b42) through
+/// @dev An app permission as `@slicekit/wallet` installs it, on Kernel v4 (437075d) through
 ///      EntryPoint v0.9 `handleOps`. Its call rules name what it reaches (a token's recipient or
 ///      spender), never how much; SpendingLimitHook counts what every call of every operation moves
 ///      of each limited token, per period, and lets a token it doesn't list move freely; GasPolicy

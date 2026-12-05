@@ -20,7 +20,7 @@ interface IKernelV4Stop {
 }
 
 /// @dev The stop of a recovery request that one passkey signs once for every chain, whatever each
-///      chain ran before, through Kernel v4 (c960b42) and EntryPoint v0.9 `handleOps`.
+///      chain ran before, through Kernel v4 (437075d) and EntryPoint v0.9 `handleOps`.
 ///
 ///      It is one operation of the root in Kernel's replayable mode (nonce bit 0x40) with a zero
 ///      fee, whose only calls are EntryPoint's `incrementNonce`, twice, on the request's own key.

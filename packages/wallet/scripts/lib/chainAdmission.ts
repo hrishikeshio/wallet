@@ -95,7 +95,7 @@ export const hasCompleteSliceWalletAdmissionEvidence = (
   requiredWalletContractNames.every((name) => hasRuntime(deployment, name)) &&
   hasAdmittedSliceStaker(deployment, sliceStaker) &&
   deployment.verification.kernelReleaseCommit ===
-    "c960b42d2ed4adb0d5328f6e762962debdf8e57a" &&
+    "437075d6fa371e123825a321f78f97c1161f84ac" &&
   deployment.verification.p256CanaryPassed &&
   deployment.verification.verifiedAtBlock !== null
 

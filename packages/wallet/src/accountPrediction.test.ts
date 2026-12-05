@@ -49,10 +49,10 @@ const parameters = {
 }
 
 const vectors = [
-  [0n, "0xe6Fe4da8a090C989Aa0fc897C42243aEB6768aef"],
-  [1n, "0xcCF5427c3623084342308aC3cFEA8a7c52ec13b7"],
-  [7n, "0x58643C61C9dC4648d4e0022e53a046c7779129E2"],
-  [31n, "0x1B6264f2A012984F412804989962DCB3Cc97798b"]
+  [0n, "0xb232108c3bE6BBEBC6CE89CE92F7a58BCdfa7C91"],
+  [1n, "0xE22365423a1922F92983C409Bc6294ba87143823"],
+  [7n, "0x59bCE4d9FE23cD4243e1B69Dbd887525e459C556"],
+  [31n, "0x0EFA6f678Cc3653266bE6558b12BB879045a506f"]
 ] as const
 
 const client = createPublicClient({
@@ -174,7 +174,7 @@ describe("KernelUUPS v4 account prediction", () => {
   })
   test("matches pinned release factory vectors", async () => {
     expect(sliceWalletKernelProxyInitCodeHash).toBe(
-      "0x167e60dd0cd6ae8988480f17105fd43b3d007f2867f5d901586b77a4bda87b8f"
+      "0x4652b4c4531388100248b62c6e69c85de8ecb61a495191b54344d1fe4117bad0"
     )
     const { initConfig } = await buildRecoveryPermissionInitConfig(parameters)
     for (const [index, address] of vectors) {
@@ -347,7 +347,7 @@ describe("KernelUUPS v4 account prediction", () => {
       throw new Error("Expected an ERC-6492 deployment payload.")
     }
     // Base's bootstrap factory, deployed by Slice on 2026-11-12.
-    expect(parsed.address).toBe("0x2A0937A0b159B78E0c28944d98a96685882E9c40")
+    expect(parsed.address).toBe("0x44c4910510C26E84670478d3538eCc1a810C3B7b")
     const deployment = decompressKernelErc6492BootstrapCalldata(parsed.data)
     expect(deployment).toBe(factoryData)
     expect(

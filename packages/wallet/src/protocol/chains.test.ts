@@ -142,7 +142,7 @@ describe("Slice Wallet chain manifest", () => {
     // bootstrap factory and DenySignaturePolicy on every production chain.
     const sliceContracts = {
       denySignaturePolicy: "0xEea907FdFC9e7155117993F8ff6494dC4eFb91e7",
-      erc6492BootstrapFactory: "0x2A0937A0b159B78E0c28944d98a96685882E9c40",
+      erc6492BootstrapFactory: "0x44c4910510C26E84670478d3538eCc1a810C3B7b",
       sliceStaker: "0x6A050D4D492735F8CDec62fdB118FDbeA59daAff"
     } as const
     // The root validator, deployed on every production chain on 2026-11-23;

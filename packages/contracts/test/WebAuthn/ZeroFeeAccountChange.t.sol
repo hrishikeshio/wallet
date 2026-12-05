@@ -16,7 +16,7 @@ import {Erc7562Trace} from "../utils/Erc7562Trace.sol";
 import {KernelV4Harness} from "../utils/KernelV4Harness.sol";
 
 /// @dev An account change that charges the account nothing, signed by one of the account's own
-///      passkeys, through Kernel v4 (c960b42) and EntryPoint v0.9 `handleOps`. The change is the
+///      passkeys, through Kernel v4 (437075d) and EntryPoint v0.9 `handleOps`. The change is the
 ///      stop of a recovery request: EntryPoint's `incrementNonce` twice on the request's key and,
 ///      where the request's proposal is pending, TimelockPolicy's `cancelProposal` before them.
 ///      It is one operation of the root in Kernel's replayable mode (nonce bit 0x40) with a zero

@@ -293,7 +293,7 @@ describe("Slice wallet ceremony account", () => {
     }
     expect(factory).toBe(sliceWalletKernelAddresses.factory)
     expect(parseErc6492Signature(signature)).toEqual({
-      address: "0x2A0937A0b159B78E0c28944d98a96685882E9c40",
+      address: "0x44c4910510C26E84670478d3538eCc1a810C3B7b",
       data: compressKernelErc6492BootstrapCalldata(factoryData),
       signature: concat(["0x00", ceremonySignature])
     })

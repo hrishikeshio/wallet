@@ -32,7 +32,7 @@ interface IKernelV4Validation {
     function validationInfo(bytes21 validationId) external view returns (ValidationInfo memory);
 }
 
-/// @dev An app grant's key signs no message for the account. Kernel v4 (c960b42) takes an ERC-1271
+/// @dev An app grant's key signs no message for the account. Kernel v4 (437075d) takes an ERC-1271
 ///      signature from any installed permission whose policies and signer accept it, and the
 ///      policies of an app grant (ScopedCallPolicy, TimestampPolicy, RateLimitPolicy) accept every
 ///      one. The wallet SDK therefore ends every app grant with Slice's DenySignaturePolicy: it passes every user

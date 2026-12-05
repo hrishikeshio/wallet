@@ -38,7 +38,7 @@ abstract contract SeedHelpers is Script {
 /// @notice Reproduces the Kernel v4 release Slice pins on local Anvil chains.
 /// Core initcode is read from the release manifest that
 /// packages/contracts/scripts/build-kernel-release.sh builds from ZeroDev's
-/// commit c960b42d2ed4adb0d5328f6e762962debdf8e57a. ZeroDev's modules are
+/// commit 437075d6fa371e123825a321f78f97c1161f84ac. ZeroDev's modules are
 /// deployed from deployments/zerodev-modules.json, the exact init code of
 /// ZeroDev's deployments, at their addresses. Every contract Slice builds for
 /// wallets (its modules, the authorization revocation registry and the
@@ -53,8 +53,8 @@ abstract contract SeedHelpers is Script {
 contract SeedKernelScript is SeedHelpers, SliceStakerDeployment {
     address private constant ENTRY_POINT_SENDER_CREATOR = 0x0A630a99Df908A81115A3022927Be82f9299987e;
     address private constant MULTICALL3 = 0xcA11bde05977b3631167028862bE2a173976CA11;
-    address private constant KERNEL_IMPLEMENTATION = 0x6250926dd0309d9DeAaEb4a2c413dA5F3C4de37a;
-    address private constant KERNEL_IMMUTABLE_ECDSA = 0x03E2b3C7aab4080935f1E396337a19E0e5f3389a;
+    address private constant KERNEL_IMPLEMENTATION = 0xC73f4209424B0c9D0b0BA9e6B8cd82c48818af07;
+    address private constant KERNEL_IMMUTABLE_ECDSA = 0xb81bed869C07076b59528D40c08C804239955DD5;
     /// @dev Anvil's first account, the seeding sender.
     address private constant LOCAL_SLICE_STAKER_OWNER = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
     address private constant LOCAL_SLICE_STAKER = 0x9D5Bf6104639B9B7Ea2a36e244b64C2C2b92a929;

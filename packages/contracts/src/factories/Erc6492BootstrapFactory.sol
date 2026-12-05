@@ -25,7 +25,7 @@ interface IKernelFactoryDeploy {
 /// KernelFactory directly, which needs no stake or approval on the verifying
 /// chain and derives the same account.
 contract Erc6492BootstrapFactory {
-    address public constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
+    address public constant KERNEL_FACTORY = 0x0b114d517D58D47085D74F78B7F47c862a06D53b;
 
     /// @notice Creates the account where it has no code, then makes one call to it.
     /// @dev For a preparation that must do more than deploy: a signature that
