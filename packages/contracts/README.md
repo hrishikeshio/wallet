@@ -152,6 +152,8 @@ owner, and a key or signature it can't read is refused, never reverted on.
     passkey signature carries only the rest, which keeps counterfactual
     sign-in proofs small. A passkey's own signed message is never 32 bytes, so
     neither form passes for the other.
+  - In both forms `s` is at most n/2, as Solady's P-256 check refuses a higher
+    one: a signer's high `s` is sent as `n - s`.
 - `LeanSphincsVerifier`: the ERC-7913 verifier of leanSPHINCS keys, for any
   account or contract to use as is. It has no state and no owner, answers the
   same on every chain, and is deployed by `script/DeployLeanSphincsVerifier.s.sol`
@@ -778,8 +780,8 @@ management, `CosignedSessionSigner` among them), both P-256 verifiers passing a
 check signature, the Staker's runtime code, its recorded owner, `KernelFactory`
 approved and the stake, and `verify:chains` (weekly in CI) checks them on the
 chain. Where `LeanSphincsVerifier` is missing on a chain, anyone can deploy it
-there from this directory:
-`forge script script/DeployLeanSphincsVerifier.s.sol --rpc-url <url> --broadcast`.
+there from this directory, signing with a Foundry keystore:
+`forge script script/DeployLeanSphincsVerifier.s.sol --rpc-url <url> --broadcast --account <keystore> --sender <address>`.
 
 ## Relationship to the packages
 

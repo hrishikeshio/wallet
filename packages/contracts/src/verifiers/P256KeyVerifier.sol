@@ -14,7 +14,8 @@ import {WebAuthnValidation} from "../kernel-7579-plugins/src/utils/WebAuthnValid
 ///      signs. A longer one is a passkey's, with the person verified: r(32) s(32) authenticatorData length(2)
 ///      authenticatorData, then the client data after its challenge. The full JSON is CLIENT_DATA_PREFIX,
 ///      base64url(hash), then it, the layout WebAuthnValidation already requires (type at 1, challenge at 23). A
-///      passkey's own signed message is never 32 bytes, so neither form passes for the other.
+///      passkey's own signed message is never 32 bytes, so neither form passes for the other. In both forms s is at
+///      most n/2, as Solady's P-256 check refuses a higher one: a signer's high s is sent as n - s.
 contract P256KeyVerifier is IERC7913SignatureVerifier {
     string private constant CLIENT_DATA_PREFIX = '{"type":"webauthn.get","challenge":"';
     uint256 private constant RAW_SIGNATURE_LENGTH = 64;

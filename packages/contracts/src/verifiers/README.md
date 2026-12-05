@@ -16,10 +16,13 @@ Verifies leanSPHINCS signatures on any EVM chain. It holds no state, has no
 owner, reads nothing but its input and answers the same on every chain.
 
 **Address:** `0x911A26244ad217f5992b6540c8171560f86c878b`, the same on every
-chain. Where it is missing, anyone can deploy it there:
+chain. Where it is missing, anyone can deploy it there, signing with a Foundry
+keystore (`cast wallet import <name> --interactive`) whose address is
+`$DEPLOYER`:
 
 ```sh
-forge script script/DeployLeanSphincsVerifier.s.sol --rpc-url $RPC_URL --broadcast
+forge script script/DeployLeanSphincsVerifier.s.sol --rpc-url $RPC_URL --broadcast \
+  --account $DEPLOYER_ACCOUNT --sender $DEPLOYER
 ```
 
 The script deploys through the canonical CREATE2 deployer

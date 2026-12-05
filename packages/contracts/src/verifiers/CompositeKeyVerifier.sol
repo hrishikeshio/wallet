@@ -18,9 +18,10 @@ import {ERC7913} from "../utils/ERC7913.sol";
 ///      under the domain `CompositeKeyVerifier`, version `1`, this contract's address and no chain id (the hash
 ///      already binds what the caller needs), so a wallet can sign it as typed data and an approval counts only under
 ///      this verifier. It doesn't name the key, so a passkey can sign before anyone knows which of an account's
-///      devices it is: the same members' approval of a hash counts under every composite key that holds them. Members are checked in the key's order, and the first that fails ends the check. A key with a
-///      member shorter than an address, or the zero address, is refused, whether or not that member signs. Lengths are
-///      big-endian. Malformed input is refused, not reverted on.
+///      devices it is: the same members' approval of a hash counts under every composite key that holds them.
+///      Members are checked in the key's order, and the first that fails ends the check. A key with a member shorter
+///      than an address, or the zero address, is refused, whether or not that member signs. Lengths are big-endian.
+///      Malformed input is refused, not reverted on.
 contract CompositeKeyVerifier is IERC7913SignatureVerifier {
     bytes32 private constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,address verifyingContract)");
