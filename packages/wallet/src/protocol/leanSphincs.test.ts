@@ -14,7 +14,10 @@ const {
     valid: boolean
   }[]
 } = await Bun.file(
-  new URL("../../../contracts/test/fixtures/leanSphincs.json", import.meta.url)
+  new URL(
+    "../../../contracts/wallet/test/fixtures/leanSphincs.json",
+    import.meta.url
+  )
 ).json()
 const known = cases.find(({ name }) => name === "verify_valid_known_answer")
 if (known === undefined) throw new Error("The known answer is missing.")
