@@ -56,6 +56,7 @@ contract LeanSphincsVerifierV2 is LeanSphincsVerifier {
     }
 
     /// @dev From `node`, number `index` at height 0, up `height` levels of the path at `offset`.
+    ///      The verifier calls this only at heights 8 and 10. Each iteration uses two successive siblings.
     function _climb(bytes32 seed, uint256 adrs, bytes32 node, uint256 index, uint256 height, uint256 offset)
         internal
         pure
@@ -67,23 +68,42 @@ contract LeanSphincsVerifierV2 is LeanSphincsVerifier {
             mstore(m, seed)
             root := node
             let limit := add(offset, shl(4, height))
-            for {} lt(offset, limit) { offset := add(offset, 16) } {
-                // The caller leaves the height field at zero. The first parent is at height one.
-                adrs := add(adrs, shl(32, 1))
-                let right := and(index, 1)
-                index := shr(1, index)
-                mstore(add(m, 16), or(adrs, index))
-                // Written in order: the second write covers the first one's unused half.
-                switch right
-                case 0 {
-                    mstore(add(m, 48), root)
-                    mstore(add(m, 64), calldataload(offset))
+            // Start at height zero. Increment the address separately for each parent.
+            for {} lt(offset, limit) { offset := add(offset, 32) } {
+                {
+                    adrs := add(adrs, shl(32, 1))
+                    let right := and(index, 1)
+                    index := shr(1, index)
+                    mstore(add(m, 16), or(adrs, index))
+                    // Written in order: the second write covers the first one's unused half.
+                    switch right
+                    case 0 {
+                        mstore(add(m, 48), root)
+                        mstore(add(m, 64), calldataload(offset))
+                    }
+                    default {
+                        mstore(add(m, 48), calldataload(offset))
+                        mstore(add(m, 64), root)
+                    }
+                    root := keccak256(m, 80)
                 }
-                default {
-                    mstore(add(m, 48), calldataload(offset))
-                    mstore(add(m, 64), root)
+                {
+                    adrs := add(adrs, shl(32, 1))
+                    let right := and(index, 1)
+                    index := shr(1, index)
+                    mstore(add(m, 16), or(adrs, index))
+                    // Written in order: the second write covers the first one's unused half.
+                    switch right
+                    case 0 {
+                        mstore(add(m, 48), root)
+                        mstore(add(m, 64), calldataload(add(offset, 16)))
+                    }
+                    default {
+                        mstore(add(m, 48), calldataload(add(offset, 16)))
+                        mstore(add(m, 64), root)
+                    }
+                    root := keccak256(m, 80)
                 }
-                root := keccak256(m, 80)
             }
         }
     }

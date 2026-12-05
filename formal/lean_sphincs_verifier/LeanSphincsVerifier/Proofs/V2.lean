@@ -148,24 +148,53 @@ theorem wotsLeaf_eq (seed adrs digits : Word) (hclear : adrs.toNat % 2 ^ 64 = 0)
   simpa [Contract.wotsLeaf, h', BitVec.add_zero] using
     congrArg (Contract.hashListAt π seed (adrs ||| Contract.WOTS_PK) 0 Contract.chains) h
 
-/-- V2's climb increments the address before the step and tests the calldata cursor. The two
-writes preserve the left/right order of the reference hash, at the same scratch offsets. -/
+/-- One level advances the address and index and stores the two children in path order. -/
+def climbCursorStep (m : Nat) (memory : Memory) (address index : Word) (offset : Nat)
+    (root : Word) : Memory × Word × Word × Word :=
+  let nextAddress := address + ((1 : Word) <<< 32)
+  let nextIndex := index >>> 1
+  let memory := memory.store (m + 16) (nextAddress ||| nextIndex)
+  let memory :=
+    if index &&& 1 = 0 then
+      (memory.store (m + 48) root).store (m + 64) (calldataload calldata offset)
+    else
+      (memory.store (m + 48) (calldataload calldata offset)).store (m + 64) root
+  (memory, nextAddress, nextIndex, keccak π (memory.read m 80))
+
+/-- The single-level cursor loop provides an intermediate model for the paired loop. -/
 def climbCursorLevels (m limit : Nat) : Nat → Memory → Word → Word → Nat → Word → Word
   | 0, _, _, _, _, root => root
   | fuel + 1, memory, address, index, offset, root =>
       if offset < limit then
-        let address := address + ((1 : Word) <<< 32)
-        let right := index &&& 1
-        let index := index >>> 1
-        let memory := memory.store (m + 16) (address ||| index)
-        let memory :=
-          if right = 0 then
-            (memory.store (m + 48) root).store (m + 64) (calldataload calldata offset)
-          else
-            (memory.store (m + 48) (calldataload calldata offset)).store (m + 64) root
-        climbCursorLevels m limit fuel memory address index (offset + 16)
-          (keccak π (memory.read m 80))
+        let (memory, address, index, root) := climbCursorStep π calldata m memory address index offset root
+        climbCursorLevels m limit fuel memory address index (offset + 16) root
       else root
+
+/-- Each iteration reads two successive siblings and tests the cursor before the first. -/
+def climbPairs (m limit : Nat) : Nat → Memory → Word → Word → Nat → Word → Word
+  | 0, _, _, _, _, root => root
+  | fuel + 1, memory, address, index, offset, root =>
+      if offset < limit then
+        let (mem₁, addr₁, idx₁, root₁) := climbCursorStep π calldata m memory address index offset root
+        let (mem₂, addr₂, idx₂, root₂) := climbCursorStep π calldata m mem₁ addr₁ idx₁ (offset + 16) root₁
+        climbPairs m limit fuel mem₂ addr₂ idx₂ (offset + 32) root₂
+      else root
+
+theorem climbPairs_eq_levels (m limit : Nat) :
+    ∀ (pairs : Nat) (memory : Memory) (address index : Word) (offset : Nat) (root : Word),
+      offset + 32 * pairs = limit →
+      climbPairs π calldata m limit pairs memory address index offset root =
+        climbCursorLevels π calldata m limit (2 * pairs) memory address index offset root
+  | 0, _, _, _, _, _, _ => rfl
+  | pairs + 1, memory, address, index, offset, root, h => by
+    have h₁ : offset < limit := by omega
+    have h₂ : offset + 16 < limit := by omega
+    rw [show 2 * (pairs + 1) = (2 * pairs + 1) + 1 by omega]
+    simp only [climbPairs, climbCursorLevels, h₁, h₂, ↓reduceIte]
+    rcases climbCursorStep π calldata m memory address index offset root with ⟨mem₁, addr₁, idx₁, root₁⟩
+    rcases climbCursorStep π calldata m mem₁ addr₁ idx₁ (offset + 16) root₁ with ⟨mem₂, addr₂, idx₂, root₂⟩
+    rw [show offset + 16 + 16 = offset + 32 by omega]
+    exact climbPairs_eq_levels m limit pairs mem₂ addr₂ idx₂ (offset + 32) root₂ (by omega)
 
 theorem climbCursorLevels_eq (adrs : Word) (hclear : adrs.toNat % 2 ^ 64 = 0)
     (offset m height : Nat) (hheight : height < 2 ^ 32) :
@@ -183,13 +212,13 @@ theorem climbCursorLevels_eq (adrs : Word) (hclear : adrs.toNat % 2 ^ 64 = 0)
     have hadd := word_ofNat_add_one (j + 1)
     have haddress := addressCursor_eq adrs hclear (j + 1) ((index >>> 1).toNat) (by omega)
     rw [← word_eq_ofNat (w := index >>> 1) rfl] at haddress
-    simp only [climbCursorLevels, Contract.climbLevels, hbound, hz, ↓reduceIte]
+    simp only [climbCursorLevels, climbCursorStep, Contract.climbLevels, hbound, hz, ↓reduceIte]
     rw [addressCursor_next, haddress, hadd,
       show offset + 16 * j + 16 = offset + 16 * (j + 1) by omega]
     exact climbCursorLevels_eq adrs hclear offset m height hheight fuel (j + 1) _ _ _ (by omega)
 
 /-- V2 climbs from the same seed and root, using the same ordered sibling hashes. -/
-theorem climb_eq (seed adrs node index : Word) (hclear : adrs.toNat % 2 ^ 64 = 0)
+theorem climbLevels_eq (seed adrs node index : Word) (hclear : adrs.toNat % 2 ^ 64 = 0)
     (height : Nat) (hheight : height < 2 ^ 32) (offset : Nat) (memory : Memory) (m : Nat) :
     climbCursorLevels π calldata m (offset + 16 * height) height (memory.store m seed)
       adrs index offset node =
@@ -199,6 +228,15 @@ theorem climb_eq (seed adrs node index : Word) (hclear : adrs.toNat % 2 ^ 64 = 0
   have h' : (BitVec.ofNat 256 0 <<< 32 : Word) = 0 := rfl
   simpa [Contract.climb, h', BitVec.add_zero, toNat_ofNat_of_lt (by omega : height < 2 ^ 256)]
     using h
+
+/-- The packaged verifier calls this loop only at even heights 8 and 10. -/
+theorem climb_eq (seed adrs node index : Word) (hclear : adrs.toNat % 2 ^ 64 = 0)
+    (pairs : Nat) (hheight : 2 * pairs < 2 ^ 32) (offset : Nat) (memory : Memory) (m : Nat) :
+    climbPairs π calldata m (offset + 16 * (2 * pairs)) pairs (memory.store m seed)
+      adrs index offset node =
+    Contract.climb π calldata seed adrs node index (BitVec.ofNat 256 (2 * pairs)) offset memory m := by
+  rw [climbPairs_eq_levels π calldata m _ pairs _ _ _ _ _ (by omega)]
+  exact climbLevels_eq π calldata seed adrs node index hclear (2 * pairs) hheight offset memory m
 
 end V2
 end LeanSphincsVerifier

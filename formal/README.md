@@ -7,8 +7,10 @@ is in [LIMITATIONS.md](./LIMITATIONS.md).
 
 The opt-in `LeanSphincsVerifierV2` specializes the WOTS and Merkle loops. The source-level
 lemmas `V2.wotsLeaf_eq` and `V2.climb_eq` compare those loops to the original model under
-the stated address-field and height conditions. They track the selected two-bit digit,
-chain step, calldata offset, tree address and hash input. The compiled runtime hashes of
+the stated address-field and height conditions. The Merkle proof shows that each paired
+iteration is equivalent to two single levels at even heights, including the verifier's
+heights 8 and 10. The proofs track the selected two-bit digit, chain step, calldata offset,
+tree address and hash input. The compiled runtime hashes of
 the original and V2 verifiers are checked against `CONTRACT` and `CONTRACT.v2`. [V2 loop proofs](lean_sphincs_verifier/LeanSphincsVerifier/Proofs/V2.lean)
 
 `LeanSphincsVerifier`, the public leanSPHINCS verifier

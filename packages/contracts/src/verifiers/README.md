@@ -71,11 +71,11 @@ A verification costs about 140,000 gas.
 
 ### Opt-in verifier with specialized WOTS and Merkle loops
 
-`LeanSphincsVerifierV2` accepts the same public keys, messages and 7,740-byte signatures through the same ERC-7913 interface. It takes advantage of the fixed four-value WOTS alphabet to run exactly the remaining hash steps of each chain. Both loops advance the calldata and address fields directly.
+`LeanSphincsVerifierV2` accepts the same public keys, messages and 7,740-byte signatures through the same ERC-7913 interface. It takes advantage of the fixed four-value WOTS alphabet to run exactly the remaining hash steps of each chain. Its Merkle loop processes two successive levels per iteration at the verifier's fixed heights of 8 and 10.
 
-With Solidity 0.8.36 and this package's compiler settings, the known valid fixture costs **125,543 gas** in the V2 verifier call and **137,030 gas** in the original. Across the 32 valid leanVM signer fixtures, V2 saves an average of **11,407 gas** per verifier call. The EIP-7623 calldata floor determines the standalone transaction cost for the known fixture. An ERC-4337 bundle has its own calldata and execution costs.
+With Solidity 0.8.36 and this package's compiler settings, the known valid fixture costs **119,957 gas** in the V2 verifier call and **137,030 gas** in the original. Pairing the Merkle levels saves **5,586 gas** per verifier call on each of the 35 valid fixtures relative to the single-level V2 implementation. Across the 32 valid leanVM signer fixtures, V2 saves an average of **16,993 gas** per verifier call relative to the original. V2's runtime is 2,046 bytes. The EIP-7623 calldata floor determines the standalone transaction cost for all 35 valid fixtures. An ERC-4337 bundle has its own calldata and execution costs.
 
-`DeployLeanSphincsVerifierV2.s.sol` computes the V2 address from its own init code, the original salt and the canonical CREATE2 factory. An ERC-7913 account can explicitly register that address followed by its 32-byte public key after confirming deployment on the intended chain. The existing `LeanSphincs` helper and wallet deployment profile select the original verifier.
+`DeployLeanSphincsVerifierV2.s.sol` computes the V2 address `0x19ed325bA37581455Efdf53108A5b65A2B87522D` from its own init code, the original salt and the canonical CREATE2 factory. An ERC-7913 account can explicitly register that address followed by its 32-byte public key after confirming deployment on the intended chain. The existing `LeanSphincs` helper and wallet deployment profile select the original verifier.
 
 ### Tests
 
