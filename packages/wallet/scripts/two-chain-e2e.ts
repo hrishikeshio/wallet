@@ -45,6 +45,7 @@ import {
   getKernelPermissionValidationId,
   kernelValidationInfoAbi
 } from "../src/protocol/kernel"
+import { resolveSliceWalletDeployment } from "../src/protocol/kernel/deploymentProfiles"
 import {
   getSliceWalletRootInstallHash,
   sliceWalletRootCreationSalt
@@ -151,17 +152,18 @@ const results = await Promise.all(
       initConfig: recovery.initConfig,
       rootSigner
     })
-    // Signatures carry the KernelFactory call, compressed through the
-    // bootstrap factory, so they verify before the account is deployed.
+    // Signatures carry the KernelFactory call, so they verify before the
+    // account is deployed: compressed through the bootstrap factory where
+    // the chain's record holds it, to the KernelFactory itself until then.
+    const { erc6492BootstrapFactory, factory } = resolveSliceWalletDeployment({
+      chainId
+    })
     const message = "Slice Kernel v4 ERC-6492"
     const signature = await account.signMessage({ message })
     const proof = parseErc6492Signature(signature)
     if (
       proof.address === undefined ||
-      !isAddressEqual(
-        proof.address,
-        sliceWalletKernelAddresses.erc6492BootstrapFactory
-      )
+      !isAddressEqual(proof.address, erc6492BootstrapFactory ?? factory)
     ) {
       throw new Error(
         `Wallet e2e signature on chain ${chainId} does not carry the KernelFactory deployment.`
