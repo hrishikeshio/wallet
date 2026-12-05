@@ -7,6 +7,7 @@ import LeanSphincsVerifier.Proofs.Numbers
 import LeanSphincsVerifier.Proofs.DigitSum
 import LeanSphincsVerifier.Proofs.Paths
 import LeanSphincsVerifier.Proofs.Digest
+import LeanSphincsVerifier.Proofs.V2MessageDigest
 import LeanSphincsVerifier.Proofs.Layer
 import LeanSphincsVerifier.Proofs.V2
 import LeanSphincsVerifier.Proofs.V2Generated
@@ -104,3 +105,8 @@ info: 'LeanSphincsVerifier.V2Cursor.wotsFourLeaf_eq' depends on axioms: [propext
 info: 'LeanSphincsVerifier.ForsCursor.forsKey_digest' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in #print axioms LeanSphincsVerifier.ForsCursor.forsKey_digest
+
+/--
+info: 'LeanSphincsVerifier.V2MessageDigest.digest_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms LeanSphincsVerifier.V2MessageDigest.digest_eq

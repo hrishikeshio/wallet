@@ -41,7 +41,12 @@ contract LeanSphincsVerifier is IERC7913SignatureVerifier {
             : bytes4(0xffffffff);
     }
 
-    function _verify(bytes32 publicKey, bytes32 message, bytes calldata signature) private pure returns (bool) {
+    function _verify(bytes32 publicKey, bytes32 message, bytes calldata signature)
+        internal
+        pure
+        virtual
+        returns (bool)
+    {
         unchecked {
             bytes32 seed = bytes32(bytes16(publicKey));
             bytes32 low = keccak256(abi.encodePacked(signature[:16], publicKey, message, uint32(0)));
@@ -87,7 +92,7 @@ contract LeanSphincsVerifier is IERC7913SignatureVerifier {
     /// @dev The root of the tree that a layer's signature (`counter(4) ‖ 64 chain values ‖ path`) of `signed` leads to.
     ///      `prefix` holds the layer and the tree.
     function _layer(bytes32 seed, uint256 prefix, uint256 leaf, uint256 height, bytes32 signed, uint256 offset)
-        private
+        internal
         pure
         returns (bool valid, bytes32 node)
     {

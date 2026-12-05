@@ -15,7 +15,7 @@ contract LeanSphincsVerifierV2Test is LeanSphincsVerifierTest {
     function test_deploysAtItsOwnDeterministicAddress() public {
         DeployLeanSphincsVerifierV2Script deploy = new DeployLeanSphincsVerifierV2Script();
         address predicted = deploy.computeAddress();
-        assertEq(predicted, 0x69929aFcfeD1A23bED78F18952a5c791Cc000C62);
+        assertEq(predicted, 0xB8618D2570aD8AD280a8Ed0Aa6b2453B18f15cE2);
         assertNotEq(predicted, LeanSphincs.VERIFIER);
         assertEq(deploy.run(), predicted);
         assertEq(predicted.codehash, keccak256(type(LeanSphincsVerifierV2).runtimeCode));

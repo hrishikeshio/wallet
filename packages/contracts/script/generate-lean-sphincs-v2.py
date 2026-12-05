@@ -72,6 +72,46 @@ import {{LeanSphincsVerifier}} from "./LeanSphincsVerifier.sol";
 contract LeanSphincsVerifierV2 is LeanSphincsVerifier {{
     uint256 private constant FORS_OPENING_BYTES = (FORS_HEIGHT + 1) * 16;
 
+    function _verify(bytes32 publicKey, bytes32 message, bytes calldata signature)
+        internal
+        pure
+        override
+        returns (bool)
+    {{
+        unchecked {{
+            bytes32 seed = bytes32(bytes16(publicKey));
+            bytes32 low;
+            bytes32 high;
+            assembly ("memory-safe") {{
+                // Both digests hash the same randomizer, public key and message.
+                let m := mload(0x40)
+                mstore(m, calldataload(signature.offset))
+                mstore(add(m, 16), publicKey)
+                mstore(add(m, 48), message)
+                mstore(add(m, 80), 0)
+                low := keccak256(m, 84)
+                mstore8(add(m, 83), 1)
+                high := keccak256(m, 84)
+            }}
+            // The digest's bytes 30 to 32 name the bottom tree (18 bits), byte 33 its leaf.
+            uint256 tree = ((uint256(low) & 0xffff) << 8 | uint256(high) >> 248) & 0x3ffff;
+            uint256 leaf = uint8(high[1]);
+            uint256 offset;
+            assembly {{
+                offset := signature.offset
+            }}
+
+            bytes32 signed = _forsKey(seed, tree << 128 | leaf << 64, uint256(low), offset + 16);
+            bool valid;
+            (valid, signed) = _layer(seed, tree << 128, leaf, 8, signed, offset + 4240);
+            if (!valid) return false;
+            (valid, signed) = _layer(seed, 1 << 224 | tree >> 8 << 128, tree & 0xff, 8, signed, offset + 5396);
+            if (!valid) return false;
+            (valid, signed) = _layer(seed, 2 << 224, tree >> 8, 10, signed, offset + 6552);
+            return valid && bytes16(signed) == bytes16(uint128(uint256(publicKey)));
+        }}
+    }}
+
     /// @dev Each FORS opening carries a 16-byte secret and ten 16-byte siblings.
     ///      Consume the digest from its high end and write each root next to its predecessor.
     function _forsKey(bytes32 seed, uint256 adrs, uint256 digest, uint256 offset)
