@@ -6,11 +6,12 @@ is in [LIMITATIONS.md](./LIMITATIONS.md).
 ## lean_sphincs_verifier
 
 The opt-in `LeanSphincsVerifierV2` specializes the WOTS and Merkle loops. The source-level
-lemmas `V2Generated.wotsLeaf_eq` and `V2Generated.climb_eq` relate the generator's
-two-chain WOTS iteration and fixed-height Merkle levels to the original verifier model.
-They track the selected digits, chain steps, calldata offsets, tree addresses, and hash
-inputs. The compiled runtime hashes of both verifiers are checked against `CONTRACT`
-and `CONTRACT.v2`. [Generated loop proofs](lean_sphincs_verifier/LeanSphincsVerifier/Proofs/V2Generated.lean)
+lemma `V2Cursor.wotsFourLeaf_eq` relates each group of four WOTS chains and the
+final 1,072-byte hash input to the original verifier model. The lemma
+`V2Cursor.emittedClimb_eq` proves that the path bit and 16-byte calldata copy place
+both children in the original order at each of eight or ten levels. The root file
+checks the axioms for both results. The runtime pin script checks the compiled
+verifiers against `CONTRACT` and `CONTRACT.v2`. [WOTS proof](lean_sphincs_verifier/LeanSphincsVerifier/Proofs/V2WotsFour.lean) · [Merkle proof](lean_sphincs_verifier/LeanSphincsVerifier/Proofs/V2MerkleCopy.lean)
 
 `LeanSphincsVerifier`, the public leanSPHINCS verifier
 (the wallet contracts' `src/verifiers/LeanSphincsVerifier.sol`, runtime bytecode keccak

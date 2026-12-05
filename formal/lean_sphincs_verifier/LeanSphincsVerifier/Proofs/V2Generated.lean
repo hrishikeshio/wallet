@@ -3,9 +3,9 @@ import LeanSphincsVerifier.Proofs.V2
 /-!
 # Generated V2 hash schedules
 
-The Solidity generator emits one body for each of two consecutive WOTS chains and
-one body for each of eight or ten Merkle levels. The models below describe those
-bodies and relate them to the original verifier's hashes.
+These lemmas relate the earlier two-chain generated schedule and its fixed-height
+Merkle paths to the original verifier. V2WotsFour and V2MerkleCopy cover the
+current generated schedules.
 -/
 
 namespace LeanSphincsVerifier.V2Generated

@@ -9,7 +9,7 @@ import {LeanSphincsVerifier} from "./LeanSphincsVerifier.sol";
 /// @notice Verifies the same leanSPHINCS signatures as LeanSphincsVerifier with specialized WOTS and Merkle loops.
 /// @dev Derived from jacopo.eth's LeanSphincsVerifier.
 contract LeanSphincsVerifierV2 is LeanSphincsVerifier {
-    /// @dev Two radix-4 chains per iteration. The list and scratch space are temporary within this block.
+    /// @dev Four radix-4 chains per iteration. The list and scratch space are temporary within this block.
     function _wotsLeaf(bytes32 seed, uint256 adrs, uint256 digits, uint256 offset)
         internal
         pure
@@ -22,11 +22,11 @@ contract LeanSphincsVerifierV2 is LeanSphincsVerifier {
             let m := add(ends, 1088)
             mstore(m, seed)
             digits := shl(128, digits)
-            // Chain indices start at zero. Each pair begins at an even chain index.
+            // The first chain in each group has a zero step field and two low zero chain-index bits.
             let chain := adrs
             let first := add(ends, 48)
             let limit := add(first, mul(CHAINS, 16))
-            for { let out := first } lt(out, limit) { out := add(out, 32) } {
+            for { let out := first } lt(out, limit) { out := add(out, 64) } {
                 {
                     let value := calldataload(offset)
                     let digit := shr(254, digits)
@@ -37,11 +37,11 @@ contract LeanSphincsVerifierV2 is LeanSphincsVerifier {
                                 mstore(add(m, 48), value)
                                 value := keccak256(m, 64)
                             }
-                            mstore(add(m, 16), or(chain, 1))
+                            mstore(add(m, 16), or(chain, 0x1))
                             mstore(add(m, 48), value)
                             value := keccak256(m, 64)
                         }
-                        mstore(add(m, 16), or(chain, 2))
+                        mstore(add(m, 16), or(chain, 0x2))
                         mstore(add(m, 48), value)
                         value := keccak256(m, 64)
                     }
@@ -53,23 +53,63 @@ contract LeanSphincsVerifierV2 is LeanSphincsVerifier {
                     if lt(digit, 3) {
                         if lt(digit, 2) {
                             if iszero(digit) {
-                                mstore(add(m, 16), or(chain, shl(32, 1)))
+                                mstore(add(m, 16), or(chain, 0x100000000))
                                 mstore(add(m, 48), value)
                                 value := keccak256(m, 64)
                             }
-                            mstore(add(m, 16), or(chain, add(shl(32, 1), 1)))
+                            mstore(add(m, 16), or(chain, 0x100000001))
                             mstore(add(m, 48), value)
                             value := keccak256(m, 64)
                         }
-                        mstore(add(m, 16), or(chain, add(shl(32, 1), 2)))
+                        mstore(add(m, 16), or(chain, 0x100000002))
                         mstore(add(m, 48), value)
                         value := keccak256(m, 64)
                     }
                     mstore(add(out, 16), value)
                 }
-                offset := add(offset, 32)
-                chain := add(chain, shl(32, 2))
-                digits := shl(4, digits)
+                {
+                    let value := calldataload(add(offset, 32))
+                    let digit := and(shr(250, digits), 3)
+                    if lt(digit, 3) {
+                        if lt(digit, 2) {
+                            if iszero(digit) {
+                                mstore(add(m, 16), or(chain, 0x200000000))
+                                mstore(add(m, 48), value)
+                                value := keccak256(m, 64)
+                            }
+                            mstore(add(m, 16), or(chain, 0x200000001))
+                            mstore(add(m, 48), value)
+                            value := keccak256(m, 64)
+                        }
+                        mstore(add(m, 16), or(chain, 0x200000002))
+                        mstore(add(m, 48), value)
+                        value := keccak256(m, 64)
+                    }
+                    mstore(add(out, 32), value)
+                }
+                {
+                    let value := calldataload(add(offset, 48))
+                    let digit := and(shr(248, digits), 3)
+                    if lt(digit, 3) {
+                        if lt(digit, 2) {
+                            if iszero(digit) {
+                                mstore(add(m, 16), or(chain, 0x300000000))
+                                mstore(add(m, 48), value)
+                                value := keccak256(m, 64)
+                            }
+                            mstore(add(m, 16), or(chain, 0x300000001))
+                            mstore(add(m, 48), value)
+                            value := keccak256(m, 64)
+                        }
+                        mstore(add(m, 16), or(chain, 0x300000002))
+                        mstore(add(m, 48), value)
+                        value := keccak256(m, 64)
+                    }
+                    mstore(add(out, 48), value)
+                }
+                offset := add(offset, 64)
+                chain := add(chain, shl(32, 4))
+                digits := shl(8, digits)
             }
             mstore(ends, seed)
             mstore(add(ends, 16), or(adrs, WOTS_PK))
@@ -77,8 +117,8 @@ contract LeanSphincsVerifierV2 is LeanSphincsVerifier {
         }
     }
 
-    /// @dev The verifier calls this only at heights 8 and 10. At each level the address gets the fixed height
-    ///      and the shifted original index. The two child writes preserve the left-to-right order under Keccak.
+    /// @dev At heights 8 and 10, the path bit places the root at byte 48 or 64. The 16-byte sibling fills
+    ///      the other half. The next hash reads exactly 80 bytes, including both ordered children.
     function _climb(bytes32 seed, uint256 adrs, bytes32 node, uint256 index, uint256 height, uint256 offset)
         internal
         pure
@@ -89,117 +129,77 @@ contract LeanSphincsVerifierV2 is LeanSphincsVerifier {
             let m := mload(0x40)
             mstore(m, seed)
             root := node
-            mstore(add(m, 16), or(or(adrs, shl(32, 1)), shr(1, index)))
-            switch and(index, 1)
-            case 0 {
-                mstore(add(m, 48), root)
-                mstore(add(m, 64), calldataload(offset))
+            {
+                mstore(add(m, 16), or(or(adrs, shl(32, 1)), shr(1, index)))
+                let side := and(shl(4, index), 16)
+                mstore(add(add(m, 48), side), root)
+                calldatacopy(sub(add(m, 64), side), offset, 16)
+                root := keccak256(m, 80)
             }
-            default {
-                mstore(add(m, 48), calldataload(offset))
-                mstore(add(m, 64), root)
+            {
+                mstore(add(m, 16), or(or(adrs, shl(32, 2)), shr(2, index)))
+                let side := and(shl(3, index), 16)
+                mstore(add(add(m, 48), side), root)
+                calldatacopy(sub(add(m, 64), side), add(offset, 16), 16)
+                root := keccak256(m, 80)
             }
-            root := keccak256(m, 80)
-            mstore(add(m, 16), or(or(adrs, shl(32, 2)), shr(2, index)))
-            switch and(shr(1, index), 1)
-            case 0 {
-                mstore(add(m, 48), root)
-                mstore(add(m, 64), calldataload(add(offset, 16)))
+            {
+                mstore(add(m, 16), or(or(adrs, shl(32, 3)), shr(3, index)))
+                let side := and(shl(2, index), 16)
+                mstore(add(add(m, 48), side), root)
+                calldatacopy(sub(add(m, 64), side), add(offset, 32), 16)
+                root := keccak256(m, 80)
             }
-            default {
-                mstore(add(m, 48), calldataload(add(offset, 16)))
-                mstore(add(m, 64), root)
+            {
+                mstore(add(m, 16), or(or(adrs, shl(32, 4)), shr(4, index)))
+                let side := and(shl(1, index), 16)
+                mstore(add(add(m, 48), side), root)
+                calldatacopy(sub(add(m, 64), side), add(offset, 48), 16)
+                root := keccak256(m, 80)
             }
-            root := keccak256(m, 80)
-            mstore(add(m, 16), or(or(adrs, shl(32, 3)), shr(3, index)))
-            switch and(shr(2, index), 1)
-            case 0 {
-                mstore(add(m, 48), root)
-                mstore(add(m, 64), calldataload(add(offset, 32)))
+            {
+                mstore(add(m, 16), or(or(adrs, shl(32, 5)), shr(5, index)))
+                let side := and(index, 16)
+                mstore(add(add(m, 48), side), root)
+                calldatacopy(sub(add(m, 64), side), add(offset, 64), 16)
+                root := keccak256(m, 80)
             }
-            default {
-                mstore(add(m, 48), calldataload(add(offset, 32)))
-                mstore(add(m, 64), root)
+            {
+                mstore(add(m, 16), or(or(adrs, shl(32, 6)), shr(6, index)))
+                let side := and(shr(1, index), 16)
+                mstore(add(add(m, 48), side), root)
+                calldatacopy(sub(add(m, 64), side), add(offset, 80), 16)
+                root := keccak256(m, 80)
             }
-            root := keccak256(m, 80)
-            mstore(add(m, 16), or(or(adrs, shl(32, 4)), shr(4, index)))
-            switch and(shr(3, index), 1)
-            case 0 {
-                mstore(add(m, 48), root)
-                mstore(add(m, 64), calldataload(add(offset, 48)))
+            {
+                mstore(add(m, 16), or(or(adrs, shl(32, 7)), shr(7, index)))
+                let side := and(shr(2, index), 16)
+                mstore(add(add(m, 48), side), root)
+                calldatacopy(sub(add(m, 64), side), add(offset, 96), 16)
+                root := keccak256(m, 80)
             }
-            default {
-                mstore(add(m, 48), calldataload(add(offset, 48)))
-                mstore(add(m, 64), root)
+            {
+                mstore(add(m, 16), or(or(adrs, shl(32, 8)), shr(8, index)))
+                let side := and(shr(3, index), 16)
+                mstore(add(add(m, 48), side), root)
+                calldatacopy(sub(add(m, 64), side), add(offset, 112), 16)
+                root := keccak256(m, 80)
             }
-            root := keccak256(m, 80)
-            mstore(add(m, 16), or(or(adrs, shl(32, 5)), shr(5, index)))
-            switch and(shr(4, index), 1)
-            case 0 {
-                mstore(add(m, 48), root)
-                mstore(add(m, 64), calldataload(add(offset, 64)))
-            }
-            default {
-                mstore(add(m, 48), calldataload(add(offset, 64)))
-                mstore(add(m, 64), root)
-            }
-            root := keccak256(m, 80)
-            mstore(add(m, 16), or(or(adrs, shl(32, 6)), shr(6, index)))
-            switch and(shr(5, index), 1)
-            case 0 {
-                mstore(add(m, 48), root)
-                mstore(add(m, 64), calldataload(add(offset, 80)))
-            }
-            default {
-                mstore(add(m, 48), calldataload(add(offset, 80)))
-                mstore(add(m, 64), root)
-            }
-            root := keccak256(m, 80)
-            mstore(add(m, 16), or(or(adrs, shl(32, 7)), shr(7, index)))
-            switch and(shr(6, index), 1)
-            case 0 {
-                mstore(add(m, 48), root)
-                mstore(add(m, 64), calldataload(add(offset, 96)))
-            }
-            default {
-                mstore(add(m, 48), calldataload(add(offset, 96)))
-                mstore(add(m, 64), root)
-            }
-            root := keccak256(m, 80)
-            mstore(add(m, 16), or(or(adrs, shl(32, 8)), shr(8, index)))
-            switch and(shr(7, index), 1)
-            case 0 {
-                mstore(add(m, 48), root)
-                mstore(add(m, 64), calldataload(add(offset, 112)))
-            }
-            default {
-                mstore(add(m, 48), calldataload(add(offset, 112)))
-                mstore(add(m, 64), root)
-            }
-            root := keccak256(m, 80)
             if eq(height, 10) {
-                mstore(add(m, 16), or(or(adrs, shl(32, 9)), shr(9, index)))
-                switch and(shr(8, index), 1)
-                case 0 {
-                    mstore(add(m, 48), root)
-                    mstore(add(m, 64), calldataload(add(offset, 128)))
+                {
+                    mstore(add(m, 16), or(or(adrs, shl(32, 9)), shr(9, index)))
+                    let side := and(shr(4, index), 16)
+                    mstore(add(add(m, 48), side), root)
+                    calldatacopy(sub(add(m, 64), side), add(offset, 128), 16)
+                    root := keccak256(m, 80)
                 }
-                default {
-                    mstore(add(m, 48), calldataload(add(offset, 128)))
-                    mstore(add(m, 64), root)
+                {
+                    mstore(add(m, 16), or(or(adrs, shl(32, 10)), shr(10, index)))
+                    let side := and(shr(5, index), 16)
+                    mstore(add(add(m, 48), side), root)
+                    calldatacopy(sub(add(m, 64), side), add(offset, 144), 16)
+                    root := keccak256(m, 80)
                 }
-                root := keccak256(m, 80)
-                mstore(add(m, 16), or(or(adrs, shl(32, 10)), shr(10, index)))
-                switch and(shr(9, index), 1)
-                case 0 {
-                    mstore(add(m, 48), root)
-                    mstore(add(m, 64), calldataload(add(offset, 144)))
-                }
-                default {
-                    mstore(add(m, 48), calldataload(add(offset, 144)))
-                    mstore(add(m, 64), root)
-                }
-                root := keccak256(m, 80)
             }
         }
     }

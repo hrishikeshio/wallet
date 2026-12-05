@@ -6,14 +6,14 @@ from pathlib import Path
 TARGET = Path(__file__).resolve().parents[1] / "src/verifiers/LeanSphincsVerifierV2.sol"
 
 
-def wots_chain(second):
-    read = "add(offset, 16)" if second else "offset"
-    digit = "and(shr(252, digits), 3)" if second else "shr(254, digits)"
-    destination = "add(out, 16)" if second else "out"
-    step_address = (
-        ("or(chain, shl(32, 1))", "or(chain, add(shl(32, 1), 1))", "or(chain, add(shl(32, 1), 2))")
-        if second else ("chain", "or(chain, 1)", "or(chain, 2)")
-    )
+def wots_chain(lane):
+    read = f"add(offset, {16 * lane})" if lane else "offset"
+    digit = f"and(shr({254 - 2 * lane}, digits), 3)" if lane else "shr(254, digits)"
+    destination = f"add(out, {16 * lane})" if lane else "out"
+    # The base chain index is a multiple of four. These low two bits and the
+    # step field are disjoint from the base address.
+    tags = [(lane << 32) | step for step in range(3)]
+    step_address = [f"or(chain, {tag:#x})" if tag else "chain" for tag in tags]
     return f"""                {{
                     let value := calldataload({read})
                     let digit := {digit}
@@ -38,23 +38,25 @@ def wots_chain(second):
 
 def merkle_level(level, indent):
     height = level + 1
-    child = f"shr({level}, index)" if level else "index"
+    # Move the path bit to bit four to obtain byte offset zero or sixteen.
+    shifted = "index"
+    if level < 4:
+        shifted = f"shl({4 - level}, index)"
+    elif level > 4:
+        shifted = f"shr({level - 4}, index)"
     sibling = f"add(offset, {16 * level})" if level else "offset"
-    lines = f"""mstore(add(m, 16), or(or(adrs, shl(32, {height})), shr({height}, index)))
-switch and({child}, 1)
-case 0 {{
-    mstore(add(m, 48), root)
-    mstore(add(m, 64), calldataload({sibling}))
-}}
-default {{
-    mstore(add(m, 48), calldataload({sibling}))
-    mstore(add(m, 64), root)
-}}
-root := keccak256(m, 80)"""
+    lines = f"""{{
+    mstore(add(m, 16), or(or(adrs, shl(32, {height})), shr({height}, index)))
+    let side := and({shifted}, 16)
+    mstore(add(add(m, 48), side), root)
+    calldatacopy(sub(add(m, 64), side), {sibling}, 16)
+    root := keccak256(m, 80)
+}}"""
     return "\n".join(" " * indent + line for line in lines.splitlines())
 
 
 def source():
+    chains = "\n".join(wots_chain(lane) for lane in range(4))
     first_eight = "\n".join(merkle_level(level, 12) for level in range(8))
     last_two = "\n".join(merkle_level(level, 16) for level in range(8, 10))
     return f"""// SPDX-License-Identifier: MIT
@@ -68,7 +70,7 @@ import {{LeanSphincsVerifier}} from "./LeanSphincsVerifier.sol";
 /// @notice Verifies the same leanSPHINCS signatures as LeanSphincsVerifier with specialized WOTS and Merkle loops.
 /// @dev Derived from jacopo.eth's LeanSphincsVerifier.
 contract LeanSphincsVerifierV2 is LeanSphincsVerifier {{
-    /// @dev Two radix-4 chains per iteration. The list and scratch space are temporary within this block.
+    /// @dev Four radix-4 chains per iteration. The list and scratch space are temporary within this block.
     function _wotsLeaf(bytes32 seed, uint256 adrs, uint256 digits, uint256 offset)
         internal
         pure
@@ -81,16 +83,15 @@ contract LeanSphincsVerifierV2 is LeanSphincsVerifier {{
             let m := add(ends, 1088)
             mstore(m, seed)
             digits := shl(128, digits)
-            // Chain indices start at zero. Each pair begins at an even chain index.
+            // The first chain in each group has a zero step field and two low zero chain-index bits.
             let chain := adrs
             let first := add(ends, 48)
             let limit := add(first, mul(CHAINS, 16))
-            for {{ let out := first }} lt(out, limit) {{ out := add(out, 32) }} {{
-{wots_chain(False)}
-{wots_chain(True)}
-                offset := add(offset, 32)
-                chain := add(chain, shl(32, 2))
-                digits := shl(4, digits)
+            for {{ let out := first }} lt(out, limit) {{ out := add(out, 64) }} {{
+{chains}
+                offset := add(offset, 64)
+                chain := add(chain, shl(32, 4))
+                digits := shl(8, digits)
             }}
             mstore(ends, seed)
             mstore(add(ends, 16), or(adrs, WOTS_PK))
@@ -98,8 +99,8 @@ contract LeanSphincsVerifierV2 is LeanSphincsVerifier {{
         }}
     }}
 
-    /// @dev The verifier calls this only at heights 8 and 10. At each level the address gets the fixed height
-    ///      and the shifted original index. The two child writes preserve the left-to-right order under Keccak.
+    /// @dev At heights 8 and 10, the path bit places the root at byte 48 or 64. The 16-byte sibling fills
+    ///      the other half. The next hash reads exactly 80 bytes, including both ordered children.
     function _climb(bytes32 seed, uint256 adrs, bytes32 node, uint256 index, uint256 height, uint256 offset)
         internal
         pure

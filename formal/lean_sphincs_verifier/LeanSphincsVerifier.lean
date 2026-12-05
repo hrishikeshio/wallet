@@ -10,6 +10,8 @@ import LeanSphincsVerifier.Proofs.Digest
 import LeanSphincsVerifier.Proofs.Layer
 import LeanSphincsVerifier.Proofs.V2
 import LeanSphincsVerifier.Proofs.V2Generated
+import LeanSphincsVerifier.Proofs.V2MerkleCopy
+import LeanSphincsVerifier.Proofs.V2WotsFour
 import LeanSphincsVerifier.Proofs.Fors
 import LeanSphincsVerifier.Proofs.Statement
 import LeanSphincsVerifier.Proofs.Verify
@@ -86,3 +88,13 @@ info: 'LeanSphincsVerifier.V2Generated.wotsLeaf_eq' depends on axioms: [propext,
 info: 'LeanSphincsVerifier.V2Generated.climb_eq' depends on axioms: [propext, Quot.sound]
 -/
 #guard_msgs in #print axioms LeanSphincsVerifier.V2Generated.climb_eq
+
+/--
+info: 'LeanSphincsVerifier.V2Cursor.emittedClimb_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms LeanSphincsVerifier.V2Cursor.emittedClimb_eq
+
+/--
+info: 'LeanSphincsVerifier.V2Cursor.wotsFourLeaf_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms LeanSphincsVerifier.V2Cursor.wotsFourLeaf_eq
