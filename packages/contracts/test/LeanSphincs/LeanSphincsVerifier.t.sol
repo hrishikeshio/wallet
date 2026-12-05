@@ -67,9 +67,23 @@ contract LeanSphincsVerifierTest is Test {
         assertFalse(_verifies(key, message, signature));
     }
 
+    /// @dev The known signature cut or run on to any other length, zeros after its end, is refused.
     function testFuzz_anyOtherLengthIsRefused(uint16 length) public view {
-        vm.assume(length != 7740);
+        (bytes32 key, bytes32 message, bytes memory signature) = _known();
+        vm.assume(length != signature.length);
         assertFalse(_verifies(0, 0, new bytes(length)));
+        assertFalse(_verifies(key, message, _resized(signature, length)));
+    }
+
+    /// @dev A valid key or signature with a byte more is refused, not read without it, and with a byte less, not read
+    ///      as if it ended in zero.
+    function test_aByteMoreOrLessIsRefused() public view {
+        (bytes32 key, bytes32 message, bytes memory signature) = _known();
+        bytes memory packed = abi.encodePacked(key);
+        assertEq(verifier.verify(bytes.concat(packed, hex"00"), message, signature), bytes4(0xffffffff));
+        assertEq(verifier.verify(_resized(packed, 31), message, signature), bytes4(0xffffffff));
+        assertFalse(_verifies(key, message, bytes.concat(signature, hex"00")));
+        assertFalse(_verifies(key, message, _resized(signature, signature.length - 1)));
     }
 
     function test_gas() public {
@@ -81,10 +95,12 @@ contract LeanSphincsVerifierTest is Test {
         assertLt(used, 300_000);
     }
 
+    /// @dev The known key cut or run on to any other length, zeros after its end, is refused.
     function testFuzz_anyOtherKeyLengthIsRefused(uint8 length) public view {
         vm.assume(length != 32);
-        (, bytes32 message, bytes memory signature) = _known();
+        (bytes32 key, bytes32 message, bytes memory signature) = _known();
         assertEq(verifier.verify(new bytes(length), message, signature), bytes4(0xffffffff));
+        assertEq(verifier.verify(_resized(abi.encodePacked(key), length), message, signature), bytes4(0xffffffff));
     }
 
     function _verifies(bytes32 key, bytes32 message, bytes memory signature) private view returns (bool) {
@@ -108,5 +124,14 @@ contract LeanSphincsVerifierTest is Test {
 
     function _case(uint256 i) private pure returns (string memory) {
         return string.concat(".cases[", vm.toString(i), "]");
+    }
+
+    /// @dev `data`'s first `length` bytes, zeros after its end.
+    function _resized(bytes memory data, uint256 length) private pure returns (bytes memory result) {
+        if (length >= data.length) return bytes.concat(data, new bytes(length - data.length));
+        result = bytes.concat(data);
+        assembly ("memory-safe") {
+            mstore(result, length)
+        }
     }
 }

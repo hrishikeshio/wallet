@@ -25,6 +25,13 @@ contract LeanSphincsLibraryTest is Test {
         assertTrue(LeanSphincs.verify(key, message, signature));
         assertFalse(LeanSphincs.verify(key, message ^ bytes32(uint256(1)), signature));
         assertFalse(LeanSphincs.verify(key, message, new bytes(7739)));
+        // The signature with a byte more, or without its last.
+        assertFalse(LeanSphincs.verify(key, message, bytes.concat(signature, hex"00")));
+        bytes memory cut = bytes.concat(signature);
+        assembly ("memory-safe") {
+            mstore(cut, sub(mload(cut), 1))
+        }
+        assertFalse(LeanSphincs.verify(key, message, cut));
     }
 
     function _first() private view returns (bytes32, bytes32, bytes memory) {
