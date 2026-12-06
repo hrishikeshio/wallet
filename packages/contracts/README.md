@@ -3,8 +3,7 @@
 > [!WARNING]
 > **Not for production use yet.** These contracts haven't been audited, and
 > their addresses change with every revision. Until an audited release, don't
-> hold funds in accounts that rely on them. `LeanSphincsVerifier` is a
-> reference, not the final verifier: see [Key verifiers](#key-verifiers).
+> hold funds in accounts that rely on them.
 
 The onchain layer of Slice Wallet: the Slice-owned Kernel v4 modules, the
 ERC-7913 verifiers they check keys with, the revocation registry and the
