@@ -4,7 +4,8 @@ ERC-7913 verifiers of keys that have no address of their own. The weighted
 modules call them through `IERC7913SignatureVerifier.verify`.
 
 - `P256KeyVerifier`: P-256 keys, a passkey's and a browser's alike.
-- `LeanSphincsVerifier`: leanSPHINCS keys, for any account or contract.
+- `LeanSphincsVerifier`: keys of leanSPHINCS's testnet variant, as a
+  reference.
 - `CompositeKeyVerifier`: composite keys, a threshold of member keys that must
   sign together, such as a device's passkey and its leanSPHINCS key. Members
   may be addresses, any ERC-7913 key or other composite keys. Its formats are in
@@ -12,20 +13,18 @@ modules call them through `IERC7913SignatureVerifier.verify`.
 
 ## LeanSphincsVerifier
 
-Verifies leanSPHINCS signatures on any EVM chain. It holds no state, has no
-owner, reads nothing but its input and answers the same on every chain.
+> [!NOTE]
+> A reference verifier, not the final one. It verifies leanSPHINCS's testnet
+> variant, and leanSPHINCS isn't final; once the final scheme lands, a new
+> verifier for it replaces this one here.
+
+Verifies signatures of leanSPHINCS's testnet variant on any EVM chain. It holds
+no state, has no owner, reads nothing but its input and answers the same on
+every chain.
 
 **Address:** `0x911A26244ad217f5992b6540c8171560f86c878b`, the same on every
-chain. Where it is missing, anyone can deploy it there, signing with a Foundry
-keystore (`cast wallet import <name> --interactive`) whose address is
-`<address>`:
-
-```sh
-forge script script/DeployLeanSphincsVerifier.s.sol --rpc-url $RPC_URL --broadcast \
-  --account <name> --sender <address>
-```
-
-The script deploys through the canonical CREATE2 deployer
+chain. `script/DeployLeanSphincsVerifier.s.sol` deploys it through the
+canonical CREATE2 deployer
 (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) with the salt
 `keccak256("leansphincs.verifier")`. The build settings that make the address
 are in `foundry.toml`: solc 0.8.36, the optimizer at 1,000,000 runs, EVM
@@ -33,8 +32,9 @@ version `osaka`, no metadata hash.
 
 ### The scheme
 
-leanSPHINCS as `ethereum/EthLib`'s `EthLib/Cryptography/Sphincs` specifies it
-at `c4474ed4`, the parameter set that EIP-8504 and EIP-8141 name.
+leanSPHINCS's testnet variant, as `ethereum/EthLib`'s
+`EthLib/Cryptography/Sphincs` specifies it at `c4474ed4`, the parameter set that
+EIP-8504 and EIP-8141 name.
 `leanEthereum/leanVM` now keeps its specification
 (`formal/Statement/LeanSphincs.lean`), its signer (`crates/lean_sphincs`) and
 its test vectors.
