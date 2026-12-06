@@ -2,7 +2,7 @@
 
 /**
  * Recovery end to end on two chains with Slice's Kernel v4 contracts
- * (zerodevapp/kernel c960b42) and Slice's wallet modules. Each request runs
+ * (zerodevapp/kernel 437075d) and Slice's wallet modules. Each request runs
  * on a nonce key of its own, unused on both chains, so the guardians
  * (WeightedSigner, no chain in its domain) sign one proposal and one
  * execution for both, whatever each chain ran before. The runtime deploys

@@ -32,6 +32,7 @@ import {
   encodeSliceWalletOwnerKey,
   getSliceWalletOwnerCompositeKey,
   getSliceWalletOwnerId,
+  readSliceWalletOwnerKey,
   sliceWalletOwnerVerifiers
 } from "./ownerKey"
 import {
@@ -466,7 +467,10 @@ export const encodeSliceWalletRootApproval = ({
           challenge
         })
       },
-      { index: 1, signature: leanSphincsSignature }
+      // leanSPHINCS pending: a key whose leanSPHINCS half is zero signs alone.
+      ...(readSliceWalletOwnerKey(publicKey).leanSphincs === zeroHash
+        ? []
+        : [{ index: 1, signature: leanSphincsSignature }])
     ]),
     signer: getSliceWalletCompositeKeySigner(
       getSliceWalletOwnerCompositeKey(publicKey)
@@ -488,10 +492,10 @@ export const decodeSliceWalletRootApproval = (approval: Hex) => {
     throw new Error("Not an owner's approval.")
   const key = slice(signer, 20)
   const [passkey, leanSphincs] = readSliceWalletCompositeKey(key).members
-  if (passkey === undefined || leanSphincs === undefined)
-    throw new Error("Not an owner's approval.")
+  if (passkey === undefined) throw new Error("Not an owner's approval.")
   const publicKey = encodeSliceWalletOwnerKey({
-    leanSphincs: slice(leanSphincs, 20),
+    // leanSPHINCS pending: a passkey alone is a key whose leanSPHINCS half is zero.
+    leanSphincs: leanSphincs === undefined ? zeroHash : slice(leanSphincs, 20),
     passkey: concat(["0x04", slice(passkey, 20)])
   })
   // The key the owner's would be: its verifiers, threshold and no salt.
@@ -501,12 +505,15 @@ export const decodeSliceWalletRootApproval = (approval: Hex) => {
     readSliceWalletCompositeSignature(signature)
   if (
     passkeySignature?.index !== 0 ||
-    leanSphincsSignature?.index !== 1 ||
+    // leanSPHINCS pending: a passkey alone has no leanSPHINCS signature.
+    (leanSphincs === undefined
+      ? leanSphincsSignature !== undefined
+      : leanSphincsSignature?.index !== 1) ||
     rest.length !== 0
   )
     throw new Error("Not an owner's approval.")
   return {
-    leanSphincsSignature: leanSphincsSignature.signature,
+    leanSphincsSignature: leanSphincsSignature?.signature,
     passkey: decodeSliceWalletPasskeySignature(passkeySignature.signature),
     publicKey
   }

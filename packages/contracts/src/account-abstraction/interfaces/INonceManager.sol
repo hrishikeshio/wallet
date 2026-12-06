@@ -1,6 +1,6 @@
 // Vendored from the eth-infinitism/account-abstraction dependency pinned by
-// zerodevapp/kernel commit c960b42d2ed4adb0d5328f6e762962debdf8e57a:
-// https://github.com/eth-infinitism/account-abstraction/blob/86fcd84cf7263fe384d61d078ee747b16e69a496/contracts/interfaces/INonceManager.sol
+// zerodevapp/kernel commit 437075d6fa371e123825a321f78f97c1161f84ac:
+// https://github.com/eth-infinitism/account-abstraction/blob/b36a1ed52ae00da6f8a4c8d50181e2877e4fa410/contracts/interfaces/INonceManager.sol
 // No source modifications below this header.
 
 // SPDX-License-Identifier: MIT
@@ -22,7 +22,7 @@ interface INonceManager {
 
     /**
      * Manually increment the nonce of the sender.
-     * This method is exposed just for completeness..
+     * This method is exposed just for completeness.
      * Account does NOT need to call it, neither during validation, nor elsewhere,
      * as the EntryPoint will update the nonce regardless.
      * Possible use-case is call it with various keys to "initialize" their nonces to one, so that future

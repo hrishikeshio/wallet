@@ -34,4 +34,4 @@ jobs:
           forge build
           forge test
           cd ../..
-          formal/lean_sphincs_verifier/check-contract.sh
+          packages/formal/lean_sphincs_verifier/check-contract.sh

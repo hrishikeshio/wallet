@@ -72,7 +72,7 @@ contract SponsorPaymaster {
 }
 
 /// @dev An app grant in `@slicekit/wallet`'s layout (`toWalletPermissionPolicies`,
-///      `toWalletPermissionHook`) on Kernel v4 (c960b42): ScopedCallPolicy with call rules that name
+///      `toWalletPermissionHook`) on Kernel v4 (437075d): ScopedCallPolicy with call rules that name
 ///      what they reach and never how much (a token's recipient, a token's spender through Permit2,
 ///      whose allowance can't outlast the grant, or a native recipient),
 ///      ZeroDev's TimestampPolicy and, when the app asks for one, RateLimitPolicy (kernel-7579-plugins

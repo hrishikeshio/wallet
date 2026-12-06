@@ -32,7 +32,7 @@ contract SliceStakerInitCode is SliceStakerDeployment {
 /// scripts use.
 contract SliceStakerTest is Test {
     bytes32 private constant SALT = keccak256("slice.kernel.staker.v1");
-    address private constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
+    address private constant KERNEL_FACTORY = 0x0b114d517D58D47085D74F78B7F47c862a06D53b;
     address private constant LOCAL_OWNER = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
     address private constant LOCAL_STAKER = 0x9D5Bf6104639B9B7Ea2a36e244b64C2C2b92a929;
     IEntryPoint private constant ENTRY_POINT = IEntryPoint(ENTRY_POINT_V09);

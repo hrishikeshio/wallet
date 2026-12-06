@@ -1,6 +1,6 @@
 // Vendored from the eth-infinitism/account-abstraction dependency pinned by
-// zerodevapp/kernel commit c960b42d2ed4adb0d5328f6e762962debdf8e57a:
-// https://github.com/eth-infinitism/account-abstraction/blob/86fcd84cf7263fe384d61d078ee747b16e69a496/contracts/interfaces/PackedUserOperation.sol
+// zerodevapp/kernel commit 437075d6fa371e123825a321f78f97c1161f84ac:
+// https://github.com/eth-infinitism/account-abstraction/blob/b36a1ed52ae00da6f8a4c8d50181e2877e4fa410/contracts/interfaces/PackedUserOperation.sol
 // No source modifications below this header.
 
 // SPDX-License-Identifier: MIT
@@ -27,7 +27,8 @@ pragma solidity ^0.8.28;
  * - nonce = uint192(key) || uint64(sequence); EntryPoint tracks sequential values of `sequence` separately for each `key` value.
  * - initCode:
  *     * non-7702: `initCode = factory(20) || factoryCalldata`; the factory must return `sender` and deploy code.
- *     * 7702: `0x7702` (magic prefix), optionally padded to 20 bytes and followed by `initizlizationCode`. This optional payload is executed on `sender` to finalise delegate setup.
+ *     * The `initCode` will be ignored if the `sender` is already deployed.
+ *     * 7702: `0x7702` (magic prefix), optionally padded to 20 bytes and followed by the actual `initializationCode` data. This optional payload is executed on `sender` to finalise delegate setup.
  * - callData: executed verbatim; if it starts with `IAccountExecute.executeUserOp.selector` (0x8dd7712f), EntryPoint wraps and forwards `(userOp, userOpHash)`.
  * - accountGasLimits =`uint128(verificationGasLimit) || uint128(callGasLimit)`
  * - gasFees = `uint128(maxPriorityFeePerGas) || uint128(maxFeePerGas)`

@@ -24,7 +24,7 @@ interface IRecoveryModuleLifecycle {
     function uninstallModule(uint256 moduleType, address module, bytes calldata data) external payable;
 }
 
-/// @dev Slice ID recovery through Kernel v4 (c960b42) and EntryPoint v0.9 `handleOps`: a
+/// @dev Slice ID recovery through Kernel v4 (437075d) and EntryPoint v0.9 `handleOps`: a
 ///      one-passkey WeightedValidator root and a recovery permission of ScopedCallPolicy admitting
 ///      only `createProposal` and the root's rotation, TimelockPolicy, and a 1-of-1
 ///      WeightedSigner. Every operation is zero-fee and sent by an EOA that pays for it.

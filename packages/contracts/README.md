@@ -393,11 +393,12 @@ neither; each change then emits `ConfigurationInstalled` with the new state.
 ## Upstream source pins
 
 - Kernel v4 is pinned to `zerodevapp/kernel` commit
-  `c960b42d2ed4adb0d5328f6e762962debdf8e57a` (PR #152). The vendored
-  `Staker`, types and interfaces come from that commit.
+  `437075d6fa371e123825a321f78f97c1161f84ac`, the head of PR #156 on
+  `c960b42` (PR #152). The vendored `Staker`, types and interfaces come from
+  that commit.
 - ERC-4337 interfaces are pinned to the Account Abstraction 0.9 dependency at
-  commit `86fcd84cf7263fe384d61d078ee747b16e69a496`, exactly as selected by that
-  Kernel commit.
+  commit `b36a1ed52ae00da6f8a4c8d50181e2877e4fa410` (`v0.9.0`), exactly as
+  selected by that Kernel commit.
 - ZeroDev's plugin modules are pinned to `zerodevapp/kernel-7579-plugins`
   commit `a868ce8b83ec7022bed7e959453a17a12b2d4c4d` (PR #61), and
   RateLimitPolicy and TimestampPolicy to commit
@@ -406,7 +407,7 @@ neither; each change then emits `ConfigurationInstalled` with the new state.
   which RateLimitPolicy's project pins. TimestampPolicy's
   project pins a later commit of that branch (`49842d56`) and compiles to the
   same bytecode on either. ZeroDev validated PR #61 against Kernel `a836274`;
-  the Kernel v4 tests here run every module on `c960b42` through EntryPoint
+  the Kernel v4 tests here run every module on `437075d` through EntryPoint
   v0.9 `handleOps`.
 - `CosignedSessionSigner` builds on the signer base of kernel-7579-plugins
   commit `332deed6eeef3d6279cde50aa1d51eff53728bd4`, adapted in `src/base/`.
@@ -428,10 +429,13 @@ imports of files under `src/kernel-7579-plugins-v3/` to `src/kernel-v3/src/`.
 
 ### The latest upstream, or the reason it is not
 
-Checked against GitHub on 2026-10-11:
+Checked against GitHub on 2026-10-11, and Kernel on 2026-12-05:
 
-- **Kernel.** `c960b42` is the tip of `dev` and `release/v4`, and the commit
-  the `v4.0` tag names (released 2026-10-05).
+- **Kernel.** `437075d` is the head of PR #156, an open draft against `dev`
+  that aligns Kernel with the EntryPoint v0.9.0 release: a validity window is
+  in block numbers when both bounds have the mode bit set, as EntryPoint
+  decides it. `dev` and `release/v4` are still at `c960b42`, the commit the
+  `v4.0` tag names (released 2026-10-05).
 - **PR #61 modules.** `a868ce8b` (2026-10-07) is the head of PR #61, still
   open. `master` (`332deed`, 2026-04-21) is older: fewer modules, in earlier
   versions.
@@ -486,7 +490,7 @@ and EntryPoint v0.9.
 
 ## Kernel release artifacts
 
-Upstream's `releases/v0.4.0.json` does not match the pinned commit, so Slice builds the Kernel contracts it deploys
+Upstream's `releases/v0.4.0.json` does not match the pinned commit, so Slice builds the Kernel contracts it pins
 (`KernelUUPS`, `KernelImmutableECDSA` and `KernelFactory`) itself:
 
 ```bash
@@ -729,19 +733,23 @@ In this order, on every supported chain:
    the Staker's CREATE2 address depends on its owner. Record it as
    `contracts.sliceStaker.owner`.
 2. **The Kernel release and ZeroDev's modules**: `KernelUUPS`,
-   `KernelImmutableECDSA`, then `KernelFactory`, and each module in
+   `KernelImmutableECDSA`, then `KernelFactory` from
+   `deployments/kernel-v0.4.0.json`, and each module in
    `deployments/zerodev-modules.json`, each by sending salt zero followed by
    its manifest `init_code` to the CREATE2 deployer. EntryPoint v0.9 and the
    P-256 verifiers the manifest records (`p256Verifier`, `soladyP256Verifier`)
-   must already be there. ZeroDev deployed all of them on the supported chains.
+   must already be there. ZeroDev deploys them: the command below records
+   their runtime and stops on a chain where one is missing.
 3. **The Slice Staker** (`bun run deploy:wallet-contracts` from the repository
-   root does this before step 4): deploy it, then have the multisig call
+   root does steps 3 and 4, in order): deploy it, then have the multisig call
    `approveFactory(KernelFactory, true)` and `stake(EntryPoint v0.9, delay)`
    with at least the chain policy's `sliceStaker.minimumStakeWei`, for at least
-   its `minimumUnstakeDelaySec` (never under a day). Commit the recorded
-   `deployments/addresses.json` and the regenerated chain manifest, then rerun
-   the command to record the observed owner, approval and stake;
-   `verify:chains` checks them on the chain.
+   its `minimumUnstakeDelaySec` (never under a day). The command prints, per
+   chain, the calls the multisig still has to send, a new `KernelFactory`'s
+   approval included, and the `bun safe:propose` command that queues them.
+   Commit the recorded `deployments/addresses.json` and the regenerated chain
+   manifest, then rerun the command to record the observed owner, approval and
+   stake; `verify:chains` checks them on the chain.
 4. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
    missing on each chain (the weighted-owner modules, their key verifiers and
    the co-signed session signer included; `SlicerRegistryHook` and the
@@ -762,8 +770,9 @@ In this order, on every supported chain:
      URL and `ETHERSCAN_API_KEY` reach Foundry through its environment.
    - Before sending anything on a chain it checks that the deployer can cover
      each transaction's gas limit times its maximum fee, and stops otherwise.
-   - Once every chain is recorded, it verifies every contract it owns, the
-     Staker included, on each chain's explorer and on Sourcify, and fails while
+   - Once every chain is recorded, it verifies every contract it builds, the
+     Staker included (the Kernel release is built from upstream's tree), on
+     each chain's explorer and on Sourcify, and fails while
      any isn't. Each chain's `explorerVerified` in `deployments/addresses.json`
      records the addresses each verifier has verified; a contract's CREATE2
      address changes with its code, so a rerun skips those and asks neither
@@ -774,9 +783,9 @@ In this order, on every supported chain:
 
 A chain is admitted only with all of it recorded: `chainAdmission.ts` in
 `@slicekit/wallet` requires the runtime of every contract the SDK relies on
-(`WeightedValidator`, `WeightedSigner`, `P256KeyVerifier`,
-`LeanSphincsVerifier`, `ScopedCallPolicy` and, for checkout and store
-management, `CosignedSessionSigner` among them), both P-256 verifiers passing a
+(`WeightedValidator`, `WeightedSigner`, `P256KeyVerifier`, `ScopedCallPolicy`
+and, for checkout and store management, `CosignedSessionSigner` among them;
+leanSPHINCS pending: not `LeanSphincsVerifier`), both P-256 verifiers passing a
 check signature, the Staker's runtime code, its recorded owner, `KernelFactory`
 approved and the stake, and `verify:chains` (weekly in CI) checks them on the
 chain. Where `LeanSphincsVerifier` is missing on a chain, anyone can deploy it

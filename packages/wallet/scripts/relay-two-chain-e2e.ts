@@ -2,7 +2,7 @@
 
 /**
  * The Slice relayer's chain-facing code end to end on two chains with
- * Slice's Kernel v4 contracts (zerodevapp/kernel c960b42). A funded account
+ * Slice's Kernel v4 contracts (zerodevapp/kernel 437075d). A funded account
  * that holds none of the account's keys sends every transaction itself: no
  * bundler and no paymaster.
  *

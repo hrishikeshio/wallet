@@ -51,7 +51,7 @@ contract CallRecorder {
     }
 }
 
-/// @dev Kernel v4 as Slice runs it: zerodevapp/kernel c960b42 built from the release manifest
+/// @dev Kernel v4 as Slice runs it: zerodevapp/kernel 437075d built from the release manifest
 /// (`deployments/kernel-v0.4.0.json`), EntryPoint v0.9 at its canonical address, accounts created
 /// by KernelFactory through `initCode`, and every operation sent through `handleOps` by an EOA.
 /// Permission installs follow the Slice wallet SDK's layout: each module's data is prefixed with

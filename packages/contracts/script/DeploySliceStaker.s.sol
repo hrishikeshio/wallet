@@ -16,7 +16,7 @@ import {Staker} from "../src/Staker.sol";
 /// when its factory is staked, and KernelFactory cannot stake itself.
 abstract contract SliceStakerDeployment is Script {
     address internal constant ENTRY_POINT = 0x433709009B8330FDa32311DF1C2AFA402eD8D009;
-    address internal constant KERNEL_FACTORY = 0x3D6D678742e276b6388fD06c1B8Ecd19e2d64C2d;
+    address internal constant KERNEL_FACTORY = 0x0b114d517D58D47085D74F78B7F47c862a06D53b;
     bytes32 internal constant SLICE_STAKER_SALT = keccak256("slice.kernel.staker.v1");
     /// @dev ERC-7562's MIN_UNSTAKE_DELAY.
     uint32 internal constant MINIMUM_UNSTAKE_DELAY = 1 days;

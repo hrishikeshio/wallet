@@ -7,7 +7,7 @@ import {
   hasVerifiedManagementAuthorityDeployment
 } from "./chainAdmission"
 
-const releaseCommit = "c960b42d2ed4adb0d5328f6e762962debdf8e57a"
+const releaseCommit = "437075d6fa371e123825a321f78f97c1161f84ac"
 const multisig = "0x5150000000000000000000000000000000000001"
 const runtimeCodeHashes = {
   compositeKeyVerifier: "0x1234",

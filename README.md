@@ -6,7 +6,7 @@ The low-level TypeScript and Solidity implementation of the passkey-controlled K
 
 - [`@slicekit/wallet`](./packages/wallet) — Low-level Slice Wallet runtime for Kernel v4 passkey accounts, isolated signing ceremonies, policy-scoped execution, provider integration, and recovery
 - [`contracts`](./packages/contracts) — Slice-owned Kernel policies, weighted owners and guardians with P-256, leanSPHINCS and composite key verifiers, authorization revocation registry, and ERC-6492 bootstrap factory, with Foundry tests, deployment scripts, and the canonical address manifest.
-- [`formal`](./formal) — Lean 4 proofs that LeanSphincsVerifier verifies leanSPHINCS exactly as leanVM's Lean statement defines it.
+- [`formal`](./packages/formal) — Lean 4 proofs that LeanSphincsVerifier verifies leanSPHINCS exactly as leanVM's Lean statement defines it.
 
 ## Scope
 
@@ -37,18 +37,18 @@ forge build
 forge test
 
 cd ../..
-formal/lean_sphincs_verifier/check-contract.sh
+packages/formal/lean_sphincs_verifier/check-contract.sh
 ```
 
 ## Formal verification
 
-[`formal/`](./formal/README.md) proves `LeanSphincsVerifier` in Lean 4 against
+[`packages/formal/`](./packages/formal/README.md) proves `LeanSphincsVerifier` in Lean 4 against
 leanVM's statement of leanSPHINCS. Its gate needs Lean
 ([elan](https://github.com/leanprover/elan)) and Foundry; a first build fetches mathlib's cache:
 
 ```bash
-(cd formal/lean_sphincs_verifier && lake exe cache get)
-formal/check-all.sh
+(cd packages/formal/lean_sphincs_verifier && lake exe cache get)
+packages/formal/check-all.sh
 ```
 
 The development commands above run only `check-contract.sh`, which fails once the contract no

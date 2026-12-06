@@ -1,6 +1,6 @@
 // Vendored from the eth-infinitism/account-abstraction dependency pinned by
-// zerodevapp/kernel commit c960b42d2ed4adb0d5328f6e762962debdf8e57a:
-// https://github.com/eth-infinitism/account-abstraction/blob/86fcd84cf7263fe384d61d078ee747b16e69a496/contracts/interfaces/IEntryPoint.sol
+// zerodevapp/kernel commit 437075d6fa371e123825a321f78f97c1161f84ac:
+// https://github.com/eth-infinitism/account-abstraction/blob/b36a1ed52ae00da6f8a4c8d50181e2877e4fa410/contracts/interfaces/IEntryPoint.sol
 // No source modifications below this header.
 
 /**
@@ -132,13 +132,17 @@ interface IEntryPoint is IStakeManager, INonceManager {
     event SignatureAggregatorChanged(address indexed aggregator);
 
     /**
-     * A custom revert error of handleOps andhandleAggregatedOps, to identify the offending op.
-     * Should be caught in off-chain handleOps/handleAggregatedOps simulation and not happen on-chain.
+     * A custom revert error of 'handleOps' and 'handleAggregatedOps', to identify the offending UserOperation.
+     * Should be caught in off-chain 'handleOps'/'handleAggregatedOps' simulation and should not happen on-chain.
+     *
      * Useful for mitigating DoS attempts against batchers or for troubleshooting of factory/account/paymaster reverts.
-     * NOTE: If simulateValidation passes successfully, there should be no reason for handleOps to fail on it.
-     * @param opIndex - Index into the array of ops to the failed one (in simulateValidation, this is always zero).
+     * NOTE: If 'simulateValidation' passes successfully, there should be no reason for 'handleOps' to revert as well.
+     *
+     * @param opIndex - Index into the array of ops to the failed one.
+     *                  When using 'simulateValidation', this value is always zero.
+     *
      * @param reason  - Revert reason. The string starts with a unique code "AAmn",
-     *                  where "m" is "1" for factory, "2" for account and "3" for paymaster issues,
+     *                  where "m" is "1" for factory, "2" for account, "3" for paymaster, and "9" for other issues,
      *                  so a failure can be attributed to the correct entity.
      */
     error FailedOp(uint256 opIndex, string reason);
@@ -151,9 +155,9 @@ interface IEntryPoint is IStakeManager, INonceManager {
 
     /**
      * A custom revert error of handleOps and handleAggregatedOps, to report a revert by account or paymaster.
-     * @param opIndex - Index into the array of ops to the failed one (in simulateValidation, this is always zero).
-     * @param reason  - Revert reason. see FailedOp(uint256,string), above
-     * @param inner   - data from inner cought revert reason
+     * @param opIndex - Index of the failed UserOperation in the array of ops. In simulateValidation, this value is always zero.
+     * @param reason  - Revert reason. See the 'FailedOp(uint256,string)' error above.
+     * @param inner   - Revert data caught from the inner revert reason of an entity contract.
      * @dev note that inner is truncated to 2048 bytes
      */
     error FailedOpWithRevert(uint256 opIndex, string reason, bytes inner);
