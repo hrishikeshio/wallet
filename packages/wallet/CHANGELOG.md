@@ -1,5 +1,25 @@
 # @slicekit/wallet
 
+## 0.3.0
+
+### Minor Changes
+
+- Each Slice ID device is one root owner, a composite key of its passkey and its leanSPHINCS key that both sign every approval, and `@slicekit/wallet/protocol` gains helpers to encode, sign and verify composite keys of any members.
+- Slice accounts deploy on Kernel v4 built at zerodevapp/kernel `437075d`, which reads a validity window in block numbers exactly when EntryPoint v0.9.0 does, through its KernelFactory `0x0b114d517D58D47085D74F78B7F47c862a06D53b` and the ERC-6492 bootstrap factory `0x44c4910510C26E84670478d3538eCc1a810C3B7b`.
+- An owner's key whose leanSPHINCS half is zero is a composite key of its passkey alone, which approves without a leanSPHINCS signature, and a chain is admitted without LeanSphincsVerifier. Where LeanSphincsVerifier has no runtime on record, Slice ID makes new passkeys that way, its dashboard shows them without the quantum-safe badge, and sign-up skips the backup step: recovery keys and guardian codes aren't available there.
+- `@slicekit/wallet/utils` exports `leanSphincs`, whose `generateKey`, `sign` and `verify` make and check post-quantum signatures of any data that the leanSPHINCS verifier contract accepts for its keccak-256 hash, and `@slicekit/wallet/lean-sphincs/signer.wasm` is the signer to pass where WebAssembly can't be compiled at run time.
+- Recovery guardians are weighted signers under one threshold, and a recovery code or a passkey guardian is a composite key of an elliptic-curve key and a leanSPHINCS key that sign together. A recovery code holds one seed for both keys and the account's whole guardian set, so it can start a recovery that other guardians approve; approval codes, finish links and the recovery runtime carry composite approvals, and the runtime takes a passkey guardian as a source.
+- A recovery takes at most 7 signatures, as many as one recovery operation carries (`sliceWalletRecoveryApprovalLimit`): recovery setup offers up to 7 guardians needed, or 6 with the recovery key required, and says so once more guardians are added.
+- An owner's approval asks fixed verification gas (`getSliceWalletRootVerificationGas`): its leanSPHINCS check, its passkey's P-256 check by the chain, and, where the operation deploys the account, its creation and recovery install.
+
+### Patch Changes
+
+- The Slice relayer sends a transaction with up to 2,500,000 gas, and an operation the account pays for carries up to 5,000,000 pre-verification gas.
+- Relayed operations, stored recovery stops and account targets' proofs take signatures of up to 32,768 bytes, three owners' approvals by both of their keys, and a relay request's body up to 720,896 bytes.
+- The package ships leanVM's MIT license beside `lean-sphincs/signer.wasm`, the leanVM code it carries.
+- `@slicekit/wallet` declares no side effects, so a bundle keeps only the modules its imports use.
+- A recovered passkey's registration says Slice ID's own error when Slice ID stops before asking for the root's signature.
+
 ## 0.2.0
 
 ### Minor Changes
