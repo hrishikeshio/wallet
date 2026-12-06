@@ -11,11 +11,18 @@ import {
   pad,
   sha256,
   slice,
-  toHex
+  toHex,
+  zeroHash
 } from "viem"
-import { getSliceWalletCompositeKeyDigest } from "./compositeKey"
+import {
+  encodeSliceWalletCompositeKey,
+  getSliceWalletCompositeKeyDigest
+} from "./compositeKey"
 import { verifySliceWalletLeanSphincs } from "./leanSphincs"
-import { sliceWalletOwnerVerifiers } from "./ownerKey"
+import {
+  getSliceWalletOwnerCompositeKey,
+  sliceWalletOwnerVerifiers
+} from "./ownerKey"
 import {
   getTestLeanSphincsSeed,
   getTestLeanSphincsSigner,
@@ -577,6 +584,45 @@ describe("the weighted root", () => {
       publicKey
     })
     expect(high).toBe(approval)
+  })
+
+  // leanSPHINCS pending
+  test("an owner's key with a zero leanSPHINCS half is its passkey alone, which approves without a leanSPHINCS signature", async () => {
+    const { keyPair, passkey, publicKey: full } = await generatePasskey()
+    const publicKey = concat([passkey, zeroHash])
+    expect(getSliceWalletOwnerCompositeKey(publicKey)).toBe(
+      encodeSliceWalletCompositeKey({
+        members: [
+          concat([
+            sliceWalletOwnerVerifiers.passkey,
+            slice(passkey, 1)
+          ]).toLowerCase() as Hex
+        ],
+        threshold: 1
+      })
+    )
+    const hash = keccak256(toHex("approval"))
+    const challenge = getSliceWalletCompositeKeyDigest({ hash })
+    const approval = encodeSliceWalletRootApproval({
+      assertion: await assert(keyPair.privateKey, challenge),
+      challenge,
+      leanSphincsSignature: "0x",
+      publicKey
+    })
+    const decoded = decodeSliceWalletRootApproval(approval)
+    expect(decoded.publicKey).toBe(publicKey.toLowerCase() as Hex)
+    expect(decoded.leanSphincsSignature).toBeUndefined()
+    const verifies = (input: { hash?: Hex; key?: Hex }) =>
+      verifySliceWalletRootApproval({
+        approval,
+        hash: input.hash ?? hash,
+        idOrigin: "https://id.slice.so",
+        publicKey: input.key ?? publicKey
+      })
+    expect(verifies({})).toBe(true)
+    expect(verifies({ hash: keccak256(toHex("another")) })).toBe(false)
+    // It is no approval of the same passkey's key with its leanSPHINCS key.
+    expect(verifies({ key: full })).toBe(false)
   })
 
   test("checks a P-256 key's own passkey approval as P256KeyVerifier does", async () => {

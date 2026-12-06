@@ -28,8 +28,7 @@ export const minimumSliceStakerUnstakeDelaySec = 86_400
 /**
  * What every authority relies on: Kernel and the Staker accounts deploy
  * through, the root (WeightedValidator), the verifiers of its owners' keys
- * (CompositeKeyVerifier, P256KeyVerifier, the P-256 verifiers behind it, and
- * LeanSphincsVerifier),
+ * (CompositeKeyVerifier, P256KeyVerifier and the P-256 verifiers behind it),
  * the bootstrap factory a sign-in goes through for an account without
  * code, recovery's modules (ScopedCallPolicy, TimelockPolicy, WeightedSigner),
  * the signer of a permission's passkey or browser key (WebAuthnSigner), and
@@ -43,7 +42,8 @@ const requiredWalletContractNames = [
   "kernelFactory",
   "kernelImmutableEcdsa",
   "kernelImplementation",
-  "leanSphincsVerifier",
+  // leanSPHINCS pending: LeanSphincsVerifier isn't required; an owner key
+  // without a leanSPHINCS key signs with its passkey alone.
   "p256KeyVerifier",
   "p256Verifier",
   "scopedCallPolicy",

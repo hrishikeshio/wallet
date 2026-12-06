@@ -783,9 +783,9 @@ In this order, on every supported chain:
 
 A chain is admitted only with all of it recorded: `chainAdmission.ts` in
 `@slicekit/wallet` requires the runtime of every contract the SDK relies on
-(`WeightedValidator`, `WeightedSigner`, `P256KeyVerifier`,
-`LeanSphincsVerifier`, `ScopedCallPolicy` and, for checkout and store
-management, `CosignedSessionSigner` among them), both P-256 verifiers passing a
+(`WeightedValidator`, `WeightedSigner`, `P256KeyVerifier`, `ScopedCallPolicy`
+and, for checkout and store management, `CosignedSessionSigner` among them;
+leanSPHINCS pending: not `LeanSphincsVerifier`), both P-256 verifiers passing a
 check signature, the Staker's runtime code, its recorded owner, `KernelFactory`
 approved and the stake, and `verify:chains` (weekly in CI) checks them on the
 chain. Where `LeanSphincsVerifier` is missing on a chain, anyone can deploy it

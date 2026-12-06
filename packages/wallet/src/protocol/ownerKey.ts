@@ -6,7 +6,8 @@ import {
   hexToBytes,
   keccak256,
   size,
-  slice
+  slice,
+  zeroHash
 } from "viem"
 import {
   encodeSliceWalletCompositeKey,
@@ -103,6 +104,9 @@ export const getSliceWalletOwnerSigners = (publicKey: Hex) => {
  */
 export const getSliceWalletOwnerCompositeKey = (publicKey: Hex): Hex => {
   const { leanSphincs, passkey } = getSliceWalletOwnerSigners(publicKey)
+  // leanSPHINCS pending: a key whose leanSPHINCS half is zero is its passkey alone.
+  if (readSliceWalletOwnerKey(publicKey).leanSphincs === zeroHash)
+    return encodeSliceWalletCompositeKey({ members: [passkey], threshold: 1 })
   return encodeSliceWalletCompositeKey({
     members: [passkey, leanSphincs],
     threshold: 2
