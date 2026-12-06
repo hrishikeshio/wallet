@@ -490,7 +490,7 @@ and EntryPoint v0.9.
 
 ## Kernel release artifacts
 
-Upstream's `releases/v0.4.0.json` does not match the pinned commit, so Slice builds the Kernel contracts it deploys
+Upstream's `releases/v0.4.0.json` does not match the pinned commit, so Slice builds the Kernel contracts it pins
 (`KernelUUPS`, `KernelImmutableECDSA` and `KernelFactory`) itself:
 
 ```bash
@@ -732,19 +732,16 @@ In this order, on every supported chain:
 1. **Slice's multisig**, at its one address. It must exist before the Staker:
    the Staker's CREATE2 address depends on its owner. Record it as
    `contracts.sliceStaker.owner`.
-2. **ZeroDev's modules**: each module in `deployments/zerodev-modules.json`,
-   by sending salt zero followed by its manifest `init_code` to the CREATE2
-   deployer. EntryPoint v0.9 and the P-256 verifiers the manifest records
-   (`p256Verifier`, `soladyP256Verifier`) must already be there. ZeroDev
-   deployed all of them on the supported chains.
-3. **The Kernel release** (`bun run deploy:wallet-contracts` from the
-   repository root does steps 3 to 5, in order): `KernelUUPS`,
-   `KernelImmutableECDSA`, then `KernelFactory`, where missing, each by
-   sending salt zero followed by its `init_code` in
-   `deployments/kernel-v0.4.0.json` to the CREATE2 deployer
-   (`script/DeployKernelRelease.s.sol`), then their runtime hashes are
-   recorded.
-4. **The Slice Staker**: deploy it, then have the multisig call
+2. **The Kernel release and ZeroDev's modules**: `KernelUUPS`,
+   `KernelImmutableECDSA`, then `KernelFactory` from
+   `deployments/kernel-v0.4.0.json`, and each module in
+   `deployments/zerodev-modules.json`, each by sending salt zero followed by
+   its manifest `init_code` to the CREATE2 deployer. EntryPoint v0.9 and the
+   P-256 verifiers the manifest records (`p256Verifier`, `soladyP256Verifier`)
+   must already be there. ZeroDev deploys them: the command below records
+   their runtime and stops on a chain where one is missing.
+3. **The Slice Staker** (`bun run deploy:wallet-contracts` from the repository
+   root does steps 3 and 4, in order): deploy it, then have the multisig call
    `approveFactory(KernelFactory, true)` and `stake(EntryPoint v0.9, delay)`
    with at least the chain policy's `sliceStaker.minimumStakeWei`, for at least
    its `minimumUnstakeDelaySec` (never under a day). The command prints, per
@@ -753,7 +750,7 @@ In this order, on every supported chain:
    Commit the recorded `deployments/addresses.json` and the regenerated chain
    manifest, then rerun the command to record the observed owner, approval and
    stake; `verify:chains` checks them on the chain.
-5. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
+4. **The Slice contracts**: `bun run deploy:wallet-contracts` deploys the ones
    missing on each chain (the weighted-owner modules, their key verifiers and
    the co-signed session signer included; `SlicerRegistryHook` and the
    co-signed session signer on Base only)
