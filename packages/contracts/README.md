@@ -15,6 +15,106 @@ uses these contracts.
 
 ## Contracts
 
+```mermaid
+flowchart LR
+  A(["Kernel v4 account"])
+  A -->|root| WV[WeightedValidator]
+  A -->|"permission × n"| P
+  A -->|executor| PE[ParentExecutor]
+
+  subgraph P[Permission]
+    subgraph S["Signer · 1"]
+      WS[WeightedSigner]
+      CS[CosignedSessionSigner]
+      WA[WebAuthnSigner]
+    end
+    subgraph PO["Policies · n"]
+      SCP[ScopedCallPolicy]
+      TSP[TimestampPolicy]
+      TLP[TimelockPolicy]
+      RLP[RateLimitPolicy]
+      GP[GasPolicy]
+      DSP[DomainSignaturePolicy]
+      GSP[GrantSignaturePolicy]
+      DNP[DenySignaturePolicy]
+    end
+    subgraph H["Hook · 0..1"]
+      SLH[SpendingLimitHook]
+      SRH[SlicerRegistryHook]
+    end
+    S ~~~ PO ~~~ H
+  end
+
+  WV --> M
+  WS --> M
+  subgraph M[Members]
+    EOA["EOA · ecrecover"]
+    P256[P256KeyVerifier]
+    CKV["CompositeKeyVerifier · k of n"]
+    V7913[ERC-7913 verifier]
+  end
+
+  classDef module fill:#ddf4ff,stroke:#54aeff,color:#0a3069
+  classDef signer fill:#fbefff,stroke:#c297ff,color:#3e1f79
+  classDef policy fill:#dafbe1,stroke:#4ac26b,color:#044f1e
+  classDef hook fill:#fff8c5,stroke:#d4a72c,color:#4d2d00
+  classDef key fill:#f6f8fa,stroke:#8c959f,color:#1f2328
+  class WV,PE module
+  class WS,CS,WA signer
+  class SCP,TSP,TLP,RLP,GP,DSP,GSP,DNP policy
+  class SLH,SRH hook
+  class EOA,P256,CKV,V7913 key
+```
+
+### Configurations
+
+```mermaid
+flowchart TB
+  subgraph single[Single owner]
+    r1(["root · t=1"]) -->|1| k1[Passkey]
+  end
+  subgraph multisig["Multisig 2/3"]
+    r2(["root · t=2"]) -->|1| e1[EOA]
+    r2 -->|1| e2[EOA]
+    r2 -->|1| e3[EOA]
+  end
+  subgraph weighted[Weighted]
+    r3(["root · t=2"]) -->|2| e4[EOA]
+    r3 -->|1| k2[Passkey]
+    r3 -->|1| k3[Passkey]
+  end
+  subgraph composite[Composite keys]
+    r4(["root · t=1"]) -->|1| c1["Device · 2/2"]
+    r4 -->|1| c2["Device · 2/2"]
+    c1 --> k4[Passkey]
+    c1 --> q1[Post-quantum key]
+    c2 --> k5[Passkey]
+    c2 --> q2[Post-quantum key]
+  end
+  subgraph parent[Parent link]
+    pa(["Parent account"]) -->|ParentExecutor| ch(["Child account"])
+  end
+  k1 ~~~ r4
+  e2 ~~~ pa
+
+  classDef module fill:#ddf4ff,stroke:#54aeff,color:#0a3069
+  classDef key fill:#f6f8fa,stroke:#8c959f,color:#1f2328
+  classDef composite fill:#fbefff,stroke:#c297ff,color:#3e1f79
+  class r1,r2,r3,r4,pa,ch module
+  class k1,k2,k3,k4,k5,e1,e2,e3,e4,q1,q2 key
+  class c1,c2 composite
+```
+
+Permissions, optional modules in parentheses:
+
+| Permission | Signer | Policies | Hook | UserOps | ERC-1271 |
+|---|---|---|---|---|---|
+| Scoped calls | `WebAuthnSigner`, `WeightedSigner` | `ScopedCallPolicy`, `TimestampPolicy`, `GasPolicy`, `DenySignaturePolicy`, (`RateLimitPolicy`) | (`SpendingLimitHook`) | call rules | — |
+| Co-signed session | `CosignedSessionSigner` | `ScopedCallPolicy`, `TimestampPolicy` | (`SlicerRegistryHook`) | call rules, co-signed | — |
+| Recovery | `WeightedSigner` | `ScopedCallPolicy`, `TimelockPolicy` | — | root rotation, after the delay | — |
+| Typed data | any | `DomainSignaturePolicy` | — | — | listed EIP-712 domains |
+| Sign-in | any | `GrantSignaturePolicy` | — | — | ERC-8395 grants within limits |
+
 ### Account modules
 
 - `WeightedValidator` and `WeightedSigner`: the account's owners (the root)
