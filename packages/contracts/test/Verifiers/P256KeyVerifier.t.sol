@@ -94,7 +94,9 @@ contract P256KeyVerifierTest is WeightedOwnersFixture {
     function test_aPasskeySignsFromAnyOriginOrRelyingParty() public view {
         bytes[5] memory tails = [
             bytes('","origin":"chrome-extension://abcdefghijklmnopabcdefghijklmnop","crossOrigin":false}'),
-            bytes('","origin":"android:apk-key-hash:2jmj7l5rSw0yVb_vlWAYkK_YBwk","androidPackageName":"app.example"}'),
+            bytes(
+                '","origin":"android:apk-key-hash:47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU","androidPackageName":"app.example"}'
+            ),
             bytes('","origin":"https://id.slice.so"}'),
             bytes('","origin":"https://slice.so","crossOrigin":false}'),
             bytes('","origin":"https://slice.so","crossOrigin":false}')
