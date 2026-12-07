@@ -425,7 +425,10 @@ export const verifySliceWalletP256KeyApproval = ({
       origin,
       publicKey: PublicKey.fromHex(parts.publicKey),
       rpId: new URL(origin).hostname,
-      signature: { r: parts.r, s: parts.s }
+      signature: {
+        r: numberToHex(parts.r, { size: 32 }),
+        s: numberToHex(parts.s, { size: 32 })
+      }
     })
   } catch {
     return false

@@ -9,6 +9,7 @@ import {
   encodeFunctionResult,
   type Hex,
   hashTypedData,
+  hexToBigInt,
   isAddressEqual,
   multicall3Abi,
   stringToBytes,
@@ -240,8 +241,8 @@ const createSoftwarePasskey = async () => {
         assertion: {
           authenticatorData: metadata.authenticatorData,
           clientDataJSON: metadata.clientDataJSON,
-          r: signature.r,
-          s: signature.s
+          r: hexToBigInt(signature.r),
+          s: hexToBigInt(signature.s)
         },
         challenge,
         leanSphincsSignature: leanSphincs.signLeanSphincs(challenge),
