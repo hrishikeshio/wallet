@@ -1,54 +1,33 @@
-# Verifiers
+# Key Verifiers
 
-ERC-7913 verifiers of keys that have no address of their own. The weighted
-modules call them through `IERC7913SignatureVerifier.verify`.
+Stateless, ownerless ERC-7913 verifiers (`IERC7913SignatureVerifier.verify`, returning `0x024ad318` on valid signatures and `0xffffffff` otherwise) for keys without an Ethereum address. Malformed inputs are refused without reverting.
 
-- `P256KeyVerifier`: P-256 keys, a passkey's and a browser's alike.
-- `LeanSphincsVerifier`: leanSPHINCS keys, for any account or contract.
-- `CompositeKeyVerifier`: composite keys, a threshold of member keys that must
-  sign together, such as a device's passkey and its leanSPHINCS key. Members
-  may be addresses, any ERC-7913 key or other composite keys. Its formats are in
-  the package [README](../../README.md#key-verifiers).
+| Verifier | Key format | Signature format | Reference |
+| --- | --- | --- | --- |
+| **`P256KeyVerifier`** | `x(32) ‖ y(32)` | 64 B WebCrypto (`r ‖ s`) or WebAuthn passkey with UV | [Contracts README](../../README.md#key-verifiers) |
+| **`LeanSphincsVerifier`** | `PK.seed(16) ‖ PK.root(16)` (32 B) | 7,740 B over 32 B hash (~140,000 gas) | [Below](#leansphincsverifier) |
+| **`CompositeKeyVerifier`** | `threshold(1) ‖ count(1) ‖ members ‖ salt` | `threshold` indexed member signatures (nestable) | [Contracts README](../../README.md#key-verifiers) |
 
-## LeanSphincsVerifier
+## `LeanSphincsVerifier`
 
-Verifies leanSPHINCS signatures on any EVM chain. It holds no state, has no
-owner, reads nothing but its input and answers the same on every chain.
+> [!NOTE]
+> Reference verifier for leanSPHINCS's **testnet variant**. leanSPHINCS is not final; once the final scheme lands, a new verifier contract will replace this one.
 
-**Address:** `0x911A26244ad217f5992b6540c8171560f86c878b`, the same on every
-chain. Where it is missing, anyone can deploy it there, signing with a Foundry
-keystore (`cast wallet import <name> --interactive`) whose address is
-`<address>`:
+Stateless, chain-agnostic verifier of leanSPHINCS signatures on any EVM chain. Formally proved equivalent to leanVM's Lean 4 specification (`packages/formal/lean_sphincs_verifier`).
 
-```sh
-forge script script/DeployLeanSphincsVerifier.s.sol --rpc-url $RPC_URL --broadcast \
-  --account <name> --sender <address>
-```
+| Property | Value |
+| --- | --- |
+| **Address** | `0x911A26244ad217f5992b6540c8171560f86c878b` (same on every chain) |
+| **Deployment** | `script/DeployLeanSphincsVerifier.s.sol` via canonical CREATE2 (`0x4e59b44847b379578588920cA78FbF26c0B4956C`), salt `keccak256("leansphincs.verifier")` |
+| **Build settings** | `foundry.toml`: solc `0.8.36`, optimizer `1,000,000` runs, EVM `osaka`, `bytecode_hash = "none"` |
+| **Scheme** | `ethereum/EthLib` `EthLib/Cryptography/Sphincs` at `c4474ed4` (named by EIP-8504 & EIP-8141); spec, signer, and vectors maintained in `leanEthereum/leanVM` (`formal/Statement/LeanSphincs.lean`, `crates/lean_sphincs`) |
+| **Parameters** | 32 B public key (`PK.seed(16) ‖ PK.root(16)`), 7,740 B signature over 32 B message, Keccak-256 hash (~140,000 gas/verification) |
 
-The script deploys through the canonical CREATE2 deployer
-(`0x4e59b44847b379578588920cA78FbF26c0B4956C`) with the salt
-`keccak256("leansphincs.verifier")`. The build settings that make the address
-are in `foundry.toml`: solc 0.8.36, the optimizer at 1,000,000 runs, EVM
-version `osaka`, no metadata hash.
-
-### The scheme
-
-leanSPHINCS as `ethereum/EthLib`'s `EthLib/Cryptography/Sphincs` specifies it
-at `c4474ed4`, the parameter set that EIP-8504 and EIP-8141 name.
-`leanEthereum/leanVM` now keeps its specification
-(`formal/Statement/LeanSphincs.lean`), its signer (`crates/lean_sphincs`) and
-its test vectors.
-
-- A public key is 32 bytes: `PK.seed(16) ‖ PK.root(16)`.
-- A signature is 7,740 bytes, of a 32-byte message.
-- The hash is Keccak-256.
-
-Another parameter set is another contract, at another address. A key or
-signature of another length is refused, not reverted on.
+Another parameter set requires a separate contract at a new address. Any key length ≠ 32 or signature length ≠ 7,740 returns `0xffffffff`.
 
 ### Usage
 
-From Solidity, through `LeanSphincs.sol`:
+Via `LeanSphincs.sol` (returns `false` if the verifier is not deployed on the chain):
 
 ```solidity
 import {LeanSphincs} from "./LeanSphincs.sol";
@@ -56,7 +35,7 @@ import {LeanSphincs} from "./LeanSphincs.sol";
 bool valid = LeanSphincs.verify(publicKey, hash, signature);
 ```
 
-`verify` returns false where the verifier isn't deployed. Directly, as ERC-7913:
+Directly via ERC-7913 (ERC-7913 accounts encode a key as `verifierAddress(20) ‖ publicKey(32)`):
 
 ```solidity
 bytes4 answer = IERC7913SignatureVerifier(0x911A26244ad217f5992b6540c8171560f86c878b)
@@ -64,14 +43,9 @@ bytes4 answer = IERC7913SignatureVerifier(0x911A26244ad217f5992b6540c8171560f86c
 bool valid = answer == IERC7913SignatureVerifier.verify.selector;
 ```
 
-An account that takes ERC-7913 signers names a key as the verifier's address
-followed by the 32-byte public key.
-
-A verification costs about 140,000 gas.
-
 ### Opt-in verifier with specialized WOTS and Merkle loops
 
-`LeanSphincsVerifierV2` accepts the same public keys, messages and 7,740-byte signatures through ERC-7913. It writes the 16-byte randomizer, 32-byte public key and 32-byte message once. For the second digest hash it changes only the final byte of the four-byte counter. It reads each of the 24 FORS openings in order, takes the next ten digest bits and writes one root every 16 bytes. It processes four WOTS chains per iteration. At each Merkle level, the path bit selects which 16-byte slot holds the current node. The verifier copies the sibling from calldata into the other slot, then hashes the pair in order. The generated schedules cover heights 8 and 10. From this package, run `python3 script/generate-lean-sphincs-v2.py --check` to verify the checked-in Solidity against its generator.
+`LeanSphincsVerifierV2` implements the same leanSPHINCS testnet variant and accepts the same public keys, messages and 7,740-byte signatures through ERC-7913. It writes the 16-byte randomizer, 32-byte public key and 32-byte message once. For the second digest hash it changes only the final byte of the four-byte counter. It reads each of the 24 FORS openings in order, takes the next ten digest bits and writes one root every 16 bytes. It processes four WOTS chains per iteration. At each Merkle level, the path bit selects which 16-byte slot holds the current node. The verifier copies the sibling from calldata into the other slot, then hashes the pair in order. The generated schedules cover heights 8 and 10. From this package, run `python3 script/generate-lean-sphincs-v2.py --check` to verify the checked-in Solidity against its generator.
 
 | Local Osaka measurement (gas, except runtime bytes) | Original | Paired V2 at `fa62164` | Generated V2 |
 | --- | ---: | ---: | ---: |
@@ -99,9 +73,8 @@ python3 script/benchmark-lean-sphincs-v2.py \
 
 ### Tests
 
-`test/LeanSphincs/LeanSphincsVerifier.t.sol` runs:
+`test/LeanSphincs/LeanSphincsVerifier.t.sol` checks:
 
-- EthLib's 24 verification vectors (`test/fixtures/leanSphincs.json`);
-- 32 signatures of leanVM's own signer (`test/fixtures/leanSphincsRandom.json`);
-- a bit flipped anywhere in a signature, and every other length of key or
-  signature.
+- All 24 EthLib verification vectors (`test/fixtures/leanSphincs.json`);
+- 32 signatures generated by leanVM's signer (`test/fixtures/leanSphincsRandom.json`);
+- Fuzzed single-bit flips anywhere in a signature and every invalid key/signature length.

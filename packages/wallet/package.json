@@ -1,6 +1,6 @@
 {
   "name": "@slicekit/wallet",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Low-level Slice Wallet runtime for Kernel v4 passkey accounts, isolated signing ceremonies, policy-scoped execution, provider integration, and recovery",
   "license": "(MIT OR Apache-2.0)",
   "type": "module",
@@ -211,8 +211,8 @@
   "dependencies": {
     "zod": "~4.6.7",
     "@slicekit/abi": "0.2.0",
-    "ox": "^0.14.36",
-    "viem": "^2.58.0"
+    "ox": "^1.9.3",
+    "viem": "^2.58.10"
   },
   "devDependencies": {
     "@typescript/typescript6": "6.0.2",

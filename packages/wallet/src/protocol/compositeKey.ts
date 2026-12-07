@@ -240,7 +240,7 @@ const recoverSecp256k1 = (digest: Hex, signature: Hex) => {
   )
   return Secp256k1.recoverAddress({
     payload: digest,
-    signature: { r: hexToBigInt(r), s: hexToBigInt(s), yParity }
+    signature: { r, s, yParity }
   })
 }
 

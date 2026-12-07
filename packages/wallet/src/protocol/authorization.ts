@@ -354,7 +354,10 @@ export const verifySliceWalletWebAuthnAssertion = ({
     origin,
     publicKey: PublicKey.fromHex(readSliceWalletOwnerKey(publicKey).passkey),
     rpId: new URL(origin).hostname,
-    signature: { r: decoded.r, s: decoded.s }
+    signature: {
+      r: numberToHex(decoded.r, { size: 32 }),
+      s: numberToHex(decoded.s, { size: 32 })
+    }
   })
 }
 

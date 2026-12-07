@@ -1,5 +1,12 @@
 # @slicekit/wallet
 
+## 0.3.1
+
+### Patch Changes
+
+- Depends on ox 1.
+- Depends on viem 2.58.10 or later.
+
 ## 0.3.0
 
 ### Minor Changes
