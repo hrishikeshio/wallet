@@ -88,6 +88,28 @@ contract P256KeyVerifierTest is WeightedOwnersFixture {
         assertEq(_verify(_p256Key(BOB), HASH, _passkeySignature(BOB, HASH, verified, _clientDataTail())), REFUSED);
     }
 
+    /// @dev It checks the key, the hash and that the person was verified, never the origin or the relying party: a
+    ///      passkey signs from an extension, a phone's app, another origin its relying party admits, or another
+    ///      relying party, as it does from the site.
+    function test_aPasskeySignsFromAnyOriginOrRelyingParty() public view {
+        bytes[5] memory tails = [
+            bytes('","origin":"chrome-extension://abcdefghijklmnopabcdefghijklmnop","crossOrigin":false}'),
+            bytes('","origin":"android:apk-key-hash:2jmj7l5rSw0yVb_vlWAYkK_YBwk","androidPackageName":"app.example"}'),
+            bytes('","origin":"https://id.slice.so"}'),
+            bytes('","origin":"https://slice.so","crossOrigin":false}'),
+            bytes('","origin":"https://slice.so","crossOrigin":false}')
+        ];
+        string[5] memory relyingParties = ["id.slice.so", "id.slice.so", "id.slice.so", "id.slice.so", "slice.so"];
+        for (uint256 i; i < tails.length; i++) {
+            bytes memory authenticatorData = abi.encodePacked(sha256(bytes(relyingParties[i])), bytes1(0x05), bytes4(0));
+            assertEq(
+                _verify(_p256Key(BOB), HASH, _passkeySignature(BOB, HASH, authenticatorData, tails[i])),
+                ACCEPTED,
+                vm.toString(i)
+            );
+        }
+    }
+
     /// @dev Its challenge is the hash and its type `webauthn.get`: the verifier writes both itself.
     function test_aPasskeyCannotSignAnotherHashsClientData() public view {
         bytes memory other = _passkeySignature(BOB, keccak256("other"), _authenticatorData(), _clientDataTail());

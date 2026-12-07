@@ -90,6 +90,30 @@ contract AccountContinuityTest is WeightedOwnersFixture {
         assertEq(_accountAddress(packages, 0), account);
     }
 
+    /// @dev A key kept on one device, of whatever kind, joins as its own owner and signs alone beside the passkey,
+    ///      and can then remove the passkey for good.
+    function test_aKeyKeptOnOneDeviceSignsAloneAndCanRemoveThePasskey() public {
+        kernelFactory.deploy(packages, 0);
+        LaterVerifier later = new LaterVerifier();
+        bytes memory key = hex"c0ffee";
+        bytes memory add = abi.encodeCall(WeightedValidator.addOwner, (_keyId(address(later), key), 1));
+        _submit(_signed(_op(account, 0, "", _single(address(validator), 0, add)), P256_KEY_VERIFIER));
+        assertEq(validator.installHash(account), configuration);
+
+        _submit(_signedBy(_op(account, 1, "", _record()), address(later), key));
+        _submit(_signed(_op(account, 2, "", _record()), P256_KEY_VERIFIER));
+        assertEq(recorder.callCount(), 2);
+
+        bytes memory remove = abi.encodeCall(WeightedValidator.removeOwner, (_passkeyOwner(BOB)));
+        _submit(_signedBy(_op(account, 3, "", _single(address(validator), 0, remove)), address(later), key));
+        PackedUserOperation memory op = _op(account, 4, "", _record());
+        _refused(_signed(op, P256_KEY_VERIFIER));
+        _submit(_signedBy(op, address(later), key));
+        assertEq(recorder.callCount(), 3);
+        assertEq(recorder.lastCaller(), account);
+        assertEq(_accountAddress(packages, 0), account);
+    }
+
     /// @dev Even the contract that counts the approvals.
     function test_aNewRootValidatorKeepsTheAccount() public {
         kernelFactory.deploy(packages, 0);
@@ -166,6 +190,17 @@ contract AccountContinuityTest is WeightedOwnersFixture {
         op.signature = _keyApproval(
             verifier, _p256Key(BOB), _passkeySignature(BOB, digest, _authenticatorData(), _clientDataTail())
         );
+        return op;
+    }
+
+    /// @dev Signed by a LaterVerifier key alone.
+    function _signedBy(PackedUserOperation memory op, address verifier, bytes memory key)
+        private
+        view
+        returns (PackedUserOperation memory)
+    {
+        bytes32 digest = _finalDigest(address(validator), false, _signingHash(op), op.nonce, configuration);
+        op.signature = _keyApproval(verifier, key, abi.encode(key, digest));
         return op;
     }
 
