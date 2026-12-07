@@ -1,6 +1,6 @@
 {
   "name": "@slicekit/wallet",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Low-level Slice Wallet runtime for Kernel v4 passkey accounts, isolated signing ceremonies, policy-scoped execution, provider integration, and recovery",
   "license": "(MIT OR Apache-2.0)",
   "type": "module",
@@ -193,13 +193,17 @@
     "./LICENSE-APACHE"
   ],
   "scripts": {
+    "admit:canary": "bun --conditions=development scripts/create-user-operation-canary.ts",
     "build": "bun run generate:chains:check && bun run generate:lean-sphincs:check && bun run build.ts",
     "generate:chains": "bun --conditions=development scripts/generate-chains.ts",
     "generate:chains:check": "bun --conditions=development scripts/generate-chains.ts --check",
     "generate:lean-sphincs": "bun scripts/generate-lean-sphincs-wasm.ts",
     "generate:lean-sphincs:check": "bun scripts/generate-lean-sphincs-wasm.ts --check",
-    "test": "bun --conditions=development test",
+    "test": "bun --conditions=development test --path-ignore-patterns='**/*.fork.test.ts'",
+    "test:fork": "bash ./scripts/run-kernel-passkey-fork-test.sh",
+    "test:e2e:two-chain": "bash ./scripts/run-wallet-two-chain-e2e.sh",
     "test:e2e:account-changes": "bash ./scripts/run-rotation-two-chain-e2e.sh",
+    "verify:chains": "bun scripts/verify-chain-deployments.ts",
     "type-check": "bun run generate:chains:check && bun run generate:lean-sphincs:check && bun check -p tsconfig.json",
     "format": "biome format --write",
     "lint": "biome lint --write && bun scripts/check-import-boundaries.ts",
@@ -209,21 +213,17 @@
     "access": "public"
   },
   "dependencies": {
-    "zod": "~4.6.7",
-    "@slicekit/abi": "0.2.0",
-    "ox": "^0.14.36",
-    "viem": "^2.58.0"
+    "zod": "catalog:",
+    "@slicekit/abi": "workspace:*",
+    "ox": "catalog:",
+    "viem": "catalog:"
   },
   "devDependencies": {
+    "@slice/typescript-config": "workspace:*",
+    "@slicekit/commerce": "workspace:*",
     "@typescript/typescript6": "6.0.2",
-    "@types/node": "~26.2.0",
-    "fake-indexeddb": "^6.2.4",
-    "typescript": "7.0.2",
-    "bun-types": "1.4.4",
-    "esbuild": "^0.28.1",
-    "@biomejs/biome": "^2.5.10",
-    "rollup": "^4.60.4",
-    "rollup-plugin-dts": "^6.5.1"
+    "@types/node": "catalog:",
+    "fake-indexeddb": "^6.2.4"
   },
   "repository": {
     "type": "git",
